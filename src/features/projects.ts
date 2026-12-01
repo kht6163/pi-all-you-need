@@ -99,10 +99,6 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const off = hostModes?.enabled() === true;
       const added = await projects.add({ path: b.path, name: b.name, color: b.color, sandboxOff: off });
       log(off ? `project ${added.id} added without the sandbox (host-projects is on): its tools run on this computer as the server's user (${added.path}; from ${peer ?? "?"})` : `project ${added.id} added: ${added.path}`);
-      // (Stage 4.7c) a folder that keeps a project set off in its sandbox from now on (it holds piayn's data folder, the
-      // HOME of host commands or that project's folder, or lies inside one): what runs on this computer for it now
-      // stops too (its pool and commands; they start again sandboxed)
-      if (hostModes) for (const x of projects.list()) if (x.sandboxOff && !hostModes.active(x)) sandboxes.release(x.id);
       return json(201, maskDeep(rowOf(added)));
     }
     // A project's prompt templates and skills (Stage 2.5e, prompts.ts), for the slash popup before a session exists (a
@@ -137,8 +133,8 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       // project's folder as the dialog showed it (400 sandbox_confirm: a confirmation of another folder never applies),
       // and while no guard of src/host-mode.ts would keep it sandboxed (409 host_unsafe_project {project}: a project
       // holds or lies inside $PIAYN_HOME/data, or holds the HOME of host commands; 409 host_overlap {project}: a
-      // sandboxed project holds this one or lies inside it); {sandbox: true} turns it on again, always. Applies from the
-      // project's next command (a change stops what runs for it now); logged with the peer's address.
+      // sandboxed project holds this one or lies inside it); {sandbox: true} turns it on again, always. Logged with the
+      // peer's address. (Stage 6.4a, D351: stored and shown only; every local project runs on this computer.)
       if (act[2] === "sandbox") {
         const { body: b, error } = await body(8192);
         if (error) return error;
@@ -156,7 +152,6 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         }
         const next = projects.setSandboxOff(id, !b.sandbox);
         log(b.sandbox ? `project ${id}: sandbox on again (from ${peer ?? "?"})` : `project ${id}: sandbox OFF — its tools run on this computer as the server's user (${next.path}; from ${peer ?? "?"})`);
-        if (!b.sandbox !== !!cur.sandboxOff) sandboxes.release(id); // (its next command starts in the new mode; the pool's commands in flight are killed)
         return json(200, maskDeep(await withModelState(rowOf(next))));
       }
       // The project's default model (Stage 2.4d): {provider, modelId, thinkingLevel?} checked like a session's own pick

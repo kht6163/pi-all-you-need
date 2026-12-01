@@ -5,7 +5,8 @@
 // in auth off and auth token (spec = the hash's input, stale hash 409, recorded in mcp.json without configChanged, an
 // edit needs it again, revoke); install / test / check gates; an outside change and its ack (both modes; every approval
 // cleared); the project view (effective, per-project off, shadowing; a project's own MCP file is never read); import in
-// two steps; the front checks (Origin, 415, 413); `event: mcp` on an open stream; the sandbox cannot reach /api/mcp;
+// two steps; the front checks (Origin, 415, 413); `event: mcp` on an open stream; (Stage 6.4a, D351: the tools' commands run on this computer and can reach the
+// server like any local program, D348;)
 // and no secret value, URL path or query in any answer or log line. Run:
 //   bun test tests/mcp-routes.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -315,13 +316,6 @@ describe("auth off", () => {
       expect(JSON.stringify(got)).not.toContain(s.name);
     } finally { ac.abort(); }
   });
-
-  test("the sandbox cannot reach /api/mcp (the proxy refuses loopback; netproxy regression)", async () => {
-    const sid = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
-    const t = await sh(c, sid, `curl -sS -m 5 -o /dev/null -w 'code=%{http_code}' http://127.0.0.1:${srv.port}/api/mcp; echo " rc=$?"`);
-    expect(t.output).not.toContain("code=200");
-    expect(t.output).toMatch(/code=(000|403)/);
-  }, 30000);
 
   test("no secret value, URL path or query in any answer or log line", () => {
     const text = c.bodies.join("\n") + readFileSync(join(home, "logs", "server.log"), "utf8") + srv.log();

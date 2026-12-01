@@ -13,14 +13,15 @@
 //   every command sandbox; fs-helper.js: every file helper). No sandbox of another home has that (its own data/run,
 //   even one whose home is somewhere inside this one's), nor any other bwrap (a project's folder is bound at its own
 //   path, a scratch HOME from homes/).
-// So another home's (its server gone too), another user's and a live server's are never touched. Each is killed as
-// killSandbox() kills a run() (project-sandbox.ts killSandboxPid: SIGSTOP, its children, then it), all of the above and
+// So another home's (its server gone too), another user's and a live server's are never touched. Each is killed by
+// killSandboxPid (below: SIGSTOP, its children, then it), all of the above and
 // its start time read again just before and after the stop (Stage 5.8j); a zombie is left to init; nothing when this
 // process is pid 1 itself (a container without an init: its own live sandboxes would have it for their parent). Not here: push's jail (it binds data/push folders at their own paths,
 // has no fwd.py, and its git ends by itself). The server logs the count.
+// (Stage 6.4a, D351) The server starts no sandbox any more; this stays for one release so the first start after an
+// upgrade still kills what the old version left (wave 6.5 or later removes it with its kill below).
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { killSandboxPid } from "./project-sandbox.ts";
 import { bwrapPath } from "./sandbox.ts";
 
 /** What the reaper reads of a process: its parent, start time (stat field 22), the four uids, program and argv. */
@@ -106,4 +107,53 @@ export function reapOrphanSandboxes(runDir: string, o: { bwrap?: string } = {}):
   let killed = 0;
   for (const p of found) if (still(p) && killSandboxPid(p.pid, () => still(p))) killed++;
   return killed;
+}
+
+/**
+ * Kills an orphaned bwrap by pid (Stage 5.8h; until Stage 6.4a in project-sandbox.ts, beside the kill of a live
+ * run()'s sandbox): SIGSTOP it, then `same()` again (still the process the caller checked: its start time; a pid that
+ * came round between the check and the stop is someone else's: sent SIGCONT and left), wait until it has stopped,
+ * SIGKILL its children (under an outer bwrap: the sandbox's pid 1, which ends everything in its pid namespace), then
+ * it. False when it was not killed. The wait matters: since Linux 5.0 only a fatal signal aborts a clone() in
+ * progress, so a bwrap inside its clone() when the SIGSTOP comes finishes it and only stops on the way back to user
+ * mode; a children list read before that could miss the new child. A stopped bwrap reaps nothing, so a child's pid is
+ * not reused under us.
+ */
+export function killSandboxPid(pid: number, same: () => boolean): boolean {
+  try { process.kill(pid, "SIGSTOP"); } catch { return false; }
+  if (!same()) { try { process.kill(pid, "SIGCONT"); } catch {} return false; }
+  waitStopped(pid);
+  for (const c of childPids(pid)) { try { process.kill(c, "SIGKILL"); } catch {} }
+  try { process.kill(pid, "SIGKILL"); } catch {}
+  return true;
+}
+/**
+ * How long killSandboxPid() waits for the SIGSTOPped bwrap to stop before it reads the children anyway (blocking: the
+ * stop normally lands within a millisecond; the cap only bounds a task stuck in the kernel).
+ */
+const KILL_STOP_WAIT_MS = 100;
+/** Blocks until every thread of pid is stopped (state T or t), a zombie or gone; at most KILL_STOP_WAIT_MS. */
+function waitStopped(pid: number): void {
+  const until = performance.now() + KILL_STOP_WAIT_MS;
+  for (let i = 0; !isStopped(pid) && performance.now() < until; i++) if (i >= 20) Bun.sleepSync(1);
+}
+function isStopped(pid: number): boolean {
+  let tids: string[];
+  try { tids = readdirSync(`/proc/${pid}/task`); } catch { return true; }
+  for (const tid of tids) {
+    let stat: string;
+    try { stat = readFileSync(`/proc/${pid}/task/${tid}/stat`, "utf8"); } catch { continue; } // that thread is gone
+    if (!/^[TtZX]$/.test(stat.charAt(stat.lastIndexOf(")") + 2))) return false;
+  }
+  return true;
+}
+/** The children of pid (every thread's /proc/<pid>/task/<tid>/children); [] when they cannot be read. */
+function childPids(pid: number): number[] {
+  const out: number[] = [];
+  try {
+    for (const tid of readdirSync(`/proc/${pid}/task`)) {
+      try { for (const c of readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8").split(" ")) if (/^\d+$/.test(c)) out.push(Number(c)); } catch {}
+    }
+  } catch {}
+  return out;
 }

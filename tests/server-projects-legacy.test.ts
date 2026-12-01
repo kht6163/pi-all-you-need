@@ -9,9 +9,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, sh, tool, waitReply } from "./helpers/http.ts";
+import { client, sh, waitReply } from "./helpers/http.ts";
 import { projectsFile, seedLegacy } from "./helpers/legacy.ts";
-import { startServer, waitLog } from "./helpers/server.ts";
+import { hostHomeOf, startServer, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -47,10 +47,9 @@ describe("the old default project's sessions become a normal project (legacy.ts)
       expect((await c.get(`/api/sessions?project=${pid}`)).j.sessions.map((x: any) => x.id).sort()).toEqual([L.plain, L.dflt].sort());
       expect((await c.get(`/api/sessions/${L.dflt}/state`)).j.projectId).toBe(pid);
       expect((await c.get(`/api/sessions/${L.deleted}/state`)).status).toBe(404);
-      // the tools run in the folder, with the project's own HOME (homes/<id>) like every project; "~" is refused
-      expect((await sh(c, L.plain, "pwd; echo $HOME")).output.trim()).toBe(`${ws}\n/run/piayn/home`);
-      expect(existsSync(join(home, "homes", pid))).toBe(true);
-      expect((await tool(c, L.dflt, "read", { path: "~/x.txt" })).output).toContain("relative to the project");
+      // the tools run in the folder on this computer, with the commands' HOME like every project (Stage 6.4a, D351)
+      expect((await sh(c, L.plain, "pwd; echo $HOME")).output.trim()).toBe(`${ws}\n${hostHomeOf(home)}`);
+      expect(existsSync(join(home, "homes", pid))).toBe(false);
       await c.post(`/api/sessions/${L.plain}/messages`, { text: "STUB_CWD" });
       expect((await waitReply(c, L.plain, "cwd=")).text).toBe(`cwd=${ws}`);
       // uploads: the old one is still shown (read from uploads/<id>), a new one goes to .piayn/uploads/<id>
@@ -153,9 +152,6 @@ describe("the production layout: PIAYN_HOME = ~/.piayn (inside $HOME)", () => {
       expect(pj).toEqual([expect.objectContaining({ path: ws, available: true, display: "~/.piayn/workspace", defaultName: "workspace" })]);
       const sd = L.plain;
       expect((await sh(c, sd, "pwd")).output.trim()).toBe(ws);
-      const out = (await sh(c, sd, `cat ../data/projects.json ${piayn}/data/projects.json; ls -a ${piayn}; ls ${ph}; echo END`)).output;
-      expect(out).toContain("END");
-      for (const leak of ["\"projects\"", "logs", "code"]) expect([leak, out.includes(leak)]).toEqual([leak, false]);
       const a = await c.post("/api/projects", { path: join(ph, "code", "app") });
       expect([a.status, a.j.display]).toEqual([201, "~/code/app"]);
       expect((await sh(c, (await c.post("/api/sessions", { projectId: a.j.id })).j.id, "pwd")).output.trim()).toBe(join(ph, "code", "app"));

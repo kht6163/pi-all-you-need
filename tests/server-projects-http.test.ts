@@ -1,7 +1,7 @@
-// Projects over HTTP and in the sandbox (Stage 3.0q: split out of server-projects.test.ts): /api/projects*, /api/fs*,
-// sessions per project, per-project confinement (a tool in project A cannot see project B, or $PIAYN_HOME and ~/.ssh
-// outside A; inside a project nothing is hidden), umask, "~" refusal, the project's AGENTS.md, uploads per project,
-// remove rules, a deleted project folder, and the shared helper budget (ProjectSandboxes). There is no default project:
+// Projects over HTTP (Stage 3.0q: split out of server-projects.test.ts): /api/projects*, /api/fs*, sessions per project,
+// the tools in the session's project on this computer (Stage 6.4a, D351: its folder, the commands' HOME, umask 022, no
+// confinement), the project's AGENTS.md, uploads per project, remove rules, a deleted project folder, and the shared
+// helper budget (ProjectSandboxes). There is no default project:
 // a session always needs a project (400 project_required). The server runs with PIAYN_STUB=1 on 127.0.0.1 (random
 // port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects-http.test.ts
@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync, write
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, sh, tool, waitReply } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -156,30 +156,23 @@ describe("projects over HTTP", () => {
     expect(p.lastUsed).toBeGreaterThanOrEqual(a.lastUsed);
   });
 
-  test("tools run in the session's project: pwd, HOME, umask 022, '~' refused, nothing outside is visible", async () => {
+  test("tools run in the session's project on this computer (Stage 6.4a): pwd, HOME the commands' own, umask 022, '~' that HOME, no confinement", async () => {
     expect((await sh(c, sa, "pwd")).output.trim()).toBe(A);
-    expect((await sh(c, sa, "echo $HOME; touch ~/.cache-probe && echo homeok")).output).toContain("/run/piayn/home\nhomeok");
-    expect(readdirIds(join(home, "homes"))).toContain(a.id);
+    const hh = hostHomeOf(home);
+    expect((await sh(c, sa, "echo $HOME; touch ~/.cache-probe && echo homeok")).output).toContain(`${hh}\nhomeok`);
+    expect(existsSync(join(hh, ".cache-probe"))).toBe(true);
+    expect(existsSync(join(home, "homes", a.id))).toBe(false); // (no scratch HOME of its own any more)
     expect((await sh(c, sa, "echo hi > made-by-bash.txt; mkdir -p d1")).status).toBe("done");
     expect(mode(join(A, "made-by-bash.txt"))).toBe("644");
     expect(mode(join(A, "d1"))).toBe("755");
     expect((await tool(c, sa, "write", { path: "made-by-write.txt", content: "w\n" })).status).toBe("done");
     expect(mode(join(A, "made-by-write.txt"))).toBe("644");
+    writeFileSync(join(hh, "x.txt"), "in the commands' HOME\n");
     const tilde = await tool(c, sa, "read", { path: "~/x.txt" });
-    expect(tilde.status).toBe("error");
-    expect(tilde.output).toContain("relative to the project");
-    // escapes from A: project B, PIAYN_HOME, the real ~/.ssh, by bash and by the file tools
-    const out = (await sh(c, sa, `cat ${B}/b-secret.txt; ls ${B}; ls ${home}; cat ${home}/data/projects.json; cat ${testHome}/.ssh/id_test; echo END`)).output;
-    expect(out).toContain("END");
-    for (const leak of ["PROJECT-B-ONLY", "projects.json\n", "\"projects\"", "SSH-PRIVATE"]) expect([leak, out.includes(leak)]).toEqual([leak, false]);
-    for (const p of [join(B, "b-secret.txt"), join(home, "data", "projects.json"), join(testHome, ".ssh", "id_test"), "../projB/b-secret.txt"]) {
-      const r = await tool(c, sa, "read", { path: p });
-      expect([p, r.status]).toEqual([p, "error"]);
-      expect(r.output).not.toContain("PROJECT-B-ONLY");
-    }
-    // a symlink planted in A that points at B is not followed by the file tools, and shows nothing in bash
-    expect((await sh(c, sa, `ln -s ${B} toB; cat toB/b-secret.txt; echo END`)).output).not.toContain("PROJECT-B-ONLY");
-    expect((await tool(c, sa, "read", { path: "toB/b-secret.txt" })).status).toBe("error");
+    expect([tilde.status, String(tilde.output).includes("in the commands' HOME")]).toEqual(["done", true]);
+    // paths outside the project are the host's, by bash and by the file tools (D348: the agent has the owner's rights)
+    expect((await sh(c, sa, `cat ${B}/b-secret.txt`)).output).toContain("PROJECT-B-ONLY");
+    expect(String((await tool(c, sa, "read", { path: "../projB/b-secret.txt" })).output)).toContain("PROJECT-B-ONLY");
   }, 120000);
 
   test("the project's AGENTS.md is in the system prompt (project_context, masked); a project without one has none", async () => {
@@ -254,7 +247,7 @@ describe("ProjectSandboxes: per-project pools, shared helper budget", () => {
     const PA = join(tmp, "psbA"), PB = join(tmp, "psbB");
     mkdirSync(PA, { recursive: true });
     mkdirSync(PB, { recursive: true });
-    const sbs = new ProjectSandboxes({ runDir: run, pgids: join(run, "pgids"), helperJs, net: "off", homesDir: join(tmp, "psb", "homes"), budget: 3, poolMax: 2, poolIdle: 1 });
+    const sbs = new ProjectSandboxes({ runDir: run, pgids: join(run, "pgids"), helperJs, hostHome: testHome, budget: 3, poolMax: 2, poolIdle: 1 });
     try {
       const a = sbs.get({ id: "paaaaaaaaaa", path: PA });
       const b = sbs.get({ id: "pbbbbbbbbbb", path: PB });
@@ -272,10 +265,10 @@ describe("ProjectSandboxes: per-project pools, shared helper budget", () => {
       expect(rs.every((r) => r?.ok)).toBe(true);
       expect(peak).toBeLessThanOrEqual(3);
       expect(Date.now() - t0).toBeGreaterThanOrEqual(1100); // the fourth call had to wait for a helper
-      // the helpers see their own root only
+      // (Stage 6.4a: the helpers run on this computer, any path)
       const la = await a.fs.call("listDir", [PA]);
       const lb = await a.fs.call("listDir", [PB]);
-      expect([la.ok, lb.ok]).toEqual([true, false]);
+      expect([la.ok, lb.ok]).toEqual([true, true]);
       expect(sbs.pools).toBe(2);
     } finally {
       const pids = sbs.helperPids();

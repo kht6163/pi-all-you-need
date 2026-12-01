@@ -140,11 +140,13 @@ describe("the archify tool over HTTP", () => {
     const other = await call({ type: "workflow", name: "from-docs", candidatePath: join(P, "docs", "flow.json") });
     expect([other.archify?.gates, other.archify?.artifact]).toEqual([DELIVERED, join(folder, "from-docs", "from-docs.html")]);
     expect(readFileSync(join(folder, "from-docs", "candidate.json"), "utf8")).toBe(readFileSync(EXAMPLE, "utf8"));
-    // a file outside the project: the session's file tools cannot read it, nor can the tool
+    // a file outside the project: the session's file tools read it (Stage 6.4a, D351: not confined), and so does the tool
     mkdirSync(OUT, { recursive: true });
     writeFileSync(join(OUT, "flow.json"), readFileSync(EXAMPLE));
     const out = await call({ type: "workflow", name: "from-out", candidatePath: join(OUT, "flow.json") });
-    expect([out.status, String(out.output).slice(0, 40)]).toEqual(["error", "Not run: candidatePath could not be read"]);
+    expect([out.archify?.gates, out.archify?.artifact]).toEqual([DELIVERED, join(folder, "from-out", "from-out.html")]);
+    const missing = await call({ type: "workflow", name: "from-gone", candidatePath: join(OUT, "gone.json") });
+    expect([missing.status, String(missing.output).slice(0, 40)]).toEqual(["error", "Not run: candidatePath could not be read"]);
     // repoRoot: a folder of the project (bound read-only for the evidence check); one outside it is refused
     const repo = await call({ type: "workflow", name: "with-repo", candidate: readFileSync(EXAMPLE, "utf8"), repoRoot: P });
     expect(String(repo.output)).toStartWith("finalize workflow: ");

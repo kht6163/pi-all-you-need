@@ -17,9 +17,9 @@ import { hostArgv, hostRun, hostSpawn, pdeathArgs, SETPRIV } from "../src/host-l
 import { reapProcessGroups } from "../src/reap.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
-import { client, runTools, type Client } from "./helpers/http.ts";
+import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, waitLog, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-host-launch-");
@@ -319,4 +319,30 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     expect([r.status, String(r.output).length > 100]).toEqual(["done", true]);
     expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 130_000);
+
+  // (Stage 6.4a, D351) every local project runs on this computer, whatever the host-mode switch and its setting say
+  test("with the host-projects switch off, a project never set off runs its bash, file tools, \"!cmd\" and the server's git on this computer; bwrap never asked", async () => {
+    expect((await c.post("/api/extensions", { id: "host-projects", on: false })).status).toBe(200);
+    const plain = join(tmp, "plain");
+    mkdirSync(plain, { recursive: true });
+    gitIn(plain, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(plain, "tracked.md"), "one\n");
+    gitIn(plain, ["add", "-A"]);
+    gitIn(plain, ["commit", "-qm", "init"]);
+    const p = await c.post("/api/projects", { path: plain });
+    expect([p.status, p.j.sandbox]).toEqual([201, { set: false, active: false, reason: "switch_off" }]);
+    const id = String((await c.post("/api/sessions", { projectId: p.j.id })).j.id);
+    const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: "readlink /proc/self/ns/pid; echo \"HOME=$HOME\"; pwd; hostname" })}`);
+    const out = String(b.output);
+    expect([b.status, out.includes(readlinkSync("/proc/self/ns/pid")), out.includes(`HOME=${hostHomeOf(home)}`), out.includes(plain), out.includes("piayn-sandbox")]).toEqual(["done", true, true, true, false]);
+    const [w] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: "tracked.md", content: "two\n" })}`);
+    expect([w.status, readFileSync(join(plain, "tracked.md"), "utf8")]).toEqual(["done", "two\n"]);
+    // the server's own git (the tree's change marks) and "!cmd" (the session's shell, src/shell.ts)
+    const st = await c.get(`/api/sessions/${id}/tree/status`);
+    expect([st.status, st.j.git, st.j.files]).toEqual([200, true, [{ path: "tracked.md", status: "M" }]]);
+    expect((await c.post(`/api/sessions/${id}/shell`, { command: "readlink /proc/self/ns/pid", context: false })).status).toBe(202);
+    const card = await pollState(c, id, (x) => !x.shell && (x.items ?? []).find((i: any) => i.type === "shell" && i.status === "done"), { what: "the !cmd card" });
+    expect([card.code, card.output]).toEqual([0, `${readlinkSync("/proc/self/ns/pid")}\n`]);
+    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
+  }, 60_000);
 });

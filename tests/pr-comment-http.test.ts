@@ -12,7 +12,8 @@
 //   (prc_gh_refused); HTTP 502 -> unknown (prc_unknown, no Post button left); an answer naming an /issues/ address ->
 //   unknown; the repository replaced (another id) -> 409 prc_moved {what: "id"} with no write;
 // - a second project holding gh's config folder: 409 gh_unsafe_project, still pending, no gh run;
-// - the sandbox cannot reach the route (the proxy refuses loopback); a removed project's repositories are forgotten.
+// - a removed project's repositories are forgotten. (Stage 6.4a, D351: the tools' commands run on this computer and
+//   can reach the server like any local program, D348: the sandbox's check went.)
 // Run: bun test tests/pr-comment-http.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -188,13 +189,9 @@ describe.skipIf(!hasGit)("PR comment over HTTP (fake gh)", () => {
     expect((await c.post(`/api/projects/${qid}/remove`, {})).status).toBe(200);
   }, 40_000);
 
-  test("the sandbox cannot reach the route (the proxy refuses loopback); a removed project's repositories are forgotten", async () => {
+  test("a removed project's repositories are forgotten", async () => {
     const id = await mk();
-    await propose(id, { body: "From the sandbox?", pr: "51" });
-    const [p] = await list(id);
-    const t = await sh(c, id, `curl -sS -m 5 -o /dev/null -w 'code=%{http_code}' -X POST -H 'content-type: application/json' -H 'origin: ${s.base}' --data '{"action":"post","id":${p.id},"expect":"${p.hash}"}' http://127.0.0.1:${s.port}/api/sessions/${id}/pr-comment; echo " rc=$?"`);
-    expect(t.output).not.toContain("code=200");
-    expect(t.output).toMatch(/code=(000|403)/);
+    await propose(id, { body: "Before the project goes", pr: "51" });
     expect((await list(id))[0].status).toBe("pending");
     const file = join(home, "data", "pr-comment.json");
     expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).projects)).toContain(pid);

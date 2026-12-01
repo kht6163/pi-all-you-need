@@ -307,17 +307,15 @@ export async function serve(opts: ServeOptions) {
     }
     try { proxy = await startProxy(proxySocket, proxyLog, { allowHost, onDeny: (target, reason) => log(`sandbox proxy denied ${target}: ${reason}`) }); } catch (e: any) { lock.release(); throw new Error(`sandbox proxy: ${e.message}`); }
   } else rmSync(proxySocket, { force: true });
-  // File tools run their I/O in a helper inside the same sandbox (no network), bundled once per start. One sandbox (shell
-  // script + helper pool) per project, created on first use (project-sandbox.ts).
+  // File tools run their I/O in a helper on this computer (fs-helper.js, bundled once per start). One entry (shell
+  // script + helper pool) per project, created on first use (project-sandbox.ts; Stage 6.4a, D351: every local project
+  // runs on this computer, as a host-mode project did).
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
-  // (Stage 4.7c, D220) whether a project runs without the sandbox: decided from the stored project (never the object a
-  // caller passes), so a special sandbox (Archify, design, PiP) or a stale copy never flips a project's mode; set below,
-  // once the switches exist (no sandbox is handed out before)
+  // (Stage 4.7c, D220) the host-mode decision: its rows and route stay until wave 6.5, it changes nothing here (6.4a)
   let hostModes: HostModes | undefined;
-  const hostMode = (p: { id: string; path: string }) => { const cur = projects.get(p.id); return !!cur && !cur.host && cur.path === p.path && hostModes?.active(cur) === true; };
-  const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of host-mode commands (PIAYN_HOST_HOME: another one, tests)
-  const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l), hostMode, hostHome });
+  const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of the projects' commands (PIAYN_HOST_HOME: another one, tests)
+  const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
   const backends = new Backends(sandboxes);
   let sshRemote: SshRemote | undefined; // the SSH feature's remote projects (Stage 3.9e; set where its routes are registered)
@@ -356,7 +354,7 @@ export async function serve(opts: ServeOptions) {
     const contextRoot = t.cwd !== undefined ? worktreeRootOf(p.path, t.cwd) : undefined;
     // a team member's folder inside a worktree that is gone (Stage 3.8f): the worktree's top, not the project root's checkout
     const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
-    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), ...(sb.unsandboxed ? { unconfined: true } : {}), log: (l) => log(`[${p.id}] ${l}`) });
+    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), unconfined: true, log: (l) => log(`[${p.id}] ${l}`) });
   };
   /**
    * After a session is deleted: its worktree folder goes (forced; git prunes its record), its branch stays. Best effort:
@@ -416,14 +414,6 @@ export async function serve(opts: ServeOptions) {
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
   hostModes = createHostModes({ isEnabled: () => extensions.isEnabled(HOST_PROJECTS_EXTENSION), projects: () => projects.list(), data: paths.data, home: hostHome });
-  // the switch changed: every project set to run without the sandbox starts again in its new mode at once (its pool,
-  // its language servers, background tasks and the commands it runs on this computer, the agent's bash too, stop)
-  let hostSwitch = extensions.isEnabled(HOST_PROJECTS_EXTENSION);
-  extensions.onChange((v) => {
-    if (v.id !== HOST_PROJECTS_EXTENSION || v.on === hostSwitch) return;
-    hostSwitch = v.on;
-    for (const p of projects.list()) if (p.sandboxOff) sandboxes.release(p.id);
-  });
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
   setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });

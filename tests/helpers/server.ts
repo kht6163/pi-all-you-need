@@ -3,7 +3,6 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { reapHostSessions } from "../../src/reap.ts";
-import { reapOrphanSandboxes } from "../../src/sandbox-orphans.ts";
 import { ROOT, SESSION_VARS } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
@@ -71,21 +70,19 @@ export type ServerOptions = {
 const ATTEMPTS = 3;
 
 /**
- * (Stage 5.8i, D314) Once a test server has exited, however it ended (stop(), a test's own kill, a crash, a failed
- * start): the sandboxes it left with PPID 1 (a sandbox's pid 1 that was setting up when it died; src/sandbox-orphans.ts
- * says which are its home's). A server's next start on the same home kills them, but a test home is never started
- * again. Registered right after the spawn, so it runs before stop() (or any later await of `exited`) goes on.
- * (Stage 6.3c, wave 6.3 T0) And the sessions its host-mode projects' shells left running (src/host-shell.ts
- * hostShellScript: a background child once its command's shell has ended), recorded in
- * <home>/data/run/pgids/host/<project id>/<pid>: the server kills them when it stops (ProjectSandboxes.stop) and its
- * next start does (src/reap.ts reapProcessGroups), but not a server that died outright (SIGKILL, a crash):
- * reapHostSessions kills them here as that next start would (never this test process's own session or group).
+ * (Stage 6.3c, wave 6.3 T0) Once a test server has exited, however it ended (stop(), a test's own kill, a crash, a
+ * failed start): the sessions its projects' shells left running (src/host-shell.ts hostShellScript: a background child
+ * once its command's shell has ended), recorded in <home>/data/run/pgids/host/<project id>/<pid>. The server kills them
+ * when it stops (ProjectSandboxes.stop) and its next start does (src/reap.ts reapProcessGroups), but not a server that
+ * died outright (SIGKILL, a crash), and a test home is never started again: reapHostSessions kills them here as that
+ * next start would (never this test process's own session or group). Registered right after the spawn, so it runs
+ * before stop() (or any later await of `exited`) goes on. (Stage 5.8i's sandboxes left with PPID 1 went with the
+ * sandboxes, Stage 6.4a.)
  */
 function reapAfterExit(p: { exited: Promise<unknown> }, home: string): void {
   void p.exited.then(() => {
     let real = resolve(home);
     try { real = realpathSync(home); } catch {} // (the server's own: resolvePaths realpaths the home)
-    try { reapOrphanSandboxes(join(real, "data", "run")); } catch {}
     try { reapHostSessions(join(real, "data", "run", "pgids", "host")); } catch {}
   });
 }

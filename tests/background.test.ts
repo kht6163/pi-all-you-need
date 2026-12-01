@@ -455,6 +455,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
       const kid = /session (\d+)/.exec(spawned)![1];
       const kt = (await until("the kid's task running", () => tasks(kid), (l: any[]) => l.length === 1 && l[0].status === "running"))[0];
       await until("its output", async () => (await c.get(`/api/sessions/${kid}/background/${kt.id}`)).j.text, (t: string) => t.includes("kid-out-3"));
+      await idle(kid); // (its turn ends after the task started: on this computer the task can print before that)
       const all = await tool(lead, "subagent", { action: "list" });
       expect(all).toMatch(new RegExp(`^bg-kid \\(session ${kid}\\): idle\\n  background ${kt.id}: running, for \\S+ · echo kid-out-0; echo kid-out-1; echo kid \\[REDACTED\\]; echo kid-out-3; sleep 30$`, "m"));
       expect(all).not.toContain("kid-out-3\n"); // (no output without a name)

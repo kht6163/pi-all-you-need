@@ -1,6 +1,7 @@
 // Language servers (Stage 3.9p, D176; the wiki's LSP design page): a test server whose shipped servers are the fake
 // one (tests/helpers/lsp.ts), a local git project — the lsp tool's reads, the edit check, lsp_rename, one server per
-// (project, language) running in the project's sandbox with the shipped package's path and the project's folders, a
+// (project, language) running in the project's folder (on this computer, Stage 6.4a) with the shipped package's own
+// path and the project's folders, a
 // worktree session's folder added and removed with the session, a second language, rust-analyzer installed by piayn from a loopback release,
 // a crash and a person's restart, Settings > LSP's list, the switch, plan mode's rule, applyEdits.
 // Run:
@@ -14,7 +15,7 @@ import { client, runTools, tool, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
 import { LspInstance } from "../src/lsp/manager.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -22,7 +23,7 @@ import { readOnlyCall } from "../src/plan.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-lsp-");
-let srv: Srv, c: Client, root = "", pid = "", sid = "";
+let srv: Srv, c: Client, root = "", pid = "", sid = "", packages = "";
 let rust: ReturnType<typeof rustRelease>;
 // (Stage 5.9p) a value the server knows (PIAYN_STUB_SECRET): the lsp tool's cut lines show no part of it
 const SECRET = "lsp.secret.5-9p.0a1b2c3d4e";
@@ -41,7 +42,8 @@ beforeAll(async () => {
   rust = rustRelease(tmp);
   // code mode off: the stub model calls lsp / lsp_rename directly (with code mode on, the default, they are for scripts
   // only: Stage 4.1j, D198)
-  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET }, args: ["--code-mode", "off"] });
+  packages = lspFixture(tmp);
+  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(packages), ...rust.env, PIAYN_STUB_SECRET: SECRET }, args: ["--code-mode", "off"] });
   c = client(srv.base);
   pid = (await c.post("/api/projects", { path: root })).j.id;
   sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
@@ -49,7 +51,7 @@ beforeAll(async () => {
 afterAll(async () => { await srv?.stop(); rust?.close(); });
 
 describe("language servers", () => {
-  test("the lsp tool: definition, references, hover, symbols, workspace symbols, diagnostics; the server in the project's sandbox", async () => {
+  test("the lsp tool: definition, references, hover, symbols, workspace symbols, diagnostics; the server in the project's folder", async () => {
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "src/a.ts" })).output).toBe("function foo  (line 1)");
     const def = await tool(c, sid, "lsp", { action: "definition", path: "src/b.ts", line: 2, symbol: "foo" });
     expect([def.status, def.output]).toEqual(["done", "src/a.ts:1:17  export function foo(x: number) {"]);
@@ -62,10 +64,11 @@ describe("language servers", () => {
     expect((await tool(c, sid, "lsp", { action: "hover", path: "src/b.ts", line: 1, symbol: "bar" })).output).toContain('"bar" is not on line 1');
     expect((await tool(c, sid, "lsp", { action: "symbols", path: ".gitignore" })).output).toContain("no language server for .gitignore");
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "/etc/hostname" })).output).toContain("Not a file of the project");
-    // one server for the project's TypeScript, in its sandbox: the shipped package's path, the scratch HOME, the root
+    // one server for the project's TypeScript, on this computer (Stage 6.4a): the shipped package's own path, the
+    // commands' HOME, the root
     const s = state();
     expect([s.argv[0], s.env.HOME, s.env.LANG, s.cwd, s.init.rootUri, s.init.options.tsserver.path, s.folders])
-      .toEqual(["/run/piayn/lsp/typescript-language-server/lib/cli.mjs", "/run/piayn/home", "C.UTF-8", root, `file://${root}`, "/run/piayn/lsp/typescript/lib", [`file://${root}`]]);
+      .toEqual([join(packages, "typescript-language-server", "lib", "cli.mjs"), hostHomeOf(join(tmp, "home")), "C.UTF-8", root, `file://${root}`, join(packages, "typescript", "lib"), [`file://${root}`]]);
     const list = await servers();
     expect(list).toEqual([expect.objectContaining({ key: `${pid}:typescript`, projectId: pid, serverId: "typescript", server: "typescript-language-server", version: "fake-lsp 1.0", state: "running", folders: [root], openDocs: 2, typescript: "shipped", restarts: 0 })]);
     expect(list[0].memoryMB).toBeGreaterThan(0);
@@ -116,7 +119,7 @@ describe("language servers", () => {
     await poll("the server's folders", () => !state().folders.includes(`file://${wpath}`), { ms: 5000 });
   }, 60_000);
 
-  test("another language is another server; rust-analyzer installed by piayn (downloaded once, checked, bound into the sandbox); a crash, then a person's restart", async () => {
+  test("another language is another server; rust-analyzer installed by piayn (downloaded once, checked, run from its folder); a crash, then a person's restart", async () => {
     writeFileSync(join(root, "m.py"), "def greet(n):\n    return n\nWARN = 1\n");
     expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "m.py" })).output).toBe("m.py:3:1 warning: fake warning: WARN = 1 [fake W1]");
     writeFileSync(join(root, "Cargo.toml"), '[package]\nname = "demo-app"\nedition = "2021"\n');
@@ -125,7 +128,7 @@ describe("language servers", () => {
     const rs = await tool(c, sid, "lsp", { action: "symbols", path: "x.rs" });
     expect([rs.status, rs.output]).toEqual(["done", "function main  (line 1)"]);
     const target = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
-    expect(state().argv[0]).toBe(`/run/piayn/lsp-bin/rust-analyzer-test-1/${target}/rust-analyzer`);
+    expect(state().argv[0]).toBe(join(tmp, "home", "data", "lsp", "bin", "rust-analyzer-test-1", target, "rust-analyzer"));
     // no cargo in the sandbox: piayn described the crate itself (src/lsp/rust-project.ts)
     expect(state().init.options.linkedProjects).toEqual([{ crates: [expect.objectContaining({ display_name: "demo-app", root_module: join(root, "src", "main.rs"), edition: "2021" })] }]);
     expect(existsSync(join(tmp, "home", "data", "lsp", "bin", "rust-analyzer-test-1", target, ".ok"))).toBe(true);

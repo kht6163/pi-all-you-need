@@ -1,10 +1,11 @@
 /**
  * Background tasks on the server side (Stage 3.9v, D180; src/background.ts has the log, the texts and the tool).
  *
- * A task is `bash -c "exec 2>&1\n<command>"` in the session's project sandbox through the project's backend
- * (ProjectBackend.spawn = project-sandbox.ts spawnLong with the project's network: the bwrap layout, environment and
- * folder the agent's bash has; the session's worktree when it has one). Every process it starts lives in the sandbox's
- * pid namespace, so a stop (killSandbox) ends them all. Its output goes through BgOutput (BgTextPipe: escapes
+ * A task is `bash -c "exec 2>&1\n<command>"` in the session's project folder through the project's backend
+ * (ProjectBackend.spawn = project-sandbox.ts spawnLong: on this computer with the environment and folder the agent's
+ * bash has, Stage 6.4a; the session's worktree when it has one). It leads its own process group, so a stop
+ * (killGroup) ends every process that stayed in it; one that left (setsid) is the project's session reaper's and the
+ * service's (D350). Its output goes through BgOutput (BgTextPipe: escapes
  * stripped, known secrets masked; each write shown at once, 3.9z3 — a secret split across writes may show) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
  * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"); Stage 4.9k (D255) one that prints
  * nothing for its quiet limit (the start's quietMinutes, else the setting's, default 60, 0: none; src/background.ts

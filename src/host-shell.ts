@@ -2,11 +2,21 @@
 // stay when the sandbox goes): the tool environment (toolEnv: the bash tool's, run()'s and spawnLong()'s, the base of a
 // host-mode command's, src/host-mode.ts), a host-mode project's shell script (hostShellScript, its pidfile folder
 // hostPidDir, its entry entry-host.sh) and the parent-death prefix of what the server starts (pdeathPrefix).
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// shellQuote: any string as one shell word (single quotes); ENTRY_HOST_SH: entry-host.sh (src/sandbox.ts writeSandboxFiles writes it)
+// shellQuote: any string as one shell word (single quotes); ENTRY_HOST_SH: entry-host.sh (writeHostFiles writes it)
 export { ENTRY_HOST_SH, q as shellQuote };
+
+/**
+ * (Stage 6.4a) The run folder (700), the pidfile folder (700) and entry-host.sh, which every project's shell script
+ * runs (src/project-sandbox.ts ProjectSandboxes).
+ */
+export function writeHostFiles(runDir: string, pgidDir: string): void {
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  mkdirSync(pgidDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(runDir, "entry-host.sh"), ENTRY_HOST_SH, { mode: 0o700 });
+}
 
 export const TOOL_ENV_ALLOWLIST = ["PATH", "HOME", "LANG", "TERM", "TZ"] as const;
 

@@ -1,7 +1,7 @@
 // What the server does with a project's folder, behind one seam (Stage 3.9b2, D164; the wiki's SSH remote projects design
 // §7.1): run a command there, call the file helper there, find the root's real path and confine a path to it, tell what
-// is at a path. A local project's backend is its ProjectSandbox (src/project-sandbox.ts: the bwrap sandbox, the helper
-// pool, host realpath checks — exactly what the server did before); an SSH remote project's (3.9e) does the same on its
+// is at a path. A local project's backend is its ProjectSandbox (src/project-sandbox.ts: its commands on this computer
+// since Stage 6.4a, the helper pool, host realpath checks); an SSH remote project's (3.9e) does the same on its
 // host. Code that works on a project's files takes a ProjectBackend, never a sandbox or a host path check of its own, so
 // a remote project goes through the same lines. Types only here, plus Backends (the one place a project gets its backend).
 import { ProjectError, type Project } from "./projects.ts";
@@ -53,13 +53,13 @@ export interface ProjectBackend {
   shell?(command: string): string[];
   batch?: RemoteBatch;
   /**
-   * A long-lived process in the project's folder with piped stdio (Stage 3.9p: a language server; local: the sandbox,
+   * A long-lived process in the project's folder with piped stdio (Stage 3.9p: a language server; local:
    * src/project-sandbox.ts spawnLong; an SSH host: the run mode, Stage 3.9q). Absent: the backend has none.
    */
-  spawn?(argv: readonly string[], opts?: { cwd?: string; env?: Record<string, string>; net?: boolean }): Promise<LongProc>; // (net: Stage 3.9v, a local project's background task: the project's network mode)
+  spawn?(argv: readonly string[], opts?: { cwd?: string; env?: Record<string, string>; net?: boolean }): Promise<LongProc>; // (net: Stage 3.9v; a local command has this computer's network whatever it says, Stage 6.4a)
   /**
    * Where the language servers piayn ships are for this backend's processes (Stage 3.9p, src/lsp/bundle.ts): the
-   * runtime that runs them and the folder holding the packages (local: the sandbox's bun and LSP_MOUNT; an SSH host:
+   * runtime that runs them and the folder holding the packages (local: the server's bun and the packages' folder; an SSH host:
    * its helper's runtime and the installed archive, made on the first call). Absent: no shipped servers there.
    */
   lspHost?(): Promise<{ runtime: string; bundle: string; env?: Record<string, string> }>;

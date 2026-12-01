@@ -65,7 +65,7 @@ export async function testHostSandbox(root: string) {
   // (loaded here: a file of testSandbox's alone does not load the server's project modules, which register a switch)
   const { hostToolEnv } = await import("../../src/host-mode.ts");
   const { ProjectSandboxes } = await import("../../src/project-sandbox.ts");
-  const sbs = new ProjectSandboxes({ runDir, pgids, helperJs, net: "off", homesDir: join(home, "homes"), hostMode: () => true, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  const sbs = new ProjectSandboxes({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   afterAll(() => sbs.stop());
   const project = { id: HOST_SANDBOX_PROJECT, path: realpathSync(ws) };
   const sb = sbs.get(project);

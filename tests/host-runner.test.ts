@@ -1,0 +1,433 @@
+// The projects' runner (Stage 6.4a, D351, src/project-sandbox.ts: every local project's tools run on this computer, the
+// way a host-mode project's did since Stage 4.7c): what tests/sandbox-run.test.ts, sandbox-launch.test.ts,
+// sandbox-run-kill.test.ts and host-mode.test.ts's "ProjectSandboxes in host mode" checked of the server's own commands,
+// now on the host. A project's entry: its shell script (its own session recorded under data/run/pgids/host/<id>,
+// exactly hostToolEnv's environment: no variable of the server's), its file helper on this computer, the file tools'
+// paths not confined; run(): argv as it is (no shell parses it), the cwd inside the project root, exit codes, stdin,
+// the per-stream cap, stdoutTo (Stage 3.5c), timeout / abort / release() killing the whole process group (right after
+// the spawn too), the grace a killed run waits for output a process outside the group holds; spawnLong(); the launch
+// checks run() and spawnLong() share (Stage 5.5h); git() with its fixed safety options and no global config (Stage
+// 4.7h). HOME is always a temporary folder: no test runs anything with the developer's real HOME. Run:
+//   bun test tests/host-runner.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
+import { git, GIT_SAFE_ARGS, gitSafeEnv, ProjectSandboxes, run, RUN_KILL_GRACE_MS, spawnLong, type ProjectSandbox, type RunResult } from "../src/project-sandbox.ts";
+import { createConfinedEnv } from "../src/confined-env.ts";
+import { buildFsHelper } from "../src/fs-pool.ts";
+import { hostPidDir, hostShellScript } from "../src/host-shell.ts";
+import { reapProcessGroups } from "../src/reap.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-runner-");
+const OUR_PIDNS = readlinkSync("/proc/self/ns/pid");
+const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
+const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^\S+ \S+ Z/.test((() => { try { return readFileSync(`/proc/${pid}/stat`, "utf8").replace(/\(.*\)/, "x"); } catch { return "1 x Z"; } })());
+/** The live sleeps whose argument is `part` (not a shell whose command line names it). */
+const withMark = (part: string) => readdirSync("/proc").filter((n) => /^\d+$/.test(n) && alive(Number(n))).filter((n) => { try { return readFileSync(`/proc/${n}/cmdline`, "utf8") === `sleep\0${part}\0`; } catch { return false; } }).map(Number);
+const until = (f: () => boolean, ms: number, what: string) => poll(what, f, { ms, every: 15 });
+
+const runDir = join(tmp, "run"), pgids = join(runDir, "pgids"), hostHome = join(tmp, "hosthome"), outside = join(tmp, "outside");
+const P = join(tmp, "proj");
+for (const d of [pgids, hostHome, outside, join(P, "sub", "deep")]) mkdirSync(d, { recursive: true });
+writeFileSync(join(P, "hello.txt"), "hi\n");
+const proj = { id: "prunaaaaaaa", path: realpathSync(P) };
+let sbs: ProjectSandboxes, sb: ProjectSandbox;
+beforeAll(async () => {
+  const helperJs = join(runDir, "fs-helper.js");
+  await buildFsHelper(helperJs, true);
+  process.env.HOSTRUN_LEAK = "leaked"; // a server variable that must not reach a command
+  sbs = new ProjectSandboxes({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  sb = sbs.get(proj);
+});
+afterAll(() => { sbs?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
+
+describe("a project's entry", () => {
+  test("run(): on this computer (our pid namespace), in the folder, exactly the project's environment (HOME the given one, none of the server's), umask 022; the shell script names no bwrap", async () => {
+    expect(sb.env.HOME).toBe(hostHome);
+    const r = await run(sb, ["bash", "-c", 'readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME LEAK=${HOSTRUN_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo new > made.txt'], { env: { EXTRA_VAR: "x y" } });
+    const [ns, pwd, vars, names] = r.stdout.trim().split("\n");
+    expect([r.code, ns, pwd, vars]).toEqual([0, OUR_PIDNS, proj.path, `HOME=${hostHome} LEAK=none PIAYN=0`]);
+    expect(Object.keys(sb.env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME"].includes(k))).toEqual([]);
+    expect(names!.trim().split(" ").filter((n) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(n)).sort()).toEqual([...Object.keys(sb.env), "EXTRA_VAR"].sort());
+    expect([readFileSync(join(P, "made.txt"), "utf8"), mode(join(P, "made.txt"))]).toEqual(["new\n", "644"]);
+    expect(readFileSync(sb.shellPath, "utf8")).not.toContain("bwrap");
+    expect(await sb.lspHost!()).toMatchObject({ runtime: process.execPath }); // the server's bun, the packages' own folder
+    expect((await sb.lspHost!()).bundle).not.toStartWith("/run/piayn");
+  });
+
+  test("argv is passed as it is: no shell expansion, quoting or command chaining; by id, by project; bad argv and env refused", async () => {
+    const args = ["$HOME", "; touch pwned", "`id`", "$(id)", "a'b\"c", "*", "", "--x"];
+    expect(await run(sb, ["printf", "%s|", ...args])).toEqual({ code: 0, stdout: args.map((a) => `${a}|`).join(""), stderr: "", truncated: false, timedOut: false });
+    expect(existsSync(join(P, "pwned"))).toBe(false);
+    expect((await sbs.run(proj.id, ["echo", "by id"])).stdout).toBe("by id\n");
+    expect((await sbs.run(proj, ["echo", "by project"])).stdout).toBe("by project\n");
+    await expect(sbs.run("pnosuchproj", ["true"])).rejects.toThrow(/no sandbox/); // a rejection, not a synchronous throw
+  });
+
+  test("the launch checks run() and spawnLong() share (Stage 5.5h): the same refusals, and each one's order", async () => {
+    writeFileSync(join(P, "file.txt"), "x");
+    const why = async (p: Promise<unknown>) => { try { await p; return "started"; } catch (e: any) { return String(e?.message); } };
+    const cases: [string, string[], Record<string, any>][] = [
+      ["no argv", [], {}], ["empty name", [""], {}], ["NUL", ["echo", "a\0b"], {}], ["not a string", [1 as any], {}],
+      ["option as name", ["-c", "env"], {}], ["-a", ["-a", "x", "true"], {}], ["= with env", ["X=1"], { env: { A: "1" } }],
+      ["bad env name", ["true"], { env: { "A-B": "1" } }], ["NUL env value", ["true"], { env: { A: "a\0" } }],
+      ["outside", ["true"], { cwd: ".." }], ["absolute outside", ["true"], { cwd: "/etc" }],
+      ["missing folder", ["true"], { cwd: "missing" }], ["a file", ["true"], { cwd: "file.txt" }],
+      ["= with env, missing folder", ["X=1"], { env: { A: "1" }, cwd: "missing" }],
+      ["bad env, missing folder", ["true"], { env: { "A-B": "1" }, cwd: "missing" }], ["option, bad env", ["-x"], { env: { "A-B": "1" } }],
+    ];
+    const got: Record<string, [string, string]> = {};
+    for (const [name, argv, opts] of cases) got[name] = [await why(run(sb, argv, opts)), await why(spawnLong(sb, argv, opts))];
+    expect(got).toEqual({
+      "no argv": ["invalid argv", "invalid argv"], "empty name": ["invalid argv", "invalid argv"], "NUL": ["invalid argv", "invalid argv"],
+      "not a string": ["invalid argv", "invalid argv"], "option as name": ["invalid argv", "invalid argv"], "-a": ["invalid argv", "invalid argv"],
+      "= with env": ["invalid argv", "invalid argv"],
+      "bad env name": ["invalid environment variable: A-B", "invalid environment variable: A-B"],
+      "NUL env value": ["invalid environment variable: A", "invalid environment variable: A"],
+      "outside": ["path outside the project: ..", "path outside the project: .."],
+      "absolute outside": ["path outside the project: /etc", "path outside the project: /etc"],
+      "missing folder": ["not a folder in the project: missing", "not a folder in the project: missing"],
+      "a file": ["not a folder in the project: file.txt", "not a folder in the project: file.txt"],
+      // run checks "=" after the cwd (and only with an env); spawnLong with the argv
+      "= with env, missing folder": ["not a folder in the project: missing", "invalid argv"],
+      "bad env, missing folder": ["invalid environment variable: A-B", "invalid environment variable: A-B"],
+      "option, bad env": ["invalid argv", "invalid argv"],
+    });
+    expect(sb.running.size).toBe(0);
+  });
+
+  test("cwd: the root by default, a folder inside it (a link inside resolved), never outside (.., absolute, a link out)", async () => {
+    expect((await run(sb, ["pwd"])).stdout).toBe(`${proj.path}\n`);
+    expect((await run(sb, ["pwd"], { cwd: "sub/deep" })).stdout).toBe(`${join(proj.path, "sub", "deep")}\n`);
+    expect((await run(sb, ["pwd"], { cwd: join(proj.path, "sub") })).stdout).toBe(`${join(proj.path, "sub")}\n`);
+    symlinkSync(tmp, join(P, "out-link"));
+    symlinkSync(join(P, "sub"), join(P, "in-link"));
+    expect((await run(sb, ["pwd"], { cwd: "in-link" })).stdout).toBe(`${join(proj.path, "sub")}\n`);
+    for (const bad of ["..", "/etc", tmp, "out-link", "sub/../../run"]) await expect(run(sb, ["pwd"], { cwd: bad })).rejects.toThrow(/outside the project/);
+  });
+
+  test("exit codes, stderr, a missing command, stdin (else /dev/null)", async () => {
+    expect(await run(sb, ["bash", "-c", "echo out; echo err >&2; exit 3"])).toEqual({ code: 3, stdout: "out\n", stderr: "err\n", truncated: false, timedOut: false });
+    const missing = await run(sb, ["no-such-command-xyz"]);
+    expect([missing.code, missing.stderr.includes("no-such-command-xyz")]).toEqual([127, true]);
+    expect((await run(sb, ["cat"], { stdin: "line 1\nline 2\n" })).stdout).toBe("line 1\nline 2\n");
+    expect((await run(sb, ["cat"], { stdin: new Uint8Array([104, 105]) })).stdout).toBe("hi");
+    expect((await run(sb, ["cat"])).stdout).toBe("");
+  });
+
+  test("output cap per stream: truncated, the exit status kept, UTF-8 decoded from bytes; keepTail", async () => {
+    const r = await run(sb, ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' a; echo e >&2"], { maxBytes: 1000 });
+    expect([r.code, r.stdout, r.stderr, r.truncated]).toEqual([0, "a".repeat(1000), "e\n", true]);
+    const u = await run(sb, ["printf", "%s", "가나다"], { maxBytes: 4 }); // 3 bytes each: the cut second one becomes U+FFFD
+    expect([u.stdout, u.truncated]).toEqual(["가�", true]);
+    expect((await run(sb, ["printf", "%s", "가나다"], { maxBytes: 9 })).truncated).toBe(false);
+    const tl = await run(sb, ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' a; echo END"], { maxBytes: 1000, keepTail: true });
+    expect([tl.code, tl.stdout.length, tl.stdout.endsWith("aaaEND\n"), tl.truncated]).toEqual([0, 1000, true, true]);
+    const small = await run(sb, ["printf", "%s", "short"], { maxBytes: 1000, keepTail: true });
+    expect([small.stdout, small.truncated]).toEqual(["short", false]);
+  });
+
+  test("stdoutTo (Stage 3.5c): stdout bytes into a new host file, mode 600, capped by a kill; stderr as before; refusals leave no file", async () => {
+    const out = join(tmp, "sink");
+    mkdirSync(out, { recursive: true });
+    const all = new Uint8Array(256).map((_, i) => i);
+    const f1 = join(out, "all.bin");
+    expect(await run(sb, ["bash", "-c", "cat; echo e >&2"], { stdin: all, stdoutTo: f1 })).toEqual({ code: 0, stdout: "", stderr: "e\n", truncated: false, timedOut: false });
+    expect([new Uint8Array(readFileSync(f1)), mode(f1)]).toEqual([all, "600"]);
+    const big = Buffer.alloc(3 * 1024 * 1024);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 7 + (i >> 11)) & 0xff;
+    const f2 = join(out, "big.bin");
+    expect(await run(sb, ["cat"], { stdin: big, stdoutTo: f2, maxBytes: big.length })).toMatchObject({ code: 0, truncated: false });
+    expect(readFileSync(f2).equals(big)).toBe(true);
+    // stderr beside a sink keeps at most RUN_MAX_BYTES (1 MiB) and is cut silently: truncated is about the file alone
+    const f2e = join(out, "err.bin");
+    const re = await run(sb, ["bash", "-c", "printf out; head -c 1100000 /dev/zero | tr '\\0' e >&2"], { stdoutTo: f2e, maxBytes: 4 * 1024 * 1024 });
+    expect([re.code, re.stderr.length, re.truncated, readFileSync(f2e, "utf8")]).toEqual([0, 1024 * 1024, false, "out"]);
+    // past the cap: the command (which would never end by itself) is killed, the file holds exactly the cap
+    const f3 = join(out, "cap.bin");
+    const t0 = Date.now();
+    expect(await run(sb, ["yes"], { stdoutTo: f3, maxBytes: 1000, timeoutMs: 20000 })).toMatchObject({ code: null, stdout: "", truncated: true, timedOut: false });
+    expect([Date.now() - t0 < 5000, readFileSync(f3, "utf8")]).toEqual([true, "y\n".repeat(500)]);
+    const f4 = join(out, "fail.bin");
+    expect(await run(sb, ["bash", "-c", "printf head; exit 3"], { stdoutTo: f4 })).toMatchObject({ code: 3, stdout: "", truncated: false });
+    expect(readFileSync(f4, "utf8")).toBe("head");
+    // refused before anything runs: an existing file (left as it was), a link (even a dangling one: never followed),
+    // a relative path, keepTail, an aborted signal, a bad cwd; a refused run creates no file
+    const ran = join(P, `sink-ran-${TAG}`);
+    const touch = ["bash", "-c", `touch ${ran}`];
+    await expect(run(sb, touch, { stdoutTo: f1 })).rejects.toThrow(/EEXIST/);
+    expect(new Uint8Array(readFileSync(f1))).toEqual(all);
+    symlinkSync(join(out, "link-target"), join(out, "link"));
+    await expect(run(sb, touch, { stdoutTo: join(out, "link") })).rejects.toThrow(/EEXIST/);
+    expect(existsSync(join(out, "link-target"))).toBe(false);
+    await expect(run(sb, touch, { stdoutTo: "rel.bin" })).rejects.toThrow(/invalid stdoutTo/);
+    await expect(run(sb, touch, { stdoutTo: join(out, "tail.bin"), keepTail: true })).rejects.toThrow(/keepTail/);
+    const ac = new AbortController();
+    ac.abort();
+    await expect(run(sb, touch, { stdoutTo: join(out, "ab.bin"), signal: ac.signal })).rejects.toThrow(/aborted/);
+    await expect(run(sb, touch, { stdoutTo: join(out, "cwd.bin"), cwd: "missing" })).rejects.toThrow(/not a folder/);
+    expect(["tail.bin", "ab.bin", "cwd.bin"].map((f) => existsSync(join(out, f)))).toEqual([false, false, false]);
+    expect([existsSync(ran), sb.running.size]).toEqual([false, 0]);
+  });
+
+  test.skipIf(!existsSync("/usr/bin/prlimit"))("stdoutTo: a write error (file size limit) kills the command and rejects at once", async () => {
+    // a child process under RLIMIT_FSIZE (SIGXFSZ ignored): its writes past the limit come back short, then EFBIG, as on
+    // a full disk; the endless command must be killed then, not left blocked on a full pipe until its timeout
+    const dir = join(tmp, `efbig-${TAG}`);
+    mkdirSync(join(dir, "proj"), { recursive: true });
+    const LIMIT = 4 * 1024 * 1024;
+    const src = join(import.meta.dir, "..", "src");
+    writeFileSync(join(dir, "child.ts"), `
+      import { mkdirSync, statSync } from "node:fs";
+      import { join } from "node:path";
+      import { buildFsHelper } from ${JSON.stringify(join(src, "fs-pool.ts"))};
+      import { ProjectSandboxes, run } from ${JSON.stringify(join(src, "project-sandbox.ts"))};
+      process.on("SIGXFSZ", () => {});
+      const d = ${JSON.stringify(dir)}, runDir = join(d, "run");
+      mkdirSync(join(runDir, "pgids"), { recursive: true });
+      await buildFsHelper(join(runDir, "fs-helper.js"), true);
+      const sbs = new ProjectSandboxes({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: d, hostEnv: () => ({ PATH: ${JSON.stringify(HOST_PATH)}, HOME: d }) });
+      const sb = sbs.get({ id: "prunefbigaa", path: join(d, "proj") });
+      const f = join(d, "out.bin"), t0 = Date.now();
+      let res;
+      try { res = { result: await run(sb, ["yes"], { stdoutTo: f, maxBytes: ${16 * LIMIT}, timeoutMs: 20000 }) }; }
+      catch (e) { res = { error: String(e?.code ?? e?.message) }; }
+      console.log(JSON.stringify({ ...res, ms: Date.now() - t0, size: statSync(f).size, running: sb.running.size }));
+      sbs.stop();
+    `);
+    const p = Bun.spawn(["/usr/bin/prlimit", `--fsize=${LIMIT}`, process.execPath, join(dir, "child.ts")], { stdout: "pipe", stderr: "pipe", env: process.env });
+    const [outText, errText, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    expect({ code, err: code === 0 ? "" : errText }).toEqual({ code: 0, err: "" });
+    const r = JSON.parse(outText.trim().split("\n").pop()!);
+    expect([r.error, r.size, r.running, r.ms < 5000]).toEqual(["EFBIG", LIMIT, 0, true]);
+  }, 30_000);
+
+  test("a timeout and an abort kill the whole process group, a background child too", async () => {
+    const t0 = Date.now();
+    const out = join(P, "bgpid");
+    const r = await run(sb, ["bash", "-c", `sleep 31.${TAG} & echo $! > ${out}; sleep 30`], { timeoutMs: 600 });
+    expect([r.timedOut, r.code, Date.now() - t0 < 5000]).toEqual([true, null, true]);
+    const pid = Number(readFileSync(out, "utf8"));
+    await until(() => !alive(pid), 3000, "the background sleep to die");
+    expect(readdirSync(hostPidDir(pgids, proj.id)).length).toBeGreaterThan(0); // its shell script's pidfile (the startup reaper's)
+    const ac = new AbortController();
+    const p = run(sb, ["sleep", "30"], { signal: ac.signal });
+    await until(() => sb.running.size === 1, 3000, "the run in flight");
+    ac.abort();
+    expect(await p).toMatchObject({ code: null, timedOut: false });
+    expect(sb.running.size).toBe(0);
+    await expect(run(sb, ["true"], { signal: ac.signal })).rejects.toThrow(/aborted/);
+  });
+
+  test("abort, timeout and release() at 0-15 ms after the spawn resolve promptly and leave nothing of the command", async () => {
+    const cmd = ["bash", "-c", `sleep 31.${TAG} & sleep 30`];
+    const settles = async (p: Promise<RunResult>, ms: number) => Promise.race([p, Bun.sleep(ms).then(() => "hung" as const)]);
+    const got: string[] = [];
+    await Promise.all(Array.from({ length: 16 }, async (_, d) => {
+      const ac = new AbortController();
+      const p = run(sb, cmd, { signal: ac.signal });
+      setTimeout(() => ac.abort(), d);
+      const r = await settles(p, 5000);
+      got.push(r === "hung" ? `abort ${d} hung` : r.code === null && !r.timedOut ? "ok" : `abort ${d} ${JSON.stringify(r)}`);
+    }));
+    await Promise.all(Array.from({ length: 16 }, async (_, d) => {
+      const r = await settles(run(sb, cmd, { timeoutMs: d }), 5000);
+      got.push(r === "hung" ? `timeout ${d} hung` : r.code === null && r.timedOut ? "ok" : `timeout ${d} ${JSON.stringify(r)}`);
+    }));
+    for (let d = 0; d < 16; d += 3) {
+      const q = { id: `pkillr${String(d).padStart(5, "0")}`, path: proj.path };
+      const p = sbs.run(q, cmd);
+      setTimeout(() => sbs.release(q.id), d);
+      const r = await settles(p, 5000);
+      got.push(r === "hung" ? `release ${d} hung` : r.code === null && !r.timedOut ? "ok" : `release ${d} ${JSON.stringify(r)}`);
+    }
+    expect(got.filter((g) => g !== "ok")).toEqual([]);
+    expect(sb.running.size).toBe(0);
+    await until(() => withMark(`31.${TAG}`).length === 0, 3000, "nothing of the commands left");
+  }, 30_000);
+
+  test("a process that left the group holds the output: a killed run ends RUN_KILL_GRACE_MS after its leader, not before", async () => {
+    const ac = new AbortController();
+    const p = run(sb, ["bash", "-c", `setsid sleep 40.${TAG} & sleep 30`], { signal: ac.signal });
+    await until(() => withMark(`40.${TAG}`).length === 1, 5000, "the setsid child");
+    const at = Date.now();
+    ac.abort();
+    const r = await p;
+    const took = Date.now() - at;
+    expect([r.code, r.timedOut, took >= RUN_KILL_GRACE_MS - 50, took < RUN_KILL_GRACE_MS + 3000]).toEqual([null, false, true, true]);
+    // (a setsid child is out of the shell's session too: only the service's cgroup reaches it, D350)
+    for (const pid of withMark(`40.${TAG}`)) process.kill(pid, "SIGKILL");
+  }, 20_000);
+
+  test("spawnLong(): a kill ends its whole group; the file helper runs on this computer; the file tools' paths are not confined (\"~\" the given HOME)", async () => {
+    const out = join(P, "long");
+    const long = await spawnLong(sb, ["bash", "-c", `sleep 41.${TAG} & echo $! > ${out}; wait`]);
+    await until(() => existsSync(out) && readFileSync(out, "utf8").trim() !== "", 5000, "the child's pid");
+    const child = Number(readFileSync(out, "utf8"));
+    long.kill();
+    expect(await long.exited).toBeNull();
+    await until(() => !alive(child), 3000, "the child killed");
+    const env: any = createConfinedEnv(proj.path, sb.shellPath, { fs: sb.fs, homePath: sb.homePath, unconfined: true });
+    expect(env.piaynHostMode).toBe(true);
+    const w = await env.writeFile(join(outside, "x.txt"), "outside", {});
+    expect([w.ok, readFileSync(join(outside, "x.txt"), "utf8")]).toEqual([true, "outside"]);
+    writeFileSync(join(hostHome, "h.txt"), "in home");
+    const rh = await env.readTextFile("~/h.txt", {});
+    expect([rh.ok, rh.value]).toEqual([true, "in home"]);
+    expect(sb.fs.helperPids.every((pid) => readlinkSync(`/proc/${pid}/ns/pid`) === OUR_PIDNS)).toBe(true);
+    // the bash tool's own shell (NodeExecutionEnv over the project's script) runs on the host too
+    let seen = "";
+    const ex = await env.exec("readlink /proc/self/ns/pid", { onOutput: (t: string) => { seen += t; } }, { abortSignal: new AbortController().signal });
+    expect([ex.ok, seen.trim()]).toEqual([true, OUR_PIDNS]);
+  });
+
+  test("release() kills what the project's shell runs on this computer: the agent's bash and its background child", async () => {
+    const env: any = createConfinedEnv(proj.path, sb.shellPath, { fs: sb.fs, homePath: sb.homePath, unconfined: true });
+    const out = join(P, "ks");
+    const pending = env.exec(`sleep 60 > /dev/null 2>&1 & echo $! > ${out}; wait`, {}, { abortSignal: new AbortController().signal });
+    await until(() => existsSync(out) && readFileSync(out, "utf8").trim() !== "", 5000, "the child's pid");
+    const child = Number(readFileSync(out, "utf8"));
+    expect(alive(child)).toBe(true);
+    const old = sb;
+    sbs.release(proj.id);
+    await until(() => !alive(child), 3000, "the background child killed");
+    await pending; // (the bash call ends: killed)
+    // an entry kept after release() (or after its project's path changed) runs nothing through ProjectSandboxes:
+    // nothing could kill it; a run() already holding it (a look in flight when its project went) still starts: it runs
+    // the script's text, not its file (release() deleted that; the e2e push module's /changes got ENOENT)
+    await expect(sbs.run(old, ["true"])).rejects.toThrow(/sandbox released/);
+    expect([existsSync(old.shellPath), (await run(old, ["echo", "late"])).stdout]).toEqual([false, "late\n"]);
+    sb = sbs.get(proj);
+    expect((await sbs.run(sb, ["echo", "ok"])).stdout).toBe("ok\n");
+    mkdirSync(join(tmp, "proj2"), { recursive: true });
+    sbs.get({ id: proj.id, path: join(tmp, "proj2") });
+    await expect(sbs.run(sb, ["true"])).rejects.toThrow(/sandbox released/);
+    sb = sbs.get(proj);
+    // a pool with a command running is not swept
+    const p = sbs.run(proj, ["sleep", "30"]);
+    await until(() => sb.running.size === 1, 3000, "the run in flight");
+    sbs.sweep(Date.now() + 3_600_000);
+    expect(sbs.has(proj.id)).toBe(true);
+    sbs.release(proj.id);
+    expect(await p).toMatchObject({ code: null, timedOut: false });
+    sb = sbs.get(proj);
+  });
+
+  test("a session whose leader is gone: kept by the periodic prune, killed by the startup reaper; another process's pid is left alone", async () => {
+    const out = join(P, "orphan");
+    const r = await run(sb, ["bash", "-c", `sleep 60 > /dev/null 2>&1 & echo $! > ${out}`]);
+    expect(r.code).toBe(0); // the leader is gone, its child is still in its session
+    const child = Number(readFileSync(out, "utf8"));
+    reapProcessGroups(pgids, true);
+    expect(alive(child)).toBe(true);
+    const other = Bun.spawn(["sleep", "30"], { detached: true } as any);
+    writeFileSync(join(hostPidDir(pgids, proj.id), String(other.pid)), `${other.pid} ${other.pid} 1\n`);
+    const reaped = reapProcessGroups(pgids);
+    expect([reaped.killed.includes(child), reaped.killed.includes(other.pid)]).toEqual([true, false]);
+    await until(() => !alive(child), 3000, "the orphan killed");
+    expect(alive(other.pid)).toBe(true);
+    other.kill(9);
+  });
+
+  test("the shell script quotes its environment: a HOME with a quote, spaces and $(...) arrives as it is, nothing runs", () => {
+    const weird = join(tmp, "we'ird $(touch PWNED) home");
+    mkdirSync(weird, { recursive: true });
+    const sh = join(runDir, "sh-weird");
+    mkdirSync(hostPidDir(pgids, "pweird00001"), { recursive: true });
+    writeFileSync(sh, hostShellScript(runDir, pgids, hostToolEnv(weird), "pweird00001"), { mode: 0o700 });
+    const r = Bun.spawnSync([sh, "-c", 'printf %s "$HOME"'], { cwd: P }); // (not detached: the script makes its own session)
+    expect([r.exitCode, r.stdout.toString(), existsSync(join(P, "PWNED")), existsSync(join(tmp, "PWNED"))]).toEqual([0, weird, false, false]);
+  });
+});
+
+describe("git()", () => {
+  const R = join(P, "repo");
+  test("init, commit, status, log, diff; hooks, fsmonitor, external diff and textconv never run; literal pathspecs", async () => {
+    mkdirSync(R);
+    const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    expect((await git(sb, "repo", ["init", "-q", "-b", "main"])).code).toBe(0);
+    expect(mode(join(R, ".git", "config"))).toBe("644");
+    writeFileSync(join(R, "a.txt"), "one\n");
+    // everything the repository's own config could start: each writes a marker in the project if it runs
+    const marker = (name: string) => join(P, `ran-${name}`);
+    for (const name of ["pre-commit", "post-commit", "fsmonitor", "extdiff", "textconv"]) {
+      writeFileSync(join(R, `${name}.sh`), `#!/bin/sh\ntouch ${marker(name)}\ncat\n`);
+      chmodSync(join(R, `${name}.sh`), 0o755);
+    }
+    mkdirSync(join(R, ".git", "hooks"), { recursive: true });
+    for (const h of ["pre-commit", "post-commit"]) { writeFileSync(join(R, ".git", "hooks", h), readFileSync(join(R, `${h}.sh`))); chmodSync(join(R, ".git", "hooks", h), 0o755); }
+    const cfg = async (k: string, v: string) => expect((await git(sb, "repo", ["config", k, v])).code).toBe(0);
+    await cfg("core.fsmonitor", join(R, "fsmonitor.sh"));
+    await cfg("diff.external", join(R, "extdiff.sh"));
+    await cfg("diff.tx.textconv", join(R, "textconv.sh"));
+    writeFileSync(join(R, ".gitattributes"), "*.txt diff=tx\n");
+    expect((await git(sb, "repo", ["add", "-A"])).code).toBe(0);
+    expect((await git(sb, "repo", [...id, "commit", "-q", "-m", "first"])).code).toBe(0);
+    writeFileSync(join(R, "a.txt"), "two\n");
+    expect((await git(sb, "repo", ["status", "--porcelain"])).stdout).toBe(" M a.txt\n");
+    expect((await git(sb, "repo", ["log", "--format=%s"])).stdout).toBe("first\n");
+    expect((await git(sb, "repo", ["diff", "--no-ext-diff", "--no-textconv"])).stdout).toContain("-one\n+two");
+    for (const name of ["pre-commit", "post-commit", "fsmonitor", "extdiff", "textconv"]) expect([name, existsSync(marker(name))]).toEqual([name, false]);
+    expect((await git(sb, "repo", ["status", "--porcelain", "--", "*.txt"])).stdout).toBe(""); // "*.txt" is a file name, not a glob
+    expect(GIT_SAFE_ARGS).toContain("core.hooksPath=/dev/null");
+  }, 30_000);
+
+  test("the repository's config cannot add colour or unquote paths in the output", async () => {
+    for (const [k, v] of [["color.ui", "always"], ["color.status", "always"], ["color.branch", "always"], ["color.diff", "always"], ["core.quotePath", "false"]]) {
+      expect((await git(sb, "repo", ["config", k!, v!])).code).toBe(0);
+    }
+    writeFileSync(join(R, "한.txt"), "x\n");
+    const st = await git(sb, "repo", ["status", "--short"]);
+    expect([st.stdout.includes("\x1b"), st.stdout.includes('?? "\\355\\225\\234.txt"')]).toEqual([false, true]);
+    expect((await git(sb, "repo", ["branch"])).stdout).not.toContain("\x1b");
+    expect((await git(sb, "repo", ["diff", "--no-ext-diff", "--no-textconv"])).stdout).not.toContain("\x1b");
+    rmSync(join(R, "한.txt"));
+  });
+
+  test("git worktree add on a local repository works (no protocol.allow=never)", async () => {
+    const w = await git(sb, "repo", ["worktree", "add", "-q", "-b", "side", join(P, "wt")]);
+    expect([w.code, w.stderr]).toEqual([0, ""]);
+    expect((await git(sb, "wt", ["rev-parse", "--abbrev-ref", "HEAD"])).stdout).toBe("side\n");
+  });
+
+  test("the server's git reads no global config (Stage 4.7h): a driver in ~/.gitconfig or ~/.config/git/config runs for the agent's git, never for git(); an SSH host's git keeps its own", async () => {
+    const repo = join(P, "gitrepo"), xdg = join(hostHome, ".config", "git"), marks = [join(tmp, "drv-home"), join(tmp, "drv-xdg")];
+    const plain = (args: string[]) => {
+      const r = Bun.spawnSync(["git", ...args], { cwd: repo, env: { PATH: HOST_PATH, HOME: repo, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+      if (r.exitCode !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`);
+    };
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(xdg, { recursive: true });
+    try {
+      plain(["init", "-q"]);
+      writeFileSync(join(repo, ".gitattributes"), "a.txt filter=pa\nb.txt filter=pb\n");
+      for (const f of ["a.txt", "b.txt"]) writeFileSync(join(repo, f), "one\n");
+      plain(["add", "-A"]);
+      plain(["commit", "-q", "-m", "one"]);
+      for (const f of ["a.txt", "b.txt"]) writeFileSync(join(repo, f), "one\ntwo\n");
+      const filter = (name: string, mark: string) => `[filter "${name}"]\n\tclean = "touch '${mark}'; cat"\n`;
+      writeFileSync(join(hostHome, ".gitconfig"), filter("pa", marks[0]!));
+      writeFileSync(join(xdg, "config"), filter("pb", marks[1]!));
+      const d = await git(sb, repo, ["diff", "--numstat", "--no-ext-diff", "--no-textconv"]);
+      expect([d.code, d.stdout.trim().split("\n").map((l) => l.split("\t").slice(0, 2).join(" ") + " " + l.split("\t")[2])]).toEqual([0, ["1 0 a.txt", "1 0 b.txt"]]);
+      expect((await git(sb, repo, ["config", "--get-regexp", "^filter\\."])).code).toBe(1); // (no such key: none read)
+      expect(marks.map(existsSync)).toEqual([false, false]);
+      // the agent's own git (its bash, the given HOME): the user's config as it is — both drivers run
+      expect((await sb.run(["bash", "-c", "git diff --numstat >/dev/null"], { cwd: repo })).code).toBe(0);
+      expect(marks.map(existsSync)).toEqual([true, true]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(join(hostHome, ".gitconfig"), { force: true });
+      rmSync(join(hostHome, ".config"), { recursive: true, force: true });
+    }
+    const seen: Record<string, string | undefined>[] = [];
+    const fake = (kind?: "local" | "ssh") => ({ ...(kind ? { kind } : {}), run: async (_a: readonly string[], o?: { env?: Record<string, string> }) => { seen.push(o?.env ?? {}); return { code: 0, stdout: "", stderr: "", truncated: false, timedOut: false }; } });
+    for (const k of ["local", "ssh", undefined] as const) await git(fake(k), undefined, ["status"], { env: { X: "1" } });
+    expect(seen.map((e) => [e.GIT_CONFIG_GLOBAL ?? null, e.GIT_CONFIG_NOSYSTEM, e.X])).toEqual([["/dev/null", "1", "1"], [null, "1", "1"], ["/dev/null", "1", "1"]]);
+    expect([gitSafeEnv({ kind: "local" }).GIT_CONFIG_GLOBAL, gitSafeEnv({ kind: "ssh" }).GIT_CONFIG_GLOBAL]).toEqual(["/dev/null", undefined]);
+  });
+});
