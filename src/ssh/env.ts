@@ -9,7 +9,7 @@
 //   D352: pi-durable's `spill` is not taken, so nothing of the output is written on this server), timeout and abort
 //   kill the remote group, options.env over the host's captured login environment but never its PATH, TZ or HOME;
 // - createTemp*: the server's spill folder; openTextLineReader / openDirReader / watch:
-//   not_supported, as locally; a failure of the spill folder says its error code, not its path (Stage 6.2z, spillFailure);
+//   not_supported, as locally; a failure of the spill folder says its error code, not its path (Stage 6.2z, spillFolderFailure);
 // - piaynRoot / piaynContextRoot / piaynHome as locally (the remote root, the worktree top, the account's home) and
 //   piaynRemote {hostId, name}: the bash tool leaves the environment alone, the preamble and Archify know the env is remote;
 // - the read methods answer a path under /run/piayn/archify from this machine's copy (Stage 3.9m, confined-env.ts withBuiltinReads).
@@ -21,7 +21,7 @@ import type { FsCalls } from "../backend.ts";
 import { maskClip } from "../mask.ts";
 import { ONE_LINE } from "../fence.ts";
 import { withBuiltinReads } from "../confined-env.ts";
-import { spillFailure } from "../spill-env.ts";
+import { spillFolderFailure } from "../host-exec-env.ts";
 import type { ShellOutputSkip } from "./helper-client.ts";
 import type { SshRunExit } from "./types.ts";
 
@@ -94,9 +94,9 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
   const c = [...new Set([cwd, contextRoot, o.root])];
   const running = new Set<AbortController>();
   /** (Stage 6.2z) a spill folder's failure: its error code for the tool, Node's message (the path in it) for the log */
-  const spillFailed = (e: unknown) => {
+  const spillFolderFailed = (e: unknown) => {
     o.log?.(`spill folder: ${maskClip(String((e as any)?.message ?? e), 400, ONE_LINE)}`);
-    return spillFailure(e);
+    return spillFolderFailure(e);
   };
 
   const fileOp = (name: string) => async (path: string, ...rest: any[]) => {
@@ -140,14 +140,14 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
       const x = aborted(ctx);
       if (x) return x;
       if (!safeNamePart(prefix)) return err(new FileError("permission_denied", "invalid temp prefix"));
-      try { return ok(await mkdtemp(join(o.spillDir, (prefix as string | undefined) ?? "tmp-"))); } catch (e) { return err(new FileError("unknown", spillFailed(e))); }
+      try { return ok(await mkdtemp(join(o.spillDir, (prefix as string | undefined) ?? "tmp-"))); } catch (e) { return err(new FileError("unknown", spillFolderFailed(e))); }
     },
     async createTempFile(to: any, ctx: any) {
       if (!safeNamePart(to?.prefix) || !safeNamePart(to?.suffix)) return err(new FileError("permission_denied", "invalid temp file name"));
       const dir = await env.createTempDir("tmp-", ctx);
       if (!dir.ok) return dir;
       const file = join(dir.value, `${to?.prefix ?? ""}${randomUUID()}${to?.suffix ?? ""}`);
-      try { await writeFile(file, "", { mode: 0o600 }); return ok(file); } catch (e) { return err(new FileError("unknown", spillFailed(e))); }
+      try { await writeFile(file, "", { mode: 0o600 }); return ok(file); } catch (e) { return err(new FileError("unknown", spillFolderFailed(e))); }
     },
     async exec(command: string | readonly string[], options: any, ctx: any) {
       const signal: AbortSignal | undefined = ctx?.abortSignal;

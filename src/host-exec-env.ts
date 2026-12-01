@@ -1,8 +1,9 @@
-// The tools' local env base (Stage 6.3p, D348: moved out of src/sandbox.ts, which exports spillFailure and ownExecFailure
-// again, so it stays when the sandbox goes): SpillEnv, pi-durable's NodeExecutionEnv whose temp files go to the
-// server's spill folder, whose exec writes no spill (Stage 6.4s, D352) and whose own failures name none of the server's
-// files (Stage 6.2z, D346), spillFailure (src/ssh/env.ts too) and ownExecFailure. src/confined-env.ts
-// createConfinedEnv builds on it.
+// The tools' local env base (Stage 6.3p, D348: moved out of src/sandbox.ts as src/spill-env.ts; Stage 6.6p renamed
+// it, SpillEnv and spillFailure, for what they do since the bash spill went in Stage 6.4s): HostExecEnv,
+// pi-durable's NodeExecutionEnv whose temp files go to the server's spill folder (data/run/spill: code mode's temp
+// folders), whose exec writes no spill (Stage 6.4s, D352) and whose own failures name none of the server's files (Stage
+// 6.2z, D346), spillFolderFailure (src/ssh/env.ts too) and ownExecFailure. src/confined-env.ts createConfinedEnv builds
+// on it.
 import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -12,7 +13,7 @@ import { ONE_LINE } from "./fence.ts";
 import { maskClip } from "./mask.ts";
 
 // (src/confined-env.ts's)
-export { safeNamePart, SpillEnv };
+export { safeNamePart, HostExecEnv };
 
 /** Temp-name parts may not contain path separators or "..": a prefix like "../" would escape the temp directory. */
 const SAFE_NAME_PART = /^[A-Za-z0-9._-]{0,64}$/;
@@ -24,13 +25,13 @@ function errnoOf(e: unknown): string | undefined {
   return undefined;
 }
 /**
- * (Stage 6.2z, D346) What a failure of the server's spill folder says ($PIAYN_HOME/data/run/spill: the bash tool's whole
- * output past pi-durable's spill thresholds, locally and for an SSH host's exec without a window): its error code only.
- * Node's message names the folder or a file in it ("ENOTDIR: not a directory, mkdtemp '<folder>/tmp-XXXXXX'"), this
- * server's path outside the sandbox, and it went to the model, the stored result and the card (pi-durable's "Failed to
- * preserve complete shell output: <message>"); the server's log keeps it.
+ * (Stage 6.2z, D346) What a failure of the server's spill folder says ($PIAYN_HOME/data/run/spill: the tools' temp
+ * folders, locally and for an SSH host; until Stage 6.4s also the bash tool's whole output past pi-durable's spill
+ * thresholds): its error code only. Node's message names the folder or a file in it ("ENOTDIR: not a directory, mkdtemp
+ * '<folder>/tmp-XXXXXX'"), a path of the server's, and it went to the model, the stored result and the card
+ * (pi-durable's "Failed to preserve complete shell output: <message>"); the server's log keeps it.
  */
-export function spillFailure(e: unknown): string {
+export function spillFolderFailure(e: unknown): string {
   const code = errnoOf(e);
   return `${SPILL_UNUSABLE}${code ? ` (${code})` : ""}`;
 }
@@ -43,11 +44,11 @@ const logLine = (e: unknown) => maskClip(String((e as any)?.message ?? e), 400, 
 /**
  * NodeExecutionEnv whose temp files go to spillDir (700) instead of the host /tmp (without one: the host's, as
  * NodeExecutionEnv's), whose exec writes no spill (Stage 6.4s, D352: see exec), and whose own failures name none of
- * the server's files (Stage 6.2z, D346): the spill folder (spillFailure) and the project's shell script
+ * the server's files (Stage 6.2z, D346): the spill folder (spillFolderFailure) and the project's shell script
  * (data/run/sh/<id>: "Custom shell path not found: <path>", a spawn error "EACCES: permission denied, posix_spawn
  * '<path>'"); the whole message goes to `log`.
  */
-class SpillEnv extends NodeExecutionEnv {
+class HostExecEnv extends NodeExecutionEnv {
   readonly #shell: string;
   readonly #spillDir: string | undefined;
   constructor(opts: ConstructorParameters<typeof NodeExecutionEnv>[0], spillDir: string | undefined, private log?: (line: string) => void) {
@@ -56,14 +57,14 @@ class SpillEnv extends NodeExecutionEnv {
     // (as the paths in Node's messages are: joined, so normalized)
     this.#spillDir = spillDir ? resolve(spillDir) : undefined;
   }
-  #spillFailed(e: unknown) {
+  #folderFailed(e: unknown) {
     this.log?.(`spill folder: ${logLine(e)}`);
-    return err(new FileError("unknown", spillFailure(e)));
+    return err(new FileError("unknown", spillFolderFailure(e)));
   }
   override async createTempDir(prefix: string | undefined, context: any): Promise<any> {
     if (!safeNamePart(prefix)) return err(new FileError("permission_denied", "invalid temp prefix"));
     if (this.#spillDir === undefined) return super.createTempDir(prefix, context);
-    try { return ok(await mkdtemp(join(this.#spillDir, prefix ?? "tmp-"))); } catch (e) { return this.#spillFailed(e); }
+    try { return ok(await mkdtemp(join(this.#spillDir, prefix ?? "tmp-"))); } catch (e) { return this.#folderFailed(e); }
   }
   /** pi-durable's (a new folder, an empty file in it), its failure as createTempDir's. */
   override async createTempFile(o: { prefix?: string; suffix?: string } | undefined, context: any): Promise<any> {
@@ -71,7 +72,7 @@ class SpillEnv extends NodeExecutionEnv {
     const dir = await this.createTempDir("tmp-", context);
     if (!dir.ok) return dir;
     const file = join(dir.value, `${o?.prefix ?? ""}${randomUUID()}${o?.suffix ?? ""}`);
-    try { await writeFile(file, ""); return ok(file); } catch (e) { return this.#spillFailed(e); }
+    try { await writeFile(file, ""); return ok(file); } catch (e) { return this.#folderFailed(e); }
   }
   /**
    * pi-durable's exec without its spill, its own failures as ownExecFailure says them. (Stage 6.4s, D352) pi-durable's
@@ -104,7 +105,7 @@ export function ownExecFailure(e: any, o: { spillDir?: string; shell?: string })
     && ((e?.code === "shell_unavailable" && msg === `Custom shell path not found: ${o.shell}`) || (e?.code === "spawn_error" && e?.cause?.path === o.shell));
   if (!spill && !shell) return undefined;
   const code = errnoOf(e);
-  const x = new ExecutionError(e?.code ?? "unknown", spill ? `${PRESERVE_FAILED}${spillFailure(e)}` : `The project's shell could not be started (${code ?? e?.code ?? "error"})`);
+  const x = new ExecutionError(e?.code ?? "unknown", spill ? `${PRESERVE_FAILED}${spillFolderFailure(e)}` : `The project's shell could not be started (${code ?? e?.code ?? "error"})`);
   if (typeof e?.spillPath === "string") x.spillPath = e.spillPath;
   return { what: spill ? "spill folder" : "shell", error: x };
 }

@@ -4,7 +4,7 @@
 // Streamed output is masked at the execution level before it reaches pi.live / the transcript: exact known secret values
 // only (API key, $ENV header values, login token; vendor patterns and heuristics are display-only, see mask.ts), and
 // the last 128 characters are held back until more output arrives or the command ends, so a secret split across two
-// chunks is still caught. No spill (Stage 6.4s, D352): the envs piayn makes (src/spill-env.ts, src/ssh/env.ts) drop
+// chunks is still caught. No spill (Stage 6.4s, D352): the envs piayn makes (src/host-exec-env.ts, src/ssh/env.ts) drop
 // pi-durable's `spill`, so the whole output (unmasked) is never written to a file; should an env still spill, its
 // "Full output: <path>" is not passed on and its folder (under $PIAYN_HOME/data/run/spill) is removed when the tool
 // finishes. A cut output ends with pi-durable's own notice, "Output truncated to its end: N lines, M bytes dropped"

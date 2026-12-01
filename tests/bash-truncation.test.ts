@@ -14,7 +14,7 @@
 // found: <data/run/sh/<id>>"); the server's log keeps it.
 // Stage 6.4s (D352, D348): no spill. pi-durable's bash asks its env to write the whole output to a temp file once it
 // passes 2000 lines or 50 KiB (env/node.js exec's `spill`): the raw output, before any masking, in the server's spill
-// folder until the call ended (the model never read it: Stage 6.2x). The envs piayn makes (src/spill-env.ts SpillEnv, a
+// folder until the call ended (the model never read it: Stage 6.2x). The envs piayn makes (src/host-exec-env.ts HostExecEnv, a
 // local project's; src/ssh/env.ts, an SSH host's) now drop that option, so nothing of a command's output is written to
 // disk; the window and pi-durable's notice are as they were, and the spill folder's state no longer matters to bash.
 // Run:
@@ -26,7 +26,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { ExecutionError } from "@earendil-works/pi-durable/env";
 import { createConfinedEnv } from "../src/confined-env.ts";
-import { ownExecFailure } from "../src/spill-env.ts";
+import { ownExecFailure } from "../src/host-exec-env.ts";
 import { createRemoteEnv } from "../src/ssh/env.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";

@@ -1,4 +1,4 @@
-// The tools' env of a local project (Stage 6.3p, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): createConfinedEnv (pi-durable's env over src/spill-env.ts SpillEnv as the tools get it:
+// The tools' env of a local project (Stage 6.3p, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): createConfinedEnv (pi-durable's env over src/host-exec-env.ts HostExecEnv as the tools get it:
 // paths confined to the project root and run in its helper pool, or a host-mode project's unconfined paths; commands
 // through the project's shell script), the host-side realpath confinement (confinePath, workspaceConfiner, cwdInside:
 // the upload routes and src/project-runner.ts too) and the built-in folders' reads (the Archify package and, since
@@ -13,7 +13,7 @@ import { DESIGN_SKILL_MOUNT, designSkillDir } from "./design/mounts.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { shellQuote as q, toolEnv } from "./host-shell.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
-import { safeNamePart, SpillEnv } from "./spill-env.ts";
+import { safeNamePart, HostExecEnv } from "./host-exec-env.ts";
 
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
@@ -115,7 +115,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
   const nodeOpts = { cwd: cwdReal, shellPath, shellEnv: toolEnv(homePath) as any };
   // inside the sandbox the root is bound at `root` (the same path unless the root's path has a symlink)
   const inSandbox = mapInto(POSIX_PATHS, rootReal, root);
-  const inner: any = new SpillEnv(nodeOpts, opts.spillDir || undefined, opts.log);
+  const inner: any = new HostExecEnv(nodeOpts, opts.spillDir || undefined, opts.log);
   const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
   const fs = opts.fs;
   return new Proxy(inner, {
