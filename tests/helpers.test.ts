@@ -34,7 +34,7 @@ import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, html
 import { HOST_SANDBOX_PROJECT, testHostSandbox, testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
-import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
+import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, serverErrors, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
@@ -1024,6 +1024,24 @@ describe("e2e step recovery (Stage 4.8b)", () => {
       await expect(runStep(ctx, "a: throws", async () => { throw new Error("its own"); }, 1000)).rejects.toThrow("its own");
       expect(sent).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"]);
     } finally { console.error = quiet; }
+  });
+
+  // (Stage 6.6j) wave 6.5's e2e push step failed once on a GET /changes 500 that nothing explained: the server and its
+  // log went with the run
+  test("serverErrors and runStep's report (Stage 6.6j): a server's 500s, from its log, in a failed step's report", async () => {
+    const log = "2026-12-01T10:00:00.000Z piayn listening\n2026-12-01T10:00:01.000Z request error: not a folder in the project: undefined\n" +
+      "2026-12-01T10:00:02.000Z session 7: changes: git status failed: fatal: unable to read tree\n2026-12-01T10:00:03.000Z session 7: deleted\n";
+    expect([serverErrors("piayn listening\n"), serverErrors(log), serverErrors(log, 1)]).toEqual(["none",
+      JSON.stringify(["2026-12-01T10:00:01.000Z request error: not a folder in the project: undefined", "2026-12-01T10:00:02.000Z session 7: changes: git status failed: fatal: unable to read tree"]),
+      JSON.stringify(["2026-12-01T10:00:02.000Z session 7: changes: git status failed: fatal: unable to read tree"])]);
+    const { page } = fakePage();
+    const srv = { base: "http://127.0.0.1:1", log: () => "" } as unknown as Srv, frag = { base: "http://127.0.0.1:1", log: () => log } as unknown as Srv;
+    const said: string[] = [], quiet = console.error;
+    console.error = (...a: unknown[]) => { said.push(a.map(String).join(" ")); };
+    try {
+      await expect(runStep({ page, srv, fragSrv: frag, tmp, projDir: tmp, sid: "1" } as E2ECtx, "a: 500", async (cx) => { cx.page.errors.push("log (network): Failed to load resource: the server responded with a status of 500 ()"); }, 1000)).rejects.toThrow("page errors during this step (1)");
+    } finally { console.error = quiet; }
+    expect(said.join("\n")).toContain(`[e2e]   500s in the logs: main none; fragment ${serverErrors(log)}`);
   });
 
   test("lagSummary: the lag probe's lines in a server log", () => {

@@ -251,6 +251,18 @@ export async function serverActivity(srv: Srv, ms = 3000): Promise<{ busy: strin
   } finally { clearTimeout(timer); ac.abort(); }
 }
 
+/**
+ * (Stage 6.6j) Why a server answered a request with 500, from its log: the lines of a route's throw that nothing
+ * caught ("request error: <message>", src/server.ts's error handler) and of a git a route ran failing ("git <verb>
+ * failed": Changes' git_failed, the files' and branches' git), the last `n` of them; "none" without one. A failed step's
+ * report gives them (wave 6.5's e2e push step met a GET /changes 500 once, and the server and its log were gone with
+ * the run: only the page's "500" was left).
+ */
+export function serverErrors(log: string, n = 3): string {
+  const lines = log.split("\n").filter((l) => /request error:| git [a-z-]+ failed/.test(l));
+  return lines.length ? JSON.stringify(lines.slice(-n).map((l) => l.slice(0, 300))) : "none";
+}
+
 /** The event-loop stalls tests/helpers/lag-probe.ts saw in a server's log (startServer's lagProbe): count, worst, last few. */
 export function lagSummary(log: string): string {
   const lags = [...log.matchAll(/^piayn-lag (\d+) ms at (\S+)$/gm)].map((m) => ({ ms: Number(m[1]), at: m[2]! }));
@@ -356,6 +368,7 @@ export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => P
       `[e2e]   /api/me main ${srv}, fragment ${frag}`,
       `[e2e]   activity main ${srvAct}, fragment ${fragAct}`,
       `[e2e]   main server: ${lagSummary(ctx.srv.log())}; fragment server: ${lagSummary(ctx.fragSrv.log())}`,
+      `[e2e]   500s in the logs: main ${serverErrors(ctx.srv.log())}; fragment ${serverErrors(ctx.fragSrv.log())}`,
     ].join("\n"));
     takeErrors(ctx.page, name); // (this failure reports them: the next steps start with none)
     const undone = await undoEmulation(ctx.page);
