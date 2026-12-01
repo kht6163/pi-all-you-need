@@ -26,7 +26,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
@@ -403,7 +403,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SESSION, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SESSION, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.NO_PI_DIR, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
     expect(helper.match(/const e = serverEnv\(o\.home, o\.env\);/g)?.length).toBe(2); // (Stage 6.3a) startServer and spawnServe build theirs with it
     expect(serverEnv(join(tmp, "prices-env")).PIAYN_PRICES_URL).toBe("off");
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
@@ -581,6 +581,17 @@ describe("parallel runs (Stage 3.0c)", () => {
     const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
     const where = sources.filter((f) => /PIAYN_HOST_HOME["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(where.sort()).toEqual(["helpers/server.ts", "host-mode.test.ts"]);
+  });
+
+  test("NO_PI_DIR (Stage 6.4t, D352): a test server's Pi folder is its own HOME's (the server reads it for the masking), never one the developer's PI_CODING_AGENT_DIR names", () => {
+    expect(NO_PI_DIR).toEqual({ PI_CODING_AGENT_DIR: undefined });
+    const saved = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = join(tmp, "developers-pi");
+    try {
+      const e = serverEnv(join(tmp, "pi-dir-env", "home"));
+      expect(["PI_CODING_AGENT_DIR" in e, e.HOME]).toEqual([false, join(tmp, "pi-dir-env", "home", "test-host-home")]);
+      expect(serverEnv(join(tmp, "pi-dir-env", "home"), { PI_CODING_AGENT_DIR: "/own" }).PI_CODING_AGENT_DIR).toBe("/own");
+    } finally { if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = saved; }
   });
 
   test("NO_ENDPOINTS (Stage 4.7q, D229): every test server reaches loopback OpenAI-compatible endpoints only; only tests/endpoints.test.ts names the limit itself", () => {

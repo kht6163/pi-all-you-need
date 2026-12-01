@@ -39,6 +39,8 @@ export function cleanEnv() {
   for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
   // the host's gh settings (Stage 3.3j, PR watch): a test's server never sees the caller's GitHub host, repository or token
   for (const k of Object.keys(process.env)) if (/^GH_|^GITHUB_TOKEN$/.test(k)) delete process.env[k];
+  // (Stage 6.4t, D352) Pi's folder as the caller's shell names it: a server reads its files for the masking
+  delete process.env.PI_CODING_AGENT_DIR;
 }
 
 /**

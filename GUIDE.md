@@ -584,7 +584,11 @@ also `SameSite=Strict`.
 ### Secrets and masking: two levels
 
 The CLIProxyAPI key stays in the server process. Known values: the API key,
-every `$ENV`-referenced header value, registered secrets, and the login token. **With `--auth off`** the login-token
+every `$ENV`-referenced header value, registered secrets, the login token, and the secrets of Pi's own files: every
+`*.json` directly in `~/.pi/agent` (or `$PI_CODING_AGENT_DIR`: `auth.json`'s keys and OAuth tokens, `models.json`,
+`mcp.json`, `mcp-auth.json`, an extension's file such as `cliproxyapi.json`), read when the server starts and again
+whenever one changes, so an agent that reads them gets `[REDACTED]` (values found by their JSON key's name; never
+logged: the log names the file and counts). **With `--auth off`** the login-token
 hash scan below runs only if a token is stored (`data/auth.json`, e.g. from an earlier `--auth token` setup or a
 `piayn token` run while the server runs, picked up within 1 s): such a token is still masked and refused exactly as
 in token mode (it would log in once token mode is turned back on). Without a stored token there is nothing to

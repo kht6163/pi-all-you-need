@@ -45,7 +45,7 @@ export type ServerOptions = {
   home: string;
   /**
    * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
-   * NO_SSH, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * NO_SSH, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
   env?: Record<string, string | undefined>;
@@ -96,6 +96,17 @@ function reapAfterExit(p: { exited: Promise<unknown> }, home: string): void {
  * switches a test turns on; the PR watch tests pass the fake (tests/fixtures/fake-gh).
  */
 export const NO_GH = { PIAYN_GH: "/nonexistent/piayn-test-gh", GH_CONFIG_DIR: "/nonexistent/piayn-test-gh-config" } as const;
+/**
+ * (Stage 6.4t, D352) Every test server's Pi folder unless the test gives its own: <HOME>/.pi/agent of its HOME (the
+ * test home's test-host-home), never one PI_CODING_AGENT_DIR names in the developer's shell: the server reads that
+ * folder's files for the masking (src/host-keys.ts).
+ */
+export const NO_PI_DIR = { PI_CODING_AGENT_DIR: undefined } as const;
+/**
+ * (Stage 6.4t, D352) The Pi folder of a CLI run (piaynCli) unless the test gives its own: none there. A CLI run keeps
+ * the developer's HOME, so a `serve` that got as far as reading Pi's files would read the developer's.
+ */
+export const NO_PI_DIR_CLI = { PI_CODING_AGENT_DIR: "/nonexistent/piayn-test-pi-agent" } as const;
 /**
  * Every test server's price list unless the test gives its own (Stage 3.4f): none (PIAYN_PRICES_URL set to off). A test server
  * never fetches models.dev; the price tests serve tests/fixtures/models-dev-mini.json from a loopback Bun.serve.
@@ -191,7 +202,7 @@ export const NO_SESSION: Readonly<Record<(typeof SESSION_VARS)[number], undefine
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -279,11 +290,11 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
 
 /**
  * Runs `bin/piayn.ts <args>` to completion (Stage 3.0q): `env` over process.env (undefined unsets; PIAYN_STUB is not
- * added; Stage 6.3b: NO_SESSION), in `cwd`. Returns the exit code and stdout + stderr.
+ * added; Stage 6.3b: NO_SESSION; Stage 6.4t: NO_PI_DIR_CLI), in `cwd`. Returns the exit code and stdout + stderr.
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...env })) if (v !== undefined) e[k] = v;
   const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 }
