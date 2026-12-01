@@ -21,7 +21,7 @@
  * host-key scan and trust (3.9c2, src/ssh/hostkeys.ts) write piayn's known_hosts, which every master reads.
  * A ready master without channels for idleMin minutes is stopped (idle). A master that ends on its own is failed
  * (unreachable; retried after the backoff at the next request). The switch off stops every master (state off); the
- * teardown too (close).
+ * teardown too (close; and the short calls in flight with their process groups, Stage 6.6e).
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -199,7 +199,10 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   try { relay.start(); } catch (e: any) { o.log(`ssh: the login relay could not start (${errLine(e, 200)}): a host that asks for a password fails auth_failed`); }
   if (reaped.killed.length || reaped.removed) o.log(`ssh: startup reaped ${reaped.killed.length} leftover master(s), removed ${reaped.removed} file(s)`);
   const clientP = checkClient({ from: env, cwd: run }).catch((): ClientState => ({ ok: false, reason: "client_missing" }));
-  const ctxOf = async (): Promise<SshRunContext | undefined> => { const c = await clientP; return c.ok ? { ssh: c.ssh, cwd: run, from: env } : undefined; };
+  // (Stage 6.6e, D359) the short calls in flight (run.ts runShort): close() ends each with its process group
+  const shortCalls = new Set<() => void>();
+  const runCtx = (ssh: SshRunContext["ssh"]): SshRunContext => ({ ssh, cwd: run, from: env, ...(setpriv ? { setpriv } : {}), calls: shortCalls });
+  const ctxOf = async (): Promise<SshRunContext | undefined> => { const c = await clientP; return c.ok ? runCtx(c.ssh) : undefined; };
   void clientP.then((c) => {
     if (!c.ok) o.log(`ssh: ${c.reason === "client_missing" ? "no ssh client found" : `the ssh client is too old (${c.params.version}, at least ${c.params.min})`}: every SSH host is ${c.reason}`);
     if (c.ok && !setpriv) o.log(`ssh: ${"/usr/bin/setpriv"} is missing: a master is not killed with the server (the next start reaps it)`);
@@ -274,7 +277,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const cl = await clientP;
     if (gone()) return;
     if (!cl.ok) return fail(id, cl.reason, cl.reason === "client_too_old" ? cl.params : undefined);
-    const ctx: SshRunContext = { ssh: cl.ssh, cwd: run, from: env };
+    const ctx = runCtx(cl.ssh);
     const sock = socketPath(run, id);
     if (!socketPathOk(sock) || !socketPathOk(knownHosts.replace(/\/[^/]*$/, "/x"))) return fail(id, "socket_path_long");
     const target: Target = { ...(config ? { config } : {}), dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) };
@@ -553,7 +556,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       // (the summary's Match exec: a static read that runs nothing and stops nothing; -G runs the config as ssh will)
       const { matchExec } = readSshConfig({ file: config, home: u.homedir, user: u.username, env: madeEnv(env) });
       try {
-        return await resolveTarget({ ssh: cl.ssh, cwd: run, from: env }, { ...(config ? { config } : {}), ...t }, { home: u.homedir, matchExec });
+        return await resolveTarget(runCtx(cl.ssh), { ...(config ? { config } : {}), ...t }, { home: u.homedir, matchExec });
       } catch (e) {
         if (e instanceof ResolveFailed) { o.log(`ssh: resolve failed (${e.reason}): ${e.line}`); throw reasonError(e.reason); }
         throw e;
@@ -575,6 +578,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     controlPath: (id) => socketPath(run, id),
     close: async () => {
       closed = true;
+      for (const end of [...shortCalls]) end();
       relay.close();
       await Promise.all([...conns.values()].map((c) => stop(c, "keep", new SshError("ssh_off", "the server is stopping"))));
     },

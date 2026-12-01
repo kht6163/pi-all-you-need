@@ -11,14 +11,18 @@
  *   says which); past the time it is killed (timeout).
  * - stop: `-O exit`, then SIGTERM to the group (its leader checked against the recorded start time), then SIGKILL; the
  *   pidfile and the socket go.
- * - reap (startup): every pidfile's group is killed (only while its leader is still the recorded process), the files go.
+ * - its end, however it came (a stop, a kill, the connection dropped): what is left of its group is killed (Stage 6.6e,
+ *   D359; run.ts endGroup) — ssh signals the ProxyCommand it started, not what that one started, and the group signals
+ *   above reached the group only while the master itself was there.
+ * - reap (startup): every pidfile's group is killed — its leader the recorded process, or (Stage 6.6e) gone with members
+ *   left (a previous server's master killed by pdeathsig, its ProxyCommand's children not) — and the files go.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { killGroup, leaderIs, procStat } from "../mcp/procs.ts";
+import { killGroup, procStat } from "../mcp/procs.ts";
 import { controlArgs } from "./argv.ts";
 import { madeEnv } from "./binary.ts";
-import { runShort, spawnCheck, type SshRunContext } from "./run.ts";
+import { endGroup, runShort, spawnCheck, type SshRunContext } from "./run.ts";
 import { SSH_LIMITS } from "./types.ts";
 
 export type MasterProc = {
@@ -51,6 +55,13 @@ export function spawnMaster(ctx: SshRunContext, o: { hostId: string; argv: strin
   const start = st?.start ?? "";
   // detached: its own session, so its group id is its pid
   try { writeFileSync(pidFile(run, o.hostId), `${p.pid} ${p.pid} ${start}\n`, { mode: 0o600 }); } catch {}
+  // (Stage 6.6e, D359) once it ended (reaped: `ended`), what it started that is still in its group goes, and so does its
+  // pidfile while it is still this master's (a later master of the host writes its own): a pidfile left after a clean
+  // end would name a pid that may be someone else's by the next start
+  void p.exited.then(() => {
+    endGroup(p.pid, start, true);
+    try { if (readFileSync(pidFile(run, o.hostId), "utf8") === `${p.pid} ${p.pid} ${start}\n`) rmSync(pidFile(run, o.hostId), { force: true }); } catch {}
+  });
   let err = "";
   let ended = false;
   // ssh's stderr as it comes, at most stderrBytes (the rest drained); the reading stops a moment after the exit (a
@@ -116,8 +127,9 @@ export async function stopMaster(ctx: SshRunContext, m: MasterProc, o: { hostId:
       }
     }
   }
-  // what is left of its group (a ProxyCommand's child), while the group id is still the leader's
-  if (m.start && leaderIs(m.pid, m.start)) killGroup(m.pid, m.start, "SIGKILL");
+  // what is left of its group (a ProxyCommand's child), also once the master ended (Stage 6.6e: spawnMaster's end does
+  // it too; here before the pidfile goes)
+  endGroup(m.pid, m.start, m.done());
   rmSync(pidFile(ctx.cwd, o.hostId), { force: true });
   rmSync(o.sock, { force: true });
 }
@@ -128,8 +140,10 @@ export function killMaster(m: MasterProc): void {
 }
 
 /**
- * Startup (§5.3): the masters a previous run left — every <hostId>.pid in the run folder, its group killed while its
- * leader is the recorded process (a reused pid is left alone); the pidfiles and the sockets removed. Returns the killed.
+ * Startup (§5.3): the masters a previous run left — every <hostId>.pid in the run folder, its group killed (run.ts
+ * endGroup): its leader the recorded process (a reused pid is left alone), or (Stage 6.6e) gone with members left in its
+ * group and session (the previous server died: setpriv's pdeathsig killed the master, not its ProxyCommand's children);
+ * the pidfiles and the sockets removed. Returns the killed.
  */
 export function reapMasters(run: string): { killed: number[]; removed: number } {
   let names: string[] = [];
@@ -141,7 +155,8 @@ export function reapMasters(run: string): { killed: number[]; removed: number } 
       try {
         const [pid, pgid, start] = readFileSync(join(run, n), "utf8").slice(0, 200).trim().split(/\s+/);
         const g = Number(pgid);
-        if (Number(pid) === g && Number.isInteger(g) && g > 1 && start && killGroup(g, start, "SIGKILL")) killed.push(g);
+        // (a leader there is killed with its group only when it is the recorded process; a leader gone: its group's members)
+        if (Number(pid) === g && Number.isInteger(g) && g > 1 && start && endGroup(g, start)) killed.push(g);
       } catch {}
       rmSync(join(run, n), { force: true });
       removed++;
