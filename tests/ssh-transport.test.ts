@@ -4,11 +4,12 @@
 // request only), a refusal lowering the limit, every failure classified and failed (backoff on a fake clock) or
 // latched, config_changed on a changed config, no static check of the owner's config (Stage 6.6c, D358: a ProxyCommand
 // and a Match exec with shell syntax and programs outside /usr/bin:/bin connect, ssh's own config error is that host's;
-// no project compared since Stage 6.6a, D355: tests/ssh-routes.test.ts "(Stage 6.6a, D355)"), socket_path_long,
+// no project compared since Stage 6.6a, D355: tests/ssh-routes.test.ts "(Stage 6.6a, D355)"), the server's PATH in the
+// made env (Stage 6.6d, D359: a ProxyCommand named without its folder), socket_path_long,
 // remote_is_server, the client missing or too old, the ProxyJump chain rebuilt, a dropped master, the probe hook, the
 // idle exit, the switch off, the startup reap. With the private sshd (skipped without one): a real master and channel
 // through -F /dev/null, a ProxyJump chain through two sshds rebuilt by piayn, the owner's ProxyCommand and Match exec
-// run by the system ssh, sshd's MaxSessions refusal.
+// run by the system ssh (one found on the server's PATH), sshd's MaxSessions refusal.
 // Run:
 //   bun test tests/ssh-transport.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -17,6 +18,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { procStat } from "../src/mcp/procs.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
+import { madeEnv } from "../src/ssh/binary.ts";
 import { pidFile } from "../src/ssh/master.ts";
 import { backoffMs, HostStates } from "../src/ssh/state.ts";
 import { createSshTransport, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
@@ -75,7 +77,7 @@ describe("with the fake ssh", () => {
     expect(m.argv).toContain(`ControlPath=${join(r.run, `${id}.sock`)}`);
     expect(m.argv.find((a) => a.startsWith("UserKnownHostsFile="))).toBe(`UserKnownHostsFile=~/.ssh/known_hosts ~/.ssh/known_hosts2 ${join(r.home, SSH_PATHS.knownHosts)}`);
     for (const c of r.f.calls()) {
-      // (a master also gets the auth relay's three, 3.9c2)
+      // (a master also gets the auth relay's three, 3.9c2; sshEnv gives no PATH: /usr/bin:/bin, Stage 6.6d)
       const extra = c.mode === "master" ? ["PIAYN_SSH_ASKPASS_TOKEN", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"] : [];
       expect([c.mode, c.env.filter((k) => !["HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_"].includes(k))]).toEqual([c.mode, extra]);
       expect([c.mode, c.cwd, c.path]).toEqual([c.mode, r.run, "/usr/bin:/bin"]);
@@ -310,6 +312,33 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     expect((await rig({}, { f: f2 }).t.resolve({ dest: "x" })).summary.matchExec).toBe(true);
   });
 
+  test("(Stage 6.6d, D359) ssh (-V, -G, the scan, a master, -O, a channel; sftp takes the same env) and what the config runs get the server's PATH (its absolute entries, each once, then /usr/bin and /bin): a ProxyCommand named without its folder connects; the made env's other values stay", async () => {
+    // (until 6.6d PATH was /usr/bin:/bin: such a ProxyCommand was "not found", the master failed unreachable)
+    const bin = join(tmp, `path-bin-${TAG}`), proxied = join(tmp, `path-proxied-${TAG}`), prog = `piayn-proxy-${TAG}`;
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, prog), `#!/bin/sh\nprintf '%s %s\\n' "$1" "$2" >> '${proxied}'\necho "fake-ssh-forward $1:$2"\nexec cat >/dev/null\n`, { mode: 0o755 });
+    const f = fakeSsh(tmp, { hostKeys: true, config: `Host devbox\n  HostName 192.0.2.63\n  ProxyCommand ${prog} %h %p\n` });
+    // a relative entry, an empty one and a repeated one are dropped (they would name the run folder); nothing else of the server's env goes
+    const b = rig({}, { f, env: { ...sshEnv(f), PATH: `rel/bin:${bin}::/usr/bin:/bin:${bin}:.`, [`PIAYN_SECRET_${TAG}`]: "never passed" } });
+    const hid = await b.add("devbox");
+    // (the host-key scan's connection goes through it too)
+    await b.t.trust(hid, (await b.t.scan(hid)).map((k) => k.sha256), false);
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    expect(readFileSync(proxied, "utf8")).toBe("192.0.2.63 22\n192.0.2.63 22\n");
+    expect(await text((await b.t.channels.open(hid, { command: "echo through", kind: "short" })).stdout)).toBe("through\n");
+    const calls = f.calls();
+    expect(calls.map((c) => c.mode)).toEqual(expect.arrayContaining(["version", "resolve", "direct", "master", "control", "channel"]));
+    for (const c of calls) {
+      const extra = c.mode === "master" ? ["PIAYN_SSH_ASKPASS_TOKEN", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"] : [];
+      expect([c.mode, c.path, c.home, c.cwd, c.env.filter((k) => !["HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_"].includes(k))]).toEqual([c.mode, `${bin}:/usr/bin:/bin`, userInfo().homedir, b.run, extra]);
+    }
+    // the env builder itself: the server's absolute entries, then /usr/bin and /bin when missing; the other values as before
+    const u = userInfo();
+    const base = { HOME: u.homedir, USER: u.username, LOGNAME: u.username, LANG: "C" };
+    expect(madeEnv({ PATH: "/a::/b:/a:.:x:/x\ny:/bin", SSH_AUTH_SOCK: "/run/agent.sock", HOME: "/elsewhere", LANG: "ko_KR.UTF-8", SECRET: "s" })).toEqual({ ...base, PATH: "/a:/b:/bin:/usr/bin", SSH_AUTH_SOCK: "/run/agent.sock" });
+    expect([madeEnv({}).PATH, madeEnv({ PATH: "" }).PATH, madeEnv({ PATH: "bin:.:" }).PATH, madeEnv({ PATH: "/usr/local/bin" }, { X: "1" })]).toEqual(["/usr/bin:/bin", "/usr/bin:/bin", "/usr/bin:/bin", { ...base, PATH: "/usr/local/bin:/usr/bin:/bin", X: "1" }]);
+  });
+
   test("socket_path_long, remote_is_server (without the tests' self switch), client_missing, client_too_old", async () => {
     const deep = rig({}, { home: join(tmp, "d".repeat(80), `deep-${TAG}`) });
     const did = await deep.add("devbox");
@@ -416,6 +445,24 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     const pids = readFileSync(`${relayed}.pids`, "utf8").trim().split(" ");
     expect(pids.length).toBe(2);
     await poll("the relay gone", () => pids.every((p) => !existsSync(`/proc/${p}`)), { ms: 5000 });
+  }, 30_000);
+
+  test("(Stage 6.6d, D359) the system ssh finds the owner's ProxyCommand named without its folder on the server's PATH: a real master and channel through it", async () => {
+    // (until 6.6d the made env's PATH was /usr/bin:/bin: "exec piayn-relay-...: not found", the master failed)
+    const bin = join(tmp, `sshd-path-bin-${TAG}`), relayed = join(tmp, `sshd-path-relayed-${TAG}`), prog = `piayn-relay-${TAG}`;
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, prog), [
+      "#!/bin/bash", `printf '%s %s\\n' "$1" "$2" >> '${relayed}'`, 'exec 3<>"/dev/tcp/$1/$2" || exit 1', "cat <&3 & r=$!",
+      "trap 'kill $r 2>/dev/null' EXIT HUP TERM", "cat >&3", "",
+    ].join("\n"), { mode: 0o755 });
+    const config = join(hop.dir, `path-config-${TAG}`);
+    writeFileSync(config, [SSH_CONFIG_MARK, hop.hostBlock.trimEnd(), `  ProxyCommand ${prog} %h %p`, "  ConnectionAttempts 1", ""].join("\n"), { mode: 0o600 });
+    const b = rig({}, { env: { ...sshEnv({ kind: "sshd", bin: hop.bin, config }), PATH: `/usr/bin:/bin:${bin}` } });
+    const hid = await b.add(hop.alias);
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    expect(readFileSync(relayed, "utf8")).toBe(`127.0.0.1 ${hop.port}\n`);
+    expect(await text((await b.t.channels.open(hid, { command: "echo relayed", kind: "short" })).stdout)).toBe("relayed\n");
+    await b.t.disconnect(hid);
   }, 30_000);
 
   test("sftp over the master (3.9d's install: sftpArgs, the batch on stdin, a short slot); no master: null", async () => {

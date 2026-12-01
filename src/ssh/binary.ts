@@ -6,7 +6,8 @@
  * is latched client_missing; an old one: client_too_old.
  *
  * Every ssh / sftp the server runs gets the made environment (madeEnv) and the run folder data/run/ssh as its cwd —
- * never the server's own environment (secrets, PIAYN_*, the developer's settings), the gh runner's rule.
+ * never the server's own environment (secrets, PIAYN_*, the developer's settings), the gh runner's rule; of it only
+ * SSH_AUTH_SOCK and (Stage 6.6d, D359) PATH.
  */
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -60,13 +61,25 @@ export function versionOk(v: readonly [number, number]): boolean {
 export const MIN_VERSION_TEXT = SSH_MIN_VERSIONS.openssh.join(".");
 
 /**
+ * The PATH of every ssh / sftp the server runs and of what they start (Stage 6.6d, D359): the server's own, its absolute
+ * entries each once (an empty entry, "." or a relative one would be looked up from the run folder), so the owner's
+ * config can name a program (a ProxyCommand's `cloudflared`, a Match exec's) as their terminal would find it; then
+ * /usr/bin and /bin when it lacks them (never less than before). Until 6.6d it was /usr/bin:/bin always: the static
+ * config check (Stage 3.9c, D162) resolved a bare name there, and that check is gone since Stage 6.6c (D358).
+ */
+export function madePath(from: Record<string, string | undefined> = process.env): string {
+  const dirs = (from.PATH ?? "").split(":").filter((d) => d.startsWith("/") && !/\p{Cc}/u.test(d));
+  return [...new Set([...dirs, "/usr/bin", "/bin"])].join(":");
+}
+
+/**
  * The environment of every ssh / sftp the server runs (§5.1): HOME (the account's pw_dir, not $HOME), USER, LOGNAME,
- * PATH=/usr/bin:/bin, LANG=C, and SSH_AUTH_SOCK when the server has one (the owner's agent). Nothing else of the
- * server's environment. `extra`: the askpass relay's variables (3.9c2), set by the master only.
+ * PATH (madePath: the server's), LANG=C, and SSH_AUTH_SOCK when the server has one (the owner's agent). Nothing else of
+ * the server's environment. `extra`: the askpass relay's variables (3.9c2), set by the master only.
  */
 export function madeEnv(from: Record<string, string | undefined> = process.env, extra: Record<string, string> = {}): Record<string, string> {
   const u = userInfo();
-  const env: Record<string, string> = { HOME: u.homedir, USER: u.username, LOGNAME: u.username, PATH: "/usr/bin:/bin", LANG: "C" };
+  const env: Record<string, string> = { HOME: u.homedir, USER: u.username, LOGNAME: u.username, PATH: madePath(from), LANG: "C" };
   const sock = from.SSH_AUTH_SOCK;
   if (sock && sock.startsWith("/") && !sock.includes("\0")) env.SSH_AUTH_SOCK = sock;
   return { ...env, ...extra };

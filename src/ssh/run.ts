@@ -13,7 +13,7 @@ export type SshRunContext = {
   ssh: SshBin;
   /** data/run/ssh: the cwd of every ssh */
   cwd: string;
-  /** the server's environment (madeEnv takes SSH_AUTH_SOCK from it) */
+  /** the server's environment (madeEnv takes SSH_AUTH_SOCK and PATH from it) */
   from: Record<string, string | undefined>;
 };
 export type ShortResult = { code: number | null; out: string; err: string; timedOut: boolean };

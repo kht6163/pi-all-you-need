@@ -95,7 +95,7 @@ export function sshEnv(t: SshTarget): Record<string, string> {
   return { PIAYN_SSH: t.bin, PIAYN_SSH_CONFIG: t.config, PIAYN_SSH_SELF: "allow" };
 }
 
-/** The environment of a test's own ssh call (no agent, a fixed PATH): the server's made env has the same shape (§5.1). */
+/** The environment of a test's own ssh call (no agent, a fixed PATH): the server's made env has the same keys (§5.1; its PATH is the server's since Stage 6.6d). */
 export function sshCallEnv(home: string): Record<string, string> {
   return { HOME: home, USER: process.env.USER ?? "user", LOGNAME: process.env.USER ?? "user", PATH: "/usr/bin:/bin", LANG: "C" };
 }

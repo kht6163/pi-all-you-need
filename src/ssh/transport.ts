@@ -71,7 +71,7 @@ export type SshTransportOptions = {
   /** the switch */
   enabled: () => boolean;
   log: (line: string) => void;
-  /** the server's environment (the variables of SSH_ENV, SSH_AUTH_SOCK, the config's ${VAR}); process.env by default */
+  /** the server's environment (the variables of SSH_ENV, SSH_AUTH_SOCK, PATH, the config's ${VAR}); process.env by default */
   env?: Record<string, string | undefined>;
   now?: () => number;
   /** tests: the master's readiness time (SSH_LIMITS.readyMs) and a host's idle time (its idleMin minutes) */
