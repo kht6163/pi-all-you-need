@@ -52,6 +52,7 @@ import { errLine, maskAll, registerSecret } from "./mask.ts";
 import { hostSpawn, type HostProc } from "./host-launch.ts";
 import { Semaphore } from "./semaphore.ts";
 import { Refusal } from "./refusal.ts";
+import { absolutePathEntries } from "./search-path.ts";
 
 /** The most a mirror holds (bytes of its files; also the host git's --fsize): over it, the mirror is made again. */
 export const PUSH_MIRROR_MAX = 2 * 1024 * 1024 * 1024;
@@ -351,7 +352,7 @@ export function gitHostPath(from: Record<string, string | undefined> = process.e
   if (over !== undefined && over !== "") {
     try { if (over.startsWith("/") && statSync(over).isFile() && (statSync(over).mode & 0o111)) found = over; } catch {}
   } else {
-    const path = (from.PATH ?? "").split(":").filter((d) => d.startsWith("/")).join(":");
+    const path = absolutePathEntries(from.PATH).join(":");
     const w = path ? Bun.which("git", { PATH: path, cwd: "/" }) : null;
     if (w && w.startsWith("/")) found = w;
   }

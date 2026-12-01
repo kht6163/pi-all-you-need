@@ -53,6 +53,7 @@ import { errLine, maskClip, registerSecret } from "./mask.ts";
 import { Semaphore } from "./semaphore.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RollingWindow } from "./rate.ts";
+import { absolutePathEntries } from "./search-path.ts";
 
 /** Calls to gh an hour, in all (about 12% of GitHub's 5000/h REST quota; a look that finds none left waits). */
 export const GH_CALLS_PER_HOUR = 600;
@@ -357,7 +358,7 @@ export function ghPath(from: Record<string, string | undefined> = process.env): 
   }
   // only absolute PATH entries: a relative one ("", ".", "bin") would be looked up from the server's cwd, which may be a
   // project folder the agent writes
-  const path = (from.PATH ?? "").split(":").filter((d) => d.startsWith("/")).join(":");
+  const path = absolutePathEntries(from.PATH).join(":");
   const found = path ? Bun.which("gh", { PATH: path, cwd: "/" }) : null;
   return found && found.startsWith("/") ? found : undefined;
 }

@@ -241,3 +241,14 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
     expect(missingFrom(agent.entryViewKinds(), before)).toEqual([]);
   });
 });
+
+describe("(Stage 6.6y) one rule for PATH's absolute entries (src/search-path.ts)", () => {
+  test("absolutePathEntries: absolute entries only, each once, in order, `keep` drops more; no other copy of the rule in src/", async () => {
+    const { absolutePathEntries } = await import("../src/search-path.ts");
+    expect(absolutePathEntries("/a::.:bin:/b:/a:/c\u0007d:~/x:/b")).toEqual(["/a", "/b", "/c\u0007d"]);
+    expect([absolutePathEntries(undefined), absolutePathEntries(""), absolutePathEntries("/a:/c\u0007d", (d) => !/\p{Cc}/u.test(d))]).toEqual([[], [], ["/a"]]);
+    // (the five that had a copy: src/github.ts ghPath, src/git-host.ts gitHostPath, src/ssh/binary.ts findClient and madePath, src/service.ts)
+    const copies = files.filter((f) => !f.endsWith("search-path.ts")).filter((f) => /\.split\(":"\)\.filter\(\(\w+\) => (?:\w+\.startsWith\("\/"\)|isAbsolute\()/.test(readFileSync(f, "utf8")));
+    expect(copies.map((f) => f.slice(SRC.length + 1))).toEqual([]);
+  });
+});

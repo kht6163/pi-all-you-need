@@ -10,10 +10,12 @@
 // settings are checked as serve checks them (checkServe: a unit that cannot start would be started again and again).
 // A unit that is there already is replaced only with --force (else the lines that differ are shown); uninstall leaves
 // an enabled unit alone (it says to disable it first) and, without --force, one piayn did not write.
-// A leaf module: node:fs, the serve settings and the bind rules only (bin/piayn.ts loads it before any home exists).
+// A leaf module: node:fs, the serve settings, the bind rules and PATH's absolute entries only (bin/piayn.ts loads it
+// before any home exists).
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { bindRefusal } from "./bind.ts";
+import { absolutePathEntries } from "./search-path.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
 
 export const SERVICE_NAME = "piayn";
@@ -65,7 +67,7 @@ const programWord = (p: string) => (PLAIN_WORD.test(p) ? specifiers(p) : `"${spe
 /** One Environment= line: the assignment in double quotes, \ and " escaped, % doubled ($ means nothing there). */
 const envLine = (k: string, v: string) => `Environment="${specifiers(`${k}=${plain(k, v)}`).replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 /** PATH's absolute entries, each once: an empty entry or "." would be the unit's working directory (the checkout). */
-const absolutePath = (v: string) => [...new Set(v.split(":").filter((p) => isAbsolute(p) && !CONTROL.test(p)))].join(":");
+const absolutePath = (v: string) => absolutePathEntries(v, (p) => !CONTROL.test(p)).join(":");
 
 export type UnitSpec = {
   /** The bun that runs it (bin/piayn.ts: process.execPath). */

@@ -12,6 +12,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { fileIdentity } from "../github.ts";
+import { absolutePathEntries } from "../search-path.ts";
 import { SSH_ENV, SSH_MIN_VERSIONS } from "./types.ts";
 
 /** A client found: the path as found, the realpath that runs, its identity when found (fileIdentity). */
@@ -34,7 +35,7 @@ export function findClient(name: "ssh" | "sftp", from: Record<string, string | u
   if (over !== undefined && over !== "") {
     if (over.startsWith("/") && executable(over)) found = over;
   } else {
-    const path = (from.PATH ?? "").split(":").filter((d) => d.startsWith("/")).join(":");
+    const path = absolutePathEntries(from.PATH).join(":");
     const w = path ? Bun.which(name, { PATH: path, cwd: "/" }) : null;
     if (w && w.startsWith("/")) found = w;
   }
@@ -68,8 +69,7 @@ export const MIN_VERSION_TEXT = SSH_MIN_VERSIONS.openssh.join(".");
  * config check (Stage 3.9c, D162) resolved a bare name there, and that check is gone since Stage 6.6c (D358).
  */
 export function madePath(from: Record<string, string | undefined> = process.env): string {
-  const dirs = (from.PATH ?? "").split(":").filter((d) => d.startsWith("/") && !/\p{Cc}/u.test(d));
-  return [...new Set([...dirs, "/usr/bin", "/bin"])].join(":");
+  return [...new Set([...absolutePathEntries(from.PATH, (d) => !/\p{Cc}/u.test(d)), "/usr/bin", "/bin"])].join(":");
 }
 
 /**
