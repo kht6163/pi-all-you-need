@@ -21,6 +21,12 @@ import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 
 cleanEnv();
+// (Stage 6.5n, D354) the server stops BEFORE the temp folder goes: bun runs a scope's afterAll hooks in the order they
+// were registered, and the server's teardown runs the fake ssh (a bun script: `-O exit` for the master) with the
+// server's HOME, <home>/test-host-home, whose transpiler cache (~/.bun/install/cache/@t@) it wrote again into the
+// folder tmpHome had just removed: one /tmp/piayn-ssh-remote-* left per run since Stage 6.3a gave test servers that
+// HOME (tests/ssh-remote-leak.test.ts)
+afterAll(async () => { await srv?.stop(); rust?.close(); });
 const tmp = tmpHome("piayn-ssh-remote-");
 const home = join(tmp, "home");
 let srv: Srv, c: Client, f: FakeSsh;
@@ -58,7 +64,6 @@ beforeAll(async () => {
   hostId = add.j.id;
   await poll("the host ready", async () => (await hostState()) === "ready", { ms: 30_000 });
 }, 60_000);
-afterAll(async () => { await srv?.stop(); rust?.close(); });
 
 describe("a remote project", () => {
   test("the picker browses the host; the project is added there (normalized, duplicate refused); its row", async () => {
