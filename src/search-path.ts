@@ -8,7 +8,7 @@
 // only those entries too (and its loader's and git's paths likewise), so what THAT starts by name (git's filter
 // drivers, git-<sub>, a /bin/sh script's tar) or loads is not looked up in the project either; (Stage 7.4e, D385) and
 // so do the runtimes' variables the language servers' node, bun and python read files by (RUNTIME_LISTS,
-// RUNTIME_PATHS, NODE_OPTIONS' NODE_HEAP_OPTION).
+// RUNTIME_PATHS; NODE_OPTIONS: its options on NODE_OPTIONS_KEPT, Stage 7.4h, D387).
 
 /** PATH's absolute entries, each once, in their order; `keep` drops more (a control character in a value written out). */
 export function absolutePathEntries(path: string | undefined, keep: (dir: string) => boolean = () => true): string[] {
@@ -90,12 +90,129 @@ export const RUNTIME_PATHS = [
 /** (Stage 7.4e) A RUNTIME_PATHS value that names no file: bun's transpiler cache turned off. */
 const NOT_A_PATH: Record<string, readonly string[]> = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: ["", "0"] };
 /**
- * (Stage 7.4e, D385) The only words of NODE_OPTIONS piayn's own commands keep: the heap's sizes (V8's, which node takes
- * from NODE_OPTIONS, `_` or `-`), a number given with "=". Everything else goes: --require / -r, --import, --loader,
- * --env-file and the like load a file or a module named relative to the folder node runs in (a module's name too: the
- * project's node_modules), and such a flag's value may be the next word.
+ * (Stage 7.4h, D387; Stage 7.4e, D385 kept the heap's sizes alone) The options of NODE_OPTIONS piayn's own commands keep
+ * (the owner's decision: an account's company CA, proxy or loader still reaches its language servers), by their name as
+ * node knows it, and how each takes its value: "flag", none (node reads `--enable-source-maps=false` as on: a flag with
+ * "=" is not kept; NODE_FLAG_OPPOSITES turn it off); "paths", an absolute path (nodeOptionPath) of a module node runs
+ * first, each given one kept; "number"; "heap", a number V8 takes after "=" alone; "percent", over 0 and up to 100; or
+ * one of a few words (dns: ipv6first, node 20.13 and later, is not one: an older node stops at it). Off the list, among
+ * the rest: --require and -r (node resolves even an absolute one through the package.json above the folder it runs in:
+ * `{"name": "", "exports": {"./*": ...}}` there names the project's file in its place — measured), --openssl-config (a
+ * configuration's relative .include and module are read in that folder), --inspect* and --debug* (a debugger's
+ * port), --env-file* (D381, D383), a config node reads from its folder (--experimental-default-config-file).
  */
-export const NODE_HEAP_OPTION = /^--max[-_](?:old|semi)[-_]space[-_]size=\d{1,9}$/;
+export const NODE_OPTIONS_KEPT: ReadonlyMap<string, NodeOptionRule> = new Map<string, NodeOptionRule>([
+  ["--import", "paths"], ["--experimental-loader", "paths"],
+  ["--use-openssl-ca", "flag"], ["--use-bundled-ca", "flag"], ["--use-system-ca", "flag"], ["--openssl-legacy-provider", "flag"], ["--use-env-proxy", "flag"],
+  ["--tls-min-v1.0", "flag"], ["--tls-min-v1.1", "flag"], ["--tls-min-v1.2", "flag"], ["--tls-min-v1.3", "flag"], ["--tls-max-v1.2", "flag"], ["--tls-max-v1.3", "flag"],
+  ["--enable-source-maps", "flag"], ["--no-warnings", "flag"], ["--no-deprecation", "flag"],
+  ["--dns-result-order", ["ipv4first", "verbatim"]], ["--max-http-header-size", "number"],
+  ["--max-old-space-size", "heap"], ["--max-semi-space-size", "heap"], ["--max-old-space-size-percentage", "percent"],
+]);
+type NodeOptionRule = "flag" | "paths" | "number" | "heap" | "percent" | readonly string[];
+/**
+ * (Stage 7.4h) Options off NODE_OPTIONS_KEPT that take a value, the next word when not given with "=": that word is
+ * theirs, not an option, as node reads it (with one this list lacks, the options end there: its value is no option).
+ */
+const NODE_OPTION_VALUES: ReadonlySet<string> = new Set([
+  "--require", "--openssl-config", "--conditions", "--title", "--inspect-port", "--debug-port", "--disable-warning", "--unhandled-rejections",
+  "--redirect-warnings", "--tls-cipher-list", "--tls-keylog", "--icu-data-dir", "--input-type", "--diagnostic-dir", "--report-dir", "--report-directory",
+  "--report-filename", "--report-signal", "--heapsnapshot-signal", "--secure-heap", "--secure-heap-min", "--env-file", "--env-file-if-exists",
+]);
+/** (Stage 7.4h) node's other names ("-r=x" node refuses: "=" only after "--"). */
+const NODE_OPTION_ALIASES: ReadonlyMap<string, string> = new Map([["-r", "--require"], ["-C", "--conditions"], ["--loader", "--experimental-loader"]]);
+/** (Stage 7.4h) What turns a kept flag off, as node reads it: --no-X for --X, --X for a --no-X (--warnings, --deprecation). */
+const NODE_FLAG_OPPOSITES: ReadonlyMap<string, string> = new Map(
+  [...NODE_OPTIONS_KEPT].filter(([, r]) => r === "flag").map(([n]) => [n.startsWith("--no-") ? `--${n.slice(5)}` : `--no-${n.slice(2)}`, n]),
+);
+/** (Stage 7.4h) The longest NODE_OPTIONS written (Linux takes no environment string past 128 KiB; a login profile's is short). */
+export const NODE_OPTIONS_MAX = 64 * 1024;
+/**
+ * (Stage 7.4h, D387) A path NODE_OPTIONS keeps: absolute and not "//" (an --import's URL would name a host), of ASCII
+ * letters, digits and _ . + , @ = : ~ / - alone — no blank of any kind (node cuts at " "; another reader may cut at a
+ * tab or a Unicode one), quote, backslash (node's escape inside quotes), control character, "%", "?" or "#" (an
+ * --import's URL decodes and cuts at them), so the word reads the same to node and to any reader that cuts at blanks —
+ * with no "." or ".." part and not under /proc or /dev (/proc/self/cwd, /dev/fd/N: the folder node runs in, its files).
+ * (A Windows host's "C:\x" never comes here: ownCommandEnv leaves its runtime variables as they are.)
+ */
+export function nodeOptionPath(p: string): boolean {
+  return /^\/(?!\/)[A-Za-z0-9_.+,@=:~/-]*$/.test(p) && !/^\/(?:proc|dev)(?:\/|$)/.test(p) && !p.split("/").some((part) => part === "." || part === "..");
+}
+
+/**
+ * (Stage 7.4h, D387) NODE_OPTIONS' words as node cuts them (src/node_options.cc ParseNodeOptionsEnvVar): at " " alone
+ * (a tab or a newline is inside a word); a double quote opens and closes a run no blank cuts (`""` alone makes no
+ * word); inside one a backslash takes the next character as it is (outside, a backslash is itself). null: a string
+ * node refuses whole (a quote left open, a backslash ending one). (Its special characters are ASCII: cutting UTF-16 code
+ * units is cutting node's UTF-8 bytes.)
+ */
+function nodeOptionWords(s: string): string[] | null {
+  const words: string[] = [];
+  let quoted = false, apart = true;
+  for (let i = 0; i < s.length; i++) {
+    let c = s[i]!;
+    if (c === "\\" && quoted) {
+      if (i + 1 === s.length) return null;
+      c = s[++i]!;
+    } else if (c === " " && !quoted) { apart = true; continue; }
+    else if (c === '"') { quoted = !quoted; continue; }
+    if (apart) words.push(c); else words[words.length - 1] += c;
+    apart = false;
+  }
+  return quoted ? null : words;
+}
+
+/** (Stage 7.4h) Whether `value` is one a NODE_OPTIONS_KEPT rule keeps. */
+function nodeOptionValueOk(rule: Exclude<NodeOptionRule, "flag">, value: string): boolean {
+  if (rule === "paths") return nodeOptionPath(value);
+  if (rule === "number" || rule === "heap") return /^\d{1,9}$/.test(value);
+  if (rule === "percent") return /^\d{1,3}(?:\.\d{1,6})?$/.test(value) && Number(value) > 0 && Number(value) <= 100;
+  return rule.includes(value);
+}
+
+/**
+ * (Stage 7.4h, D387) What NODE_OPTIONS keeps for piayn's own commands on a posix host: the options on
+ * NODE_OPTIONS_KEPT as node would have applied them, each written anew as `--name` or `--name=value` (node's name: "_"
+ * read as "-", NODE_OPTION_ALIASES), one blank apart; undefined when none (or longer than NODE_OPTIONS_MAX). The string
+ * is read as node reads it: its words (nodeOptionWords; none of it when node refuses it whole), the options ending
+ * where node's end, at the first word that is none ("-" too) and at "--" (node refuses it); `--name=value` only after
+ * "--"; an option that takes a value without "=" takes the next word (NODE_OPTIONS_KEPT's, NODE_OPTION_VALUES), as node
+ * does, unless it starts with "-" (node refuses that), so that word is never read as an option of its own; a "heap"
+ * one takes none (V8 refuses it). Then each option as node applies it: a flag on or off as its last mention
+ * (NODE_FLAG_OPPOSITES), a single value as its last one — kept only when that one is (a value off the rule, or a flag
+ * with "=": the option goes) — each --import and --experimental-loader on its own. `nodeFlags`: the names the node that
+ * reads it takes in NODE_OPTIONS (its process.allowedNodeEnvironmentFlags): one it lacks is not kept (an older node
+ * would refuse the whole string). So every word written is one of the list's, which node and any reader cutting at
+ * blanks read as written; and where node takes the string, what is kept is what node applied, never another value.
+ */
+export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>): string | undefined {
+  const words = nodeOptionWords(s);
+  if (!words) return undefined;
+  // each option as node applies it, in its order: the key a later mention replaces (each path its own), the word or null
+  const applied: [key: string, word: string | null][] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (w.length < 2 || w[0] !== "-" || w === "--") break;
+    const eq = w.startsWith("--") ? w.indexOf("=") : -1;
+    let name = eq === -1 ? w : w.slice(0, eq);
+    if (name.startsWith("--")) name = `--${name.slice(2).replace(/_/g, "-")}`;
+    name = NODE_OPTION_ALIASES.get(name) ?? name;
+    const off = NODE_FLAG_OPPOSITES.get(name);
+    if (off !== undefined) { applied.push([off, null]); continue; }
+    const rule = NODE_OPTIONS_KEPT.get(name);
+    const takes = rule === undefined ? NODE_OPTION_VALUES.has(name) : rule !== "flag" && rule !== "heap";
+    let value: string | undefined;
+    if (eq !== -1) value = w.slice(eq + 1);
+    else if (takes && i + 1 < words.length && !words[i + 1]!.startsWith("-")) value = words[++i];
+    if (rule === undefined) continue;
+    const ok = rule === "flag" ? eq === -1 : value !== undefined && nodeOptionValueOk(rule, value);
+    const word = !ok || (nodeFlags && !nodeFlags.has(name)) ? null : rule === "flag" ? name : `${name}=${value}`;
+    applied.push([rule === "paths" ? `${name} ${i}` : name, word]);
+  }
+  const last = new Map(applied.map(([key], j) => [key, j]));
+  const out = applied.filter(([key, word], j) => word !== null && last.get(key) === j).map(([, word]) => word).join(" ");
+  return out && out.length <= NODE_OPTIONS_MAX ? out : undefined;
+}
 
 /**
  * (Stage 7.1m, D380) The environment of a command piayn starts for itself in a project's folder (on an SSH host:
@@ -106,17 +223,19 @@ export const NODE_HEAP_OPTION = /^--max[-_](?:old|semi)[-_]space[-_]size=\d{1,9}
  * no PATH: FALLBACK_PATH); LOADER_LISTS keep their absolute entries (none left: the variable goes); a GIT_PATHS value
  * that is not absolute goes; SHELL_START_FILES go; (Stage 7.4e, D385) RUNTIME_LISTS keep their absolute entries (none
  * left: the variable goes), a RUNTIME_PATHS value goes unless it is absolute (PYTHONHOME: each of its ":" parts) or
- * names no file (NOT_A_PATH), and NODE_OPTIONS keeps only its NODE_HEAP_OPTION words, written anew one blank apart (none: it goes) —
- * never a word of it parsed as node would, so what reaches node is these words whatever the rest was. (bun reads no NODE_OPTIONS; a language server's
- * BUN_OPTIONS is the server's, src/lsp/servers.ts lspRuntime; python -c reads no PYTHONSTARTUP.) Windows (no language
- * server runs there, src/ssh/remote.ts lspHost: the runtimes' variables stay as they are): absoluteWin32PathEntries of
+ * names no file (NOT_A_PATH), and (Stage 7.4h, D387) NODE_OPTIONS is keptNodeOptions' (none: it goes; `nodeFlags`, the
+ * helper's node's own, src/ssh/remote-run.ts) — the options on its list alone, written anew, so what reaches node is
+ * these words whatever the rest was. (bun reads no NODE_OPTIONS; a language server's BUN_OPTIONS is the server's,
+ * src/lsp/servers.ts lspRuntime; python -c reads no PYTHONSTARTUP.) Windows (no language server runs there,
+ * src/ssh/remote.ts lspHost; what piayn starts there is git, with what the account's own git config names: the
+ * runtimes' variables stay as they are): absoluteWin32PathEntries of
  * the PATH node passes on (any spelling: the first in sort order, as remote-run.ts pathOf; the other spellings go;
  * none: `parentPath`, the helper's own, which libuv would copy into an environment without one), an entry holding ";"
  * or a quote dropped (Git for Windows and MSYS2 split PATH at ";" without reading quotes), none left: an empty PATH;
  * and NoDefaultCurrentDirectoryInExePath set (CreateProcess, cmd, Go 1.19+, libuv 1.48+ then never look in the folder
  * first; only its presence counts). The rest of the environment is kept as it is.
  */
-export function ownCommandEnv(env: Record<string, string | undefined>, o: { win: boolean; parentPath?: string }): Record<string, string | undefined> {
+export function ownCommandEnv(env: Record<string, string | undefined>, o: { win: boolean; parentPath?: string; nodeFlags?: ReadonlySet<string> }): Record<string, string | undefined> {
   const out = { ...env };
   if (!o.win) {
     out.PATH = absolutePathEntries(env.PATH).join(":") || FALLBACK_PATH;
@@ -138,7 +257,7 @@ export function ownCommandEnv(env: Record<string, string | undefined>, o: { win:
       if (v !== undefined && !NOT_A_PATH[k]?.includes(v) && !(k === "PYTHONHOME" ? v.split(":") : [v]).every((p) => p.startsWith("/"))) delete out[k];
     }
     if (env.NODE_OPTIONS !== undefined) {
-      const kept = env.NODE_OPTIONS.split(/\s+/).filter((w) => NODE_HEAP_OPTION.test(w)).join(" ");
+      const kept = keptNodeOptions(env.NODE_OPTIONS, o.nodeFlags);
       if (kept) out.NODE_OPTIONS = kept; else delete out.NODE_OPTIONS;
     }
     return out;

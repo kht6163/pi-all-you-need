@@ -198,9 +198,11 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
     io.finish(SSH_FRAME.exit, json({ code: e?.code === "ENOENT" ? 127 : 126, signal: null, truncated: cut && !p.window, timedOut: false } satisfies SshRunExit));
   };
   // (Stage 7.1m, D380) the server's own command: PATH's absolute entries only, for it and for what it starts by name;
-  // the user's own command (`user`): the login environment as it is
+  // the user's own command (`user`): the login environment as it is. (Stage 7.4h, D387) NODE_OPTIONS keeps no option
+  // this runtime's node does not take (the language servers run on it, src/ssh/remote.ts lspHost); bun reads none.
   const win = os.name === "windows";
-  const env = p.user ? (p.env ?? process.env) : ownCommandEnv(p.env ?? process.env, { win, parentPath: pathOf(process.env, true) });
+  const nodeFlags = process.versions.bun === undefined ? process.allowedNodeEnvironmentFlags : undefined;
+  const env = p.user ? (p.env ?? process.env) : ownCommandEnv(p.env ?? process.env, { win, parentPath: pathOf(process.env, true), nodeFlags });
   // (Stage 6.9r, D373) the file the OS starts: a bare name from PATH's absolute entries only, never from the folder
   const file = programFile(p.argv[0]!, env, { win });
   if (file === undefined) return notStarted({ code: "ENOENT" });

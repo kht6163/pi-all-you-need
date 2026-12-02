@@ -4,19 +4,23 @@
 // environment's NODE_PATH, PYTHONPATH or GCONV_PATH with ".", a relative or an empty entry, a relative PYTHONHOME,
 // PYTHONUSERBASE, PYTHONPYCACHEPREFIX, OPENSSL_CONF or module cache (node's, bun's), or NODE_OPTIONS' --require ./x
 // would name the project those run in, and the project's own files would run in every project, whatever it asks for
-// (D381's code is the project's own choice: its TypeScript, its .venv, its bunfig.toml). NODE_OPTIONS keeps its heap
-// sizes only. The fake server (tests/fixtures/fake-lsp.mjs, with a .lsp-env-probe in its folder) records those
+// (D381's code is the project's own choice: its TypeScript, its .venv, its bunfig.toml). NODE_OPTIONS keeps the
+// options on its list alone, as node applies them, a path only when absolute, written anew (Stage 7.4h, D387; the heap
+// sizes only before, 7.4e): an account's absolute --import and --use-openssl-ca still reach the servers, never a
+// --require (node resolves even an absolute one through the project's package.json). The fake server
+// (tests/fixtures/fake-lsp.mjs, with a .lsp-env-probe in its folder) records those
 // variables, requires a module through NODE_PATH in a child of its own runtime and runs python3 -c with basedpyright's
 // sys.path script there; the project's planted files note any run.
 // - an SSH host through the fake ssh whose account's ~/.profile exports them (its helper runtime bun, and node when
 //   there is one: node reads NODE_OPTIONS, bun does not); the user's own command (!cmd) keeps them as they are (D351);
 // - a local project (the same variables in the server's own environment): none reaches its commands (hostToolEnv);
-// - ownCommandEnv's rules.
+// - ownCommandEnv's rules; NODE_OPTIONS' list and how its string is cut (node's own way), what a real node reads of
+//   what it writes (when there is one), a seeded fuzz of the words it may write.
 // Run: bun test tests/lsp-runtime-env.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ownCommandEnv } from "../src/search-path.ts";
+import { NODE_OPTIONS_MAX, ownCommandEnv } from "../src/search-path.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture } from "./helpers/lsp.ts";
@@ -32,13 +36,17 @@ let srv: Srv, c: Client, f: FakeSsh;
 afterAll(async () => { await srv?.stop(); });
 
 const PYTHON = Bun.which("python3", { PATH: "/usr/local/bin:/usr/bin:/bin" });
-const PYVER = PYTHON ? Bun.spawnSync([PYTHON, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"]).stdout.toString().trim() : "";
+const PYVER = PYTHON ? Bun.spawnSync([PYTHON, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], { timeout: 10_000 }).stdout.toString().trim() : "";
 const NODE = Bun.which("node") ?? undefined;
 const nodeOk = !!NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE);
+/** (Stage 7.4h) An absolute module the account's NODE_OPTIONS names (--import; --require too), outside any project: it notes who ran it in KEPT_LOG. */
+const KEPT_JS = join(tmp, "kept.cjs");
+const KEPT_LOG = join(tmp, "kept.log");
+writeFileSync(KEPT_JS, `require("fs").appendFileSync(${JSON.stringify(KEPT_LOG)}, "kept " + require("path").basename(process.argv[1] || "-e") + "\\n");\n`);
 
 /** The account's login environment (its ~/.profile): each variable with relative and empty entries beside absolute ones. */
 const LOGIN = {
-  NODE_OPTIONS: "--max-old-space-size=2048 --require ./probe.cjs -r dotenv/config --max_semi_space_size=16",
+  NODE_OPTIONS: `--max-old-space-size=2048 --require ./probe.cjs -r dotenv/config --require ${KEPT_JS} --import ${KEPT_JS} --use-openssl-ca --max_semi_space_size=16`,
   NODE_PATH: ".:lib::/opt/piayn-node-lib",
   PYTHONPATH: ".:src::lib:/opt/piayn-py-lib",
   PYTHONHOME: "ph",
@@ -52,9 +60,9 @@ const LOGIN = {
   GCONV_PATH: "gc:/opt/piayn-gconv",
   XDG_CACHE_HOME: "xc",
 };
-/** What piayn's own commands keep of them (PYTHONSTARTUP: python -c never reads it). */
+/** What piayn's own commands keep of them (PYTHONSTARTUP: python -c never reads it; NODE_OPTIONS' list, spelt anew). */
 const KEPT = {
-  NODE_OPTIONS: "--max-old-space-size=2048 --max_semi_space_size=16",
+  NODE_OPTIONS: `--max-old-space-size=2048 --import=${KEPT_JS} --use-openssl-ca --max-semi-space-size=16`,
   NODE_PATH: "/opt/piayn-node-lib",
   PYTHONPATH: "/opt/piayn-py-lib",
   PYTHONHOME: null, PYTHONUSERBASE: null, PYTHONPYCACHEPREFIX: null,
@@ -66,8 +74,9 @@ const NONE = Object.fromEntries(Object.keys(LOGIN).map((k) => [k, null]));
 /** LOGIN for the test server's own environment: node's and python's lists and folders (not what its own bun would use in its folder). */
 const SERVER_SIDE = Object.fromEntries(Object.entries(LOGIN).filter(([k]) => /^(NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|PYTHONUSERBASE|PYTHONSTARTUP)$/.test(k)));
 
-const fresh = () => rmSync(MARKS, { force: true });
-const marks = () => (existsSync(MARKS) ? readFileSync(MARKS, "utf8").split("\n").filter(Boolean) : []);
+const fresh = () => { rmSync(MARKS, { force: true }); rmSync(KEPT_LOG, { force: true }); };
+const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
+const marks = () => lines(MARKS);
 /** A project whose files note their run in MARKS when one of LOGIN's relative entries reaches them. */
 function project(dir: string): string {
   const put = (rel: string, text: string) => { mkdirSync(join(dir, rel, ".."), { recursive: true }); writeFileSync(join(dir, rel), text); };
@@ -79,6 +88,9 @@ function project(dir: string): string {
   // node: NODE_OPTIONS' --require (a path, and a name looked up in the project's node_modules), NODE_PATH's . and lib
   put("probe.cjs", js("NODE_OPTIONS --require ./probe.cjs"));
   put("node_modules/dotenv/config.js", js("NODE_OPTIONS -r dotenv/config"));
+  // (Stage 7.4h) and an absolute --require: node looks it up through the package.json above its folder first
+  put("package.json", JSON.stringify({ name: "", exports: { "./*": "./self.js" } }));
+  put("self.js", js("NODE_OPTIONS --require /abs (the project's package.json)"));
   put("hijack.js", js("NODE_PATH ."));
   put("lib/hijack.js", js("NODE_PATH lib"));
   // python: PYTHONPATH's . (and the empty entry), src and lib; PYTHONUSERBASE's .pth; PYTHONHOME's stdlib; PYTHONSTARTUP
@@ -161,6 +173,8 @@ describe("an SSH host whose login environment has relative runtime entries", () 
     fresh();
     await symbols(await session(p.j.id), "a.ts");
     expect(seen(root)).toEqual({ vars: KEPT, ...CLEAN });
+    // (Stage 7.4h, D387) the account's absolute --require, written anew, ran in the server and in its child
+    expect(lines(KEPT_LOG)).toEqual(expect.arrayContaining(["kept cli.mjs", "kept -e"]));
   }, 90_000);
 });
 
@@ -204,16 +218,258 @@ describe("src/search-path.ts ownCommandEnv: the runtimes' variables (posix)", ()
     // (python -c reads no PYTHONSTARTUP: as it is)
     expect(own({ PYTHONSTARTUP: "startup.py" })).toEqual({ PYTHONSTARTUP: "startup.py" });
   });
-  test("NODE_OPTIONS: its heap sizes alone (--max-old-space-size=N, --max-semi-space-size=N), in a string of their own", () => {
-    expect(own({ NODE_OPTIONS: "--max-old-space-size=4096 --require ./x -r y --import z\t--max_semi_space_size=16\n--env-file=.env --loader ./l.mjs" }))
-      .toEqual({ NODE_OPTIONS: "--max-old-space-size=4096 --max_semi_space_size=16" });
-    // a value apart (node takes the next word: refused by V8 anyway), quoted, not a number, glued to another word: gone
-    for (const v of ["--max-old-space-size 4096", '"--max-old-space-size=4096"', "--max-old-space-size=4g", "--max-old-space-size=4096x", "-r ./x", "--use-openssl-ca", ""]) expect([v, own({ NODE_OPTIONS: v })]).toEqual([v, {}]);
-    // (a word that was inside another's quotes still comes out as itself: only these words are ever written)
-    expect(own({ NODE_OPTIONS: '--require "./a --max-old-space-size=64 b"' })).toEqual({ NODE_OPTIONS: "--max-old-space-size=64" });
+  // (Stage 7.4h, D387) NODE_OPTIONS: the options on its list alone, as node applies them, each written anew
+  const opts = (v: string, nodeFlags?: ReadonlySet<string>) => ownCommandEnv({ PATH: "/usr/bin", NODE_OPTIONS: v }, { win: false, nodeFlags }).NODE_OPTIONS;
+  test("NODE_OPTIONS keeps its list: a module by an absolute path, CA, TLS and proxy, warnings, source maps, DNS order, header size, heap", () => {
+    const P = "/opt/corp";
+    const same = (w: string): [string, string] => [w, w];
+    for (const [v, w] of [
+      // a module node runs first: --import, --experimental-loader (--loader); its value in the word or the next, quoted or not
+      [`--import ${P}/a.cjs`, `--import=${P}/a.cjs`], same(`--import=${P}/b.mjs`), [`--import "${P}/a.cjs"`, `--import=${P}/a.cjs`],
+      [`"--import=${P}/a.cjs"`, `--import=${P}/a.cjs`], [`--im"port=${P}/a".cjs`, `--import=${P}/a.cjs`],
+      [`--loader ${P}/l.mjs`, `--experimental-loader=${P}/l.mjs`], [`--loader=${P}/l.mjs`, `--experimental-loader=${P}/l.mjs`],
+      [`--experimental_loader=${P}/l.mjs`, `--experimental-loader=${P}/l.mjs`], same(`--experimental-loader=${P}/l.mjs`),
+      same(`--import=${P}/a-1_2.3+x,y@z=w:v~/b.cjs`), same("--import=/opt/proceed/devices/a.mjs"), same("--import=/opt/a..b/.c.mjs"),
+      // no value
+      ...FLAGS.map(same),
+      ["--use_openssl_ca", "--use-openssl-ca"], ["--tls_min_v1.3", "--tls-min-v1.3"], ["--no_warnings", "--no-warnings"],
+      // a value of their own
+      ["--dns-result-order ipv4first", "--dns-result-order=ipv4first"], ["--dns_result_order=verbatim", "--dns-result-order=verbatim"],
+      ["--max-http-header-size 65536", "--max-http-header-size=65536"], same("--max-http-header-size=8192"),
+      same("--max-old-space-size=4096"), ["--max_old_space_size=4096", "--max-old-space-size=4096"], same("--max-semi-space-size=16"), ['"--max-old-space-size=4096"', "--max-old-space-size=4096"],
+      same("--max-old-space-size-percentage=50"), ["--max-old-space-size-percentage 12.5", "--max-old-space-size-percentage=12.5"], same("--max-old-space-size-percentage=100"),
+    ] as [string, string][]) expect([v, opts(v)]).toEqual([v, w]);
+    // in their order, the rest gone
+    expect(opts(`--max-old-space-size=4096 --inspect -r ${P}/a.cjs --env-file=/opt/.env --use-openssl-ca --title=x --import ${P}/a.cjs --no-deprecation`))
+      .toBe(`--max-old-space-size=4096 --use-openssl-ca --import=${P}/a.cjs --no-deprecation`);
   });
-  test("a Windows host's (no language server there; git alone): as they are", () => {
-    const o = ownCommandEnv({ Path: "C:\\x", NODE_PATH: ".", PYTHONPATH: "lib", NODE_OPTIONS: "-r ./x" }, { win: true });
-    expect([o.NODE_PATH, o.PYTHONPATH, o.NODE_OPTIONS]).toEqual([".", "lib", "-r ./x"]);
+  test("NODE_OPTIONS: never --require, a config, a debugger, an .env file, a module not by an absolute path or by one through /proc, /dev or \"..\", a value with a blank, a quote, a backslash or past ASCII, nor what is off the list", () => {
+    for (const v of [
+      // --require and -r, even by an absolute path (node looks it up through the package.json above its folder first);
+      // a configuration (its relative .include and module are read in that folder)
+      "--require=/opt/a.cjs", "--require /opt/a.cjs", "-r /opt/a.cjs", '"--require=/opt/a.cjs"', "--openssl-config=/etc/ssl/node.cnf", "--openssl-config /etc/ssl/node.cnf",
+      // a debugger's port
+      "--inspect", "--inspect=0.0.0.0:9229", "--inspect-brk", "--inspect-brk=9229", "--inspect-port=9230", "--inspect-wait", "--debug", "--debug-brk", "--debug-port=5858",
+      // .env files (D381, D383)
+      "--env-file=/opt/.env", "--env-file /opt/.env", "--env-file-if-exists=/opt/.env",
+      // a path that is not absolute, none, a module's name, a URL, "//", "~"; one naming the folder node runs in or its files
+      "--import ./x.cjs", "--import=./x.cjs", "--import x.cjs", "--import dotenv/config", "--import=", "--import", '--import=""', "--import=//opt/a.cjs", "--import=~/a.cjs",
+      "--import=data:text/javascript,1", "--import=file:///opt/b.mjs", "--loader=./l.mjs", "--experimental-loader l.mjs",
+      "--import=/proc/self/cwd/x.mjs", "--import=/proc", "--import=/dev/fd/3", "--import=/dev/stdin", "--import=/opt/../proc/self/cwd/x.mjs", "--import=/opt/./a.mjs", "--import=/opt/a/..", "--import=/.",
+      // a value with a blank, a quote, a backslash, a control character, a letter past ASCII, an URL's "%" or "?"
+      '--import "/opt/a b.cjs"', '--import "/opt/a\\"b.cjs"', '--import "/opt/a\\\\b.cjs"', "--import=/opt/a\\b.cjs", "--import=/opt/a'b.cjs", "--import=/opt/a\u00a0b.cjs",
+      "--import=/opt/\u00e9.cjs", "--import=/opt/a\x01.cjs", "--import=/opt/a?b.mjs", "--import=/opt/a%20b.mjs", "--import=/opt/a#b.mjs",
+      // forms node refuses or reads otherwise, values off the list
+      "--Import=/opt/a.cjs", "--enable-source-maps=true", "--no-warnings=1", "--tls-max-v1.1", "--dns-result-order=random", "--dns-result-order", "--dns-result-order=ipv6first",
+      "--max-http-header-size=8k", "--max-old-space-size 4096", "--max-old-space-size=", "--max-old-space-size=4g", "--max-old-space-size=4096x",
+      "--max-old-space-size-percentage=0", "--max-old-space-size-percentage=100.5", "--max-old-space-size-percentage=101", "--max-old-space-size-percentage=1e2",
+      // off the list (a config node reads from its folder, a title, a negation, ...)
+      "--experimental-default-config-file", "--experimental-config-file=/opt/n.json", "--title=x", "--no-enable-source-maps", "--trace-warnings", "--openssl-shared-config",
+      "--icu-data-dir=/opt/icu", "--tls-keylog=/opt/k.log", "--no-no-warnings",
+      "", "   ", '""',
+    ]) expect([v, opts(v)]).toEqual([v, undefined]);
   });
+  test("NODE_OPTIONS is cut as node cuts it: at blanks alone, quotes joining, a value from the next word, the options ending at the first word that is none", () => {
+    const P = "/opt/corp";
+    for (const [v, w] of [
+      // a flag's value is the next word, eaten even when dropped (never an option of its own)
+      ["--use-openssl-ca --require ./x --no-warnings", "--use-openssl-ca --no-warnings"],
+      [`-r ./x ${P}/a.cjs --no-warnings`, undefined], // (./x is -r's; the absolute path after it is no option: they end)
+      ["--require \\-x --no-warnings", "--no-warnings"], // (node's escaped "-x")
+      ["--require --use-openssl-ca", "--use-openssl-ca"], // (node takes no value starting with "-": it is no --require's)
+      [`--require= ${P}/a.cjs --no-warnings`, undefined], // (an empty value; the absolute path after it is no option)
+      [`--require ${P}/a.cjs --no-warnings`, "--no-warnings"], [`--import ${P}/a.cjs ${P}/b.cjs --no-warnings`, `--import=${P}/a.cjs`],
+      // a quoted string is one word, whatever it holds
+      [`"--use-openssl-ca --require=${P}/a.cjs"`, undefined],
+      ['--require "./a --use-openssl-ca b" --no-warnings', "--no-warnings"],
+      [`--require "${P}/a.cjs --no-warnings"`, undefined],
+      ['"" --no-warnings ""', "--no-warnings"],
+      // blanks before, after and between; a tab or a newline is no blank to node (one word: gone)
+      ["   --use-openssl-ca    --no-warnings  ", "--use-openssl-ca --no-warnings"],
+      ["--use-openssl-ca\t--no-warnings", undefined], ["--use-openssl-ca\n--no-warnings", undefined], ["--no-deprecation --use-openssl-ca\t--no-warnings", "--no-deprecation"],
+      // the options end at a word that is none (a lone "-" too: stdin), and at "--"
+      ["--no-warnings foo --use-openssl-ca", "--no-warnings"], ["--no-warnings - --use-openssl-ca", "--no-warnings"], ["--no-warnings -- --use-openssl-ca", "--no-warnings"],
+      // an option off the list that takes a value: the next word is its own; one not known to take one (a newer node's),
+      // its value is no option: they end there (with "=" the rest is kept)
+      ["--title x --use-openssl-ca", "--use-openssl-ca"], ["-C dev --use-openssl-ca", "--use-openssl-ca"], ["--openssl-config ./n.cnf --use-openssl-ca", "--use-openssl-ca"],
+      ["--frobnicate x --use-openssl-ca", undefined], ["--frobnicate=x --use-openssl-ca", "--use-openssl-ca"],
+      // a string node refuses whole: an open quote, an escape at its end
+      ['--no-warnings "--use-openssl-ca', undefined], ['--no-warnings "/opt/a\\', undefined],
+      // (7.4e's: the tab and the newline are inside --import's value)
+      ["--max-old-space-size=4096 --require ./x -r y --import z\t--max_semi_space_size=16\n--env-file=.env --loader ./l.mjs", "--max-old-space-size=4096"],
+      ['--require "./a --max-old-space-size=64 b"', undefined],
+    ] as [string, string | undefined][]) expect([v, opts(v)]).toEqual([v, w]);
+  });
+  test("NODE_OPTIONS as node applies it: a flag as its last mention (--no-X; --X for a --no-X), a value as its last one (kept only when it is), each --import on its own", () => {
+    for (const [v, w] of [
+      ["--use-openssl-ca --no-use-openssl-ca", undefined], ["--use-openssl-ca --no-use-openssl-ca --use-bundled-ca", "--use-bundled-ca"],
+      ["--no-use-openssl-ca --use-openssl-ca", "--use-openssl-ca"], ["--use-openssl-ca --use_openssl_ca", "--use-openssl-ca"], ["--no_use_openssl_ca", undefined],
+      ["--no-warnings --warnings", undefined], ["--warnings --no-warnings", "--no-warnings"], ["--no-deprecation --deprecation", undefined],
+      ["--enable-source-maps --no-enable-source-maps --enable-source-maps", "--enable-source-maps"], ["--tls-min-v1.3 --no-tls-min-v1.3", undefined],
+      // (a flag given a value: node's reading differs by flag, `--enable-source-maps=false` is on; not kept)
+      ["--enable-source-maps --enable-source-maps=false", undefined], ["--no-warnings --no-warnings=1", undefined], ["--use-openssl-ca --no-use-openssl-ca=1", undefined],
+      ["--use-openssl-ca --no-warnings --use-openssl-ca", "--no-warnings --use-openssl-ca"],
+      // a value: the last one, kept only when it is
+      ["--max-http-header-size=8192 --max-http-header-size=1e3", undefined], ["--max-http-header-size=1e3 --max-http-header-size=8192", "--max-http-header-size=8192"],
+      ["--dns-result-order=ipv4first --dns-result-order=ipv6first", undefined], ["--dns-result-order=verbatim --dns-result-order ipv4first", "--dns-result-order=ipv4first"],
+      ["--max-old-space-size=4096 --max-old-space-size=2048", "--max-old-space-size=2048"], ["--max-old-space-size=4096 --max-old-space-size 2048", undefined],
+      ["--max-old-space-size=4096 --max-old-space-size-percentage=50", "--max-old-space-size=4096 --max-old-space-size-percentage=50"],
+      // each --import and --experimental-loader on its own, in their order
+      ["--import=/a.mjs --import=./b.mjs --import /c.mjs", "--import=/a.mjs --import=/c.mjs"], ["--import=/a.mjs --import=/a.mjs", "--import=/a.mjs --import=/a.mjs"],
+      ["--loader /l.mjs --import /a.mjs --experimental-loader=/m.mjs", "--experimental-loader=/l.mjs --import=/a.mjs --experimental-loader=/m.mjs"],
+    ] as [string, string | undefined][]) expect([v, opts(v)]).toEqual([v, w]);
+  });
+  test("NODE_OPTIONS: an option the node reading it does not take is not kept (that node would refuse the string); past NODE_OPTIONS_MAX: none", () => {
+    const v = "--import=/opt/a.mjs --use-system-ca --use-env-proxy --no-warnings --max-old-space-size=64 --max-old-space-size-percentage=50";
+    expect(opts(v, new Set(["--import", "--no-warnings", "--max-old-space-size"]))).toBe("--import=/opt/a.mjs --no-warnings --max-old-space-size=64");
+    expect([opts(v, new Set()), opts(v)]).toEqual([undefined, v]);
+    expect(opts("--no-warnings --warnings", new Set(["--no-warnings", "--warnings"]))).toBeUndefined();
+    // (each word 25 characters and a blank)
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `--import=/opt/m/${String(i).padStart(5, "0")}.mjs`).join(" ");
+    const most = Math.floor((NODE_OPTIONS_MAX + 1) / 26);
+    expect([opts(many(most))?.length, opts(many(most + 1))]).toEqual([most * 26 - 1, undefined]);
+  });
+  test("NODE_OPTIONS: whatever the string, each word written is one of the list's, one blank apart, and stays as it is when cut again (a seeded fuzz)", () => {
+    // (each fragment followed by one of SEPARATORS)
+    const SEPARATORS = [" ", " ", " ", " ", " ", "  ", "", "", "\t", "\n", '"', "\\", "="];
+    const FRAGMENTS = [" ", '"', '"', "\\", "=", "-", "--", "-r", "--require", "--require=", "--import", "--import", "--import=", "--loader=", "--experimental_loader",
+      "--openssl-config", "--use-openssl-ca", "--no-use-openssl-ca", "--use_bundled_ca", "--no-warnings", "--warnings", "--tls-min-v1.3", "--use-env-proxy", "--inspect",
+      "--inspect-brk=0", "--env-file", "--env-file-if-exists=", "--dns-result-order", "ipv4first", "ipv6first", "verbatim", "--max-http-header-size", "--max_old_space_size=",
+      "--max-old-space-size-percentage=", "4096", "50", "--title", "-C", "--frobnicate", "foo", "./x.cjs", "x", "dotenv/config", "/opt/a.cjs", "/opt/a.cjs", "/opt/b c",
+      "//h/a", "/proc/self/cwd/x", "/opt/../x", "data:text/javascript,1", "file:///a", "\u00a0", "\u2028", "\u00e9", "\\-x", "'"];
+    let seed = 0x7a4d387;
+    const rand = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 16) % n; };
+    let kept = 0;
+    for (let i = 0; i < 10_000; i++) {
+      let s = "";
+      for (let k = 1 + rand(10); k > 0; k--) s += FRAGMENTS[rand(FRAGMENTS.length)]! + SEPARATORS[rand(SEPARATORS.length)]!;
+      const o = opts(s);
+      if (o === undefined) continue;
+      kept++;
+      const words = o.split(" ");
+      expect([s, words.filter((w) => !keptWord(w))]).toEqual([s, []]);
+      // (one word for a flag or a value, the last; each --import and --experimental-loader its own)
+      const once = words.filter((w) => !/^--(?:import|experimental-loader)=/.test(w)).map((w) => w.split("=")[0]);
+      expect([s, once.length]).toEqual([s, new Set(once).size]);
+      expect([s, opts(o)]).toEqual([s, o]);
+    }
+    // (530 of them keep a word: most end at their first word that is none)
+    expect(kept).toBeGreaterThan(300);
+  });
+  test("a Windows host's (no language server there; git with the account's own config): as they are", () => {
+    const o = ownCommandEnv({ Path: "C:\\x", NODE_PATH: ".", PYTHONPATH: "lib", NODE_OPTIONS: "-r ./x --require=C:\\corp\\a.cjs" }, { win: true });
+    expect([o.NODE_PATH, o.PYTHONPATH, o.NODE_OPTIONS]).toEqual([".", "lib", "-r ./x --require=C:\\corp\\a.cjs"]);
+  });
+});
+
+/** (Stage 7.4h) D387's flags, the options kept without a value. */
+const FLAGS = ["--use-openssl-ca", "--use-bundled-ca", "--use-system-ca", "--openssl-legacy-provider", "--use-env-proxy", "--tls-min-v1.0", "--tls-min-v1.1", "--tls-min-v1.2",
+  "--tls-min-v1.3", "--tls-max-v1.2", "--tls-max-v1.3", "--enable-source-maps", "--no-warnings", "--no-deprecation"];
+/** (Stage 7.4h) A word ownCommandEnv may write into NODE_OPTIONS (posix): one of D387's list, its value checked. */
+const KEPT_WORD = new RegExp(
+  "^(?:--(?:import|experimental-loader)=/(?!/)[A-Za-z0-9_.+,@=:~/-]*" +
+  `|${FLAGS.map((f) => f.replace(/\./g, "\\.")).join("|")}` +
+  "|--dns-result-order=(?:ipv4first|verbatim)|--max-http-header-size=\\d{1,9}|--max-(?:old|semi)-space-size=\\d{1,9}|--max-old-space-size-percentage=\\d{1,3}(?:\\.\\d{1,6})?)$",
+);
+const keptWord = (w: string) => {
+  if (!KEPT_WORD.test(w)) return false;
+  const path = /^--(?:import|experimental-loader)=(.*)$/.exec(w)?.[1];
+  return path === undefined || (!/^\/(?:proc|dev)(?:\/|$)/.test(path) && !path.split("/").some((p) => p === "." || p === ".."));
+};
+
+describe.skipIf(!nodeOk)("NODE_OPTIONS as a real node reads what ownCommandEnv writes (Stage 7.4h, D387)", () => {
+  // (the names this node takes in NODE_OPTIONS, as the helper passes its own: src/ssh/remote-run.ts)
+  const flags: ReadonlySet<string> = new Set(nodeOk ? JSON.parse(Bun.spawnSync([NODE!, "-p", "JSON.stringify([...process.allowedNodeEnvironmentFlags])"], { timeout: 10_000 }).stdout.toString() || "[]") : []);
+  const opts = (v: string) => ownCommandEnv({ PATH: "/usr/bin", NODE_OPTIONS: v }, { win: false, nodeFlags: flags }).NODE_OPTIONS;
+  const dir = join(tmp, "node-opts"), abs = join(dir, "abs"), proj = join(dir, "proj");
+  const note = (what: string) => `require("fs").appendFileSync(process.env.MARKS_LOG, ${JSON.stringify(`${what}\n`)});\n`;
+  const noteMjs = (what: string) => `import { appendFileSync } from "node:fs";\nappendFileSync(process.env.MARKS_LOG, ${JSON.stringify(`${what}\n`)});\n`;
+  const put = (file: string, text: string) => { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, text); };
+  // the account's modules (absolute) and the project's (relative names, its node_modules, its .env), each noting its run
+  put(join(abs, "req.cjs"), note("abs req"));
+  put(join(abs, "imp.mjs"), noteMjs("abs imp"));
+  put(join(abs, "load.mjs"), noteMjs("abs load"));
+  put(join(proj, "x.cjs"), note("rel x"));
+  // (an absolute --require is looked up through the package.json above the folder first: this one names self.js)
+  put(join(proj, "package.json"), JSON.stringify({ name: "", exports: { "./*": "./self.js" } }));
+  put(join(proj, "self.js"), note("rel self"));
+  put(join(proj, "l.mjs"), noteMjs("rel l"));
+  put(join(proj, "node_modules", "dotenv", "config.js"), note("rel dotenv"));
+  put(join(proj, ".env"), "NODE_OPTIONS=--require ./x.cjs\n");
+  /** What node reports of its settings in the project's folder with this NODE_OPTIONS, and the modules that ran there. */
+  const REPORT = 'const t = require("tls"); process.stdout.write(JSON.stringify({ deprecation: process.noDeprecation === true, sourceMaps: process.sourceMapsEnabled, ' +
+    'dns: require("dns").getDefaultResultOrder(), header: require("http").maxHeaderSize, tls: [t.DEFAULT_MIN_VERSION, t.DEFAULT_MAX_VERSION], heapMb: Math.round(require("v8").getHeapStatistics().heap_size_limit / 1048576) }))';
+  let runs = 0;
+  const node = async (nodeOptions: string | undefined) => {
+    const log = join(dir, `marks-${runs++}.log`);
+    const env = { PATH: "/usr/bin:/bin", HOME: dir, MARKS_LOG: log, ...(nodeOptions === undefined ? {} : { NODE_OPTIONS: nodeOptions }) };
+    const p = Bun.spawn([NODE!, "-e", REPORT], { cwd: proj, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const timer = setTimeout(() => p.kill(), 20_000);
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    clearTimeout(timer);
+    let report: any = null;
+    try { report = JSON.parse(out); } catch {}
+    return { code, err: code === 0 ? "" : err, report, marks: [...new Set(lines(log))].sort() };
+  };
+  /** At most 8 nodes at a time. */
+  const each = async <T, R>(items: T[], f: (x: T) => Promise<R>): Promise<R[]> => {
+    const out: R[] = new Array(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: 8 }, async () => { while (next < items.length) { const i = next++; out[i] = await f(items[i]!); } }));
+    return out;
+  };
+
+  test("its list reaches node as written: the absolute modules run, and node's settings are the ones asked for; an absolute --require would have run the project's file", async () => {
+    const o = opts(`-r ${abs}/req.cjs --import ${abs}/req.cjs --import ${abs}/imp.mjs --loader=${abs}/load.mjs --use-openssl-ca --tls-min-v1.3 --tls_max_v1.3 --enable-source-maps ` +
+      "--no-warnings --no-deprecation --dns-result-order ipv4first --max-http-header-size=8192 --max_old_space_size=8192");
+    expect(o).toBe(`--import=${abs}/req.cjs --import=${abs}/imp.mjs --experimental-loader=${abs}/load.mjs --use-openssl-ca --tls-min-v1.3 --tls-max-v1.3 --enable-source-maps ` +
+      "--no-warnings --no-deprecation --dns-result-order=ipv4first --max-http-header-size=8192 --max-old-space-size=8192");
+    const OLDER = "--tls-min-v1.0 --tls-max-v1.2 --use-bundled-ca --openssl-legacy-provider";
+    // (what this node takes of the newer ones)
+    const NEWER = ["--use-system-ca", "--use-env-proxy", "--max-old-space-size-percentage=50"].filter((w) => flags.has(w.split("=")[0]!)).join(" ");
+    expect([opts(OLDER), opts(`--use-system-ca --use-env-proxy --max-old-space-size-percentage 50`) ?? ""]).toEqual([OLDER, NEWER]);
+    const [all, older, newer, required] = await each([o, OLDER, NEWER || undefined, `--require ${abs}/req.cjs`], node);
+    expect([all!.code, all!.err, all!.marks]).toEqual([0, "", ["abs imp", "abs load", "abs req"]]);
+    // (none of them node's defaults)
+    expect(all!.report).toEqual({ deprecation: true, sourceMaps: true, dns: "ipv4first", header: 8192, tls: ["TLSv1.3", "TLSv1.3"], heapMb: expect.any(Number) });
+    expect(all!.report.heapMb).toBeGreaterThanOrEqual(8192);
+    expect([older!.code, older!.err, older!.report?.tls, newer!.code, newer!.err]).toEqual([0, "", ["TLSv1", "TLSv1.2"], 0, ""]);
+    // (the account's absolute --require as it stood: node ran the project's self.js in its place)
+    expect([required!.code, required!.marks]).toEqual([0, ["rel self"]]);
+  }, 60_000);
+
+  test("whatever the account's string, node in the project's folder runs none of the project's files; where node takes the string, nothing it did not do", async () => {
+    const A = `${abs}/req.cjs`;
+    const corpus = [
+      "--require ./x.cjs", "-r x.cjs", "-r dotenv/config", "--require=./x.cjs", "--import ./x.cjs", "--import=./l.mjs", "--loader ./l.mjs", "--experimental-loader=l.mjs",
+      "--env-file=.env", "--env-file .env", "--env-file-if-exists=.env", `--require= ${A}`, `"--use-openssl-ca --require=./x.cjs"`, `--require "./x.cjs --require=${A}"`,
+      `-r ./x.cjs ${A}`, `--use-openssl-ca --require ./x.cjs --require ${A}`, `--no-warnings foo --require=${A}`, `--no-warnings -- --require=${A}`, `--no-warnings - --require=${A}`,
+      `   --require=${A}   `, `--require=${A}\t--require=./x.cjs`, `--require=${A}\n-r ./x.cjs`, "--require \\-x", `--require=/${A}`, `--title ./x.cjs --require=${A}`,
+      `--require "${A}"`, `"--require=${A}"`, `--re"quire=${A}" -r "./x.cjs"`, `--require="" -r ./x.cjs`, `"" -r ${A} ""`, `--require ${A}\\ ./x.cjs`,
+      `--import ${A}`, `--import=${A} --no-warnings`, `"--import=${A}"`, `--im"port=${A}" -r "./x.cjs"`, `-r ./x.cjs --import ${A}`, `--require ${A} --import ${A}`,
+      `--import=${A}\t--import=./x.cjs`, "--import=/proc/self/cwd/x.cjs", `--import=${abs}/../proj/x.cjs`, `--no-warnings foo --import=${A}`, `--import ${A} ./x.cjs --import ${A}`,
+    ];
+    // and some of the fuzz's kind, with the project's names and the account's
+    const FRAGMENTS = [" ", " ", " ", "\t", '"', "\\", "=", "-r", "--require", "--require=", "--import", "--import=", "--loader", "--env-file=", "--use-openssl-ca", "--no-warnings",
+      "--", "foo", "./x.cjs", "x.cjs", "./l.mjs", ".env", "dotenv/config", A, A, `${abs}/imp.mjs`];
+    let seed = 0x387;
+    const rand = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 16) % n; };
+    for (let i = 0; i < 40; i++) {
+      let s = "";
+      for (let k = 2 + rand(10); k > 0; k--) s += FRAGMENTS[rand(FRAGMENTS.length)];
+      corpus.push(s);
+    }
+    const runs = await each(corpus.flatMap((v) => [v, opts(v)]), node);
+    for (let i = 0; i < corpus.length; i++) {
+      const [before, after] = [runs[2 * i]!, runs[2 * i + 1]!];
+      expect([corpus[i], opts(corpus[i]!), after.code, after.err, after.marks.filter((m) => !m.startsWith("abs "))]).toEqual([corpus[i], opts(corpus[i]!), 0, "", []]);
+      if (before.code === 0) expect([corpus[i], after.marks.filter((m) => !before.marks.includes(m))]).toEqual([corpus[i], []]);
+    }
+    // (the corpus as it stood ran the project's files (23 of 82; its absolute --require, self.js: 12), node took about
+    // half of it (44), and the account's module ran from what was kept (7))
+    expect(runs.filter((r, i) => i % 2 === 0 && r.marks.some((m) => m.startsWith("rel "))).length).toBeGreaterThan(15);
+    expect(runs.filter((r, i) => i % 2 === 0 && r.marks.includes("rel self")).length).toBeGreaterThan(5);
+    expect(runs.filter((r, i) => i % 2 === 0 && r.code === 0).length).toBeGreaterThan(30);
+    expect(runs.filter((r, i) => i % 2 === 1 && r.marks.includes("abs req")).length).toBeGreaterThan(4);
+  }, 60_000);
 });

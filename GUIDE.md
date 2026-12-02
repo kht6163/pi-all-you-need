@@ -834,9 +834,20 @@ goes for what the language servers' Node, Bun and Python (and the C library unde
 7.4e): `NODE_PATH`, `PYTHONPATH`, `GCONV_PATH`, `LOCPATH` and `SSL_CERT_DIR` keep their absolute entries; `HOME`, the
 `XDG_*_HOME` folders, `PYTHONHOME`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`, `NODE_COMPILE_CACHE`,
 `NODE_EXTRA_CA_CERTS`, `OPENSSL_CONF`, `OPENSSL_MODULES`, `OPENSSL_ENGINES`, `SSL_CERT_FILE` and
-`BUN_RUNTIME_TRANSPILER_CACHE_PATH` stay only when absolute; and `NODE_OPTIONS` keeps only its heap sizes
-(`--max-old-space-size=N`, `--max-semi-space-size=N`), so an account's `PYTHONPATH=.` or `NODE_OPTIONS=--require ./x`
-does not run a project's `sitecustomize.py` or `x` in its language servers; your own commands keep them as they are.
+`BUN_RUNTIME_TRANSPILER_CACHE_PATH` stay only when absolute; and `NODE_OPTIONS` keeps only the options on a short
+list (since Stage 7.4h; the heap sizes alone before): `--import` and `--experimental-loader` (`--loader`) with an
+absolute path (none with a blank, a quote, a backslash or a `..` in it, none under `/proc` or `/dev`),
+`--use-openssl-ca`, `--use-bundled-ca`, `--use-system-ca`, `--openssl-legacy-provider`, `--use-env-proxy`,
+`--tls-min-v1.0` to `--tls-min-v1.3`, `--tls-max-v1.2`, `--tls-max-v1.3`, `--enable-source-maps`, `--no-warnings`,
+`--no-deprecation`, `--dns-result-order=ipv4first` or `verbatim`, `--max-http-header-size` and the heap sizes
+(`--max-old-space-size`, `--max-semi-space-size`, `--max-old-space-size-percentage`), as Node would apply the string
+(a later `--no-…` turns an option off) and only those the host's Node takes, written anew. Never `--require`, not
+even with an absolute path (Node looks that up through the project's `package.json` first, which can name a file
+of the project in its place: write `--import /path/to/setup.js` instead), `--openssl-config` (a configuration's
+relative `.include` is read in the project), `--inspect`, `--env-file` or a relative path. So an account's
+`PYTHONPATH=.` or `NODE_OPTIONS=--require ./x` does not run a project's `sitecustomize.py` or `x` in its language
+servers, while its company CA (`--use-openssl-ca`) or proxy (`--use-env-proxy`, `--import /opt/proxy/setup.js`) still
+reaches them; your own commands keep them as they are.
 (A local project's commands get none of the server's variables.) A language
 server, here or there, runs in the project's folder and runs the project's own code as an editor's would, on purpose
 (the owner's decision, D381): the project's TypeScript (`node_modules/typescript`), a `.venv`'s Python, Rust build
