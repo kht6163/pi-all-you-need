@@ -749,6 +749,18 @@ async function postSession(pid) {
     return api("/api/sessions", { method: "POST", body: newSessionBody(pid, false) });
   }
 }
+// (Stage 6.8g) One new session at a time per project: project id -> the promise of the session being made there (its id
+// once open). newOnce(pid, make) runs make() (POST, then open the session; it resolves to the id) unless one is on its
+// way in that project, and then hands back that one's promise: a repeated "+", New session, Alt N, menu or launcher
+// entry, or a first attachment sends nothing more (an SSH project's worktree took seconds, and each click made a session).
+const newPending = new Map();
+function newOnce(pid, make) {
+  let run = newPending.get(pid);
+  if (run) return run;
+  run = make().finally(() => { newPending.delete(pid); });
+  newPending.set(pid, run);
+  return run;
+}
 const projectById = (id) => projects.find((p) => p.id === id);
 // The active list holds only the 200 most recent sessions. While it is full, each expanded group of the Projects view
 // also loads its project's own list (GET /api/sessions?project=<id>, no scan cap), so a project whose sessions are all
@@ -1365,23 +1377,27 @@ async function newSession(projectId) {
   }
   const pid = typeof projectId === "string" ? projectId : newTarget();
   if (!pid) { setDrawer(false); askForProject(); return; }
-  let r;
-  try { r = await postSession(pid); } catch (err) {
+  const first = !newPending.has(pid); // (Stage 6.8g) else the one on its way there: nothing is sent again
+  try {
+    return await newOnce(pid, async () => {
+      const r = await postSession(pid);
+      sessionProjects[r.id] = r.projectId || pid;
+      if (r.worktree) sessionWorktrees[r.id] = r.worktree;
+      App.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
+      setDrawer(false);
+      openSession(r.id, t("session.new"));
+      if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
+      refreshSessions();
+      if (!mobile.matches) text.focus();
+      return String(r.id);
+    });
+  } catch (err) {
+    if (!first) return; // (the call that sent it says why)
     setDrawer(false);
     if (loggedOut(err)) return;
     notice(() => t("project.openFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     loadProjects().then(renderSessions).catch(() => {}); // a project gone or unusable meanwhile: show its state
-    return;
   }
-  sessionProjects[r.id] = r.projectId || pid;
-  if (r.worktree) sessionWorktrees[r.id] = r.worktree;
-  App.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
-  setDrawer(false);
-  openSession(r.id, t("session.new"));
-  if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
-  refreshSessions();
-  if (!mobile.matches) text.focus();
-  return String(r.id);
 }
 $("new").onclick = () => newSession();
 $("new-top").onclick = () => newSession();

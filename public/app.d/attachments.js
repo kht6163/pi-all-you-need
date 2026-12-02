@@ -161,13 +161,16 @@ function ensureSession(title, ask) {
     }
     const pid = newTarget();
     if (!pid) { askForProject(ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
-    const { id, projectId, worktree } = await postSession(pid);
-    sessionProjects[id] = projectId || pid;
-    if (worktree) sessionWorktrees[id] = worktree;
-    App.emit("sessionCreated", String(id)); // (Stage 3.8h) e.g. the tag filter's tags
-    openSession(id, title || t("session.new"));
-    refreshSessions().catch(() => {});
-    return String(id);
+    // (Stage 6.8g) one at a time per project, as newSession: a session on its way there (a click) is the one
+    return newOnce(pid, async () => {
+      const { id, projectId, worktree } = await postSession(pid);
+      sessionProjects[id] = projectId || pid;
+      if (worktree) sessionWorktrees[id] = worktree;
+      App.emit("sessionCreated", String(id)); // (Stage 3.8h) e.g. the tag filter's tags
+      openSession(id, title || t("session.new"));
+      refreshSessions().catch(() => {});
+      return String(id);
+    });
   })().finally(() => { creating = null; });
   return creating;
 }

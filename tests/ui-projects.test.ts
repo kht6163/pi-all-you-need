@@ -396,6 +396,16 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(app).toContain('act(t("session.new"), "plus", () => newSession()');
   });
 
+  test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {
+    // (the browser side: tests/e2e.d/new-busy.ts — a click, New session, Alt N and the menu's entry send one POST)
+    const once = fnBody(app, "newOnce");
+    expect(once).toContain("let run = newPending.get(pid);\n  if (run) return run;");
+    expect(fnBody(app, "newSession")).toContain("return await newOnce(pid, async () => {\n      const r = await postSession(pid);");
+    expect(fnBody(app, "ensureSession")).toContain("return newOnce(pid, async () => {\n      const { id, projectId, worktree } = await postSession(pid);");
+    // every POST of a new session goes through newOnce (postSession is called nowhere else)
+    expect((app.match(/postSession\(/g) ?? []).length).toBe(3); // its definition and the two above
+  });
+
   test("chipFor (attachment chips) does not shadow t() with a local named t: it once did, and every chip threw", () => {
     // (Stage 5.5z) the chip is app.js attachmentChip, which chipFor and PiP's call
     for (const f of ["chipFor", "attachmentChip"]) expect([f, /\b(const|let|var) t\s*=/.test(fnBody(app, f))]).toEqual([f, false]);
