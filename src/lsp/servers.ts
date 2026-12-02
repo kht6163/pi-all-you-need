@@ -7,7 +7,7 @@
 // (Stage 7.2a, D381) A server runs in the project's folder and runs the project's own code and settings as an editor's
 // would (its TypeScript, a .venv's Python, Rust build scripts, bunfig.toml's preload: the owner's decision), but reads
 // none of the project's .env files: lspRuntime.
-import { bunAtLeast, NO_ENV_FILE, NO_ENV_FILE_MIN_BUN } from "../bun-env.ts";
+import { BUN_OPTIONS_MIN_BUN, bunAtLeast, NO_ENV_FILE, NO_ENV_FILE_MIN_BUN, noEnvFileArgs } from "../bun-env.ts";
 
 export type LspServerId = "typescript" | "python" | "rust";
 export type LspStart = { argv: string[]; init?: unknown };
@@ -35,13 +35,18 @@ export { NO_ENV_FILE, NO_ENV_FILE_MIN_BUN };
  * every child's): bun with --no-env-file, and BUN_OPTIONS=--no-env-file for the bun processes it starts itself
  * (typescript-language-server forks tsserver with arguments of its own, cwd the project's: the flag alone stayed in the
  * parent). BUN_OPTIONS replaces the account's own (its --env-file could name one). bunfig.toml still applies: its preload
- * runs (decision 1). A bun older than 1.3.3 knows no such flag: refused (the host's runtime can be node or a newer bun).
- * node reads no .env by itself: as it is.
+ * runs (decision 1). (Stage 7.4a, D384) A bun older than 1.3.3 knows no such flag and ignores it without a word: it gets
+ * src/bun-env.ts noEnvFileArgs's --env-file=/dev/null, in both places (an explicit file replaces its own list; the
+ * language servers run on Linux and macOS only). A bun older than 1.2.15 reads no BUN_OPTIONS, so nothing reaches the
+ * bun processes the server starts: refused, as one whose version is not read (the host's runtime can be node or a newer
+ * bun). Measured with the real bun 1.1.45, 1.2.0, 1.2.14, 1.2.15, 1.2.23, 1.3.2 (a fork with its own execArgv and a
+ * spawn of process.execPath, NODE_ENV unset, production, test). node reads no .env by itself: as it is.
  */
 export function lspRuntime(h: LspRuntimeHost): { argv: string[]; env: Record<string, string> } {
   if (h.kind === "node") return { argv: [h.runtime], env: {} };
-  if (!bunAtLeast(h.version, NO_ENV_FILE_MIN_BUN)) throw new Error(`the language servers need bun ${NO_ENV_FILE_MIN_BUN.join(".")} or later (this one is ${h.version || "of an unknown version"}) or node 20 or later`);
-  return { argv: [h.runtime, NO_ENV_FILE], env: { BUN_OPTIONS: NO_ENV_FILE } };
+  if (!bunAtLeast(h.version, BUN_OPTIONS_MIN_BUN)) throw new Error(`the language servers need bun ${BUN_OPTIONS_MIN_BUN.join(".")} or later (this one is ${h.version || "of an unknown version"}) or node 20 or later`);
+  const args = noEnvFileArgs("bun", h.version, "posix");
+  return { argv: [h.runtime, ...args], env: { BUN_OPTIONS: args.join(" ") } };
 }
 
 export const LSP_SERVERS: readonly LspServerDef[] = [

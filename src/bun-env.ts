@@ -7,6 +7,11 @@
 /** bun's flag that loads no .env file (bun 1.3.3 and later; BUN_OPTIONS since 1.2.15). */
 export const NO_ENV_FILE = "--no-env-file";
 export const NO_ENV_FILE_MIN_BUN = [1, 3, 3] as const;
+/**
+ * (Stage 7.4a, D384) The first bun that reads BUN_OPTIONS (arguments taken before every bun command line, so by the bun
+ * processes a bun starts too): 1.2.15 (1.2.14 and older ignore it: their children loaded the .env again).
+ */
+export const BUN_OPTIONS_MIN_BUN = [1, 2, 15] as const;
 /** Whether a version string (`1.2.3`, a leading v allowed) is at least `min`; one bun cannot read is not. */
 export function bunAtLeast(v: string, min: readonly number[]): boolean {
   const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v);

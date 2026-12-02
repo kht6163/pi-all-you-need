@@ -7,12 +7,15 @@
 // variables and a child's of its own runtime.
 // - a local project: the TypeScript and Python servers (the server's bun);
 // - an SSH host through the fake ssh, its helper runtime bun, and node when there is one (node reads no .env by itself;
-//   no bunfig.toml either);
+//   no bunfig.toml either); (Stage 7.4a, D384) a bun 1.2.15 or later but older than 1.3.3, a wrapper that says 1.2.23
+//   and, as those do, ignores --no-env-file (drops it from its arguments and from BUN_OPTIONS): --env-file=/dev/null
+//   and BUN_OPTIONS=--env-file=/dev/null (the real 1.2.15, 1.2.23, 1.3.2 then read none in the server, a fork or a
+//   spawn of their own; 1.2.14 and older read no BUN_OPTIONS: their children did);
 // - the private sshd on 127.0.0.1 (bun), an LspInstance on the remote backend;
 // - src/lsp/servers.ts lspRuntime: every name bun reads (NODE_ENV production, test) and a bun too old for the flag.
 // Run: bun test tests/lsp-env.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LspInstance } from "../src/lsp/manager.ts";
 import { LSP_SERVERS } from "../src/lsp/servers.ts";
@@ -69,11 +72,24 @@ const addHost = async (dest: string, more: Record<string, unknown> = {}) => {
   await poll(`the host ${dest} ready`, async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === id)?.state === "ready", { ms: 30_000 });
   return id;
 };
+/**
+ * A bun that says it is `version` and, as bun 1.1–1.3.2 do, ignores --no-env-file: drops it from its arguments and from
+ * BUN_OPTIONS (bun 1.2.15 and later read BUN_OPTIONS, the older ones none: none either), the rest to this bun.
+ */
+function oldBun(dir: string, version: string): string {
+  mkdirSync(dir, { recursive: true });
+  const p = join(dir, "bun");
+  const opts = bunOlder(version, "1.2.15") ? "unset BUN_OPTIONS" : '[ "$BUN_OPTIONS" = --no-env-file ] && unset BUN_OPTIONS';
+  writeFileSync(p, `#!/bin/sh\ncase "$1" in --version) echo ${version}; exit 0;; esac\nfor a do shift; [ "$a" = --no-env-file ] || set -- "$@" "$a"; done\n${opts}\nexec '${process.execPath}' "$@"\n`);
+  chmodSync(p, 0o755);
+  return p;
+}
+const bunOlder = (a: string, b: string) => Bun.semver.order(a, b) < 0;
 const NODE = Bun.which("node") ?? undefined;
 const nodeOk = !!NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE);
 
 beforeAll(async () => {
-  f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.92\nHost nodebox\n  HostName 192.0.2.93\n` });
+  f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.92\nHost nodebox\n  HostName 192.0.2.93\nHost oldbox\n  HostName 192.0.2.96\n` });
   // code mode off: the stub model calls lsp directly
   srv = await startServer({ home: join(tmp, "home"), env: { ...sshEnv(f), ...lspEnv(packages) }, args: ["--code-mode", "off"] });
   c = client(srv.base);
@@ -99,6 +115,17 @@ describe("a language server reads none of the project's .env files; its bunfig.t
     expect(p.status).toBe(201);
     await symbols(await session(p.j.id), "a.ts");
     expect(seen(root)).toEqual({ server: PRELOADED, child: PRELOADED });
+  }, 90_000);
+
+  test("an SSH host whose bun is 1.2.15 or later but older than 1.3.3 (it ignores --no-env-file): --env-file=/dev/null for the server and, through BUN_OPTIONS, its child", async () => {
+    const id = await addHost("oldbox", { runtime: oldBun(join(tmp, "old-bun"), "1.2.23") });
+    expect((await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === id)?.platform?.runtime?.version).toBe("1.2.23");
+    const root = project(join(f.remoteHome("192.0.2.96"), "proj"));
+    const p = await c.post("/api/projects", { host: id, path: root });
+    expect(p.status).toBe(201);
+    await symbols(await session(p.j.id), "a.ts");
+    expect(seen(root)).toEqual({ server: PRELOADED, child: PRELOADED });
+    expect(state(root).execArgv).toContain("--env-file=/dev/null");
   }, 90_000);
 
   test.skipIf(!nodeOk)("an SSH host whose runtime is node (the fake ssh): node reads no .env and no bunfig.toml", async () => {
@@ -153,12 +180,13 @@ describe("src/lsp/servers.ts lspRuntime: how a shipped server's runtime starts",
     }
   });
 
-  test("node as it is; a bun older than 1.3.3 (no --no-env-file) refused; rust-analyzer has no runtime", () => {
+  test("node as it is; bun 1.2.15–1.3.2 (no --no-env-file) the null device; a bun older than 1.2.15 (no BUN_OPTIONS) refused; rust-analyzer has no runtime", () => {
     const lspRuntime = (servers as any).lspRuntime;
     expect(lspRuntime({ runtime: "/usr/bin/node", kind: "node", version: "20.0.0" })).toEqual({ argv: ["/usr/bin/node"], env: {} });
     expect(lspRuntime({ runtime: "/b/bun", kind: "bun", version: "1.3.3" })).toEqual({ argv: ["/b/bun", "--no-env-file"], env: { BUN_OPTIONS: "--no-env-file" } });
     expect(lspRuntime({ runtime: "/b/bun", kind: "bun", version: "1.10.0" }).argv).toEqual(["/b/bun", "--no-env-file"]);
-    for (const version of ["1.3.2", "1.2.23", "1.1.0", "", "x"]) expect(() => lspRuntime({ runtime: "/b/bun", kind: "bun", version })).toThrow("bun 1.3.3 or later");
+    for (const version of ["1.3.2", "1.2.23", "1.2.15"]) expect([version, lspRuntime({ runtime: "/b/bun", kind: "bun", version })]).toEqual([version, { argv: ["/b/bun", "--env-file=/dev/null"], env: { BUN_OPTIONS: "--env-file=/dev/null" } }]);
+    for (const version of ["1.2.14", "1.2.0", "1.1.45", "1.1.0", "", "x"]) expect(() => lspRuntime({ runtime: "/b/bun", kind: "bun", version })).toThrow(`the language servers need bun 1.2.15 or later (this one is ${version || "of an unknown version"}) or node 20 or later`);
     const ts = LSP_SERVERS.find((s) => s.id === "typescript")!, py = LSP_SERVERS.find((s) => s.id === "python")!, rust = LSP_SERVERS.find((s) => s.id === "rust")!;
     const rt = lspRuntime({ runtime: "/b/bun", kind: "bun", version: "1.4.3" });
     expect(ts.start({ runtime: rt.argv, bundle: "/p" }).argv).toEqual(["/b/bun", "--no-env-file", "/p/typescript-language-server/lib/cli.mjs", "--stdio"]);
@@ -170,11 +198,11 @@ describe("src/lsp/servers.ts lspRuntime: how a shipped server's runtime starts",
     const spawned: string[][] = [];
     const backend: any = {
       kind: "ssh", root: "/r", pathKind: async () => "missing",
-      lspHost: async () => ({ runtime: "/h/.bun/bin/bun", kind: "bun", version: "1.2.23", bundle: "/h/.cache/piayn/lsp/x" }),
+      lspHost: async () => ({ runtime: "/h/.bun/bin/bun", kind: "bun", version: "1.2.14", bundle: "/h/.cache/piayn/lsp/x" }),
       spawn: async (argv: string[]) => { spawned.push(argv); throw new Error("no"); },
     };
     const i = new LspInstance("pold:typescript", { id: "pold", path: "/r", host: "h" }, backend, LSP_SERVERS.find((s) => s.id === "typescript")!, () => {});
     expect(await i.ready().then(() => "ready", (e) => e.code)).toBe("unavailable");
-    expect([i.state, i.lastError, spawned]).toEqual(["unavailable", "typescript-language-server: the language servers need bun 1.3.3 or later (this one is 1.2.23) or node 20 or later", []]);
+    expect([i.state, i.lastError, spawned]).toEqual(["unavailable", "typescript-language-server: the language servers need bun 1.2.15 or later (this one is 1.2.14) or node 20 or later", []]);
   });
 });
