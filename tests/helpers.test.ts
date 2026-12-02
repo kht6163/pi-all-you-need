@@ -53,8 +53,8 @@ const testSources = (ext: string) => [
 ];
 
 describe("env", () => {
-  test("cleanEnv: PIAYN_* and ambient credentials go; PIAYN_TEST_PORT and CLIPROXYAPI_* stay (Stage 6.6t: PIAYN_TEST_NET and PIAYN_BWRAP go too)", () => {
-    const set = { PIAYN_STUB: "1", PIAYN_HOME: "/x", PIAYN_PRICES_URL: "https://x.invalid/api.json", ANTHROPIC_API_KEY: "k", AWS_REGION: "r", GH_TOKEN: "t", PIAYN_TEST_NET: "1", PIAYN_BWRAP: "/b", CLIPROXYAPI_API_KEY: "c", PATHLIKE_VALUE: "v" };
+  test("cleanEnv: PIAYN_* and ambient credentials go; PIAYN_TEST_PORT and CLIPROXYAPI_* stay (Stage 6.6t: PIAYN_TEST_NET goes too)", () => {
+    const set = { PIAYN_STUB: "1", PIAYN_HOME: "/x", PIAYN_PRICES_URL: "https://x.invalid/api.json", ANTHROPIC_API_KEY: "k", AWS_REGION: "r", GH_TOKEN: "t", PIAYN_TEST_NET: "1", CLIPROXYAPI_API_KEY: "c", PATHLIKE_VALUE: "v" };
     const before = { ...process.env };
     try {
       Object.assign(process.env, set);

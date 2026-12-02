@@ -2,8 +2,9 @@
 // the environment they are given (nothing of the server's), setpriv --pdeathsig KILL first (the program dies with the
 // server), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
 // group a dead server left), a group kill on its time limit, an abort, and when the leader exits (what it left behind),
-// its output capped. Then a stub server whose bwrap passes only the start probe the server made until Stage 6.4e
-// (src/sandbox.ts bwrapAvailable, gone) and logs anything else: push (its jail steps, Stage 6.3f) works with a local project, and nothing asks for bwrap.
+// its output capped. Then a stub server on this computer: push (its jail steps, Stage 6.3f), Archify, design and a
+// local project's tools run on the host. (Until Stage 7.1j it was given a fake bwrap through PIAYN_BWRAP, which nothing
+// has read since Stage 7.0c, D376.)
 // Run: bun test tests/host-launch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -235,14 +236,7 @@ describe("an Archify request's file, written by the server (Stage 6.3g, src/feat
   });
 });
 
-// A fake bwrap: the old start probe (its last argument /bin/true) passes, anything else is logged and fails.
-const bwrapLog = join(tmp, "bwrap.log");
-const fakeBwrap = join(tmp, "bin", "bwrap");
-mkdirSync(join(tmp, "bin"), { recursive: true });
-writeFileSync(fakeBwrap, `#!/bin/sh\nfor a in "$@"; do last=$a; done\n[ "$last" = /bin/true ] && exit 0\nprintf '%s\\n' "$*" >> '${bwrapLog}'\necho "bwrap is not here (test)" >&2\nexit 97\n`);
-chmodSync(fakeBwrap, 0o755);
-
-describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe (Stage 6.3f, D349)", () => {
+describe.skipIf(!HTTP_BACKEND)("a server's own programs and a project on the host (Stage 6.3f, D349)", () => {
   const home = join(tmp, "home"), repo = join(tmp, "repo"), cfg = join(tmp, "gh-config"), fakeHome = join(tmp, "fake-home");
   let s: Srv, c: Client, remote: GitHttpRemote, pid = "";
   beforeAll(async () => {
@@ -256,17 +250,16 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     gitIn(repo, ["push", "-q", remote.path("acme/api"), "main"]);
     gitIn(repo, ["remote", "add", "origin", "https://github.com/acme/api.git"]);
     gitIn(repo, ["checkout", "-qb", "feat"]);
-    s = await startServer({ home, env: { HOME: fakeHome, PIAYN_BWRAP: fakeBwrap, PIAYN_GH: join(ROOT, "tests", "fixtures", "fake-gh"), GH_CONFIG_DIR: cfg, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, PIAYN_PUSH_REMOTE: `http://127.0.0.1:${remote.port}/` } });
+    s = await startServer({ home, env: { HOME: fakeHome, PIAYN_GH: join(ROOT, "tests", "fixtures", "fake-gh"), GH_CONFIG_DIR: cfg, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, PIAYN_PUSH_REMOTE: `http://127.0.0.1:${remote.port}/` } });
     c = client(s.base);
     expect((await c.post("/api/extensions", { id: "push", on: true })).status).toBe(200);
-    // (a project runs on this computer: its own git needs no bwrap either)
     const p = await c.post("/api/projects", { path: repo });
     expect(p.status).toBe(201);
     pid = String(p.j.id);
   }, 60_000);
   afterAll(async () => { await s?.stop(); remote?.stop(); });
 
-  test("push: a preview (its jail steps on the host) and the push land the commit; bwrap was never asked", async () => {
+  test("push: a preview (its jail steps on the host) and the push land the commit", async () => {
     const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     writeFileSync(join(repo, "a.txt"), "one\n");
     gitIn(repo, ["add", "a.txt"]);
@@ -281,11 +274,10 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     expect(done).toMatchObject({ status: 200, j: { ok: true, pushed: { repo: "acme/api", branch: "feat", sha, newBranch: true } } });
     expect(gitIn(remote.path("acme/api"), ["rev-parse", "refs/heads/feat"]).trim()).toBe(sha);
     expect(s.log()).not.toContain(FAKE_GH_TOKEN);
-    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 60_000);
 
   // (Stage 6.3g; the host's Chrome when it has one: this test's point is the browser check without bwrap)
-  test(`Archify: the archify tool's finalize on the host delivers${CHROME ? ", Chrome's check through the wrapper passes" : ""}; the server's HOME untouched, nothing left running; bwrap never asked`, async () => {
+  test(`Archify: the archify tool's finalize on the host delivers${CHROME ? ", Chrome's check through the wrapper passes" : ""}; the server's HOME untouched, nothing left running`, async () => {
     const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     const name = "workflow-host-20261201-100000";
     const args = { type: "workflow", name, candidate: readFileSync(join(ROOT, "vendor", "archify", "examples", "agent-tool-call.workflow.json"), "utf8") };
@@ -303,11 +295,10 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     // nothing of the finalize (bun, Chrome) still runs in the session's folder
     const inFolder = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readlinkSync(`/proc/${p}/cwd`).startsWith(folder); } catch { return false; } });
     expect(inFolder()).toEqual([]);
-    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 130_000);
 
   // (Stage 6.3h; the host's Chrome when it has one)
-  test(`design: a saved page is checked on the host${CHROME ? " (phone and desktop pass, two screenshots)" : " (no browser: skipped)"}; the design skill's references read at its mount; bwrap never asked`, async () => {
+  test(`design: a saved page is checked on the host${CHROME ? " (phone and desktop pass, two screenshots)" : " (no browser: skipped)"}; the design skill's references read at its mount`, async () => {
     expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
     const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     const page = `<!doctype html><html><head><meta charset="utf-8"><title>Plans</title><style>body{margin:0;font:16px sans-serif;color:#111;background:#fff}</style></head><body><h1 data-pid="hero">Plans</h1></body></html>`;
@@ -317,11 +308,10 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     expect(t.images ?? 0).toBe(CHROME ? 2 : 0);
     const [r] = await runTools(c, id, `STUB_TOOL:read ${JSON.stringify({ path: "/run/piayn/design-skill/references/design-system.md" })}`);
     expect([r.status, String(r.output).length > 100]).toEqual(["done", true]);
-    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 130_000);
 
   // (Stage 6.4a, D351) every local project runs on this computer (Stage 6.5a, D353: the host mode's switch is gone)
-  test("a project runs its bash, file tools, \"!cmd\" and the server's git on this computer; bwrap never asked", async () => {
+  test("a project runs its bash, file tools, \"!cmd\" and the server's git on this computer", async () => {
     const plain = join(tmp, "plain");
     mkdirSync(plain, { recursive: true });
     gitIn(plain, ["init", "-q", "-b", "main"]);
@@ -342,11 +332,10 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     expect((await c.post(`/api/sessions/${id}/shell`, { command: "readlink /proc/self/ns/pid", context: false })).status).toBe(202);
     const card = await pollState(c, id, (x) => !x.shell && (x.items ?? []).find((i: any) => i.type === "shell" && i.status === "done"), { what: "the !cmd card" });
     expect([card.code, card.output]).toEqual([0, `${readlinkSync("/proc/self/ns/pid")}\n`]);
-    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 60_000);
 
   // (Stage 6.4b, D351) one pool of file helpers on this computer: PiP's own uploads and the Archify viewer too
-  test("PiP's own uploads and the Archify viewer go through the server's file helpers on this computer; bwrap never asked", async () => {
+  test("PiP's own uploads and the Archify viewer go through the server's file helpers on this computer", async () => {
     const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const pip = String((await c.post("/api/pip/open", {})).j.id);
     const up = await c.post(`/api/sessions/${pip}/uploads`, { name: "shot.png", data: PNG });
@@ -358,7 +347,6 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     writeFileSync(join(folder, "a.md"), "# the artifact\n");
     const v = await c.get(`/api/sessions/${id}/view?path=${encodeURIComponent(join(folder, "a.md"))}`);
     expect([v.status, v.j.text]).toEqual([200, "# the artifact\n"]);
-    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 60_000);
 });
 
@@ -368,7 +356,7 @@ describe("a server on a computer without bwrap (Stage 6.4e)", () => {
   let s: Srv | undefined;
   afterAll(async () => { await s?.stop(); });
   test("starts, and a project's bash runs on this computer", async () => {
-    s = await startServer({ home: join(tmp, "no-bwrap-home"), seedProject: true, env: { PIAYN_BWRAP: join(tmp, "no-such-bwrap") } });
+    s = await startServer({ home: join(tmp, "no-bwrap-home"), seedProject: true });
     const c = client(s.base);
     const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
     const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: "readlink /proc/self/ns/pid" })}`);

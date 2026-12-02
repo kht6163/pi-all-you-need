@@ -112,7 +112,7 @@ describe("a local project", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs });
   afterAll(() => runners.stop());
 
   test("a new worktree session's calls, each phase timed; the log line's text", async () => {

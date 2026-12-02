@@ -414,11 +414,7 @@ describe("the runner", () => {
     mkdirSync(host.tmpDir, { recursive: true });
     expect((await host.host("init", gitHostArgs.init(q), {})).code).toBe(0);
     const before = mirrorState(mirror);
-    // (no bwrap on this computer as far as the server knows: a jail step does not need one)
-    const was = process.env.PIAYN_BWRAP;
-    process.env.PIAYN_BWRAP = join(tmp, "no-bwrap");
-    let j;
-    try { j = await host.jail("revParse", gitHostArgs.revParse(sha), { q, mirror }); } finally { if (was === undefined) delete process.env.PIAYN_BWRAP; else process.env.PIAYN_BWRAP = was; }
+    const j = await host.jail("revParse", gitHostArgs.revParse(sha), { q, mirror });
     expect({ code: j.code, out: j.stdout.trim() }).toEqual({ code: 0, out: sha });
     const js = spawns.at(-1)!;
     expect(js.where).toBe("jail");

@@ -61,7 +61,7 @@ describe("a local project's runner is its backend", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs });
   afterAll(() => runners.stop());
   const P = join(tmp, "sbproj");
   mkdirSync(P, { recursive: true });
