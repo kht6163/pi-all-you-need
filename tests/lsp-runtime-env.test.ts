@@ -393,10 +393,6 @@ describe("src/search-path.ts ownCommandEnv: the runtimes' variables (posix)", ()
     // (530 of them keep a word: most end at their first word that is none)
     expect(kept).toBeGreaterThan(300);
   });
-  test("a Windows host's (no language server there; git with the account's own config): as they are", () => {
-    const o = ownCommandEnv({ Path: "C:\\x", NODE_PATH: ".", PYTHONPATH: "lib", NODE_OPTIONS: "-r ./x --require=C:\\corp\\a.cjs" }, { win: true });
-    expect([o.NODE_PATH, o.PYTHONPATH, o.NODE_OPTIONS]).toEqual([".", "lib", "-r ./x --require=C:\\corp\\a.cjs"]);
-  });
 });
 
 /** (Stage 7.4h) D387's flags, the options kept without a value. */
@@ -413,6 +409,122 @@ const keptWord = (w: string) => {
   const path = /^--(?:import|experimental-loader)=(.*)$/.exec(w)?.[1];
   return path === undefined || (!/^\/(?:proc|dev)(?:\/|$)/.test(path) && !path.split("/").some((p) => p === "." || p === ".."));
 };
+/** (Stage 7.5b) A word ownCommandEnv may write into a Windows host's NODE_OPTIONS: D387's list, a module by a file URL of a drive's file. */
+const winKeptWord = (w: string) => {
+  const url = /^--(?:import|experimental-loader)=(.*)$/.exec(w)?.[1];
+  if (url === undefined) return KEPT_WORD.test(w);
+  const m = /^file:\/\/\/[A-Za-z]:(\/[A-Za-z0-9_.+,@=~/-]*)$/.exec(url);
+  return !!m && !m[1]!.includes("//") && !m[1]!.split("/").some((p) => p === "." || p === "..");
+};
+
+describe("src/search-path.ts ownCommandEnv on a Windows host (Stage 7.5b, D389): git there starts what the account's config names (a node or python filter)", () => {
+  const own = (env: Record<string, string | undefined>) => {
+    const o = ownCommandEnv({ Path: "C:\\Windows\\system32", ...env }, { win: true });
+    delete o.Path;
+    delete o.NoDefaultCurrentDirectoryInExePath;
+    return o;
+  };
+  const LISTS = ["NODE_PATH", "PYTHONPATH", "SSL_CERT_DIR", "NODE_ICU_DATA", "ICU_DATA", "ICU_TIMEZONE_FILES_DIR"];
+  const PATHS = ["PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "PYTHONEXECUTABLE", "__PYVENV_LAUNCHER__", "NODE_COMPILE_CACHE", "NODE_EXTRA_CA_CERTS", "OPENSSL_CONF",
+    "OPENSSL_MODULES", "OPENSSL_ENGINES", "SSL_CERT_FILE", "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "HOME", "APPDATA", "VIRTUAL_ENV", "GIT_EXEC_PATH", "GIT_CONFIG_GLOBAL",
+    "XDG_CONFIG_HOME", "GIT_TEXTDOMAINDIR", "GIT_CONFIG_SYSTEM"];
+  test("the lists node, python, OpenSSL and ICU read there: cut at \";\" as they cut them (no quotes read), drive and UNC entries only, once", () => {
+    for (const k of LISTS) {
+      expect([k, own({ [k]: '.;lib;;C:\\a;\\\\srv\\sh\\x;C:x;\\x;/x;"C:\\q";\'D:\\o\';C:/b;C:\\a;"C:\\c;d"' })]).toEqual([k, { [k]: "C:\\a;\\\\srv\\sh\\x;C:/b" }]);
+      for (const v of ["", ".", ";;", "lib;C:x", '"C:\\a"']) expect([k, v, own({ [k]: v })]).toEqual([k, v, {}]);
+    }
+  });
+  test("the single files and folders (and git's, and HOME, Git for Windows' home): only a drive's or a UNC path; PYTHONHOME each of its \";\" parts", () => {
+    for (const k of PATHS) {
+      for (const v of ["C:\\x", "C:/x", "\\\\srv\\share\\x", "d:\\Program Files\\x"]) expect([k, own({ [k]: v })]).toEqual([k, { [k]: v }]);
+      for (const v of ["x", ".\\x", "./x", "C:x", "\\x", "/x", "/c/Users/u", '"C:\\x"', "~\\x"]) expect([k, v, own({ [k]: v })]).toEqual([k, v, {}]);
+    }
+    expect(own({ PYTHONHOME: "C:\\py;D:\\py-x" })).toEqual({ PYTHONHOME: "C:\\py;D:\\py-x" });
+    for (const v of ["C:\\py;x", "x;C:\\py", ";"]) expect([v, own({ PYTHONHOME: v })]).toEqual([v, {}]);
+    for (const v of ["", "0"]) expect(own({ BUN_RUNTIME_TRANSPILER_CACHE_PATH: v })).toEqual({ BUN_RUNTIME_TRANSPILER_CACHE_PATH: v });
+    expect([own({ NODE_COMPILE_CACHE: "" }), own({ HOME: "" })]).toEqual([{}, {}]);
+  });
+  test("any spelling: the first in sort order is the one node passes on (as PATH's), the others go", () => {
+    expect(own({ node_path: ".;C:\\low", NODE_PATH: "C:\\up;x", Node_Options: "-r ./x --use-openssl-ca", home: "h", Pythonhome: "C:\\py" }))
+      .toEqual({ NODE_PATH: "C:\\up", Node_Options: "--use-openssl-ca", Pythonhome: "C:\\py" });
+    expect(own({ git_config_global: "C:\\g", GIT_CONFIG_GLOBAL: "g.cfg" })).toEqual({});
+    expect(own({ NODE_PATH: undefined, node_path: "C:\\x" })).toEqual({});
+  });
+  test("(review) a drive that is no letter, a server without its share: none (node resolves them under the folder or its drive's root); a device's path and //srv/share are", () => {
+    for (const k of ["NODE_PATH", "HOME"]) {
+      for (const v of ["1:\\x", ".:\\x", "\\\\srv", "//srv", "\\\\srv\\", "/\\x"]) expect([k, v, own({ [k]: v })]).toEqual([k, v, {}]);
+      for (const v of ["\\\\?\\C:\\x", "\\\\.\\pipe\\x", "//srv/share/x"]) expect([k, own({ [k]: v })]).toEqual([k, { [k]: v }]);
+    }
+  });
+  test("what is no Windows runtime's (glibc's, musl's, the XDG data folders, the loader's lists, the shells' start files, TZ): as it is", () => {
+    const posixOnly = { TZDIR: "zi", TZ: ":./x", GCONV_PATH: ".", LOCPATH: ".", MUSL_LOCPATH: ".", LOCALE_ARCHIVE: "la", XDG_CACHE_HOME: "xc", LD_PRELOAD: "x.so", BASH_ENV: "x", ENV: "y", PYTHONSTARTUP: "s.py" };
+    expect(own(posixOnly)).toEqual(posixOnly);
+  });
+  const opts = (v: string, nodeFlags?: ReadonlySet<string>) => ownCommandEnv({ NODE_OPTIONS: v }, { win: true, nodeFlags }).NODE_OPTIONS;
+  test("NODE_OPTIONS: D387's list, cut and applied as node does there (its own code on Windows too); a module only by a file URL of a drive's file", () => {
+    const U = "file:///C:/corp";
+    for (const [v, w] of [
+      [`--import=${U}/a.mjs`, `--import=${U}/a.mjs`], [`--import ${U}/a.mjs`, `--import=${U}/a.mjs`], [`"--import=${U}/a.mjs"`, `--import=${U}/a.mjs`],
+      ["--loader=file:///d:/l.mjs", "--experimental-loader=file:///d:/l.mjs"], [`--import=${U}/a-1_2.3+x,y@z=w~/b.cjs`, `--import=${U}/a-1_2.3+x,y@z=w~/b.cjs`],
+      // (inside quotes node takes a backslash as an escape: "\/" is "/")
+      [`--import "${U}\\/a.mjs"`, `--import=${U}/a.mjs`],
+      [`-r ./x --use-openssl-ca --use-system-ca --import=${U}/a.mjs --max_old_space_size=4096 --no-warnings`, `--use-openssl-ca --use-system-ca --import=${U}/a.mjs --max-old-space-size=4096 --no-warnings`],
+    ] as [string, string][]) expect([v, opts(v)]).toEqual([v, w]);
+    for (const v of [
+      // a drive's path (node reads it as a URL of the scheme "c:" and refuses it), the drive's root ("/x"), a share, a host
+      "--import C:\\corp\\a.mjs", "--import=C:/corp/a.mjs", '--import "C:\\corp\\a.mjs"', "--import=/C:/corp/a.mjs", "--import=/corp/a.mjs", "--import=\\\\srv\\sh\\a.mjs",
+      "--import=file://srv/sh/a.mjs", "--import=file:////srv/sh/a.mjs", "--import=file:///C:", "--import=file:///./x.mjs", "--import=file:///C|/a.mjs",
+      // a part "." or "..", "//", an alternate stream, an URL's escape, query or fragment, a backslash, a blank
+      "--import=file:///C:/a/../x.mjs", "--import=file:///C:/./x.mjs", "--import=file:///C:/a//x.mjs", "--import=file:///C:/a.mjs:s", "--import=file:///C:/a%20b.mjs",
+      "--import=file:///C:/a.mjs?x", "--import=file:///C:/a.mjs#x", "--import=file:///C:/a\\b.mjs", '--import "file:///C:/a b.mjs"', "--import=FILE:///C:/a.mjs",
+      // relative, a name, data:; --require however written
+      "--import=./x.mjs", "--import x", "--import=data:text/javascript,1", "-r ./x", "--require=C:\\corp\\a.cjs", `--require ${U}/a.cjs`, "--loader=C:\\l.mjs",
+    ]) expect([v, opts(v)]).toEqual([v, undefined]);
+    // (and posix's rule takes no file URL: what a Windows host keeps is its own)
+    expect(ownCommandEnv({ PATH: "/usr/bin", NODE_OPTIONS: `--import=${U}/a.mjs` }, { win: false }).NODE_OPTIONS).toBeUndefined();
+    // (the names the helper's node takes)
+    expect(opts(`--import=${U}/a.mjs --use-system-ca`, new Set(["--import"]))).toBe(`--import=${U}/a.mjs`);
+  });
+  test("NODE_OPTIONS there, whatever the string: each word written is one of the list's, a module a drive's file URL, and stays as it is when cut again (a seeded fuzz)", () => {
+    const SEPARATORS = [" ", " ", " ", " ", "", "", "\t", '"', "\\", "="];
+    const FRAGMENTS = ["--import=file:///C:/a.mjs", "--use-openssl-ca", "--no-warnings", " ", '"', "\\", "=", "-r", "--require", "--import", "--import", "--import=", "--loader=",
+      "--use-openssl-ca", "--no-warnings", "--max_old_space_size=", "4096",
+      "file:///C:/a.mjs", "file:///C:/a.mjs", "file:///c:/x/../y.mjs", "file://h/a.mjs", "file:///C:", "file:///", "C:\\a.mjs", "C:/a.mjs", "\\\\s\\a.mjs", "/a.mjs", "./a.mjs",
+      "%20", ":s", "//", "/", ".", "..", "x", "--title", "--", "\u00e9"];
+    let seed = 0x7a5b389;
+    const rand = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 16) % n; };
+    let kept = 0, urls = 0;
+    for (let i = 0; i < 10_000; i++) {
+      let s = "";
+      for (let k = 1 + rand(8); k > 0; k--) s += FRAGMENTS[rand(FRAGMENTS.length)]! + SEPARATORS[rand(SEPARATORS.length)]!;
+      const o = opts(s);
+      if (o === undefined) continue;
+      kept++;
+      if (o.includes("file:")) urls++;
+      expect([s, o.split(" ").filter((w) => !winKeptWord(w))]).toEqual([s, []]);
+      expect([s, opts(o)]).toEqual([s, o]);
+    }
+    // (607 of them keep a word, 179 a module)
+    expect([kept > 400, urls > 100]).toEqual([true, true]);
+  });
+});
+
+describe.skipIf(!nodeOk)("what a Windows host's NODE_OPTIONS keeps, as a real node reads it (Stage 7.5b, D389; node's option code and its module resolution are the same there)", () => {
+  const run = (nodeOptions: string) => {
+    const r = Bun.spawnSync([NODE!, "-e", "1"], { cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: tmp, NODE_OPTIONS: nodeOptions }, stdin: "ignore", timeout: 20_000 });
+    return { code: r.exitCode, err: r.stderr.toString() };
+  };
+  test("a drive's path is a URL of the scheme \"c:\" to node's module loader, refused; the file URL a Windows host keeps is read as that file", () => {
+    const drive = run("--import C:\\corp\\a.mjs"), url = run("--import=file:///C:/corp/a.mjs");
+    expect([drive.code, /ERR_UNSUPPORTED_ESM_URL_SCHEME/.test(drive.err), /Received protocol 'c:'/.test(drive.err)]).toEqual([1, true, true]);
+    expect([url.code, /ERR_MODULE_NOT_FOUND/.test(url.err), url.err.includes("/C:/corp/a.mjs")]).toEqual([1, true, true]);
+    // (and the file it names on Windows, as node 22.1+ tells it here)
+    const path = Bun.spawnSync([NODE!, "-p", 'require("url").fileURLToPath("file:///C:/corp/a.mjs", { windows: true })'], { timeout: 20_000 }).stdout.toString().trim();
+    expect(["C:\\corp\\a.mjs", ""]).toContain(path);
+    expect([ownCommandEnv({ NODE_OPTIONS: "--import C:\\corp\\a.mjs" }, { win: true }).NODE_OPTIONS, ownCommandEnv({ NODE_OPTIONS: "--import=file:///C:/corp/a.mjs" }, { win: true }).NODE_OPTIONS])
+      .toEqual([undefined, "--import=file:///C:/corp/a.mjs"]);
+  });
+});
 
 describe.skipIf(!nodeOk)("NODE_OPTIONS as a real node reads what ownCommandEnv writes (Stage 7.4h, D387)", () => {
   // (the names this node takes in NODE_OPTIONS, as the helper passes its own: src/ssh/remote-run.ts)

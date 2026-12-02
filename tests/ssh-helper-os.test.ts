@@ -436,6 +436,32 @@ describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's a
       expect([os.name, PATH, r.out.exit?.code, r.out.stdout.startsWith("git version "), r.out.stdout.includes("planted")]).toEqual([os.name, PATH, want.code, want.version, false]);
     }
   });
+
+  test("(Stage 7.5b, D389) runCommand on a Windows host: the runtimes' and git's variables by Windows' rules, any spelling, NODE_OPTIONS' list; the user's own command as it is", async () => {
+    mkdirSync(join(tmp, "run-win-env"), { recursive: true });
+    const root = realpathSync(join(tmp, "run-win-env"));
+    const win: OsAdapter = { ...LINUX, name: "windows", groupOf: (pid) => pid, killTree: (pid) => { try { process.kill(pid, "SIGKILL"); } catch {} } };
+    const env = {
+      Path: "C:\\Windows\\system32", node_options: "-r ./x --use-openssl-ca --import=file:///C:/corp/a.mjs", NODE_PATH: ".;C:\\lib", Node_Path: "C:\\other",
+      GIT_CONFIG_GLOBAL: "g.cfg", HOME: "C:\\Users\\u", PYTHONPATH: "src", TZDIR: "zi",
+    };
+    const params = (user: boolean) => {
+      const v = checkRunParams({ argv: ["/usr/bin/env"], cwd: [], root, env, stdin: false, timeoutMs: 20_000, maxBytes: 65536, keepTail: false, nonce: "1".repeat(32), serverId: "srv-os", user });
+      if (!v.ok) throw new Error(v.message);
+      return v.value;
+    };
+    const seen = async (user: boolean) => {
+      const r = runIo();
+      await runCommand(params(user), r.io, win, tmp);
+      expect(r.out.exit?.code).toBe(0);
+      return Object.fromEntries(r.out.stdout.split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    };
+    expect(await seen(false)).toEqual({
+      Path: "C:\\Windows\\system32", NoDefaultCurrentDirectoryInExePath: "1", node_options: "--use-openssl-ca --import=file:///C:/corp/a.mjs", NODE_PATH: "C:\\lib",
+      HOME: "C:\\Users\\u", TZDIR: "zi",
+    });
+    expect(await seen(true)).toEqual(env);
+  });
 });
 
 // ---- Windows probes, shells, PowerShell --------------------------------------------------------------------------------

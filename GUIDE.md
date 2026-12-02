@@ -852,6 +852,12 @@ Stage 7.5a): ICU's `NODE_ICU_DATA`, `ICU_DATA` and `ICU_TIMEZONE_FILES_DIR` and 
 absolute entries (Guix's `GUIX_LOCPATH` too), `TZDIR`, NixOS's `LOCALE_ARCHIVE`, Python's `PYTHONEXECUTABLE` and git's
 `GIT_TEXTDOMAINDIR` and `GIT_CONFIG_SYSTEM` stay only when absolute, and a `TZ` naming a file by `.` (`:./zone`), with
 a `..` in it or under `/proc` is dropped (a zone's name such as `Asia/Seoul` or a rule such as `KST-9` stays).
+On a Windows host (since Stage 7.5b) piayn starts no language server, but its git starts what your git config names
+(a Node or Python filter, say) in the project: there `NODE_PATH`, `PYTHONPATH`, `SSL_CERT_DIR` and the ICU folders
+keep their drive (`C:\…`) and UNC entries, `HOME`, git's paths above and the single files and folders above stay only
+when they are one (`APPDATA` and the py launcher's `VIRTUAL_ENV` too), and `NODE_OPTIONS` keeps the same list with a
+module only as a file URL (`--import=file:///C:/corp/setup.mjs`, the one form Node takes for a drive's file there; a
+folder with a blank or a letter past ASCII by its short name, `PROGRA~1`), whatever the spelling of the variable's name.
 (A local project's commands get none of the server's variables.) A language
 server, here or there, runs in the project's folder and runs the project's own code as an editor's would, on purpose
 (the owner's decision, D381): the project's TypeScript (`node_modules/typescript`), a `.venv`'s Python, Rust build

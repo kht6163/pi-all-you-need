@@ -9,7 +9,8 @@
 // drivers, git-<sub>, a /bin/sh script's tar) or loads is not looked up in the project either; (Stage 7.4e, D385) and
 // so do the runtimes' variables the language servers' node, bun and python read files by (RUNTIME_LISTS,
 // RUNTIME_PATHS; NODE_OPTIONS: its options on NODE_OPTIONS_KEPT, Stage 7.4h, D387), (Stage 7.5a, D388) and the data
-// they and the C library read by one: ICU's, the time zones', git's messages, the locales'.
+// they and the C library read by one: ICU's, the time zones', git's messages, the locales'; (Stage 7.5b, D389) a
+// Windows host's the same way, by its rules (WIN32_RUNTIME_LISTS, WIN32_RUNTIME_PATHS, git's, NODE_OPTIONS).
 
 /** PATH's absolute entries, each once, in their order; `keep` drops more (a control character in a value written out). */
 export function absolutePathEntries(path: string | undefined, keep: (dir: string) => boolean = () => true): string[] {
@@ -38,10 +39,18 @@ export function absoluteWin32PathEntries(path: string | undefined): string[] {
     let d = p.slice(start, end);
     if (d[0] === '"' || d[0] === "'") d = d.slice(1);
     if (d.endsWith('"') || d.endsWith("'")) d = d.slice(0, -1);
-    const sep = (c: string | undefined) => c === "\\" || c === "/";
-    if (d.length > 2 && ((sep(d[0]) && sep(d[1])) || (d[1] === ":" && sep(d[2])))) out.push(d);
+    if (absoluteWin32Path(d)) out.push(d);
   }
   return out;
+}
+
+/**
+ * (Stage 6.9r, D373; a function of its own, Stage 7.5b) An absolute Windows path: a drive's folder (`C:\x`, `C:/x`), a
+ * UNC path with its server and share (`\\srv\share\x`) or a device's (`\\?\`, `\\.\`). (Stage 7.5b review) Not `1:\x`
+ * nor `\\srv` alone: node's path.win32 resolves them under the folder (`D:\proj\1:\x`) or its drive's root.
+ */
+export function absoluteWin32Path(d: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(d) || /^[\\/]{2}(?:[?.][\\/]|[^\\/]+[\\/][^\\/])/.test(d);
 }
 
 /**
@@ -116,6 +125,25 @@ export function tzNamesFolderFile(tz: string): boolean {
   const f = tz.startsWith(":") ? tz.slice(1) : tz;
   return f.startsWith(".") || f.split("/").includes("..") || /^\/(?:proc|dev)(?:\/|$)/.test(f);
 }
+/**
+ * (Stage 7.5b, D389) The RUNTIME_LISTS a Windows host's runtimes read, ";" lists cut without reading quotes (node's
+ * NODE_PATH: path.delimiter; python's; OpenSSL's LIST_SEPARATOR_CHAR; ICU's U_PATH_SEP_CHAR): what git starts there
+ * from the account's own config (a node or python filter or merge driver) runs in the project's folder. glibc's and
+ * musl's (GCONV_PATH, LOCPATH, MUSL_*) are no Windows runtime's.
+ */
+export const WIN32_RUNTIME_LISTS = ["NODE_PATH", "PYTHONPATH", "SSL_CERT_DIR", "NODE_ICU_DATA", "ICU_DATA", "ICU_TIMEZONE_FILES_DIR"] as const;
+/**
+ * (Stage 7.5b, D389) The RUNTIME_PATHS a Windows host's runtimes read (PYTHONHOME prefix[;exec_prefix], CPython
+ * getpath.py's DELIM), and HOME: Git for Windows reads its global config under it when set (compat/mingw.c computes
+ * one only when there is none); python's APPDATA (its user site, whose .pth files run: Lib/site.py) and the py
+ * launcher's VIRTUAL_ENV (it starts VIRTUAL_ENV\Scripts\python.exe: PC/launcher2.c). TZDIR, the locale archives and the
+ * XDG data folders are no Windows runtime's. (Not here: USERPROFILE, HOMEDRIVE and HOMEPATH — Windows sets them from
+ * the profile, and libuv puts them back from the helper's own when they are missing: src/win/process.c required_vars.)
+ */
+export const WIN32_RUNTIME_PATHS = [
+  "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "PYTHONEXECUTABLE", "__PYVENV_LAUNCHER__", "NODE_COMPILE_CACHE", "NODE_EXTRA_CA_CERTS",
+  "OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES", "SSL_CERT_FILE", "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "HOME", "APPDATA", "VIRTUAL_ENV",
+] as const;
 /** (Stage 7.4e) A RUNTIME_PATHS value that names no file: bun's transpiler cache turned off. */
 const NOT_A_PATH: Record<string, readonly string[]> = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: ["", "0"] };
 /**
@@ -162,10 +190,23 @@ export const NODE_OPTIONS_MAX = 64 * 1024;
  * tab or a Unicode one), quote, backslash (node's escape inside quotes), control character, "%", "?" or "#" (an
  * --import's URL decodes and cuts at them), so the word reads the same to node and to any reader that cuts at blanks —
  * with no "." or ".." part and not under /proc or /dev (/proc/self/cwd, /dev/fd/N: the folder node runs in, its files).
- * (A Windows host's "C:\x" never comes here: ownCommandEnv leaves its runtime variables as they are.)
+ * (A Windows host's: nodeOptionFileUrl.)
  */
 export function nodeOptionPath(p: string): boolean {
   return /^\/(?!\/)[A-Za-z0-9_.+,@=:~/-]*$/.test(p) && !/^\/(?:proc|dev)(?:\/|$)/.test(p) && !p.split("/").some((part) => part === "." || part === "..");
+}
+
+/**
+ * (Stage 7.5b, D389) A module NODE_OPTIONS keeps on a Windows host: a file URL of a drive's file, `file:///X:/...` —
+ * node's module loader reads "C:\x" as a URL of the scheme "c:" and refuses it (lib/internal/modules/esm/load.js
+ * throwIfUnsupportedURLScheme: "On Windows, absolute paths must be valid file:// URLs"), "/x" as the root of the drive
+ * of the folder it runs in, "file://h/" names another machine. Of nodeOptionPath's characters but ":" past the drive
+ * (an alternate data stream), so node and any reader cutting at blanks read the word as written; no ".", ".." or empty
+ * part.
+ */
+export function nodeOptionFileUrl(u: string): boolean {
+  const m = /^file:\/\/\/[A-Za-z]:(\/[A-Za-z0-9_.+,@=~/-]*)$/.exec(u);
+  return !!m && !m[1]!.includes("//") && !m[1]!.split("/").some((part) => part === "." || part === "..");
 }
 
 /**
@@ -191,9 +232,9 @@ function nodeOptionWords(s: string): string[] | null {
   return quoted ? null : words;
 }
 
-/** (Stage 7.4h) Whether `value` is one a NODE_OPTIONS_KEPT rule keeps. */
-function nodeOptionValueOk(rule: Exclude<NodeOptionRule, "flag">, value: string): boolean {
-  if (rule === "paths") return nodeOptionPath(value);
+/** (Stage 7.4h) Whether `value` is one a NODE_OPTIONS_KEPT rule keeps (a module's: `win`, a Windows host's rule). */
+function nodeOptionValueOk(rule: Exclude<NodeOptionRule, "flag">, value: string, win: boolean): boolean {
+  if (rule === "paths") return win ? nodeOptionFileUrl(value) : nodeOptionPath(value);
   if (rule === "number" || rule === "heap") return /^\d{1,9}$/.test(value);
   if (rule === "percent") return /^\d{1,3}(?:\.\d{1,6})?$/.test(value) && Number(value) > 0 && Number(value) <= 100;
   return rule.includes(value);
@@ -213,8 +254,10 @@ function nodeOptionValueOk(rule: Exclude<NodeOptionRule, "flag">, value: string)
  * reads it takes in NODE_OPTIONS (its process.allowedNodeEnvironmentFlags): one it lacks is not kept (an older node
  * would refuse the whole string). So every word written is one of the list's, which node and any reader cutting at
  * blanks read as written; and where node takes the string, what is kept is what node applied, never another value.
+ * (Stage 7.5b, D389) `win`: a Windows host's — node cuts and reads the string there with the same code
+ * (src/node_options.cc ParseNodeOptionsEnvVar has no platform's branch), a module is kept by nodeOptionFileUrl.
  */
-export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>): string | undefined {
+export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>, win = false): string | undefined {
   const words = nodeOptionWords(s);
   if (!words) return undefined;
   // each option as node applies it, in its order: the key a later mention replaces (each path its own), the word or null
@@ -234,7 +277,7 @@ export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>): str
     if (eq !== -1) value = w.slice(eq + 1);
     else if (takes && i + 1 < words.length && !words[i + 1]!.startsWith("-")) value = words[++i];
     if (rule === undefined) continue;
-    const ok = rule === "flag" ? eq === -1 : value !== undefined && nodeOptionValueOk(rule, value);
+    const ok = rule === "flag" ? eq === -1 : value !== undefined && nodeOptionValueOk(rule, value, win);
     const word = !ok || (nodeFlags && !nodeFlags.has(name)) ? null : rule === "flag" ? name : `${name}=${value}`;
     applied.push([rule === "paths" ? `${name} ${i}` : name, word]);
   }
@@ -256,14 +299,17 @@ export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>): str
  * helper's node's own, src/ssh/remote-run.ts) — the options on its list alone, written anew, so what reaches node is
  * these words whatever the rest was; (Stage 7.5a, D388) a TZ naming a file by "." goes (tzNamesFolderFile). (bun
  * reads no NODE_OPTIONS; a language server's BUN_OPTIONS is the server's, src/lsp/servers.ts lspRuntime; python -c
- * reads no PYTHONSTARTUP.) Windows (no language server runs there,
- * src/ssh/remote.ts lspHost; what piayn starts there is git, with what the account's own git config names: the
- * runtimes' variables stay as they are): absoluteWin32PathEntries of
- * the PATH node passes on (any spelling: the first in sort order, as remote-run.ts pathOf; the other spellings go;
- * none: `parentPath`, the helper's own, which libuv would copy into an environment without one), an entry holding ";"
- * or a quote dropped (Git for Windows and MSYS2 split PATH at ";" without reading quotes), none left: an empty PATH;
- * and NoDefaultCurrentDirectoryInExePath set (CreateProcess, cmd, Go 1.19+, libuv 1.48+ then never look in the folder
- * first; only its presence counts). The rest of the environment is kept as it is.
+ * reads no PYTHONSTARTUP.) Windows (no language server runs there, src/ssh/remote.ts lspHost; what piayn starts
+ * there is git, with what the account's own git config names): absoluteWin32PathEntries of the PATH node passes on
+ * (any spelling: the first in sort order, as remote-run.ts pathOf; the other spellings go; none: `parentPath`, the
+ * helper's own, which libuv would copy into an environment without one), an entry holding ";" or a quote dropped (Git
+ * for Windows and MSYS2 split PATH at ";" without reading quotes), none left: an empty PATH; and
+ * NoDefaultCurrentDirectoryInExePath set (CreateProcess, cmd, Go 1.19+, libuv 1.48+ then never look in the folder
+ * first; only its presence counts). (Stage 7.5b, D389) And the variables a node or python filter git starts there reads
+ * files by, and git's own, each by the spelling node passes on (the others go): WIN32_RUNTIME_LISTS keep their
+ * absoluteWin32Path entries cut at ";" (none holding a quote; none left: the variable goes), a WIN32_RUNTIME_PATHS or
+ * GIT_PATHS value goes unless it is one (PYTHONHOME: each of its ";" parts) or names no file (NOT_A_PATH), and
+ * NODE_OPTIONS is keptNodeOptions' by a Windows host's rule. The rest of the environment is kept as it is.
  */
 export function ownCommandEnv(env: Record<string, string | undefined>, o: { win: boolean; parentPath?: string; nodeFlags?: ReadonlySet<string> }): Record<string, string | undefined> {
   const out = { ...env };
@@ -293,10 +339,26 @@ export function ownCommandEnv(env: Record<string, string | undefined>, o: { win:
     if (env.TZ !== undefined && tzNamesFolderFile(env.TZ)) delete out.TZ;
     return out;
   }
-  const keys = Object.keys(env).filter((k) => k.toUpperCase() === "PATH").sort();
+  const spellings = (name: string) => Object.keys(env).filter((k) => k.toUpperCase() === name).sort();
+  const keys = spellings("PATH");
   const from = keys.length ? env[keys[0]!] : o.parentPath;
   for (const k of keys) delete out[k];
   out[keys[0] ?? "PATH"] = absoluteWin32PathEntries(from).filter((d) => !/[;"']/.test(d)).join(";");
   out.NoDefaultCurrentDirectoryInExePath = "1";
+  // (Stage 7.5b, D389) the value node passes on (its first spelling's), kept as `keep` makes it or gone, in that spelling
+  const put = (name: string, keep: (v: string) => string | undefined) => {
+    const ks = spellings(name);
+    if (!ks.length) return;
+    const v = env[ks[0]!];
+    for (const k of ks) delete out[k];
+    const kept = v === undefined ? undefined : keep(v);
+    if (kept !== undefined) out[ks[0]!] = kept;
+  };
+  const absolute = (p: string) => absoluteWin32Path(p) && !p.includes('"');
+  for (const k of WIN32_RUNTIME_LISTS) put(k, (v) => [...new Set(v.split(";").filter(absolute))].join(";") || undefined);
+  for (const k of [...WIN32_RUNTIME_PATHS, ...GIT_PATHS]) {
+    put(k, (v) => (NOT_A_PATH[k]?.includes(v) || (k === "PYTHONHOME" ? v.split(";") : [v]).every(absolute) ? v : undefined));
+  }
+  put("NODE_OPTIONS", (v) => keptNodeOptions(v, o.nodeFlags, true));
   return out;
 }

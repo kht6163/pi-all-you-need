@@ -6,7 +6,8 @@
 //   paths (src/search-path.ts ownCommandEnv; Windows: NoDefaultCurrentDirectoryInExePath too), so what it starts by
 //   name or loads — git's filter drivers (git-lfs), git-<sub>, a /bin/sh script's tar — is not the project's either; a
 //   run the params mark `user` (the bash tool, !cmd, a goal's check, a background task: the user's own commands,
-//   D351) keeps the login environment as it is.
+//   D351) keeps the login environment as it is. (Stage 7.4e-7.5b, D385-D389) The runtimes' file and data variables
+//   likewise, on Windows by its rules (what git starts there from the account's config).
 // - The command is spawned detached, so it leads its own process group; a pidfile ~/.cache/piayn/<serverId>/run/
 //   <nonce>.json {pid, pgid, start} lets the reaper (§6.6) kill it if this helper dies first.
 // - The output caps are applied here, before anything crosses SSH: the first (or with keepTail the last) maxBytes of
