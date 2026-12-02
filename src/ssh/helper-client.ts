@@ -417,7 +417,8 @@ const hasNul = (s: string) => s.includes("\0");
  * empty, no NUL, a command name not starting with "-"; env names; stdoutTo is refused remotely (remote_unsupported).
  * `cwd` (absolute or relative to the root) or the candidates of `cwds` ([cwd, contextRoot, root]): the first existing
  * folder inside the root, checked by the helper. `env`: the host's captured login environment (§6.8), under the
- * caller's extras.
+ * caller's extras. `userCommand` (Stage 7.1m, D380): `user`, the login PATH as it is (else the helper keeps PATH's
+ * absolute entries only).
  */
 export function runParams(root: string, argv: readonly string[], opts: RunOptions & { cwds?: readonly string[] }, base: { serverId: string; env?: Record<string, string>; nonce?: string; window?: SshRunParams["window"] }): HelperRunParams {
   if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-")) throw new Error("invalid argv");
@@ -428,6 +429,7 @@ export function runParams(root: string, argv: readonly string[], opts: RunOption
     argv: [...argv], cwd: opts.cwd !== undefined ? [opts.cwd] : [...(opts.cwds ?? [])], root, ...(env ? { env } : {}),
     stdin: opts.stdin !== undefined, timeoutMs: opts.timeoutMs ?? RUN_TIMEOUT_MS, maxBytes: Math.max(0, opts.maxBytes ?? RUN_MAX_BYTES),
     keepTail: opts.keepTail === true, ...(base.window ? { window: base.window } : {}), nonce: base.nonce ?? newNonce(), serverId: base.serverId,
+    ...(opts.userCommand ? { user: true as const } : {}),
   };
 }
 /** The channel kind a run asks for (§5.4: runs of at most shortRunMs may take the two reserved slots). */

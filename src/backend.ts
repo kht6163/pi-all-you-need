@@ -57,7 +57,7 @@ export interface ProjectBackend {
    * A long-lived process in the project's folder with piped stdio (Stage 3.9p: a language server; local:
    * src/project-runner.ts spawnLong; an SSH host: the run mode, Stage 3.9q). Absent: the backend has none.
    */
-  spawn?(argv: readonly string[], opts?: { cwd?: string; env?: Record<string, string>; net?: boolean }): Promise<LongProc>; // (net: Stage 3.9v; a local command has this computer's network whatever it says, Stage 6.4a)
+  spawn?(argv: readonly string[], opts?: { cwd?: string; env?: Record<string, string>; net?: boolean; userCommand?: boolean }): Promise<LongProc>; // (net: Stage 3.9v; a local command has this computer's network whatever it says, Stage 6.4a; userCommand: RunOptions')
   /**
    * Where the language servers piayn ships are for this backend's processes (Stage 3.9p, src/lsp/bundle.ts): the
    * runtime that runs them and the folder holding the packages (local: the server's bun and the packages' folder; an SSH host:

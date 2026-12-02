@@ -325,9 +325,10 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         throw x;
       }
     };
+    // (the tools' exec: the bash tool, the user's own command — the login PATH as it is, Stage 7.1m, D380)
     const exec: RemoteExec = async (argv, eo) => {
       try {
-        const { ch, params } = await stream(argv, { cwds: eo.cwds, timeoutMs: eo.timeoutMs, maxBytes: eo.maxBytes, signal: eo.signal, ...(eo.window ? { window: eo.window } : {}) }, eo.env);
+        const { ch, params } = await stream(argv, { cwds: eo.cwds, timeoutMs: eo.timeoutMs, maxBytes: eo.maxBytes, signal: eo.signal, userCommand: true, ...(eo.window ? { window: eo.window } : {}) }, eo.env);
         return await runStream(ch, params, { signal: eo.signal, onOutput: eo.onOutput });
       } catch (e) { throw toServerError(e); }
     };
@@ -345,9 +346,9 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
      * (1 GiB per stream), no timeout that matters (about 24 days); a long channel of no session. kill() asks the helper
      * to kill its process group (cut off after the usual grace); memory() reads the group's tree with ps on the host.
      */
-    const spawn = async (argv: readonly string[], so: { cwd?: string; env?: Record<string, string> } = {}): Promise<LongProc> => {
+    const spawn = async (argv: readonly string[], so: { cwd?: string; env?: Record<string, string>; userCommand?: boolean } = {}): Promise<LongProc> => {
       const ctl = new AbortController();
-      const { ch, params } = await stream(argv, { ...(so.cwd !== undefined ? { cwd: so.cwd } : {}), timeoutMs: 2_147_483_647, maxBytes: 1024 * 1024 * 1024, stdin: new Uint8Array(0) }, so.env);
+      const { ch, params } = await stream(argv, { ...(so.cwd !== undefined ? { cwd: so.cwd } : {}), ...(so.userCommand ? { userCommand: true } : {}), timeoutMs: 2_147_483_647, maxBytes: 1024 * 1024 * 1024, stdin: new Uint8Array(0) }, so.env);
       let io: { write(b: Uint8Array): void; end(): void } | undefined;
       const queued: (Uint8Array | null)[] = [];
       let outC!: ReadableStreamDefaultController<Uint8Array>, errC!: ReadableStreamDefaultController<Uint8Array>;

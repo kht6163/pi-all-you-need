@@ -187,7 +187,7 @@ export class BackgroundTasks {
     this.onChange(sid);
     let proc: LongProc;
     try {
-      proc = await b.spawn(shellArgv(b, command), { cwd, net: true });
+      proc = await b.spawn(shellArgv(b, command), { cwd, net: true, userCommand: true });
     } catch (e: any) {
       Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: true, error: errLine(e, 300, { exec: true }) });
       this.save();

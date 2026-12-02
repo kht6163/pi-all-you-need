@@ -256,6 +256,13 @@ export type RunOptions = {
    * has this computer's network whatever it says (Stage 6.4a: there is no network mode any more).
    */
   net?: boolean;
+  /**
+   * (Stage 7.1m, D380) The user's own command (!cmd, a goal's check; spawnLong's: a background task), not the server's:
+   * on an SSH host it keeps the account's login PATH as it is (D351), where the server's own commands get its absolute
+   * entries only (src/ssh/remote-run.ts runCommand, src/search-path.ts ownCommandEnv). A local command's PATH is
+   * HOST_PATH either way (src/host-shell.ts: absolute entries only).
+   */
+  userCommand?: boolean;
   signal?: AbortSignal;
 };
 /** code: the exit status, null when the command was killed (timeout, abort, the entry stopped). */
@@ -437,7 +444,7 @@ export type LongProc = {
   /** The process tree's resident memory (MB), when the backend can read it remotely (Stage 3.9q: an SSH host's ps). */
   memoryMB?(): Promise<number | undefined>;
 };
-export async function spawnLong(runner: ProjectRunner, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean } = {}): Promise<LongProc> {
+export async function spawnLong(runner: ProjectRunner, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean; userCommand?: boolean } = {}): Promise<LongProc> {
   const extraEnv = checkLaunch(argv, opts.env, true);
   const real = await commandCwd(runner.root, opts.cwd);
   const cmd = launchArgv(runner, "piayn-long", [...envOperands(extraEnv), ...argv]);

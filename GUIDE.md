@@ -819,7 +819,14 @@ environment is built, not inherited: `PATH`, your real `HOME`, `LANG`, `TERM`, `
 `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and `SSH_AUTH_SOCK` (so git, `gh` and ssh use your sign-ins); none of the
 server's other variables (provider keys, `PIAYN_*`). The network is this computer's: loopback, the LAN and your tailnet
 included, no proxy (see **Network** below). `umask` is 022 (files the agent writes are 644, folders 755), although the
-server itself runs with 077. A project on an SSH host runs its tools there, as the account you connect with.
+server itself runs with 077. A project on an SSH host runs its tools there, as the account you connect with: your
+bash, `!` commands and goal checks get that account's login environment as it is, while piayn's own git, scripts and
+language servers there get only the absolute entries of its `PATH` and of the loader's library lists
+(`LD_LIBRARY_PATH` and the like), git's `GIT_EXEC_PATH`, `GIT_CONFIG_GLOBAL` and `XDG_CONFIG_HOME` only when absolute,
+and no `BASH_ENV` (since Stage 7.1m), so a repository's own `git-lfs`, `tar` or library is not found through an
+empty, `.` or relative entry when piayn looks (a program only such an entry reaches is not found by them). A language
+server, here or there, still reads the project as an editor's would: its own TypeScript, a `.venv`'s Python, Rust
+build scripts.
 
 **The agent has your account's power** (accepted with D348, the owner's decision):
 

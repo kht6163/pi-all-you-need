@@ -238,6 +238,11 @@ export type SshRunParams = {
   /** the bash tool's output window (pi-durable tool.js): only its tail is sent */
   window?: { maxBytes: number; maxLines: number; minIntervalMs: number };
   nonce: string;
+  /**
+   * (Stage 7.1m, D380) the user's own command (RunOptions.userCommand: the bash tool, !cmd, a goal's check, a background
+   * task): the login PATH as it is; without it the helper gives the command PATH's absolute entries only
+   */
+  user?: true;
 };
 export type SshRunExit = { code: number | null; signal: string | null; truncated: boolean; timedOut: boolean };
 

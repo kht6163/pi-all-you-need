@@ -368,7 +368,7 @@ export async function serve(opts: ServeOptions) {
   const runGoalCheck = async (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => {
     const p = projects.resolveFor({ conversationId: t.conversationId, projectId: t.projectId ?? null });
     const b = backends.get(p);
-    const r = await b.run(shellArgv(b, command), { cwd: t.cwd, net: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
+    const r = await b.run(shellArgv(b, command), { cwd: t.cwd, net: true, userCommand: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
     return { code: r.code, output: r.stdout + r.stderr, timedOut: r.timedOut };
   };
   // the goal hook changed a session's goal: its open streams get it (set once the hubs exist, below)

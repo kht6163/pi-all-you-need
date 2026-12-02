@@ -2,6 +2,11 @@
 // project's folder for the server's run() (src/project-runner.ts RunOptions / RunResult) and the bash tool's exec.
 // - A command named without a folder (the server's git, rmdir) is started from PATH's absolute entries only, never from
 //   the project folder it runs in (Stage 6.9r, D373, programFile: a repository's own git or git.exe).
+// - (Stage 7.1m, D380) The server's own command also gets only those entries in its PATH, its loader's lists and git's
+//   paths (src/search-path.ts ownCommandEnv; Windows: NoDefaultCurrentDirectoryInExePath too), so what it starts by
+//   name or loads — git's filter drivers (git-lfs), git-<sub>, a /bin/sh script's tar — is not the project's either; a
+//   run the params mark `user` (the bash tool, !cmd, a goal's check, a background task: the user's own commands,
+//   D351) keeps the login environment as it is.
 // - The command is spawned detached, so it leads its own process group; a pidfile ~/.cache/piayn/<serverId>/run/
 //   <nonce>.json {pid, pgid, start} lets the reaper (§6.6) kill it if this helper dies first.
 // - The output caps are applied here, before anything crosses SSH: the first (or with keepTail the last) maxBytes of
@@ -16,7 +21,7 @@
 //   survives: the documented remaining risk.
 import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { absolutePathEntries, absoluteWin32PathEntries } from "../search-path.ts";
+import { absolutePathEntries, absoluteWin32PathEntries, ownCommandEnv } from "../search-path.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import { SSH_FRAME, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
 import { hostFlavor, rootState } from "./remote-fs.ts";
@@ -33,14 +38,14 @@ export type RunWindow = { maxBytes: number; maxLines: number; minIntervalMs: num
 /** The checked parameters (SshRunParams plus the server id of the pidfile's folder). */
 export type RunIn = {
   argv: string[]; cwd: string[]; root: string; env?: Record<string, string>; stdin: boolean; timeoutMs: number;
-  maxBytes: number; keepTail: boolean; window?: RunWindow; nonce: string; serverId: string;
+  maxBytes: number; keepTail: boolean; window?: RunWindow; nonce: string; serverId: string; user?: true;
 };
 
 /** The parameters as run() checks them (src/project-runner.ts), or the reason they are refused. */
 export function checkRunParams(p: any): { ok: true; value: RunIn } | { ok: false; message: string } {
   const bad = (message: string) => ({ ok: false as const, message });
   if (!p || typeof p !== "object") return bad("bad parameters");
-  const { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window, nonce, serverId } = p;
+  const { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window, nonce, serverId, user } = p;
   if (!Array.isArray(argv) || argv.length === 0 || argv.length > 100_000 || !argv.every((a) => isStr(a) && noNul(a)) || argv[0] === "" || argv[0].startsWith("-")) return bad("invalid argv");
   if (!Array.isArray(cwd) || cwd.length > 8 || !cwd.every((c) => isStr(c) && noNul(c))) return bad("invalid cwd");
   if (!isStr(root) || !noNul(root)) return bad("invalid root");
@@ -58,7 +63,8 @@ export function checkRunParams(p: any): { ok: true; value: RunIn } | { ok: false
   }
   if (!isStr(nonce) || !/^[0-9a-f]{16,64}$/.test(nonce)) return bad("invalid nonce");
   if (!isStr(serverId) || !SERVER_ID.test(serverId)) return bad("invalid serverId");
-  return { ok: true, value: { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window: window && { maxBytes: window.maxBytes, maxLines: window.maxLines, minIntervalMs: window.minIntervalMs }, nonce, serverId } };
+  if (user !== undefined && typeof user !== "boolean") return bad("bad parameters");
+  return { ok: true, value: { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window: window && { maxBytes: window.maxBytes, maxLines: window.maxLines, minIntervalMs: window.minIntervalMs }, nonce, serverId, ...(user ? { user: true as const } : {}) } };
 }
 
 /** UTF-8 byte length of a string as TextEncoder writes it (a lone surrogate is U+FFFD: 3 bytes). */
@@ -191,14 +197,18 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
     if (msg.length) io.send(SSH_FRAME.stderr, msg);
     io.finish(SSH_FRAME.exit, json({ code: e?.code === "ENOENT" ? 127 : 126, signal: null, truncated: cut && !p.window, timedOut: false } satisfies SshRunExit));
   };
+  // (Stage 7.1m, D380) the server's own command: PATH's absolute entries only, for it and for what it starts by name;
+  // the user's own command (`user`): the login environment as it is
+  const win = os.name === "windows";
+  const env = p.user ? (p.env ?? process.env) : ownCommandEnv(p.env ?? process.env, { win, parentPath: pathOf(process.env, true) });
   // (Stage 6.9r, D373) the file the OS starts: a bare name from PATH's absolute entries only, never from the folder
-  const file = programFile(p.argv[0]!, p.env ?? process.env, { win: os.name === "windows" });
+  const file = programFile(p.argv[0]!, env, { win });
   if (file === undefined) return notStarted({ code: "ENOENT" });
   try {
     // argv0: the command still sees the name it was given as its argv[0]; the runtime starts `file` (node: libuv's file;
     // bun 1.1-1.2's node:child_process hands `file` to Bun.spawn as its argv0, the executable, and the name as cmd[0])
     child = spawn(file, p.argv.slice(1), {
-      argv0: p.argv[0], cwd, env: p.env ?? process.env, detached: os.name !== "windows", windowsHide: true,
+      argv0: p.argv[0], cwd, env, detached: !win, windowsHide: true,
       stdio: [p.stdin ? "pipe" : "ignore", "pipe", "pipe"],
     });
   } catch (e: any) {
