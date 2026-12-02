@@ -9,7 +9,8 @@
 // (ssh sends the host no empty password); one that does not end ready goes back to idle in one change (it showed failed
 // / latched first); one stopped at the login (a question, or refused) marks the host as one whose login needs a person,
 // as one that logged in with a password: no warm-up under that approved config; a request that comes meanwhile is
-// answered as if no warm-up ran (a question for it).
+// answered as if no warm-up ran (a question for it): it takes the warm-up's connection over (Stage 6.9g), or, once that
+// one's login was stopped, waits for its end and asks on a connection of its own.
 // The fake ssh only (tests/fixtures/fake-ssh): no network, no ~/.ssh.
 // Run:
 //   bun test tests/ssh-warm.test.ts
@@ -132,11 +133,42 @@ describe("the transport's warm-up (fake ssh)", () => {
     await ready;
     expect([r.t.state(id)!.state, r.t.detail(id)]).toEqual(["ready", { login: "password" }]);
     expect(r.logs.filter((l) => l.includes("failed: auth_needed"))).toEqual([]);
-    // (the warm-up's question stopped its master, unanswered and unlogged; the request's connection asked and was answered)
-    expect([r.masters(), r.askpass()]).toEqual([2, [true]]);
+    // (Stage 6.9g) the requests took the warm-up's connection over: one master, its question asked and answered (6.9f:
+    // the warm-up's question stopped its master, the request asked on a second one)
+    expect([r.masters(), r.askpass(), r.events.filter(isQuestion).length]).toEqual([1, [true], 1]);
+    expect(r.logs.filter((l) => l.includes("warm-up:"))).toEqual([]);
     await r.t.disconnect(id);
     expect(r.t.warm(id)).toBe(false);
   }, 30_000);
+
+  test("(Stage 6.9g) a request that comes once the warm-up's login was stopped (its master being killed): it waits for that end and asks on a connection of its own", async () => {
+    const SECRET = `pw-${TAG}-late-long-enough`;
+    const f = fakeSsh(tmp, { auth: `password:${SECRET}`, config: "Host pwl\n  HostName 192.0.2.87\n" });
+    const r = rig(f);
+    const id = await r.add("pwl");
+    // the request comes at the moment the warm-up's quiet question stops its master (the kill of its group): its attempt
+    // told no already, its start not ended yet
+    let ready: Promise<string> | undefined;
+    const kill = process.kill;
+    process.kill = ((pid: number, sig?: string | number) => {
+      // (a group: killMaster -> killGroup's process.kill(-pgid), the only SIGKILL of a group meanwhile; the hook goes at
+      // its first use; one that came too early would take the warm-up over: one master, which the end below refuses)
+      if (!ready && sig === "SIGKILL" && pid < 0) {
+        process.kill = kill;
+        ready = r.t.ready(id, { interactive: true }).then(() => "ok", (e) => e?.code ?? String(e));
+      }
+      return kill.call(process, pid, sig);
+    }) as typeof process.kill;
+    try {
+      expect(r.t.warm(id)).toBe(true);
+      await poll("the warm-up's master stopped", () => ready !== undefined, { ms: 10_000 });
+    } finally { process.kill = kill; }
+    const q = await poll("a question", () => r.events.find(isQuestion), { ms: 10_000 });
+    expect(r.t.answer(q.id, SECRET)).toBe(true);
+    expect(await ready).toBe("ok");
+    expect([r.t.state(id)!.state, r.masters(), r.askpass(), r.logs.filter((l) => l.includes("warm-up: auth_needed; left for a request")).length]).toEqual(["ready", 2, [true], 1]);
+    expect(r.states(id)).toEqual(["idle", "connecting", "idle", "connecting", "auth", "connecting", "ready"]);
+  });
 
   test("(Stage 6.9f) a warm-up refused at the login (no question: auth_failed) is not repeated either; a new approved config lets one try again", async () => {
     const f = fakeSsh(tmp, { config: "Host ref\n  HostName 192.0.2.88\n", fail: "auth" });

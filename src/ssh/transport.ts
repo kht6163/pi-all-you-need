@@ -27,8 +27,9 @@
  * spent. (Stage 6.9f, D370) Such an end goes to idle at once (one state change: no failed or latched in between); one
  * stopped at the login (a question, or refused) marks the host as one whose login needs a person (asks), as a master
  * that came up with a question does: never warmed until a master comes up with a key, a new config summary is approved
- * or a key installed; a request that came meanwhile waits for that end and starts its own, as on an idle host (a
- * question for it).
+ * or a key installed. (Stage 6.9g) A request that comes while a warm-up runs takes it over, as if it had started it: a
+ * login question goes to the UI on that connection; one that comes after the warm-up's quiet login was stopped waits
+ * for its end and starts its own (6.9f), as on an idle host.
  * A ready master without channels for idleMin minutes is stopped (idle). A master that ends on its own is failed
  * (unreachable; retried after the backoff at the next request). The switch off stops every master (state off); the
  * teardown too (close; and the short calls in flight with their process groups, Stage 6.6e).
@@ -202,7 +203,10 @@ type Conn = {
    * warm-up while the host's approved config is this one
    */
   asks?: string;
-  /** (Stage 6.9f) the running start is a warm-up's: an end that is not ready leaves the host idle (fail) */
+  /**
+   * (Stage 6.9f) the running start is a warm-up's: an end that is not ready leaves the host idle (fail); (Stage 6.9g) a
+   * request that comes before its login was stopped clears it (the start and its attempt become the request's)
+   */
   quiet?: boolean;
   /** (Stage 6.8l) when a warm-up did not end ready (a login asked, a failure): no warm-up for WARM_QUIET_MS */
   warmFailed?: number;
@@ -335,6 +339,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     c.asked = { p: new Promise<void>((r) => { ask = r; }), go: () => ask() };
     c.login = undefined;
     c.quiet = !!opts.quiet;
+    c.attempt = undefined;
     const h = o.hosts.get(id);
     if (!h) return;
     states.set(id, "connecting");
@@ -361,8 +366,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       argv = masterArgs({ ...target, knownHosts: files, controlPath: sock, ...(proxy ? { proxy } : {}), relay: true });
     } catch (e) { return fail(id, "config_error", undefined, stderrLine(String((e as Error).message))); }
     // the auth relay: BatchMode=no with SSH_ASKPASS (keys first, as the config says; a question goes to the UI; a
-    // warm-up's goes to nobody, Stage 6.8l)
-    const att = relay.attempt(id, { quiet: !!opts.quiet });
+    // warm-up's goes to nobody, Stage 6.8l, while no request took it over, 6.9g)
+    const att = relay.attempt(id, { quiet: !!c.quiet });
     c.attempt = att;
     let m: MasterProc;
     try { m = spawnMaster(ctx, { hostId: id, argv, setpriv, env: att.env }); } catch (e) { att.end(); return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
@@ -463,6 +468,10 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
         take();
         c.starting = start(c, opts).catch((e) => fail(id, "unreachable", undefined, stderrLine(String(e?.message ?? e)))).finally(() => { c.starting = undefined; c.quiet = false; });
       }
+      // (Stage 6.9g, D370) a request that comes while a warm-up runs takes it over, as if it had started it: its login
+      // question goes to the UI (the attempt the relay holds); unless the quiet login was stopped already (needed): then
+      // it waits for that end (idle) and starts its own in the next round
+      if (!opts.quiet && c.quiet && !c.attempt?.needed) { c.quiet = false; if (c.attempt) c.attempt.quiet = false; }
       // a request without a person waits for the start, not for an answer: a question fails it at once (the question stays up)
       if (opts.interactive) await c.starting;
       else {

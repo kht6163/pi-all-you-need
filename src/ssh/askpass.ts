@@ -57,7 +57,9 @@ export type AuthAttempt = {
   /**
    * (Stage 6.8l, D366) a warm-up's: a question is shown to nobody and ends the attempt auth_needed; (Stage 6.9f, D370)
    * its master is stopped first (onGiveUp, as a cancelled question's), so ssh sends the host nothing for it (told no, it
-   * sent an empty password: a failed login on the host); a key's passphrase or PIN (KEY_QUESTION) is only told no
+   * sent an empty password: a failed login on the host); a key's passphrase or PIN (KEY_QUESTION) is only told no.
+   * Read when a question comes: (Stage 6.9g) a request that takes the warm-up over clears it on the attempt attempt()
+   * returned (the one the relay holds) while the attempt is open
    */
   quiet?: boolean;
   /** the master's extra env (SSH_ASKPASS, SSH_ASKPASS_REQUIRE, the token) */
