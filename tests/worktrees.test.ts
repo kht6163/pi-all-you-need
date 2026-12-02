@@ -17,7 +17,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingKeys, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -108,7 +108,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
   });
 
   test("app.js: every new session goes through the option; the chooser's checkbox; row mark; menu item only with a worktree; remove", () => {
-    expect(app).toContain('const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true } : { projectId: pid });');
+    expect(app).toContain('const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : { projectId: pid });');
     // newSession and ensureSession (the first message, an attachment, the picker's Open) go through postSession, which
     // falls back to a normal session (and says why) where the project cannot have a worktree
     expect(app.match(/await postSession\(pid\)/g)?.length).toBe(2);
@@ -145,6 +145,26 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     for (const l of I18N_LOCALES) withLocale(l, () => { for (const k of keys) expect([l, k, I18N.has(k)]).toEqual([l, k, true]); });
     expect(withLocale("en", () => I18N.t("worktree.fallback", { error: UI.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }) }))).toBe("This project can't have a worktree: Not a git repository. Started a normal session in the project folder instead.");
     expect(withLocale("en", () => I18N.t("note.worktree_created_skipped", { branch: "piayn/3", count: 1 }))).toBe("Working in its own git worktree on branch piayn/3. 1 new file was too big to copy.");
+  });
+
+  test("(Stage 6.8k, D365) a session opens before its worktree: the POST asks for it, tookSession keeps it pending, the pill says so, event worktree, the send's notice", () => {
+    // (the browser side: tests/e2e.d/worktree-later.ts; the server's: tests/worktree-later.test.ts)
+    const app = appSource();
+    const took = fnBody(app, "tookSession");
+    for (const x of ["if (!r.worktreePending) return true;", "if (!heard) sessionPrepares.add(id);", "else if (heard.failed) {", "return false; }"]) expect(took).toContain(x);
+    expect(fnBody(app, "newSession")).toContain("const r = await postSession(pid);\n      if (!tookSession(r, pid)) return undefined;");
+    expect(fnBody(app, "ensureSession")).toContain("if (!tookSession(r, pid)) throw");
+    const pill = fnBody(app, "syncWorktreePill");
+    for (const x of ['t("worktree.preparing")', 'pill.classList.toggle("preparing", preparing);', "busyMark(pill, preparing);"]) expect(pill).toContain(x);
+    expect(fnBody(app, "sessionUsable")).toContain("if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id);");
+    expect(app).toContain('const branchPickable = () => !!current && !$("wt-pill").hidden && !$("wt-pill").classList.contains("preparing");');
+    expect(sseRegs(app).filter((r) => r.event === "worktree").map((r) => [r.fn, r.stream, r.order])).toEqual([["wtPrepEvent", "both", 183]]);
+    const ev = fnBody(app, "wtPrepEvent");
+    for (const x of ["if (current === id) { sessionGone(); notice(say); }", "sessionWorktrees[id] = { branch: b.branch };", "refreshSessions()"]) expect(ev).toContain(x);
+    expect(hookFns(app, "composeText")).toContain("wtPrepSend");
+    expect(missingKeys(["worktree.preparing", "worktree.preparingTitle", "worktree.sendWaits", "worktree.prepareFailed"])).toEqual([]);
+    expect(withLocale("en", () => I18N.t("worktree.prepareFailed", { error: "x" }))).toBe("Could not make the session's folder, so the session was deleted: x");
+    expect(cssSource()).toContain(".wt-pill[aria-busy=true] > .i{");
   });
 });
 

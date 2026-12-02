@@ -136,10 +136,11 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(app).not.toMatch(/\.style\.(?:setProperty|cssText)/);
     expect(app).toContain("n.dataset.color = projectColor(p)");
     // newSession + ensureSession through postSession; the body names the project (newSessionBody adds worktree: true
-    // when that option is on; postSession retries without it where the project cannot have one)
+    // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
+    // cannot have one)
     expect((app.match(/await postSession\(pid\)/g) ?? []).length).toBe(2);
     expect((app.match(/api\("\/api\/sessions", \{ method: "POST", body: newSessionBody\(pid(?:, false)?\) \}\)/g) ?? []).length).toBe(2);
-    expect(app).toContain("const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true } : { projectId: pid });");
+    expect(app).toContain("const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : { projectId: pid });");
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST" \}\)/);
     const esc = app.slice(app.indexOf('$("picker").addEventListener("keydown"'));
     expect(esc.slice(0, 600)).toMatch(/e\.key === "Escape"\) \{\s*e\.preventDefault\(\); e\.stopPropagation\(\);/);
@@ -407,7 +408,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(fnBody(app, "openProjectMenu")).toContain("busyMark(b, newPending.has(p.id));");
     expect(fnBody(app, "syncNewTarget")).toContain('busyMark($("new"), on); busyMark($("new-top"), on);');
     expect(fnBody(app, "newSession")).toContain("return await newOnce(pid, async () => {\n      const r = await postSession(pid);");
-    expect(fnBody(app, "ensureSession")).toContain("return newOnce(pid, async () => {\n      const { id, projectId, worktree } = await postSession(pid);");
+    expect(fnBody(app, "ensureSession")).toContain("return newOnce(pid, async () => {\n      const r = await postSession(pid), id = r.id;");
     // every POST of a new session goes through newOnce (postSession is called nowhere else)
     expect((app.match(/postSession\(/g) ?? []).length).toBe(3); // its definition and the two above
   });

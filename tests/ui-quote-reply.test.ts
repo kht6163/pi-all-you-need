@@ -120,7 +120,7 @@ describe("the fragment (app.d/quote-reply.js) and its seams", () => {
     expect(app.indexOf('App.emit("composeText", cx);')).toBeLessThan(app.indexOf("const body = { text: full, whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };"));
     expect(app).toContain("for (const f of cx.sent) f(sid);");
     expect(fnBody(app, "putInComposer")).toContain('App.emit("composeText", x);');
-    expect(hooks(app, "composeText").map((h) => [h.order, h.fn])).toEqual([[19, "qrCompose"]]);
+    expect(hooks(app, "composeText").filter((h) => h.fn === "qrCompose").map((h) => h.order)).toEqual([19]); // (others: Stage 6.8k wtPrepSend 13)
     // (Stage 5.0t) the quotes are in what is sent, so in the request id's fingerprint (4.9d, D248): a retry with them is one message
     expect(app).toContain("const full = cx.text;");
     expect(app).toContain('const fp = window.PiaynLib.sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);');

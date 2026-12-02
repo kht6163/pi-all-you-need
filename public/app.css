@@ -1158,6 +1158,12 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .wt-pill{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; font-family:var(--font-mono); }
 .wt-pill .i{ width:12px; height:12px; }
 .wt-pill.detached .wt-branch{ font-style:italic; } /* a commit, not a branch (detached HEAD) */
+/* (Stage 6.8k) its worktree is being made (app.js syncWorktreePill): words, not a branch, and a turning ring for the icon
+   (as a new session's +); still with reduced motion */
+.wt-pill.preparing{ font-family:var(--font-sans); }
+.wt-pill[aria-busy=true] > .i{ box-sizing:border-box; border:2px solid var(--accent); border-right-color:transparent; border-radius:50%; animation:spin 1s linear infinite; }
+.wt-pill[aria-busy=true] > .i > use{ display:none; }
+@media (prefers-reduced-motion: reduce){ .wt-pill[aria-busy=true] > .i{ animation:none; border-right-color:var(--accent); } }
 .wt-branch{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; } /* shown on phones too (a title is not reachable by touch): cut with an ellipsis */
 .s-wt{ width:12px; height:12px; color:var(--fg-muted); }
 .s-fork{ width:12px; height:12px; flex:none; color:var(--fg-muted); }

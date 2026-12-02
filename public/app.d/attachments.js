@@ -163,9 +163,9 @@ function ensureSession(title, ask) {
     if (!pid) { askForProject(ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
     // (Stage 6.8g) one at a time per project, as newSession: a session on its way there (a click) is the one
     return newOnce(pid, async () => {
-      const { id, projectId, worktree } = await postSession(pid);
-      sessionProjects[id] = projectId || pid;
-      if (worktree) sessionWorktrees[id] = worktree;
+      const r = await postSession(pid), id = r.id;
+      // (Stage 6.8k) its worktree not made after all (heard first): the notice said why
+      if (!tookSession(r, pid)) throw Object.assign(new Error("worktree_failed"), { code: "worktree_failed", askedForProject: true });
       App.emit("sessionCreated", String(id)); // (Stage 3.8h) e.g. the tag filter's tags
       openSession(id, title || t("session.new"));
       refreshSessions().catch(() => {});

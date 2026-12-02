@@ -72,8 +72,8 @@ function labelBranchPicker() {
 }
 labelBranchPicker();
 
-/** Can the open session's branch be switched from here? (it shows a branch: its folder is in git) */
-const branchPickable = () => !!current && !$("wt-pill").hidden;
+/** Can the open session's branch be switched from here? (it shows a branch: its folder is in git; not while its worktree is made, Stage 6.8k) */
+const branchPickable = () => !!current && !$("wt-pill").hidden && !$("wt-pill").classList.contains("preparing");
 /** Does the open session work in its own worktree? (its list row, else what its creation or /state said, as the pill) */
 function openInWorktree() { const e = current ? knownSessions().find((s) => s.id === current) : undefined; return !!(e ? e.worktree : current && sessionWorktrees[current]); }
 

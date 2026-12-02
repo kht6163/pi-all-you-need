@@ -728,6 +728,24 @@ try { const v = JSON.parse(localStorage.getItem("piayn.closedProjects") || "[]")
 const saveClosed = () => { try { localStorage.setItem("piayn.closedProjects", JSON.stringify([...closedProjects])); } catch {} };
 const sessionProjects = {}; // session id -> project id, for sessions not (yet) in a list: just created, or an #id older than the list
 const sessionWorktrees = {}; // session id -> its worktree {branch} (POST /api/sessions, /state), for sessions not (yet) in a list
+// (Stage 6.8k, D365) the new sessions whose worktree is being made (POST /api/sessions answered worktreePending, /state;
+// a list row says it too), and the last `event: worktree` bodies by id (app.d/worktree-prep.js: how one ended, also for
+// an answer that comes after it)
+const sessionPrepares = new Set(), wtHeard = new Map();
+/**
+ * What POST /api/sessions answered for this tab's new session: its project and worktree (or that one is being made).
+ * False when its worktree was not made after all (the event came first): the notice says why, and it is not opened.
+ */
+function tookSession(r, pid) {
+  const id = String(r.id), heard = wtHeard.get(id);
+  sessionProjects[id] = r.projectId || pid;
+  if (r.worktree) sessionWorktrees[id] = r.worktree;
+  if (!r.worktreePending) return true;
+  if (!heard) sessionPrepares.add(id);
+  else if (heard.failed) { notice(() => t("worktree.prepareFailed", { error: requestErrorText(heard.failed.code, heard.failed.error, heard.failed.params) })); return false; }
+  else sessionWorktrees[id] = { branch: heard.branch };
+  return true;
+}
 // session id -> the session it was forked from {sessionId, entryId, title?, gone?} (Stage 2.3e: POST /fork, /state), for
 // the lineage line when the row (which carries {sessionId, entryId} only) or the source's row is not known
 const sessionForks = {};
@@ -736,7 +754,8 @@ const sessionForks = {};
 // where the project can have one; elsewhere a normal session (postSession), so the option never blocks a session
 let ownWorktree = false;
 try { ownWorktree = localStorage.getItem("piayn.ownWorktree") === "1"; } catch {}
-const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true } : { projectId: pid });
+// (Stage 6.8k, D365: background) the server answers once the session exists; its worktree is made after (event: worktree)
+const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : { projectId: pid });
 /**
  * POST /api/sessions for project `pid`. With the worktree option on, a project that cannot have a worktree (400
  * worktree_unavailable: not a git repository, a folder inside one, no commits yet) gets a normal session instead, and an
@@ -1111,10 +1130,14 @@ App.on("sessionClose", () => { $("title").textContent = t("session.new"); }, 70)
  */
 function syncWorktreePill(entry, state) {
   const wt = current ? (entry ? entry.worktree : sessionWorktrees[current]) : null;
-  const b = current ? window.PiaynLib.branchPill(state, wt) : null, text = b ? b.text : "";
+  // (Stage 6.8k, D365) its worktree is being made: "Preparing its folder" (not the project folder's branch the state names)
+  const preparing = !!current && !(wt && wt.branch) && (sessionPrepares.has(current) || !!(entry && entry.worktreePending && !sessionWorktrees[current]));
+  const b = !current ? null : preparing ? { text: t("worktree.preparing"), title: t("worktree.preparingTitle") } : window.PiaynLib.branchPill(state, wt), text = b ? b.text : "";
   const pill = $("wt-pill");
   pill.hidden = !b;
   pill.classList.toggle("detached", !!(b && b.detached));
+  pill.classList.toggle("preparing", preparing);
+  busyMark(pill, preparing);
   if ($("wt-branch").textContent !== text) $("wt-branch").textContent = text;
   if (b) { pill.title = b.title; pill.setAttribute("aria-label", b.title); }
 }
@@ -1138,6 +1161,7 @@ async function sessionUsable(id) {
   if (r.state && !extraTitle[id]) extraTitle[id] = rawTitleFromState(r.state); // (a title kept already wins: see extraTitle)
   if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
   if (r.state) { if (r.state.worktree) sessionWorktrees[id] = r.state.worktree; else delete sessionWorktrees[id]; } // the branch pill
+  if (r.state) { if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id); } // (Stage 6.8k) its worktree being made
   return "ok";
 }
 /**
@@ -1424,8 +1448,7 @@ async function newSession(projectId) {
   try {
     return await newOnce(pid, async () => {
       const r = await postSession(pid);
-      sessionProjects[r.id] = r.projectId || pid;
-      if (r.worktree) sessionWorktrees[r.id] = r.worktree;
+      if (!tookSession(r, pid)) return undefined;
       App.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
       setDrawer(false);
       openSession(r.id, t("session.new"));
