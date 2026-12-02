@@ -16,13 +16,13 @@ import { poll } from "./helpers/poll.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-pdeath-");
 
-/** The live process whose command line is `sleep <arg>`, or (`helper`) has `arg` as its second word, or undefined. */
+/** The live process whose command line is `sleep <arg>`, or (`helper`) bun's with `arg` as its third word (after --no-env-file, Stage 7.3f), or undefined. */
 function sleeping(arg: string, helper = false): number | undefined {
   for (const n of readdirSync("/proc")) {
     if (!/^\d+$/.test(n)) continue;
     try {
       const cmd = readFileSync(`/proc/${n}/cmdline`, "utf8");
-      if (helper ? cmd.split("\0")[1] !== arg : cmd !== `sleep\0${arg}\0`) continue;
+      if (helper ? cmd.split("\0")[2] !== arg : cmd !== `sleep\0${arg}\0`) continue;
       if (/^\S+ \(.*\) Z/.test(readFileSync(`/proc/${n}/stat`, "utf8"))) continue;
       return Number(n);
     } catch {} // gone meanwhile

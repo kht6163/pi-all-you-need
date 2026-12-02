@@ -5,6 +5,7 @@
 // src/project-runner.ts ProjectRunners.fs), or the SSH remote helper's channel (src/ssh/helper-client.ts remoteFsPool).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { NO_ENV_FILE } from "./bun-env.ts";
 import { pdeathPrefix } from "./host-shell.ts";
 
 export const FS_CALL_TIMEOUT_MS = 30_000;
@@ -392,9 +393,10 @@ const startCode = (e: unknown) => (e instanceof HelperStartError ? e.code : "unk
  * the server's variables), in "/", under setpriv's parent-death signal (host-shell.ts pdeathPrefix: it dies with the
  * server, even one killed outright). It serves calls on any path (the file tools are not confined); it is still a
  * process of its own so a FIFO or a huge file can only hang or fill it, never the server (the per-call timeout kills it).
+ * (Stage 7.3f, D383) bun with --no-env-file: no .env of "/" (the server's bun is 1.4, src/bun-env.ts).
  */
 export function hostHelper(helperJs: string, env: Record<string, string>): HelperProc {
-  return Bun.spawn([...pdeathPrefix(), "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, helperJs, "/"], {
+  return Bun.spawn([...pdeathPrefix(), "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, NO_ENV_FILE, helperJs, "/"], {
     stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: "/", env: {},
   }) as unknown as HelperProc;
 }

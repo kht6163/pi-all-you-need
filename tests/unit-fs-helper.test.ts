@@ -9,7 +9,7 @@ import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createConfinedEnv } from "../src/confined-env.ts";
-import { buildFsHelper, hostHelperPool } from "../src/fs-pool.ts";
+import { buildFsHelper, HELPER_ENV, hostHelper, hostHelperPool } from "../src/fs-pool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { testHostRunner } from "./helpers/runner.ts";
 
@@ -250,4 +250,12 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     expect(c.backoffMs()).toBe(100);
     c.stop();
   }, 30000);
+  test("(Stage 7.3f, D383) the helper's bun loads no .env file of its folder (/): --no-env-file", async () => {
+    const out = join(tmp, "argv-probe.json");
+    const probe = join(tmp, "argv-probe.js");
+    writeFileSync(probe, `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ execArgv: process.execArgv, argv: process.argv.slice(2), cwd: process.cwd() }));`);
+    const p = hostHelper(probe, HELPER_ENV);
+    await p.exited;
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ execArgv: ["--no-env-file"], argv: ["/"], cwd: "/" });
+  });
 });
