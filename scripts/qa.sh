@@ -484,16 +484,13 @@ check "after the window: correct Bearer -> 200, login -> 200" bash -c "[ \$(curl
 fi
 stop
 
-echo "== 13. --host ::1; --sandbox-net only warns (Stage 6.4d)"
+echo "== 13. --host ::1"
 start ::1 || bad "start on ::1"
 if [ "$MODE" = token ]; then
 check "::1: login with Origin http://[::1]:$PORT -> 200" test "$(code -X POST -H "Origin: http://[::1]:$PORT" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" "http://[::1]:$PORT/api/login")" = 200
 else
 check "::1 (auth off): GET /api/me 200; POST with Origin http://[::1]:$PORT 201; Host localhost:$PORT accepted" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} 'http://[::1]:$PORT/api/me') = 200 ] && [ \$(curl -s -o /dev/null -w %{http_code} -X POST -H 'Origin: http://[::1]:$PORT' -H '$CT' 'http://[::1]:$PORT/api/sessions') = 201 ] && [ \$(curl -s -o /dev/null -w %{http_code} -H 'Host: localhost:$PORT' 'http://[::1]:$PORT/api/me') = 200 ]"
 fi
-stop
-start "$HOST" --sandbox-net off || bad "start with --sandbox-net off"
-check "--sandbox-net off: started, the warning that it is ignored" grep -q 'sandbox-net / PIAYN_SANDBOX_NET is ignored' "$LOG"
 stop
 
 if [ "${QA_SKIP_REAL:-0}" != 1 ] && [ "$MODE" = "$FIRST_MODE" ]; then

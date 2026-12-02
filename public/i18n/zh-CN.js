@@ -512,14 +512,6 @@
     "cleanup.cardTitle": "已归档的会话",
     "cleanup.cardHint": "一次性删除一段时间未使用的已归档会话的工作树或会话。会先显示将删除的内容及其大小。",
     "cleanup.open": "清理已归档的会话…",
-    "cleanup.homesLine": "还剩 {count, plural, other {# 个}} 6.4 之前的项目 HOME 文件夹（{size}），现在没有工具使用它们。",
-    "cleanup.homesDelete": "删除旧 HOME 文件夹…",
-    "cleanup.homesAskTitle": "删除旧 HOME 文件夹？",
-    "cleanup.homesAskBody": "将删除 PIAYN_HOME/homes 下的 {count, plural, other {# 个}}项目文件夹（{size}），6.4 之前代理留在该 HOME 中的文件（shell 历史、缓存、设置）也会一并删除，且无法恢复。",
-    "cleanup.homesYes": "删除",
-    "cleanup.homesDone": "已删除 {count, plural, other {# 个}}旧 HOME 文件夹。",
-    "cleanup.homesPartly": "已删除 {count, plural, other {# 个}}旧 HOME 文件夹，{failed} 个无法删除（可能含只读文件）。",
-    "cleanup.homesFailed": "无法删除旧 HOME 文件夹：{error}",
 
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card

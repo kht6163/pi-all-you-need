@@ -9,18 +9,14 @@
  *   as Delete: the worktree goes, the branch and the uploads stay).
  * Each look is src/worktree-loss.ts (worktreeLoss, folderBytes) through the project's backend (git and du in its
  * folder on this computer, or on its SSH host): the server reads none of the worktrees' files itself.
- * - The old per-project HOME folders (Stage 6.5o, D354): $PIAYN_HOME/homes/<project id>, each project's HOME while the
- *   sandbox gave it one (before Stage 6.4a; 6.4f kept them for the owner to look at). GET /api/cleanup/homes says how
- *   many and their size, POST /api/cleanup/homes deletes them (Settings > Projects' cleanup card, after a confirmation).
- *   src/old-homes.ts reads and deletes them (only real folders named like a project id; never homes/archify-<id> or
- *   homes/design-<id>, a link, or homes/ itself when it is a link): this module reads no file itself.
+ * (The old per-project HOME folders' cleanup, GET / POST /api/cleanup/homes and src/old-homes.ts (Stage 6.5o, D354), is
+ * gone since Stage 7.0d, D377.)
  */
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
 import type { Backends } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
 import { hiddenLink } from "../links.ts";
 import { maskAll } from "../mask.ts";
-import { deleteOldHomes, oldHomesView } from "../old-homes.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "../worktree-loss.ts";
 import { WorktreeError } from "../worktrees.ts";
@@ -44,8 +40,6 @@ export type CleanupRouteDeps = {
   projects: Pick<ProjectStore, "get" | "resolveFor">; backends: Pick<Backends, "get">;
   /** src/server.ts deleteWhole: a session's delete as POST /api/sessions/:id/delete does it (its worktree goes too). */
   deleteWhole: (conv: any, id: string) => Promise<void>;
-  /** $PIAYN_HOME/homes (Stage 6.5o): its old per-project HOME folders. */
-  homesDir: string;
 };
 
 /** An archived session the cleanup may take: its row and its own worktree's path (a linked session's in its parent's is not its own). */
@@ -76,7 +70,7 @@ async function archivedSessions(agent: Agent, before: number): Promise<Archived[
   return out.sort((a, b) => a.updatedAt - b.updatedAt || Number(a.id) - Number(b.id));
 }
 
-export function registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, homesDir }: CleanupRouteDeps): void {
+export function registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole }: CleanupRouteDeps): void {
   /** The worktrees of these sessions' own (a linked session's in its parent's is the parent's), each looked at. */
   const losses = async (ids: readonly string[]): Promise<(WorktreeLoss | undefined)[]> => {
     const jobs: (() => Promise<WorktreeLoss>)[] = [];
@@ -133,20 +127,8 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
     if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working");
     await deleteWhole(conv, id);
   };
-  route("/api/cleanup", { tree: true }, async ({ req, url, smallJson, peer }) => {
+  route("/api/cleanup", { tree: true }, async ({ req, url, smallJson }) => {
     try {
-      // (Stage 6.5o) GET /api/cleanup/homes -> {folders, bytes|null}: homes/'s old per-project HOME folders, their size
-      // (null: not known within HOMES_COUNT_MAX entries / HOMES_COUNT_MS); POST /api/cleanup/homes {} deletes each that is
-      // still a real folder -> {removed, failed}. A person's request: Origin, application/json and the body cap apply.
-      if (url.pathname === "/api/cleanup/homes") {
-        if (req.method === "GET") return json(200, await oldHomesView(homesDir));
-        if (req.method !== "POST") return json(405, { error: "method not allowed" });
-        const { error } = await smallJson(1024);
-        if (error) return error;
-        const { removed, failed } = await deleteOldHomes(homesDir);
-        log(`cleanup: deleted ${removed} old per-project HOME folder(s) from homes/${failed ? ` (${failed} could not be deleted)` : ""} (from ${peer ?? "?"})`);
-        return json(200, { removed, failed });
-      }
       // GET /api/cleanup/worktrees?project=<id>: what deleting every session of the project loses with their
       // worktrees, added up -> {worktrees, changes, changesMore?, env, unknown} (addLosses); 404 no_such_project.
       if (url.pathname === "/api/cleanup/worktrees") {

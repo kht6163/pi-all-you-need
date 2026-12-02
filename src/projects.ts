@@ -9,10 +9,8 @@
 //   sessions that follow the default (agent.ts pickModel: --model pin > the session's own model > this > the global
 //   default). Read with provider.ts readDefaultModel (a malformed one is dropped); POST /api/projects/:id/model checks
 //   the model before it is stored. An older binary drops it on its next write.
-// - sandboxOff (Stage 4.7c, D220, optional, local projects only): when the owner turned the project's sandbox off (ms),
-//   an older version's host mode. Since Stage 6.5a (D353) nothing sets it and nothing acts on it: it is only kept (read
-//   and written back as it is), so an older version going back finds its setting (every local project runs on this computer since
-//   Stage 6.4a, D351). An older binary drops it on its next write.
+// - (gone) sandboxOff (Stage 4.7c, D220): an older version's host mode; nothing acted on it since Stage 6.5a (D353), and
+//   since Stage 7.0d (D377) it is not read or written back either: the next write drops it.
 // - A project path is ANY existing host folder the server can read and enter (no deny list, user's decision): /, $HOME,
 //   credential folders (~/.ssh, ...), system folders, a folder inside or containing another project. Only validity is
 //   checked: absolute, exists, a directory, readable + searchable (R_OK|X_OK); write access is not required (a
@@ -75,7 +73,7 @@ export function normalizeColor(raw: unknown): ProjectColor | null {
  * host (Stage 3.9b3, D160): an SSH remote project's host id (src/ssh/types.ts SSH_HOST_ID); its path is a path on that
  * host. Absent: a folder on this machine.
  */
-export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null; host?: string; sandboxOff?: number };
+export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null; host?: string };
 /** A project whose folder was just checked (resolveFor / resolveChecked). */
 export type ResolvedProject = Project;
 export type ProjectRow = {
@@ -85,7 +83,7 @@ export type ProjectRow = {
   /** an SSH remote project's host (Stage 3.9b3) */
   host?: { id: string; name: string };
 };
-type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string; sandboxOff?: unknown };
+type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string };
 
 /** An SSH remote project's checks, given by the SSH feature (3.9e): availability from its host's state, never a host fs call. */
 export type RemoteProjects = {
@@ -229,9 +227,7 @@ export class ProjectStore {
       // at most one project holds the old default's sessions (the first marked one)
       const legacy = s.legacy === LEGACY_DEFAULT_ID && !this.stored.some((x) => x.legacy);
       const defaultModel = readDefaultModel(s.defaultModel) ?? null;
-      // (Stage 4.7c) a positive whole number of ms only; anything else is no setting (sandboxed)
-      const sandboxOff = Number.isSafeInteger(s.sandboxOff) && (s.sandboxOff as number) > 0 ? s.sandboxOff as number : undefined;
-      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}), defaultModel, ...(sandboxOff ? { sandboxOff } : {}) });
+      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}), defaultModel });
     }
   }
 
@@ -242,7 +238,7 @@ export class ProjectStore {
   private save(): void {
     const local: Stored[] = [], remote: Stored[] = [];
     for (const p of this.stored) {
-      const row: Stored = { id: p.id, ...(p.host ? { host: p.host } : {}), path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}), ...(!p.host && p.sandboxOff ? { sandboxOff: p.sandboxOff } : {}) };
+      const row: Stored = { id: p.id, ...(p.host ? { host: p.host } : {}), path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}) };
       (p.host ? remote : local).push(row);
     }
     writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects: local }, null, 2)}\n`);

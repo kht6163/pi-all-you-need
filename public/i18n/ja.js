@@ -511,14 +511,6 @@
     "cleanup.cardTitle": "アーカイブ済みセッション",
     "cleanup.cardHint": "しばらく使っていないアーカイブ済みセッションのワークツリーやセッションをまとめて削除します。消えるものとサイズを先に表示します。",
     "cleanup.open": "アーカイブしたセッションを整理…",
-    "cleanup.homesLine": "6.4 より前のプロジェクトごとの HOME フォルダーが {count, plural, other {# 個}}残っています ({size})。今はどのツールも使っていません。",
-    "cleanup.homesDelete": "古い HOME フォルダーを削除…",
-    "cleanup.homesAskTitle": "古い HOME フォルダーを削除しますか？",
-    "cleanup.homesAskBody": "PIAYN_HOME/homes 内のプロジェクトごとのフォルダー {count, plural, other {# 個}} ({size}) を削除します。6.4 より前にエージェントがその HOME に残したファイル (シェル履歴、キャッシュ、設定) も消え、元に戻せません。",
-    "cleanup.homesYes": "削除",
-    "cleanup.homesDone": "古い HOME フォルダーを {count, plural, other {# 個}}削除しました。",
-    "cleanup.homesPartly": "古い HOME フォルダーを {count, plural, other {# 個}}削除し、{failed} 個は削除できませんでした (読み取り専用のファイルがあるかもしれません)。",
-    "cleanup.homesFailed": "古い HOME フォルダーを削除できませんでした: {error}",
 
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card

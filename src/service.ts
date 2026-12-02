@@ -188,7 +188,6 @@ export function parseServiceArgs(args: readonly string[], o: { cwd: string; home
     const name = a.startsWith("--") ? a.slice(2) : undefined;
     if (sub !== "uninstall" && name === "supervise") continue; // always there
     if (sub !== "uninstall" && name !== undefined && (SERVICE_FLAGS as readonly string[]).includes(name)) { if (!serve.includes(a)) serve.push(a); continue; }
-    if (sub !== "uninstall" && name === "sandbox-net") throw new Usage("service does not pass --sandbox-net on: the sandbox and its network setting go away in this release (wave 6.4)");
     if (sub === "uninstall" || name === undefined || !(SERVICE_VALUE_OPTIONS as readonly string[]).includes(name)) {
       throw new Usage(name === undefined ? `service ${sub}: unexpected argument ${JSON.stringify(a.slice(0, 40))}` : `service ${sub} does not take ${a.slice(0, 40)}${sub === "uninstall" ? " (only --force)" : sub === "print" && name === "force" ? "" : " (serve's options: piayn help service)"}`);
     }
@@ -447,7 +446,6 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     complain(e?.message ?? String(e));
     return 2;
   }
-  if (p.sub !== "uninstall" && io.env.PIAYN_SANDBOX_NET) complain(`note: PIAYN_SANDBOX_NET is set here and not given to the service (the sandbox and its network setting go away in this release)`);
   if (p.sub === "print") { io.out(text); return 0; }
   const file = join(dir, UNIT);
   const self = selfOf(io);

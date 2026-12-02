@@ -56,7 +56,7 @@ describe("Stage 2.5v: --help", () => {
     opts.delete("workspace"); // removed in 2.1i: only its refusal remains
     // which command reads which option (the rest are global)
     const by: Record<string, string[]> = {
-      serve: ["host", "port", "model", "sandbox-net", "thinking", "code-mode", "auth", "allowed-host", "secure-cookie", "supervise"],
+      serve: ["host", "port", "model", "thinking", "code-mode", "auth", "allowed-host", "secure-cookie", "supervise"],
       init: ["import-pi", "force"],
       "import-pi-auth": ["providers", "include-oauth", "force"],
     };
@@ -67,7 +67,7 @@ describe("Stage 2.5v: --help", () => {
     const all = helpText();
     for (const cmd of COMMANDS) expect(all).toContain(`  ${cmd}`);
     // the environment variables serve reads stand next to their options
-    for (const v of ["PIAYN_HOST", "PIAYN_PORT", "PIAYN_AUTH", "PIAYN_MODEL", "PIAYN_THINKING", "PIAYN_CODE_MODE", "PIAYN_SANDBOX_NET", "PIAYN_ALLOWED_HOSTS", "PIAYN_SECURE_COOKIE", "PIAYN_ALLOWED_ORIGINS"]) {
+    for (const v of ["PIAYN_HOST", "PIAYN_PORT", "PIAYN_AUTH", "PIAYN_MODEL", "PIAYN_THINKING", "PIAYN_CODE_MODE", "PIAYN_ALLOWED_HOSTS", "PIAYN_SECURE_COOKIE", "PIAYN_ALLOWED_ORIGINS"]) {
       expect(src).toContain(v);
       expect(helpText("serve")).toContain(v);
     }

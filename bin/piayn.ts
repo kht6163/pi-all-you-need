@@ -88,9 +88,6 @@ if (cmd === "serve") {
   if (!/^\d{1,5}$/.test(p) || Number(p) > 65535) fail(`--port must be a number from 0 to 65535 (got ${p})`, 2);
   port = Number(p);
   try { authMode = parseAuthMode(flag("auth", process.env.PIAYN_AUTH || undefined)); } catch (e: any) { fail(e.message, 2); } // flag > env > "off"
-  // (Stage 6.4d, D351) the sandbox's network mode is gone with the sandbox: --sandbox-net and PIAYN_SANDBOX_NET are
-  // read for one release only to say so (a script or unit that still passes one keeps starting); then removed
-  if (flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined) !== undefined) console.error("piayn: --sandbox-net / PIAYN_SANDBOX_NET is ignored: there is no sandbox any more (the tools run on this computer); remove it");
   thinking = flag("thinking", process.env.PIAYN_THINKING || undefined) ?? "off"; // flag > env > default "off"
   if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
   codeMode = flag("code-mode", process.env.PIAYN_CODE_MODE || undefined); // flag > env > the saved setting

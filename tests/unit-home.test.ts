@@ -368,13 +368,13 @@ describe("Stage 1.5", () => {
       expect([args, loaded !== null, src.filter((f) => ["src/server.ts", "src/agent.ts", "src/codemode.ts"].includes(f)), src.length < 10]).toEqual([args, true, [], true]);
     }
   });
-  // (Stage 6.4d, D351) the sandbox's network mode is gone: the flag and the variable are ignored for one release, with a
-  // warning, whatever their value (a script or service unit that still passes one keeps starting; before, "wide" exited 2)
-  test("--sandbox-net and PIAYN_SANDBOX_NET: a warning that they are ignored, and the server starts", async () => {
+  // (Stage 6.4d, D351) the sandbox's network mode is gone; (Stage 7.0d, D377) so is the warning kept for one release:
+  // serve reads neither, and starts as with any option it does not read
+  test("--sandbox-net and PIAYN_SANDBOX_NET: read nowhere, no warning, the server starts", async () => {
     for (const [args, env] of [[["--sandbox-net", "wide"], {}], [[], { PIAYN_SANDBOX_NET: "off" }]] as Array<[string[], Record<string, string>]>) {
       const p = await spawnServe({ home: join(tmp, `sbnet-${args.join("") || "env"}`), args, env });
       try {
-        expect([args, p.out().includes("piayn listening"), p.out().includes("piayn: --sandbox-net / PIAYN_SANDBOX_NET is ignored")]).toEqual([args, true, true]);
+        expect([args, p.out().includes("piayn listening"), /ignored|--sandbox-net |SANDBOX_NET/.test(p.out())] /* (the home's name holds "sandbox-net") */).toEqual([args, true, false]);
       } finally { p.p.kill(); await p.p.exited; }
     }
   }, 60_000);

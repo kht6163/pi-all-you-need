@@ -34,10 +34,6 @@
 .cu-ask-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); justify-content:flex-end; }
 .cu-card{ margin-top:var(--s-4); }
 .cu-open{ align-self:flex-start; display:inline-flex; align-items:center; gap:var(--s-2); }
-/* (Stage 6.5o) the old per-project HOME folders: a line and a button under the cleanup's */
-.cu-homes{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); margin-top:var(--s-3); }
-.cu-homes[hidden]{ display:none; }
-.cu-homes-del{ display:inline-flex; align-items:center; gap:var(--s-2); }
 
 /* a phone: the sheet at the bottom, full width */
 @media (max-width: 599px){
@@ -46,5 +42,5 @@
   .cu-list{ max-height:40dvh; }
 }
 @media (hover: none), (pointer: coarse){
-  .cu-acts .btn, .cu-ask-acts .btn, .cu-open, .cu-homes-del{ min-height:44px; }
+  .cu-acts .btn, .cu-ask-acts .btn, .cu-open{ min-height:44px; }
 }

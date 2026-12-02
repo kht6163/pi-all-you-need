@@ -5,9 +5,9 @@
 //
 // (Stage 6.5a, D353) The host mode itself is gone — the switch "host-projects" (Settings > Extensions), the decision
 // and its guards (the data folder, the HOME, overlapping projects), POST /api/projects/:id/sandbox and the rows'
-// `sandbox`. projects.json's sandboxOff is still read and written back as it is (src/projects.ts: an older version
-// going back finds its setting) and changes nothing; extensions.json's "host-projects" stays in the file, unlisted
-// (src/features/extensions.ts keeps the choices of ids no switch has).
+// `sandbox`; since Stage 7.0d (D377) projects.json's sandboxOff too (src/projects.ts neither reads nor writes it back).
+// extensions.json's "host-projects" stays in the file, unlisted, as any choice of an id no switch has
+// (src/features/extensions.ts).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";

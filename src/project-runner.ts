@@ -10,7 +10,7 @@
 // minutes is dropped, and at most 32 exist (the least recently used idle one goes first). HOME is the user's
 // (PIAYN_HOST_HOME: another one, tests). release() (a project removed, an Archify session folder deleted) and stop() (the server stops) kill every
 // session its shell still runs, the agent's bash commands and their background children too (reap.ts reapHostSessions).
-// (The host mode's switch, route and rows are gone since Stage 6.5a, D353; projects.json's sandboxOff changes nothing.)
+// (The host mode's switch, route and rows are gone since Stage 6.5a, D353; projects.json's sandboxOff since 7.0d, D377.)
 // run() / git() (below) run one argv-based command in a project's folder for the server itself (git status, branch,
 // file lists): infrastructure for worktrees, the branch display and @ mentions.
 import { chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
@@ -120,7 +120,6 @@ export class ProjectRunners {
   constructor(private o: ProjectRunnersOptions) {
     writeHostFiles(o.runDir, o.pgids);
     mkdirSync(join(o.runDir, "sh"), { recursive: true, mode: 0o700 });
-    rmSync(join(o.runDir, "sandbox-sh"), { force: true }); // the single shell of piayn before projects
     this.hostHome = o.hostHome ?? homedir();
     this.env = (o.hostEnv ?? hostToolEnv)(this.hostHome);
     this.fs = hostHelperPool(o.helperJs, { env: this.env, log: (l) => o.log?.(l), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), max: o.poolMax ?? FS_HELPER_MAX, maxIdle: o.poolIdle ?? 2 });

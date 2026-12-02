@@ -11,7 +11,7 @@
 //   $PIAYN_HOME/logs/         server.log
 //   $PIAYN_HOME/homes/<id>/   the HOME of an Archify or design check run (archify-<session>, design-<session>: 700, made on
 //                             first use); until Stage 6.4 also each project's sandbox HOME (homes/<project id>: nothing
-//                             makes it now, src/old-homes.ts lists those for Settings' clean-up)
+//                             makes or reads it now; Settings' clean-up of those went in Stage 7.0d, D377)
 // There is no default project and no workspace folder: projects are any readable host folder the user adds
 // (projects.ts: no deny list). An existing $PIAYN_HOME/workspace (the default project of earlier versions) is left
 // alone; legacy.ts turns it into a normal project at startup when sessions still belong to it.

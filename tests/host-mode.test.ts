@@ -1,8 +1,8 @@
 // Host-mode projects (Stage 4.7c, D220, src/host-mode.ts until Stage 6.6o, now src/host-shell.ts): a project whose sandbox the owner turned off ran its tools
 // on this computer; since Stage 6.4a (D351) every local project does (tests/host-runner.test.ts: the runner itself),
 // and since Stage 6.5a (D353) the switch "host-projects", its decision and guards, POST /api/projects/:id/sandbox and
-// the rows' `sandbox` are gone: projects.json's sandboxOff is read and written back as it is (an older version going
-// back finds its setting) and changes nothing. In-process: the commands' environment, the stored setting. Over HTTP
+// the rows' `sandbox` are gone; since Stage 7.0d (D377) projects.json's sandboxOff is not read or written back either
+// (a file that has it loads; the next write drops it). In-process: the commands' environment, the stored setting. Over HTTP
 // (one stub server): no switch, no route, no row field; the agent's bash and file tools on this computer, the preamble,
 // what the server's account cannot read. HOME of the commands is always a temporary folder (PIAYN_HOST_HOME): no test
 // runs anything with the developer's real HOME.
@@ -26,9 +26,9 @@ describe("the environment", () => {
   });
 });
 
-describe("the stored setting (projects.json sandboxOff)", () => {
+describe("the old stored setting (projects.json sandboxOff, Stage 7.0d, D377)", () => {
   const root = tmpHome("hostmode-store");
-  test("only a positive whole number is kept, through every later write; an SSH remote project never keeps one; nothing sets it (Stage 6.5a)", () => {
+  test("a file with it loads every project as before; it is not read, and the next write drops it, local and remote", () => {
     const ws = (n: string) => { const d = join(root, n); mkdirSync(d, { recursive: true }); return realpathSync(d); };
     const file = join(root, "data", "projects.json"), remoteFile = join(root, "data", "ssh", "projects.json");
     mkdirSync(join(root, "data", "ssh"), { recursive: true });
@@ -37,12 +37,12 @@ describe("the stored setting (projects.json sandboxOff)", () => {
     writeFileSync(remoteFile, JSON.stringify({ v: 1, projects: [{ id: "prrrrrrrrrr", host: "habcdefghij", path: "/home/u/p", name: "", color: null, createdAt: 1, lastUsed: 1, sandboxOff: 9 }] }));
     const s = new ProjectStore({ file, remoteFile });
     s.load();
-    expect(s.listAll().map((p) => p.sandboxOff ?? null)).toEqual([5, null, null, null, null, null]);
+    expect(s.listAll().map((p) => [p.id, "sandboxOff" in p])).toEqual(["paaaaaaaaaa", "pbbbbbbbbbb", "pcccccccccc", "pdddddddddd", "peeeeeeeeee", "prrrrrrrrrr"].map((id) => [id, false]));
     s.rename("pbbbbbbbbbb", "b2");
     s.rename("prrrrrrrrrr", "r2");
     const stored = JSON.parse(readFileSync(file, "utf8")).projects;
-    expect([stored[0].sandboxOff, "sandboxOff" in stored[1], stored[1].name]).toEqual([5, false, "b2"]);
-    expect(JSON.parse(readFileSync(remoteFile, "utf8")).projects[0].sandboxOff).toBeUndefined(); // (a remote row never keeps one)
+    expect([stored.map((p: any) => "sandboxOff" in p), stored[1].name]).toEqual([[false, false, false, false, false], "b2"]);
+    expect(JSON.parse(readFileSync(remoteFile, "utf8")).projects.map((p: any) => ["sandboxOff" in p, p.name])).toEqual([[false, "r2"]]);
     expect("setSandboxOff" in s).toBe(false);
   });
 });

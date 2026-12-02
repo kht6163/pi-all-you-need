@@ -400,13 +400,13 @@ describe("piayn service", () => {
 
   test("the environment: piayn's settings copied when set (a relative home resolved), keys and test switches never; $XDG_CONFIG_HOME when absolute", async () => {
     const w = world();
-    const r = cli(w, ["service", "print", "--home", "~/ph"], { PIAYN_HOME: "rel/home", PIAYN_MODELS_JSON: "~/m.json", PIAYN_THINKING: "high", CLIPROXYAPI_API_KEY: "sk-unit-secret", PIAYN_HDR_X_KEY: "hdr-unit-secret", PIAYN_STUB: "1", PIAYN_GH: "/x/gh", PIAYN_SANDBOX_NET: "off" });
+    const r = cli(w, ["service", "print", "--home", "~/ph"], { PIAYN_HOME: "rel/home", PIAYN_MODELS_JSON: "~/m.json", PIAYN_THINKING: "high", CLIPROXYAPI_API_KEY: "sk-unit-secret", PIAYN_HDR_X_KEY: "hdr-unit-secret", PIAYN_STUB: "1", PIAYN_GH: "/x/gh", PIAYN_SANDBOX_NET: "off" }); // (Stage 7.0d, D377: a variable that means nothing now, copied never, no note)
     expect(r.code).toBe(0);
     // (serve would resolve a relative path from the unit's working directory, the checkout: made absolute from here)
     expect(r.out.match(/^Environment=.*$/gm)).toEqual([`Environment="PATH=${w.path}"`, `Environment="PIAYN_HOME=${join(w.home, "rel/home")}"`, `Environment="PIAYN_THINKING=high"`, `Environment="PIAYN_MODELS_JSON=${join(w.home, "m.json")}"`]);
     expect(r.out).toContain(` --home ${join(w.home, "ph")}\n`);
     for (const s of ["sk-unit-secret", "hdr-unit-secret", "PIAYN_STUB", "PIAYN_GH", "SANDBOX"]) expect(r.out).not.toContain(s);
-    expect(r.err).toContain("PIAYN_SANDBOX_NET is set here and not given to the service");
+    expect(r.err).not.toContain("SANDBOX");
 
     const xdg = join(w.dir, "xdg");
     w.sd.set("unitdir", `${join(xdg, "systemd", "user")}\n`); // (a manager with the same XDG_CONFIG_HOME)
@@ -610,7 +610,7 @@ describe("piayn service", () => {
       [["service", "logs", "--lines", "x"], "--lines needs a number of lines"],
       [["service", "logs", "-n", "100001"], "-n needs a number of lines from 0 to 100000"],
       [["service", "logs", "--since", "1h"], "(only -f and -n N)"],
-      [["service", "install", "--sandbox-net", "off"], "go away"],
+      [["service", "install", "--sandbox-net", "off"], "service install does not take --sandbox-net (serve's options"], // (Stage 7.0d, D377: as any option serve does not take)
       [["service", "install", "--bogus"], "--bogus"],
       [["service", "install", "stray"], "stray"],
       [["service", "install", "--port", "99999"], "--port must be a number"],
