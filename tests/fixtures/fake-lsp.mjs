@@ -9,8 +9,20 @@
 //    documentSymbol / workspace/symbol: the declarations; rename: every whole-word occurrence, in the open documents;
 //  - a document containing CRASH_NOW makes the server exit 3 when it is opened;
 //  - .fake-lsp-state.json in its working folder (the project root), rewritten after initialize, a folder change and an
-//    open: what the server saw (initialize's options and folders, its folders now, the open documents, its env, cwd, argv).
-import { appendFileSync, writeFileSync } from "node:fs";
+//    open: what the server saw (initialize's options and folders, its folders now, the open documents, its env, cwd, argv);
+//  - (Stage 7.2a, D381) with a .env in its folder: its PIAYN_PROBE* variables, its execArgv, and those of one child of
+//    its own runtime started there (process.execPath -e, as typescript-language-server starts tsserver: the child's
+//    own arguments, the folder and the environment passed on) — tests/lsp-env.test.ts.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const probe = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith("PIAYN_PROBE")).sort(([a], [b]) => (a < b ? -1 : 1)));
+const probes = existsSync(".env") ? (() => {
+  const code = `process.stdout.write(JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("PIAYN_PROBE")).sort(([a], [b]) => (a < b ? -1 : 1)))))`;
+  const r = spawnSync(process.execPath, ["-e", code], { encoding: "utf8", timeout: 20_000 });
+  let child = null;
+  try { child = JSON.parse(r.stdout); } catch {}
+  return { probe: probe(process.env), execArgv: process.execArgv, child };
+})() : {};
 const docs = new Map();
 let init = null, folders = [];
 const send = (m) => { const b = Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...m })); process.stdout.write(Buffer.concat([Buffer.from(`Content-Length: ${b.length}\r\n\r\n`), b])); };
@@ -44,7 +56,7 @@ const publish = (uri) => setTimeout(() => {
   });
   send({ method: "textDocument/publishDiagnostics", params: { uri, diagnostics } });
 }, 20);
-const save = () => writeFileSync(".fake-lsp-state.json", JSON.stringify({ init, folders, open: [...docs.keys()], env: { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH }, cwd: process.cwd(), argv: process.argv.slice(1) }));
+const save = () => writeFileSync(".fake-lsp-state.json", JSON.stringify({ init, folders, open: [...docs.keys()], env: { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH }, cwd: process.cwd(), argv: process.argv.slice(1), ...probes }));
 const handle = (m) => {
   const p = m.params;
   switch (m.method) {

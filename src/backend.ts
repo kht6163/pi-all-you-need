@@ -62,8 +62,9 @@ export interface ProjectBackend {
    * Where the language servers piayn ships are for this backend's processes (Stage 3.9p, src/lsp/bundle.ts): the
    * runtime that runs them and the folder holding the packages (local: the server's bun and the packages' folder; an SSH host:
    * its helper's runtime and the installed archive, made on the first call). Absent: no shipped servers there.
+   * kind / version: the runtime's (Stage 7.2a, D381: src/lsp/servers.ts lspRuntime starts bun with no .env file).
    */
-  lspHost?(): Promise<{ runtime: string; bundle: string; env?: Record<string, string> }>;
+  lspHost?(): Promise<{ runtime: string; kind: "bun" | "node"; version: string; bundle: string; env?: Record<string, string> }>;
   /**
    * A native language server piayn installs on this backend's computer (Stage 3.9s, src/lsp/binaries.ts): its path
    * there, downloaded / uploaded on first use. Absent: none can be installed.

@@ -825,8 +825,14 @@ language servers there get only the absolute entries of its `PATH` and of the lo
 (`LD_LIBRARY_PATH` and the like), git's `GIT_EXEC_PATH`, `GIT_CONFIG_GLOBAL` and `XDG_CONFIG_HOME` only when absolute,
 and no `BASH_ENV` (since Stage 7.1m), so a repository's own `git-lfs`, `tar` or library is not found through an
 empty, `.` or relative entry when piayn looks (a program only such an entry reaches is not found by them). A language
-server, here or there, still reads the project as an editor's would: its own TypeScript, a `.venv`'s Python, Rust
-build scripts.
+server, here or there, runs in the project's folder and runs the project's own code as an editor's would, on purpose
+(the owner's decision, D381): the project's TypeScript (`node_modules/typescript`), a `.venv`'s Python, Rust build
+scripts and proc macros, and Bun's `bunfig.toml` with its `preload`. It reads none of the project's `.env` files
+(since Stage 7.2a: Bun runs it with `--no-env-file`, and `BUN_OPTIONS=--no-env-file` reaches the Bun processes it
+starts, such as tsserver; Node reads none by itself), so the secrets there stay out of its environment. On an SSH
+host whose runtime is Bun, the TypeScript and Python servers need Bun 1.3.3 or later (the first with that flag); with
+an older one they do not start and Settings > LSP says so: update it, or name a Node 20 or later as the host's
+runtime. A `bun` you or the agent run (bash, `!`, goal checks) still loads them as usual.
 
 **The agent has your account's power** (accepted with D348, the owner's decision):
 

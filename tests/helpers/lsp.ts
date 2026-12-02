@@ -21,6 +21,8 @@ export function lspFixture(parent: string): string {
   return dir;
 }
 export const lspEnv = (dir: string) => ({ PIAYN_LSP_DIR: dir });
+/** (Stage 7.2a) The fixture for the test's own process: an LspInstance it runs on a remote backend builds its archive here (src/lsp/remote.ts lspArchive). */
+export function useLspFixtureHere(dir: string): void { process.env.PIAYN_LSP_DIR = dir; }
 
 /**
  * A rust-analyzer release served from loopback (Stage 3.9s, src/lsp/binaries.ts): the fake server as an executable

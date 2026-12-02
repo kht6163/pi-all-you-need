@@ -394,7 +394,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         lspHomes.set(key, p);
         p.catch(() => lspHomes.delete(key));
       }
-      return { runtime: i.runtime, bundle: `${await p}/${LSP_REMOTE_DIR}/${a.sha12}` };
+      // (the runtime's kind and version: src/lsp/servers.ts lspRuntime, Stage 7.2a, D381)
+      return { runtime: i.runtime, kind: i.platform.runtime.kind, version: i.platform.runtime.version, bundle: `${await p}/${LSP_REMOTE_DIR}/${a.sha12}` };
     };
     /**
      * A native language server on the host (Stage 3.9s, src/lsp/binaries.ts): the release for the host's OS and CPU,

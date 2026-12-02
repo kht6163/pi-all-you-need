@@ -19,7 +19,7 @@ import { lspPackage, lspPackagesDir, LSP_PACKAGES } from "./bundle.ts";
 import { lspBinDir } from "./binaries.ts";
 import { LspClient, LspError } from "./client.ts";
 import { hasCargo, rustProject } from "./rust-project.ts";
-import { serverFor, type LspServerDef, type LspServerId } from "./servers.ts";
+import { lspRuntime, serverFor, type LspServerDef, type LspServerId } from "./servers.ts";
 
 /** A project as the manager needs it. */
 export type LspProject = { id: string; name?: string; path: string; host?: string };
@@ -111,11 +111,13 @@ export class LspInstance {
     this.docs.clear(); this.diags.clear();
     this.quiescent = this.def.id === "rust" ? false : undefined; // (rust-analyzer reports its status: loading until it says so)
     const b = this.backend, root = this.project.path;
-    let host: { runtime: string; bundle: string; env?: Record<string, string> } = { runtime: "", bundle: "" };
+    let host: { bundle: string; env?: Record<string, string> } = { bundle: "" };
+    // (Stage 7.2a, D381: bun with no .env file, for the server and the bun processes it starts; servers.ts lspRuntime)
+    let runtime: { argv: string[]; env: Record<string, string> } = { argv: [], env: {} };
     if (this.def.bundled) {
       if (!b.lspHost) return this.unavailable(`${this.def.name} is not available for this project`);
       if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder)`);
-      try { host = await b.lspHost(); } catch (e: any) { return this.unavailable(`${this.def.name}: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
+      try { const h = await b.lspHost(); host = h; runtime = lspRuntime(h); } catch (e: any) { return this.unavailable(`${this.def.name}: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
     }
     if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`);
     let binary: string | undefined;
@@ -129,14 +131,14 @@ export class LspInstance {
       projectTs = (await b.pathKind(`${lib}/tsserver.js`, { follow: true }).catch(() => "missing")) === "file" ? lib : undefined;
       this.typescript = projectTs ? "project" : "shipped";
     }
-    let { argv, init } = this.def.start({ runtime: host.runtime, bundle: host.bundle, projectTs, binary });
+    let { argv, init } = this.def.start({ runtime: runtime.argv, bundle: host.bundle, projectTs, binary });
     this.rustSettings = undefined;
     if (this.def.id === "rust" && !(await hasCargo(b))) {
       this.rustSettings = await this.rustConfig();
       init = { ...((init as object) ?? {}), ...this.rustSettings };
     }
     let proc: LongProc;
-    try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
+    try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), ...runtime.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
     catch (e: any) { return this.fail(`could not start: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
     this.proc = proc;
     this.startedAt = Date.now();
@@ -398,7 +400,7 @@ export class LspInstance {
 }
 
 /** The command a "not found" names: a shipped server's name, else its argv[0]. */
-const commandName = (d: LspServerDef) => d.bundled ? d.name : d.start({ runtime: "", bundle: "" }).argv[0]!;
+const commandName = (d: LspServerDef) => d.bundled ? d.name : d.start({ runtime: [], bundle: "" }).argv[0]!;
 
 export type LspManagerOptions = {
   log: (l: string) => void;

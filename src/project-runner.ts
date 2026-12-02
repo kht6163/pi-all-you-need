@@ -75,7 +75,7 @@ function localRunner(root: string, parts: Pick<ProjectRunner, "shellPath" | "she
     lspHost: async () => {
       const bundle = lspPackagesDir();
       if (!bundle) throw new Error("language servers are off (PIAYN_LSP_DIR=off)");
-      return { runtime: process.execPath, bundle };
+      return { runtime: process.execPath, kind: "bun" as const, version: Bun.version, bundle };
     },
     lspBinary: async (name) => {
       const target = targetOf(process.platform, process.arch);
