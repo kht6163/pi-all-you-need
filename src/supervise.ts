@@ -30,6 +30,7 @@
 // or has not stopped this process FULL_RESTART_MS later, the server is started again here, as before. The child is told
 // (env PIAYN_SUPERVISED_UNIT: /api/me's `service`, Settings' restart text).
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
+import { readFileSync } from "node:fs";
 import type { Subprocess } from "bun";
 import type { ReapResult } from "./service-cgroup.ts";
 
@@ -117,6 +118,23 @@ type Opts = {
   fullRestartMs?: number;
 };
 
+/**
+ * (Stage 7.4f, D386) The environment the server is started with (bin/piayn.ts, with --no-env-file): this process's, in
+ * which bun put the .env files of the folder once, as it does for a plain serve — but a BUN_OPTIONS that only those
+ * files gave is left empty: bun reads BUN_OPTIONS before them, so it was never this process's options (nor a plain
+ * serve's), and the server, given it in its environment, would take them. `startup`: the names of the environment this
+ * process was started with (startupNames: /proc/self/environ); not known: as it is.
+ */
+export function serverChildEnv(env: Record<string, string | undefined>, startup: ReadonlySet<string> | undefined): Record<string, string | undefined> {
+  const out = { ...env };
+  if (startup && out.BUN_OPTIONS !== undefined && !startup.has("BUN_OPTIONS")) out.BUN_OPTIONS = "";
+  return out;
+}
+/** The names of the environment this process was started with (Linux: what bun added since is not there), or undefined. */
+export function startupNames(): Set<string> | undefined {
+  try { return new Set(readFileSync("/proc/self/environ", "latin1").split("\0").filter(Boolean).map((l) => l.split("=", 1)[0]!)); } catch { return undefined; }
+}
+
 /** The log line of a reap that stopped something, else undefined. */
 export function reapLine(unit: string, r: ReapResult): string | undefined {
   if (!r.termed && !r.killed && !r.left.length) return undefined;
@@ -162,7 +180,9 @@ export function supervise(opts: Opts): Promise<number> {
     }, { ms: stopMs });
     const env: Record<string, string | undefined> = { ...(opts.env ?? process.env), PIAYN_SUPERVISED: "1" };
     // (Stage 6.7e) whether a restart is the whole unit's: said by this process only, never inherited
-    if (opts.cgroup?.restart) env.PIAYN_SUPERVISED_UNIT = opts.cgroup.unit; else delete env.PIAYN_SUPERVISED_UNIT;
+    // (Stage 7.4f, D386: empty rather than gone, so that an env file the server reads after all — an --env-file in the
+    // account's BUN_OPTIONS, which bun loads with --no-env-file too — cannot fill it)
+    if (opts.cgroup?.restart) env.PIAYN_SUPERVISED_UNIT = opts.cgroup.unit; else env.PIAYN_SUPERVISED_UNIT = "";
     const proc: Subprocess = Bun.spawn(opts.cmd, {
       env,
       stdio: ["inherit", "inherit", "inherit"],

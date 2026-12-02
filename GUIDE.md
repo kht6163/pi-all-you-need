@@ -241,7 +241,11 @@ Any Bun 1.4 binary runs the server: its file helpers (`src/fs-helper.ts`) and la
 `/usr/local/bin/bun`.)
 
 **`serve --supervise`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
-arguments and `PIAYN_SUPERVISED=1`). The child is started again **at once** when it exits 75 (a restart asked for by
+arguments and `PIAYN_SUPERVISED=1`). Bun reads the `.env` files of the folder you start it in once, in the supervisor,
+as a plain `serve` reads them; the child gets that environment and reads none itself (since Stage 7.4f:
+`--no-env-file`; a `BUN_OPTIONS` only `.env` gave is not applied, as in a plain `serve`), so every start has the same
+variables (a change to `.env` counts from the supervisor's next start; as a systemd service, a restart from the app is
+one). The child is started again **at once** when it exits 75 (a restart asked for by
 `POST /api/restart`, Settings > General > **서버 다시 시작**, or `kill -USR2` of either process) and **after a crash** with a
 backoff of 1 s, 2 s, 4 s, … up to 30 s (a run of 60 s or more starts the count again; `PIAYN_SUPERVISE_BACKOFF_MS`
 changes the first step, for tests). It stops with the child's code when the child exits 0, exits 2 (bad arguments), 3

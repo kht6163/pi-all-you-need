@@ -143,7 +143,7 @@ if (cmd === "init") {
   await importPiAuth();
 } else if (cmd === "serve" && argv.includes("--supervise")) {
   // the settings above were checked here already: a typo exits 2 before any child runs
-  const { supervise, childArgs } = await import("../src/supervise.ts");
+  const { supervise, childArgs, serverChildEnv, startupNames } = await import("../src/supervise.ts");
   // (Stage 6.4o, D350) the main process of a piayn systemd service only: what a server leaves in its cgroup is stopped
   const { reapCgroup, serviceCgroup } = await import("../src/service-cgroup.ts");
   const service = serviceCgroup();
@@ -152,7 +152,13 @@ if (cmd === "init") {
   // D371) /usr/bin's or /bin's systemctl, whatever PIAYN_SYSTEMCTL the unit's environment has)
   const restartUnit = async (unit: string) => (await import("../src/service-ctl.ts")).restartOwnUnit(unit, { env: process.env });
   const cgroup = service && { unit: service.unit, reap: () => reapCgroup(service), restart: () => restartUnit(service.unit) };
-  process.exit(await supervise({ cmd: [process.execPath, import.meta.path, ...childArgs(argv)], base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
+  // (Stage 7.4f, D386) the server reads no .env itself (bun 1.4: --no-env-file): it gets this process's environment, the
+  // .env files of this folder read once, here, as a plain `serve` reads them; read again by the child, they filled what
+  // this process had not (.env.<NODE_ENV> for a NODE_ENV .env set, PIAYN_SUPERVISED_UNIT taken out, a variable added
+  // to .env since) — another set than the first start's, and one more after each restart; a BUN_OPTIONS only .env gave
+  // stays out (serverChildEnv: bun reads it before .env, so this process never had those options)
+  const { NO_ENV_FILE } = await import("../src/bun-env.ts");
+  process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
 } else if (cmd === "serve") {
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");

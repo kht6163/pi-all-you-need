@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { childArgs, createStopWatchdog, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, STOP_KILL_MS, supervise, type SuperviseState } from "../src/supervise.ts";
+import { childArgs, createStopWatchdog, MAX_BACKOFF_MS, nextStep, RESTART_CODE, serverChildEnv, STABLE_MS, startupNames, STOP_KILL_MS, supervise, type SuperviseState } from "../src/supervise.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -56,6 +56,17 @@ describe("nextStep", () => {
     expect(nextStep(st({ everReady: false }), { code: 1, signal: null, ranMs: 5 })).toMatchObject({ action: "exit", code: 1 });
     expect(nextStep(st({ quitting: true }), { code: 1, signal: null, ranMs: 5 })).toMatchObject({ action: "exit", code: 1 });
     expect(nextStep(st({ quitting: true }), { code: null, signal: "SIGKILL", ranMs: 5 })).toMatchObject({ action: "exit", code: 0 });
+  });
+
+  test("serverChildEnv: a BUN_OPTIONS the supervisor was not started with (only .env gave it) stays empty; not known: as it is (Stage 7.4f)", () => {
+    const env = { BUN_OPTIONS: "--preload ./x.ts", A: "1" };
+    expect(serverChildEnv(env, new Set(["A"]))).toEqual({ BUN_OPTIONS: "", A: "1" });
+    expect(serverChildEnv(env, new Set(["A", "BUN_OPTIONS"]))).toEqual(env);
+    expect(serverChildEnv(env, undefined)).toEqual(env);
+    expect(serverChildEnv({ A: "1" }, new Set())).toEqual({ A: "1" });
+    // (this process's own start: what the test runner was given, not what it set since)
+    process.env.PIAYN_SV_SET_LATER = "1";
+    try { expect([startupNames()?.has("PATH"), startupNames()?.has("PIAYN_SV_SET_LATER")]).toEqual([true, false]); } finally { delete process.env.PIAYN_SV_SET_LATER; }
   });
 
   test("childArgs drops --supervise only", () => {
@@ -283,6 +294,44 @@ if (process.env.PIAYN_SUPERVISED === "1" && !existsSync(${JSON.stringify(entered
       if (pid1 && alive(pid1)) process.kill(pid1, "SIGKILL");
     }
   }, 90000);
+
+  test("the server it starts reads no .env itself: it has the environment the supervisor read, as a plain serve reads it (Stage 7.4f, D386)", async () => {
+    // bun reads .env, .env.<NODE_ENV> and .env.local in the folder it starts in, filling the variables it was not given.
+    // The supervisor did, with no NODE_ENV (.env.development); its child, given NODE_ENV=production by .env, read
+    // .env.production too, and the PIAYN_SUPERVISED_UNIT the supervisor takes out (said by it alone) came back from .env.
+    // A BUN_OPTIONS in .env is read by neither a plain serve nor the supervisor (bun reads it before .env), but the
+    // child got it in its environment and took it (a preload ran). And an --env-file in the account's own BUN_OPTIONS,
+    // which bun loads with --no-env-file too, must not give the child back what the supervisor took out.
+    const cwd = join(tmp, "dotenv-folder");
+    mkdirSync(cwd, { recursive: true });
+    const marking = join(tmp, "dotenv-marking.ts"), dumping = join(tmp, "dotenv-dump.ts"), envFile = join(tmp, "dotenv-account.env");
+    writeFileSync(join(cwd, ".env"), `NODE_ENV=production\nPIAYN_PROBE_ENV=env\nPIAYN_SUPERVISED_UNIT=piayn-fake.service\nBUN_OPTIONS="--preload ${marking}"\n`);
+    writeFileSync(join(cwd, ".env.development"), "PIAYN_PROBE_DEVELOPMENT=development\n");
+    writeFileSync(join(cwd, ".env.production"), "PIAYN_PROBE_PRODUCTION=production\n");
+    writeFileSync(envFile, "PIAYN_SUPERVISED_UNIT=from-env-file.service\nPIAYN_PROBE_FILE=file\n");
+    const KEYS = ["NODE_ENV", "PIAYN_PROBE_ENV", "PIAYN_PROBE_DEVELOPMENT", "PIAYN_PROBE_PRODUCTION", "PIAYN_PROBE_FILE", "PIAYN_SUPERVISED_UNIT"];
+    // (the folder's bunfig.toml preloads, for each server process but not the supervisor, a dump of the variables it
+    // started with and whether .env's BUN_OPTIONS preload ran)
+    writeFileSync(join(cwd, "bunfig.toml"), `preload = [${JSON.stringify(dumping)}]\n`);
+    writeFileSync(marking, "(globalThis as any).__piaynMarked = true;\n");
+    writeFileSync(dumping, `if (!process.argv.includes("--supervise")) setTimeout(() => require("node:fs").writeFileSync(process.env.PIAYN_PROBE_DUMP!, JSON.stringify({ ...Object.fromEntries(${JSON.stringify(KEYS)}.map((k) => [k, process.env[k] ?? null])), marked: !!(globalThis as any).__piaynMarked })), 0);\n`);
+    const run = async (name: string, args: string[], env: Record<string, string> = {}) => {
+      const dump = join(tmp, `dotenv-${name}.json`);
+      const s = await spawnServe({ home: join(tmp, `home-dotenv-${name}`), args, cwd, env: { HOME: testHome, NODE_ENV: undefined, BUN_OPTIONS: undefined, PIAYN_PROBE_DUMP: dump, ...env } });
+      try {
+        await poll(`${name}: the server up`, () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
+        const m = (await me(s.base))!;
+        return { env: JSON.parse(readFileSync(dump, "utf8")), service: m.service };
+      } finally { s.p.kill("SIGTERM"); await s.p.exited; }
+    };
+    const plain = await run("plain", []);
+    expect(plain.env).toEqual({ NODE_ENV: "production", PIAYN_PROBE_ENV: "env", PIAYN_PROBE_DEVELOPMENT: "development", PIAYN_PROBE_PRODUCTION: null, PIAYN_PROBE_FILE: null, PIAYN_SUPERVISED_UNIT: "piayn-fake.service", marked: false });
+    expect(await run("supervised", ["--supervise"])).toEqual({ env: { ...plain.env, PIAYN_SUPERVISED_UNIT: "" }, service: false });
+    // (an explicit file takes the place of bun's own list: the .env files are not read then)
+    const withFile = await run("plain-file", [], { BUN_OPTIONS: `--env-file=${envFile}` });
+    expect([withFile.env.PIAYN_PROBE_FILE, withFile.env.PIAYN_SUPERVISED_UNIT]).toEqual(["file", "from-env-file.service"]);
+    expect(await run("supervised-file", ["--supervise"], { BUN_OPTIONS: `--env-file=${envFile}` })).toEqual({ env: { ...withFile.env, PIAYN_SUPERVISED_UNIT: "" }, service: false });
+  }, 60_000);
 
   test("SIGUSR2 to the supervisor restarts the server", async () => {
     const s = await serveProc(join(tmp, "home-usr2"), ["--supervise"]);

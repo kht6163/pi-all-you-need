@@ -55,6 +55,8 @@ export type ServerOptions = {
   port?: number;
   /** The bun binary to run bin/piayn.ts with. */
   bin?: string;
+  /** (Stage 7.4f) spawnServe's working folder (default this process's: the checkout). */
+  cwd?: string;
   /** Seed TEST_PROJECT in the home before the start (seedTestProject). */
   seedProject?: boolean;
   timeoutMs?: number;
@@ -289,7 +291,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e = serverEnv(o.home, o.env);
     const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
-      { env: e, stdout: "pipe", stderr: "pipe" });
+      { env: e, stdout: "pipe", stderr: "pipe", ...(o.cwd ? { cwd: o.cwd } : {}) });
     reapAfterExit(p, o.home);
     let out = "";
     const dec = new TextDecoder();

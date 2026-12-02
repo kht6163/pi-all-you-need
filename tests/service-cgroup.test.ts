@@ -218,7 +218,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 const [count, told] = process.argv.slice(2);
 const n = (existsSync(count) ? Number(readFileSync(count, "utf8")) : 0) + 1;
 writeFileSync(count, String(n));
-appendFileSync(told, (process.env.PIAYN_SUPERVISED_UNIT ?? "-") + "\\n");
+appendFileSync(told, (process.env.PIAYN_SUPERVISED_UNIT || "-") + "\\n");
 process.send?.({ type: "ready" });
 setTimeout(() => process.exit(n === 1 ? 75 : 0), 50);
 `);
