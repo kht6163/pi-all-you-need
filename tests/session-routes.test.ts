@@ -175,10 +175,10 @@ describe("global routes by path (Stage 3.0v)", () => {
     }
     const me = await call("GET", "/api/me", { auth: true });
     expect(me.status).toBe(200);
-    expect(Object.keys(me.j)).toEqual(["ok", "auth", "supervised", "boot", "model", "thinking", "vision", "uploadMax", "provider", "providers", "cache"]);
+    expect(Object.keys(me.j)).toEqual(["ok", "auth", "supervised", "service", "boot", "model", "thinking", "vision", "uploadMax", "provider", "providers", "cache"]);
     expect(Object.keys(me.j.provider)).toEqual(["configured", "status", "modelAvailable", "modelState", "pinned", "modelSource", "default"]);
     expect(Object.keys(me.j.providers)).toEqual(["configured", "needsSignIn"]);
-    expect([me.j.ok, me.j.auth, me.j.supervised, typeof me.j.boot, typeof me.j.uploadMax]).toEqual([true, "token", false, "string", "number"]);
+    expect([me.j.ok, me.j.auth, me.j.supervised, me.j.service, typeof me.j.boot, typeof me.j.uploadMax]).toEqual([true, "token", false, false, "string", "number"]);
     expect((await call("GET", "/api/me", { auth: true })).j.boot).toBe(me.j.boot); // one per process
     for (const method of ["POST", "PUT", "DELETE"]) {
       expect([method, await call(method, "/api/me", { auth: true, body: "{}" })]).toEqual([method, { status: 404, j: { error: "not found" } }]);

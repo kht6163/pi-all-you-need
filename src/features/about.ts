@@ -21,6 +21,8 @@ export type AboutRouteDeps = {
   defaultInfo: () => unknown;
   /** Fixed at start: the auth mode, `serve --supervise`, this process's boot id. */
   auth: "off" | "token"; supervised: boolean; boot: string;
+  /** (Stage 6.7e, D363) The supervisor is a piayn systemd service's: a restart is the whole unit's, the supervisor too. */
+  service: boolean;
   /** PIAYN_STUB: the stub provider counts as configured and ready. */
   stub: boolean;
   /** --model / PIAYN_MODEL pins the model (the provider page cannot change it). */
@@ -31,7 +33,7 @@ export type AboutRouteDeps = {
   cache: () => DeviceCacheInfo;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, boot, stub, pinned, restart, cache }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, cache }: AboutRouteDeps): void {
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -43,6 +45,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     // are then also sent as images, not only as paths). provider: whether sending works at all.
     // provider.configured: any provider is configured (CLIProxyAPI or a built-in); providers: counts for the badge.
     // cache: what a tab's kept sessions are good for (Stage 4.3d: {build, owner, device}, src/device-cache.ts).
+    // service (Stage 6.7e, D363): a restart is the whole systemd service's (the supervisor too), not the server's only.
     const ref = agent.modelRef();
     let vision = false;
     try { vision = !!ref && !!(agent.models as any).getModel(ref.provider, ref.modelId)?.input?.includes("image"); } catch {}
@@ -50,7 +53,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     const configured = stub || sum.configured > 0;
     const st = await refState(ref);
     return json(200, maskDeep({
-      ok: true, auth, supervised, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, vision, uploadMax: UPLOAD_MAX_BYTES,
+      ok: true, auth, supervised, service, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, vision, uploadMax: UPLOAD_MAX_BYTES,
       provider: {
         configured, status: stub ? "ready" : provider.status, modelAvailable: st === "ok", modelState: st, pinned,
         modelSource: stub && !provider.modelSource() ? "default" : provider.modelSource(), default: defaultInfo(),
@@ -65,7 +68,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   route("/api/restart", {}, async ({ req }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     if (!supervised) return json(409, { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" });
-    log("restart requested from the web UI");
+    log(`restart requested from the web UI${service ? " (systemd restarts the whole service)" : ""}`);
     setTimeout(() => restart(), 100); // after the answer has gone out
     return json(200, { ok: true });
   });

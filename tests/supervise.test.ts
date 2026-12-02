@@ -355,7 +355,7 @@ describe("Settings > General > Restart server", () => {
 
   test("texts in every language", () => {
     for (const loc of I18N_LOCALES) withLocale(loc, () => {
-      for (const k of ["settings.restart", "settings.restart.hint", "settings.restart.button", "settings.restart.confirm", "settings.restart.waiting", "settings.restart.timeout", "err.not_supervised"]) {
+      for (const k of ["settings.restart", "settings.restart.hint", "settings.restart.hintService", "settings.restart.button", "settings.restart.confirm", "settings.restart.waiting", "settings.restart.timeout", "err.not_supervised"]) {
         expect(I18N.has(k)).toBe(true);
         expect(I18N.t(k)).not.toBe(k);
       }
@@ -363,6 +363,10 @@ describe("Settings > General > Restart server", () => {
     });
     // only the clicking tab reloads (app.js): the hint must not promise that every open page does
     expect(withLocale("en", () => I18N.t("settings.restart.hint"))).toContain("reload other open pages and devices by hand");
+    // (Stage 6.7e, D363) as a systemd service: the supervisor too, enough after an update of piayn or its dependencies
+    expect(withLocale("en", () => I18N.t("settings.restart.hintService"))).toContain("its supervising process too");
+    expect(withLocale("en", () => I18N.t("settings.restart.hintService"))).toContain("(git pull, bun install)");
+    expect(withLocale("ko", () => I18N.t("settings.restart.hintService"))).toContain("감독 프로세스까지");
   });
 
   test("index.html / app.js: a hidden card shown from /api/me supervised; POST /api/restart, then a reload", () => {
@@ -371,6 +375,9 @@ describe("Settings > General > Restart server", () => {
     expect(html).toMatch(/<section id="sg-restart-card"[^>]* hidden>/);
     expect(html).toContain('id="sg-restart"');
     expect(app).toContain('$("sg-restart-card").hidden = !me.supervised');
+    // (Stage 6.7e) the text as /api/me's service says: the whole service's restart, or the server's
+    expect(html).toContain('<p id="sg-restart-hint" class="field-hint" data-i18n="settings.restart.hint"></p>');
+    expect(app).toContain('const restartHint = me.service ? "settings.restart.hintService" : "settings.restart.hint";');
     expect(app).toContain('api("/api/restart", { method: "POST"');
     expect(app).toMatch(/restartedServer\(before, me\)\) \{ location\.reload\(\)/);
   });

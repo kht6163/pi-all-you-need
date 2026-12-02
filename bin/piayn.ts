@@ -16,7 +16,8 @@
 //         2 s, 4 s ... 30 s). Ctrl+C / SIGTERM stop both. PIAYN_SUPERVISE_BACKOFF_MS changes the first backoff (tests).
 //         A child that said it is stopping and has not exited 30 s later is killed (Stage 6.0c; PIAYN_SUPERVISE_STOP_MS, tests).
 //         As the main process of a piayn systemd service (piayn service install), what a server leaves in the service's
-//         cgroup is stopped before it starts again (Stage 6.4o, src/service-cgroup.ts); never outside one.
+//         cgroup is stopped before it starts again (Stage 6.4o, src/service-cgroup.ts); never outside one. There a
+//         restart asked for is the whole unit's, by systemd (Stage 6.7e, D363; else the server only, as outside).
 //     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
 //         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
 //         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
@@ -149,7 +150,14 @@ if (cmd === "init") {
   // (Stage 6.4o, D350) the main process of a piayn systemd service only: what a server leaves in its cgroup is stopped
   const { reapCgroup, serviceCgroup } = await import("../src/service-cgroup.ts");
   const service = serviceCgroup();
-  const cgroup = service && { unit: service.unit, reap: () => reapCgroup(service) };
+  // (Stage 6.7e, D363) there a restart is the whole unit's: systemctl --user --no-block restart <its unit>, the one
+  // systemctl the server's side ever runs (src/service-ctl.ts: fixed argv, the unit of its own cgroup)
+  const restartUnit = async (unit: string) => {
+    const { runSystemctl } = await import("../src/service-ctl.ts");
+    const r = await runSystemctl({ verb: "restart", unit, noBlock: true }, { env: process.env });
+    return r.code === 0 ? { ok: true as const } : { ok: false as const, why: r.missing ? r.err : `systemctl exit ${r.code}${r.err.trim() ? `: ${r.err.trim().split("\n").at(-1)}` : ""}` };
+  };
+  const cgroup = service && { unit: service.unit, reap: () => reapCgroup(service), restart: () => restartUnit(service.unit) };
   process.exit(await supervise({ cmd: [process.execPath, import.meta.path, ...childArgs(argv)], base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
 } else if (cmd === "serve") {
   const { serve } = await import("../src/server.ts");
@@ -172,6 +180,7 @@ if (cmd === "init") {
       stubProviders: process.env.PIAYN_STUB_PROVIDERS === "1", // tests / smoke checks: stub-key, stub-oauth, ... (no network)
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
       supervised: process.env.PIAYN_SUPERVISED === "1", // set by --supervise for its child (POST /api/restart)
+      service: !!process.env.PIAYN_SUPERVISED_UNIT, // (Stage 6.7e) and as a systemd service's: a restart is the whole unit's
     });
   } catch (e: any) {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : e instanceof PortInUse ? 4 : 1);

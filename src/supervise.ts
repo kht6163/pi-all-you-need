@@ -23,6 +23,12 @@
 // runs are "interrupted", not a command killed by a signal: KillMode=control-group sent every process the SIGTERM at
 // once, and a command that died first was recorded as exiting 143), then this reap, then systemd SIGKILLs anything
 // left. Never outside one (a tmux window, a login shell): nothing is passed then.
+// (Stage 6.7e, D363) There, a restart asked for (exit 75: the web UI's, SIGUSR2) restarts the whole unit, this process
+// too: once the server's leftovers are stopped, opts.cgroup.restart asks systemd (`systemctl --user --no-block restart
+// <unit>`, bin/piayn.ts) and this process waits for the stop's SIGTERM, which ends it as any stop does; systemd then
+// starts the unit afresh (a new supervisor, a new bun, the unit file as systemd has it). When systemd does not take it,
+// or has not stopped this process FULL_RESTART_MS later, the server is started again here, as before. The child is told
+// (env PIAYN_SUPERVISED_UNIT: /api/me's `service`, Settings' restart text).
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
 import type { Subprocess } from "bun";
 import type { ReapResult } from "./service-cgroup.ts";
@@ -33,6 +39,8 @@ export const STOP_KILL_MS = 30_000;
 /** Exit codes that end supervision even after the server was up: usage errors, a held PIAYN_HOME lock, a taken port. */
 export const FATAL_CODES: readonly number[] = [2, 3, 4];
 export const STABLE_MS = 60_000;
+/** (Stage 6.7e, D363) How long a supervisor that asked systemd to restart its unit waits for the stop before it starts the server itself. */
+export const FULL_RESTART_MS = 30_000;
 export const MAX_BACKOFF_MS = 30_000;
 
 export type SuperviseState = { failures: number; everReady: boolean; quitting: boolean };
@@ -100,7 +108,13 @@ export function announceStopping(code: number): Promise<void> {
 type Opts = {
   cmd: string[]; env?: Record<string, string | undefined>; base?: number; log?: (line: string) => void; /** Stage 6.0c: STOP_KILL_MS. */ stopMs?: number;
   /** (Stage 6.4o) The systemd service whose main process this is: its unit, and what stops the rest of its cgroup. */
-  cgroup?: { unit: string; reap: () => Promise<ReapResult> };
+  cgroup?: {
+    unit: string; reap: () => Promise<ReapResult>;
+    /** (Stage 6.7e, D363) Asks systemd to restart the unit (this process too); why not, when it did not take it. */
+    restart?: () => Promise<{ ok: true } | { ok: false; why: string }>;
+  };
+  /** (Stage 6.7e) FULL_RESTART_MS (tests). */
+  fullRestartMs?: number;
 };
 
 /** The log line of a reap that stopped something, else undefined. */
@@ -146,8 +160,11 @@ export function supervise(opts: Opts): Promise<number> {
       log(`the server did not stop within ${stopMs / 1000} s after it said it was stopping (code ${announced}): killed it`);
       return true;
     }, { ms: stopMs });
+    const env: Record<string, string | undefined> = { ...(opts.env ?? process.env), PIAYN_SUPERVISED: "1" };
+    // (Stage 6.7e) whether a restart is the whole unit's: said by this process only, never inherited
+    if (opts.cgroup?.restart) env.PIAYN_SUPERVISED_UNIT = opts.cgroup.unit; else delete env.PIAYN_SUPERVISED_UNIT;
     const proc: Subprocess = Bun.spawn(opts.cmd, {
-      env: { ...(opts.env ?? process.env), PIAYN_SUPERVISED: "1" },
+      env,
       stdio: ["inherit", "inherit", "inherit"],
       ipc(msg) {
         if (child !== proc) return;
@@ -181,6 +198,19 @@ export function supervise(opts: Opts): Promise<number> {
         // (Stage 6.4o) before the next server: what this one left (a stop that comes meanwhile ends supervision as usual)
         await reapLeft(opts.cgroup);
         if (st.quitting) return;
+        // (Stage 6.7e, D363) a restart asked for: the whole unit's, by systemd; its stop's SIGTERM ends this process
+        const c = opts.cgroup;
+        if (exit.code === RESTART_CODE && exit.signal === null && c.restart) {
+          log(`asking systemd to restart ${c.unit}, this supervisor too`);
+          const r = await c.restart().catch((e: any) => ({ ok: false as const, why: String(e?.message ?? e) }));
+          if (st.quitting) return;
+          if (r.ok) {
+            const ms = opts.fullRestartMs ?? FULL_RESTART_MS;
+            timer = setTimeout(() => { if (!st.quitting) { log(`systemd has not restarted ${c.unit} within ${ms / 1000} s: starting the server again here`); start(); } }, ms);
+            return;
+          }
+          log(`systemd did not take the restart (${r.why}): starting the server again here`);
+        }
       }
       if (step.delay === 0) log("restarting the server");
       else log(`the server stopped (${how}); starting it again in ${step.delay / 1000} s`);

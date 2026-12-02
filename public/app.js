@@ -3318,6 +3318,9 @@ function applyMe(me) {
   meVision = me.vision !== false;
   if (Number(me.uploadMax) > 0) uploadMax = Number(me.uploadMax);
   $("sg-restart-card").hidden = !me.supervised; // only `serve --supervise` can start the server again
+  // (Stage 6.7e, D363) as a systemd service the restart is the whole service's, the supervisor too
+  const restartHint = me.service ? "settings.restart.hintService" : "settings.restart.hint";
+  if ($("sg-restart-hint").dataset.i18n !== restartHint) { $("sg-restart-hint").dataset.i18n = restartHint; $("sg-restart-hint").textContent = t(restartHint); }
   syncReady();
   if (page === "settings" && settingsTab === "models") renderSettingsModels();
   // the default may have changed (another tab, a sign-in): the open session's chip follows it

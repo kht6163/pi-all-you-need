@@ -3015,6 +3015,7 @@
     "settings.busyHint": "에이전트가 일하는 동안 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
     "settings.restart": "서버 다시 시작",
     "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
+    "settings.restart.hintService": "piayn을 감독 프로세스까지 완전히 다시 시작해요. systemd가 서비스를 새로 띄우므로 piayn 파일이나 의존성을 업데이트한 뒤(git pull, bun install)에도 이것 하나면 돼요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
     "settings.about": "정보",
     "about.version": "버전",
     "about.commit": "커밋",

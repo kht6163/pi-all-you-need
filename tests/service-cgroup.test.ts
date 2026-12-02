@@ -3,7 +3,8 @@
 // on a fake cgroup folder (the processes are this test's own; each pid's cgroup comes from a map, so a pid listed but
 // in another cgroup — one that came round again — and this process are left alone); supervise() stopping what a server
 // left before it starts it again and (Stage 6.5l) before it exits on a stop, only when it was given the service's cgroup; a supervisor started here with
-// INVOCATION_ID set does not take itself for one. No real cgroup is written or read for its members, no systemd. Run:
+// INVOCATION_ID set does not take itself for one; (Stage 6.7e, D363) there a restart asked for is the whole unit's (an
+// injected stand-in for systemctl's: no systemd). No real cgroup is written or read for its members, no systemd. Run:
 //   bun test tests/service-cgroup.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -206,6 +207,81 @@ setInterval(() => {}, 1000);
     expect(r.lines).toEqual(["restarting the server", "server up again (pid N)", "the server stopped (code 0); exiting"]);
     if (ours(r.daemon)) process.kill(r.daemon, "SIGKILL");
   }, 20_000);
+});
+
+describe("(Stage 6.7e, D363) a restart asked for in the service: the whole unit's, by systemd", () => {
+  // the child: says ready, writes what it was told (PIAYN_SUPERVISED_UNIT) for its run, run 1 exits 75 (a restart),
+  // run 2 exits 0
+  const kid = join(tmp, "unit-kid.ts");
+  writeFileSync(kid, `
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const [count, told] = process.argv.slice(2);
+const n = (existsSync(count) ? Number(readFileSync(count, "utf8")) : 0) + 1;
+writeFileSync(count, String(n));
+appendFileSync(told, (process.env.PIAYN_SUPERVISED_UNIT ?? "-") + "\\n");
+process.send?.({ type: "ready" });
+setTimeout(() => process.exit(n === 1 ? 75 : 0), 50);
+`);
+  const none = async () => ({ termed: 0, killed: 0, left: [] as number[] });
+  const go = async (name: string, restart: (() => Promise<{ ok: true } | { ok: false; why: string }>) | undefined, o: { fullRestartMs?: number; env?: Record<string, string> } = {}) => {
+    const count = join(tmp, `${name}-count`), told = join(tmp, `${name}-told`), lines: string[] = [];
+    const exit = await supervise({ cmd: [BUN, kid, count, told], base: 10, log: (l) => lines.push(l), env: o.env, fullRestartMs: o.fullRestartMs, cgroup: { unit: "piayn.service", reap: none, ...(restart ? { restart } : {}) } });
+    return { exit, runs: readFileSync(count, "utf8"), told: readFileSync(told, "utf8"), lines };
+  };
+
+  test("systemd takes it: its stop's SIGTERM ends the supervisor; the server is not started again here; the child was told", async () => {
+    let asked = 0;
+    // (systemd's restart job: the stop's SIGTERM to the main process, this test's process running supervise())
+    const r = await go("taken", async () => { asked++; setTimeout(() => process.kill(process.pid, "SIGTERM"), 50); return { ok: true }; });
+    expect([r.exit, r.runs, r.told, asked]).toEqual([0, "1", "piayn.service\n", 1]);
+    expect(r.lines).toEqual([
+      "running as the systemd service piayn.service: what a server leaves in its cgroup is stopped before it starts again",
+      "asking systemd to restart piayn.service, this supervisor too",
+    ]);
+  }, 20_000);
+
+  test("systemd does not take it, or has not stopped the supervisor in time: the server is started again here, as before", async () => {
+    const refused = await go("refused", async () => ({ ok: false, why: "systemctl exit 1: Failed to connect to bus" }));
+    expect([refused.exit, refused.runs]).toEqual([0, "2"]);
+    expect(refused.lines.slice(1, 4)).toEqual(["asking systemd to restart piayn.service, this supervisor too", "systemd did not take the restart (systemctl exit 1: Failed to connect to bus): starting the server again here", "restarting the server"]);
+    const thrown = await go("thrown", async () => { throw new Error("no systemctl"); });
+    expect([thrown.runs, thrown.lines[2]]).toEqual(["2", "systemd did not take the restart (no systemctl): starting the server again here"]);
+    const late = await go("late", async () => ({ ok: true }), { fullRestartMs: 200 });
+    expect([late.exit, late.runs]).toEqual([0, "2"]);
+    expect(late.lines.slice(1, 3)).toEqual(["asking systemd to restart piayn.service, this supervisor too", "systemd has not restarted piayn.service within 0.2 s: starting the server again here"]);
+  }, 20_000);
+
+  test("without a restart to ask for (a tmux window, a login shell, the service's cgroup only): as before, and the child is never told, whatever its environment says", async () => {
+    const r = await go("plain", undefined, { env: { ...process.env, PIAYN_SUPERVISED_UNIT: "piayn.service" } as Record<string, string> });
+    expect([r.exit, r.runs, r.told]).toEqual([0, "2", "-\n-\n"]);
+    expect(r.lines.slice(1).map((l) => l.replace(/pid \d+/, "pid N"))).toEqual(["restarting the server", "server up again (pid N)", "the server stopped (code 0); exiting"]);
+  }, 20_000);
+
+  test("a real server under a supervisor whose restart is the unit's: /api/me says service, and POST /api/restart asks systemd (here: a stand-in) instead of starting the server again", async () => {
+    // spawnServe's program is a stand-in supervisor: supervise() with the service's restart, which records the ask and
+    // then does what systemd's restart job does first (the stop's SIGTERM to the main process)
+    const asked = join(tmp, "real-asked"), standIn = join(tmp, "stand-in.ts"), bin = join(tmp, "stand-in");
+    writeFileSync(standIn, `
+import { writeFileSync } from "node:fs";
+import { supervise } from ${JSON.stringify(join(import.meta.dir, "..", "src", "supervise.ts"))};
+const restart = async () => { writeFileSync(${JSON.stringify(asked)}, "asked"); setTimeout(() => process.kill(process.pid, "SIGTERM"), 100); return { ok: true as const }; };
+process.exit(await supervise({ cmd: [process.execPath, ...process.argv.slice(2)], cgroup: { unit: "piayn-test-standin.service", reap: async () => ({ termed: 0, killed: 0, left: [] }), restart } }));
+`);
+    writeFileSync(bin, `#!/bin/sh\nexec ${JSON.stringify(BUN)} ${JSON.stringify(standIn)} "$@"\n`, { mode: 0o755 });
+    const s = await spawnServe({ home: join(tmp, "real-home"), bin });
+    try {
+      await poll("the server", () => s.out().includes("piayn listening"), { ms: 30_000, every: 50 });
+      const me = await (await fetch(`${s.base}/api/me`)).json() as any;
+      expect([me.supervised, me.service]).toEqual([true, true]);
+      const r = await fetch(`${s.base}/api/restart`, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: "{}" });
+      expect(r.status).toBe(200);
+      expect(await s.p.exited).toBe(0);
+      expect(readFileSync(asked, "utf8")).toBe("asked");
+      expect(s.out()).toContain("restart requested from the web UI (systemd restarts the whole service)");
+      expect(s.out()).toContain("asking systemd to restart piayn-test-standin.service, this supervisor too");
+      expect(s.out().split("piayn listening").length).toBe(2); // (one start: none here after it)
+    } finally { s.p.kill("SIGKILL"); await s.p.exited; }
+  }, 60_000);
 });
 
 describe("serve --supervise outside a service", () => {

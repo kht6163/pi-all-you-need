@@ -2992,6 +2992,7 @@
     "settings.busyHint": "代理工作时发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
     "settings.restart": "重启服务器",
     "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
+    "settings.restart.hintService": "完整重启 piayn，连同监管进程：systemd 会重新启动它的服务，因此在更新 piayn 的文件或依赖（git pull、bun install）之后，只需这样即可。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
     "settings.about": "关于",
     "about.version": "版本",
     "about.commit": "提交",
