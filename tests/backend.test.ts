@@ -56,7 +56,7 @@ describe("the local backend's host checks (localLocate, localPathKind, localRepo
   });
 });
 
-describe("a local project's sandbox is its backend", async () => {
+describe("a local project's runner is its backend", async () => {
   const runDir = join(tmp, "run");
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
@@ -67,7 +67,7 @@ describe("a local project's sandbox is its backend", async () => {
   mkdirSync(P, { recursive: true });
   const proj = { id: "pbackendaaa", path: P };
 
-  test("Backends.get gives the sandbox itself: kind local, node:local, run() in the sandbox, the helper pool", async () => {
+  test("Backends.get gives the runner itself: kind local, node:local, run() in its folder, the helper pool", async () => {
     const b = new Backends(sbs).get(proj);
     expect(b).toBe(sbs.get(proj));
     expect([b.kind, b.envId, b.root]).toEqual(["local", "node:local", P]);

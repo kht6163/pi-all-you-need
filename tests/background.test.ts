@@ -200,7 +200,7 @@ describe("src/background.ts", () => {
   });
 });
 
-describe("background tasks over HTTP (the project's sandbox)", () => {
+describe("background tasks over HTTP (a local project, on this computer)", () => {
   const home = join(tmp, "home");
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });

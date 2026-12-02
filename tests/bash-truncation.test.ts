@@ -269,7 +269,7 @@ describe("(Stage 6.2z) the envs' own failures name no server path", () => {
   });
 });
 
-describe("over HTTP: a project's sandbox", () => {
+describe("over HTTP: a local project, on this computer", () => {
   const home = join(tmp, "home");
   /** (Stage 6.4s) what a crashed server left in the spill folder (its raw output) */
   const leftover = join(home, "data", "run", "spill", "pi-output-left", "output.log");

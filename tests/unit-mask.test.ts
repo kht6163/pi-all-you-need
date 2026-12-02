@@ -42,7 +42,7 @@ describe("pattern look-alikes survive the execution path byte-for-byte (sk- clas
     expect(m.content[1].text).toBe(FIXTURE);
     expect(m.errorMessage).toBe(JWT_SAMPLE);
   });
-  test("write -> read -> edit (oldText = the JWT line) -> bash through the sandbox helper, with afterTool masking applied", async () => {
+  test("write -> read -> edit (oldText = the JWT line) -> bash through the project's shell and file helper, with afterTool masking applied", async () => {
     const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     const f = join(ws, "fixtures", "lookalikes.txt");
     mkdirSync(dirname(f), { recursive: true });

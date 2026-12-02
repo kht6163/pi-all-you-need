@@ -45,7 +45,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     expect(await ids()).toContain(sd);
   }, 40000);
 
-  test("with it: the project and every session (active and archived) go, open streams get `gone`; the folder, uploads and other projects stay; the sandbox is released", async () => {
+  test("with it: the project and every session (active and archived) go, open streams get `gone`; the folder, uploads and other projects stay; its runner is released", async () => {
     const d = (await c.get("/api/projects")).j.projects.find((p: any) => p.path === D);
     const f = (await c.post("/api/projects", { path: F })).j;
     const sd1 = (await c.get(`/api/sessions?project=${d.id}`)).j.sessions[0].id;

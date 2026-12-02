@@ -184,7 +184,7 @@ describe("the send gate (agent.ts registerSendGate) with a scheduled message", (
   }, 30000);
 });
 
-describe("!cmd over HTTP (the project's sandbox)", () => {
+describe("!cmd over HTTP (a local project, on this computer)", () => {
   const home = join(tmp, "home");
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });

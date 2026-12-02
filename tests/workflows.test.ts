@@ -113,7 +113,7 @@ describe("the pure parts", () => {
 });
 
 describe("over HTTP (stub server)", () => {
-  test("a -> b and c: c at once, b after a; b reads a's file in its sandbox; one report; the files", async () => {
+  test("a -> b and c: c at once, b after a; b reads a's file in the project's folder; one report; the files", async () => {
     const parent = await newSession(c);
     const t = await call(parent, wf("start", { name: "first", nodes: [
       { id: "a", brief: `alpha ${TAG}`, toolset: "read-only" },

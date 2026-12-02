@@ -86,7 +86,7 @@ describe("folderBytes through a backend", () => {
   });
 });
 
-describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a sandboxed repository)", () => {
+describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a local project's repository)", () => {
   const P = join(tmp, "repo");
   let s: Srv, c: Client, pid = "";
   const id: Record<string, string> = {};

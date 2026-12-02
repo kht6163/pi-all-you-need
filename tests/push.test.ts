@@ -427,7 +427,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     expect(() => gitIn(join(data, "push", a.pid, "acme__public-b.git"), ["cat-file", "-e", aHead])).toThrow();
   }, 60000);
 
-  test("a promisor remote in the project is never fetched from lazily (GIT_NO_LAZY_FETCH in the sandbox's git)", async () => {
+  test("a promisor remote in the project is never fetched from lazily (GIT_NO_LAZY_FETCH in the project's git)", async () => {
     const sc = scenario("lazy");
     const marker = join(sc.dir, "lazy-marker");
     commit(sc, "l", "l\n");

@@ -288,7 +288,7 @@ mkdirSync(testHome, { recursive: true });
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "60000", PIAYN_STUB_TPS: "4000" };
 const SHORT_ENV = { ...SERVER_ENV, PIAYN_GOAL_TIMEOUT_MS: "3000" };
 
-describe("goals over HTTP (the check in the project's sandbox)", () => {
+describe("goals over HTTP (the check in the project's folder, on this computer)", () => {
   const home = join(tmp, "home");
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });

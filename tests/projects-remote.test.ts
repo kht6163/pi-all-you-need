@@ -109,7 +109,7 @@ describe("the store: two files, one id space, list() local only", () => {
   });
 });
 
-describe("a remote project never reaches a local sandbox", () => {
+describe("a remote project never reaches a local runner", () => {
   test("ProjectRunners.get refuses it; Backends.get answers 409 ssh_off until the SSH feature gives remote backends", () => {
     const run = join(tmp, "sbrun");
     mkdirSync(join(run, "pgids"), { recursive: true });

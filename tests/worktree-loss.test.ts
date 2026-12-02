@@ -107,7 +107,7 @@ describe("worktreeLoss through a backend (no file of the worktree read by the se
   });
 });
 
-describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktrees over HTTP (a sandboxed repository)", () => {
+describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktrees over HTTP (a local project's repository)", () => {
   const P = join(tmp, "repo");
   let s: Srv, c: Client, pid = "", dirty = "", clean = "", plain = "";
   const wt = (id: string) => join(P, ".piayn", "worktrees", id);
