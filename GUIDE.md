@@ -847,7 +847,11 @@ of the project in its place: write `--import /path/to/setup.js` instead), `--ope
 relative `.include` is read in the project), `--inspect`, `--env-file` or a relative path. So an account's
 `PYTHONPATH=.` or `NODE_OPTIONS=--require ./x` does not run a project's `sitecustomize.py` or `x` in its language
 servers, while its company CA (`--use-openssl-ca`) or proxy (`--use-env-proxy`, `--import /opt/proxy/setup.js`) still
-reaches them; your own commands keep them as they are.
+reaches them; your own commands keep them as they are. The same goes for the data they read by a variable (since
+Stage 7.5a): ICU's `NODE_ICU_DATA`, `ICU_DATA` and `ICU_TIMEZONE_FILES_DIR` and musl's `MUSL_LOCPATH` keep their
+absolute entries (Guix's `GUIX_LOCPATH` too), `TZDIR`, NixOS's `LOCALE_ARCHIVE`, Python's `PYTHONEXECUTABLE` and git's
+`GIT_TEXTDOMAINDIR` and `GIT_CONFIG_SYSTEM` stay only when absolute, and a `TZ` naming a file by `.` (`:./zone`), with
+a `..` in it or under `/proc` is dropped (a zone's name such as `Asia/Seoul` or a rule such as `KST-9` stays).
 (A local project's commands get none of the server's variables.) A language
 server, here or there, runs in the project's folder and runs the project's own code as an editor's would, on purpose
 (the owner's decision, D381): the project's TypeScript (`node_modules/typescript`), a `.venv`'s Python, Rust build

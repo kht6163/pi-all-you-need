@@ -27,7 +27,9 @@ const probes = existsSync(".env") ? (() => {
   try { child = JSON.parse(r.stdout); } catch {}
   return { probe: probe(process.env), execArgv: process.execArgv, child };
 })() : {};
-const RUNTIME_VARS = ["NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "PYTHONSTARTUP", "NODE_COMPILE_CACHE", "NODE_EXTRA_CA_CERTS", "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "OPENSSL_CONF", "GCONV_PATH", "XDG_CACHE_HOME"];
+const RUNTIME_VARS = ["NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "PYTHONSTARTUP", "NODE_COMPILE_CACHE", "NODE_EXTRA_CA_CERTS", "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "OPENSSL_CONF", "GCONV_PATH", "XDG_CACHE_HOME",
+  // (Stage 7.5a, D388) ICU's data and time zone folders, glibc's TZDIR, TZ, git's message catalogs, musl's and Nix's locale data
+  "NODE_ICU_DATA", "ICU_DATA", "ICU_TIMEZONE_FILES_DIR", "TZDIR", "TZ", "GIT_TEXTDOMAINDIR", "MUSL_LOCPATH", "LOCALE_ARCHIVE"];
 // (basedpyright's FullAccessHost getPythonSearchPaths script, as it runs it)
 const PY_SYS_PATH = 'import os, os.path, sys\nnormalize = lambda p: os.path.normcase(os.path.normpath(p))\ncwd = normalize(os.getcwd())\norig_sys_path = [p for p in sys.path if p != ""]\nsys.path[:] = [p for p in sys.path if p != "" and normalize(p) != cwd]\nimport json\njson.dump(dict(path=orig_sys_path, prefix=sys.prefix), sys.stdout)';
 const runtimeProbe = existsSync(".lsp-env-probe") ? (() => {

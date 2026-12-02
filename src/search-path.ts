@@ -8,7 +8,8 @@
 // only those entries too (and its loader's and git's paths likewise), so what THAT starts by name (git's filter
 // drivers, git-<sub>, a /bin/sh script's tar) or loads is not looked up in the project either; (Stage 7.4e, D385) and
 // so do the runtimes' variables the language servers' node, bun and python read files by (RUNTIME_LISTS,
-// RUNTIME_PATHS; NODE_OPTIONS: its options on NODE_OPTIONS_KEPT, Stage 7.4h, D387).
+// RUNTIME_PATHS; NODE_OPTIONS: its options on NODE_OPTIONS_KEPT, Stage 7.4h, D387), (Stage 7.5a, D388) and the data
+// they and the C library read by one: ICU's, the time zones', git's messages, the locales'.
 
 /** PATH's absolute entries, each once, in their order; `keep` drops more (a control character in a value written out). */
 export function absolutePathEntries(path: string | undefined, keep: (dir: string) => boolean = () => true): string[] {
@@ -59,9 +60,12 @@ export const LOADER_LISTS = ["LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT", "DYLD_
 /**
  * (Stage 7.1m, D380) The single paths git takes from the environment for the programs and configs it reads: one that
  * is not absolute is read in the folder git runs in (git-<sub> and its helpers; a global config that names filter
- * drivers). (HOME is the account's, from sshd.)
+ * drivers; (Stage 7.5a, D388) its message catalogs, bound by bindtextdomain when the locale is not C: their
+ * translations are printf formats — one with more %s than its message made git crash, measured; and its system config,
+ * GIT_CONFIG_SYSTEM, which piayn's git skips by GIT_CONFIG_NOSYSTEM but a git started otherwise would read). (HOME is
+ * the account's, from sshd.)
  */
-export const GIT_PATHS = ["GIT_EXEC_PATH", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"] as const;
+export const GIT_PATHS = ["GIT_EXEC_PATH", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "GIT_TEXTDOMAINDIR", "GIT_CONFIG_SYSTEM"] as const;
 /** (Stage 7.1m, D380) A shell's start files (bash -c reads $BASH_ENV; an interactive sh $ENV): never piayn's own commands'. */
 export const SHELL_START_FILES = ["BASH_ENV", "ENV"] as const;
 /**
@@ -70,9 +74,16 @@ export const SHELL_START_FILES = ["BASH_ENV", "ENV"] as const;
  * python's PYTHONPATH (basedpyright runs `python3 -c` without -I in the project's folder: site.py imports a
  * sitecustomize from there, an entry's json.py hides the stdlib's), glibc's GCONV_PATH (iconv's modules, dlopen'd: git
  * converting a commit's encoding) and LOCPATH, OpenSSL's SSL_CERT_DIR. An entry that is not absolute is the folder the
- * runtime runs in (python: an empty one too).
+ * runtime runs in (python: an empty one too). (Stage 7.5a, D388) And the data ICU reads, a list to it (its
+ * UDataPathIterator cuts at ":", an empty entry passed over): node's NODE_ICU_DATA (its data folder), ICU's own ICU_DATA
+ * (bun's; node's built-in ICU reads none) and ICU_TIMEZONE_FILES_DIR (every ICU; read before its built-in zones: files
+ * that are none made node's zone unknown and bun abort, measured); the locale folders of musl (MUSL_LOCPATH;
+ * MUSL_LOCALE_PATH in its locale patches of 2026-10, not released) and of Guix's glibc (GUIX_LOCPATH).
  */
-export const RUNTIME_LISTS = ["NODE_PATH", "PYTHONPATH", "GCONV_PATH", "LOCPATH", "SSL_CERT_DIR"] as const;
+export const RUNTIME_LISTS = [
+  "NODE_PATH", "PYTHONPATH", "GCONV_PATH", "LOCPATH", "SSL_CERT_DIR", "NODE_ICU_DATA", "ICU_DATA", "ICU_TIMEZONE_FILES_DIR", "MUSL_LOCPATH", "MUSL_LOCALE_PATH",
+  "GUIX_LOCPATH",
+] as const;
 /**
  * (Stage 7.4e, D385) The single files and folders the runtimes read code or trust from (PYTHONHOME prefix[:exec_prefix]):
  * a relative one is in the folder the runtime runs in — python's stdlib (encodings, site) read from there, a user base's
@@ -81,12 +92,30 @@ export const RUNTIME_LISTS = ["NODE_PATH", "PYTHONPATH", "GCONV_PATH", "LOCPATH"
  * engines folders, certificate file; bun's transpiler cache (its compiled output of a large file, run in its place; ""
  * and "0" turn it off); the XDG base folders (the spec has a relative one ignored; tsserver's typings cache, where npm
  * runs, is XDG_CACHE_HOME's) and HOME itself (node's ~/.node_modules, python's ~/.local; sshd's is absolute, a login
- * profile could make it otherwise).
+ * profile could make it otherwise). (Stage 7.5a, D388) And glibc's TZDIR (the folder TZ's zone is read under: python's
+ * start, node's, bun's and git's dates read it), Nix's glibc's locale archive (LOCALE_ARCHIVE, LOCALE_ARCHIVE_2_27),
+ * and python's PYTHONEXECUTABLE and __PYVENV_LAUNCHER__ (every platform's, CPython Modules/getpath.py: the executable it
+ * finds its pyvenv.cfg, ._pth and stdlib beside — a relative one ran the project's json.py in basedpyright's python -c,
+ * review-measured).
  */
 export const RUNTIME_PATHS = [
   "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "NODE_COMPILE_CACHE", "NODE_EXTRA_CA_CERTS", "OPENSSL_CONF", "OPENSSL_MODULES",
   "OPENSSL_ENGINES", "SSL_CERT_FILE", "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "HOME",
+  "TZDIR", "LOCALE_ARCHIVE", "LOCALE_ARCHIVE_2_27", "PYTHONEXECUTABLE", "__PYVENV_LAUNCHER__",
 ] as const;
+/**
+ * (Stage 7.5a, D388) A TZ that names a file in the folder it is read in: one starting with "." after one ":" (musl maps
+ * it as it is, src/time/__tz.c do_tzset; uutils' date too, measured), one with a ".." part (glibc joins a relative name
+ * to TZDIR: "Asia/../../../proc/self/cwd/x" climbs out) or under /proc or /dev (/proc/self/cwd is the folder). Any
+ * other is kept: glibc reads a relative name under TZDIR (absolute now, or its own) even "./x", ICU takes TZ as a zone's
+ * name, musl looks a name without "." up in its zone folders; a rule (KST-9) has no file. (Not covered: uutils' date,
+ * ls -l and stat, jiff, read a name no zone folder has — any, on a host without tzdata — in their folder: a Rust
+ * parser, the times they show; piayn's own scripts run none of them.)
+ */
+export function tzNamesFolderFile(tz: string): boolean {
+  const f = tz.startsWith(":") ? tz.slice(1) : tz;
+  return f.startsWith(".") || f.split("/").includes("..") || /^\/(?:proc|dev)(?:\/|$)/.test(f);
+}
 /** (Stage 7.4e) A RUNTIME_PATHS value that names no file: bun's transpiler cache turned off. */
 const NOT_A_PATH: Record<string, readonly string[]> = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: ["", "0"] };
 /**
@@ -225,8 +254,9 @@ export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>): str
  * left: the variable goes), a RUNTIME_PATHS value goes unless it is absolute (PYTHONHOME: each of its ":" parts) or
  * names no file (NOT_A_PATH), and (Stage 7.4h, D387) NODE_OPTIONS is keptNodeOptions' (none: it goes; `nodeFlags`, the
  * helper's node's own, src/ssh/remote-run.ts) — the options on its list alone, written anew, so what reaches node is
- * these words whatever the rest was. (bun reads no NODE_OPTIONS; a language server's BUN_OPTIONS is the server's,
- * src/lsp/servers.ts lspRuntime; python -c reads no PYTHONSTARTUP.) Windows (no language server runs there,
+ * these words whatever the rest was; (Stage 7.5a, D388) a TZ naming a file by "." goes (tzNamesFolderFile). (bun
+ * reads no NODE_OPTIONS; a language server's BUN_OPTIONS is the server's, src/lsp/servers.ts lspRuntime; python -c
+ * reads no PYTHONSTARTUP.) Windows (no language server runs there,
  * src/ssh/remote.ts lspHost; what piayn starts there is git, with what the account's own git config names: the
  * runtimes' variables stay as they are): absoluteWin32PathEntries of
  * the PATH node passes on (any spelling: the first in sort order, as remote-run.ts pathOf; the other spellings go;
@@ -260,6 +290,7 @@ export function ownCommandEnv(env: Record<string, string | undefined>, o: { win:
       const kept = keptNodeOptions(env.NODE_OPTIONS, o.nodeFlags);
       if (kept) out.NODE_OPTIONS = kept; else delete out.NODE_OPTIONS;
     }
+    if (env.TZ !== undefined && tzNamesFolderFile(env.TZ)) delete out.TZ;
     return out;
   }
   const keys = Object.keys(env).filter((k) => k.toUpperCase() === "PATH").sort();

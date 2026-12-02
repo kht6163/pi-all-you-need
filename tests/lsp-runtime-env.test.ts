@@ -7,7 +7,10 @@
 // (D381's code is the project's own choice: its TypeScript, its .venv, its bunfig.toml). NODE_OPTIONS keeps the
 // options on its list alone, as node applies them, a path only when absolute, written anew (Stage 7.4h, D387; the heap
 // sizes only before, 7.4e): an account's absolute --import and --use-openssl-ca still reach the servers, never a
-// --require (node resolves even an absolute one through the project's package.json). The fake server
+// --require (node resolves even an absolute one through the project's package.json). (Stage 7.5a, D388) The data the
+// runtimes read by a variable too, by their absolute entries alone: ICU's data and time zone folders (node's
+// NODE_ICU_DATA, ICU's ICU_DATA and ICU_TIMEZONE_FILES_DIR), glibc's TZDIR, a TZ naming a file by "." (musl, uutils),
+// git's message catalogs (GIT_TEXTDOMAINDIR: printf formats), musl's and Nix's locale data. The fake server
 // (tests/fixtures/fake-lsp.mjs, with a .lsp-env-probe in its folder) records those
 // variables, requires a module through NODE_PATH in a child of its own runtime and runs python3 -c with basedpyright's
 // sys.path script there; the project's planted files note any run.
@@ -15,7 +18,9 @@
 //   there is one: node reads NODE_OPTIONS, bun does not); the user's own command (!cmd) keeps them as they are (D351);
 // - a local project (the same variables in the server's own environment): none reaches its commands (hostToolEnv);
 // - ownCommandEnv's rules; NODE_OPTIONS' list and how its string is cut (node's own way), what a real node reads of
-//   what it writes (when there is one), a seeded fuzz of the words it may write.
+//   what it writes (when there is one), a seeded fuzz of the words it may write;
+// - (Stage 7.5a) node, python, git and uutils' date reading the project's planted data by those variables, and not by
+//   what ownCommandEnv leaves of them (the ones this computer has).
 // Run: bun test tests/lsp-runtime-env.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -59,6 +64,15 @@ const LOGIN = {
   OPENSSL_CONF: "ossl.cnf",
   GCONV_PATH: "gc:/opt/piayn-gconv",
   XDG_CACHE_HOME: "xc",
+  // (Stage 7.5a, D388)
+  NODE_ICU_DATA: "icu:/opt/piayn-icu",
+  ICU_DATA: "icu",
+  ICU_TIMEZONE_FILES_DIR: "tzd",
+  TZDIR: "zi",
+  TZ: ":./tz",
+  GIT_TEXTDOMAINDIR: "po",
+  MUSL_LOCPATH: "ml:/opt/piayn-musl-locale",
+  LOCALE_ARCHIVE: "la",
 };
 /** What piayn's own commands keep of them (PYTHONSTARTUP: python -c never reads it; NODE_OPTIONS' list, spelt anew). */
 const KEPT = {
@@ -69,6 +83,7 @@ const KEPT = {
   PYTHONSTARTUP: "startup.py",
   NODE_COMPILE_CACHE: null, NODE_EXTRA_CA_CERTS: null, BUN_RUNTIME_TRANSPILER_CACHE_PATH: null,
   OPENSSL_CONF: null, GCONV_PATH: "/opt/piayn-gconv", XDG_CACHE_HOME: null,
+  NODE_ICU_DATA: "/opt/piayn-icu", ICU_DATA: null, ICU_TIMEZONE_FILES_DIR: null, TZDIR: null, TZ: null, GIT_TEXTDOMAINDIR: null, MUSL_LOCPATH: "/opt/piayn-musl-locale", LOCALE_ARCHIVE: null,
 };
 const NONE = Object.fromEntries(Object.keys(LOGIN).map((k) => [k, null]));
 /** LOGIN for the test server's own environment: node's and python's lists and folders (not what its own bun would use in its folder). */
@@ -184,14 +199,16 @@ describe("a local project (the server's own environment has them)", () => {
     const pid = (await c.post("/api/projects", { path: root })).j.id;
     fresh();
     await symbols(await session(pid), "a.py");
-    expect(seen(root)).toEqual({ vars: NONE, ...CLEAN });
+    // (hostToolEnv's TZ: the server's own, or its default)
+    expect(seen(root)).toEqual({ vars: { ...NONE, TZ: process.env.TZ ?? "Asia/Seoul" }, ...CLEAN });
   }, 60_000);
 });
 
 describe("src/search-path.ts ownCommandEnv: the runtimes' variables (posix)", () => {
   const own = (env: Record<string, string | undefined>) => { const o = ownCommandEnv({ PATH: "/usr/bin", ...env }, { win: false }); delete o.PATH; return o; };
-  test("NODE_PATH, PYTHONPATH, GCONV_PATH, LOCPATH, SSL_CERT_DIR: their absolute entries once, in their order; none left: the variable goes", () => {
-    for (const k of ["NODE_PATH", "PYTHONPATH", "GCONV_PATH", "LOCPATH", "SSL_CERT_DIR"]) {
+  test("NODE_PATH, PYTHONPATH, GCONV_PATH, LOCPATH, SSL_CERT_DIR, ICU's and musl's folders: their absolute entries once, in their order; none left: the variable goes", () => {
+    // (Stage 7.5a, D388: ICU reads its data and time zone folders as a list too, node's NODE_ICU_DATA among them)
+    for (const k of ["NODE_PATH", "PYTHONPATH", "GCONV_PATH", "LOCPATH", "SSL_CERT_DIR", "NODE_ICU_DATA", "ICU_DATA", "ICU_TIMEZONE_FILES_DIR", "MUSL_LOCPATH", "MUSL_LOCALE_PATH", "GUIX_LOCPATH"]) {
       expect(own({ [k]: ":.:lib:/a:/b::/a:x/y" })).toEqual({ [k]: "/a:/b" });
       for (const v of ["", ".", "::", "src:lib"]) expect([v, own({ [k]: v })]).toEqual([v, {}]);
       expect(own({ [k]: "/usr/lib/node_modules" })).toEqual({ [k]: "/usr/lib/node_modules" });
@@ -202,6 +219,10 @@ describe("src/search-path.ts ownCommandEnv: the runtimes' variables (posix)", ()
       NODE_COMPILE_CACHE: "/h/.cache/node", NODE_EXTRA_CA_CERTS: "/etc/ssl/x.pem", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "/h/.cache/bun-rt", OPENSSL_CONF: "/etc/ssl/openssl.cnf",
       OPENSSL_MODULES: "/usr/lib/ossl-modules", OPENSSL_ENGINES: "/usr/lib/engines-3", SSL_CERT_FILE: "/etc/ssl/cert.pem", XDG_CACHE_HOME: "/h/.cache", XDG_DATA_HOME: "/h/.local/share",
       XDG_STATE_HOME: "/h/.local/state", HOME: "/h",
+      // (Stage 7.5a, D388) glibc's zones, Nix's locale archive
+      TZDIR: "/usr/share/zoneinfo", LOCALE_ARCHIVE: "/nix/store/x-glibc-locales/lib/locale/locale-archive", LOCALE_ARCHIVE_2_27: "/run/current-system/sw/lib/locale/locale-archive",
+      // (python's executable, by which it finds its venv, ._pth and stdlib)
+      PYTHONEXECUTABLE: "/opt/py/bin/python3", __PYVENV_LAUNCHER__: "/opt/py/bin/python3",
     };
     expect(own(abs)).toEqual(abs);
     for (const k of Object.keys(abs)) for (const v of ["cc", "./cc", "~/cc"]) expect([k, v, own({ [k]: v })]).toEqual([k, v, {}]);
@@ -217,6 +238,22 @@ describe("src/search-path.ts ownCommandEnv: the runtimes' variables (posix)", ()
     for (const k of ["PYTHONUSERBASE", "PYTHONPYCACHEPREFIX"]) for (const v of ["ub", "./ub", "", "~/x"]) expect([k, v, own({ [k]: v })]).toEqual([k, v, {}]);
     // (python -c reads no PYTHONSTARTUP: as it is)
     expect(own({ PYTHONSTARTUP: "startup.py" })).toEqual({ PYTHONSTARTUP: "startup.py" });
+  });
+  test("(Stage 7.5a, D388) git's message catalogs (its translations are printf formats) and system config: GIT_TEXTDOMAINDIR, GIT_CONFIG_SYSTEM only when absolute", () => {
+    for (const [k, abs] of [["GIT_TEXTDOMAINDIR", "/usr/share/locale"], ["GIT_CONFIG_SYSTEM", "/etc/gitconfig"]]) {
+      expect(own({ [k!]: abs })).toEqual({ [k!]: abs });
+      for (const v of ["po", "./po", "", "~/po"]) expect([k, v, own({ [k!]: v })]).toEqual([k, v, {}]);
+    }
+  });
+  test("(Stage 7.5a, D388) TZ: none naming a file by \".\" after one \":\" (musl and uutils read it in the folder); a zone's name, a rule, an absolute file as they are", () => {
+    // (glibc reads a name under TZDIR, now an absolute one or its own; ICU takes it as a zone's name; musl searches its
+    // zone folders for a name without "."; "::./x" is ":./x" to musl, no file of the folder)
+    for (const v of ["Asia/Seoul", ":Asia/Seoul", "UTC", "", "KST-9", "<+09>-9", "EST5EDT,M3.2.0/2,M11.1.0", "Etc/GMT+9", "/usr/share/zoneinfo/Asia/Seoul", ":/etc/localtime", "zi/Asia/Seoul", "::./x", " ./x"])
+      expect([v, own({ TZ: v })]).toEqual([v, { TZ: v }]);
+    for (const v of [".x", "./x", ":./x", ":.x", "../x", ":../proj/x", ".", "..", ":."]) expect([v, own({ TZ: v })]).toEqual([v, {}]);
+    // (a ".." part climbs out of TZDIR; /proc/self/cwd is the folder)
+    for (const v of ["Asia/../../../proc/self/cwd/x", ":Asia/../x", "/proc/self/cwd/tzf", ":/proc/self/cwd/tzf", "/dev/fd/3", "/usr/share/zoneinfo/../../../proc/self/cwd/x"])
+      expect([v, own({ TZ: v })]).toEqual([v, {}]);
   });
   // (Stage 7.4h, D387) NODE_OPTIONS: the options on its list alone, as node applies them, each written anew
   const opts = (v: string, nodeFlags?: ReadonlySet<string>) => ownCommandEnv({ PATH: "/usr/bin", NODE_OPTIONS: v }, { win: false, nodeFlags }).NODE_OPTIONS;
@@ -472,4 +509,85 @@ describe.skipIf(!nodeOk)("NODE_OPTIONS as a real node reads what ownCommandEnv w
     expect(runs.filter((r, i) => i % 2 === 0 && r.code === 0).length).toBeGreaterThan(30);
     expect(runs.filter((r, i) => i % 2 === 1 && r.marks.includes("abs req")).length).toBeGreaterThan(4);
   }, 60_000);
+});
+
+/** (Stage 7.5a) A gettext catalog (.mo, little-endian) with these translations. */
+function moFile(pairs: [string, string][]): Buffer {
+  const all = ([["", "Content-Type: text/plain; charset=UTF-8\n"], ...pairs] as [string, string][]).sort(([a], [b]) => (a < b ? -1 : 1));
+  const n = all.length, ids = 28, strs = ids + n * 8;
+  const head = Buffer.alloc(28 + n * 16), blobs: Buffer[] = [];
+  [0x950412de, 0, n, ids, strs, 0, 0].forEach((v, i) => head.writeUInt32LE(v, i * 4));
+  let at = head.length;
+  for (const [side, table] of [[0, ids], [1, strs]] as const) all.forEach((p, i) => {
+    const b = Buffer.from(p[side], "utf8");
+    head.writeUInt32LE(b.length, table + i * 8);
+    head.writeUInt32LE(at, table + i * 8 + 4);
+    blobs.push(b, Buffer.alloc(1));
+    at += b.length + 1;
+  });
+  return Buffer.concat([head, ...blobs]);
+}
+
+describe("the data the runtimes read by a variable, planted in the project's folder (Stage 7.5a, D388)", () => {
+  const JS_ZONE = 'console.log(new Date(0).toLocaleString("en-US", { timeZone: "Asia/Seoul", hourCycle: "h23" }))';
+  const PY_ZONE = "import time; print(time.localtime(0).tm_gmtoff)";
+  const ZONES = "/usr/share/zoneinfo";
+  // (a zone no machine running this is in: Chatham, +12:45 in 1970)
+  const zonesOk = existsSync(join(ZONES, "Pacific", "Chatham")) && existsSync(join(ZONES, "Asia", "Seoul"));
+  const GIT = Bun.which("git", { PATH: "/usr/local/bin:/usr/bin:/bin" });
+  const DATE = "/bin/date";
+  const uutils = existsSync(DATE) && Bun.spawnSync([DATE, "--version"], { timeout: 10_000 }).stdout.toString().includes("uutils");
+  /** A UTF-8 locale other than C (gettext reads LANGUAGE only in one). */
+  const LOCALE = (() => {
+    const bin = Bun.which("locale", { PATH: "/usr/bin:/bin" });
+    if (!bin) return undefined;
+    return Bun.spawnSync([bin, "-a"], { timeout: 10_000 }).stdout.toString().split("\n").map((s) => s.trim()).find((l) => /\.utf-?8$/i.test(l) && !/^(?:C|POSIX)\b/i.test(l));
+  })();
+  const dir = join(tmp, "planted-data"), proj = join(dir, "proj");
+  const put = (rel: string, data: string | Buffer) => { mkdirSync(join(proj, rel, ".."), { recursive: true }); writeFileSync(join(proj, rel), data); };
+  // ICU's time zone files that are none (node: the zone is unknown; bun 1.4.3 aborts on them, measured, not run here),
+  // Chatham's zone where a relative TZDIR names Asia/Seoul and where a TZ names "./tzf", git's messages for LANGUAGE zz
+  put("tzd/zoneinfo64.res", "piayn: no ICU data\n".repeat(256));
+  put("tzd/timezoneTypes.res", "piayn: no ICU data\n".repeat(256));
+  if (zonesOk) for (const rel of ["zi/Asia/Seoul", "tzf"]) put(rel, readFileSync(join(ZONES, "Pacific", "Chatham")));
+  put("po/zz/LC_MESSAGES/git.mo", moFile([["On branch ", "PLANTED "]]));
+  /** The account's login environment, and what piayn's own commands get of it. */
+  const login: Record<string, string> = {
+    PATH: "/usr/bin:/bin", HOME: dir, LANG: LOCALE ?? "C.UTF-8", LANGUAGE: "zz", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    TZ: "Asia/Seoul", TZDIR: "zi", ICU_TIMEZONE_FILES_DIR: "tzd", GIT_TEXTDOMAINDIR: "po",
+  };
+  const own = (env: Record<string, string>) => ownCommandEnv(env, { win: false }) as Record<string, string>;
+  const run = (argv: string[], env: Record<string, string>) => {
+    const r = Bun.spawnSync(argv, { cwd: proj, env, stdin: "ignore", timeout: 20_000 });
+    return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() };
+  };
+  // whether this machine's runtimes read each variable at all: by the planted folder's absolute path (musl reads no
+  // TZDIR; a git without gettext, or another ICU, may read none)
+  const nodeReads = nodeOk && /Invalid time zone/.test(run([NODE!, "-e", JS_ZONE], { ...login, ICU_TIMEZONE_FILES_DIR: join(proj, "tzd") }).err);
+  const pythonReads = !!PYTHON && zonesOk && run([PYTHON!, "-c", PY_ZONE], { ...login, TZDIR: join(proj, "zi") }).out === "45900";
+  const gitReads = !!GIT && !!LOCALE && run([GIT!, "init", "-q", "-b", "main"], own(login)).code === 0
+    && run([GIT!, "status"], { ...login, GIT_TEXTDOMAINDIR: join(proj, "po") }).out.startsWith("PLANTED main");
+
+  test("what ownCommandEnv leaves: the zone's name and the language, none of the relative folders", () => {
+    const { TZDIR, ICU_TIMEZONE_FILES_DIR, GIT_TEXTDOMAINDIR, ...rest } = login;
+    expect(own(login)).toEqual(rest);
+  });
+  test.skipIf(!nodeReads)("node: ICU's time zone files from a relative folder (none: the zone is unknown); not from what ownCommandEnv leaves", () => {
+    const [before, after] = [run([NODE!, "-e", JS_ZONE], login), run([NODE!, "-e", JS_ZONE], own(login))];
+    expect([before.code, /Invalid time zone/.test(before.err)]).toEqual([1, true]);
+    expect([after.code, after.out, after.err]).toEqual([0, "1/1/1970, 09:00:00", ""]);
+  });
+  test.skipIf(!pythonReads)("python (glibc's tzset at its start): the zone under a relative TZDIR; not under what ownCommandEnv leaves", () => {
+    expect([run([PYTHON!, "-c", PY_ZONE], login).out, run([PYTHON!, "-c", PY_ZONE], own(login)).out]).toEqual(["45900", "32400"]);
+  });
+  test.skipIf(!gitReads)("git: its messages from a relative GIT_TEXTDOMAINDIR (printf formats: one with more %s made git crash, measured); not from what ownCommandEnv leaves", () => {
+    const [before, after] = [run([GIT!, "status"], login), run([GIT!, "status"], own(login))];
+    expect([before.code, before.out.split("\n")[0]]).toEqual([0, "PLANTED main"]);
+    expect([after.code, after.out.includes("PLANTED"), after.out.includes("main")]).toEqual([0, false, true]);
+  });
+  test.skipIf(!uutils || !zonesOk)("a TZ naming a file by \"./\" (musl's rule; uutils' date reads it in its folder): not in what ownCommandEnv leaves", () => {
+    const env = { ...login, TZ: ":./tzf" };
+    const [before, after] = [run([DATE, "-d", "@0", "+%z"], env), run([DATE, "-d", "@0", "+%z"], own(env))];
+    expect([before.out, after.code, after.out === "+1245", own(env).TZ]).toEqual(["+1245", 0, false, undefined]);
+  });
 });
