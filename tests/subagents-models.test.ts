@@ -56,6 +56,9 @@ const state = stateOf;
 /** Polls until `pick(state)` is truthy; returns it. */
 const until = <T>(k: Client, id: string, pick: (st: any) => T, ms = 15_000) => pollState(k, id, pick, { ms });
 const reports = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report");
+/** The children that reported, a name for each report (Stage 7.3h: the courier batches them, one message may carry several). */
+const reported = (st: any): string[] => reports(st).flatMap((r: any) => (r.reports ?? []).map((x: any) => x.name));
+const count = (st: any, name: string) => reported(st).filter((n) => n === name).length;
 /** Runs one subagent tool call in `parent` and returns its tool card once done. */
 async function call(k: Client, parent: string, args: unknown) {
   const before = (await state(k, parent)).items.filter((x: any) => x.type === "tool").length;
@@ -103,10 +106,12 @@ describe("subagent spawn {model}", () => {
     const local = await call(c, parent, { action: "spawn", name: "local", message: "STUB_SECTION:linked_models" });
     const same = await call(c, parent, { action: "spawn", name: "same", message: "hi", model: "piayn-stub/stub" });
     expect([local.status, same.status, same.output]).toEqual(["done", "done", expect.stringContaining(" on piayn-stub/stub.")]);
-    st = await until(c, parent, (s) => !s.busy && reports(s).length >= 2 && (s.subagents ?? []).length === 3 && s);
+    // (Stage 7.3h) both reports back before the section below, whether they come in one message or two: one on its way
+    // would land after the section's message and be the parent's last item (Stage 7.1e's teams-models race)
+    st = await until(c, parent, (s) => !s.busy && count(s, "local") === 1 && count(s, "same") === 1 && (s.subagents ?? []).length === 3 && s);
     expect(st.subagents.map((s: any) => [s.name, s.model])).toEqual([["remote", { provider: "stub-key", modelId: "stub-key-model" }], ["local", undefined], ["same", undefined]]);
     // a child's instructions have no section (it cannot spawn)
-    expect(reports(st).map((r: any) => r.text)).toContain("[subagent local answered, no reply needed]\n<subagent-answer>\nlinked_models=(none)\n</subagent-answer>");
+    expect(reports(st).map((r: any) => r.text).join("\n\n")).toContain("[subagent local answered, no reply needed]\n<subagent-answer>\nlinked_models=(none)\n</subagent-answer>");
 
     // not in the list: refused, nothing made; a listed model that cannot run now (its provider is not set up): refused
     t = await call(c, parent, { action: "spawn", name: "texty", message: "x", model: TEXT });
@@ -138,7 +143,8 @@ describe("subagent spawn {model}", () => {
     expect(r.status).toBe(200);
     t = await call(c, parent, { action: "message", name: "remote", message: "after the change" });
     expect(t.status).toBe("done");
-    st = await until(c, parent, (s) => !s.busy && reports(s).some((x: any) => x.text.endsWith("stub-key reply: after the change\n</subagent-answer>")) && s);
+    // (Stage 7.3h) and same's answer to "fine" back too, before the section below
+    st = await until(c, parent, (s) => !s.busy && reports(s).some((x: any) => x.text.includes("stub-key reply: after the change\n</subagent-answer>")) && count(s, "same") === 2 && s);
     expect(st.subagents.find((s: any) => s.name === "remote").model).toEqual({ provider: "stub-key", modelId: "stub-key-text" });
     // (the list back to the default)
     expect(await setList(c, OAUTH, false)).toEqual([]);
