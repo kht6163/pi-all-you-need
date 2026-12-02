@@ -53,7 +53,7 @@ import { errLine, maskClip, registerSecret } from "./mask.ts";
 import { Semaphore } from "./semaphore.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RollingWindow } from "./rate.ts";
-import { absolutePathEntries } from "./search-path.ts";
+import { absolutePathEntries, ownCommandEnv } from "./search-path.ts";
 
 /** Calls to gh an hour, in all (about 12% of GitHub's 5000/h REST quota; a look that finds none left waits). */
 export const GH_CALLS_PER_HOUR = 600;
@@ -318,7 +318,9 @@ const GITHUB_TOKENS = ["GH_TOKEN", "GITHUB_TOKEN"];
 /**
  * gh's environment: the allowed variables of `from`, then fixed settings (no prompt, no pager, no colour, no update
  * check, git defused). For an Enterprise `host` (Stage 3.4j): without GH_TOKEN / GITHUB_TOKEN (an Enterprise host gets
- * gh's stored login for it, nothing else).
+ * gh's stored login for it, nothing else). (Stage 7.1n, D380) PATH holds its absolute entries only, as ghPath looks gh
+ * up (src/search-path.ts ownCommandEnv; none: /usr/bin:/bin): what gh starts by name (git) is never looked up in its
+ * working folder.
  */
 export function ghEnv(from: Record<string, string | undefined> = process.env, host?: string): Record<string, string> {
   const env: Record<string, string> = {};
@@ -335,7 +337,8 @@ export function ghEnv(from: Record<string, string | undefined> = process.env, ho
     // --hostname; `--repo o/n`) there. Never the server's own GH_HOST; an Enterprise call names its host in its argv.
     GH_HOST: GITHUB,
   });
-  return refHost({ host }) ? withoutTokens(env) : env;
+  const cut = ownCommandEnv(env, { win: false }) as Record<string, string>;
+  return refHost({ host }) ? withoutTokens(cut) : cut;
 }
 /** An environment without the github.com tokens (what an Enterprise host's call and the gate's `config get` get). */
 const withoutTokens = (env: Record<string, string>): Record<string, string> => {

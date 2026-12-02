@@ -5,6 +5,7 @@
 // src/server/versions.ts (MIT); no code copied.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ownCommandEnv } from "./search-path.ts";
 
 const ROOT = join(import.meta.dir, "..");
 /** A version string we show: semver-like, short, printable. */
@@ -20,12 +21,19 @@ export function pkgVersion(root = ROOT): string {
   } catch { return "0.0.0"; }
 }
 
-/** The short commit of HEAD (git rev-parse, 2 s at most), or undefined: not a checkout, no git, or a broken repo. */
+/**
+ * The short commit of HEAD (git rev-parse, 2 s at most), or undefined: not a checkout, no git, or a broken repo.
+ * (Stage 7.1n, D380) git is the one PATH's absolute entries name, with only those in its PATH (src/search-path.ts
+ * ownCommandEnv): an empty, "." or relative entry of the server's PATH (a systemd unit's is the installing shell's)
+ * would be the checkout, where a `git` file is not git.
+ */
 export function gitSha(root = ROOT): string | undefined {
   try {
-    const r = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], {
-      cwd: root, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 2000,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+    const env = ownCommandEnv({ ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, { win: false });
+    const git = Bun.which("git", { PATH: env.PATH!, cwd: "/" });
+    if (!git) return undefined;
+    const r = Bun.spawnSync([git, "rev-parse", "--short", "HEAD"], {
+      cwd: root, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 2000, env,
     });
     const sha = r.success ? r.stdout.toString().trim() : "";
     return /^[0-9a-f]{4,40}$/.test(sha) ? sha : undefined;

@@ -18,8 +18,10 @@
 // Run: bun test tests/child-path.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import ts from "typescript";
+import { ghEnv } from "../src/github.ts";
+import { gitSha } from "../src/version.ts";
 import { HELPER_ENV } from "../src/fs-pool.ts";
 import { HOST_PATH, hostToolEnv, toolEnv } from "../src/host-shell.ts";
 import { git as serverGit, type RunResult } from "../src/project-runner.ts";
@@ -273,6 +275,50 @@ describe("src/search-path.ts ownCommandEnv: the environment of what piayn starts
     for (const p of [HOST_PATH, hostToolEnv("/h", { PATH: LOGIN_PATH }).PATH!, toolEnv("/h").PATH!, HELPER_ENV.PATH!]) expect(p.split(":").every((e) => e.startsWith("/"))).toBe(true);
     expect(hostToolEnv("/h", { PATH: LOGIN_PATH }).PATH).toBe(HOST_PATH);
   });
+});
+
+// (Stage 7.1n) What the server runs on this computer outside a project: its own checkout's git (src/version.ts gitSha,
+// with the server's PATH: a systemd unit's is the shell's that installed it) and gh (src/github.ts ghEnv, in
+// data/run/gh, its own git children too) take PATH's absolute entries as everything else here.
+describe("the server's own git and gh on this computer (Stage 7.1n)", () => {
+  test("version's git rev-parse in piayn's checkout: git from PATH's absolute entries, never the checkout's own", () => {
+    fresh();
+    const co = join(tmp, "checkout");
+    mkdirSync(co, { recursive: true });
+    hostGit(co, ["init", "-q"]);
+    writeFileSync(join(co, "f"), "x\n");
+    hostGit(co, ["add", "-A"]);
+    hostGit(co, ["commit", "-q", "-m", "c"]);
+    const real = hostGit(co, ["rev-parse", "--short", "HEAD"]).trim();
+    writeFileSync(join(co, "git"), `#!/bin/sh\necho "git $PWD" >> '${MARKS}'\necho abcdef1\n`);
+    chmodSync(join(co, "git"), 0o755);
+    const was = process.env.PATH;
+    let sha: string | undefined;
+    try { process.env.PATH = `.:${dirname(which("git"))}`; sha = gitSha(co); } finally { process.env.PATH = was; }
+    expect([sha, marks()]).toEqual([real, []]);
+  });
+  test("gh's environment: PATH's absolute entries (none: /usr/bin:/bin)", () => {
+    expect([ghEnv({ PATH: ":.:bin:/usr/bin:/bin" }).PATH, ghEnv({ HOME: "/h" }).PATH]).toEqual(["/usr/bin:/bin", FALLBACK_PATH]);
+  });
+});
+
+test("lint: piayn's own spawns in src/ and bin/ never name a program without a folder (an absolute path, or one found in PATH's absolute entries)", () => {
+  const SPAWNS = new Set(["spawn", "spawnSync", "execFile", "execFileSync"]);
+  const bare = (n: ts.Node | undefined) => !!n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && !n.text.startsWith("/");
+  const found: string[] = [];
+  for (const dir of ["src", "bin"]) for (const f of new Bun.Glob("**/*.{ts,mjs,js}").scanSync({ cwd: join(ROOT, dir) })) {
+    const src = ts.createSourceFile(f, readFileSync(join(ROOT, dir, f), "utf8"), ts.ScriptTarget.Latest, true);
+    const walk = (n: ts.Node) => {
+      if (ts.isCallExpression(n)) {
+        const callee = n.expression, name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+        const a = n.arguments[0];
+        if (SPAWNS.has(name) && (bare(a) || (a && ts.isArrayLiteralExpression(a) && bare(a.elements[0])))) found.push(`${dir}/${f}:${src.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(src);
+  }
+  expect(found).toEqual([]);
 });
 
 // A new place that marks a command the user's must be one (D351): a server's own command left unmarked is the safe side.
