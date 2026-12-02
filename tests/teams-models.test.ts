@@ -57,6 +57,8 @@ const until = <T>(k: Client, id: string, pick: (st: any) => T, ms = 15_000) => p
 const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
 const cards = (st: any) => (st.items ?? []).filter((x: any) => x.type === "team-member").length;
 const answers = (st: any): string[] => (st.items ?? []).filter((x: any) => x.type === "assistant").map((x: any) => String(x.text ?? ""));
+/** The members' answers that came back to the lead by themselves (Stage 5.0h: team messages, note answer). */
+const backs = (st: any) => (st.items ?? []).filter((x: any) => x.type === "team-message" && x.note === "answer").length;
 /** Runs one team tool call in `lead` (a person's message) and returns its tool card once done. */
 async function call(k: Client, lead: string, args: unknown) {
   const before = tools(await state(k, lead)).length;
@@ -90,8 +92,10 @@ describe("team start {model}", () => {
     const local = sidOf(t);
     t = await call(c, lead, { action: "start", name: "same", message: "hi", model: "piayn-stub/stub" });
     expect(t.status).toBe("done");
-    st = await state(c, lead);
-    // (Stage 5.0h: their answers, which come back by themselves, count too, before or after the person's message)
+    // (Stage 5.0h: their answers, which come back by themselves, count too, before or after the person's message.
+    // Stage 7.1e: both back before the section below: under load a member's run and its reporter end after the lead's,
+    // so call() returned with an answer on its way, which landed after the section's message and was the lead's last)
+    st = await until(c, lead, (s) => !s.busy && backs(s) === 2 && s);
     expect([members(st), st.team.relay.sent >= 1, cards(st)]).toEqual([[["local", undefined], ["same", undefined]], true, 2]);
 
     // the owner allows one: the section names team members too (both switches on), a start may name it
@@ -106,7 +110,7 @@ describe("team start {model}", () => {
     expect([mm.modelSet, mm.model]).toEqual([true, STUB_KEY_MODEL]);
     await until(c, remote, (s) => !s.busy && answers(s).some((a) => a.startsWith("stub-key reply: Message from the lead of your agent team")));
     // (Stage 5.0h) the three answers back in the lead, so none comes late below
-    st = await until(c, lead, (s) => !s.busy && s.team?.members?.length === 3 && (s.items ?? []).filter((x: any) => x.type === "team-message" && x.note === "answer").length === 3 && s);
+    st = await until(c, lead, (s) => !s.busy && s.team?.members?.length === 3 && backs(s) === 3 && s);
     expect(members(st)).toEqual([["local", undefined], ["same", undefined], ["remote", STUB_KEY_MODEL]]);
     // a member's own state names no models; its instructions have no section (it cannot start)
     const ms = await state(c, local);
@@ -125,7 +129,7 @@ describe("team start {model}", () => {
     // the refused name is free: a start without a model takes it
     t = await call(c, lead, { action: "start", name: "texty", message: "hi" });
     expect(t.status).toBe("done");
-    await until(c, lead, (s) => !s.busy && (s.items ?? []).filter((x: any) => x.type === "team-message" && x.note === "answer").length === 4); // (its answer, Stage 5.0h)
+    await until(c, lead, (s) => !s.busy && backs(s) === 4); // (its answer, Stage 5.0h)
 
     // the "subagents" switch off: the section names team members only; "teams" off: none
     expect((await c.post("/api/extensions", { id: "subagents", on: false })).status).toBe(200);
