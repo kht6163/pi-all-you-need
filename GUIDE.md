@@ -251,59 +251,79 @@ closes, the child tells the supervisor the code it will exit with; a child that 
 an exit that hangs) is killed (SIGKILL) and that code still decides: a restart starts it again, a stop ends supervision
 (`PIAYN_SUPERVISE_STOP_MS` changes the 30 s, for tests). Without
 `--supervise` the restart route answers 409 `not_supervised` and the settings card is hidden. `PIAYN_SUPERVISED=1`
-counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on.
+counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on. As
+piayn's systemd service, a restart asked for is the whole service's (below).
 
 ### Running as a systemd user service
 
-On Linux with systemd, run piayn as a **user service** (Stage 6.4n–6.4p, D350, `src/service.ts`): it starts at boot,
-restarts after a failure, and every process it started ends with it.
+On Linux with systemd, run piayn as a **user service** (Stage 6.4n–6.4p, D350; one command since Stage 6.7, D362–D363;
+`src/service.ts`): it starts when you log in (at boot too, with linger below), restarts after a failure, and every
+process it started ends with it. One command sets it up and starts it:
 
 ```bash
-bun bin/piayn.ts service print --host <your Tailscale IP> --port 8788     # shows the unit, writes nothing
-bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # writes ~/.config/systemd/user/piayn.service
-systemctl --user daemon-reload
-systemctl --user enable --now piayn
-journalctl --user -u piayn -f                                            # its log (logs/server.log has it too)
+bun link                                                       # once, in the checkout: the `piayn` command
+piayn service install --host <your Tailscale IP> --port 8788  # writes the unit, starts it, waits until it answers
+piayn service status                                           # systemd's status, and whether the address answers
+piayn service logs -f                                          # its log (logs/server.log has it too)
 ```
 
-`service install [--force] [serve options]` writes `piayn.service` (644) in `$XDG_CONFIG_HOME/systemd/user` (default
-`~/.config/systemd/user`): `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this
-checkout, `KillMode=mixed`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the
-home in use: starting again changes neither), `After=network-online.target`. The serve options are checked as `serve`
-checks them (`--host`, `--port`, `--auth`, `--model`, `--thinking`, `--code-mode`, `--allowed-host`, `--home` made
-absolute, `--secure-cookie`; `--supervise` is always there). The unit gets this shell's `PATH` and the `PIAYN_*`
-settings set here, never a key: a key your `models.json` names as `$VAR` goes in with `systemctl --user edit piayn`
-(`[Service]`, `Environment=NAME=value`). A unit that is already there and differs is shown and kept unless `--force`.
-**piayn never runs `systemctl`**: it prints the next commands. `service uninstall [--force]` removes the unit (not while
-it is enabled; one piayn did not write only with `--force`).
+`bun link` (once, in the checkout) puts `piayn` in `~/.bun/bin`: a link to this checkout's `bin/piayn.ts`
+(`package.json` → `bin.piayn`); without it, write `bun bin/piayn.ts` where these say `piayn`. That file starts with
+`#!/usr/bin/env bun`, so `piayn` runs on the first `bun` on your `PATH`, and the unit records that Bun's absolute path:
+to have the service run on `/usr/local/bin/bun`, install with `/usr/local/bin/bun bin/piayn.ts service install …`.
 
-**Switching over** from a server you run by hand (in tmux, say): stop it first (Ctrl+C, and wait until the supervisor
-and the server have exited: while another piayn holds the home the service exits 3 and is not started again), run
-`service install` with the same options from the checkout you want to run, then `systemctl --user daemon-reload &&
-systemctl --user enable --now piayn` and check the address (`curl http://<host>:<port>/`). `loginctl enable-linger`
-keeps it running after you log out and starts it at boot (the install says so when lingering is off). **Undo**:
-`systemctl --user disable --now piayn && bun bin/piayn.ts service uninstall && systemctl --user daemon-reload`, then
-start it by hand as before.
+`service install [--force] [serve options]` goes to the end, saying each step:
 
-**Day to day**: `systemctl --user status piayn`; the log is `journalctl --user -u piayn -f` (no terminal shows it);
-`systemctl --user restart piayn` restarts the supervisor too, while Settings > General > **서버 다시 시작** restarts only
-the server (enough for new code in the checkout). To change the options: `service install --force …`, then
-`systemctl --user daemon-reload && systemctl --user restart piayn`.
+1. The serve options are checked as `serve` checks them (`--host`, `--port`, `--auth`, `--model`, `--thinking`,
+   `--code-mode`, `--allowed-host`, `--home` made absolute, `--secure-cookie`; `--supervise` is always there). While
+   another piayn holds the home the service would use (a server you run in tmux, say: the service would exit 3), it
+   stops before it writes anything: stop that one first (Ctrl+C, until the supervisor and the server have exited).
+2. It writes `piayn.service` (644) in `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`):
+   `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this checkout,
+   `KillMode=mixed`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the home in use:
+   starting again changes neither), `After=network-online.target`. The unit gets this shell's `PATH` and the `PIAYN_*`
+   settings set here, never a key: a key your `models.json` names as `$VAR` goes in with `systemctl --user edit piayn`
+   (`[Service]`, `Environment=NAME=value`). A unit piayn wrote is replaced and the lines that changed are shown;
+   another file of that name, or a link, only with `--force`.
+3. `systemctl --user daemon-reload`, and systemd must then load the unit from that file (when your user manager's
+   `XDG_CONFIG_HOME` differs from this shell's, it says so and stops).
+4. `systemctl --user enable --now piayn`; when it runs already, `enable` and (only if the unit changed) `restart`.
+5. It waits up to 30 s for the address to answer while the home's lock is held (another program on that port does not
+   count), then prints the address and the commands below. When it does not come up: why, systemd's status and the last
+   30 lines of its log, exit 1; the service stays installed and enabled (fix what the log says, then
+   `piayn service restart`).
+
+It does not run `loginctl enable-linger`, which keeps the service running after you log out and starts it at boot: it
+says so when lingering is off, and you run it yourself once (a setting of your account in systemd-logind, not of the
+service; it may ask for a password).
+
+**Day to day**: `piayn service status`, `piayn service logs [-f] [-n N]` (the last 200 lines, then what comes with
+`-f`), `piayn service stop` / `start` / `restart` (start and restart wait for the address as install does; a stopped
+service starts again at your next login or boot while it is enabled). They pass `systemctl`'s (or `journalctl`'s) exit
+code on; a service that is not installed is exit 1.
+
+**Updating piayn**: `git pull && bun install --frozen-lockfile` in the checkout, then Settings > General >
+**서버 다시 시작** or `piayn service restart`. As a service, the app's restart is the whole service's (Stage 6.7e, D363):
+the supervisor asks systemd to restart the unit (`systemctl --user --no-block restart piayn`, the one `systemctl` the
+server's side ever runs), so a new supervisor and a new Bun start from the unit; Settings says so. If systemd does not
+take it (or has not stopped the supervisor 30 s later), the supervisor starts the server again itself, as outside a
+service. **Changing the options**: `piayn service install <the options you want>` again. **Undo**:
+`piayn service uninstall` (`systemctl --user disable --now piayn`, the unit removed, `systemctl --user daemon-reload`,
+and `reset-failed` when it had failed; one piayn did not write only with `--force`), then start piayn by hand as before.
 
 **What the service adds**: every process the server starts is in the unit's cgroup, so all of them end when the unit
 stops or its supervisor dies, also the daemons a command started with `setsid`, which the reaper at start-up cannot
-reach. When the server exits to be started again (a restart, a crash), the supervisor stops what it left in the cgroup
-(SIGTERM, 3 s, SIGKILL) before it starts the new one, and says so once in the log ("running as the systemd service
-…"). It does that only as the unit's main process (`INVOCATION_ID`, `SYSTEMD_EXEC_PID` and its cgroup are checked),
-never in tmux or a login shell, whose cgroup holds your own processes. Stopping the unit (`systemctl --user stop`, a
-reboot) signals the supervisor only (`KillMode=mixed`): it stops the server, whose shutdown ends a running command (the
-agent sees that call as interrupted, as after a restart from the app), then stops what is left in the cgroup the same
-way, and systemd kills anything still there. If the supervisor itself dies (a crash, `kill -9`), systemd SIGKILLs the
-server and the rest at once (no graceful shutdown) and starts the unit again. A unit written before Stage 6.5l says
-`KillMode=control-group`, which
-signalled every process at once (a command could end with a signal, recorded as its result): `service install
---force` writes it again (then `systemctl --user daemon-reload`). A user manager has no `network-online.target`: a
-Tailscale address that is not up yet fails the start (exit 1) and `Restart=` tries again every 5 s.
+reach. When the server exits to be started again, the supervisor stops what it left in the cgroup (SIGTERM, 3 s,
+SIGKILL) first, and says so once in the log ("running as the systemd service …"). It does that only as the unit's main
+process (`INVOCATION_ID`, `SYSTEMD_EXEC_PID` and its cgroup are checked), never in tmux or a login shell, whose cgroup
+holds your own processes. Stopping the unit (`piayn service stop`, a reboot) signals the supervisor only
+(`KillMode=mixed`): it stops the server, whose shutdown ends a running command (the agent sees that call as
+interrupted, as after a restart from the app), then stops what is left in the cgroup the same way, and systemd kills
+anything still there. If the supervisor itself dies (a crash, `kill -9`), systemd SIGKILLs the server and the rest at
+once (no graceful shutdown) and starts the unit again 5 s later. A unit written before Stage 6.5l says
+`KillMode=control-group`, which signalled every process at once (a command could end with a signal, recorded as its
+result): `piayn service install` writes it again. A user manager has no `network-online.target`: a Tailscale address
+that is not up yet fails the start (exit 1) and `Restart=` tries again every 5 s.
 
 ## Providers and models
 

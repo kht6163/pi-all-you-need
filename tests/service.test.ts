@@ -527,6 +527,18 @@ describe("piayn service", () => {
     expect(code).toContain("--host 127.0.0.1");
   });
 
+  test("(Stage 6.7g) the guide and the four READMEs: one command (piayn service install, after bun link), no systemctl steps of the user's own, the restart after an update", () => {
+    const guide = readFileSync(join(ROOT, "GUIDE.md"), "utf8");
+    const section = guide.slice(guide.indexOf("### Running as a systemd user service"), guide.indexOf("## Providers and models"));
+    const install = `piayn service install --host <your Tailscale IP> --port ${SERVE_PORT}`;
+    for (const s of ["bun link", install, "piayn service status", "piayn service logs -f", "piayn service restart", "piayn service uninstall", "git pull && bun install --frozen-lockfile", "/usr/local/bin/bun bin/piayn.ts service install", "loginctl enable-linger", "systemctl --user edit piayn"]) expect([s, section.includes(s)]).toEqual([s, true]);
+    for (const s of ["**piayn never runs", "systemctl --user daemon-reload &&", "service install --force …`, then"]) expect([s, section.includes(s)]).toEqual([s, false]);
+    for (const f of ["README.md", "README.ko.md", "README.ja.md", "README.zh-CN.md"]) {
+      const r = readFileSync(join(ROOT, f), "utf8");
+      expect([f, r.includes(install), r.includes("piayn service restart"), r.includes("systemctl --user daemon-reload")]).toEqual([f, true, true, false]);
+    }
+  });
+
   test("help: `piayn help service` and `piayn service --help` list the subcommands and every option it passes on", () => {
     expect(COMMANDS).toContain("service");
     expect(earlyRequest(["service", "--help"])).toEqual({ help: "service" });

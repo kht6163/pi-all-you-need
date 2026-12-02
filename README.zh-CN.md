@@ -86,15 +86,14 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 
 `piayn --help` 会列出所有命令和选项（`piayn help serve` 只显示一个命令），`piayn --version` 会输出版本号、git 提交和 Bun 的版本。运行一次 `bun link` 即可使用 `piayn` 命令；在此之前，请使用 `bun bin/piayn.ts`。
 
-若要让它一直运行（开机时启动、崩溃后重启，piayn 启动的进程随 piayn 一起结束），请将它安装为 systemd 用户服务。piayn 只写入 unit 文件并打印接下来要运行的命令，从不自己运行 `systemctl`：
+若要让它一直运行（登录时启动，开启 linger 后开机即启动；崩溃后重启；piayn 启动的进程随 piayn 一起结束），请将它安装为 systemd 用户服务。一条命令即可写入 unit，让 systemd 加载、启用并启动它，并等待地址响应：
 
 ```bash
-bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # ~/.config/systemd/user/piayn.service
-systemctl --user daemon-reload && systemctl --user enable --now piayn
-journalctl --user -u piayn -f                                            # its log
+piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
+piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-如果有手动启动的服务器，请先停止它。详细说明和撤销方法见指南中的 [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service)（英文）。
+执行 `git pull && bun install --frozen-lockfile` 之后，用 设置 > 通用 > 重启服务器（或 `piayn service restart`）即可全部重启。详细说明和撤销方法见指南中的 [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service)（英文）。
 
 ## 配置
 

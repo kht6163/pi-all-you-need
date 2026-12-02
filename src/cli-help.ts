@@ -73,6 +73,9 @@ piayn service print [serve options]
   command you add to the unit, such as ExecStartPost=, is stopped then too; systemd SIGKILLs anything still there)
   and Restart=on-failure.
   It gets this shell's PATH and the PIAYN_* settings set here (no key: give those with systemctl --user edit piayn).
+  As a service, the app's restart (Settings > General > Restart server) restarts the whole service, the supervisor too.
+  bun link (once, in the checkout) gives the piayn command; it runs on the first bun on PATH, whose path the unit
+  records (to have /usr/local/bin/bun there: /usr/local/bin/bun bin/piayn.ts service install ...).
 
   install     one command to a running service: refused while another piayn uses the same home (stop it
               first); writes the unit (one piayn wrote is replaced and the changed lines shown; another file

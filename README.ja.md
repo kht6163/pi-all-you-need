@@ -86,15 +86,14 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 
 `piayn --help` はすべてのコマンドとオプションを一覧表示し (`piayn help serve` はひとつのコマンドだけを表示)、`piayn --version` はバージョン、git コミット、Bun のバージョンを表示します。一度 `bun link` を実行すると `piayn` コマンドが使えるようになります。それまでは `bun bin/piayn.ts` を使ってください。
 
-動かし続けるには (起動時に開始、クラッシュ後に再起動、piayn が起動したプロセスは piayn といっしょに終了)、systemd のユーザーサービスとしてインストールします。piayn が書くのは unit ファイルだけで、次に実行するコマンドを表示します (`systemctl` を自分では実行しません):
+動かし続けるには (ログイン時に開始、linger を有効にすれば起動時にも。クラッシュ後に再起動、piayn が起動したプロセスは piayn といっしょに終了)、systemd のユーザーサービスとしてインストールします。コマンドひとつで unit を書き、systemd に読み込ませて有効化・起動し、アドレスが応答するまで待ちます:
 
 ```bash
-bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # ~/.config/systemd/user/piayn.service
-systemctl --user daemon-reload && systemctl --user enable --now piayn
-journalctl --user -u piayn -f                                            # its log
+piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
+piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-手で起動したサーバーがあれば先に止めてください。詳しい内容と元に戻す方法は、ガイドの [Running as a systemd user service (英語)](GUIDE.md#running-as-a-systemd-user-service) にあります。
+`git pull && bun install --frozen-lockfile` のあとは、設定 > 一般 > サーバーを再起動 (または `piayn service restart`) ですべてを再起動できます。詳しい内容と元に戻す方法は、ガイドの [Running as a systemd user service (英語)](GUIDE.md#running-as-a-systemd-user-service) にあります。
 
 ## 設定
 

@@ -120,17 +120,18 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 version, the git commit and Bun's version. Run `bun link` once to get the `piayn` command. Until then, use
 `bun bin/piayn.ts`.
 
-To keep it running (started at boot, restarted after a crash, and every process it started stopped with it), install
-it as a systemd user service. piayn writes only the unit file and prints the commands; it never runs `systemctl`:
+To keep it running (started when you log in, or at boot with linger; restarted after a crash; every process it started
+stopped with it), install it as a systemd user service. One command writes the unit, has systemd load, enable and start
+it, and waits until the address answers:
 
 ```bash
-bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # ~/.config/systemd/user/piayn.service
-systemctl --user daemon-reload && systemctl --user enable --now piayn
-journalctl --user -u piayn -f                                            # its log
+piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
+piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-Stop a server you started by hand first. [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service)
-in the guide has the details and how to undo it.
+After `git pull && bun install --frozen-lockfile`, Settings > General > Restart server (or `piayn service restart`)
+restarts all of it. [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service) in the guide has
+the details and how to undo it.
 
 ## Configuration
 

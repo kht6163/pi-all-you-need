@@ -112,16 +112,17 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 `piayn --help`는 모든 명령과 옵션을 보여 주고(`piayn help serve`는 명령 하나만), `piayn --version`은 버전, git 커밋,
 Bun 버전을 출력해요. `bun link`를 한 번 실행하면 `piayn` 명령이 생겨요. 그전까지는 `bun bin/piayn.ts`를 쓰면 돼요.
 
-계속 돌게 하려면(부팅할 때 시작, 크래시 뒤 재시작, piayn이 띄운 프로세스는 piayn과 함께 종료) systemd 사용자 서비스로
-설치하세요. piayn은 unit 파일만 쓰고 할 명령을 보여 줄 뿐, `systemctl`을 직접 실행하지 않아요:
+계속 돌게 하려면(로그인할 때 시작, linger를 켜면 부팅할 때도. 크래시 뒤 재시작, piayn이 띄운 프로세스는 piayn과 함께
+종료) systemd 사용자 서비스로 설치하세요. 명령 하나가 unit을 쓰고, systemd가 읽어 켜고 시작하게 한 뒤, 주소가 답할 때까지
+기다려요:
 
 ```bash
-bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # ~/.config/systemd/user/piayn.service
-systemctl --user daemon-reload && systemctl --user enable --now piayn
-journalctl --user -u piayn -f                                            # its log
+piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
+piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-손으로 띄운 서버가 있으면 먼저 멈추세요. 자세한 내용과 되돌리는 법은 가이드의
+`git pull && bun install --frozen-lockfile` 뒤에는 설정 > 일반 > 서버 다시 시작(또는 `piayn service restart`)으로 전부
+다시 시작해요. 자세한 내용과 되돌리는 법은 가이드의
 [Running as a systemd user service(영어)](GUIDE.md#running-as-a-systemd-user-service)에 있어요.
 
 ## 설정
