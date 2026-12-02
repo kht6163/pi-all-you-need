@@ -265,15 +265,15 @@ describe("ProjectRunners: one helper pool for every project (Stage 6.4b)", () =>
     const PA = join(tmp, "psbA"), PB = join(tmp, "psbB");
     mkdirSync(PA, { recursive: true });
     mkdirSync(PB, { recursive: true });
-    const sbs = new ProjectRunners({ runDir: run, pgids: join(run, "pgids"), helperJs, hostHome: testHome, poolMax: 3, poolIdle: 1 });
+    const runners = new ProjectRunners({ runDir: run, pgids: join(run, "pgids"), helperJs, hostHome: testHome, poolMax: 3, poolIdle: 1 });
     try {
-      const a = sbs.get({ id: "paaaaaaaaaa", path: PA });
-      const b = sbs.get({ id: "pbbbbbbbbbb", path: PB });
+      const a = runners.get({ id: "paaaaaaaaaa", path: PA });
+      const b = runners.get({ id: "pbbbbbbbbbb", path: PB });
       expect(existsSync(join(run, "sh", "paaaaaaaaaa"))).toBe(true);
       expect(mode(join(run, "sh", "paaaaaaaaaa"))).toBe("700");
-      expect([a.fs === b.fs, a.fs === sbs.fs]).toEqual([true, true]);
+      expect([a.fs === b.fs, a.fs === runners.fs]).toEqual([true, true]);
       let peak = 0;
-      const watch = setInterval(() => { peak = Math.max(peak, sbs.helpers); }, 10);
+      const watch = setInterval(() => { peak = Math.max(peak, runners.helpers); }, 10);
       const calls = [
         a.fs.call("__sleep", [600]), a.fs.call("__sleep", [600]),
         b.fs.call("__sleep", [600]), b.fs.call("__sleep", [600]),
@@ -288,18 +288,18 @@ describe("ProjectRunners: one helper pool for every project (Stage 6.4b)", () =>
       const la = await a.fs.call("listDir", [PA]);
       const lb = await a.fs.call("listDir", [PB]);
       expect([la.ok, lb.ok]).toEqual([true, true]);
-      expect(sbs.pools).toBe(2);
+      expect(runners.pools).toBe(2);
       // a project released: its entry goes, the pool stays for the others
-      sbs.release("paaaaaaaaaa");
-      expect([sbs.pools, (await b.fs.call("listDir", [PB])).ok]).toEqual([1, true]);
+      runners.release("paaaaaaaaaa");
+      expect([runners.pools, (await b.fs.call("listDir", [PB])).ok]).toEqual([1, true]);
     } finally {
-      const pids = sbs.helperPids();
-      sbs.stop();
+      const pids = runners.helperPids();
+      runners.stop();
       const isAlive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
       for (const end = Date.now() + 3000; pids.some(isAlive) && Date.now() < end; ) await Bun.sleep(20);
       const alive = pids.filter(isAlive);
       expect(alive).toEqual([]);
-      expect(sbs.helpers).toBe(0);
+      expect(runners.helpers).toBe(0);
     }
   }, 60000);
 });

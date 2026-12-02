@@ -88,7 +88,7 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
       // the session's Archify folder on the server (Stage 3.9m: an artifact's Preview and links, local or remote project)
       const own = archify.viewTarget(conv.id, path);
       const p = own ? undefined : projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = own ?? { sb: backends.get(p!), root: p!.path, cwd: await sessionFolder(agent, conv, p!.path, remotePaths(p!)) };
+      const target = own ?? { runner: backends.get(p!), root: p!.path, cwd: await sessionFolder(agent, conv, p!.path, remotePaths(p!)) };
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
       if (verb === "download") {
         const key = own ? `archify:${conv.id}` : `project:${p!.id}`;
@@ -136,7 +136,7 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const cwd = await sessionFolder(agent, conv, p.path, remotePaths(p));
-      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: backends.get(p), root: p.path, cwd });
+      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { runner: backends.get(p), root: p.path, cwd });
       if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
       return json(200, maskDeep(filterFiles(list, q)));
     } catch (e) {

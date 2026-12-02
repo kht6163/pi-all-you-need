@@ -61,15 +61,15 @@ describe("a local project's runner is its backend", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
-  afterAll(() => sbs.stop());
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
+  afterAll(() => runners.stop());
   const P = join(tmp, "sbproj");
   mkdirSync(P, { recursive: true });
   const proj = { id: "pbackendaaa", path: P };
 
   test("Backends.get gives the runner itself: kind local, node:local, run() in its folder, the helper pool", async () => {
-    const b = new Backends(sbs).get(proj);
-    expect(b).toBe(sbs.get(proj));
+    const b = new Backends(runners).get(proj);
+    expect(b).toBe(runners.get(proj));
     expect([b.kind, b.envId, b.root]).toEqual(["local", "node:local", P]);
     expect((await b.run(["pwd"])).stdout).toBe(`${P}\n`);
     expect(await b.fs.call("writeFile", [join(P, "w.txt"), "via the helper"])).toMatchObject({ ok: true });
@@ -122,23 +122,23 @@ function fakeBackend(o: { files?: Record<string, string>; dirs?: string[]; kinds
 describe("the modules go through the backend only (a fake one whose root is not on this machine)", () => {
   test("the viewer and the Files tile read what the backend's helper says, confined by its locate", async () => {
     const { b, calls } = fakeBackend({ files: { [`${FAKE_ROOT}/README.md`]: "# remote\n", [`${FAKE_ROOT}/src/a.ts`]: "x" }, dirs: [`${FAKE_ROOT}/src`] });
-    const v = await viewFile({ sb: b, root: FAKE_ROOT }, "README.md");
+    const v = await viewFile({ runner: b, root: FAKE_ROOT }, "README.md");
     expect(v).toMatchObject({ kind: "text", path: `${FAKE_ROOT}/README.md`, display: "README.md", text: "# remote\n" });
-    const d = await viewFile({ sb: b, root: FAKE_ROOT }, "src");
+    const d = await viewFile({ runner: b, root: FAKE_ROOT }, "src");
     expect(d).toMatchObject({ kind: "dir", entries: [{ name: "a.ts", dir: false }], parent: FAKE_ROOT });
-    await expect(viewFile({ sb: b, root: FAKE_ROOT }, "/etc/passwd")).rejects.toMatchObject({ status: 403, code: "outside_project" });
-    await expect(viewFile({ sb: b, root: FAKE_ROOT }, "~/x")).rejects.toMatchObject({ status: 403 });
-    const t = await listTree({ sb: b, root: FAKE_ROOT }, "");
+    await expect(viewFile({ runner: b, root: FAKE_ROOT }, "/etc/passwd")).rejects.toMatchObject({ status: 403, code: "outside_project" });
+    await expect(viewFile({ runner: b, root: FAKE_ROOT }, "~/x")).rejects.toMatchObject({ status: 403 });
+    const t = await listTree({ runner: b, root: FAKE_ROOT }, "");
     expect(t.entries.map((e: any) => e.name).sort()).toEqual(["README.md", "src"]);
     expect(calls.every((c) => String(c.a[0]).startsWith(FAKE_ROOT))).toBe(true);
   });
 
   test("@ files: git through the backend's run, else the helper walk", async () => {
     const { b, runs } = fakeBackend({ files: { [`${FAKE_ROOT}/x.txt`]: "x" }, run: (argv) => ({ code: argv.includes("ls-files") ? 0 : 1, stdout: argv.includes("ls-files") ? "x.txt\0y/z.ts\0" : "", stderr: "", truncated: false, timedOut: false }) });
-    const l = await listFiles({ sb: b, root: FAKE_ROOT });
+    const l = await listFiles({ runner: b, root: FAKE_ROOT });
     expect([l.source, l.files]).toEqual(["git", ["x.txt", "y/z.ts"]]);
     expect(runs[0]!.argv[0]).toBe("git");
-    const w = await listFiles({ sb: fakeBackend({ files: { [`${FAKE_ROOT}/only.txt`]: "o" } }).b, root: FAKE_ROOT });
+    const w = await listFiles({ runner: fakeBackend({ files: { [`${FAKE_ROOT}/only.txt`]: "o" } }).b, root: FAKE_ROOT });
     expect([w.source, w.files]).toEqual(["walk", ["only.txt"]]);
   });
 

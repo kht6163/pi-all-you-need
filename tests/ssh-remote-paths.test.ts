@@ -92,14 +92,14 @@ describe("the win32 path flavor", () => {
 
   test("the viewer, the Files tile and @ files on a Windows root: paths joined and shown the Windows way, \"/\" for the browser", async () => {
     const { b, calls } = winBackend({ files: { [`${ROOT}\\Sub\\A.txt`]: "on windows\n", [`${ROOT}\\top.md`]: "# t\n" }, dirs: [`${ROOT}\\Sub`] });
-    const v = await viewFile({ sb: b, root: ROOT }, "sub\\a.txt");
+    const v = await viewFile({ runner: b, root: ROOT }, "sub\\a.txt");
     expect(v).toMatchObject({ kind: "text", path: `${ROOT}\\Sub\\A.txt`, display: "Sub/A.txt", lang: "txt", text: "on windows\n" });
-    const d = await viewFile({ sb: b, root: ROOT }, "Sub");
+    const d = await viewFile({ runner: b, root: ROOT }, "Sub");
     expect(d).toMatchObject({ kind: "dir", display: "Sub", parent: ROOT, entries: [{ name: "A.txt", dir: false }] });
-    await expect(viewFile({ sb: b, root: ROOT }, "C:\\Windows\\win.ini")).rejects.toMatchObject({ status: 403, code: "outside_project" });
-    const t = await listTree({ sb: b, root: ROOT }, "Sub");
+    await expect(viewFile({ runner: b, root: ROOT }, "C:\\Windows\\win.ini")).rejects.toMatchObject({ status: 403, code: "outside_project" });
+    const t = await listTree({ runner: b, root: ROOT }, "Sub");
     expect([t.path, t.entries.map((e: any) => e.name)]).toEqual(["Sub", ["A.txt"]]);
-    const files = await listFiles({ sb: b, root: ROOT });
+    const files = await listFiles({ runner: b, root: ROOT });
     expect([files.source, files.files]).toEqual(["walk", ["top.md", "Sub/A.txt"]]); // (nearest folders first)
     expect(calls.every((c) => typeof c.a[0] !== "string" || /^C:\\/i.test(c.a[0] as string))).toBe(true);
   });

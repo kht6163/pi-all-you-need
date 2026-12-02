@@ -42,7 +42,7 @@ const tmp = tmpHome("piayn-wt-left-");
 const hostGit = hostGitFor(join(tmp, "fake-home"));
 mkdirSync(join(tmp, "fake-home"), { recursive: true });
 // a local project's backend for dropClaim (at module scope, before any describe: it registers an afterAll)
-const runner = await testHostRunner(join(tmp, "runner"));
+const host = await testHostRunner(join(tmp, "runner"));
 
 /** The names under <root>/.piayn/worktrees (folders and claims), sorted. */
 const entries = (root: string) => (existsSync(join(root, ".piayn", "worktrees")) ? readdirSync(join(root, ".piayn", "worktrees")).sort() : []);
@@ -244,7 +244,7 @@ describe("claims over a local project's backend", () => {
 
   /** The runner's workspace (the backend's root) a repository with a commit. */
   const repoRoot = () => {
-    const root = runner.ws;
+    const root = host.ws;
     if (!existsSync(join(root, ".git"))) {
       hostGit(root, ["init", "-q"]);
       writeFileSync(join(root, "a.txt"), "one\n");
@@ -260,7 +260,7 @@ describe("claims over a local project's backend", () => {
     hostGit(root, ["worktree", "add", "-q", "-b", "piayn/21", wt(root, "21"), "HEAD"]);
     hostGit(wt(root, "21"), ["commit", "-q", "--allow-empty", "-m", "the session's own"]);
     const a = claimed(root, "21", "21");
-    const da = await dropClaim(runner.sb, root, "21", a);
+    const da = await dropClaim(host.runner, root, "21", a);
     expect([(da as any).removed, (da as any).kept, dropText(da)]).toEqual([["the folder"], ["the branch piayn/21 (commits of its own)"], "removed the folder; kept the branch piayn/21 (commits of its own)"]);
     expect([existsSync(wt(root, "21")), branches(root)]).toEqual([false, ["piayn/21"]]);
     // the claimed folder a worktree on another branch (the user's), or a plain folder: they stay; the claimed branch
@@ -270,7 +270,7 @@ describe("claims over a local project's backend", () => {
     hostGit(root, ["worktree", "add", "-q", "-b", "piayn/24", join(root, "elsewhere"), "HEAD"]);
     const [b, c2, d] = [claimed(root, "22", "22"), claimed(root, "23", "23-2"), claimed(root, "24", "24")];
     mkdirSync(wt(root, "23-2"));
-    expect([await dropClaim(runner.sb, root, "22", b), await dropClaim(runner.sb, root, "23", c2), await dropClaim(runner.sb, root, "24", d)].map((x: any) => [x.removed, x.kept])).toEqual([
+    expect([await dropClaim(host.runner, root, "22", b), await dropClaim(host.runner, root, "23", c2), await dropClaim(host.runner, root, "24", d)].map((x: any) => [x.removed, x.kept])).toEqual([
       [[], [`the folder ${wt(root, "22")} (not that worktree)`]],
       [[], [`the folder ${wt(root, "23-2")} (not that worktree)`]],
       [[], ["the branch piayn/24 (checked out)"]],
@@ -283,13 +283,13 @@ describe("claims over a local project's backend", () => {
     const mine = newClaim();
     claimed(root, "26", "26", { nonce: mine, branch: "main" });
     writeFileSync(claimPath(POSIX_PATHS, root, "27"), `${JSON.stringify({ session: "27", nonce: mine, path: wt(root, "27"), branch: "piayn/27" })}\n${" ".repeat(5000)}`);
-    expect([await dropClaim(runner.sb, root, "25", mine), await dropClaim(runner.sb, root, "26", mine), await dropClaim(runner.sb, root, "27", mine)]).toEqual([{ claim: undefined }, { claim: undefined }, { claim: undefined }]);
+    expect([await dropClaim(host.runner, root, "25", mine), await dropClaim(host.runner, root, "26", mine), await dropClaim(host.runner, root, "27", mine)]).toEqual([{ claim: undefined }, { claim: undefined }, { claim: undefined }]);
     expect([existsSync(join(wt(root, "25"), "a.txt")), branches(root).filter((b) => /^piayn\/2\d$/.test(b)), entries(root).filter((e) => /^\.claim-2\d$/.test(e))]).toEqual([true, ["piayn/21", "piayn/24", "piayn/25"], [".claim-25", ".claim-26", ".claim-27"]]);
-    expect((await dropClaim(runner.sb, root, "25", other)).claim).toMatchObject({ nonce: other });
+    expect((await dropClaim(host.runner, root, "25", other)).claim).toMatchObject({ nonce: other });
     expect([existsSync(wt(root, "25")), branches(root).filter((b) => /^piayn\/2\d$/.test(b))]).toEqual([false, ["piayn/21", "piayn/24"]]);
-    expect(await dropClaim(runner.sb, root, "30", newClaim())).toEqual({ claim: undefined });
-    await expect(dropClaim(runner.sb, root, "7/../8", newClaim())).rejects.toThrow("bad claim");
-    await expect(dropClaim(runner.sb, root, "7", "ABC")).rejects.toThrow("bad claim");
+    expect(await dropClaim(host.runner, root, "30", newClaim())).toEqual({ claim: undefined });
+    await expect(dropClaim(host.runner, root, "7/../8", newClaim())).rejects.toThrow("bad claim");
+    await expect(dropClaim(host.runner, root, "7", "ABC")).rejects.toThrow("bad claim");
   }, 30_000);
 
   test("createWorktree with a claim: the folder and the branch share the name its claim reserves (another make's claim of a name: the next one); a failed make drops only its own; the release", async () => {
@@ -300,10 +300,10 @@ describe("claims over a local project's backend", () => {
     claimed(root, "40", "40");
     hostGit(root, ["branch", "piayn/40-2"]);
     const n = newClaim();
-    const made = await createWorktree(runner.sb, root, "40", root, { claim: n });
+    const made = await createWorktree(host.runner, root, "40", root, { claim: n });
     expect([made.worktree.path, made.worktree.branch]).toEqual([wt(root, "40-3"), "piayn/40-3"]);
     expect(JSON.parse(readFileSync(claimPath(POSIX_PATHS, root, "40-3"), "utf8"))).toEqual({ session: "40", nonce: n, path: wt(root, "40-3"), branch: "piayn/40-3" });
-    await releaseClaim(runner.sb, root, "40", made.worktree);
+    await releaseClaim(host.runner, root, "40", made.worktree);
     expect(mine(entries(root))).toEqual([".claim-40", "40-3"]);
     // a make that fails at git worktree add (a smudge filter that fails): its branch goes, the other make's claim stays
     writeFileSync(join(root, ".gitattributes"), "*.txt filter=x\n");
@@ -312,10 +312,10 @@ describe("claims over a local project's backend", () => {
     hostGit(root, ["config", "filter.x.smudge", "false"]);
     hostGit(root, ["config", "filter.x.required", "true"]);
     const said: [string, boolean][] = [];
-    await expect(createWorktree(runner.sb, root, "41", root, { claim: newClaim(), dropped: (t, done) => said.push([t, done]) })).rejects.toThrow("git worktree add failed");
+    await expect(createWorktree(host.runner, root, "41", root, { claim: newClaim(), dropped: (t, done) => said.push([t, done]) })).rejects.toThrow("git worktree add failed");
     expect([said, mine(branches(root)), mine(entries(root))]).toEqual([[["removed the branch piayn/41", true]], ["piayn/40-2", "piayn/40-3"], [".claim-40", "40-3"]]);
     // not now (an SSH host not connected): the claim stays for later
-    await expect(createWorktree(runner.sb, root, "42", root, { claim: newClaim(), dropWith: () => undefined, dropped: (t, done) => said.push([t, done]) })).rejects.toThrow("git worktree add failed");
+    await expect(createWorktree(host.runner, root, "42", root, { claim: newClaim(), dropWith: () => undefined, dropped: (t, done) => said.push([t, done]) })).rejects.toThrow("git worktree add failed");
     expect([said.at(-1), mine(branches(root)), mine(entries(root))]).toEqual([["not dropped (the host is not connected)", false], ["piayn/40-2", "piayn/40-3", "piayn/42"], [".claim-40", ".claim-42", "40-3"]]);
   }, 30_000);
 

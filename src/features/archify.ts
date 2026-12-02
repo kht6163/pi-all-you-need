@@ -152,7 +152,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
       if (!/^\d+$/.test(String(conversationId)) || typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return undefined;
       const dir = folderOf(conversationId), rel = relative(dir, resolve(path));
       if (rel.startsWith("..") || isAbsolute(rel)) return undefined;
-      return { sb: { fs: deps.runners.fs, locate: (o) => localLocate(dir, o) }, root: dir };
+      return { runner: { fs: deps.runners.fs, locate: (o) => localLocate(dir, o) }, root: dir };
     },
   };
 }

@@ -228,7 +228,7 @@ export type PushDeps = {
   /** The session (a PushError / coded error when there is none). */
   session(sid: string): Promise<PushSession>;
   /** The session's folder: its project's backend and cwd (PiP's: project_unavailable). */
-  folderOf(sid: string): Promise<Pick<BranchFolder, "pid" | "sb" | "cwd">>;
+  folderOf(sid: string): Promise<Pick<BranchFolder, "pid" | "runner" | "cwd">>;
   /** $PIAYN_HOME/data (data/push.json). */
   dataDir: string;
   log?: (line: string) => void;
@@ -251,7 +251,7 @@ type Preview = {
   pushing?: boolean;
 };
 type Stage1 = {
-  session: PushSession; f: Pick<BranchFolder, "pid" | "sb" | "cwd">; branch: string; remote: "origin" | "upstream"; remotes: string[];
+  session: PushSession; f: Pick<BranchFolder, "pid" | "runner" | "cwd">; branch: string; remote: "origin" | "upstream"; remotes: string[];
   repo: string; private: boolean; defaultBranch: string; target: "same" | "first" | "changed"; previousRepo?: string; rec?: Target;
 };
 
@@ -379,7 +379,7 @@ export function createPush(d: PushDeps): Push {
 
   // ---- the project's git (the agent's repository: only ever project-runner.ts git(), in the session's folder)
   const sbGit = (f: Stage1["f"], args: string[], signal?: AbortSignal, more: { timeoutMs?: number; maxBytes?: number; stdoutTo?: string } = {}) =>
-    projectGit(f.sb, f.cwd, args, { env: { GIT_NO_LAZY_FETCH: "1" }, net: false, timeoutMs: more.timeoutMs ?? 10_000, maxBytes: more.maxBytes ?? 4096, signal, ...(more.stdoutTo ? { stdoutTo: more.stdoutTo } : {}) });
+    projectGit(f.runner, f.cwd, args, { env: { GIT_NO_LAZY_FETCH: "1" }, net: false, timeoutMs: more.timeoutMs ?? 10_000, maxBytes: more.maxBytes ?? 4096, signal, ...(more.stdoutTo ? { stdoutTo: more.stdoutTo } : {}) });
 
   // ---- stage 1
   const stage1 = async (sid: string, remoteWanted: "origin" | "upstream" | undefined, signal: AbortSignal | undefined, consume: boolean): Promise<Stage1> => {

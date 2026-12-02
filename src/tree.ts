@@ -41,8 +41,8 @@ export type TreeFolder = { path: string; entries: TreeEntry[]; truncated: boolea
 export class TreeError extends Refusal {
   constructor(status: number, code: string, message: string) { super(code, status, message); }
 }
-/** sb: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
-export type TreeTarget = { sb: ProjectBackend; root: string; cwd?: string };
+/** runner: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+export type TreeTarget = { runner: ProjectBackend; root: string; cwd?: string };
 
 /** The relative folder path the browser sent, made plain ("a/b"; "" for the session's folder). Throws TreeError 400 / 403. */
 export function treePath(path: unknown): string {
@@ -56,12 +56,12 @@ export function treePath(path: unknown): string {
 }
 
 /** Which of `names` (entries of the folder `dirAt`, folders with a trailing "/") git ignores; undefined outside git. */
-async function ignoredNames(sb: ProjectBackend, dirAt: string, names: string[]): Promise<Set<string> | undefined> {
+async function ignoredNames(runner: ProjectBackend, dirAt: string, names: string[]): Promise<Set<string> | undefined> {
   let r;
   try {
     // check-ignore refuses the literal-pathspec mode git() sets ("pathspec magic not supported"): off for this read,
     // with every name written "./<name>" so none is read as magic (":(top)..."); git echoes each ignored one as given
-    r = await git(sb, dirAt, ["check-ignore", "-z", "--stdin"], { stdin: names.map((n) => `./${n}\0`).join(""), env: { GIT_LITERAL_PATHSPECS: "0" }, timeoutMs: IGNORE_MS, maxBytes: IGNORE_BYTES });
+    r = await git(runner, dirAt, ["check-ignore", "-z", "--stdin"], { stdin: names.map((n) => `./${n}\0`).join(""), env: { GIT_LITERAL_PATHSPECS: "0" }, timeoutMs: IGNORE_MS, maxBytes: IGNORE_BYTES });
   } catch { return undefined; }
   // cut short (out of time, or more output than kept): git was reading the names, so this is a repository; nothing is
   // taken as ignored (git rules, only .git hidden), rather than the non-git rule that would hide dot entries as well
@@ -77,20 +77,20 @@ async function ignoredNames(sb: ProjectBackend, dirAt: string, names: string[]):
 /** One folder of the session's folder, as TreeFolder says. `all`: list the hidden entries too (marked `ignored`). */
 export async function listTree(o: TreeTarget, path: unknown, all = false): Promise<TreeFolder> {
   const rel = treePath(path);
-  const { real, rootReal, cwdReal } = await confinedPath(o.sb, o.cwd, rel, (why) =>
+  const { real, rootReal, cwdReal } = await confinedPath(o.runner, o.cwd, rel, (why) =>
     why === "gone" ? new TreeError(404, "no_such_file", "the project folder is gone")
     : why === "outside" ? new TreeError(403, "outside_project", "path outside the session folder")
     : new TreeError(404, "no_such_file", "no such folder"));
   // the session's folder or below it: a link (or a worktree's own "..") into the rest of the project is refused too
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
-  const P = o.sb.path ?? POSIX_PATHS;
+  const P = o.runner.path ?? POSIX_PATHS;
   if (P === POSIX_PATHS ? real !== cwdReal && !real.startsWith(cwdReal + "/") : !P.within(real, cwdReal)) throw new TreeError(403, "outside_project", "path outside the session folder");
   // paths as the backend spells them: the root's own path (the same as the real one unless that path has a symlink)
   const at = mapInto(P, rootReal, o.root);
-  const st = await o.sb.fs.call("fileInfo", [at(real)]);
+  const st = await o.runner.fs.call("fileInfo", [at(real)]);
   if (!st?.ok) throw new TreeError(404, "no_such_file", "no such folder");
   if (st.value?.kind !== "directory") throw new TreeError(400, "not_a_folder", "not a folder");
-  const r = await o.sb.fs.call("listDir", [at(real)]);
+  const r = await o.runner.fs.call("listDir", [at(real)]);
   // a folder the server may not read (EACCES / EPERM: the helper's permission_denied) is a 403 with its own code, not a
   // missing folder: the tree shows why instead of forgetting it (Stage 4.7r, D230; after pi-pocket (MIT) cd013d55)
   if (r?.error?.code === "permission_denied") throw new TreeError(403, "folder_no_access", "the server cannot read this folder");
@@ -101,7 +101,7 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
   let truncated = false;
   if (raw.length > TREE_SCAN) { raw = raw.slice(0, TREE_SCAN); truncated = true; }
   const atTop = real === rootReal;
-  const ignored = raw.length ? await ignoredNames(o.sb, at(real), raw.map((e) => (e.dir ? `${e.name}/` : e.name))) : undefined;
+  const ignored = raw.length ? await ignoredNames(o.runner, at(real), raw.map((e) => (e.dir ? `${e.name}/` : e.name))) : undefined;
   const gitRules = ignored !== undefined;
   const hide = (e: TreeEntry) => e.name === ".git" || (atTop && e.name === ".piayn")
     || (gitRules ? ignored!.has(e.name) : e.name.startsWith(".") || (e.dir && WALK_SKIP.has(e.name)));

@@ -20,7 +20,7 @@ writeFileSync(join(R, "sub", "a.txt"), "a\n");
 symlinkSync(tmp, join(R, "out"));
 const calls: string[] = [];
 /** A backend that locates through the real confiner and answers the helper's calls by path (records them). */
-const sb = (gone = false) => ({
+const runner = (gone = false) => ({
   locate: async (o: { cwd?: string; tilde?: boolean }) => { if (gone) throw new Error("root_missing"); return localLocate(R, o); },
   fs: {
     call: async (op: string, args: any[]) => {
@@ -38,13 +38,13 @@ describe("path mapping and confinement", () => {
   test("tree and view: the same refusals as before, each its own words", async () => {
     const got: Record<string, unknown> = {};
     for (const [name, path, gone] of [["root", "", false], ["sub", "sub", false], ["link out", "out", false], ["dot dot", "..", false], ["missing", "nope", false], ["gone", "", true]] as const) {
-      got[`tree ${name}`] = await outcome(listTree({ sb: sb(gone), root: R }, path));
-      got[`view ${name}`] = await outcome(viewFile({ sb: sb(gone), root: R }, path));
+      got[`tree ${name}`] = await outcome(listTree({ runner: runner(gone), root: R }, path));
+      got[`view ${name}`] = await outcome(viewFile({ runner: runner(gone), root: R }, path));
     }
     // a session folder below the root: tree refuses the rest of the project, view does not
-    got["tree above the session"] = await outcome(listTree({ sb: sb(), root: R, cwd: join(R, "sub") }, ".."));
-    got["view above the session"] = await outcome(viewFile({ sb: sb(), root: R, cwd: join(R, "sub") }, ".."));
-    got["tree deep"] = await outcome(listTree({ sb: sb(), root: R, cwd: join(R, "sub") }, "deep"));
+    got["tree above the session"] = await outcome(listTree({ runner: runner(), root: R, cwd: join(R, "sub") }, ".."));
+    got["view above the session"] = await outcome(viewFile({ runner: runner(), root: R, cwd: join(R, "sub") }, ".."));
+    got["tree deep"] = await outcome(listTree({ runner: runner(), root: R, cwd: join(R, "sub") }, "deep"));
     expect(got).toEqual({
       "tree root": { ok: "" }, "view root": { ok: "." },
       "tree sub": { ok: "sub" }, "view sub": { ok: "sub" },

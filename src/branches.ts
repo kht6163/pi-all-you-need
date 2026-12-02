@@ -69,19 +69,19 @@ const UPSTREAM_MS = 5_000;
 const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
   r.timedOut ? "timed out" : maskClip((r.stderr || r.stdout || `exit ${r.code}`).split("\n").filter((l) => !/^\s*hint:/.test(l)).join(" ").replace(/^(?:error|fatal): /, "").trim().replace(/\s+/g, " "), 300);
 
-const run = (sb: ProjectBackend, cwd: string, args: string[]) => git(sb, cwd, args, { timeoutMs: GIT_MS });
+const run = (runner: ProjectBackend, cwd: string, args: string[]) => git(runner, cwd, args, { timeoutMs: GIT_MS });
 
 /** The folder must be the top of its own repository (as the header reads it), else BranchError 400 branch_unavailable. */
-async function checkFolder(sb: ProjectBackend, cwd: string): Promise<void> {
-  const top = await run(sb, cwd, ["rev-parse", "--show-toplevel"]);
+async function checkFolder(runner: ProjectBackend, cwd: string): Promise<void> {
+  const top = await run(runner, cwd, ["rev-parse", "--show-toplevel"]);
   if (top.code !== 0 || top.stdout.trim() !== cwd) throw new BranchError(400, "branch_unavailable", "this session's folder is not the top of a git repository", { reason: "not_git" });
 }
 
 /** What the folder has checked out: its branch (one with no commits yet too), else the commit (7 characters). */
-async function headIn(sb: ProjectBackend, cwd: string): Promise<Head | undefined> {
-  const ref = await run(sb, cwd, ["symbolic-ref", "-q", "--short", "HEAD"]);
+async function headIn(runner: ProjectBackend, cwd: string): Promise<Head | undefined> {
+  const ref = await run(runner, cwd, ["symbolic-ref", "-q", "--short", "HEAD"]);
   if (ref.code === 0 && ref.stdout.trim()) return { branch: ref.stdout.trim() };
-  const sha = await run(sb, cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  const sha = await run(runner, cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   return sha.code === 0 && /^[0-9a-f]{40,64}$/.test(sha.stdout.trim()) ? { detached: sha.stdout.trim().slice(0, 7) } : undefined;
 }
 
@@ -98,9 +98,9 @@ export function elsewhereOf(root: string, path: string): Elsewhere {
 }
 
 /** `git for-each-ref` of refs/heads with NUL-ended fields: name, time, subject, worktree path. */
-async function localRefs(sb: ProjectBackend, cwd: string, ref = "refs/heads"): Promise<{ name: string; at: number; subject: string; worktree: string }[]> {
+async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs/heads"): Promise<{ name: string; at: number; subject: string; worktree: string }[]> {
   const fields = ["%(refname)", "%(committerdate:unix)", "%(subject)", "%(worktreepath)"];
-  const r = await run(sb, cwd, ["for-each-ref", "--sort=-committerdate", `--format=${fields.join("%00")}%00`, ref]);
+  const r = await run(runner, cwd, ["for-each-ref", "--sort=-committerdate", `--format=${fields.join("%00")}%00`, ref]);
   if (r.code !== 0) throw new BranchError(409, "switch_failed", `git for-each-ref failed: ${why(r)}`);
   const values = r.stdout.split("\0"), out = [];
   for (let i = 0; i + fields.length <= values.length; i += fields.length) {
@@ -114,8 +114,8 @@ async function localRefs(sb: ProjectBackend, cwd: string, ref = "refs/heads"): P
 }
 
 /** Tracked files with uncommitted changes (staged or not) in the folder. */
-async function changedCount(sb: ProjectBackend, cwd: string): Promise<number> {
-  const r = await run(sb, cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
+async function changedCount(runner: ProjectBackend, cwd: string): Promise<number> {
+  const r = await run(runner, cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
   if (r.code !== 0) throw new BranchError(409, "switch_failed", `git status failed: ${why(r)}`);
   return parseStatus(r.stdout).length;
 }
@@ -126,19 +126,19 @@ async function changedCount(sb: ProjectBackend, cwd: string): Promise<number> {
  * counts are as of the last fetch someone ran) and no network. undefined, not an error, for a detached HEAD, a branch
  * with no commits or no upstream, an upstream whose ref is gone, a count over UPSTREAM_MS.
  */
-async function upstreamOf(sb: ProjectBackend, cwd: string): Promise<Upstream | undefined> {
-  const name = await git(sb, cwd, ["rev-parse", "--verify", "--quiet", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { timeoutMs: UPSTREAM_MS });
+async function upstreamOf(runner: ProjectBackend, cwd: string): Promise<Upstream | undefined> {
+  const name = await git(runner, cwd, ["rev-parse", "--verify", "--quiet", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { timeoutMs: UPSTREAM_MS });
   const up = name.stdout.trim();
   if (name.code !== 0 || !up || up.includes("\n")) return undefined;
-  const n = await git(sb, cwd, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"], { timeoutMs: UPSTREAM_MS });
+  const n = await git(runner, cwd, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"], { timeoutMs: UPSTREAM_MS });
   const m = /^(\d+)\s+(\d+)\s*$/.exec(n.stdout);
   return n.code === 0 && m ? { name: up, ahead: Number(m[1]), behind: Number(m[2]) } : undefined;
 }
 
 /** The folder `cwd` (the session's: its worktree or `root`)'s local branches, for the picker. */
-export async function listBranches(sb: ProjectBackend, root: string, cwd: string): Promise<BranchList> {
-  await checkFolder(sb, cwd);
-  const [head, refs, changed, upstream] = await Promise.all([headIn(sb, cwd), localRefs(sb, cwd), changedCount(sb, cwd), upstreamOf(sb, cwd)]);
+export async function listBranches(runner: ProjectBackend, root: string, cwd: string): Promise<BranchList> {
+  await checkFolder(runner, cwd);
+  const [head, refs, changed, upstream] = await Promise.all([headIn(runner, cwd), localRefs(runner, cwd), changedCount(runner, cwd), upstreamOf(runner, cwd)]);
   const own = head && "branch" in head ? head.branch : undefined;
   const all: LocalBranch[] = refs.map((b) => {
     const current = b.name === own;
@@ -156,10 +156,10 @@ export async function listBranches(sb: ProjectBackend, root: string, cwd: string
  * `@{-1}` to the branch checked out before), "@" alone (git takes it, but reads it as HEAD: a branch of that name could
  * never be switched back to).
  */
-export async function checkBranchName(sb: ProjectBackend, cwd: string, name: unknown): Promise<string> {
+export async function checkBranchName(runner: ProjectBackend, cwd: string, name: unknown): Promise<string> {
   const bad = () => new BranchError(400, "bad_branch", "that is not a valid branch name");
   if (typeof name !== "string" || name === "" || name.length > BRANCH_NAME_MAX || name.startsWith("-") || /[\x00-\x20\x7f]/.test(name) || name.includes("@{") || name === "@") throw bad();
-  const r = await run(sb, cwd, ["check-ref-format", "--branch", name]);
+  const r = await run(runner, cwd, ["check-ref-format", "--branch", name]);
   if (r.code !== 0 || r.stdout.trim() !== name) throw bad();
   return name;
 }
@@ -171,25 +171,25 @@ export type SwitchResult = { from?: Head; to: string; created: boolean; changed:
  * made from HEAD. A switch to the branch it has is no change. The caller holds the session lock and checked that no
  * session works in the folder.
  */
-export async function switchBranch(sb: ProjectBackend, root: string, cwd: string, o: { name: unknown; create?: boolean }): Promise<SwitchResult> {
-  await checkFolder(sb, cwd);
-  const name = await checkBranchName(sb, cwd, o.name);
-  const from = await headIn(sb, cwd);
-  const exists = (await run(sb, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0;
+export async function switchBranch(runner: ProjectBackend, root: string, cwd: string, o: { name: unknown; create?: boolean }): Promise<SwitchResult> {
+  await checkFolder(runner, cwd);
+  const name = await checkBranchName(runner, cwd, o.name);
+  const from = await headIn(runner, cwd);
+  const exists = (await run(runner, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0;
   const fromField = from ? { from } : {};
   if (o.create) {
     if (exists || (from && "branch" in from && from.branch === name)) throw new BranchError(409, "branch_exists", "a branch with that name exists already");
-    const r = await run(sb, cwd, ["switch", "-q", "-c", name]);
+    const r = await run(runner, cwd, ["switch", "-q", "-c", name]);
     if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
     return { ...fromField, to: name, created: true, changed: true };
   }
   if (from && "branch" in from && from.branch === name) return { ...fromField, to: name, created: false, changed: false };
   if (!exists) throw new BranchError(404, "no_such_branch", "there is no such branch");
-  const [ref] = await localRefs(sb, cwd, `refs/heads/${name}`);
+  const [ref] = await localRefs(runner, cwd, `refs/heads/${name}`);
   if (ref?.worktree && ref.worktree !== cwd) throw new BranchError(409, "branch_in_use", "that branch is checked out in another worktree", { ...elsewhereOf(root, ref.worktree) });
-  const changed = await changedCount(sb, cwd);
+  const changed = await changedCount(runner, cwd);
   if (changed > 0) throw new BranchError(409, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { count: changed });
-  const r = await run(sb, cwd, ["switch", "-q", "--no-guess", name]);
+  const r = await run(runner, cwd, ["switch", "-q", "--no-guess", name]);
   if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
   return { ...fromField, to: name, created: false, changed: true };
 }

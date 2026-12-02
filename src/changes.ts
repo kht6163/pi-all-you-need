@@ -52,8 +52,8 @@ export type Changes = {
 };
 /** An edit the agent made (agent.ts sessionEdits): the path as the tool got it, and the answer's entry. */
 export type Edit = { path: string; entryId: number };
-/** sb: the project's backend (local or SSH, src/backend.ts); root: the project's path; cwd: the session's folder (its worktree), if not the root. */
-export type ChangesTarget = { sb: ProjectBackend; root: string; cwd?: string };
+/** runner: the project's backend (local or SSH, src/backend.ts); root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+export type ChangesTarget = { runner: ProjectBackend; root: string; cwd?: string };
 
 /** A refused or failed request: 400 bad_path, 404 no_such_change, 409 not_revertible {reason}, 500 git_failed. */
 export class ChangesError extends Refusal {
@@ -137,7 +137,7 @@ const ceiling = (o: ChangesTarget): Record<string, string> => {
   return up === folder ? {} : { GIT_CEILING_DIRECTORIES: up };
 };
 const gitIn = (o: ChangesTarget, args: readonly string[], maxBytes = LIST_BYTES): Promise<RunResult> =>
-  git(o.sb, o.cwd ?? o.root, args, { timeoutMs: GIT_MS, maxBytes, env: ceiling(o) });
+  git(o.runner, o.cwd ?? o.root, args, { timeoutMs: GIT_MS, maxBytes, env: ceiling(o) });
 const failed = (what: string, r: RunResult) =>
   new ChangesError(500, "git_failed", `git ${what} failed${r.timedOut ? " (timed out)" : `: ${r.stderr.trim().split("\n").pop() ?? ""}`}`);
 /** Records of a -z output: a cut one at the end (the output was truncated) left out. */
@@ -165,11 +165,11 @@ async function statusList(o: ChangesTarget) {
  */
 async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, { added?: number; removed?: number }>> {
   if (!paths.length) return new Map();
-  if (o.sb.batch) {
+  if (o.runner.batch) {
     // an SSH remote project (Stage 3.9e1): the host's helper counts (lines of a new file, binary ones without counts)
     try {
       const out = new Map<string, { added?: number; removed?: number }>();
-      for (const x of await o.sb.batch.countNew(o.cwd ?? o.root, paths)) out.set(x.path, "binary" in x ? {} : { added: x.added, removed: x.removed });
+      for (const x of await o.runner.batch.countNew(o.cwd ?? o.root, paths)) out.set(x.path, "binary" in x ? {} : { added: x.added, removed: x.removed });
       return out;
     } catch { return new Map(); }
   }
@@ -177,8 +177,8 @@ async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, 
     `for f; do s=$(stat -c %s -- "$f" 2>/dev/null) || continue; [ "$s" -le ${MAX_COUNTED_BYTES} ] || continue; ` +
     'git "${a[@]}" diff --no-index --numstat -z ' + DIFF_FLAGS.join(" ") + ' -- /dev/null "$f"; done; exit 0';
   try {
-    const r = await o.sb.run(["/bin/bash", "-c", script, "piayn-count", ...GIT_SAFE_ARGS, "--", ...paths],
-      { cwd: o.cwd ?? o.root, env: { ...gitSafeEnv(o.sb), ...ceiling(o) }, timeoutMs: GIT_MS, maxBytes: LIST_BYTES });
+    const r = await o.runner.run(["/bin/bash", "-c", script, "piayn-count", ...GIT_SAFE_ARGS, "--", ...paths],
+      { cwd: o.cwd ?? o.root, env: { ...gitSafeEnv(o.runner), ...ceiling(o) }, timeoutMs: GIT_MS, maxBytes: LIST_BYTES });
     return parseNumstat(records(r));
   } catch { return new Map(); }
 }
@@ -275,7 +275,7 @@ export async function revertFile(o: ChangesTarget, pathIn: unknown): Promise<Rev
   const clean = async () => {
     await step("clean", ["clean", "-f", "-x", "-q", "--", path]);
     const up = dirname(path);
-    if (up !== ".") await o.sb.run(["rmdir", "-p", "--", up], { cwd: o.cwd ?? o.root, timeoutMs: GIT_MS, maxBytes: 64 * 1024 }).catch(() => {});
+    if (up !== ".") await o.runner.run(["rmdir", "-p", "--", up], { cwd: o.cwd ?? o.root, timeoutMs: GIT_MS, maxBytes: 64 * 1024 }).catch(() => {});
   };
   if (change.code === "??") { await clean(); return "deleted"; }
   const inHead = repo.head && (await gitIn(o, ["cat-file", "-e", `HEAD:${path}`], 4096)).code === 0;

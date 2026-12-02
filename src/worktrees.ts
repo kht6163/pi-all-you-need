@@ -103,16 +103,16 @@ function claimOf(text: unknown, P: PathFlavor, root: string, sessionId: string, 
 }
 const failCode = (r: any) => String(r?.error?.code ?? "failed");
 /** Makes the claim of `name` (its folder made when it is not there yet): true, or false when another make holds it. */
-async function writeClaim(sb: WtBackend, root: string, name: string, c: ClaimText): Promise<boolean> {
-  if (!sb.fs) throw new Error("no file calls for the worktree's claim");
-  const P = sb.path ?? POSIX_PATHS, file = claimPath(P, root, name);
+async function writeClaim(runner: WtBackend, root: string, name: string, c: ClaimText): Promise<boolean> {
+  if (!runner.fs) throw new Error("no file calls for the worktree's claim");
+  const P = runner.path ?? POSIX_PATHS, file = claimPath(P, root, name);
   const bytes = { __b64: Buffer.from(`${JSON.stringify(c)}\n`).toString("base64") };
-  let r: any = await sb.fs.call("createNewFile", [file, bytes]);
+  let r: any = await runner.fs.call("createNewFile", [file, bytes]);
   if (r?.ok !== true && r?.error?.code !== "already_exists") {
     // (the worktrees' folder not made yet: the project's first worktree)
-    const d: any = await sb.fs.call("createDir", [P.join(root, WORKTREES_DIR), { recursive: true }]);
+    const d: any = await runner.fs.call("createDir", [P.join(root, WORKTREES_DIR), { recursive: true }]);
     if (d?.ok !== true) throw new Error(`could not record the worktree's names: ${failCode(d)}`);
-    r = await sb.fs.call("createNewFile", [file, bytes]);
+    r = await runner.fs.call("createNewFile", [file, bytes]);
   }
   if (r?.ok === true) return true;
   if (r?.error?.code === "already_exists") return false;
@@ -122,14 +122,14 @@ async function writeClaim(sb: WtBackend, root: string, name: string, c: ClaimTex
  * A claimed make's name (Stage 6.9a): the first <sessionId>[-n] whose folder and branch are both free and whose claim
  * this make then holds (git's "no such ref" only is a free branch: a failure to look never names one that may exist).
  */
-async function claimedName(sb: WtBackend, root: string, sessionId: string, claim: string): Promise<{ path: string; branch: string }> {
-  const P = sb.path ?? POSIX_PATHS;
+async function claimedName(runner: WtBackend, root: string, sessionId: string, claim: string): Promise<{ path: string; branch: string }> {
+  const P = runner.path ?? POSIX_PATHS;
   for (let n = 1; n < 100; n++) {
     const name = `${sessionId}${n === 1 ? "" : `-${n}`}`, path = P.join(root, WORKTREES_DIR, name), branch = `piayn/${name}`;
-    const [kind, ref] = await Promise.all([sb.pathKind(path), git(sb, root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])]);
+    const [kind, ref] = await Promise.all([runner.pathKind(path), git(runner, root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])]);
     if (ref.code !== 0 && ref.code !== 1) throw new Error(`could not look up a branch name: ${why(ref)}`);
     if (kind !== "missing" || ref.code === 0) continue;
-    if (await writeClaim(sb, root, name, { session: sessionId, nonce: claim, path, branch })) return { path, branch };
+    if (await writeClaim(runner, root, name, { session: sessionId, nonce: claim, path, branch })) return { path, branch };
   }
   throw new Error("no free worktree name");
 }
@@ -137,11 +137,11 @@ async function claimedName(sb: WtBackend, root: string, sessionId: string, claim
  * The session has its worktree (`wt`, made with a claim): the claim goes (a failure leaves a file nothing drops: the
  * meta's nonce went with the attach; it only keeps the name from another home's make).
  */
-export async function releaseClaim(sb: Pick<ProjectBackend, "fs" | "path">, root: string, sessionId: string, wt: Pick<Worktree, "path">): Promise<void> {
-  const P = sb.path ?? POSIX_PATHS, base = P.join(root, WORKTREES_DIR);
+export async function releaseClaim(runner: Pick<ProjectBackend, "fs" | "path">, root: string, sessionId: string, wt: Pick<Worktree, "path">): Promise<void> {
+  const P = runner.path ?? POSIX_PATHS, base = P.join(root, WORKTREES_DIR);
   const name = wt.path.slice(base.length + 1);
   if (!NUM_ID.test(sessionId) || !ownName(sessionId, name) || wt.path !== P.join(base, name)) return;
-  await sb.fs.call("remove", [claimPath(P, root, name), {}]);
+  await runner.fs.call("remove", [claimPath(P, root, name), {}]);
 }
 /** What dropClaim found: no claim of the make's (nothing was made, or it is gone already), or what went and stayed. */
 export type ClaimDrop = { claim: undefined } | { claim: ClaimText; removed: string[]; kept: string[] };
@@ -163,22 +163,22 @@ export const dropText = (d: ClaimDrop): string =>
  * pidfiles, src/ssh/remote-helper.ts reapDir). Then the claim goes. Throws when it cannot look or remove (the claim
  * stays, for a later try).
  */
-export async function dropClaim(sb: WtBackend, root: string, sessionId: string, claim: string, o: { stopSteps?: boolean } = {}): Promise<ClaimDrop> {
+export async function dropClaim(runner: WtBackend, root: string, sessionId: string, claim: string, o: { stopSteps?: boolean } = {}): Promise<ClaimDrop> {
   if (!NUM_ID.test(sessionId) || !CLAIM.test(claim)) throw new Error("bad claim");
-  if (!sb.fs) throw new Error("no file calls for the worktree's claim");
-  const P = sb.path ?? POSIX_PATHS, dir = P.join(root, WORKTREES_DIR);
-  if (o.stopSteps) await sb.batch?.stopSteps?.(claim);
+  if (!runner.fs) throw new Error("no file calls for the worktree's claim");
+  const P = runner.path ?? POSIX_PATHS, dir = P.join(root, WORKTREES_DIR);
+  if (o.stopSteps) await runner.batch?.stopSteps?.(claim);
   // the make's claim: among the claims of the session's names, the one with its nonce
-  const l: any = await sb.fs.call("listDir", [dir]);
+  const l: any = await runner.fs.call("listDir", [dir]);
   if (l?.ok !== true) {
-    if (l?.error?.code === "not_found" || await sb.pathKind(dir) === "missing") return { claim: undefined };
+    if (l?.error?.code === "not_found" || await runner.pathKind(dir) === "missing") return { claim: undefined };
     throw new Error(`could not list the worktrees' folder: ${failCode(l)}`);
   }
   let c: ClaimText | undefined, name = "";
   for (const e of Array.isArray(l.value) ? l.value : []) {
     const m = typeof e?.name === "string" && e.name.startsWith(".claim-") ? e.name.slice(7) : "";
     if (!m || !ownName(sessionId, m) || e.kind !== "file" || !(e.size <= 4096)) continue;
-    const r: any = await sb.fs.call("readTextFile", [claimPath(P, root, m)]);
+    const r: any = await runner.fs.call("readTextFile", [claimPath(P, root, m)]);
     const t = r?.ok === true ? claimOf(r.value, P, root, sessionId, m) : undefined;
     if (t?.nonce === claim) { c = t; name = m; break; }
   }
@@ -186,42 +186,42 @@ export async function dropClaim(sb: WtBackend, root: string, sessionId: string, 
   const removed: string[] = [], kept: string[] = [];
   const same = (a: string, b: string) => (P === POSIX_PATHS ? a === b : P.same(a, b));
   // the folder: git's own answer in it (a folder without its .git file answers the root's repository: not it)
-  const kind = await sb.pathKind(c.path);
+  const kind = await runner.pathKind(c.path);
   if (kind === "dir") {
-    const id = await git(sb, c.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"]);
+    const id = await git(runner, c.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"]);
     const n = c.path.split("\n").length;
     const lines = id.code === 0 && !id.timedOut ? id.stdout.split("\n") : [];
     if (lines.at(-1) === "") lines.pop();
     const part = (i: number) => { const s = lines.slice(i * n, (i + 1) * n).join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
     if (lines.length === 2 * n + 1 && same(part(0), c.path) && same(part(1), P.join(root, ".git")) && lines[2 * n]!.trim() === `refs/heads/${c.branch}`) {
-      const rm = await git(sb, root, ["worktree", "remove", "--force", "--force", c.path], { timeoutMs: SLOW_MS });
+      const rm = await git(runner, root, ["worktree", "remove", "--force", "--force", c.path], { timeoutMs: SLOW_MS });
       if (rm.code !== 0) throw new Error(`git worktree remove failed: ${why(rm)}`);
       removed.push("the folder");
     } else kept.push(`the folder ${c.path} (not that worktree)`);
   } else if (kind !== "missing") kept.push(`${c.path} (not a folder)`);
   // git's record of a folder gone (as removeWorktree; a record git half made and locked stays)
-  const pr = await git(sb, root, ["worktree", "prune"]);
+  const pr = await git(runner, root, ["worktree", "prune"]);
   if (pr.code !== 0) throw new Error(`git worktree prune failed: ${why(pr)}`);
   const ref = `refs/heads/${c.branch}`;
-  const tip = await git(sb, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  const tip = await git(runner, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
   const at = tip.stdout.trim();
   if (tip.code === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(at)) {
     const [wl, held, sym] = await Promise.all([
-      git(sb, root, ["worktree", "list", "--porcelain"]),
-      git(sb, root, ["for-each-ref", "--count=2", "--contains", at, "--format=%(refname)"]),
-      git(sb, root, ["symbolic-ref", "-q", ref]),
+      git(runner, root, ["worktree", "list", "--porcelain"]),
+      git(runner, root, ["for-each-ref", "--count=2", "--contains", at, "--format=%(refname)"]),
+      git(runner, root, ["symbolic-ref", "-q", ref]),
     ]);
     if (wl.code !== 0 || wl.truncated || held.code !== 0 || (sym.code !== 0 && sym.code !== 1)) throw new Error(`git could not tell where the branch is: ${why(wl.code !== 0 || wl.truncated ? wl : held.code !== 0 ? held : sym)}`);
     if (sym.code === 0) kept.push(`the branch ${c.branch} (a symbolic ref)`); // (never a make's: its deletion would take its target)
     else if (wl.stdout.split("\n").some((x) => x.trim() === `branch ${ref}`)) kept.push(`the branch ${c.branch} (checked out)`);
     else if (!held.stdout.split("\n").some((x) => x.trim() && x.trim() !== ref)) kept.push(`the branch ${c.branch} (commits of its own)`);
     else {
-      const d = await git(sb, root, ["update-ref", "--no-deref", "-d", ref, at]);
+      const d = await git(runner, root, ["update-ref", "--no-deref", "-d", ref, at]);
       if (d.code !== 0) throw new Error(`git update-ref failed: ${why(d)}`);
       removed.push(`the branch ${c.branch}`);
     }
   } else if (tip.code !== 1) throw new Error(`git rev-parse failed: ${why(tip)}`);
-  const gone: any = await sb.fs.call("remove", [claimPath(P, root, name), {}]);
+  const gone: any = await runner.fs.call("remove", [claimPath(P, root, name), {}]);
   if (gone?.ok !== true) throw new Error(`could not remove the worktree's claim: ${failCode(gone)}`);
   return { claim: c, removed, kept };
 }
@@ -235,20 +235,20 @@ function callName(argv: readonly string[]): string {
   const rest = argv.slice(1 + GIT_SAFE_ARGS.length);
   return ["git", ...rest.slice(0, rest[0] === "rev-parse" ? rest.length : GIT_WORDS.has(rest[0] ?? "") ? 2 : 1)].join(" ");
 }
-/** `sb` with every call counted and timed into `st`. */
-function tallied(sb: WtBackend, st: WorktreeStats): WtBackend {
+/** `runner` with every call counted and timed into `st`. */
+function tallied(runner: WtBackend, st: WorktreeStats): WtBackend {
   const time = <T>(what: string, file: boolean, p: () => Promise<T>): Promise<T> => {
     const t0 = performance.now();
     if (file) st.fileCalls++; else st.commands++;
     return p().finally(() => { st.calls.push({ what, ms: Math.round(performance.now() - t0) }); });
   };
-  const b = sb.batch, f = sb.fs;
+  const b = runner.batch, f = runner.fs;
   return {
-    kind: sb.kind, path: sb.path,
+    kind: runner.kind, path: runner.path,
     ...(f ? { fs: { call: ((m: string, ...a: any[]) => time(m, true, () => (f.call as any)(m, ...a))) as any, openReader: f.openReader } } : {}), // (a claim's file, Stage 6.9a)
-    run: (argv, opts) => time(callName(argv), false, () => sb.run(argv, opts)),
-    pathKind: (p, o) => time("pathKind", true, () => sb.pathKind(p, o)),
-    repoAbove: () => time("repoAbove", true, () => sb.repoAbove()),
+    run: (argv, opts) => time(callName(argv), false, () => runner.run(argv, opts)),
+    pathKind: (p, o) => time("pathKind", true, () => runner.pathKind(p, o)),
+    repoAbove: () => time("repoAbove", true, () => runner.repoAbove()),
     ...(b ? { batch: {
       copyNew: (o) => time("copyNew", true, () => b.copyNew(o)), appendExclude: () => time("appendExclude", true, () => b.appendExclude()), countNew: (c, p) => b.countNew(c, p),
       ...(b.worktreeAdd ? { worktreeAdd: (o: Parameters<NonNullable<typeof b.worktreeAdd>>[0]) => time("worktreeAdd", true, () => b.worktreeAdd!(o)) } : {}),
@@ -275,28 +275,28 @@ const why = (r: { stderr: string; stdout: string; code: number | null; timedOut:
  * backend, lstat: a link is refused too), git's top level is the root, and HEAD exists. Throws WorktreeError 400
  * worktree_unavailable {reason} otherwise.
  */
-export async function checkWorktreeSupport(sb: WtBackend, root: string): Promise<WorktreeCheck> {
+export async function checkWorktreeSupport(runner: WtBackend, root: string): Promise<WorktreeCheck> {
   const stats = noStats(), t0 = performance.now();
-  const top = await checkSupport(tallied(sb, stats), root);
+  const top = await checkSupport(tallied(runner, stats), root);
   stats.checksMs = Math.round(performance.now() - t0);
   return { root, top, stats };
 }
-async function checkSupport(sb: WtBackend, root: string): Promise<string> {
+async function checkSupport(runner: WtBackend, root: string): Promise<string> {
   const refuse = (reason: string, message: string) => { throw new WorktreeError(400, "worktree_unavailable", message, { reason }); };
-  const P = sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
+  const P = runner.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
   // (Stage 6.8c) the .git check and one git rev-parse at once, which answers in lines what three did in a row: the top
   // level, the common git folder (each as many lines as the root has: a newline in a path), HEAD's id. Without a HEAD
   // (--quiet) it ends 1 after the first two; outside a repository it prints nothing. (Stage 6.8e) An SSH host's helper
   // looks at both, and above the root, in one call (a Windows host's too, Stage 6.9c, D369: read below as its calls one
   // by one are; undefined: it cannot, the calls one by one).
-  const one = sb.batch?.worktreeCheck ? await sb.batch.worktreeCheck() : undefined;
+  const one = runner.batch?.worktreeCheck ? await runner.batch.worktreeCheck() : undefined;
   const [kind, rp] = one
     ? [{ status: "fulfilled", value: one.dotGit } as const, one.error ? { status: "rejected", reason: one.error } as const : { status: "fulfilled", value: one.r! } as const]
     : await Promise.allSettled([
-      sb.pathKind(P.join(root, ".git")),
-      git(sb, undefined, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
+      runner.pathKind(P.join(root, ".git")),
+      git(runner, undefined, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
     ]);
-  const repoAbove = one ? async () => one.above : () => sb.repoAbove();
+  const repoAbove = one ? async () => one.above : () => runner.repoAbove();
   if (kind.status === "rejected") throw kind.reason;
   const dotGit = kind.value;
   if (dotGit !== "missing" && dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
@@ -322,11 +322,11 @@ async function checkSupport(sb: WtBackend, root: string): Promise<string> {
  * Written by the project's run() on this computer (Stage 6.4a: the agent may have made info/exclude a link, which is
  * followed, as the agent's own tools could write there anyway, D348).
  */
-async function excludeDataFolder(sb: WtBackend, root: string): Promise<void> {
-  if (sb.batch) return sb.batch.appendExclude(); // an SSH remote project: the host's helper (Stage 3.9e1; it may have no bash)
+async function excludeDataFolder(runner: WtBackend, root: string): Promise<void> {
+  if (runner.batch) return runner.batch.appendExclude(); // an SSH remote project: the host's helper (Stage 3.9e1; it may have no bash)
   const script = 'f=$1; mkdir -p -- "${f%/*}" || exit 1; [ -f "$f" ] && grep -qxF "/.piayn/" -- "$f" && exit 0; ' +
     '{ [ -s "$f" ] && [ -n "$(tail -c1 -- "$f")" ] && echo; echo "/.piayn/"; } >> "$f"';
-  const r = await sb.run(["/bin/bash", "-c", script, "piayn-exclude", join(root, ".git", "info", "exclude")]);
+  const r = await runner.run(["/bin/bash", "-c", script, "piayn-exclude", join(root, ".git", "info", "exclude")]);
   if (r.code !== 0) throw new Error(`could not update .git/info/exclude: ${why(r)}`);
 }
 
@@ -335,25 +335,25 @@ async function excludeDataFolder(sb: WtBackend, root: string): Promise<void> {
  * files only (no links, no devices), parent folders created, mode and times kept, at most `max` bytes together. The file
  * list goes from git straight into the loop (no output cap can cut it). Returns the paths left out for size.
  */
-async function copyNewFiles(sb: WtBackend, from: string, into: string, max = MAX_COPIED_BYTES, listed?: Promise<string[]>): Promise<string[]> {
-  if (sb.batch) {
+async function copyNewFiles(runner: WtBackend, from: string, into: string, max = MAX_COPIED_BYTES, listed?: Promise<string[]>): Promise<string[]> {
+  if (runner.batch) {
     // an SSH remote project (Stage 3.9e1): git lists the new files (listNew, started before), the host's helper copies
     // them (it may have no bash)
-    return (await sb.batch.copyNew({ from, into, files: await (listed ?? listNew(sb, from)), max })).skipped;
+    return (await runner.batch.copyNew({ from, into, files: await (listed ?? listNew(runner, from)), max })).skipped;
   }
   const script = 'set -o pipefail; dst=$1; max=$2; shift 2; total=0; ' +
     'git "$@" ls-files --others --exclude-standard -z | while IFS= read -r -d "" f; do ' +
     '[ -f "$f" ] && [ ! -L "$f" ] || continue; size=$(stat -c %s -- "$f") || continue; ' +
     'if [ $((total + size)) -gt "$max" ]; then printf "%s\\0" "$f"; continue; fi; ' +
     'case "$f" in */*) mkdir -p -- "$dst/${f%/*}" || exit 1;; esac; cp -p -- "$f" "$dst/$f" || exit 1; total=$((total + size)); done';
-  const r = await sb.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: gitSafeEnv(sb), timeoutMs: SLOW_MS });
+  const r = await runner.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: gitSafeEnv(runner), timeoutMs: SLOW_MS });
   if (r.code !== 0) throw new Error(`could not copy the new files: ${why(r)}`);
   return r.stdout.split("\0").filter(Boolean);
 }
 
 /** The new files (untracked, not ignored) of the checkout at `from`, as git lists them (an SSH project's copy). */
-async function listNew(sb: WtBackend, from: string): Promise<string[]> {
-  const l = await git(sb, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES });
+async function listNew(runner: WtBackend, from: string): Promise<string[]> {
+  const l = await git(runner, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES });
   if (l.code !== 0 || l.truncated) throw new Error(`could not list the new files: ${why(l)}`);
   return l.stdout.split("\0").filter(Boolean);
 }
@@ -363,10 +363,10 @@ async function listNew(sb: WtBackend, from: string): Promise<string[]> {
  * git's "no such ref" (exit 1) only: a failure to look (Stage 6.9a) never names a branch that may exist, which a failed
  * make's drop would then take for its own.
  */
-async function freeBranch(sb: WtBackend, root: string, sessionId: string): Promise<string> {
+async function freeBranch(runner: WtBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
     const name = `piayn/${sessionId}${n === 1 ? "" : `-${n}`}`;
-    const r = await git(sb, root, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`]);
+    const r = await git(runner, root, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`]);
     if (r.code === 1) return name;
     if (r.code !== 0) throw new Error(`could not look up a branch name: ${why(r)}`);
   }
@@ -374,10 +374,10 @@ async function freeBranch(sb: WtBackend, root: string, sessionId: string): Promi
 }
 
 /** A free folder: <root>/.piayn/worktrees/<sessionId>, then <sessionId>-2... (a folder left by another home). */
-async function freeFolder(sb: WtBackend, root: string, sessionId: string): Promise<string> {
+async function freeFolder(runner: WtBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
-    const p = (sb.path ?? POSIX_PATHS).join(root, WORKTREES_DIR, `${sessionId}${n === 1 ? "" : `-${n}`}`);
-    if (await sb.pathKind(p) === "missing") return p;
+    const p = (runner.path ?? POSIX_PATHS).join(root, WORKTREES_DIR, `${sessionId}${n === 1 ? "" : `-${n}`}`);
+    if (await runner.pathKind(p) === "missing") return p;
   }
   throw new Error("no free worktree folder");
 }
@@ -403,15 +403,15 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   const stats = noStats();
   const checked = o.checked?.root === root ? o.checked : undefined;
   if (checked) Object.assign(stats, { ...checked.stats, calls: [...checked.stats.calls] });
-  const sb = tallied(sbIn, stats);
+  const runner = tallied(sbIn, stats);
   let t0 = performance.now();
-  const rootTop = checked ? checked.top : await checkSupport(sb, root);
+  const rootTop = checked ? checked.top : await checkSupport(runner, root);
   const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
-  if (o.claim === undefined) return makeWorktree(sb, root, sessionId, fromCwd, rootTop, stats, lap);
+  if (o.claim === undefined) return makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap);
   const claim = o.claim;
   let died = false;
   try {
-    return await makeWorktree(sb, root, sessionId, fromCwd, rootTop, stats, lap, claim, () => { died = true; });
+    return await makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, claim, () => { died = true; });
   } catch (e) {
     // (an SSH host's helper that never answered may have left its steps running: they are killed first)
     const by = o.dropWith ? o.dropWith() : sbIn;
@@ -427,21 +427,21 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
 }
 
 /** createWorktree after its checks (`claim`: written before git makes anything; `died`: the host's helper never answered). */
-async function makeWorktree(sb: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, claim?: string, died?: () => void): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
+async function makeWorktree(runner: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, claim?: string, died?: () => void): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
   // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (6.8e: a fork's source too); a
   // posix host (undefined: it cannot, the steps one by one below; a Windows host's steps stay one by one, D369 — see
   // src/ssh/remote-worktree.ts)
-  if (sb.batch?.worktreeAdd && (sb.path ?? POSIX_PATHS) === POSIX_PATHS) {
+  if (runner.batch?.worktreeAdd && (runner.path ?? POSIX_PATHS) === POSIX_PATHS) {
     stats.checksMs += lap();
     let out: RemoteWorktreeAdd | undefined;
-    try { out = await sb.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES, ...(claim ? { claim } : {}) }); }
+    try { out = await runner.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES, ...(claim ? { claim } : {}) }); }
     catch (e) { died?.(); throw e; }
     if (out) return remoteMade(out, root, sessionId, fromCwd !== root ? undefined : rootTop, stats, lap());
   }
   // the source: a folder inside the project; its own top level (the root, or a worktree of it)
   let source = rootTop;
   if (fromCwd !== root) {
-    const top = await git(sb, fromCwd, ["rev-parse", "--show-toplevel"]);
+    const top = await git(runner, fromCwd, ["rev-parse", "--show-toplevel"]);
     if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
     source = top.stdout.trim();
   }
@@ -449,13 +449,13 @@ async function makeWorktree(sb: WtBackend, root: string, sessionId: string, from
   // (Stage 6.8c) at once: none of the four waits for another's answer (an SSH host: one command's round trip for them
   // all). The two file calls one after the other: together a command's time, and a second call at once would start a
   // second file helper on the host.
-  const excluded = excludeDataFolder(sb, root);
+  const excluded = excludeDataFolder(runner, root);
   // (Stage 6.9a) claimed: one name for the folder and the branch, its claim made (after the exclude: it is under .piayn/)
   const [ex, pr, br, fo] = await Promise.allSettled([
     excluded,
-    git(sb, root, ["worktree", "prune"]), // a folder deleted behind git's back (crash, rm -rf) frees its name
-    claim ? excluded.then(() => claimedName(sb, root, sessionId, claim)) : freeBranch(sb, root, sessionId),
-    claim ? Promise.resolve(undefined) : excluded.then(() => freeFolder(sb, root, sessionId)),
+    git(runner, root, ["worktree", "prune"]), // a folder deleted behind git's back (crash, rm -rf) frees its name
+    claim ? excluded.then(() => claimedName(runner, root, sessionId, claim)) : freeBranch(runner, root, sessionId),
+    claim ? Promise.resolve(undefined) : excluded.then(() => freeFolder(runner, root, sessionId)),
   ]);
   if (ex.status === "rejected") throw new WorktreeError(500, "worktree_failed", String(ex.reason?.message ?? ex.reason));
   if (pr.status === "rejected") throw pr.reason; // (its exit code is not looked at: only a call that failed)
@@ -464,27 +464,27 @@ async function makeWorktree(sb: WtBackend, root: string, sessionId: string, from
   const named = br.value as string | { path: string; branch: string };
   const branch = typeof named === "string" ? named : named.branch, path = typeof named === "string" ? fo.value! : named.path;
   // (git makes the branch first: a checkout that fails leaves it, which the claim's drop then takes, Stage 6.9a)
-  const add = await git(sb, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: SLOW_MS });
+  const add = await git(runner, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: SLOW_MS });
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
   // (Stage 6.8c) an SSH project's list of new files beside the stash (neither changes what the other reads)
-  const listed = sb.batch ? listNew(sb, source) : undefined;
+  const listed = runner.batch ? listNew(runner, source) : undefined;
   listed?.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
   try {
     // uncommitted changes to tracked files, as a commit object that changes nothing in the source; empty when none
-    const stash = await git(sb, source, ["stash", "create"], { env: IDENTITY, timeoutMs: SLOW_MS });
+    const stash = await git(runner, source, ["stash", "create"], { env: IDENTITY, timeoutMs: SLOW_MS });
     if (stash.code !== 0) throw new Error(`git stash create failed: ${why(stash)}`);
     const changes = stash.stdout.trim();
     if (changes) {
-      const apply = await git(sb, path, ["stash", "apply", "-q", changes], { env: IDENTITY, timeoutMs: SLOW_MS });
+      const apply = await git(runner, path, ["stash", "apply", "-q", changes], { env: IDENTITY, timeoutMs: SLOW_MS });
       if (apply.code !== 0) throw new Error(`git stash apply failed: ${why(apply)}`);
     }
-    const skipped = await copyNewFiles(sb, source, path, MAX_COPIED_BYTES, listed);
+    const skipped = await copyNewFiles(runner, source, path, MAX_COPIED_BYTES, listed);
     stats.carryMs = lap();
     return { worktree, skipped, stats };
   } catch (e: any) {
-    await discardWorktree(sb, root, worktree).catch(() => undefined);
+    await discardWorktree(runner, root, worktree).catch(() => undefined);
     throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
   }
 }
@@ -534,19 +534,19 @@ function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, sou
  * stays, with whatever was committed on it. A folder already gone is only pruned. Throws on a failure (git's message,
  * masked).
  */
-export async function removeWorktree(sb: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
-  if (await sb.pathKind(wt.path, { follow: true }) === "dir") {
-    const r = await git(sb, root, ["worktree", "remove", "--force", "--force", wt.path], { timeoutMs: SLOW_MS });
+export async function removeWorktree(runner: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
+  if (await runner.pathKind(wt.path, { follow: true }) === "dir") {
+    const r = await git(runner, root, ["worktree", "remove", "--force", "--force", wt.path], { timeoutMs: SLOW_MS });
     if (r.code !== 0) throw new Error(`git worktree remove failed: ${why(r)}`);
   }
-  const p = await git(sb, root, ["worktree", "prune"]);
+  const p = await git(runner, root, ["worktree", "prune"]);
   if (p.code !== 0) throw new Error(`git worktree prune failed: ${why(p)}`);
 }
 
 /** Undoes a worktree a session never got: its folder and its branch. */
-export async function discardWorktree(sb: WtBackend, root: string, wt: Worktree): Promise<void> {
-  await removeWorktree(sb, root, wt).catch(() => undefined);
-  await git(sb, root, ["branch", "-D", "-q", wt.branch]);
+export async function discardWorktree(runner: WtBackend, root: string, wt: Worktree): Promise<void> {
+  await removeWorktree(runner, root, wt).catch(() => undefined);
+  await git(runner, root, ["branch", "-D", "-q", wt.branch]);
 }
 
 /** Whether `cwd` is a session worktree folder of the project at `root` (or inside one): its top folder, else undefined. */

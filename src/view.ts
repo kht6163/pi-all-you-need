@@ -60,23 +60,23 @@ export class ViewError extends Refusal {
   constructor(status: number, code: string, message: string) { super(code, status, message); }
 }
 /**
- * sb: the project's backend (its helper pool and its root's checks, src/backend.ts); root: the project's path; cwd:
+ * runner: the project's backend (its helper pool and its root's checks, src/backend.ts); root: the project's path; cwd:
  * the session's folder (its worktree), if not the root.
  */
-export type ViewTarget = { sb: Pick<ProjectBackend, "fs" | "locate"> & Partial<Pick<ProjectBackend, "path">>; root: string; cwd?: string };
+export type ViewTarget = { runner: Pick<ProjectBackend, "fs" | "locate"> & Partial<Pick<ProjectBackend, "path">>; root: string; cwd?: string };
 
 const extOf = (p: string) => { const b = p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1), i = b.lastIndexOf("."); return i > 0 ? b.slice(i + 1).toLowerCase() : ""; };
 
 /** The real path of `path` for this session, confined to the project root. Throws ViewError (400 / 403 / 404). */
 async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; rootReal: string; cwdReal: string; shown: (real: string) => string }> {
   if (typeof path !== "string" || path.length > VIEW_PATH_MAX || path.includes("\0")) throw new ViewError(400, "bad_path", "invalid path");
-  const { real, rootReal, cwdReal } = await confinedPath(o.sb, o.cwd, path, (why) =>
+  const { real, rootReal, cwdReal } = await confinedPath(o.runner, o.cwd, path, (why) =>
     why === "gone" ? new ViewError(404, "no_such_file", "the project folder is gone")
     : why === "outside" ? new ViewError(403, "outside_project", "path outside the project")
     : new ViewError(404, "no_such_file", "no such file or folder"));
   // the root as stored (the same as the real one unless that path has a symlink)
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
-  return { real, rootReal, cwdReal, shown: mapInto(o.sb.path ?? POSIX_PATHS, rootReal, o.root) };
+  return { real, rootReal, cwdReal, shown: mapInto(o.runner.path ?? POSIX_PATHS, rootReal, o.root) };
 }
 /**
  * `path` in the session's folder `cwd` (none: the root), confined to the project root by the backend's locate and safe
@@ -84,9 +84,9 @@ async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; roo
  * its root's and the folder's realpaths. `refuse` makes the error of a root that is gone, a path outside the root, a
  * path that cannot be resolved (view and tree: their own codes and words; Stage 5.5m).
  */
-export async function confinedPath(sb: Pick<ProjectBackend, "locate">, cwd: string | undefined, path: string, refuse: (why: "gone" | "outside" | "missing") => Error): Promise<{ real: string; rootReal: string; cwdReal: string }> {
+export async function confinedPath(runner: Pick<ProjectBackend, "locate">, cwd: string | undefined, path: string, refuse: (why: "gone" | "outside" | "missing") => Error): Promise<{ real: string; rootReal: string; cwdReal: string }> {
   let rootReal: string, cwdReal: string, safe: (p: string) => Promise<string>;
-  try { ({ rootReal, cwdReal, safe } = await sb.locate({ cwd, tilde: false })); } catch { throw refuse("gone"); }
+  try { ({ rootReal, cwdReal, safe } = await runner.locate({ cwd, tilde: false })); } catch { throw refuse("gone"); }
   let real: string;
   try { real = await safe(path === "" ? "." : path); } catch (e: any) {
     throw refuse(String(e?.message ?? "").startsWith("path outside") ? "outside" : "missing");
@@ -94,7 +94,7 @@ export async function confinedPath(sb: Pick<ProjectBackend, "locate">, cwd: stri
   return { real, rootReal, cwdReal };
 }
 async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: number } | undefined> {
-  const r = await o.sb.fs.call("fileInfo", [real]);
+  const r = await o.runner.fs.call("fileInfo", [real]);
   if (r?.ok) return { kind: String(r.value?.kind ?? ""), size: Number(r.value?.size) || 0 };
   if (r?.error?.code === "invalid") return { kind: "other", size: 0 }; // a FIFO, socket or device: never opened
   return undefined;
@@ -106,7 +106,7 @@ async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: 
  * (Stage 4.7r / 4.7w, D230 / D233).
  */
 async function readBytes(o: ViewTarget, real: string): Promise<Uint8Array | undefined> {
-  const r = await o.sb.fs.call("readBinaryFile", [real]);
+  const r = await o.runner.fs.call("readBinaryFile", [real]);
   if (r?.error?.code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");
   return r?.ok ? b64Bytes(r.value) : undefined;
 }
@@ -114,13 +114,13 @@ async function readBytes(o: ViewTarget, real: string): Promise<Uint8Array | unde
 /** What the viewer shows of `path` (see FileView). Raw text: the route masks the whole answer. */
 export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> {
   const { real, rootReal, cwdReal, shown } = await locate(o, path);
-  const P = o.sb.path ?? POSIX_PATHS;
+  const P = o.runner.path ?? POSIX_PATHS;
   const display = P.rel(cwdReal, real) || ".";
   const st = await info(o, real);
   if (!st) throw new ViewError(404, "no_such_file", "no such file or folder");
   const base = { path: shown(real), display, size: st.size, lang: extOf(real) };
   if (st.kind === "directory") {
-    const r = await o.sb.fs.call("listDir", [real]);
+    const r = await o.runner.fs.call("listDir", [real]);
     // a folder the server may not read: 403 folder_no_access, not "no such folder" (Stage 4.7r, D230; after pi-pocket (MIT) cd013d55)
     if (r?.error?.code === "permission_denied") throw new ViewError(403, "folder_no_access", "the server cannot read this folder");
     if (!r?.ok || !Array.isArray(r.value)) throw new ViewError(404, "no_such_file", "cannot list the folder");
@@ -184,7 +184,7 @@ export type Download = { name: string; size: number; body?: ReadableStream<Uint8
 /**
  * (Stage 5.0p, D269; after pi-pocket (MIT) c94cbcf4, a698f7bb) A session's file as its bytes for the download route:
  * confined to the project root as the viewer is (locate: 400 bad_path, 403 outside_project, 404 no_such_file), read
- * through the project's backend (`sb.fs.openReader`: src/fs-pool.ts's helpers or an SSH host's alike) on
+ * through the project's backend (`runner.fs.openReader`: src/fs-pool.ts's helpers or an SSH host's alike) on
  * a reader opened without following a final link. Anything but a regular file (a folder, a FIFO, a device): 404
  * not_a_file; over DOWNLOAD_MAX_BYTES: 413 download_too_large; one the server may not read: 403 file_no_access. Never
  * masked (a person's own file, as opening the session's folder would give it). The size is the opened file's: exactly
@@ -199,7 +199,7 @@ export async function openDownload(o: ViewTarget, path: unknown, check = false):
   if (!st) throw new ViewError(404, "no_such_file", "no such file");
   if (st.kind !== "file") throw new ViewError(404, "not_a_file", "only a regular file can be downloaded");
   if (st.size > DOWNLOAD_MAX_BYTES) throw new ViewError(413, "download_too_large", `files of up to ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MiB can be downloaded`);
-  const r = await o.sb.fs.openReader(real, { noFollow: true });
+  const r = await o.runner.fs.openReader(real, { noFollow: true });
   if (!r?.ok) {
     const code = r?.error?.code;
     if (code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");

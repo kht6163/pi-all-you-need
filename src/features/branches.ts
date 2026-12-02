@@ -33,7 +33,7 @@ import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 
 /** A session's folder: its project (id, backend, root) and where it works (its worktree, else the root). */
 export type BranchFolder = {
-  pid: string; sb: ProjectBackend; root: string; cwd: string; worktree: boolean;
+  pid: string; runner: ProjectBackend; root: string; cwd: string; worktree: boolean;
   /** A worktree the session shares (a subagent in its parent's, Stage 3.2h): the session that owns it. */
   owner?: string;
 };
@@ -123,7 +123,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     if (req.method === "GET") {
       try {
         const f = await folderOf(conv);
-        const list = await listBranches(f.sb, f.root, f.cwd);
+        const list = await listBranches(f.runner, f.root, f.cwd);
         const n = (await sharing(f, String(conv.id))).sessions.length;
         const shared = f.worktree && !n ? undefined : n;
         const head = !list.head ? {} : "branch" in list.head ? { head: { branch: maskAll(list.head.branch) } } : { head: { detached: maskAll(list.head.detached) } };
@@ -167,7 +167,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           let busy = 0;
           for (const c of others) if (await sessionOccupied(c)) busy++;
           if (busy) throw new BranchError(409, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { busy });
-          const r = await switchBranch(f.sb, f.root, f.cwd, { name: body.name, create: body.create === true });
+          const r = await switchBranch(f.runner, f.root, f.cwd, { name: body.name, create: body.create === true });
           let notified = 0, owner: any;
           if (r.changed) {
             for (const pid of shared.pids) headsChanged(pid);

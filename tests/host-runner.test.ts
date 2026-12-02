@@ -34,37 +34,37 @@ const P = join(tmp, "proj");
 for (const d of [pgids, hostHome, outside, join(P, "sub", "deep")]) mkdirSync(d, { recursive: true });
 writeFileSync(join(P, "hello.txt"), "hi\n");
 const proj = { id: "prunaaaaaaa", path: realpathSync(P) };
-let sbs: ProjectRunners, sb: ProjectRunner;
+let runners: ProjectRunners, runner: ProjectRunner;
 beforeAll(async () => {
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
   process.env.HOSTRUN_LEAK = "leaked"; // a server variable that must not reach a command
-  sbs = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
-  sb = sbs.get(proj);
+  runners = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  runner = runners.get(proj);
 });
-afterAll(() => { sbs?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
+afterAll(() => { runners?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
 
 describe("a project's entry", () => {
   test("run(): on this computer (our pid namespace), in the folder, exactly the project's environment (HOME the given one, none of the server's), umask 022; the shell script names no bwrap", async () => {
-    expect(sb.env.HOME).toBe(hostHome);
-    const r = await run(sb, ["bash", "-c", 'readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME LEAK=${HOSTRUN_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo new > made.txt'], { env: { EXTRA_VAR: "x y" } });
+    expect(runner.env.HOME).toBe(hostHome);
+    const r = await run(runner, ["bash", "-c", 'readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME LEAK=${HOSTRUN_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo new > made.txt'], { env: { EXTRA_VAR: "x y" } });
     const [ns, pwd, vars, names] = r.stdout.trim().split("\n");
     expect([r.code, ns, pwd, vars]).toEqual([0, OUR_PIDNS, proj.path, `HOME=${hostHome} LEAK=none PIAYN=0`]);
-    expect(Object.keys(sb.env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME"].includes(k))).toEqual([]);
-    expect(names!.trim().split(" ").filter((n) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(n)).sort()).toEqual([...Object.keys(sb.env), "EXTRA_VAR"].sort());
+    expect(Object.keys(runner.env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME"].includes(k))).toEqual([]);
+    expect(names!.trim().split(" ").filter((n) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(n)).sort()).toEqual([...Object.keys(runner.env), "EXTRA_VAR"].sort());
     expect([readFileSync(join(P, "made.txt"), "utf8"), mode(join(P, "made.txt"))]).toEqual(["new\n", "644"]);
-    expect(readFileSync(sb.shellPath, "utf8")).not.toContain("bwrap");
-    expect(await sb.lspHost!()).toMatchObject({ runtime: process.execPath }); // the server's bun, the packages' own folder
-    expect((await sb.lspHost!()).bundle).not.toStartWith("/run/piayn");
+    expect(readFileSync(runner.shellPath, "utf8")).not.toContain("bwrap");
+    expect(await runner.lspHost!()).toMatchObject({ runtime: process.execPath }); // the server's bun, the packages' own folder
+    expect((await runner.lspHost!()).bundle).not.toStartWith("/run/piayn");
   });
 
   test("argv is passed as it is: no shell expansion, quoting or command chaining; by id, by project; bad argv and env refused", async () => {
     const args = ["$HOME", "; touch pwned", "`id`", "$(id)", "a'b\"c", "*", "", "--x"];
-    expect(await run(sb, ["printf", "%s|", ...args])).toEqual({ code: 0, stdout: args.map((a) => `${a}|`).join(""), stderr: "", truncated: false, timedOut: false });
+    expect(await run(runner, ["printf", "%s|", ...args])).toEqual({ code: 0, stdout: args.map((a) => `${a}|`).join(""), stderr: "", truncated: false, timedOut: false });
     expect(existsSync(join(P, "pwned"))).toBe(false);
-    expect((await sbs.run(proj.id, ["echo", "by id"])).stdout).toBe("by id\n");
-    expect((await sbs.run(proj, ["echo", "by project"])).stdout).toBe("by project\n");
-    await expect(sbs.run("pnosuchproj", ["true"])).rejects.toThrow(/no runner for project pnosuchproj/); // a rejection, not a synchronous throw
+    expect((await runners.run(proj.id, ["echo", "by id"])).stdout).toBe("by id\n");
+    expect((await runners.run(proj, ["echo", "by project"])).stdout).toBe("by project\n");
+    await expect(runners.run("pnosuchproj", ["true"])).rejects.toThrow(/no runner for project pnosuchproj/); // a rejection, not a synchronous throw
   });
 
   test("the launch checks run() and spawnLong() share (Stage 5.5h): the same refusals, and each one's order", async () => {
@@ -80,7 +80,7 @@ describe("a project's entry", () => {
       ["bad env, missing folder", ["true"], { env: { "A-B": "1" }, cwd: "missing" }], ["option, bad env", ["-x"], { env: { "A-B": "1" } }],
     ];
     const got: Record<string, [string, string]> = {};
-    for (const [name, argv, opts] of cases) got[name] = [await why(run(sb, argv, opts)), await why(spawnLong(sb, argv, opts))];
+    for (const [name, argv, opts] of cases) got[name] = [await why(run(runner, argv, opts)), await why(spawnLong(runner, argv, opts))];
     expect(got).toEqual({
       "no argv": ["invalid argv", "invalid argv"], "empty name": ["invalid argv", "invalid argv"], "NUL": ["invalid argv", "invalid argv"],
       "not a string": ["invalid argv", "invalid argv"], "option as name": ["invalid argv", "invalid argv"], "-a": ["invalid argv", "invalid argv"],
@@ -96,37 +96,37 @@ describe("a project's entry", () => {
       "bad env, missing folder": ["invalid environment variable: A-B", "invalid environment variable: A-B"],
       "option, bad env": ["invalid argv", "invalid argv"],
     });
-    expect(sb.running.size).toBe(0);
+    expect(runner.running.size).toBe(0);
   });
 
   test("cwd: the root by default, a folder inside it (a link inside resolved), never outside (.., absolute, a link out)", async () => {
-    expect((await run(sb, ["pwd"])).stdout).toBe(`${proj.path}\n`);
-    expect((await run(sb, ["pwd"], { cwd: "sub/deep" })).stdout).toBe(`${join(proj.path, "sub", "deep")}\n`);
-    expect((await run(sb, ["pwd"], { cwd: join(proj.path, "sub") })).stdout).toBe(`${join(proj.path, "sub")}\n`);
+    expect((await run(runner, ["pwd"])).stdout).toBe(`${proj.path}\n`);
+    expect((await run(runner, ["pwd"], { cwd: "sub/deep" })).stdout).toBe(`${join(proj.path, "sub", "deep")}\n`);
+    expect((await run(runner, ["pwd"], { cwd: join(proj.path, "sub") })).stdout).toBe(`${join(proj.path, "sub")}\n`);
     symlinkSync(tmp, join(P, "out-link"));
     symlinkSync(join(P, "sub"), join(P, "in-link"));
-    expect((await run(sb, ["pwd"], { cwd: "in-link" })).stdout).toBe(`${join(proj.path, "sub")}\n`);
-    for (const bad of ["..", "/etc", tmp, "out-link", "sub/../../run"]) await expect(run(sb, ["pwd"], { cwd: bad })).rejects.toThrow(/outside the project/);
+    expect((await run(runner, ["pwd"], { cwd: "in-link" })).stdout).toBe(`${join(proj.path, "sub")}\n`);
+    for (const bad of ["..", "/etc", tmp, "out-link", "sub/../../run"]) await expect(run(runner, ["pwd"], { cwd: bad })).rejects.toThrow(/outside the project/);
   });
 
   test("exit codes, stderr, a missing command, stdin (else /dev/null)", async () => {
-    expect(await run(sb, ["bash", "-c", "echo out; echo err >&2; exit 3"])).toEqual({ code: 3, stdout: "out\n", stderr: "err\n", truncated: false, timedOut: false });
-    const missing = await run(sb, ["no-such-command-xyz"]);
+    expect(await run(runner, ["bash", "-c", "echo out; echo err >&2; exit 3"])).toEqual({ code: 3, stdout: "out\n", stderr: "err\n", truncated: false, timedOut: false });
+    const missing = await run(runner, ["no-such-command-xyz"]);
     expect([missing.code, missing.stderr.includes("no-such-command-xyz")]).toEqual([127, true]);
-    expect((await run(sb, ["cat"], { stdin: "line 1\nline 2\n" })).stdout).toBe("line 1\nline 2\n");
-    expect((await run(sb, ["cat"], { stdin: new Uint8Array([104, 105]) })).stdout).toBe("hi");
-    expect((await run(sb, ["cat"])).stdout).toBe("");
+    expect((await run(runner, ["cat"], { stdin: "line 1\nline 2\n" })).stdout).toBe("line 1\nline 2\n");
+    expect((await run(runner, ["cat"], { stdin: new Uint8Array([104, 105]) })).stdout).toBe("hi");
+    expect((await run(runner, ["cat"])).stdout).toBe("");
   });
 
   test("output cap per stream: truncated, the exit status kept, UTF-8 decoded from bytes; keepTail", async () => {
-    const r = await run(sb, ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' a; echo e >&2"], { maxBytes: 1000 });
+    const r = await run(runner, ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' a; echo e >&2"], { maxBytes: 1000 });
     expect([r.code, r.stdout, r.stderr, r.truncated]).toEqual([0, "a".repeat(1000), "e\n", true]);
-    const u = await run(sb, ["printf", "%s", "가나다"], { maxBytes: 4 }); // 3 bytes each: the cut second one becomes U+FFFD
+    const u = await run(runner, ["printf", "%s", "가나다"], { maxBytes: 4 }); // 3 bytes each: the cut second one becomes U+FFFD
     expect([u.stdout, u.truncated]).toEqual(["가�", true]);
-    expect((await run(sb, ["printf", "%s", "가나다"], { maxBytes: 9 })).truncated).toBe(false);
-    const tl = await run(sb, ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' a; echo END"], { maxBytes: 1000, keepTail: true });
+    expect((await run(runner, ["printf", "%s", "가나다"], { maxBytes: 9 })).truncated).toBe(false);
+    const tl = await run(runner, ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' a; echo END"], { maxBytes: 1000, keepTail: true });
     expect([tl.code, tl.stdout.length, tl.stdout.endsWith("aaaEND\n"), tl.truncated]).toEqual([0, 1000, true, true]);
-    const small = await run(sb, ["printf", "%s", "short"], { maxBytes: 1000, keepTail: true });
+    const small = await run(runner, ["printf", "%s", "short"], { maxBytes: 1000, keepTail: true });
     expect([small.stdout, small.truncated]).toEqual(["short", false]);
   });
 
@@ -135,42 +135,42 @@ describe("a project's entry", () => {
     mkdirSync(out, { recursive: true });
     const all = new Uint8Array(256).map((_, i) => i);
     const f1 = join(out, "all.bin");
-    expect(await run(sb, ["bash", "-c", "cat; echo e >&2"], { stdin: all, stdoutTo: f1 })).toEqual({ code: 0, stdout: "", stderr: "e\n", truncated: false, timedOut: false });
+    expect(await run(runner, ["bash", "-c", "cat; echo e >&2"], { stdin: all, stdoutTo: f1 })).toEqual({ code: 0, stdout: "", stderr: "e\n", truncated: false, timedOut: false });
     expect([new Uint8Array(readFileSync(f1)), mode(f1)]).toEqual([all, "600"]);
     const big = Buffer.alloc(3 * 1024 * 1024);
     for (let i = 0; i < big.length; i++) big[i] = (i * 7 + (i >> 11)) & 0xff;
     const f2 = join(out, "big.bin");
-    expect(await run(sb, ["cat"], { stdin: big, stdoutTo: f2, maxBytes: big.length })).toMatchObject({ code: 0, truncated: false });
+    expect(await run(runner, ["cat"], { stdin: big, stdoutTo: f2, maxBytes: big.length })).toMatchObject({ code: 0, truncated: false });
     expect(readFileSync(f2).equals(big)).toBe(true);
     // stderr beside a sink keeps at most RUN_MAX_BYTES (1 MiB) and is cut silently: truncated is about the file alone
     const f2e = join(out, "err.bin");
-    const re = await run(sb, ["bash", "-c", "printf out; head -c 1100000 /dev/zero | tr '\\0' e >&2"], { stdoutTo: f2e, maxBytes: 4 * 1024 * 1024 });
+    const re = await run(runner, ["bash", "-c", "printf out; head -c 1100000 /dev/zero | tr '\\0' e >&2"], { stdoutTo: f2e, maxBytes: 4 * 1024 * 1024 });
     expect([re.code, re.stderr.length, re.truncated, readFileSync(f2e, "utf8")]).toEqual([0, 1024 * 1024, false, "out"]);
     // past the cap: the command (which would never end by itself) is killed, the file holds exactly the cap
     const f3 = join(out, "cap.bin");
     const t0 = Date.now();
-    expect(await run(sb, ["yes"], { stdoutTo: f3, maxBytes: 1000, timeoutMs: 20000 })).toMatchObject({ code: null, stdout: "", truncated: true, timedOut: false });
+    expect(await run(runner, ["yes"], { stdoutTo: f3, maxBytes: 1000, timeoutMs: 20000 })).toMatchObject({ code: null, stdout: "", truncated: true, timedOut: false });
     expect([Date.now() - t0 < 5000, readFileSync(f3, "utf8")]).toEqual([true, "y\n".repeat(500)]);
     const f4 = join(out, "fail.bin");
-    expect(await run(sb, ["bash", "-c", "printf head; exit 3"], { stdoutTo: f4 })).toMatchObject({ code: 3, stdout: "", truncated: false });
+    expect(await run(runner, ["bash", "-c", "printf head; exit 3"], { stdoutTo: f4 })).toMatchObject({ code: 3, stdout: "", truncated: false });
     expect(readFileSync(f4, "utf8")).toBe("head");
     // refused before anything runs: an existing file (left as it was), a link (even a dangling one: never followed),
     // a relative path, keepTail, an aborted signal, a bad cwd; a refused run creates no file
     const ran = join(P, `sink-ran-${TAG}`);
     const touch = ["bash", "-c", `touch ${ran}`];
-    await expect(run(sb, touch, { stdoutTo: f1 })).rejects.toThrow(/EEXIST/);
+    await expect(run(runner, touch, { stdoutTo: f1 })).rejects.toThrow(/EEXIST/);
     expect(new Uint8Array(readFileSync(f1))).toEqual(all);
     symlinkSync(join(out, "link-target"), join(out, "link"));
-    await expect(run(sb, touch, { stdoutTo: join(out, "link") })).rejects.toThrow(/EEXIST/);
+    await expect(run(runner, touch, { stdoutTo: join(out, "link") })).rejects.toThrow(/EEXIST/);
     expect(existsSync(join(out, "link-target"))).toBe(false);
-    await expect(run(sb, touch, { stdoutTo: "rel.bin" })).rejects.toThrow(/invalid stdoutTo/);
-    await expect(run(sb, touch, { stdoutTo: join(out, "tail.bin"), keepTail: true })).rejects.toThrow(/keepTail/);
+    await expect(run(runner, touch, { stdoutTo: "rel.bin" })).rejects.toThrow(/invalid stdoutTo/);
+    await expect(run(runner, touch, { stdoutTo: join(out, "tail.bin"), keepTail: true })).rejects.toThrow(/keepTail/);
     const ac = new AbortController();
     ac.abort();
-    await expect(run(sb, touch, { stdoutTo: join(out, "ab.bin"), signal: ac.signal })).rejects.toThrow(/aborted/);
-    await expect(run(sb, touch, { stdoutTo: join(out, "cwd.bin"), cwd: "missing" })).rejects.toThrow(/not a folder/);
+    await expect(run(runner, touch, { stdoutTo: join(out, "ab.bin"), signal: ac.signal })).rejects.toThrow(/aborted/);
+    await expect(run(runner, touch, { stdoutTo: join(out, "cwd.bin"), cwd: "missing" })).rejects.toThrow(/not a folder/);
     expect(["tail.bin", "ab.bin", "cwd.bin"].map((f) => existsSync(join(out, f)))).toEqual([false, false, false]);
-    expect([existsSync(ran), sb.running.size]).toEqual([false, 0]);
+    expect([existsSync(ran), runner.running.size]).toEqual([false, 0]);
   });
 
   test.skipIf(!existsSync("/usr/bin/prlimit"))("stdoutTo: a write error (file size limit) kills the command and rejects at once", async () => {
@@ -189,14 +189,14 @@ describe("a project's entry", () => {
       const d = ${JSON.stringify(dir)}, runDir = join(d, "run");
       mkdirSync(join(runDir, "pgids"), { recursive: true });
       await buildFsHelper(join(runDir, "fs-helper.js"), true);
-      const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: d, hostEnv: () => ({ PATH: ${JSON.stringify(HOST_PATH)}, HOME: d }) });
-      const sb = sbs.get({ id: "prunefbigaa", path: join(d, "proj") });
+      const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: d, hostEnv: () => ({ PATH: ${JSON.stringify(HOST_PATH)}, HOME: d }) });
+      const runner = runners.get({ id: "prunefbigaa", path: join(d, "proj") });
       const f = join(d, "out.bin"), t0 = Date.now();
       let res;
-      try { res = { result: await run(sb, ["yes"], { stdoutTo: f, maxBytes: ${16 * LIMIT}, timeoutMs: 20000 }) }; }
+      try { res = { result: await run(runner, ["yes"], { stdoutTo: f, maxBytes: ${16 * LIMIT}, timeoutMs: 20000 }) }; }
       catch (e) { res = { error: String(e?.code ?? e?.message) }; }
-      console.log(JSON.stringify({ ...res, ms: Date.now() - t0, size: statSync(f).size, running: sb.running.size }));
-      sbs.stop();
+      console.log(JSON.stringify({ ...res, ms: Date.now() - t0, size: statSync(f).size, running: runner.running.size }));
+      runners.stop();
     `);
     const p = Bun.spawn(["/usr/bin/prlimit", `--fsize=${LIMIT}`, process.execPath, join(dir, "child.ts")], { stdout: "pipe", stderr: "pipe", env: process.env });
     const [outText, errText, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -208,18 +208,18 @@ describe("a project's entry", () => {
   test("a timeout and an abort kill the whole process group, a background child too", async () => {
     const t0 = Date.now();
     const out = join(P, "bgpid");
-    const r = await run(sb, ["bash", "-c", `sleep 31.${TAG} & echo $! > ${out}; sleep 30`], { timeoutMs: 600 });
+    const r = await run(runner, ["bash", "-c", `sleep 31.${TAG} & echo $! > ${out}; sleep 30`], { timeoutMs: 600 });
     expect([r.timedOut, r.code, Date.now() - t0 < 5000]).toEqual([true, null, true]);
     const pid = Number(readFileSync(out, "utf8"));
     await until(() => !alive(pid), 3000, "the background sleep to die");
     expect(readdirSync(hostPidDir(pgids, proj.id)).length).toBeGreaterThan(0); // its shell script's pidfile (the startup reaper's)
     const ac = new AbortController();
-    const p = run(sb, ["sleep", "30"], { signal: ac.signal });
-    await until(() => sb.running.size === 1, 3000, "the run in flight");
+    const p = run(runner, ["sleep", "30"], { signal: ac.signal });
+    await until(() => runner.running.size === 1, 3000, "the run in flight");
     ac.abort();
     expect(await p).toMatchObject({ code: null, timedOut: false });
-    expect(sb.running.size).toBe(0);
-    await expect(run(sb, ["true"], { signal: ac.signal })).rejects.toThrow(/aborted/);
+    expect(runner.running.size).toBe(0);
+    await expect(run(runner, ["true"], { signal: ac.signal })).rejects.toThrow(/aborted/);
   });
 
   test("abort, timeout and release() at 0-15 ms after the spawn resolve promptly and leave nothing of the command", async () => {
@@ -228,30 +228,30 @@ describe("a project's entry", () => {
     const got: string[] = [];
     await Promise.all(Array.from({ length: 16 }, async (_, d) => {
       const ac = new AbortController();
-      const p = run(sb, cmd, { signal: ac.signal });
+      const p = run(runner, cmd, { signal: ac.signal });
       setTimeout(() => ac.abort(), d);
       const r = await settles(p, 5000);
       got.push(r === "hung" ? `abort ${d} hung` : r.code === null && !r.timedOut ? "ok" : `abort ${d} ${JSON.stringify(r)}`);
     }));
     await Promise.all(Array.from({ length: 16 }, async (_, d) => {
-      const r = await settles(run(sb, cmd, { timeoutMs: d }), 5000);
+      const r = await settles(run(runner, cmd, { timeoutMs: d }), 5000);
       got.push(r === "hung" ? `timeout ${d} hung` : r.code === null && r.timedOut ? "ok" : `timeout ${d} ${JSON.stringify(r)}`);
     }));
     for (let d = 0; d < 16; d += 3) {
       const q = { id: `pkillr${String(d).padStart(5, "0")}`, path: proj.path };
-      const p = sbs.run(q, cmd);
-      setTimeout(() => sbs.release(q.id), d);
+      const p = runners.run(q, cmd);
+      setTimeout(() => runners.release(q.id), d);
       const r = await settles(p, 5000);
       got.push(r === "hung" ? `release ${d} hung` : r.code === null && !r.timedOut ? "ok" : `release ${d} ${JSON.stringify(r)}`);
     }
     expect(got.filter((g) => g !== "ok")).toEqual([]);
-    expect(sb.running.size).toBe(0);
+    expect(runner.running.size).toBe(0);
     await until(() => withMark(`31.${TAG}`).length === 0, 3000, "nothing of the commands left");
   }, 30_000);
 
   test("a process that left the group holds the output: a killed run ends RUN_KILL_GRACE_MS after its leader, not before", async () => {
     const ac = new AbortController();
-    const p = run(sb, ["bash", "-c", `setsid sleep 40.${TAG} & sleep 30`], { signal: ac.signal });
+    const p = run(runner, ["bash", "-c", `setsid sleep 40.${TAG} & sleep 30`], { signal: ac.signal });
     await until(() => withMark(`40.${TAG}`).length === 1, 5000, "the setsid child");
     const at = Date.now();
     ac.abort();
@@ -264,20 +264,20 @@ describe("a project's entry", () => {
 
   test("spawnLong(): a kill ends its whole group; the file helper runs on this computer; the file tools' paths are not confined (\"~\" the given HOME)", async () => {
     const out = join(P, "long");
-    const long = await spawnLong(sb, ["bash", "-c", `sleep 41.${TAG} & echo $! > ${out}; wait`]);
+    const long = await spawnLong(runner, ["bash", "-c", `sleep 41.${TAG} & echo $! > ${out}; wait`]);
     await until(() => existsSync(out) && readFileSync(out, "utf8").trim() !== "", 5000, "the child's pid");
     const child = Number(readFileSync(out, "utf8"));
     long.kill();
     expect(await long.exited).toBeNull();
     await until(() => !alive(child), 3000, "the child killed");
-    const env: any = createConfinedEnv(proj.path, sb.shellPath, { fs: sb.fs, homePath: sb.homePath, unconfined: true });
+    const env: any = createConfinedEnv(proj.path, runner.shellPath, { fs: runner.fs, homePath: runner.homePath, unconfined: true });
     expect(env.piaynHostMode).toBe(true);
     const w = await env.writeFile(join(outside, "x.txt"), "outside", {});
     expect([w.ok, readFileSync(join(outside, "x.txt"), "utf8")]).toEqual([true, "outside"]);
     writeFileSync(join(hostHome, "h.txt"), "in home");
     const rh = await env.readTextFile("~/h.txt", {});
     expect([rh.ok, rh.value]).toEqual([true, "in home"]);
-    expect(sb.fs.helperPids.every((pid) => readlinkSync(`/proc/${pid}/ns/pid`) === OUR_PIDNS)).toBe(true);
+    expect(runner.fs.helperPids.every((pid) => readlinkSync(`/proc/${pid}/ns/pid`) === OUR_PIDNS)).toBe(true);
     // the bash tool's own shell (NodeExecutionEnv over the project's script) runs on the host too
     let seen = "";
     const ex = await env.exec("readlink /proc/self/ns/pid", { onOutput: (t: string) => { seen += t; } }, { abortSignal: new AbortController().signal });
@@ -287,50 +287,50 @@ describe("a project's entry", () => {
     let names = "";
     const ax = await env.exec(["env"], { onOutput: (t: string) => { names += t; } }, { abortSignal: new AbortController().signal });
     const keys = names.trim().split("\n").map((l) => l.slice(0, l.indexOf("=")));
-    expect([ax.ok, keys.includes("HOSTRUN_LEAK"), keys.filter((k) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(k)).sort()]).toEqual([true, false, Object.keys(sb.env).sort()]);
+    expect([ax.ok, keys.includes("HOSTRUN_LEAK"), keys.filter((k) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(k)).sort()]).toEqual([true, false, Object.keys(runner.env).sort()]);
     // the file helpers: exactly the commands' environment, none of the server's variables (/proc of each)
-    expect(sb.fs.helperPids.length).toBeGreaterThan(0);
-    for (const pid of sb.fs.helperPids) {
+    expect(runner.fs.helperPids.length).toBeGreaterThan(0);
+    for (const pid of runner.fs.helperPids) {
       const henv = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((l) => l.slice(0, l.indexOf("=")));
-      expect([pid, henv.sort()]).toEqual([pid, Object.keys(sb.env).sort()]);
+      expect([pid, henv.sort()]).toEqual([pid, Object.keys(runner.env).sort()]);
     }
   });
 
   test("release() kills what the project's shell runs on this computer: the agent's bash and its background child", async () => {
-    const env: any = createConfinedEnv(proj.path, sb.shellPath, { fs: sb.fs, homePath: sb.homePath, unconfined: true });
+    const env: any = createConfinedEnv(proj.path, runner.shellPath, { fs: runner.fs, homePath: runner.homePath, unconfined: true });
     const out = join(P, "ks");
     const pending = env.exec(`sleep 60 > /dev/null 2>&1 & echo $! > ${out}; wait`, {}, { abortSignal: new AbortController().signal });
     await until(() => existsSync(out) && readFileSync(out, "utf8").trim() !== "", 5000, "the child's pid");
     const child = Number(readFileSync(out, "utf8"));
     expect(alive(child)).toBe(true);
-    const old = sb;
-    sbs.release(proj.id);
+    const old = runner;
+    runners.release(proj.id);
     await until(() => !alive(child), 3000, "the background child killed");
     await pending; // (the bash call ends: killed)
     // an entry kept after release() (or after its project's path changed) runs nothing through ProjectRunners:
     // nothing could kill it; a run() already holding it (a look in flight when its project went) still starts: it runs
     // the script's text, not its file (release() deleted that; the e2e push module's /changes got ENOENT)
-    await expect(sbs.run(old, ["true"])).rejects.toThrow(/project runner released/);
+    await expect(runners.run(old, ["true"])).rejects.toThrow(/project runner released/);
     expect([existsSync(old.shellPath), (await run(old, ["echo", "late"])).stdout]).toEqual([false, "late\n"]);
-    sb = sbs.get(proj);
-    expect((await sbs.run(sb, ["echo", "ok"])).stdout).toBe("ok\n");
+    runner = runners.get(proj);
+    expect((await runners.run(runner, ["echo", "ok"])).stdout).toBe("ok\n");
     mkdirSync(join(tmp, "proj2"), { recursive: true });
-    sbs.get({ id: proj.id, path: join(tmp, "proj2") });
-    await expect(sbs.run(sb, ["true"])).rejects.toThrow(/project runner released/);
-    sb = sbs.get(proj);
+    runners.get({ id: proj.id, path: join(tmp, "proj2") });
+    await expect(runners.run(runner, ["true"])).rejects.toThrow(/project runner released/);
+    runner = runners.get(proj);
     // a pool with a command running is not swept
-    const p = sbs.run(proj, ["sleep", "30"]);
-    await until(() => sb.running.size === 1, 3000, "the run in flight");
-    sbs.sweep(Date.now() + 3_600_000);
-    expect(sbs.has(proj.id)).toBe(true);
-    sbs.release(proj.id);
+    const p = runners.run(proj, ["sleep", "30"]);
+    await until(() => runner.running.size === 1, 3000, "the run in flight");
+    runners.sweep(Date.now() + 3_600_000);
+    expect(runners.has(proj.id)).toBe(true);
+    runners.release(proj.id);
     expect(await p).toMatchObject({ code: null, timedOut: false });
-    sb = sbs.get(proj);
+    runner = runners.get(proj);
   });
 
   test("a session whose leader is gone: kept by the periodic prune, killed by the startup reaper; another process's pid is left alone", async () => {
     const out = join(P, "orphan");
-    const r = await run(sb, ["bash", "-c", `sleep 60 > /dev/null 2>&1 & echo $! > ${out}`]);
+    const r = await run(runner, ["bash", "-c", `sleep 60 > /dev/null 2>&1 & echo $! > ${out}`]);
     expect(r.code).toBe(0); // the leader is gone, its child is still in its session
     const child = Number(readFileSync(out, "utf8"));
     reapProcessGroups(pgids, true);
@@ -360,7 +360,7 @@ describe("git()", () => {
   test("init, commit, status, log, diff; hooks, fsmonitor, external diff and textconv never run; literal pathspecs", async () => {
     mkdirSync(R);
     const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-    expect((await git(sb, "repo", ["init", "-q", "-b", "main"])).code).toBe(0);
+    expect((await git(runner, "repo", ["init", "-q", "-b", "main"])).code).toBe(0);
     expect(mode(join(R, ".git", "config"))).toBe("644");
     writeFileSync(join(R, "a.txt"), "one\n");
     // everything the repository's own config could start: each writes a marker in the project if it runs
@@ -371,38 +371,38 @@ describe("git()", () => {
     }
     mkdirSync(join(R, ".git", "hooks"), { recursive: true });
     for (const h of ["pre-commit", "post-commit"]) { writeFileSync(join(R, ".git", "hooks", h), readFileSync(join(R, `${h}.sh`))); chmodSync(join(R, ".git", "hooks", h), 0o755); }
-    const cfg = async (k: string, v: string) => expect((await git(sb, "repo", ["config", k, v])).code).toBe(0);
+    const cfg = async (k: string, v: string) => expect((await git(runner, "repo", ["config", k, v])).code).toBe(0);
     await cfg("core.fsmonitor", join(R, "fsmonitor.sh"));
     await cfg("diff.external", join(R, "extdiff.sh"));
     await cfg("diff.tx.textconv", join(R, "textconv.sh"));
     writeFileSync(join(R, ".gitattributes"), "*.txt diff=tx\n");
-    expect((await git(sb, "repo", ["add", "-A"])).code).toBe(0);
-    expect((await git(sb, "repo", [...id, "commit", "-q", "-m", "first"])).code).toBe(0);
+    expect((await git(runner, "repo", ["add", "-A"])).code).toBe(0);
+    expect((await git(runner, "repo", [...id, "commit", "-q", "-m", "first"])).code).toBe(0);
     writeFileSync(join(R, "a.txt"), "two\n");
-    expect((await git(sb, "repo", ["status", "--porcelain"])).stdout).toBe(" M a.txt\n");
-    expect((await git(sb, "repo", ["log", "--format=%s"])).stdout).toBe("first\n");
-    expect((await git(sb, "repo", ["diff", "--no-ext-diff", "--no-textconv"])).stdout).toContain("-one\n+two");
+    expect((await git(runner, "repo", ["status", "--porcelain"])).stdout).toBe(" M a.txt\n");
+    expect((await git(runner, "repo", ["log", "--format=%s"])).stdout).toBe("first\n");
+    expect((await git(runner, "repo", ["diff", "--no-ext-diff", "--no-textconv"])).stdout).toContain("-one\n+two");
     for (const name of ["pre-commit", "post-commit", "fsmonitor", "extdiff", "textconv"]) expect([name, existsSync(marker(name))]).toEqual([name, false]);
-    expect((await git(sb, "repo", ["status", "--porcelain", "--", "*.txt"])).stdout).toBe(""); // "*.txt" is a file name, not a glob
+    expect((await git(runner, "repo", ["status", "--porcelain", "--", "*.txt"])).stdout).toBe(""); // "*.txt" is a file name, not a glob
     expect(GIT_SAFE_ARGS).toContain("core.hooksPath=/dev/null");
   }, 30_000);
 
   test("the repository's config cannot add colour or unquote paths in the output", async () => {
     for (const [k, v] of [["color.ui", "always"], ["color.status", "always"], ["color.branch", "always"], ["color.diff", "always"], ["core.quotePath", "false"]]) {
-      expect((await git(sb, "repo", ["config", k!, v!])).code).toBe(0);
+      expect((await git(runner, "repo", ["config", k!, v!])).code).toBe(0);
     }
     writeFileSync(join(R, "한.txt"), "x\n");
-    const st = await git(sb, "repo", ["status", "--short"]);
+    const st = await git(runner, "repo", ["status", "--short"]);
     expect([st.stdout.includes("\x1b"), st.stdout.includes('?? "\\355\\225\\234.txt"')]).toEqual([false, true]);
-    expect((await git(sb, "repo", ["branch"])).stdout).not.toContain("\x1b");
-    expect((await git(sb, "repo", ["diff", "--no-ext-diff", "--no-textconv"])).stdout).not.toContain("\x1b");
+    expect((await git(runner, "repo", ["branch"])).stdout).not.toContain("\x1b");
+    expect((await git(runner, "repo", ["diff", "--no-ext-diff", "--no-textconv"])).stdout).not.toContain("\x1b");
     rmSync(join(R, "한.txt"));
   });
 
   test("git worktree add on a local repository works (no protocol.allow=never)", async () => {
-    const w = await git(sb, "repo", ["worktree", "add", "-q", "-b", "side", join(P, "wt")]);
+    const w = await git(runner, "repo", ["worktree", "add", "-q", "-b", "side", join(P, "wt")]);
     expect([w.code, w.stderr]).toEqual([0, ""]);
-    expect((await git(sb, "wt", ["rev-parse", "--abbrev-ref", "HEAD"])).stdout).toBe("side\n");
+    expect((await git(runner, "wt", ["rev-parse", "--abbrev-ref", "HEAD"])).stdout).toBe("side\n");
   });
 
   test("the server's git reads no global config (Stage 4.7h): a driver in ~/.gitconfig or ~/.config/git/config runs for the agent's git, never for git(); an SSH host's git keeps its own", async () => {
@@ -423,12 +423,12 @@ describe("git()", () => {
       const filter = (name: string, mark: string) => `[filter "${name}"]\n\tclean = "touch '${mark}'; cat"\n`;
       writeFileSync(join(hostHome, ".gitconfig"), filter("pa", marks[0]!));
       writeFileSync(join(xdg, "config"), filter("pb", marks[1]!));
-      const d = await git(sb, repo, ["diff", "--numstat", "--no-ext-diff", "--no-textconv"]);
+      const d = await git(runner, repo, ["diff", "--numstat", "--no-ext-diff", "--no-textconv"]);
       expect([d.code, d.stdout.trim().split("\n").map((l) => l.split("\t").slice(0, 2).join(" ") + " " + l.split("\t")[2])]).toEqual([0, ["1 0 a.txt", "1 0 b.txt"]]);
-      expect((await git(sb, repo, ["config", "--get-regexp", "^filter\\."])).code).toBe(1); // (no such key: none read)
+      expect((await git(runner, repo, ["config", "--get-regexp", "^filter\\."])).code).toBe(1); // (no such key: none read)
       expect(marks.map(existsSync)).toEqual([false, false]);
       // the agent's own git (its bash, the given HOME): the user's config as it is — both drivers run
-      expect((await sb.run(["bash", "-c", "git diff --numstat >/dev/null"], { cwd: repo })).code).toBe(0);
+      expect((await runner.run(["bash", "-c", "git diff --numstat >/dev/null"], { cwd: repo })).code).toBe(0);
       expect(marks.map(existsSync)).toEqual([true, true]);
     } finally {
       rmSync(repo, { recursive: true, force: true });

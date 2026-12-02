@@ -112,12 +112,12 @@ describe("a local project", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
-  afterAll(() => sbs.stop());
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
+  afterAll(() => runners.stop());
 
   test("a new worktree session's calls, each phase timed; the log line's text", async () => {
     const root = repo(join(tmp, "local"));
-    const made = await newWorktree(sbs.get({ id: "pwtcalls001", path: root }), root, "7");
+    const made = await newWorktree(runners.get({ id: "pwtcalls001", path: root }), root, "7");
     carried(made.worktree.path);
     expect(names(made.stats)).toEqual([...LOCAL].sort());
     expect([made.stats.commands, made.stats.fileCalls]).toEqual([count(LOCAL).commands, count(LOCAL).fileCalls]);
@@ -127,20 +127,20 @@ describe("a local project", async () => {
   test("the check's answers, table (Stage 6.8c: one rev-parse beside the .git check gives what three in a row gave)", async () => {
     const cases = checkTable(join(tmp, "table"));
     const got: [string, string | undefined][] = [];
-    for (const [dir] of cases) got.push([dir, await answer(checkWorktreeSupport(sbs.get({ id: `ptable${String(got.length).padStart(5, "0")}`, path: dir }), dir), dir)]);
+    for (const [dir] of cases) got.push([dir, await answer(checkWorktreeSupport(runners.get({ id: `ptable${String(got.length).padStart(5, "0")}`, path: dir }), dir), dir)]);
     expect(got).toEqual(cases);
   }, 30_000);
 
   test("(Stage 6.8b) without a check passed in (a fork) it checks itself; from a session's worktree it asks git for that folder's top", async () => {
     const root = repo(join(tmp, "local-fork"));
-    const b = sbs.get({ id: "pwtcalls003", path: root });
+    const b = runners.get({ id: "pwtcalls003", path: root });
     const own = await createWorktree(b, root, "9");
     expect(names(own.stats)).toEqual([...LOCAL].sort());
     const fork = await createWorktree(b, root, "10", own.worktree.path);
     carried(fork.worktree.path);
     expect([fork.worktree.source, names(fork.stats)]).toEqual([own.worktree.path, [...LOCAL, "git rev-parse --show-toplevel"].sort()]);
     // a check of another root is neither taken for this one nor counted
-    const other = await checkWorktreeSupport(sbs.get({ id: "pwtcalls001", path: join(tmp, "local") }), join(tmp, "local"));
+    const other = await checkWorktreeSupport(runners.get({ id: "pwtcalls001", path: join(tmp, "local") }), join(tmp, "local"));
     expect(names((await createWorktree(b, root, "11", root, { checked: other })).stats)).toEqual([...LOCAL].sort());
   }, 30_000);
 });

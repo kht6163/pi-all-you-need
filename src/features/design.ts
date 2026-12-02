@@ -111,21 +111,21 @@ export type DesignRouteDeps = {
 /** The design system's files of a session's folder through its backend (view.ts's target: confined by real path). */
 export function targetSystemFs(t: ViewTarget): SystemFs {
   const at = async (name?: string): Promise<string | undefined> => {
-    const loc = await t.sb.locate(t.cwd ? { cwd: t.cwd } : undefined);
-    const P = t.sb.path ?? { join: (...a: string[]) => a.join("/") };
+    const loc = await t.runner.locate(t.cwd ? { cwd: t.cwd } : undefined);
+    const P = t.runner.path ?? { join: (...a: string[]) => a.join("/") };
     try { return await loc.safe(P.join(loc.cwdReal, SYSTEM_DIR, ...(name ? [name] : []))); } catch { return undefined; }
   };
   return {
     async read(name) {
       const p = await at(name).catch(() => undefined);
       if (!p) return undefined;
-      const r: any = await t.sb.fs.call("readTextFile", [p]).catch(() => undefined);
+      const r: any = await t.runner.fs.call("readTextFile", [p]).catch(() => undefined);
       return r?.ok && typeof r.value === "string" ? r.value : undefined;
     },
     async list() {
       const p = await at().catch(() => undefined);
       if (!p) return undefined;
-      const r: any = await t.sb.fs.call("listDir", [p]).catch(() => undefined);
+      const r: any = await t.runner.fs.call("listDir", [p]).catch(() => undefined);
       return r?.ok && Array.isArray(r.value) ? r.value.filter((e: any) => e?.kind === "file").map((e: any) => String(e?.name ?? "")) : undefined;
     },
   };
@@ -138,27 +138,27 @@ export function targetSystemFs(t: ViewTarget): SystemFs {
  */
 export function targetScanFs(t: ViewTarget): ScanFs {
   const at = async (rel: string): Promise<string | undefined> => {
-    const loc = await t.sb.locate(t.cwd ? { cwd: t.cwd } : undefined);
-    const P = t.sb.path ?? { join: (...a: string[]) => a.join("/") };
+    const loc = await t.runner.locate(t.cwd ? { cwd: t.cwd } : undefined);
+    const P = t.runner.path ?? { join: (...a: string[]) => a.join("/") };
     try { return await loc.safe(rel ? P.join(loc.cwdReal, ...rel.split("/")) : loc.cwdReal); } catch { return undefined; }
   };
   return {
     async list(dir) {
       const p = await at(dir).catch(() => undefined);
       if (!p) return undefined;
-      const r: any = await t.sb.fs.call("listDir", [p]).catch(() => undefined);
+      const r: any = await t.runner.fs.call("listDir", [p]).catch(() => undefined);
       return r?.ok && Array.isArray(r.value) ? r.value.map((e: any) => ({ name: String(e?.name ?? ""), kind: String(e?.kind ?? ""), ...(typeof e?.size === "number" ? { size: e.size } : {}) })) : undefined;
     },
     async read(path) {
       const p = await at(path).catch(() => undefined);
       if (!p) return undefined;
-      const r: any = await t.sb.fs.call("readTextFile", [p]).catch(() => undefined);
+      const r: any = await t.runner.fs.call("readTextFile", [p]).catch(() => undefined);
       return r?.ok && typeof r.value === "string" ? r.value : undefined;
     },
     async readBytes(path) {
       const p = await at(path).catch(() => undefined);
       if (!p) return undefined;
-      const r: any = await t.sb.fs.call("readBinaryFile", [p]).catch(() => undefined);
+      const r: any = await t.runner.fs.call("readBinaryFile", [p]).catch(() => undefined);
       return r?.ok ? b64Bytes(r.value) : undefined;
     },
   };
@@ -174,8 +174,8 @@ const systemView = (s: SystemState) => (s.system ? { system: s.system, base: s.b
  * one. Else SystemEditError 409 system_unwritable {file}.
  */
 async function systemTargets(t: ViewTarget, names: readonly string[]): Promise<Map<string, string>> {
-  const loc = await t.sb.locate(t.cwd ? { cwd: t.cwd } : undefined);
-  const P = t.sb.path ?? pathsOf("posix");
+  const loc = await t.runner.locate(t.cwd ? { cwd: t.cwd } : undefined);
+  const P = t.runner.path ?? pathsOf("posix");
   const same = (a: string, b: string) => (P.same ? P.same(a, b) : a === b);
   const refuse = (file: string, why: string) => new SystemEditError(409, "system_unwritable", `${SYSTEM_DIR}/${file}: ${why}: not written`, { file: file || SYSTEM_DIR });
   const dir = P.join(loc.cwdReal, SYSTEM_DIR);
@@ -188,7 +188,7 @@ async function systemTargets(t: ViewTarget, names: readonly string[]): Promise<M
     const r = await loc.safe(p).catch(() => undefined);
     if (r === undefined) throw refuse(n, "not inside the project");
     if (!same(r, p)) throw refuse(n, "a link");
-    const info: any = await t.sb.fs.call("fileInfo", [p]).catch(() => undefined);
+    const info: any = await t.runner.fs.call("fileInfo", [p]).catch(() => undefined);
     if (!info?.ok || info.value?.kind !== "file") throw refuse(n, "not a plain file");
     out.set(n, p);
   }
@@ -202,10 +202,10 @@ async function systemTargets(t: ViewTarget, names: readonly string[]): Promise<M
 async function writeSystemFile(t: ViewTarget, name: string, path: string, text: string): Promise<void> {
   const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
   const failed = (r: any) => new SystemEditError(500, "system_write_failed", `${name} could not be written: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 200)}`, { file: name });
-  const made: any = await t.sb.fs.call("createNewFile", [tmp, new TextEncoder().encode(text)]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
+  const made: any = await t.runner.fs.call("createNewFile", [tmp, new TextEncoder().encode(text)]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
   if (!made?.ok) throw failed(made);
-  const moved: any = await t.sb.fs.call("renameFile", [tmp, path]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
-  if (!moved?.ok) { await t.sb.fs.call("remove", [tmp, {}]).catch(() => {}); throw failed(moved); }
+  const moved: any = await t.runner.fs.call("renameFile", [tmp, path]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
+  if (!moved?.ok) { await t.runner.fs.call("remove", [tmp, {}]).catch(() => {}); throw failed(moved); }
 }
 
 /** What the list shows of a design (a version's ids stay on the server). */
@@ -362,7 +362,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         const paths = await systemTargets(t, writes.map(([n]) => n));
         // (each file once more just before the writes: still what was read)
         for (const [n] of writes) {
-          const r: any = await t.sb.fs.call("readTextFile", [paths.get(n)!]).catch(() => undefined);
+          const r: any = await t.runner.fs.call("readTextFile", [paths.get(n)!]).catch(() => undefined);
           if (!r?.ok || r.value !== now.files.get(n)) return changedSince();
         }
         for (const [n, text] of writes) await writeSystemFile(t, n, paths.get(n)!, text);

@@ -58,7 +58,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
     if (!((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) return;
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      const target = { runner: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
       if (sub === undefined) {
         let look = changesLooks.get(id);
         if (!look) {
@@ -84,7 +84,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
         let busy = 0;
         for (const c of (await folderSessions(f, String(conv.id))).sessions) if (await sessionOccupied(c)) busy++;
         if (busy) throw new ChangesError(409, "sessions_busy", "another session working in this folder is busy: stop it first", { busy });
-        const kind = await revertFile({ sb: f.sb, root: f.root, cwd: f.worktree ? f.cwd : undefined }, path);
+        const kind = await revertFile({ runner: f.runner, root: f.root, cwd: f.worktree ? f.cwd : undefined }, path);
         await noteRevert(conv, path, kind);
         return kind;
       });

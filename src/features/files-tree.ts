@@ -32,7 +32,7 @@ export function registerFilesTreeRoutes({ sessionRoute, json, codedError, agent,
     if (req.method !== "GET") return;
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      const target = { runner: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
       if (sub === "status") {
         const c = await changedPaths(target);
         return json(200, maskDeep(treeMarks(c.git, c.changes)));

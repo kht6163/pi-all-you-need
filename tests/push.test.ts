@@ -73,8 +73,8 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(home, "homes") });
-  afterAll(() => sbs.stop());
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(home, "homes") });
+  afterAll(() => runners.stop());
   const bin = join(tmp, "bin");
   mkdirSync(bin, { recursive: true });
   const ghBin = join(bin, "gh");
@@ -96,7 +96,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   const push = createPush({
     enabled: () => on, gitHost, gh, dataDir: data, log: (l) => logs.push(l), now: () => clock, perHour: 10_000,
     session: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid); if (!s) throw new PushError(404, "no_session", "no such session"); return { sub: s.sub, occupied: () => s.busy, conv: { submit: async (x: any) => { s.entries.push(x); } } }; },
-    folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, sb: sbs.get({ id: s.pid, path: s.dir }), cwd: s.dir }; },
+    folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, runner: runners.get({ id: s.pid, path: s.dir }), cwd: s.dir }; },
   });
   afterAll(() => push.stop());
   let n = 0;
@@ -482,7 +482,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     const wpush = createPush({
       enabled: () => true, gitHost, gh, dataDir: data, now: () => clock,
       session: async () => ({ sub: false, occupied: () => false }),
-      folderOf: async () => ({ pid: sc.pid, sb: sbs.get({ id: sc.pid, path: sc.dir }), cwd: wt }),
+      folderOf: async () => ({ pid: sc.pid, runner: runners.get({ id: sc.pid, path: sc.dir }), cwd: wt }),
     });
     const pw: any = await wpush.request("199", { action: "preview" }).finally(() => wpush.stop());
     expect(pw.preview).toMatchObject({ stage: "ready", branch: "wt-branch", sha: wsha });
@@ -569,7 +569,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     expect(JSON.parse(readFileSync(join(data, "push.json"), "utf8")).projects[sc.pid].branches.map((b: any) => b.name)).toEqual(["feat"]);
     commit(sc, "b", "b\n"); // (something new for the budget's previews)
     // the budget (a push instance of its own with 2 an hour)
-    const tight = createPush({ enabled: () => true, gitHost, gh, dataDir: data, perHour: 2, now: () => clock, session: async () => ({ sub: false, occupied: () => false }), folderOf: async () => ({ pid: sc.pid, sb: sbs.get({ id: sc.pid, path: sc.dir }), cwd: sc.dir }) });
+    const tight = createPush({ enabled: () => true, gitHost, gh, dataDir: data, perHour: 2, now: () => clock, session: async () => ({ sub: false, occupied: () => false }), folderOf: async () => ({ pid: sc.pid, runner: runners.get({ id: sc.pid, path: sc.dir }), cwd: sc.dir }) });
     try {
       const go = async () => { const t: any = await tight.request(sc.sid, { action: "preview" }); return t.preview.stage === "ready" ? t : tight.request(sc.sid, { action: "preview", token: t.preview.token, retype: sc.repo }); };
       await go();
@@ -625,7 +625,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     const p2 = createPush({
       enabled: () => true, gitHost: wrapped as any, gh, dataDir: data, perHour: 10_000, previewMs: 150, tickMs: 20,
       session: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { sub: false, occupied: () => false, conv: { submit: async (x: any) => { s.entries.push(x); } } }; },
-      folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, sb: sbs.get({ id: s.pid, path: s.dir }), cwd: s.dir }; },
+      folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, runner: runners.get({ id: s.pid, path: s.dir }), cwd: s.dir }; },
     });
     try {
       const sc = scenario("review");
@@ -669,7 +669,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
 
     // a jail step out of time: git failed (502), not the agent's objects (422)
     const quick = createGitHost({ dataDir: data, runDir, checks, env: from, remote: gitRemote(remote.base), timeouts: { fetchBundle: 1 } });
-    const p3 = createPush({ enabled: () => true, gitHost: quick, gh, dataDir: data, perHour: 10_000, session: async () => ({ sub: false, occupied: () => false }), folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, sb: sbs.get({ id: s.pid, path: s.dir }), cwd: s.dir }; } });
+    const p3 = createPush({ enabled: () => true, gitHost: quick, gh, dataDir: data, perHour: 10_000, session: async () => ({ sub: false, occupied: () => false }), folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, runner: runners.get({ id: s.pid, path: s.dir }), cwd: s.dir }; } });
     try {
       const sc = scenario("slowjail");
       commit(sc, "a", "a\n");

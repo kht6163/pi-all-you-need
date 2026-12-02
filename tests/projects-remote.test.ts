@@ -113,17 +113,17 @@ describe("a remote project never reaches a local runner", () => {
   test("ProjectRunners.get refuses it; Backends.get answers 409 ssh_off until the SSH feature gives remote backends", () => {
     const run = join(tmp, "sbrun");
     mkdirSync(join(run, "pgids"), { recursive: true });
-    const sbs = new ProjectRunners({ runDir: run, pgids: join(run, "pgids"), helperJs: join(run, "fs-helper.js"), net: "off", homesDir: join(tmp, "homes") });
+    const runners = new ProjectRunners({ runDir: run, pgids: join(run, "pgids"), helperJs: join(run, "fs-helper.js"), net: "off", homesDir: join(tmp, "homes") });
     try {
-      expect(() => sbs.get({ id: "premoteaaaa", path: tmp, host: H })).toThrow("is on an SSH host: it has no local runner");
-      const b = new Backends(sbs);
+      expect(() => runners.get({ id: "premoteaaaa", path: tmp, host: H })).toThrow("is on an SSH host: it has no local runner");
+      const b = new Backends(runners);
       const e = (() => { try { b.get({ id: "premoteaaaa", path: tmp, host: H }); } catch (x) { return x as ProjectError; } })()!;
       expect([e instanceof ProjectError, e.status, e.code, e.params]).toEqual([true, 409, "project_unavailable", { reason: "ssh_off" }]);
       const fake = { kind: "ssh" } as unknown as ProjectBackend;
       b.setRemote({ get: () => fake });
       expect(b.get({ id: "premoteaaaa", path: tmp, host: H })).toBe(fake);
       expect(b.get({ id: "plocalaaaaa", path: tmp }).kind).toBe("local");
-    } finally { sbs.stop(); }
+    } finally { runners.stop(); }
   });
 });
 

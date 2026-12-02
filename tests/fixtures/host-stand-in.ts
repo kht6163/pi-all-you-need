@@ -10,19 +10,19 @@ import { writeFileSync } from "node:fs";
 import { ProjectRunners, run, spawnLong } from "../../src/project-runner.ts";
 
 const [kind, runDir, folder, tag] = process.argv.slice(2) as [string, string, string, string];
-const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: folder, hostEnv: (h) => ({ PATH: "/usr/bin:/bin", HOME: h }) });
-const sb = sbs.get({ id: "pstandinaaa", path: folder });
+const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: folder, hostEnv: (h) => ({ PATH: "/usr/bin:/bin", HOME: h }) });
+const runner = runners.get({ id: "pstandinaaa", path: folder });
 const cmd = ["sleep", `600.${tag}`];
-if (kind === "run") void run(sb, cmd, { timeoutMs: 600_000 }).catch(() => {});
-else if (kind === "long") await spawnLong(sb, cmd);
-else if (kind === "shell") spawn(sb.shellPath, ["-c", cmd.join(" ")], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+if (kind === "run") void run(runner, cmd, { timeoutMs: 600_000 }).catch(() => {});
+else if (kind === "long") await spawnLong(runner, cmd);
+else if (kind === "shell") spawn(runner.shellPath, ["-c", cmd.join(" ")], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
 else if (kind === "helper") {
   writeFileSync(join(runDir, "fs-helper.js"), `process.stdout.write(JSON.stringify({ ready: true }) + "\\n");
 process.stdin.on("data", (d) => { for (const l of String(d).split("\\n").filter(Boolean)) process.stdout.write(JSON.stringify({ id: JSON.parse(l).id, r: { ok: true, value: true } }) + "\\n"); });
 process.stdin.on("end", () => {});
 setInterval(() => {}, 1 << 30);
 `);
-  const r = await sb.fs.call("exists", ["/"]);
+  const r = await runner.fs.call("exists", ["/"]);
   if (!r?.ok) throw new Error("the helper did not answer");
 }
 else throw new Error(`unknown kind ${kind}`);

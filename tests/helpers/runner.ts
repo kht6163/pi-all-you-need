@@ -23,16 +23,16 @@ async function entry(home: string, ws: string, id: string, hostHome: string) {
   // (loaded here: a file of these helpers alone does not load the server's project modules, which register a switch)
   const { hostToolEnv } = await import("../../src/host-shell.ts");
   const { ProjectRunners } = await import("../../src/project-runner.ts");
-  const sbs = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
-  afterAll(() => sbs.stop());
+  const runners = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  afterAll(() => runners.stop());
   const project = { id, path: realpathSync(ws) };
-  const sb = sbs.get(project);
+  const runner = runners.get(project);
   /** `cmd` through the project's shell script with the test process's environment deliberately full (its env -i drops it). */
   const shell = (cmd: string) => {
-    const r = Bun.spawnSync([sb.shellPath, "-c", cmd], { cwd: ws, env: { ...process.env } as any });
+    const r = Bun.spawnSync([runner.shellPath, "-c", cmd], { cwd: ws, env: { ...process.env } as any });
     return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
   };
-  return { runDir, pgids, helperJs, sbs, sb, project, shell };
+  return { runDir, pgids, helperJs, runners, runner, project, shell };
 }
 
 /** The project id of testRunner's workspace. */
@@ -48,7 +48,7 @@ export async function testRunner(root: string) {
   const ws = join(home, "workspace");
   mkdirSync(ws, { recursive: true });
   const e = await entry(home, ws, RUNNER_PROJECT, realpathSync(ws));
-  return { home, ws: e.project.path, runDir: e.runDir, sh: e.sb.shellPath, helperJs: e.helperJs, sfs: e.sb.fs, sbs: e.sbs, sb: e.sb, shell: e.shell };
+  return { home, ws: e.project.path, runDir: e.runDir, sh: e.runner.shellPath, helperJs: e.helperJs, sfs: e.runner.fs, runners: e.runners, runner: e.runner, shell: e.shell };
 }
 
 /** The project id of testHostRunner's workspace. */
@@ -70,6 +70,6 @@ export async function testHostRunner(root: string) {
   const home = join(root, "hshome");
   const ws = join(home, "workspace"), hostHome = join(home, "host-home");
   const e = await entry(home, ws, HOST_RUNNER_PROJECT, hostHome);
-  const env = () => createConfinedEnv(e.project.path, e.sb.shellPath, { fs: e.sb.fs, homePath: hostHome, unconfined: true });
-  return { home, ws: e.project.path, hostHome, runDir: e.runDir, pgids: e.pgids, sh: e.sb.shellPath, helperJs: e.helperJs, sfs: e.sb.fs, sbs: e.sbs, sb: e.sb, project: e.project, run: e.sb.run, shell: e.shell, env };
+  const env = () => createConfinedEnv(e.project.path, e.runner.shellPath, { fs: e.runner.fs, homePath: hostHome, unconfined: true });
+  return { home, ws: e.project.path, hostHome, runDir: e.runDir, pgids: e.pgids, sh: e.runner.shellPath, helperJs: e.helperJs, sfs: e.runner.fs, runners: e.runners, runner: e.runner, project: e.project, run: e.runner.run, shell: e.shell, env };
 }

@@ -90,8 +90,8 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
     folderOf: async (sid) => {
       const f = await folderOf(await conversation(sid));
       // an SSH remote project (Stage 3.9e, §8, Q6): push is off (its bundle would be written by the host's run)
-      if (f.sb.remote) throw new SshError("remote_unsupported", "push is not available for a project on an SSH host", { feature: "push" });
-      return { pid: f.pid, sb: f.sb, cwd: f.cwd };
+      if (f.runner.remote) throw new SshError("remote_unsupported", "push is not available for a project on an SSH host", { feature: "push" });
+      return { pid: f.pid, runner: f.runner, cwd: f.cwd };
     },
   });
   // at start: data/push/tmp and data/push/home emptied, mirrors of projects that are gone removed (never when the

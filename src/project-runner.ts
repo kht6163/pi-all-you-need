@@ -63,14 +63,14 @@ export async function localRepoAbove(root: string): Promise<boolean> {
 }
 /** The entry of a project, with its backend methods. */
 function localRunner(root: string, parts: Pick<ProjectRunner, "shellPath" | "shellScript" | "fs" | "homePath" | "env" | "running">): ProjectRunner {
-  const sb: ProjectRunner = {
+  const runner: ProjectRunner = {
     kind: "local", envId: "node:local", root, ...parts,
-    run: (argv, opts) => run(sb, argv, opts),
+    run: (argv, opts) => run(runner, argv, opts),
     locate: (o) => localLocate(root, o),
     pathKind: localPathKind,
     repoAbove: () => localRepoAbove(root),
     realpath: async (p) => { try { return realpathSync(p); } catch { return undefined; } },
-    spawn: (argv, opts) => spawnLong(sb, argv, opts),
+    spawn: (argv, opts) => spawnLong(runner, argv, opts),
     // the shipped language servers from their own folders, with the server's bun (Stage 6.4a: nothing is mounted)
     lspHost: async () => {
       const bundle = lspPackagesDir();
@@ -86,7 +86,7 @@ function localRunner(root: string, parts: Pick<ProjectRunner, "shellPath" | "she
       return `${dir}/${binaryRel(name, b.version, target)}/${b.file}`;
     },
   };
-  return sb;
+  return runner;
 }
 export type ProjectRunnersOptions = {
   runDir: string; pgids: string; helperJs: string;
@@ -104,7 +104,7 @@ export type ProjectRunnersOptions = {
   timeoutMs?: number;
 };
 
-type Entry = { path: string; sb: ProjectRunner; written: string; lastUsed: number };
+type Entry = { path: string; runner: ProjectRunner; written: string; lastUsed: number };
 
 export class ProjectRunners {
   private entries = new Map<string, Entry>();
@@ -133,31 +133,31 @@ export class ProjectRunners {
     // fail-safe (D160): a remote project's path must never become this machine's folder of the same name
     if (p.host) throw new Error(`project ${p.id} is on an SSH host: it has no local runner`);
     const old = this.entries.get(p.id);
-    if (old && old.path !== p.path) { stopRunner(old.sb); this.entries.delete(p.id); }
+    if (old && old.path !== p.path) { stopRunner(old.runner); this.entries.delete(p.id); }
     let e = this.entries.get(p.id);
     if (!e) {
       if (this.entries.size >= (this.o.maxPools ?? 32)) this.evictOne();
       const shellPath = join(this.o.runDir, "sh", p.id);
       mkdirSync(hostPidDir(this.o.pgids, p.id), { recursive: true, mode: 0o700 });
       const shellScript = hostShellScript(this.o.runDir, this.o.pgids, this.env, p.id);
-      e = { path: p.path, sb: localRunner(p.path, { shellPath, shellScript, fs: this.fs, homePath: this.hostHome, env: this.env, running: new Set() }), written: "", lastUsed: Date.now() };
+      e = { path: p.path, runner: localRunner(p.path, { shellPath, shellScript, fs: this.fs, homePath: this.hostHome, env: this.env, running: new Set() }), written: "", lastUsed: Date.now() };
       this.entries.set(p.id, e);
     }
     e.lastUsed = Date.now();
     // (re)written when its content changes; compared with the file on disk, so a script deleted or edited behind our
     // back is restored (the bash tool runs it; run() and spawnLong() run its text, launchArgv below)
-    const script = e.sb.shellScript;
+    const script = e.runner.shellScript;
     let onDisk = "";
-    try { onDisk = e.written === script ? readFileSync(e.sb.shellPath, "utf8") : ""; } catch {}
+    try { onDisk = e.written === script ? readFileSync(e.runner.shellPath, "utf8") : ""; } catch {}
     if (onDisk !== script) {
-      writeFileSync(e.sb.shellPath, script, { mode: 0o700 });
-      chmodSync(e.sb.shellPath, 0o700);
+      writeFileSync(e.runner.shellPath, script, { mode: 0o700 });
+      chmodSync(e.runner.shellPath, 0o700);
       e.written = script;
     }
     // most recently used last (Map order) for the LRU eviction
     this.entries.delete(p.id);
     this.entries.set(p.id, e);
-    return e.sb;
+    return e.runner;
   }
 
   /**
@@ -167,28 +167,28 @@ export class ProjectRunners {
    */
   async run(target: RunnerProject | ProjectRunner | string, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
     if (this.stopped) throw new Error("project runners stopped");
-    let sb: ProjectRunner;
+    let runner: ProjectRunner;
     if (typeof target === "string") {
       const e = this.entries.get(target);
       if (!e) throw new Error(`no runner for project ${target}`);
-      sb = e.sb;
+      runner = e.runner;
     } else if ("shellPath" in target) {
-      if (![...this.entries.values()].some((e) => e.sb === target)) throw new Error("project runner released");
-      sb = target;
-    } else sb = this.get(target);
-    return run(sb, argv, opts);
+      if (![...this.entries.values()].some((e) => e.runner === target)) throw new Error("project runner released");
+      runner = target;
+    } else runner = this.get(target);
+    return run(runner, argv, opts);
   }
 
   /** Drops the least recently used entry with no run() in flight. */
   private evictOne(): void {
     for (const [id, e] of this.entries) {
-      if (e.sb.running.size === 0) { stopRunner(e.sb); this.entries.delete(id); return; }
+      if (e.runner.running.size === 0) { stopRunner(e.runner); this.entries.delete(id); return; }
     }
   }
   /** Drops entries unused for idleMs (their shell scripts stay: get() makes the entry again). */
   sweep(now = Date.now()): void {
     for (const [id, e] of [...this.entries]) {
-      if (e.sb.running.size === 0 && now - e.lastUsed > (this.o.idleMs ?? 600_000)) { stopRunner(e.sb); this.entries.delete(id); }
+      if (e.runner.running.size === 0 && now - e.lastUsed > (this.o.idleMs ?? 600_000)) { stopRunner(e.runner); this.entries.delete(id); }
     }
   }
   /**
@@ -198,7 +198,7 @@ export class ProjectRunners {
    */
   release(id: string): void {
     const e = this.entries.get(id);
-    if (e) { stopRunner(e.sb); this.entries.delete(id); }
+    if (e) { stopRunner(e.runner); this.entries.delete(id); }
     rmSync(join(this.o.runDir, "sh", id), { force: true });
     reapHostSessions(hostPidDir(this.o.pgids, id), { one: true });
   }
@@ -209,7 +209,7 @@ export class ProjectRunners {
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer);
-    for (const e of this.entries.values()) stopRunner(e.sb);
+    for (const e of this.entries.values()) stopRunner(e.runner);
     this.entries.clear();
     this.fs.stop();
     reapHostSessions(join(this.o.pgids, "host")); // every session the projects' shells still run ends with the server
@@ -222,8 +222,8 @@ export class ProjectRunners {
  * Kills an entry's run() and spawnLong() commands (an idle sweep too: the agent's bash commands keep running; release()
  * kills those). The file helpers are the pool's, shared.
  */
-function stopRunner(sb: ProjectRunner): void {
-  for (const kill of [...sb.running]) kill();
+function stopRunner(runner: ProjectRunner): void {
+  for (const kill of [...runner.running]) kill();
 }
 
 export type RunOptions = {
@@ -299,7 +299,7 @@ const envOperands = (extraEnv: [string, string][]) => (extraEnv.length ? ["/usr/
  * `tag` is $0. The script's text is run (bash -c), not its file: a command in flight when the project is removed
  * (release() deletes the file) still starts, as it did in a sandbox, instead of failing with ENOENT (Stage 6.4a).
  */
-const launchArgv = (sb: ProjectRunner, tag: string, operands: readonly string[]) => ["/bin/bash", "-c", sb.shellScript, sb.shellPath, "-c", 'exec "$@"', tag, ...operands];
+const launchArgv = (runner: ProjectRunner, tag: string, operands: readonly string[]) => ["/bin/bash", "-c", runner.shellScript, runner.shellPath, "-c", 'exec "$@"', tag, ...operands];
 
 /**
  * Runs argv in the project's folder on this computer, the way the agent's bash runs (the project's shell script: its
@@ -312,13 +312,13 @@ const launchArgv = (sb: ProjectRunner, tag: string, operands: readonly string[])
  * The output is RAW: anything shown in the browser or written to a log must go through maskAll (display) or maskExec
  * first; never hand stdout/stderr to a log line as they are.
  */
-export async function run(sb: ProjectRunner, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
+export async function run(runner: ProjectRunner, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
   const extraEnv = checkLaunch(argv, opts.env, false);
-  const real = await commandCwd(sb.root, opts.cwd);
+  const real = await commandCwd(runner.root, opts.cwd);
   const env = envOperands(extraEnv);
   // env(1) reads NAME=VALUE operands up to the command: a command name containing "=" would be taken for one
   if (env.length && argv[0]!.includes("=")) throw new Error("invalid argv");
-  const cmd = launchArgv(sb, "piayn-run", [...env, ...argv]);
+  const cmd = launchArgv(runner, "piayn-run", [...env, ...argv]);
   const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS;
   const maxBytes = Math.max(0, opts.maxBytes ?? RUN_MAX_BYTES);
   const sinkPath = opts.stdoutTo;
@@ -334,7 +334,7 @@ export async function run(sb: ProjectRunner, argv: readonly string[], opts: RunO
   let proc: Subprocess;
   try {
     if (sink !== undefined) fchmodSync(sink, 0o600); // whatever the umask
-    proc = Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: sb.env, cwd: real, detached: true });
+    proc = Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: runner.env, cwd: real, detached: true });
   } catch (e) {
     if (sink !== undefined) closeSync(sink);
     throw e;
@@ -342,7 +342,7 @@ export async function run(sb: ProjectRunner, argv: readonly string[], opts: RunO
   let timedOut = false, killed = false, onKilled = () => {};
   const killedP = new Promise<void>((r) => { onKilled = r; });
   const kill = () => { if (killed) return; killed = true; killGroup(proc); onKilled(); };
-  sb.running.add(kill);
+  runner.running.add(kill);
   const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
   const onAbort = () => kill();
   opts.signal?.addEventListener("abort", onAbort);
@@ -414,7 +414,7 @@ export async function run(sb: ProjectRunner, argv: readonly string[], opts: RunO
     clearTimeout(timer);
     clearTimeout(grace);
     opts.signal?.removeEventListener("abort", onAbort);
-    sb.running.delete(kill);
+    runner.running.delete(kill);
     if (sink !== undefined) { try { closeSync(sink); } catch {} }
   }
 }
@@ -423,7 +423,7 @@ export async function run(sb: ProjectRunner, argv: readonly string[], opts: RunO
  * A long-lived process in the project's folder with its stdin, stdout and stderr as pipes (Stage 3.9p: a language
  * server, src/lsp/manager.ts; Stage 3.9v: a background task): the project's shell script as run() uses it (its own
  * session and process group, the project's environment plus `env`), argv exec'd as it is. It runs until kill(), the
- * entry stopping (ProjectRunners release / stop: it is one of sb.running) or its own exit; `exited` answers the exit
+ * entry stopping (ProjectRunners release / stop: it is one of runner.running) or its own exit; `exited` answers the exit
  * status (null: killed). `pid` is the leader's (the process tree a monitor reads). RAW output: mask before showing it.
  */
 export type LongProc = {
@@ -437,15 +437,15 @@ export type LongProc = {
   /** The process tree's resident memory (MB), when the backend can read it remotely (Stage 3.9q: an SSH host's ps). */
   memoryMB?(): Promise<number | undefined>;
 };
-export async function spawnLong(sb: ProjectRunner, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean } = {}): Promise<LongProc> {
+export async function spawnLong(runner: ProjectRunner, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean } = {}): Promise<LongProc> {
   const extraEnv = checkLaunch(argv, opts.env, true);
-  const real = await commandCwd(sb.root, opts.cwd);
-  const cmd = launchArgv(sb, "piayn-long", [...envOperands(extraEnv), ...argv]);
-  const proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: sb.env, cwd: real, detached: true });
+  const real = await commandCwd(runner.root, opts.cwd);
+  const cmd = launchArgv(runner, "piayn-long", [...envOperands(extraEnv), ...argv]);
+  const proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: runner.env, cwd: real, detached: true });
   let killed = false;
   const kill = () => { if (killed) return; killed = true; killGroup(proc); };
-  sb.running.add(kill);
-  const exited = proc.exited.then((c) => { sb.running.delete(kill); return killed ? null : c; });
+  runner.running.add(kill);
+  const exited = proc.exited.then((c) => { runner.running.delete(kill); return killed ? null : c; });
   const stdin = proc.stdin as import("bun").FileSink;
   return {
     pid: proc.pid,

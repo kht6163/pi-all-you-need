@@ -85,7 +85,7 @@ export function sessionRemotes(agent: Agent, folderOf: (conv: any) => Promise<Br
     if (!conv) return { remotes: [] };
     const f = await folderOf(conv);
     const read = async (args: string[]) => {
-      const r = await git(f.sb, f.cwd, args, { timeoutMs: 10_000, maxBytes: 4096 });
+      const r = await git(f.runner, f.cwd, args, { timeoutMs: 10_000, maxBytes: 4096 });
       return r.code === 0 ? (r.stdout.split("\n")[0] ?? "").trim() : "";
     };
     const out: SessionRemotes["remotes"] = [];

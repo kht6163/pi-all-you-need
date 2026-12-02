@@ -47,16 +47,16 @@ export type FileList = {
   /** Where the list came from. */
   source: "git" | "walk";
 };
-/** sb: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
-export type FilesTarget = { sb: ProjectBackend; root: string; cwd?: string };
+/** runner: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+export type FilesTarget = { runner: ProjectBackend; root: string; cwd?: string };
 
 /** Paths worth listing: not empty, not under .piayn/, no known secret in them. */
 const keep = (p: string) => p !== "" && !p.startsWith(DATA_DIR) && maskAll(p) === p;
 
 /** The files git lists in `cwd` (a real path), or undefined when it is not a repository there (or git failed). */
-async function gitFiles(sb: ProjectBackend, cwd: string): Promise<{ files: string[]; truncated: boolean } | undefined> {
+async function gitFiles(runner: ProjectBackend, cwd: string): Promise<{ files: string[]; truncated: boolean } | undefined> {
   let r;
-  try { r = await git(sb, cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { timeoutMs: GIT_MS, maxBytes: GIT_BYTES }); } catch { return undefined; }
+  try { r = await git(runner, cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { timeoutMs: GIT_MS, maxBytes: GIT_BYTES }); } catch { return undefined; }
   if (r.code !== 0) return undefined;
   const parts = r.stdout.split("\0");
   // the last part is "" after a whole list; cut short, it is a partial path
@@ -105,14 +105,14 @@ function nearest(files: string[], max: number): { files: string[]; truncated: bo
 /** The files of the session's folder, as FileList says. */
 export async function listFiles(o: FilesTarget, max = MAX_FILES): Promise<FileList> {
   let rootReal: string, cwd: string;
-  try { ({ rootReal, cwdReal: cwd } = await o.sb.locate({ cwd: o.cwd, tilde: false })); } catch { throw new Error("the project folder is gone"); }
+  try { ({ rootReal, cwdReal: cwd } = await o.runner.locate({ cwd: o.cwd, tilde: false })); } catch { throw new Error("the project folder is gone"); }
   // the folder named under the project's path as given (the same as the real one unless that path has a symlink)
-  const P = o.sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths, Stage 3.9e2)
+  const P = o.runner.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths, Stage 3.9e2)
   const at = mapInto(P, rootReal, o.root);
-  const listed = await gitFiles(o.sb, at(cwd));
+  const listed = await gitFiles(o.runner, at(cwd));
   let source: FileList["source"] = "git", got: { files: string[]; truncated: boolean };
   if (listed) { const n = nearest(listed.files, max); got = { files: n.files, truncated: n.truncated || listed.truncated }; }
-  else { source = "walk"; got = await walkFiles(o.sb.fs, at, cwd, Math.min(max, WALK_FILES), WALK_MS); }
+  else { source = "walk"; got = await walkFiles(o.runner.fs, at, cwd, Math.min(max, WALK_FILES), WALK_MS); }
   const version = createHash("sha1").update(got.files.join("\0")).update(got.truncated ? "+" : "").digest("base64url").slice(0, 16);
   return { ...got, version, source };
 }
