@@ -180,7 +180,7 @@ describe("app.js registrations", () => {
     expect(fnBody(app, "launcherItems")).toContain('App.emit("launcher", { add: (item) => items.push(item), act: (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more }) });');
     // (each as a piece of its handler; the open session's ones only with a session open)
     const fns = hookFns(app, "launcher");
-    const want = ["launcherSessions", 't("session.new")', 'if (current) L.act(t("find.open")', 'if (current) L.act(t("changes.open")', 'if (current) L.act(t("menu.export")',
+    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")', 'if (current) L.act(t("changes.open")', 'if (current) L.act(t("menu.export")',
       'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "for (const tab of SETTINGS_TABS)", 't("keys.title")', 'kind: "project"'];
     expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
   });

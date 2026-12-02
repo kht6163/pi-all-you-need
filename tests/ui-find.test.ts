@@ -92,7 +92,11 @@ describe("find texts and wiring", () => {
     expect(menuEntry(app, "sessionMenu", "find")).toContain("run: () => openFind()");
     // a phone: the menu is in the drawer, which would cover the bar
     expect(fnBody(app, "openFind")).toContain('if (document.body.classList.contains("drawer-open")) setDrawer(false);');
-    expect(menuEntry(app, "sessionMenu", "find")).toBe('(menu, s) => menu.item({ act: "find", icon: "search", label: "find.open", hidden: s.id !== current, run: () => openFind() })');
+    expect(menuEntry(app, "sessionMenu", "find")).toBe('(menu, s) => menu.item({ act: "find", icon: "search", label: "find.open", hidden: s.id !== current || !findShows(), run: () => openFind() })');
+    // (Stage 7.3a, D382) an empty session's view hides the bar: the menu's and the launcher's Find only where the log
+    // shows, as Ctrl+F (tests/e2e.d/find-empty.ts)
+    expect(fnBody(app, "findShows")).toBe('function findShows() { return !!current && root.dataset.view === "chat";');
+    expect(app).toContain('App.on("launcher", (L) => { if (findShows()) L.act(t("find.open"), "search", () => { leaveSettings(); openFind(); }, { keys: "Mod F" }); }, 30);');
     // another session closes it; declared before resetEarlier can run
     expect(fnBody(app, "resetEarlier")).toContain("if (sid !== earlier.sid) closeFind(false);");
     expect(app.indexOf("let find = {")).toBeLessThan(app.indexOf("function resetEarlier("));

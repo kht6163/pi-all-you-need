@@ -25,9 +25,17 @@ function openFind() {
   // (a reopened bar searches again: the session has new messages since)
   if (!reopen && q.value.trim()) runFind(false); else syncFind();
 }
-App.on("sessionMenu", (menu, s) => menu.item({ act: "find", icon: "search", label: "find.open", hidden: s.id !== current, run: () => openFind() }), 30); // (finds in the open session's log)
+/**
+ * (Stage 7.3a, D382) Whether find is offered: a session is open and its log shows (data-view "chat"). An empty session
+ * (no message yet) shows the empty view instead, which hides #find with the log (a .view-chat part): its bar opened
+ * where no one could see it or type in it, and there is nothing to find. Ctrl+F / ⌘F leaves such a page to the
+ * browser's own find (its keydown handler below); the session menu's Find and the launcher's are not there. A menu is
+ * built when it opens and the launcher when it shows, so once a message is in they offer it again.
+ */
+function findShows() { return !!current && root.dataset.view === "chat"; }
+App.on("sessionMenu", (menu, s) => menu.item({ act: "find", icon: "search", label: "find.open", hidden: s.id !== current || !findShows(), run: () => openFind() }), 30); // (finds in the open session's log)
 // (opened over settings: the session shows first; openFind does nothing under settings)
-App.on("launcher", (L) => { if (current) L.act(t("find.open"), "search", () => { leaveSettings(); openFind(); }, { keys: "Mod F" }); }, 30);
+App.on("launcher", (L) => { if (findShows()) L.act(t("find.open"), "search", () => { leaveSettings(); openFind(); }, { keys: "Mod F" }); }, 30);
 function closeFind(refocus) {
   const bar = $("find");
   clearTimeout(find.timer);

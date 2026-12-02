@@ -40,6 +40,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "stream-watch": 1800, subagents: 3200, "subagents-board": 1200, teams: 5400, thinking: 200, "touch-targets": 300,
   webhooks: 400, workflow: 2100, "worktree-later": 500,
   "phone-keyboard": 15500,
+  "find-empty": 300,
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;
