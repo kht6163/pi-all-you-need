@@ -48,10 +48,17 @@ s.on("end", fail);
 /** A question shown in the UI as text (the remote's words are data): masked, no control or format characters, 200 characters. */
 export const promptText = (p: string): string => maskClip(p, SSH_LIMITS.promptChars, { tidy: (t) => t.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim() });
 
+/** (Stage 6.9f) ssh's question for a key of this machine (a passphrase, a security key's PIN): declining it sends the host nothing. */
+export const KEY_QUESTION = /^Enter (?:passphrase for key |passphrase for |PIN for )/;
+
 type Pending = { id: string; ev: Extract<SshAuthEvent, { echo: boolean }>; reply: (answer: string | null) => void };
 export type AuthAttempt = {
   hostId: string;
-  /** (Stage 6.8l, D366) a warm-up's: a question is shown to nobody, ssh is told no (the attempt ends auth_needed) */
+  /**
+   * (Stage 6.8l, D366) a warm-up's: a question is shown to nobody and ends the attempt auth_needed; (Stage 6.9f, D370)
+   * its master is stopped first (onGiveUp, as a cancelled question's), so ssh sends the host nothing for it (told no, it
+   * sent an empty password: a failed login on the host); a key's passphrase or PIN (KEY_QUESTION) is only told no
+   */
   quiet?: boolean;
   /** the master's extra env (SSH_ASKPASS, SSH_ASKPASS_REQUIRE, the token) */
   env: Record<string, string>;
@@ -155,8 +162,17 @@ export class AskpassRelay {
   private ask(token: string, prompt: string, reply: (answer: string | null) => void): void {
     const a = this.attempts.get(token);
     if (!a || a.needed) { reply(null); return; }
-    // (Stage 6.8l, D366) a warm-up's login: no question goes to the UI; ssh is told no, the start ends auth_needed
-    if (a.quiet) { a.needed = true; reply(null); return; }
+    // (Stage 6.8l, D366) a warm-up's login: no question goes to the UI, the start ends auth_needed; (Stage 6.9f) its
+    // master stopped before the askpass answers (killed with its group while ssh waits for it: nothing goes to the host).
+    // A key's passphrase or PIN (ssh's own words, this machine's): only told no, as before — ssh tries its other keys
+    // and sends the host nothing for it
+    if (a.quiet) {
+      if (KEY_QUESTION.test(prompt)) { reply(null); return; }
+      a.needed = true;
+      this.o.onGiveUp(a.hostId);
+      reply(null);
+      return;
+    }
     if (++a.prompts > SSH_LIMITS.authPrompts) {
       a.needed = true;
       this.o.log(`[ssh ${a.hostId}] login: more than ${SSH_LIMITS.authPrompts} questions, given up`);

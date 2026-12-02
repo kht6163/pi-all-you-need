@@ -20,10 +20,15 @@
  * once with ssh_auth_needed while the question stays up; a cancel or the time running out ends it auth_needed. The
  * host-key scan and trust (3.9c2, src/ssh/hostkeys.ts) write piayn's known_hosts, which every master reads.
  * A warm-up (warm, Stage 6.8l, D366: a person is about to use the host) starts an idle host that has not asked for a
- * login before, in the background, quiet: a question goes to nobody (ssh is told no), and what stops it (that login, a
- * failure) leaves the host idle, not failed, for the next request to ask or try as it would, and no warm-up for
- * WARM_QUIET_MS; it takes the budget as any start, and does nothing for a host that is starting, ready, failed (its
- * backoff), latched or off, nor once half the minute's budget is spent.
+ * login before, in the background, quiet: a question goes to nobody (its master is stopped there, Stage 6.9f: ssh sends
+ * the host nothing for it), and what stops it (that login, a failure) leaves the host idle, not failed, for the next
+ * request to ask or try as it would, and no warm-up for WARM_QUIET_MS; it takes the budget as any start, and does
+ * nothing for a host that is starting, ready, failed (its backoff), latched or off, nor once half the minute's budget is
+ * spent. (Stage 6.9f, D370) Such an end goes to idle at once (one state change: no failed or latched in between); one
+ * stopped at the login (a question, or refused) marks the host as one whose login needs a person (asks), as a master
+ * that came up with a question does: never warmed until a master comes up with a key, a new config summary is approved
+ * or a key installed; a request that came meanwhile waits for that end and starts its own, as on an idle host (a
+ * question for it).
  * A ready master without channels for idleMin minutes is stopped (idle). A master that ends on its own is failed
  * (unreachable; retried after the backoff at the next request). The switch off stops every master (state off); the
  * teardown too (close; and the short calls in flight with their process groups, Stage 6.6e).
@@ -188,8 +193,17 @@ type Conn = {
   attempt?: AuthAttempt;
   /** settles when the running start's first login question comes (a request without a person stops waiting) */
   asked?: { p: Promise<void>; go: () => void };
-  /** how the live master logged in (kept after it stops: a warm-up leaves a host alone that asked) */
+  /** how the live master logged in */
   login?: "password" | "key";
+  /**
+   * (Stage 6.9f, D370) the host's login needs a person, under this approved config (its hash): the last master that came
+   * up asked a question (6.8l: login "password"), or a warm-up stopped at the login (a question: auth_needed; refused:
+   * auth_failed); kept after the master stops, cleared by a master that comes up with a key or a key installed; no
+   * warm-up while the host's approved config is this one
+   */
+  asks?: string;
+  /** (Stage 6.9f) the running start is a warm-up's: an end that is not ready leaves the host idle (fail) */
+  quiet?: boolean;
   /** (Stage 6.8l) when a warm-up did not end ready (a login asked, a failure): no warm-up for WARM_QUIET_MS */
   warmFailed?: number;
 };
@@ -298,6 +312,18 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
 
   // ---- a start ----------------------------------------------------------------------------------------------------
   const fail = (id: string, reason: SshReason, params?: Record<string, unknown>, line?: string) => {
+    const c = conns.get(id);
+    if (c?.quiet) {
+      // (Stage 6.9f, D370) a warm-up's end: what stopped it is left for the next request, which tries as it would (and
+      // shows it): the host idle at once (no failed or latched shown first, its backoff cleared), no warm-up for
+      // WARM_QUIET_MS (stopped at the login: none under that config, asks, set by start)
+      if (closed || states.get(id)?.state === "off") return;
+      c.warmFailed = now();
+      states.resetFailures(id);
+      states.set(id, "idle");
+      say(id, `warm-up: ${reason}; left for a request${line ? ` (${line})` : ""}`);
+      return;
+    }
     states.set(id, isFailedReason(reason) ? "failed" : "latched", reason, params);
     say(id, `failed: ${reason}${line ? ` (${line})` : ""}`);
   };
@@ -308,6 +334,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     let ask!: () => void;
     c.asked = { p: new Promise<void>((r) => { ask = r; }), go: () => ask() };
     c.login = undefined;
+    c.quiet = !!opts.quiet;
     const h = o.hosts.get(id);
     if (!h) return;
     states.set(id, "connecting");
@@ -357,10 +384,14 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       if (c.master === m) c.master = undefined;
       if (gone()) return;
       const err = m.stderr();
+      const reason: SshReason = att.needed ? "auth_needed" : w === "timeout" ? "timeout" : classify(err);
+      // (Stage 6.9f) a warm-up stopped at the login (a question; refused): none under the config it tried (warm)
+      if (c.quiet && (reason === "auth_needed" || reason === "auth_failed")) c.asks = h.approved;
       if (att.needed) return fail(id, "auth_needed");
-      return fail(id, w === "timeout" ? "timeout" : classify(err), undefined, stderrLine(err) || (w === "timeout" ? "no answer in time" : "the master ended"));
+      return fail(id, reason, undefined, stderrLine(err) || (w === "timeout" ? "no answer in time" : "the master ended"));
     }
     c.login = prompted ? "password" : "key";
+    c.asks = prompted ? h.approved : undefined;
     // the probe: the helper's (3.9d / 3.9e), else a short channel's echo
     const open = (req: SshChannelRequest) => openOn(c, req);
     let answer: void | { reason: SshReason; params?: Record<string, unknown> };
@@ -430,7 +461,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
         // (Stage 6.6u) every start takes the budget, whatever made the host startable (a disconnect, an edit or the switch
         // clearing a latch, [test], a backoff run out): past it this request fails resolve_rate and the host stays as it is
         take();
-        c.starting = start(c, opts).catch((e) => fail(id, "unreachable", undefined, stderrLine(String(e?.message ?? e)))).finally(() => { c.starting = undefined; });
+        c.starting = start(c, opts).catch((e) => fail(id, "unreachable", undefined, stderrLine(String(e?.message ?? e)))).finally(() => { c.starting = undefined; c.quiet = false; });
       }
       // a request without a person waits for the start, not for an answer: a question fails it at once (the question stays up)
       if (opts.interactive) await c.starting;
@@ -442,7 +473,9 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       if (after.state === "ready" && c.master) return c;
       if (after.state === "latched" || after.state === "failed") throw reasonError(after.reason!, after.params);
       if (after.state === "off") throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
-      if (opts.quiet) throw reasonError("auth_needed"); // (Stage 6.8l) a warm-up starts once: its login left for a request
+      // (Stage 6.8l) a warm-up starts once: its login left for a request; (Stage 6.9f) a request that waited for a
+      // warm-up's end (idle) starts its own in the next round
+      if (opts.quiet) throw reasonError("auth_needed");
     }
     throw reasonError("unreachable");
   };
@@ -541,6 +574,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       if (!installer) throw new SshError("key_install_failed", "installing a key is not available yet");
       const c = await ensureReady(id, { interactive: true });
       await installer({ hostId: id, host: h, line: shown.line, open: (req) => openOn(c, req) });
+      c.asks = undefined; // (Stage 6.9f: the next master may log in with it; a warm-up finds out quietly)
       say(id, `public key installed (${shown.type} ${shown.sha256})`);
       return shown;
     },
@@ -581,21 +615,13 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     warm: (id) => {
       if (closed || !o.enabled() || !o.hosts.get(id)) return false;
       const c = conns.get(id), t = now();
-      // only an idle host with no start or master; not one that logged in with a password, or whose warm-up did not end
-      // ready lately (each start runs the owner's config: a host that fails is not tried at every menu)
+      // only an idle host with no start or master; not one whose login needs a person (asks, Stage 6.9f), or whose
+      // warm-up did not end ready lately (each start runs the owner's config: a host that fails is not tried at every menu)
       if (stateOf(id).state !== "idle" || c?.starting || (c?.master && !c.master.done())) return false;
-      if (c?.login === "password" || (c?.warmFailed !== undefined && t - c.warmFailed < WARM_QUIET_MS)) return false;
+      if ((c?.asks && c.asks === o.hosts.get(id)!.approved) || (c?.warmFailed !== undefined && t - c.warmFailed < WARM_QUIET_MS)) return false;
       if (runs.count(t) * 2 >= runs.max) return false; // (a start takes one: half the minute's budget stays for requests)
-      void ensureReady(id, { quiet: true }).catch(() => {
-        // quiet: what stopped it is left for the next request, which tries as it would (and shows it): the host idle again,
-        // its backoff cleared; no warm-up for WARM_QUIET_MS
-        const { state, reason } = stateOf(id); // (copied: the record changes below)
-        if (state !== "failed" && state !== "latched") return;
-        conn(id).warmFailed = now();
-        states.resetFailures(id);
-        states.set(id, "idle");
-        say(id, `warm-up: ${reason ?? "failed"}; left for a request`);
-      });
+      // (quiet: an end that is not ready leaves the host idle, fail above; nothing to do here)
+      void ensureReady(id, { quiet: true }).catch(() => {});
       return true;
     },
     disconnect: async (id) => {

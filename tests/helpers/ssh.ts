@@ -34,7 +34,7 @@ export type FakeSshOptions = {
   config?: string;
 };
 
-export type FakeSshCall = { t: number; pid: number; mode: string; argv: string[]; cwd: string; env: string[]; home: string | null; path: string | null; dest?: string; command?: string; op?: string; forward?: string };
+export type FakeSshCall = { t: number; pid: number; mode: string; argv: string[]; cwd: string; env: string[]; home: string | null; path: string | null; dest?: string; command?: string; op?: string; forward?: string; answered?: boolean };
 
 export type FakeSsh = {
   kind: "fake";

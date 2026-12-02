@@ -22,7 +22,8 @@
 // Unknown flags and -o options are refused (exit 255): piayn's fixed argv is checked twice.
 //
 // Settings (environment; the wrapper sets them, the server's made env does not carry them otherwise):
-// - FAKE_SSH_DIR: a state folder: `log` (one JSON line per call: mode, argv, cwd, the env's names, HOME, PATH), `fail`
+// - FAKE_SSH_DIR: a state folder: `log` (one JSON line per call: mode, argv, cwd, the env's names, HOME, PATH; and one
+//   `askpass` line per question asked, {answered}: whether SSH_ASKPASS gave an answer, never the answer), `fail`
 //   (read on every call, same syntax as FAKE_SSH_FAIL), `config` (the config when no -F is given), `client` (what ~
 //   expands to), `remote/<host>` (the default remote home).
 // - FAKE_SSH_FAIL: items separated by commas, blanks or newlines: kind[=value][@host]. Kinds: dns, unreachable,
@@ -253,6 +254,7 @@ async function openProxy(cmd, r) {
 async function askpass(prompt) {
   if (!env.SSH_ASKPASS || env.SSH_ASKPASS_REQUIRE !== "force") return null;
   const p = spawnSync(env.SSH_ASKPASS, [prompt], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  log("askpass", { answered: p.status === 0 }); // (not the answer: whether one came; none = an empty password sent)
   return p.status === 0 ? p.stdout.replace(/\r?\n$/, "") : null;
 }
 async function login(r) {
