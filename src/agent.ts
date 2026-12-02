@@ -1761,8 +1761,9 @@ export async function projectSessions(agent: Agent, projectId: string): Promise<
  * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. A
  * plain path (tests of a bare agent) stores no projectId: the shape of a session of the old default project. It starts
  * with the default it follows (defaultFor: --model > the project's default > the global one); every send picks again.
+ * `o.worktreePending` (Stage 6.8j, D365): its worktree is about to be made (meta.worktreePending, in the same commit).
  */
-export async function createSession(agent: Agent, project: string | { id: string; path: string }) {
+export async function createSession(agent: Agent, project: string | { id: string; path: string }, o: { worktreePending?: boolean } = {}) {
   const p = typeof project === "string" ? { id: "", path: project } : project;
   const d = agent.defaultFor(p.id || undefined);
   const model = d.model ?? agent.model;
@@ -1772,8 +1773,30 @@ export async function createSession(agent: Agent, project: string | { id: string
   const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: (d.thinkingLevel ?? agent.defaultThinking(model)) as any, cwd: p.path, ...(mcp.length ? { extensions: { add: mcp } } : {}) } }, context);
   const now = Date.now();
   const own = p.id ? { projectId: p.id } : {};
-  await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now, ...own }); }, context);
+  await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now, ...own, ...(o.worktreePending ? { worktreePending: now } : {}) }); }, context);
   return conv;
+}
+/**
+ * (Stage 6.8j, D365) The sessions whose worktree was being made (meta.worktreePending), not deleted, among the newest
+ * `cap` conversations: at a server's start, the ones its previous run stopped making (it held their lock, so nothing
+ * ran in them). Made just before the run stopped, they are among the newest: every conversation made after one was
+ * made in that run's last minutes (a worktree takes at most a few).
+ */
+export async function pendingWorktreeSessions(agent: Agent, cap = 500): Promise<any[]> {
+  const out: any[] = [];
+  let cursor: any, scanned = 0;
+  for (;;) {
+    const c0 = cursor;
+    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
+    for (const c of page.items as any[]) {
+      if (scanned++ >= cap) return out;
+      if (c.owner) continue;
+      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
+      if (meta?.createdAt && !meta.deletedAt && meta.worktreePending) { const conv = await getSession(agent, String(c.id)); if (conv) out.push(conv); }
+    }
+    if (!page.next) return out;
+    cursor = page.next;
+  }
 }
 /** The session's project id (agent.projectOf: "" when it belongs to none). */
 export async function sessionProject(agent: Agent, conv: any): Promise<string> {
@@ -2594,6 +2617,7 @@ export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     m.worktree = { path: wt.path, branch: wt.branch, source: wt.source };
+    delete m.worktreePending; // (Stage 6.8j) made
   }, context);
   await conv.configure({ cwd: wt.path }, context);
   await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: wt.branch, ...(skipped ? { skipped } : {}), at: Date.now() } } }, context);

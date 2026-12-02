@@ -29,11 +29,16 @@ export type MessageRouteDeps = {
   /** src/server.ts readBody and MAX_REQUEST_BODY: the body read with its cap (passed: importing server.ts would make a value-import cycle). */
   readBody: (req: Request, max: number) => Promise<string | undefined>;
   MAX_REQUEST_BODY: number;
+  /** (Stage 6.8j, D365) src/server.ts: the session's worktree is being made (the send waits for it under the session lock). */
+  preparing?: (id: string) => boolean;
 };
 
-export function registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, agentDefs, readBody, MAX_REQUEST_BODY }: MessageRouteDeps): void {
-  sessionRoute("messages", {}, async ({ req, conv, id, gone }) => {
+export function registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, agentDefs, readBody, MAX_REQUEST_BODY, preparing }: MessageRouteDeps): void {
+  sessionRoute("messages", {}, async ({ req, srv, conv, id, gone }) => {
     if (req.method !== "POST") return;
+    // (Stage 6.8j) a session whose worktree is being made: the send waits for it (git may take minutes on a large
+    // checkout), so no idle timeout (a client cut off at 60 s would send again)
+    if (preparing?.(String(conv.id))) srv.timeout(req, 0);
     const raw = await readBody(req, MAX_REQUEST_BODY);
     if (raw === undefined) return json(413, { error: "request too large", code: "message_too_large" });
     if (raw.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });

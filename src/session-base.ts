@@ -36,6 +36,11 @@ export const context = BACKGROUND_CONTEXT;
 //   An older binary ignores it and runs such a session in its workspace (GUIDE.md "Projects in the meta; downgrade").
 // - worktree: the session's own git worktree (Stage 2.3b, worktrees.ts) {path, branch, source}; the conversation's cwd
 //   is then its path (inside the project root). Removed (Remove worktree) or absent: the cwd is the project root.
+// - worktreePending: when its worktree started to be made (Stage 6.8j, D365: POST /api/sessions {worktree: true}),
+//   written with the meta's first commit (createSession) and removed by the commit that stores `worktree`
+//   (attachWorktree); a failure deletes the session. Meanwhile the session's lock is held (src/server.ts newSession):
+//   nothing runs in the project root. Still set when a server starts: that server stopped while it was being made, and
+//   the start deletes the session (src/server.ts, pendingWorktreeSessions). Absent: not being made.
 // - forkedFrom: the session it was forked from (Stage 2.3e, forkSession) {sessionId, entryId}: its history is that
 //   session's through entry entryId (0: none of it, a resend of the session's first message, Stage 2.3f). Absent: not
 //   a fork.
@@ -100,7 +105,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string } }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string } }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -148,9 +153,12 @@ export function normalizeTitle(raw: unknown): string {
   return t;
 }
 
-/** A session's worktree for the browser (rows, /state): the branch (masked like any repository text), or nothing. */
-export const worktreeField = (m: any): { worktree?: { branch: string } } =>
-  m?.worktree && typeof m.worktree.branch === "string" ? { worktree: { branch: maskAll(m.worktree.branch) } } : {};
+/**
+ * A session's worktree for the browser (rows, /state): the branch (masked like any repository text), or nothing; while
+ * it is being made (meta.worktreePending, Stage 6.8j) worktreePending: true instead.
+ */
+export const worktreeField = (m: any): { worktree?: { branch: string }; worktreePending?: true } =>
+  m?.worktree && typeof m.worktree.branch === "string" ? { worktree: { branch: maskAll(m.worktree.branch) } } : m?.worktreePending ? { worktreePending: true } : {};
 /** A fork's source for the browser (rows): {sessionId, entryId}, or nothing. */
 export const forkedField = (m: any): { forkedFrom?: ForkedFrom } => {
   const f = m?.forkedFrom;

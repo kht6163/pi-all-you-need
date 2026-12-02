@@ -115,6 +115,7 @@ import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's c
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
 import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no queue cap, Stage 5.0d)
+import { pendingWorktreeSessions, registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j)
 import { addrClass, bindRefusal, checkPort, listenError, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
 export { addrClass, bindRefusal, canonicalHost, checkPort, ipv6Hextets, isWildcardHost, listenError, normHostPort, originFor, PortInUse } from "./bind.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
@@ -916,12 +917,21 @@ export async function serve(opts: ServeOptions) {
     if (info.state === "needs_sign_in") return { refuse: json(409, { error: "sign-in expired; sign in again under Providers", code: "needs_sign_in", params: { provider: next!.provider } }) };
     return { next };
   };
+  // (Stage 6.8j, D365) The sessions whose worktree is being made (newSession), by id: settles when it has ended (made or
+  // not), and is gone before the session's lock is let go. Meanwhile the session counts as working in its folder (the
+  // send gate below, occupying: sessionOccupied — a branch switch, a Changes revert, Remove worktree and a project delete
+  // refuse as for a run); a send never sees it (sendMessage asks the gates under the lock the making holds), it waits.
+  const prepares = new Map<string, Promise<void>>();
+  registerSendGate((cid) => { const p = prepares.get(String(Number(cid))); return p ? new SendRefused("its worktree is being made", "worktree_preparing", 409, p) : undefined; });
+  /** `event: worktree` on every open stream (Stage 6.8j): {id, branch, skipped?} once made, {id, failed: {error, code, params?}} once not. */
+  const tellWorktree = (body: Record<string, unknown>) => { const d = JSON.stringify(maskDeep(body)); for (const st of streams) st.notify?.(d, "worktree"); };
   /**
    * A session's delete (POST /api/sessions/:id/delete; the archived sessions' cleanup, Stage 6.0l): hidden for good
    * (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`; then its worktree folder goes
    * (the branch stays). Throws SessionGone when it was deleted meanwhile.
    */
   const deleteWhole = async (conv: any, id: string) => {
+    await prepares.get(String(Number(id))); // (Stage 6.8j) its worktree being made: once it is (then it goes too)
     const wt = await sessionWorktree(agent, conv), pid = await sessionProject(agent, conv);
     await deleteSession(conv);
     closeStreamsOf(id);
@@ -976,8 +986,10 @@ export async function serve(opts: ServeOptions) {
    * between. worktree (Stage 2.3b): the session works in a git worktree of its own (worktrees.ts); the repository is
    * checked before the session exists (400 worktree_unavailable {reason}); a worktree that then cannot be made deletes
    * the new session again (500 worktree_failed). Throws ProjectError / WorktreeError (codedError answers them).
+   * `background` (Stage 6.8j, D365): answers once the session exists ({conv, preparing: true}); the worktree is made
+   * after, as it would be, and `event: worktree` says how it ended (a failure: the session deleted, its streams `gone`).
    */
-  const newSession = async (pid: string, o: { worktree?: boolean } = {}): Promise<{ conv: any; made?: Made }> => {
+  const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
     let checked: WorktreeCheck | undefined;
     if (o.worktree) {
       const p = projects.resolveChecked(pid);
@@ -986,11 +998,15 @@ export async function serve(opts: ServeOptions) {
     // With a worktree, the session's lock is taken the moment it exists (withSessionLock queues synchronously)
     // and held until it has moved into its worktree: a message sent to the new id meanwhile (another tab, the
     // list) waits instead of starting a run in the project root. A failure deletes the session under that lock.
+    // (Stage 6.8j) The meta's first commit says it is being made (worktreePending): a server that stops meanwhile
+    // deletes it at its next start (below), as a failure would.
     const { conv, attached } = await projects.exclusive(async () => {
       const p = projects.resolveChecked(pid);
-      const c = await createSession(agent, p);
+      const c = await createSession(agent, p, { worktreePending: !!o.worktree });
       projects.touch(p.id);
       const sid = String(c.id);
+      let ended!: () => void;
+      if (o.worktree) prepares.set(sid, new Promise<void>((r) => { ended = r; }));
       const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
         let made: Made | undefined;
         try {
@@ -1004,14 +1020,26 @@ export async function serve(opts: ServeOptions) {
           log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;
           throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
-        }
+        } finally { prepares.delete(sid); ended(); } // (before the lock goes: a send then sees no gate of it)
       });
       attached?.catch(() => {}); // awaited below; never an unhandled rejection meanwhile
       return { conv: c, attached };
     });
     if (!attached) return { conv };
+    const sid = String(conv.id);
+    const madeLine = (made: Made) => log(`session ${sid} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""} (${statsText(made.stats)})`);
+    if (o.background) {
+      void attached.then((made) => {
+        madeLine(made);
+        tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
+      }, (e) => {
+        tellWorktree({ id: sid, failed: e instanceof WorktreeError ? refusalBody(e, "all") : { error: "the worktree could not be made", code: "worktree_failed" } });
+        closeStreamsOf(sid);
+      });
+      return { conv, preparing: true };
+    }
     const made = await attached;
-    log(`session ${conv.id} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""} (${statsText(made.stats)})`);
+    madeLine(made);
     return { conv, made };
   };
   /**
@@ -1073,6 +1101,13 @@ export async function serve(opts: ServeOptions) {
   const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, runners, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)
   // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
   agent.harness.resume();
+  // (Stage 6.8j, D365) a session whose worktree the previous run was making when it stopped (meta.worktreePending; it
+  // held the session's lock, so nothing ran in it): deleted before any request, as a failure would delete it. What git
+  // had made by then stays (a folder under .piayn/worktrees, a branch piayn/<id>), as after any crash meanwhile.
+  for (const c of await pendingWorktreeSessions(agent).catch(() => [])) {
+    try { await deleteSession(c); } catch { continue; }
+    log(`session ${c.id}: its worktree was still being made when the server stopped; the session was deleted (a folder or branch git made for it stays)`);
+  }
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
@@ -1224,7 +1259,7 @@ export async function serve(opts: ServeOptions) {
     });
     return new Response(stream, { headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream; charset=utf-8", "cache-control": "private, no-store, no-transform", "x-accel-buffering": "no" } });
   });
-  registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, agentDefs, readBody, MAX_REQUEST_BODY }); // a person's message (Stage 5.7s15: src/features/messages.ts)
+  registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, agentDefs, readBody, MAX_REQUEST_BODY, preparing: (id) => prepares.has(id) }); // a person's message (Stage 5.7s15: src/features/messages.ts)
   // Stop (stopRun, above: the queue held, Stage 5.0d; the goal loop ended) -> {ok, held: how many wait held now}.
   sessionRoute("abort", {}, async ({ req, conv, id }) => {
     if (req.method !== "POST") return;
@@ -1257,7 +1292,7 @@ export async function serve(opts: ServeOptions) {
   });
   registerQueueRoutes({ sessionRoute, json, log, agent }); // withdraw, move and edit queued messages (Stage 5.7s9: src/features/queue.ts)
   registerContextOpsRoutes({ sessionRoute, json, log, agent, modelGate }); // compact, reset, instructions (Stage 5.7s10: src/features/context-ops.ts)
-  sessionState.register("worktree", { order: 20, load: async (conv) => worktreeField({ worktree: await sessionWorktree(agent, conv) }) }); // in /state
+  sessionState.register("worktree", { order: 20, load: async (conv) => worktreeField({ worktree: await sessionWorktree(agent, conv), worktreePending: prepares.has(String(conv.id)) }) }); // in /state; worktreePending while it is being made (Stage 6.8j)
   registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }); // remove the session's worktree (Stage 5.7s11: src/features/worktree.ts)
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
@@ -1497,6 +1532,8 @@ export async function serve(opts: ServeOptions) {
       // worktree: true (Stage 2.3b): the session works in a git worktree of its own (worktrees.ts). The repository is
       // checked before the session exists (400 worktree_unavailable {reason}); a worktree that then cannot be made
       // deletes the new session again (500 worktree_failed). -> 201 {id, projectId, worktree?: {branch}, skipped?}.
+      // background: true with it (Stage 6.8j, D365): -> 201 {id, projectId, worktreePending: true} once the session
+      // exists; the worktree is made after (newSession), `event: worktree` says how it ended.
       if (url.pathname === "/api/sessions" && req.method === "POST") {
         const { body, error } = await smallJson(1024);
         if (error) return error;
@@ -1504,14 +1541,16 @@ export async function serve(opts: ServeOptions) {
         const raw = obj.projectId;
         if (typeof raw !== "string" || raw === "") return json(400, { error: "choose a project for the new session (projectId)", code: "project_required" });
         if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
+        if (obj.background !== undefined && typeof obj.background !== "boolean") return json(400, { error: "background must be true or false", code: "bad_worktree" });
         const pid = raw;
         await projects.freshen(); // (Stage 3.9o)
         try {
           // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
           // client cut off at 60 s would retry and make a second session and branch)
           if (obj.worktree) srv.timeout(req, 0);
-          const { conv, made } = await newSession(pid, { worktree: !!obj.worktree });
+          const { conv, made, preparing } = await newSession(pid, { worktree: !!obj.worktree, background: obj.background === true });
           const sid = String(conv.id);
+          if (preparing) return json(201, { id: sid, projectId: pid, worktreePending: true });
           if (!made) return json(201, { id: sid, projectId: pid });
           return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
         } catch (e) { return codedError(e); }
