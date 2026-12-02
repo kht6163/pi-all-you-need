@@ -20,7 +20,7 @@ import { HelperPool, HelperStartError, type HelperProc, type HelperSpawn, type P
 import { POSIX, WIN32 } from "./confine.ts";
 import { encodeFrame, FrameDecoder, FrameError, frameJson, FROM_HELPER, jsonFrame, NONCE, SyncStripper, type Frame } from "./frames.ts";
 import {
-  SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_MIN_VERSIONS, SSH_REMOTE_CACHE, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32,
+  SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_MIN_VERSIONS, SSH_REMOTE_CACHE, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_WORKTREE_STEPS,
   type SshChannel, type SshChannelRequest, type SshHelperMode, type SshOs, type SshPlatform, type SshReason, type SshRunExit,
   type SshRunParams, type SshRuntimeKind, type SshShellChoice, type SshShellFamily,
 } from "./types.ts";
@@ -594,6 +594,15 @@ const plainObj = (v: any) => !!v && typeof v === "object" && !Array.isArray(v) &
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const str = (v: unknown): v is string => typeof v === "string";
 const nothing = (v: unknown) => v === undefined || v === null;
+/** worktreeAdd's step times (Stage 6.8d): at most 16 of {what, ms}. */
+const worktreeSteps = (v: unknown) => Array.isArray(v) && v.length <= 16 && v.every((s: any) => plainObj(s) && str(s.what) && s.what.length <= 64 && num(s.ms) && Object.keys(s).length === 2);
+/** A message in a worktreeAdd answer: at most SSH_LIMITS.worktree.messageChars. */
+const said = (v: unknown) => str(v) && v.length <= SSH_LIMITS.worktree.messageChars;
+/** A git step's result in a worktreeAdd answer: run()'s RunResult (src/project-runner.ts), each stream's start at most outputChars. */
+const stepResult = (v: any) => plainObj(v) && (v.code === null || Number.isInteger(v.code)) && str(v.stdout) && str(v.stderr) && v.stdout.length <= SSH_LIMITS.worktree.outputChars
+  && v.stderr.length <= SSH_LIMITS.worktree.outputChars && typeof v.truncated === "boolean" && typeof v.timedOut === "boolean" && Object.keys(v).length === 5;
+/** The run mode's refusal of a step: a code and a message, as its ready frame gives them. */
+const refusal = (v: any) => plainObj(v) && str(v.code) && /^[a-z_]{1,40}$/.test(v.code) && said(v.message) && Object.keys(v).length === 2;
 
 /**
  * The strict pool's shape check (PoolOptions.check) of every fs-mode answer: an error is {code, message, path?}
@@ -629,6 +638,10 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     appendExclude: (v) => plainObj(v) && typeof v.changed === "boolean" && Object.keys(v).length === 1,
     countNew: (v) => Array.isArray(v) && v.length <= 200 && v.every((x: any) => plainObj(x) && str(x.path) && (
       (Number.isInteger(x.added) && x.added >= 0 && x.removed === 0 && Object.keys(x).length === 3) || (x.binary === true && Object.keys(x).length === 2))),
+    worktreeAdd: (v) => plainObj(v) && worktreeSteps(v.steps) && num(v.carryMs) && (
+      (plainObj(v.made) && inRoot(v.made.path) && str(v.made.branch) && Array.isArray(v.made.skipped) && v.made.skipped.every(str) && Object.keys(v.made).length === 3 && Object.keys(v).length === 3)
+      || ((SSH_WORKTREE_STEPS as readonly unknown[]).includes(v.failed) && Object.keys(v).every((k) => ["failed", "r", "refused", "message", "steps", "carryMs"].includes(k))
+        && (v.r === undefined || stepResult(v.r)) && (v.refused === undefined || refusal(v.refused)) && (v.message === undefined || said(v.message)))),
   };
   return (m: string, r: any): boolean => {
     if (!plainObj(r)) return false;

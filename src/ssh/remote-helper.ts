@@ -5,7 +5,8 @@
 // remote command string holds nothing but the fixed template's hex token, mode name and checked runtime path (§6.2).
 // Every mode first writes the sync line `piayn-sync <nonce>` (the nonce comes in its first input): the client drops
 // what the login shell printed before it.
-// - fs: the file helper (src/ssh/remote-fs.ts), JSON lines.
+// - fs: the file helper (src/ssh/remote-fs.ts), JSON lines; its worktreeAdd (src/ssh/remote-worktree.ts, Stage 6.8d) runs
+//   git steps as the run mode runs a command.
 // - run: one command (src/ssh/remote-run.ts), binary frames.
 // - browse: the folder picker on this host (src/fs-browse.ts, "~" the account's home), an `r` frame with the answer;
 //   its op authorize adds a public key to the account's authorized_keys (src/ssh/remote-keys.ts, 3.9d2).
@@ -22,10 +23,11 @@ import { isAbsolute, join } from "node:path";
 import { spawn } from "node:child_process";
 import { browseDirs, makeDir, normalizeInputPath, ProjectError } from "../fs-browse.ts";
 import { encodeFrame, FrameDecoder, frameJson, NONCE, SyncStripper, syncLine, TO_HELPER } from "./frames.ts";
-import { fsMode } from "./remote-fs.ts";
+import { fsMode, type FsTools } from "./remote-fs.ts";
 import { authorizeKey, KeyError } from "./remote-keys.ts";
 import { hostAdapter, type OsAdapter } from "./remote-os.ts";
 import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
+import { endSteps, stopSteps, worktreeMethods } from "./remote-worktree.ts";
 import { SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_RUNTIME_POSIX } from "./types.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
@@ -226,7 +228,14 @@ export async function main() {
   const mode = process.argv[2];
   if (!(SSH_HELPER_MODES as readonly (string | undefined)[]).includes(mode)) process.exit(64);
   if (mode === "env-dump") return envDump();
-  if (mode === "fs") return fsMode();
+  if (mode === "fs") {
+    // (Stage 6.8d) the worktree's git steps run in this process: when it ends (stdin, idle, SIGTERM) they are killed and
+    // a worktree made but not answered is removed (endSteps); any other exit kills them; a SIGKILL leaves their
+    // pidfiles to the reaper
+    process.on("exit", stopSteps);
+    let os: OsAdapter | undefined;
+    return fsMode((t: FsTools) => worktreeMethods(t, { os: () => (os ??= hostAdapter()), home }), () => endSteps(SSH_LIMITS.worktree.endMs));
+  }
   if (mode === "browse") return browse();
   if (mode === "hash") return hash();
   const os = hostAdapter();

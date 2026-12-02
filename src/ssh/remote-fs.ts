@@ -6,9 +6,10 @@
 // - every path argument confined to the root inside the helper (src/ssh/confine.ts, the port of confined-env.ts
 //   confinePath), relative ones against the first existing folder of the request's `c`;
 // - the batch methods that save round trips over SSH (scanContext, readCapped, scanCommands, walk, kind, head,
-//   repoAbove, confine), each the walk its local counterpart does (named at each);
-// - {"m": "ping"} lines keep it alive; it exits after SSH_LIMITS.helperIdleMs without input, at its stdin's end, or on a
-//   line over SSH_LIMITS.lineBytes. An answer longer than that line cap is replaced by an error answer.
+//   repoAbove, confine), each the walk its local counterpart does (named at each); worktreeAdd (Stage 6.8d: a session's
+//   worktree in one call, its git steps run as the run mode runs a command) comes from src/ssh/remote-worktree.ts;
+// - {"m": "ping"} lines keep it alive; it exits after SSH_LIMITS.helperIdleMs without input, at its stdin's end, on
+//   SIGTERM / SIGHUP (each after its worktree steps' end, Stage 6.8d), or on a line over SSH_LIMITS.lineBytes. An answer longer than that line cap is replaced by an error answer.
 // Answers carry RAW file text: the server masks what it shows or puts in a prompt.
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, utimesSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
@@ -45,8 +46,19 @@ const fail = (code: string, message: string, path?: string) => ({ ok: false, err
 const denied = (p: unknown, e: any) => fail("permission_denied", String(e?.message ?? e), typeof p === "string" ? p : undefined);
 const b64 = (u: Uint8Array) => ({ __b64: Buffer.from(u).toString("base64") });
 
-/** One fs-mode helper over `root` (already checked by rootState). */
-export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor()) {
+/** What a batch method defined outside this file gets of the helper (src/ssh/remote-worktree.ts, Stage 6.8d). */
+export type FsTools = {
+  root: string; flavor: ConfineFlavor;
+  dirIn(p: unknown): Promise<string>;
+  kind(o: { path: string; follow?: boolean }): Promise<string>;
+  appendExclude(): Promise<unknown>;
+  copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
+};
+/** More batch methods, made from the helper's tools (src/ssh/remote-helper.ts gives the worktree's). */
+export type MoreBatch = (t: FsTools) => Record<string, (o: any, c: unknown) => Promise<unknown>>;
+
+/** One fs-mode helper over `root` (already checked by rootState); `more`: batch methods of other files. */
+export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(), more?: MoreBatch) {
   const ops = createFsOps(new NodeExecutionEnv({ cwd: root }));
   const P = flavor.path;
   const confine = async (p: unknown, c: unknown) => confineWith(IO, flavor, root, await folderOf(IO, flavor, root, c), p as string, null);
@@ -324,6 +336,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     return readSmall(P.join(P.resolve(folderReal, gitDir), "HEAD"));
   }
 
+  if (more) Object.assign(BATCH, more({ root, flavor, dirIn, kind: (o) => BATCH.kind!(o, undefined) as Promise<string>, appendExclude, copyNew }));
   return { call, readers: () => ops.readers };
 }
 
@@ -335,6 +348,7 @@ export function fsCode(e: any): string {
     case "ENOTDIR": return "not_directory";
     case "EISDIR": return "is_directory";
     case "invalid": case "ELOOP": return "invalid";
+    case "not_supported": return "not_supported"; // (a method this host cannot run: worktreeAdd on Windows)
     default: return "unknown";
   }
 }
@@ -364,12 +378,26 @@ function lineReader(onLine: (line: string) => void, onEnd: () => void, max: numb
   process.stdin.on("end", onEnd);
 }
 
-/** The fs mode's process: the start line, the sync line, ready, then requests until stdin ends or the helper idles out. */
-export function fsMode(): void {
+/**
+ * The fs mode's process: the start line, the sync line, ready, then requests until stdin ends or the helper idles out.
+ * `ending` (Stage 6.8d: the worktree's steps, remote-worktree.ts endSteps) runs before it exits then, and on SIGTERM
+ * or SIGHUP; at most SSH_LIMITS.worktree.endMs and a second.
+ */
+export function fsMode(more?: MoreBatch, ending?: () => Promise<void>): void {
   let ops: ReturnType<typeof createRemoteFs> | undefined;
   let idleMs: number = SSH_LIMITS.helperIdleMs;
   let idle: ReturnType<typeof setTimeout> | undefined;
-  const touch = () => { clearTimeout(idle); idle = setTimeout(() => process.exit(0), idleMs); };
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    clearTimeout(idle);
+    const bound = setTimeout(() => process.exit(0), SSH_LIMITS.worktree.endMs + 1000);
+    (ending ? ending() : Promise.resolve()).catch(() => undefined).then(() => { clearTimeout(bound); process.exit(0); });
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGHUP", stop);
+  const touch = () => { clearTimeout(idle); if (!stopping) idle = setTimeout(stop, idleMs); };
   const write = (v: unknown) => {
     let line = JSON.stringify(v);
     if (line.length > SSH_LIMITS.lineBytes) line = JSON.stringify({ id: (v as any)?.id, r: fail("file_too_large", "the answer is over the helper's line limit") });
@@ -377,6 +405,7 @@ export function fsMode(): void {
   };
   touch();
   lineReader((line) => {
+    if (stopping) return;
     touch();
     if (!line) return;
     let msg: any;
@@ -388,7 +417,7 @@ export function fsMode(): void {
       process.stdout.write(syncLine(msg.nonce));
       const state = rootState(msg.root);
       if (state !== "ok") { process.stdout.write(`${JSON.stringify({ ready: false, reason: state })}\n`, () => process.exit(0)); return; }
-      ops = createRemoteFs(msg.root);
+      ops = createRemoteFs(msg.root, hostFlavor(), more);
       write({ ready: true });
       return;
     }
@@ -399,5 +428,5 @@ export function fsMode(): void {
       (r) => write({ id, r }),
       (e) => write({ id, r: fail("unknown", String(e?.message ?? e)) }),
     );
-  }, () => process.exit(0), SSH_LIMITS.lineBytes);
+  }, stop, SSH_LIMITS.lineBytes);
 }

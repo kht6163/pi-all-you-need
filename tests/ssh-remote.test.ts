@@ -188,8 +188,10 @@ describe("a remote project", () => {
     const wsid = String(r.j.id);
     // (Stage 6.8a, D364) the log line counts the calls to the host: a command is a new channel and helper process there
     // (the fake's log), a file call a message to the resident file helper (tests/worktree-calls.test.ts names them)
-    await waitLog(srv, new RegExp(`session ${wsid} created in a worktree on branch piayn/${wsid} \\(checks \\d+ ms, worktree add \\d+ ms, carry \\d+ ms; 10 calls: 6 commands, 4 file calls\\)`));
-    expect(f.calls().slice(before).filter((x) => x.command?.endsWith(" run'")).length).toBe(6); // (Stage 6.8b: 12 before, the check made twice; 6.8c: 8, its three rev-parse)
+    await waitLog(srv, new RegExp(`session ${wsid} created in a worktree on branch piayn/${wsid} \\(checks \\d+ ms, worktree add \\d+ ms, carry \\d+ ms; 3 calls: 1 commands, 2 file calls\\)`));
+    // (Stage 6.8b: 12 before, the check made twice; 6.8c: 8, its three rev-parse; 6.8d: 1, the worktree's steps in one
+    // file call to the host's helper)
+    expect(f.calls().slice(before).filter((x) => x.command?.endsWith(" run'")).length).toBe(1);
     const wt = join(root, ".piayn", "worktrees", wsid);
     expect([existsSync(join(wt, "a.txt")), readFileSync(join(wt, "new.txt"), "utf8")]).toEqual([true, "untracked\n"]);
     expect(readFileSync(join(root, ".git", "info", "exclude"), "utf8")).toContain("/.piayn/");

@@ -179,6 +179,13 @@ export const SSH_LIMITS = {
   envBytes: 262_144,
   /** fs helpers of one remote project (§7.2): at most, idle kept, ready within, a call within */
   fsHelpers: { max: 2, idle: 1, readyMs: 20_000, callMs: 30_000 },
+  /**
+   * (Stage 6.8d) the fs mode's worktreeAdd (src/ssh/remote-worktree.ts): the server's deadline for the call; the
+   * helper's budget for its steps (the rest of the deadline is a failure's cleanup: its worktree remove 120 s, prune and
+   * branch -D 10 s each); how long a helper that ends waits for that cleanup; a failed step's output kept in the answer
+   * (its start, characters a stream); a message's cap (characters)
+   */
+  worktree: { callMs: 900_000, budgetMs: 660_000, endMs: 20_000, outputChars: 16_384, messageChars: 65_536 },
   /** auth relay (§5.8): questions per master attempt, the attempt's whole time, an answer's bytes */
   authPrompts: 5,
   authMs: 120_000,
@@ -197,6 +204,12 @@ export const SSH_MIN_VERSIONS = { openssh: [8, 7], bun: [1, 1], node: [20, 0] } 
 /** The helper's modes (the last word of its command). env-dump is the login shell's own run of the helper (§6.8). */
 export const SSH_HELPER_MODES = ["fs", "run", "browse", "env", "env-dump", "reap", "hash"] as const;
 export type SshHelperMode = (typeof SSH_HELPER_MODES)[number];
+/**
+ * The steps of the fs mode's worktreeAdd (Stage 6.8d, src/ssh/remote-worktree.ts): the one an answer names when it
+ * failed — the order src/worktrees.ts createWorktree takes them in.
+ */
+export const SSH_WORKTREE_STEPS = ["exclude", "prune", "branch", "folder", "add", "stash", "apply", "list", "copy"] as const;
+export type SshWorktreeStep = (typeof SSH_WORKTREE_STEPS)[number];
 /**
  * The binary frames of the run / browse / env / reap modes: [u8 type][u32 BE length][payload], payload <= frameBytes.
  * Server -> helper: params (the first frame, JSON), stdin bytes, stdin end, heartbeat, kill. Helper -> server: ready

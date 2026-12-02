@@ -11,7 +11,8 @@
 // ignored; copied by the backend, at most MAX_COPIED_BYTES together). Ignored files (node_modules) are not copied.
 // The branch stays when the worktree is removed (Remove worktree, session delete): its commits are the session's work.
 import { join } from "node:path";
-import type { ProjectBackend } from "./backend.ts";
+import type { ProjectBackend, RemoteWorktreeAdd } from "./backend.ts";
+import { GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
 import { maskClip } from "./mask.ts";
@@ -31,9 +32,9 @@ export const WORKTREES_DIR = ".piayn/worktrees";
 /** Bytes of new (untracked) files a new worktree gets, all together; a file that would go past it is left out. */
 export const MAX_COPIED_BYTES = 50 * 1024 * 1024;
 /** git worktree add and the copy of new files may take a while on a large checkout (run()'s default is 10 s). */
-const SLOW_MS = 120_000;
+const SLOW_MS = WORKTREE_SLOW_MS;
 /** stash create writes a commit object: the scratch HOME has no identity, and none should be the user's anyway. */
-const IDENTITY = { GIT_AUTHOR_NAME: "piayn", GIT_AUTHOR_EMAIL: "piayn@localhost", GIT_COMMITTER_NAME: "piayn", GIT_COMMITTER_EMAIL: "piayn@localhost" };
+const IDENTITY = GIT_STASH_IDENTITY;
 
 /**
  * A refusal with an HTTP status and a code for the UI. worktree_unavailable {reason}: not_git (no repository at the
@@ -59,6 +60,8 @@ export type WorktreeStats = {
   commands: number;
   fileCalls: number;
   calls: { what: string; ms: number }[];
+  /** (Stage 6.8d) an SSH host's worktreeAdd: each of its steps' time on the host (not counted in calls) */
+  host?: { what: string; ms: number }[];
 };
 /** checkWorktreeSupport's answer: the root it checked, git's top level there, what the check cost. */
 export type WorktreeCheck = { root: string; top: string; stats: WorktreeStats };
@@ -87,16 +90,25 @@ function tallied(sb: WtBackend, st: WorktreeStats): WtBackend {
     run: (argv, opts) => time(callName(argv), false, () => sb.run(argv, opts)),
     pathKind: (p, o) => time("pathKind", true, () => sb.pathKind(p, o)),
     repoAbove: () => time("repoAbove", true, () => sb.repoAbove()),
-    ...(b ? { batch: { copyNew: (o) => time("copyNew", true, () => b.copyNew(o)), appendExclude: () => time("appendExclude", true, () => b.appendExclude()), countNew: (c, p) => b.countNew(c, p) } } : {}),
+    ...(b ? { batch: {
+      copyNew: (o) => time("copyNew", true, () => b.copyNew(o)), appendExclude: () => time("appendExclude", true, () => b.appendExclude()), countNew: (c, p) => b.countNew(c, p),
+      ...(b.worktreeAdd ? { worktreeAdd: (o: Parameters<NonNullable<typeof b.worktreeAdd>>[0]) => time("worktreeAdd", true, () => b.worktreeAdd!(o)) } : {}),
+    } } : {}),
   };
 }
 /** The stats for a log line: "checks 412 ms, worktree add 1830 ms, carry 210 ms; 17 calls: 14 commands, 3 file calls". */
 export const statsText = (s: WorktreeStats): string =>
   `checks ${s.checksMs} ms, worktree add ${s.addMs} ms, carry ${s.carryMs} ms; ${s.commands + s.fileCalls} calls: ${s.commands} commands, ${s.fileCalls} file calls`;
 
-/** git's stderr for a log line or an error: masked, one line, capped. */
-const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
-  r.timedOut ? "timed out" : maskClip((r.stderr || r.stdout || `exit ${r.code}`).trim().replace(/\s+/g, " "), 300);
+/**
+ * git's stderr for a log line or an error: masked, one line, capped. A capped output (`truncated`: run()'s cap, an SSH
+ * host's worktreeAdd answer keeps each stream's start, Stage 6.8d) is masked as cut at its end.
+ */
+const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean; truncated?: boolean }) => {
+  if (r.timedOut) return "timed out";
+  const out = r.stderr || r.stdout;
+  return maskClip((out || `exit ${r.code}`).trim().replace(/\s+/g, " "), 300, out && r.truncated ? { cut: "end" } : {});
+};
 
 /**
  * Can the project at `root` (a real path, the backend's root) have worktrees? Its .git is a folder (checked by the
@@ -175,7 +187,7 @@ async function copyNewFiles(sb: WtBackend, from: string, into: string, max = MAX
 
 /** The new files (untracked, not ignored) of the checkout at `from`, as git lists them (an SSH project's copy). */
 async function listNew(sb: WtBackend, from: string): Promise<string[]> {
-  const l = await git(sb, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: 64 * 1024 * 1024 });
+  const l = await git(sb, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES });
   if (l.code !== 0 || l.truncated) throw new Error(`could not list the new files: ${why(l)}`);
   return l.stdout.split("\0").filter(Boolean);
 }
@@ -225,6 +237,12 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   }
   const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
   stats.checksMs += lap();
+  // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (a posix host; undefined: it
+  // cannot, the steps one by one below)
+  if (sbIn.batch?.worktreeAdd && (sbIn.path ?? POSIX_PATHS) === POSIX_PATHS) {
+    const out = await sb.batch!.worktreeAdd!({ source, sessionId, max: MAX_COPIED_BYTES });
+    if (out) return remoteMade(out, root, sessionId, source, stats, lap());
+  }
   // (Stage 6.8c) at once: none of the four waits for another's answer (an SSH host: one command's round trip for them
   // all). The two file calls one after the other: together a command's time, and a second call at once would start a
   // second file helper on the host.
@@ -262,6 +280,39 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   } catch (e: any) {
     await discardWorktree(sb, root, worktree).catch(() => undefined);
     throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+  }
+}
+
+/**
+ * An SSH host's worktreeAdd answer (Stage 6.8d) as createWorktree's: the worktree (its folder and branch the ones the
+ * steps would have picked: <root>/.piayn/worktrees/<id>[-n], piayn/<id>[-n]), or the error the steps one by one throw
+ * for the step that failed — the exclude's and every step's after git worktree add as worktree_failed (the host removed
+ * what was made), git worktree add's as worktree_failed, a refusal (`error`) or an fs step's message as such.
+ * `ms`: the call's time; the carry's part is the host's.
+ */
+function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, source: string, stats: WorktreeStats, ms: number): { worktree: Worktree; skipped: string[]; stats: WorktreeStats } {
+  stats.host = out.steps;
+  stats.carryMs = Math.min(Math.max(0, Math.round(out.carryMs)), ms);
+  stats.addMs = ms - stats.carryMs;
+  const fail = (message: string) => new WorktreeError(500, "worktree_failed", message);
+  if ("made" in out) {
+    const { path, branch, skipped } = out.made;
+    const ours = (name: string) => name === sessionId || (name.startsWith(`${sessionId}-`) && /^([2-9]|[1-9]\d)$/.test(name.slice(sessionId.length + 1)));
+    const name = path.slice(join(root, WORKTREES_DIR).length + 1);
+    if (path !== join(root, WORKTREES_DIR, name) || !ours(name) || !branch.startsWith("piayn/") || !ours(branch.slice(6))) throw fail("the host's helper answered another worktree than the one asked for");
+    return { worktree: { path, branch, source }, skipped, stats };
+  }
+  const { failed, r, error, message } = out;
+  const said = String(error?.message ?? message ?? `the ${failed} step failed`);
+  const text = (head: string) => (r ? `${head}: ${why(r)}` : said);
+  switch (failed) {
+    case "exclude": throw fail(said);
+    case "prune": case "branch": case "folder": throw error ?? new Error(said);
+    case "add": if (r) throw fail(`git worktree add failed: ${why(r)}`); throw error ?? new Error(said);
+    case "stash": throw fail(text("git stash create failed"));
+    case "apply": throw fail(text("git stash apply failed"));
+    case "list": throw fail(text("could not list the new files"));
+    default: throw fail(said);
   }
 }
 

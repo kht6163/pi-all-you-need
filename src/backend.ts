@@ -9,6 +9,7 @@ import type { BinaryName } from "./lsp/binaries.ts";
 import type { LongProc, ProjectRunners, RunOptions, RunResult } from "./project-runner.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
+import type { SshWorktreeStep } from "./ssh/types.ts";
 
 /** What is at a path (lstat: a symbolic link is "link", whatever it points to, unless followed; "missing": nothing there). */
 export type PathKind = "file" | "dir" | "link" | "other" | "missing";
@@ -74,7 +75,20 @@ export type RemoteBatch = {
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
   appendExclude(): Promise<void>;
   countNew(cwd: string, paths: string[]): Promise<({ path: string; added: number; removed: 0 } | { path: string; binary: true })[]>;
+  /**
+   * (Stage 6.8d, D364) src/worktrees.ts createWorktree's steps after its checks, on the host in one call
+   * (src/ssh/remote-worktree.ts); undefined when the host cannot (not_supported: the steps one by one). Absent: none.
+   */
+  worktreeAdd?(o: { source: string; sessionId: string; max: number }): Promise<RemoteWorktreeAdd | undefined>;
 };
+/**
+ * A remote worktreeAdd's answer: the worktree made, or the step that failed with git's RAW result (`r`), the error its
+ * refusal maps to (`error`: as run() would have thrown it) or a message (an fs step); a failure after git worktree add
+ * removed the folder and the branch. `steps`: each step's time on the host; `carryMs`: the carry's there.
+ */
+export type RemoteWorktreeAdd = { steps: { what: string; ms: number }[]; carryMs: number } & (
+  | { made: { path: string; branch: string; skipped: string[] } }
+  | { failed: SshWorktreeStep; r?: RunResult; error?: Error; message?: string });
 /** The argv of a shell command with stderr into stdout: the backend's, else a local project's bash. */
 export const shellArgv = (b: Pick<ProjectBackend, "shell">, command: string): string[] => b.shell ? b.shell(command) : ["/bin/bash", "-c", `exec 2>&1\n${command}`];
 

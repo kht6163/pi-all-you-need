@@ -22,6 +22,7 @@ import { lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, lspBinDir, targetOf } from "./lsp/binaries.ts";
 import { cwdInside, workspaceConfiner } from "./confined-env.ts";
 import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
+import { GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./git-safe.ts";
 import { hostPidDir, hostShellScript, hostToolEnv, writeHostFiles } from "./host-shell.ts";
 import { groupHasMembers, reapHostSessions } from "./reap.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
@@ -472,30 +473,10 @@ export function killGroup(proc: Subprocess): void {
 }
 
 /**
- * Options git() always sets, before the caller's arguments. The project's own .git/config, hooks and attributes are
- * written by the agent: nothing in them may run a program the server did not ask for, or wait for input.
- * - core.fsmonitor=false: no fsmonitor hook program; core.hooksPath=/dev/null: no hooks (pre-commit, post-checkout...).
- * - --no-pager: never a pager. GIT_TERMINAL_PROMPT=0 and stdin at /dev/null: never a credential prompt.
- * - GIT_CONFIG_NOSYSTEM=1: no /etc/gitconfig; on this computer no global config either (gitSafeEnv below).
- * - GIT_OPTIONAL_LOCKS=0: a read (status) does not take index.lock, so it never races the agent's own git.
- * - GIT_LITERAL_PATHSPECS=1: pathspecs are plain paths (they may come from the browser): no globs, no ":(...)" magic.
- * Not set here: --no-ext-diff / --no-textconv; a caller of diff, log -p, show or blame passes them. A local git has
- * this computer's network, as the agent's own git has (Stage 6.4a; no protocol.allow=never: it would also refuse local
- * paths and file://, e.g. for a worktree or a local clone; an SSH host's git gets it, src/ssh/remote.ts). Every program
- * git might still start from the repository's config (a filter driver, a merge driver) runs with the project's
- * environment, as the agent's bash would run it.
- * - color.ui=false and the per-command color.* (which override color.ui): no ANSI escapes even when the repository's
- *   config says "always"; core.quotePath=true: non-ASCII paths quoted the default way.
- * Other output-format settings (status.short, diff.noprefix, ...) stay the agent's: callers parse only porcelain, -z
- * or --format output and treat it as untrusted text.
- * The output is RAW (see run()): mask it before it reaches the browser or a log.
+ * Options git() always sets, before the caller's arguments, and its environment: src/git-safe.ts (Stage 6.8d: a leaf
+ * module the SSH remote helper bundles too), re-exported here for the server's callers.
  */
-export const GIT_SAFE_ARGS: readonly string[] = [
-  "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true",
-  ...["ui", "advice", "branch", "diff", "grep", "interactive", "push", "remote", "showBranch", "status", "transport"].flatMap((k) => ["-c", `color.${k}=false`]),
-  "--no-pager",
-];
-export const GIT_SAFE_ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1" };
+export { GIT_SAFE_ARGS, GIT_SAFE_ENV };
 /**
  * A local project's (Stage 4.7h, D220's remainder): GIT_CONFIG_GLOBAL=/dev/null, so the server's git reads no global
  * config (~/.gitconfig nor ~/.config/git/config). A local project's git has the user's real HOME, and a program its

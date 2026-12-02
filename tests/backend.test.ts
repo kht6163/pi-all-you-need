@@ -171,6 +171,55 @@ describe("the modules go through the backend only (a fake one whose root is not 
     expect(git.runs.some((r) => r.argv.join(" ").includes(`worktree add -q -b piayn/42 ${FAKE_ROOT}/.piayn/worktrees/42-2 HEAD`))).toBe(true);
   });
 
+  test("(Stage 6.8d) a backend's worktreeAdd: one call after the check; its failed steps as the steps one by one throw them; another worktree refused; none: the steps one by one", async () => {
+    const checked = { root: FAKE_ROOT, top: FAKE_ROOT, stats: { checksMs: 0, addMs: 0, carryMs: 0, commands: 0, fileCalls: 0, calls: [] } };
+    const steps = [{ what: "git worktree add", ms: 4 }];
+    const r = (stderr: string, o: Partial<RunResult> = {}): RunResult => ({ code: 1, stdout: "", stderr, truncated: false, timedOut: false, ...o });
+    const sent: unknown[] = [];
+    const via = (answer: unknown) => {
+      const f = fakeBackend();
+      f.b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeAdd: async (o) => { sent.push(o); return answer as any; } };
+      return f;
+    };
+    const made = via({ made: { path: `${FAKE_ROOT}/.piayn/worktrees/42-2`, branch: "piayn/42-3", skipped: ["big.bin"] }, steps, carryMs: 7 });
+    const m = await createWorktree(made.b, FAKE_ROOT, "42", FAKE_ROOT, { checked });
+    expect([m.worktree, m.skipped, m.stats.calls.map((c) => c.what), m.stats.fileCalls, m.stats.host, made.runs.length]).toEqual([
+      { path: `${FAKE_ROOT}/.piayn/worktrees/42-2`, branch: "piayn/42-3", source: FAKE_ROOT }, ["big.bin"], ["worktreeAdd"], 1, steps, 0]);
+    expect(sent).toEqual([{ source: FAKE_ROOT, sessionId: "42", max: 50 * 1024 * 1024 }]);
+    const err = (answer: unknown) => createWorktree(via({ steps, carryMs: 0, ...(answer as object) }).b, FAKE_ROOT, "42", FAKE_ROOT, { checked }).then(() => "made", (e) => e);
+    const refusal = new Error("the project folder cannot be used (project_missing)");
+    const out = await Promise.all([
+      err({ failed: "exclude", message: "EACCES: permission denied" }),
+      err({ failed: "add", r: r("fatal: a.txt: smudge filter x failed", { code: 128 }) }),
+      err({ failed: "stash", r: r("fatal: cannot save") }),
+      err({ failed: "stash", error: refusal }),
+      err({ failed: "apply", r: r("error: conflict") }),
+      err({ failed: "list", r: r("", { code: 0, truncated: true }) }),
+      err({ failed: "copy", message: "ENOSPC: no space left" }),
+    ]);
+    expect(out.map((e) => [e?.constructor?.name, e?.status, e?.code, e?.message])).toEqual([
+      ["WorktreeError", 500, "worktree_failed", "EACCES: permission denied"],
+      ["WorktreeError", 500, "worktree_failed", "git worktree add failed: fatal: a.txt: smudge filter x failed"],
+      ["WorktreeError", 500, "worktree_failed", "git stash create failed: fatal: cannot save"],
+      ["WorktreeError", 500, "worktree_failed", "the project folder cannot be used (project_missing)"],
+      ["WorktreeError", 500, "worktree_failed", "git stash apply failed: error: conflict"],
+      ["WorktreeError", 500, "worktree_failed", "could not list the new files: exit 0"],
+      ["WorktreeError", 500, "worktree_failed", "ENOSPC: no space left"],
+    ]);
+    // a refusal before git worktree add, or of it, is the error run() would have thrown, as it is
+    expect(await Promise.all([err({ failed: "branch", error: refusal }), err({ failed: "add", error: refusal }), err({ failed: "folder", message: "no free worktree folder" })]))
+      .toEqual([refusal, refusal, new Error("no free worktree folder")]);
+    // a worktree other than one the steps pick is not taken
+    for (const [path, branch] of [["/elsewhere/42", "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/43`, "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/42/x`, "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/42-1`, "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/42`, "main"], [`${FAKE_ROOT}/.piayn/worktrees/42`, "piayn/42-100"]]) {
+      expect([path, branch, (await err({ made: { path, branch, skipped: [] } }))?.message]).toEqual([path, branch, "the host's helper answered another worktree than the one asked for"]);
+    }
+    // none (a host that cannot: not_supported): the steps one by one through run()
+    const none = via(undefined);
+    none.b.run = async (argv) => { const a = argv.join(" "); return { code: a.includes("show-ref") ? 1 : 0, stdout: "", stderr: "", truncated: false, timedOut: false }; };
+    const n = await createWorktree(none.b, FAKE_ROOT, "42", FAKE_ROOT, { checked });
+    expect([n.worktree.path, n.stats.calls.map((c) => c.what).filter((w) => w.startsWith("git worktree"))]).toEqual([`${FAKE_ROOT}/.piayn/worktrees/42`, ["git worktree prune", "git worktree add"]]);
+  });
+
   test("uploads take the backend's confiner and existence check (the host's only by default)", async () => {
     const { b, calls } = fakeBackend({ dirs: [`${FAKE_ROOT}/.piayn`, `${FAKE_ROOT}/.piayn/uploads`] });
     const l = await b.locate();

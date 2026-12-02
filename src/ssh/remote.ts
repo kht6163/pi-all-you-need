@@ -17,6 +17,7 @@
 // SshError for run() and the routes, an fs answer {ok: false, error: {code}} for the file calls.
 import { readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV } from "../git-safe.ts";
 import { pathsOf } from "../path-flavor.ts";
 import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
 import { ProjectError, type Project } from "../projects.ts";
@@ -105,6 +106,13 @@ export type SshRemote = RemoteBackends & {
 export const MISSING_RECHECK_MS = 2000;
 /** The same, awaited before a request's checks (Stage 3.9o: freshen): a request at most this long after the last look waits for none. */
 export const MISSING_FRESHEN_MS = 300;
+
+/**
+ * (Stage 6.8d) A remote worktreeAdd's deadline (SSH_LIMITS.worktree.callMs): the helper's budget for its steps and a
+ * failure's cleanup after it; a call still running then is cut off with its helper, which kills the step that runs and
+ * removes a worktree it made (remote-worktree.ts endSteps).
+ */
+export const WORKTREE_CALL_MS = SSH_LIMITS.worktree.callMs;
 
 /** This machine's machine-id (T15: the remote is this server). */
 const localMachineId = (): string => { try { return readFileSync("/etc/machine-id", "utf8").trim(); } catch { return ""; } };
@@ -249,21 +257,37 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       }
     };
     return {
-      call: (async (m: string, a: unknown[], c?: readonly string[]) => (await pre()) ?? note(await poolOf(p).pool.call(m, a, c))) as any,
+      call: (async (m: string, a: unknown[], c?: readonly string[], co?: { timeoutMs?: number }) => (await pre()) ?? note(await poolOf(p).pool.call(m, a, c, co))) as any,
       openReader: (async (path: string, options: unknown, c?: readonly string[]) => (await pre()) ?? note(await poolOf(p).pool.openReader(path, options, c))) as any,
     };
+  };
+  /** A batch method's failed answer as the error value() throws (an SSH code as SshError). */
+  const failure = (r: any): Error => {
+    const code = String(r?.error?.code ?? "unknown");
+    const msg = String(r?.error?.message ?? "remote file helper error");
+    if ((SSH_REASONS as readonly string[]).some((x) => `ssh_${x}` === code) || code === "ssh_busy" || code === "ssh_off" || code === "no_such_host") return new SshError(code as any, msg);
+    if (code === "project_missing" || code === "project_replaced") return new BackendError("root_missing", "the project folder is gone");
+    return Object.assign(new Error(msg), { code });
   };
   /** A batch method's value, or its failure thrown (an SSH code as SshError). */
   const value = async (fs: FsCalls, m: string, arg: unknown, c?: readonly string[]): Promise<any> => {
     const r = await fs.call(m, [arg], c as any);
     if (r?.ok) return r.value;
-    const code = String(r?.error?.code ?? "unknown");
-    const msg = String(r?.error?.message ?? "remote file helper error");
-    if ((SSH_REASONS as readonly string[]).some((x) => `ssh_${x}` === code) || code === "ssh_busy" || code === "ssh_off" || code === "no_such_host") throw new SshError(code as any, msg);
-    if (code === "project_missing" || code === "project_replaced") throw new BackendError("root_missing", "the project folder is gone");
-    throw Object.assign(new Error(msg), { code });
+    throw failure(r);
   };
 
+  /**
+   * (Stage 6.8d) A project's worktreeAdd calls one at a time: each holds one of its fs helpers for its whole length,
+   * and two at once would hold both (SSH_LIMITS.fsHelpers.max), every other file call of the project waiting.
+   */
+  const worktreeTurns = new Map<string, Promise<unknown>>();
+  const oneAtATime = <T>(projectId: string, f: () => Promise<T>): Promise<T> => {
+    const turn = (worktreeTurns.get(projectId) ?? Promise.resolve()).then(f, f);
+    const settled = turn.then(() => undefined, () => undefined);
+    worktreeTurns.set(projectId, settled);
+    settled.then(() => { if (worktreeTurns.get(projectId) === settled) worktreeTurns.delete(projectId); });
+    return turn;
+  };
   const backends = new Map<string, { b: RemoteBackend; at: string }>();
   /** Where each host has the shipped language servers (Stage 3.9q): "<hostId>:<archive token>" -> the account's home. */
   const lspHomes = new Map<string, Promise<string>>();
@@ -285,7 +309,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const run = async (argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> => {
       // git with net: false (§6.5): the network cannot be taken away on the host, so git is asked not to use it
       let a = argv, extra: Record<string, string> | undefined;
-      if (!opts.net && argv[0] === "git") { a = ["git", "-c", "protocol.allow=never", ...argv.slice(1)]; extra = { GIT_NO_LAZY_FETCH: "1" }; }
+      if (!opts.net && argv[0] === "git") { a = ["git", ...GIT_REMOTE_ARGS, ...argv.slice(1)]; extra = { ...GIT_REMOTE_ENV }; }
       try {
         const { ch, params } = await stream(a, opts, extra);
         return await runRemote(ch, params, { stdin: opts.stdin, signal: opts.signal });
@@ -427,6 +451,21 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         copyNew: async (co) => value(fs, "copyNew", co),
         appendExclude: async () => { await value(fs, "appendExclude", {}); },
         countNew: async (cwd, paths) => value(fs, "countNew", { cwd, paths }, [cwd]),
+        // (Stage 6.8d, D364) a session's worktree in one call: the host's helper runs the git steps with the login
+        // environment run() gives them (src/ssh/remote-worktree.ts); a step's refusal becomes the error run() throws
+        worktreeAdd: (wo) => oneAtATime(p.id, async () => {
+          const i = await ready(hostId, interactive);
+          const r = await fs.call("worktreeAdd", [{ ...wo, env: i.env, serverId: o.hosts.server() }], [root], { timeoutMs: WORKTREE_CALL_MS });
+          if (!r?.ok) {
+            if (r?.error?.code === "not_supported") return undefined; // (a Windows host: the steps one by one)
+            throw failure(r);
+          }
+          const { refused, ...v } = r.value;
+          if (!refused) return v;
+          const x = toServerError(new HelperError(refused.code, refused.message));
+          if (x instanceof ProjectError && (x.params as any)?.reason) missing.set(p.id, String((x.params as any).reason));
+          return { ...v, error: x };
+        }),
       },
     };
     (b as any).exec = exec;

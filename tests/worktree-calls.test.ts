@@ -4,11 +4,14 @@
 // sshd (tests/helpers/sshd.ts) behind a relay that adds network delay (tests/helpers/lag-relay.ts): there each command
 // is a new channel and a new helper process on the host, each file call one message to the resident file helper. The
 // remote case prints its times (a file call, a command, the whole worktree with each call) for the log of the wave.
-// Times are never asserted (parallel runs); the calls are.
+// Times are never asserted (parallel runs); the calls are. (Stage 6.8d) An SSH project's worktree after the check is one
+// call to the host's file helper (worktreeAdd, src/ssh/remote-worktree.ts): its answers, table, are the steps one by
+// one's (the same backend without worktreeAdd) — the worktree, a taken branch and folder, git worktree add failing,
+// stash create failing (folder and branch removed).
 // Run:
 //   bun test tests/worktree-calls.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProjectBackend } from "../src/backend.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
@@ -18,10 +21,11 @@ import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
-import { checkWorktreeSupport, createWorktree, statsText, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { checkWorktreeSupport, createWorktree, statsText, WORKTREES_DIR, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { lagRelay, type LagRelay } from "./helpers/lag-relay.ts";
+import { poll } from "./helpers/poll.ts";
 import { SSH_CONFIG_MARK, sshEnv } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
@@ -62,8 +66,8 @@ const CHECK = ["pathKind", "git rev-parse --show-toplevel --path-format=absolute
 const MAKE = ["git worktree prune", "git show-ref --verify", "pathKind", "git worktree add", "git stash create", "git stash apply"];
 /** A local project's calls: the server's bash scripts write the exclude and copy the new files. */
 const LOCAL = [...CHECK, ...MAKE, "bash piayn-exclude", "bash piayn-copy"];
-/** An SSH project's: the host's file helper writes the exclude and copies the new files git lists. */
-const REMOTE = [...CHECK, ...MAKE, "appendExclude", "git ls-files --others", "copyNew"];
+/** An SSH project's: the host's file helper makes the worktree in one call (Stage 6.8d; before, MAKE, "appendExclude", "git ls-files --others", "copyNew"). */
+const REMOTE = [...CHECK, "worktreeAdd"];
 const count = (list: string[]) => ({ commands: list.filter((x) => x.startsWith("git ") || x.startsWith("bash ")).length, fileCalls: list.filter((x) => !x.startsWith("git ") && !x.startsWith("bash ")).length });
 
 describe("a local project", async () => {
@@ -138,8 +142,10 @@ const LAG_MS = 25;
   let d: PrivateSshd, relay: LagRelay, t: SshTransport, r: SshRemote;
   const list: Project[] = [];
   afterAll(async () => { r?.stop(); await t?.close(); await relay?.close(); await d?.stop(); });
-
-  test("a new worktree session's calls and times (printed for the wave's log)", async () => {
+  let hostId: string | undefined;
+  /** The host behind the relay, connected (once for the file). */
+  async function connected(): Promise<string> {
+    if (hostId) return hostId;
     d = await privateSshd(tmp);
     relay = await lagRelay(d.port, LAG_MS);
     // the client reaches the sshd through the relay: its port, the host key known there too
@@ -156,10 +162,19 @@ const LAG_MS = 25;
     const res = await t.resolve({ dest: d.alias });
     const id = (await hosts.add({ dest: d.alias }, { approved: res.hash, addedBy: "t" })).id;
     expect((await t.connect(id)).state).toBe("ready");
-    const root = repo(join(d.home, "proj"));
-    const p: Project = { id: "pwtcalls002", path: root, name: "", color: null, createdAt: 0, lastUsed: 0, defaultModel: null, host: id };
+    return (hostId = id);
+  }
+  /** A remote project at `root` on the host (its backend). */
+  const project = (id: string, root: string, host: string): ProjectBackend => {
+    const p: Project = { id, path: root, name: "", color: null, createdAt: 0, lastUsed: 0, defaultModel: null, host };
     list.push(p);
-    const b = r.get(p);
+    return r.get(p);
+  };
+
+  test("a new worktree session's calls and times (printed for the wave's log)", async () => {
+    const id = await connected();
+    const root = repo(join(d.home, "proj"));
+    const b = project("pwtcalls002", root, id);
     // one of each kind of call first (the file helper started), then the worktree
     const time = async (f: () => Promise<unknown>) => { const t0 = performance.now(); await f(); return Math.round(performance.now() - t0); };
     await b.pathKind(root);
@@ -170,6 +185,86 @@ const LAG_MS = 25;
     carried(made.worktree.path);
     expect(names(made.stats)).toEqual([...REMOTE].sort());
     expect([made.stats.commands, made.stats.fileCalls]).toEqual([count(REMOTE).commands, count(REMOTE).fileCalls]);
-    console.log(`[worktree-calls] a host ${2 * LAG_MS} ms away: a file call ${file} ms, a command ${command} ms; a new worktree session ${total} ms (${statsText(made.stats)})\n  ${made.stats.calls.map((c) => `${c.what} ${c.ms} ms`).join("\n  ")}`);
+    console.log(`[worktree-calls] a host ${2 * LAG_MS} ms away: a file call ${file} ms, a command ${command} ms; a new worktree session ${total} ms (${statsText(made.stats)})\n  ${made.stats.calls.map((c) => `${c.what} ${c.ms} ms`).join("\n  ")}\n  on the host: ${(made.stats.host ?? []).map((c) => `${c.what} ${c.ms} ms`).join(", ")}`);
   }, 120_000);
+
+  test("(Stage 6.8d) worktreeAdd answers as the steps one by one: the worktree, a taken branch and folder, worktree add failing, stash create failing", async () => {
+    const id = await connected();
+    /** The same project without worktreeAdd: createWorktree's steps one by one (as before Stage 6.8d). */
+    const oneByOne = (b: ProjectBackend): ProjectBackend => ({ ...b, path: b.path, batch: { ...b.batch!, worktreeAdd: undefined } });
+    /** A filter the repository requires: without its smudge its checkout fails; with a failing clean its stash does. */
+    const filtered = (root: string, smudge: boolean) => {
+      writeFileSync(join(root, ".gitattributes"), "*.txt filter=x\n");
+      hostGit(root, ["add", ".gitattributes"]);
+      hostGit(root, ["commit", "-q", "-m", "attributes"]);
+      for (const [k, v] of [["required", "true"], ["clean", "false"], ...(smudge ? [["smudge", "cat"]] : [])]) hostGit(root, ["config", `filter.x.${k}`, v!]);
+    };
+    const scenarios: [string, (root: string) => void][] = [
+      ["carry", () => {}],
+      ["taken", (root) => { hostGit(root, ["stash", "-u", "-q"]); hostGit(root, ["branch", "piayn/21"]); mkdirSync(join(root, WORKTREES_DIR, "21"), { recursive: true }); }],
+      ["add-fails", (root) => filtered(root, false)],
+      ["stash-fails", (root) => filtered(root, true)],
+    ];
+    const outcome = async (b: ProjectBackend, root: string) => {
+      const made = await newWorktree(b, root, "21").then(
+        (m) => ({ path: m.worktree.path.slice(root.length), branch: m.worktree.branch, skipped: m.skipped, files: readdirSync(m.worktree.path).sort(), calls: names(m.stats) }),
+        (e) => ({ error: [e?.constructor?.name, e?.status, e?.code, String(e?.message)] }),
+      );
+      const wt = join(root, WORKTREES_DIR);
+      return { ...made, branches: hostGit(root, ["branch", "--list", "piayn/*", "--format=%(refname:short)"]), folders: existsSync(wt) ? readdirSync(wt).sort() : [], exclude: readFileSync(join(root, ".git", "info", "exclude"), "utf8").includes("/.piayn/\n") };
+    };
+    const got: Record<string, unknown>[] = [];
+    for (const [name, prepare] of scenarios) {
+      const [one, batch] = ["one", "batch"].map((w) => { const root = repo(join(d.home, "same", `${name}-${w}`)); prepare(root); return root; });
+      const [before, after] = await Promise.all([outcome(oneByOne(project(`pwtsame${name.slice(0, 4)}1`, one!, id)), one!), outcome(project(`pwtsame${name.slice(0, 4)}2`, batch!, id), batch!)]);
+      for (const n of [1, 2]) r.release(`pwtsame${name.slice(0, 4)}${n}`); // (their file helpers: the host's channels are few)
+      expect([name, "calls" in after ? after.calls : undefined]).toEqual([name, "calls" in after ? [...REMOTE].sort() : undefined]);
+      const { calls: _a, ...b0 } = before as any, { calls: _b, ...a0 } = after as any;
+      expect([name, a0]).toEqual([name, b0]);
+      got.push({ name, ...a0 });
+    }
+    // what they were: the worktree with the carried files; the next free branch and folder; git worktree add's error
+    // (the branch it made stays, as before); stash create's (folder and branch removed)
+    expect(got.map((g: any) => [g.name, g.path ?? g.error?.slice(1, 3), g.branch ?? null, g.branches, g.folders])).toEqual([
+      ["carry", "/.piayn/worktrees/21", "piayn/21", "piayn/21\n", ["21"]],
+      ["taken", "/.piayn/worktrees/21-2", "piayn/21-2", "piayn/21\npiayn/21-2\n", ["21", "21-2"]],
+      ["add-fails", [500, "worktree_failed"], null, "piayn/21\n", []],
+      ["stash-fails", [500, "worktree_failed"], null, "", []],
+    ]);
+    expect((got[2] as any).error[3]).toStartWith("git worktree add failed: ");
+    expect((got[3] as any).error[3]).toStartWith("git stash create failed: ");
+  }, 120_000);
+
+  test("(Stage 6.8d) a project's worktrees one at a time on its host: a file call meanwhile is not kept waiting", async () => {
+    const id = await connected();
+    const root = repo(join(d.home, "turns"));
+    // the stash's clean filter waits: a worktreeAdd holds one of the project's two file helpers while it runs
+    writeFileSync(join(root, ".gitattributes"), "*.txt filter=slow\n");
+    hostGit(root, ["add", ".gitattributes"]);
+    hostGit(root, ["commit", "-q", "-m", "attributes"]);
+    hostGit(root, ["config", "filter.slow.clean", `sleep 60.${TAG}`]);
+    hostGit(root, ["config", "filter.slow.smudge", "cat"]);
+    hostGit(root, ["config", "filter.slow.required", "true"]);
+    const sleeping = () => Bun.spawnSync(["pgrep", "-xf", `sleep 60\\.${TAG}`]).stdout.toString().split("\n").filter(Boolean).map(Number);
+    const b = project("pwtturns001", root, id);
+    const checked = await checkWorktreeSupport(b, root);
+    let settled = 0;
+    const both = ["41", "42"].map((sid) => {
+      const made = createWorktree(b, root, sid, root, { checked }).finally(() => { settled++; });
+      made.catch(() => undefined); // (awaited below)
+      return made;
+    });
+    await poll("a stash waiting", () => sleeping().length > 0, { ms: 10_000 });
+    const first = sleeping();
+    // answered while the first still waits: the second waits for its turn without a file helper (two at once held both)
+    expect(await b.pathKind(root)).toBe("dir");
+    expect([settled, first.every((pid) => sleeping().includes(pid)), first.length]).toEqual([0, true, 1]);
+    // each filter killed fails its stash: the worktree removed, the next one's turn
+    for (let i = 0; i < 2; i++) {
+      await poll("a stash waiting", () => sleeping().length > 0, { ms: 10_000 });
+      for (const pid of sleeping()) try { process.kill(pid, "SIGKILL"); } catch {}
+    }
+    expect((await Promise.allSettled(both)).map((x) => [x.status, (x as any).reason?.code])).toEqual([["rejected", "worktree_failed"], ["rejected", "worktree_failed"]]);
+    expect(existsSync(join(root, WORKTREES_DIR)) ? readdirSync(join(root, WORKTREES_DIR)) : []).toEqual([]);
+  }, 60_000);
 });

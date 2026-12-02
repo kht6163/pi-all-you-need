@@ -319,18 +319,18 @@ export class HelperPool {
   /**
    * Internal. One request on one helper with the per-call deadline; on timeout the helper is killed. `c`: the call's
    * cwd candidates (the remote helper's confinement, §6.4; absent from the line when not given, as the local helper has
-   * always been sent).
+   * always been sent). `timeoutMs`: this call's deadline instead of the pool's (Stage 6.8d: an SSH worktree's steps).
    */
-  _send(h: Helper, m: string, a: unknown[], c?: readonly string[]): Promise<any> {
+  _send(h: Helper, m: string, a: unknown[], c?: readonly string[], timeoutMs = this.timeoutMs): Promise<any> {
     const id = this.next++;
     const enc = (v: unknown) => (v instanceof Uint8Array ? { __b64: Buffer.from(v).toString("base64") } : v);
     return new Promise((res) => {
       if (h.dead) return res({ ok: false, error: { code: "unknown", message: "file helper is gone" } });
       const timer = setTimeout(() => {
         h.cb = undefined;
-        res({ ok: false, error: { code: "timeout", message: `file operation ${m} timed out after ${this.timeoutMs / 1000}s` } });
+        res({ ok: false, error: { code: "timeout", message: `file operation ${m} timed out after ${timeoutMs / 1000}s` } });
         this._kill(h, `${m} timed out`);
-      }, this.timeoutMs);
+      }, timeoutMs);
       h.pending = id;
       h.cb = (r) => {
         clearTimeout(timer);
@@ -350,13 +350,14 @@ export class HelperPool {
     });
   }
 
-  async call(m: string, a: unknown[], c?: readonly string[]): Promise<any> {
+  /** One call on an idle helper (one started when none is); `o.timeoutMs`: its deadline instead of the pool's. */
+  async call(m: string, a: unknown[], c?: readonly string[], o: { timeoutMs?: number } = {}): Promise<any> {
     if (m.startsWith("r.") || m === "openBinaryReader") return { ok: false, error: { code: "invalid", message: `${m}: use openReader()` } };
     let h: Helper;
     try { h = await this.acquire(); } catch (e: any) {
       return { ok: false, error: { code: startCode(e), message: String(e?.message ?? e) } };
     }
-    const r = await this._send(h, m, a, c);
+    const r = await this._send(h, m, a, c, o.timeoutMs);
     this._release(h);
     return r;
   }

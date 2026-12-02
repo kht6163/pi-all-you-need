@@ -113,7 +113,8 @@ describe("the win32 path flavor", () => {
       },
     });
     await checkWorktreeSupport(b, ROOT);
-    b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [] };
+    // (Stage 6.8d) a Windows host's worktree: the steps one by one, never the helper's worktreeAdd (posix only)
+    b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeAdd: async () => { throw new Error("not on a Windows host"); } };
     const made = await createWorktree(b, ROOT, "42");
     expect(made.worktree.path).toBe(`${ROOT}\\.piayn\\worktrees\\42`);
     expect(runs.some((r) => r.includes(`worktree add -q -b piayn/42 ${ROOT}\\.piayn\\worktrees\\42 HEAD`))).toBe(true);
