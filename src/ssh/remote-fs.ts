@@ -6,10 +6,12 @@
 // - every path argument confined to the root inside the helper (src/ssh/confine.ts, the port of confined-env.ts
 //   confinePath), relative ones against the first existing folder of the request's `c`;
 // - the batch methods that save round trips over SSH (scanContext, readCapped, scanCommands, walk, kind, head,
-//   repoAbove, confine), each the walk its local counterpart does (named at each); worktreeAdd (Stage 6.8d: a session's
-//   worktree in one call, its git steps run as the run mode runs a command) comes from src/ssh/remote-worktree.ts;
+//   repoAbove, confine), each the walk its local counterpart does (named at each); worktreeAdd and worktreeCheck (Stage
+//   6.8d, 6.8e: a session's worktree and its repository's check, each in one call, the git steps run as the run mode
+//   runs a command) come from src/ssh/remote-worktree.ts;
 // - {"m": "ping"} lines keep it alive; it exits after SSH_LIMITS.helperIdleMs without input, at its stdin's end, on
-//   SIGTERM / SIGHUP (each after its worktree steps' end, Stage 6.8d), or on a line over SSH_LIMITS.lineBytes. An answer longer than that line cap is replaced by an error answer.
+//   SIGTERM / SIGHUP (each after its worktree steps' end, Stage 6.8d), or on a line over SSH_LIMITS.lineBytes. An
+//   answer longer than that line cap is replaced by an error answer.
 // Answers carry RAW file text: the server masks what it shows or puts in a prompt.
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, utimesSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
@@ -51,6 +53,7 @@ export type FsTools = {
   root: string; flavor: ConfineFlavor;
   dirIn(p: unknown): Promise<string>;
   kind(o: { path: string; follow?: boolean }): Promise<string>;
+  repoAbove(): Promise<boolean>;
   appendExclude(): Promise<unknown>;
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
 };
@@ -336,7 +339,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     return readSmall(P.join(P.resolve(folderReal, gitDir), "HEAD"));
   }
 
-  if (more) Object.assign(BATCH, more({ root, flavor, dirIn, kind: (o) => BATCH.kind!(o, undefined) as Promise<string>, appendExclude, copyNew }));
+  if (more) Object.assign(BATCH, more({ root, flavor, dirIn, kind: (o) => BATCH.kind!(o, undefined) as Promise<string>, repoAbove: () => BATCH.repoAbove!({}, undefined) as Promise<boolean>, appendExclude, copyNew }));
   return { call, readers: () => ops.readers };
 }
 

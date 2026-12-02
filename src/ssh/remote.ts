@@ -306,6 +306,12 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const ch = await h.open({ command: helperCommand(h.family, h.runtime, h.bundle.sha12, "run"), kind: runKind(params), ...(opts.session ? { session: opts.session } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
       return { ch, params };
     };
+    /** A helper's refusal of a git step (worktreeAdd, worktreeCheck) as run() throws it, the project marked as run() marks it. */
+    const refusedError = (refused: { code: string; message: string }): Error => {
+      const x = toServerError(new HelperError(refused.code, refused.message));
+      if (x instanceof ProjectError && (x.params as any)?.reason) missing.set(p.id, String((x.params as any).reason));
+      return x;
+    };
     const run = async (argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> => {
       // git with net: false (§6.5): the network cannot be taken away on the host, so git is asked not to use it
       let a = argv, extra: Record<string, string> | undefined;
@@ -462,10 +468,19 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
           }
           const { refused, ...v } = r.value;
           if (!refused) return v;
-          const x = toServerError(new HelperError(refused.code, refused.message));
-          if (x instanceof ProjectError && (x.params as any)?.reason) missing.set(p.id, String((x.params as any).reason));
-          return { ...v, error: x };
+          return { ...v, error: refusedError(refused) };
         }),
+        // (Stage 6.8e) the check's look in one call (src/worktrees.ts checkSupport decides from it)
+        worktreeCheck: async () => {
+          const i = await ready(hostId, interactive);
+          const r = await fs.call("worktreeCheck", [{ env: i.env, serverId: o.hosts.server() }], [root]);
+          if (!r?.ok) {
+            if (r?.error?.code === "not_supported") return undefined; // (a Windows host: the calls one by one)
+            throw failure(r);
+          }
+          const { refused, ...v } = r.value;
+          return refused ? { ...v, error: refusedError(refused) } : v;
+        },
       },
     };
     (b as any).exec = exec;

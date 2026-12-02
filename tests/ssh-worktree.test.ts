@@ -66,7 +66,7 @@ function repo(dir: string): string {
   return realpathSync(dir);
 }
 const branches = (root: string) => hostGit(root, ["branch", "--list", "piayn/*", "--format=%(refname:short)"]).split("\n").filter(Boolean);
-const folders = (root: string) => (existsSync(join(root, WORKTREES_DIR)) ? readdirSync(join(root, WORKTREES_DIR)) : []);
+const folders = (root: string) => (existsSync(join(root, WORKTREES_DIR)) ? readdirSync(join(root, WORKTREES_DIR)).sort() : []);
 const loginEnv = (home: string, more: Record<string, string> = {}) => ({ HOME: home, PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", ...more });
 
 describe("worktreeAdd on the host's helper", () => {
@@ -81,7 +81,7 @@ describe("worktreeAdd on the host's helper", () => {
     try {
       const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "5", max: 1000, env: loginEnv(a.home, { PATH: `${bin}:/usr/bin:/bin`, MARK: "login" }), serverId: "srv-wt" }], [root]);
       const path = join(root, WORKTREES_DIR, "5");
-      expect(r).toMatchObject({ ok: true, value: { made: { path, branch: "piayn/5", skipped: [] } } });
+      expect(r).toMatchObject({ ok: true, value: { made: { path, branch: "piayn/5", skipped: [], source: root } } });
       expect(r.value.steps.map((s: any) => s.what).sort()).toEqual(["appendExclude", "copyNew", "git ls-files --others", "git show-ref --verify", "git stash apply", "git stash create", "git worktree add", "git worktree prune", "kind"]);
       expect([readFileSync(join(path, "a.txt"), "utf8"), readFileSync(join(path, "new.txt"), "utf8"), existsSync(join(path, "ignored.txt"))]).toEqual(["one\ntwo\n", "new\n", false]);
       expect([branches(root), readFileSync(join(root, ".git", "info", "exclude"), "utf8").includes("/.piayn/\n")]).toEqual([["piayn/5"], true]);
@@ -127,6 +127,32 @@ describe("worktreeAdd on the host's helper", () => {
     expect([stash.value.r.stderr.length, stash.value.r.stderr.startsWith("x".repeat(1000))]).toEqual([16_384, true]);
     expect(stash.value.steps.map((s: any) => s.what)).toContain("discard");
     expect([branches(fs2), folders(fs2)]).toEqual([[], []]);
+  }, helpers(3));
+
+  test("(Stage 6.8e) worktreeCheck: the .git's kind, git's whole rev-parse, a .git above; a fork's source asked first in worktreeAdd", async () => {
+    const a = await host("check");
+    const root = repo(join(a.home, "proj")), plain = join(a.home, "plain");
+    mkdirSync(plain);
+    const fs = pool(a.c, root), fp = pool(a.c, plain);
+    try {
+      const env = loginEnv(a.home);
+      const head = hostGit(root, ["rev-parse", "HEAD"]);
+      expect(await fs.call("worktreeCheck", [{ env, serverId: "srv-wt" }], [root])).toEqual({ ok: true, value: { dotGit: "dir", above: false, r: { code: 0, stdout: `${root}\n${join(root, ".git")}\n${head}`, stderr: "", truncated: false, timedOut: false } } });
+      expect(await fp.call("worktreeCheck", [{ env, serverId: "srv-wt" }], [plain])).toMatchObject({ ok: true, value: { dotGit: "missing", above: false, r: { code: 128, stdout: "" } } });
+      expect((await fs.call("worktreeCheck", [{ env: { "A-B": "x" }, serverId: "srv-wt" }], [root]))?.error?.code).toBe("invalid");
+      // a fork: the top level of the folder it is made from is the source
+      const first = await fs.call("worktreeAdd", [{ source: root, sessionId: "13", max: 1000, env, serverId: "srv-wt" }], [root]);
+      const from = join(first.value.made.path, "sub");
+      mkdirSync(from);
+      const fork = await fs.call("worktreeAdd", [{ from, sessionId: "14", max: 1000, env, serverId: "srv-wt" }], [root]);
+      expect(fork).toMatchObject({ ok: true, value: { made: { path: join(root, WORKTREES_DIR, "14"), branch: "piayn/14", source: first.value.made.path } } });
+      expect(fork.value.steps[0].what).toBe("git rev-parse --show-toplevel");
+      expect(readFileSync(join(root, WORKTREES_DIR, "14", "new.txt"), "utf8")).toBe("new\n");
+      const nowhere = await fs.call("worktreeAdd", [{ from: join(root, "nowhere"), sessionId: "15", max: 1000, env, serverId: "srv-wt" }], [root]);
+      expect(nowhere).toMatchObject({ ok: true, value: { failed: "source", refused: { code: "bad_cwd" } } });
+      expect((await fs.call("worktreeAdd", [{ from, source: root, sessionId: "16", max: 0, env, serverId: "srv-wt" }], [root]))?.error?.code).toBe("invalid");
+      expect([branches(root), folders(root)]).toEqual([["piayn/13", "piayn/14"], ["13", "14"]]);
+    } finally { fs.stop(); fp.stop(); }
   }, helpers(3));
 
   test("the inputs are checked: nothing is made for a bad session id, a source outside the root or not a folder, a bad environment or server id", async () => {
@@ -214,23 +240,33 @@ describe("the server's side of worktreeAdd", () => {
     const r = { code: 128, stdout: "", stderr: "fatal: x", truncated: false, timedOut: false };
     const ok = (value: unknown) => check("worktreeAdd", { ok: true, value });
     expect([
-      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: ["big"] }, steps, carryMs: 3 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: ["big"], source: "/p" }, steps, carryMs: 3 }),
       ok({ failed: "add", r, steps, carryMs: 0 }),
+      ok({ failed: "source", refused: { code: "bad_cwd", message: "not a folder in the project: /p/x" }, steps, carryMs: 0 }),
       ok({ failed: "stash", refused: { code: "project_missing", message: "gone" }, steps, carryMs: 4 }),
       ok({ failed: "exclude", message: "EACCES", steps, carryMs: 0 }),
       check("worktreeAdd", { ok: false, error: { code: "not_supported", message: "posix only" } }),
-    ]).toEqual([true, true, true, true, true]);
+      check("worktreeCheck", { ok: true, value: { dotGit: "dir", above: false, r: { ...r, stdout: "x".repeat(100_000) } } }),
+      check("worktreeCheck", { ok: true, value: { dotGit: "missing", above: true, refused: { code: "project_missing", message: "gone" } } }),
+    ]).toEqual([true, true, true, true, true, true, true, true]);
     expect([
-      ok({ made: { path: "/elsewhere/5", branch: "piayn/5", skipped: [] }, steps, carryMs: 3 }),
-      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [] }, steps, carryMs: 3, extra: 1 }),
-      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [{ __b64: "" }] }, steps, carryMs: 3 }),
+      ok({ made: { path: "/elsewhere/5", branch: "piayn/5", skipped: [], source: "/p" }, steps, carryMs: 3 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p" }, steps, carryMs: 3, extra: 1 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [{ __b64: "" }], source: "/p" }, steps, carryMs: 3 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/elsewhere" }, steps, carryMs: 3 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [] }, steps, carryMs: 3 }),
+      ok({ failed: "add", r: { ...r, stderr: "x".repeat(16_385) }, steps, carryMs: 0 }),
+      ok({ failed: "add", message: "x".repeat(65_537), steps, carryMs: 0 }),
+      check("worktreeCheck", { ok: true, value: { dotGit: "dir", above: false } }),
+      check("worktreeCheck", { ok: true, value: { dotGit: "tree", above: false, r } }),
+      check("worktreeCheck", { ok: true, value: { dotGit: "dir", above: false, r, refused: { code: "bad_cwd", message: "x" } } }),
       ok({ failed: "push", r, steps, carryMs: 0 }),
       ok({ failed: "add", r: { ...r, code: "128" }, steps, carryMs: 0 }),
       ok({ failed: "add", r: { ...r, more: 1 }, steps, carryMs: 0 }),
       ok({ failed: "add", refused: { code: "Bad Code", message: "x" }, steps, carryMs: 0 }),
       ok({ failed: "add", r, steps: [{ what: "x", ms: "1" }], carryMs: 0 }),
       ok({ failed: "add", r, steps, carryMs: 0, path: "/p" }),
-    ]).toEqual([false, false, false, false, false, false, false, false, false]);
+    ].filter((x) => x !== false)).toEqual([]);
   });
 
   test("the steps' limits are the server's; the call's deadline is longer than the slow steps in a row", () => {

@@ -208,7 +208,7 @@ export type SshHelperMode = (typeof SSH_HELPER_MODES)[number];
  * The steps of the fs mode's worktreeAdd (Stage 6.8d, src/ssh/remote-worktree.ts): the one an answer names when it
  * failed — the order src/worktrees.ts createWorktree takes them in.
  */
-export const SSH_WORKTREE_STEPS = ["exclude", "prune", "branch", "folder", "add", "stash", "apply", "list", "copy"] as const;
+export const SSH_WORKTREE_STEPS = ["source", "exclude", "prune", "branch", "folder", "add", "stash", "apply", "list", "copy"] as const;
 export type SshWorktreeStep = (typeof SSH_WORKTREE_STEPS)[number];
 /**
  * The binary frames of the run / browse / env / reap modes: [u8 type][u32 BE length][payload], payload <= frameBytes.

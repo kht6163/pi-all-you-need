@@ -58,6 +58,40 @@ function carried(path: string) {
 }
 const names = (s: WorktreeStats) => s.calls.map((c) => c.what).sort();
 
+/**
+ * The check's table (Stage 6.8c): real repositories under `T` and the reason each gets (undefined: supported) — the
+ * root, a folder inside, a plain folder, an empty .git, no commits, a linked worktree, .git a link, core.worktree
+ * elsewhere, blanks and a tab in the path, a newline in it (git's answers are lines).
+ */
+function checkTable(T: string): [string, string | undefined][] {
+  const ok = repo(join(T, "ok"));
+  mkdirSync(join(ok, "sub"));
+  const plain = join(T, "plain");
+  mkdirSync(plain, { recursive: true });
+  const empty = join(T, "empty");
+  mkdirSync(join(empty, ".git"), { recursive: true }); // a .git folder git does not take for a repository
+  const fresh = join(T, "fresh");
+  mkdirSync(fresh, { recursive: true });
+  hostGit(fresh, ["init", "-q"]);
+  const linked = join(T, "linked");
+  hostGit(ok, ["worktree", "add", "-q", linked]);
+  const link = join(T, "link");
+  mkdirSync(link, { recursive: true });
+  hostGit(link, ["init", "-q", "--separate-git-dir", join(T, "link-git")]);
+  rmSync(join(link, ".git"));
+  symlinkSync(join(T, "link-git"), join(link, ".git")); // .git a link to a real git folder
+  const moved = repo(join(T, "moved"));
+  hostGit(moved, ["config", "core.worktree", plain]); // git's top level is elsewhere
+  const spaced = repo(join(T, "a b\tc"));
+  const lines = repo(join(T, "two\nlines")); // (git's answers are lines: a path of two)
+  return [
+    [ok, undefined], [join(ok, "sub"), "not_toplevel"], [plain, "not_git"], [empty, "not_git"], [fresh, "no_commits"],
+    [linked, "not_main"], [link, "not_main"], [moved, "not_toplevel"], [spaced, undefined], [lines, undefined],
+  ];
+}
+/** A check's answer in the table's words: undefined (supported, its top the folder), the reason, or what else happened. */
+const answer = (c: Promise<{ top: string }>, dir: string) => c.then((x) => (x.top === dir ? undefined : `top ${x.top}`), (e) => (e instanceof WorktreeError ? String(e.params?.reason) : `threw ${e}`));
+
 // (Stage 6.8c) one rev-parse for what three answered (--show-toplevel; --path-format=absolute --git-common-dir;
 // --verify --quiet HEAD), beside the .git check
 const CHECK = ["pathKind", "git rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD"];
@@ -66,8 +100,11 @@ const CHECK = ["pathKind", "git rev-parse --show-toplevel --path-format=absolute
 const MAKE = ["git worktree prune", "git show-ref --verify", "pathKind", "git worktree add", "git stash create", "git stash apply"];
 /** A local project's calls: the server's bash scripts write the exclude and copy the new files. */
 const LOCAL = [...CHECK, ...MAKE, "bash piayn-exclude", "bash piayn-copy"];
-/** An SSH project's: the host's file helper makes the worktree in one call (Stage 6.8d; before, MAKE, "appendExclude", "git ls-files --others", "copyNew"). */
-const REMOTE = [...CHECK, "worktreeAdd"];
+/**
+ * An SSH project's: the host's file helper checks the repository in one call (Stage 6.8e; before, CHECK) and makes the
+ * worktree in one (6.8d; before, MAKE, "appendExclude", "git ls-files --others", "copyNew").
+ */
+const REMOTE = ["worktreeCheck", "worktreeAdd"];
 const count = (list: string[]) => ({ commands: list.filter((x) => x.startsWith("git ") || x.startsWith("bash ")).length, fileCalls: list.filter((x) => !x.startsWith("git ") && !x.startsWith("bash ")).length });
 
 describe("a local project", async () => {
@@ -88,36 +125,9 @@ describe("a local project", async () => {
   }, 30_000);
 
   test("the check's answers, table (Stage 6.8c: one rev-parse beside the .git check gives what three in a row gave)", async () => {
-    const T = join(tmp, "table");
-    const ok = repo(join(T, "ok"));
-    mkdirSync(join(ok, "sub"));
-    const plain = join(T, "plain");
-    mkdirSync(plain, { recursive: true });
-    const empty = join(T, "empty");
-    mkdirSync(join(empty, ".git"), { recursive: true }); // a .git folder git does not take for a repository
-    const fresh = join(T, "fresh");
-    mkdirSync(fresh, { recursive: true });
-    hostGit(fresh, ["init", "-q"]);
-    const linked = join(T, "linked");
-    hostGit(ok, ["worktree", "add", "-q", linked]);
-    const link = join(T, "link");
-    mkdirSync(link, { recursive: true });
-    hostGit(link, ["init", "-q", "--separate-git-dir", join(T, "link-git")]);
-    rmSync(join(link, ".git"));
-    symlinkSync(join(T, "link-git"), join(link, ".git")); // .git a link to a real git folder
-    const moved = repo(join(T, "moved"));
-    hostGit(moved, ["config", "core.worktree", plain]); // git's top level is elsewhere
-    const spaced = repo(join(T, "a b\tc"));
-    const lines = repo(join(T, "two\nlines")); // (git's answers are lines: a path of two)
-    const cases: [string, string | undefined][] = [
-      [ok, undefined], [join(ok, "sub"), "not_toplevel"], [plain, "not_git"], [empty, "not_git"], [fresh, "no_commits"],
-      [linked, "not_main"], [link, "not_main"], [moved, "not_toplevel"], [spaced, undefined], [lines, undefined],
-    ];
+    const cases = checkTable(join(tmp, "table"));
     const got: [string, string | undefined][] = [];
-    for (const [dir] of cases) {
-      const r = await checkWorktreeSupport(sbs.get({ id: `ptable${String(got.length).padStart(5, "0")}`, path: dir }), dir).then((c) => (c.top === dir ? undefined : `top ${c.top}`), (e) => (e instanceof WorktreeError ? String(e.params?.reason) : `threw ${e}`));
-      got.push([dir, r]);
-    }
+    for (const [dir] of cases) got.push([dir, await answer(checkWorktreeSupport(sbs.get({ id: `ptable${String(got.length).padStart(5, "0")}`, path: dir }), dir), dir)]);
     expect(got).toEqual(cases);
   }, 30_000);
 
@@ -186,12 +196,33 @@ const LAG_MS = 25;
     expect(names(made.stats)).toEqual([...REMOTE].sort());
     expect([made.stats.commands, made.stats.fileCalls]).toEqual([count(REMOTE).commands, count(REMOTE).fileCalls]);
     console.log(`[worktree-calls] a host ${2 * LAG_MS} ms away: a file call ${file} ms, a command ${command} ms; a new worktree session ${total} ms (${statsText(made.stats)})\n  ${made.stats.calls.map((c) => `${c.what} ${c.ms} ms`).join("\n  ")}\n  on the host: ${(made.stats.host ?? []).map((c) => `${c.what} ${c.ms} ms`).join(", ")}`);
+    // (Stage 6.8e) a fork from that worktree: its source's top level asked on the host in the same call
+    const fork = await createWorktree(b, root, "9", made.worktree.path);
+    carried(fork.worktree.path);
+    expect([fork.worktree.source, names(fork.stats), fork.stats.host?.[0]?.what]).toEqual([made.worktree.path, [...REMOTE].sort(), "git rev-parse --show-toplevel"]);
+    await expect(createWorktree(b, root, "10", join(root, "nowhere"))).rejects.toThrow(/not a folder in the project/);
+  }, 120_000);
+
+  test("(Stage 6.8e) the check's answers on the host in one call, table: the same as on this computer", async () => {
+    const id = await connected();
+    const cases = checkTable(join(d.home, "table"));
+    const got: [string, string | undefined][] = [];
+    for (const [dir] of cases) {
+      const pid = `pwtable${String(got.length).padStart(4, "0")}`;
+      const b = project(pid, dir, id);
+      const c = checkWorktreeSupport(b, dir);
+      got.push([dir, await answer(c, dir)]);
+      const ok = await c.catch(() => undefined);
+      if (ok) expect(names(ok.stats)).toEqual(["worktreeCheck"]);
+      r.release(pid);
+    }
+    expect(got).toEqual(cases);
   }, 120_000);
 
   test("(Stage 6.8d) worktreeAdd answers as the steps one by one: the worktree, a taken branch and folder, worktree add failing, stash create failing", async () => {
     const id = await connected();
-    /** The same project without worktreeAdd: createWorktree's steps one by one (as before Stage 6.8d). */
-    const oneByOne = (b: ProjectBackend): ProjectBackend => ({ ...b, path: b.path, batch: { ...b.batch!, worktreeAdd: undefined } });
+    /** The same project without worktreeAdd and worktreeCheck: the calls one by one (as before Stage 6.8d). */
+    const oneByOne = (b: ProjectBackend): ProjectBackend => ({ ...b, path: b.path, batch: { ...b.batch!, worktreeAdd: undefined, worktreeCheck: undefined } });
     /** A filter the repository requires: without its smudge its checkout fails; with a failing clean its stash does. */
     const filtered = (root: string, smudge: boolean) => {
       writeFileSync(join(root, ".gitattributes"), "*.txt filter=x\n");

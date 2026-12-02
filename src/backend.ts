@@ -79,15 +79,23 @@ export type RemoteBatch = {
    * (Stage 6.8d, D364) src/worktrees.ts createWorktree's steps after its checks, on the host in one call
    * (src/ssh/remote-worktree.ts); undefined when the host cannot (not_supported: the steps one by one). Absent: none.
    */
-  worktreeAdd?(o: { source: string; sessionId: string; max: number }): Promise<RemoteWorktreeAdd | undefined>;
+  worktreeAdd?(o: ({ source: string } | { from: string }) & { sessionId: string; max: number }): Promise<RemoteWorktreeAdd | undefined>;
+  /**
+   * (Stage 6.8e) src/worktrees.ts checkWorktreeSupport's look on the host in one call: the root's .git kind, git's
+   * rev-parse there (`r`, or `error`: its refusal as run() throws it), whether a folder above has a .git; undefined
+   * when the host cannot (the calls one by one).
+   */
+  worktreeCheck?(): Promise<RemoteWorktreeCheck | undefined>;
 };
+export type RemoteWorktreeCheck = { dotGit: PathKind; above: boolean; r?: RunResult; error?: Error };
 /**
- * A remote worktreeAdd's answer: the worktree made, or the step that failed with git's RAW result (`r`), the error its
+ * A remote worktreeAdd's answer: the worktree made (`source`: the folder it was made from, a fork's as git answered
+ * it), or the step that failed with git's RAW result (`r`), the error its
  * refusal maps to (`error`: as run() would have thrown it) or a message (an fs step); a failure after git worktree add
  * removed the folder and the branch. `steps`: each step's time on the host; `carryMs`: the carry's there.
  */
 export type RemoteWorktreeAdd = { steps: { what: string; ms: number }[]; carryMs: number } & (
-  | { made: { path: string; branch: string; skipped: string[] } }
+  | { made: { path: string; branch: string; skipped: string[]; source: string } }
   | { failed: SshWorktreeStep; r?: RunResult; error?: Error; message?: string });
 /** The argv of a shell command with stderr into stdout: the backend's, else a local project's bash. */
 export const shellArgv = (b: Pick<ProjectBackend, "shell">, command: string): string[] => b.shell ? b.shell(command) : ["/bin/bash", "-c", `exec 2>&1\n${command}`];

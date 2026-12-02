@@ -181,7 +181,7 @@ describe("the modules go through the backend only (a fake one whose root is not 
       f.b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeAdd: async (o) => { sent.push(o); return answer as any; } };
       return f;
     };
-    const made = via({ made: { path: `${FAKE_ROOT}/.piayn/worktrees/42-2`, branch: "piayn/42-3", skipped: ["big.bin"] }, steps, carryMs: 7 });
+    const made = via({ made: { path: `${FAKE_ROOT}/.piayn/worktrees/42-2`, branch: "piayn/42-3", skipped: ["big.bin"], source: FAKE_ROOT }, steps, carryMs: 7 });
     const m = await createWorktree(made.b, FAKE_ROOT, "42", FAKE_ROOT, { checked });
     expect([m.worktree, m.skipped, m.stats.calls.map((c) => c.what), m.stats.fileCalls, m.stats.host, made.runs.length]).toEqual([
       { path: `${FAKE_ROOT}/.piayn/worktrees/42-2`, branch: "piayn/42-3", source: FAKE_ROOT }, ["big.bin"], ["worktreeAdd"], 1, steps, 0]);
@@ -211,13 +211,47 @@ describe("the modules go through the backend only (a fake one whose root is not 
       .toEqual([refusal, refusal, new Error("no free worktree folder")]);
     // a worktree other than one the steps pick is not taken
     for (const [path, branch] of [["/elsewhere/42", "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/43`, "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/42/x`, "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/42-1`, "piayn/42"], [`${FAKE_ROOT}/.piayn/worktrees/42`, "main"], [`${FAKE_ROOT}/.piayn/worktrees/42`, "piayn/42-100"]]) {
-      expect([path, branch, (await err({ made: { path, branch, skipped: [] } }))?.message]).toEqual([path, branch, "the host's helper answered another worktree than the one asked for"]);
+      expect([path, branch, (await err({ made: { path, branch, skipped: [], source: FAKE_ROOT } }))?.message]).toEqual([path, branch, "the host's helper answered another worktree than the one asked for"]);
     }
+    expect((await err({ made: { path: `${FAKE_ROOT}/.piayn/worktrees/42`, branch: "piayn/42", skipped: [], source: `${FAKE_ROOT}/sub` } }))?.message).toBe("the host's helper answered another source than the one asked for");
+    // (Stage 6.8e) a fork: its folder sent, git's top level there the source; none there: 400 not_git as before
+    sent.length = 0;
+    const fork = via({ made: { path: `${FAKE_ROOT}/.piayn/worktrees/43`, branch: "piayn/43", skipped: [], source: `${FAKE_ROOT}/.piayn/worktrees/42` }, steps, carryMs: 1 });
+    expect((await createWorktree(fork.b, FAKE_ROOT, "43", `${FAKE_ROOT}/.piayn/worktrees/42/src`, { checked })).worktree.source).toBe(`${FAKE_ROOT}/.piayn/worktrees/42`);
+    expect(sent).toEqual([{ from: `${FAKE_ROOT}/.piayn/worktrees/42/src`, sessionId: "43", max: 50 * 1024 * 1024 }]);
+    const notGit = await createWorktree(via({ failed: "source", r: r("fatal: not a git repository", { code: 128 }), steps, carryMs: 0 }).b, FAKE_ROOT, "43", `${FAKE_ROOT}/x`, { checked }).catch((e) => e);
+    expect([notGit.status, notGit.code, notGit.params]).toEqual([400, "worktree_unavailable", { reason: "not_git" }]);
+    expect(await createWorktree(via({ failed: "source", error: refusal, steps, carryMs: 0 }).b, FAKE_ROOT, "43", `${FAKE_ROOT}/x`, { checked }).catch((e) => e)).toBe(refusal);
     // none (a host that cannot: not_supported): the steps one by one through run()
     const none = via(undefined);
     none.b.run = async (argv) => { const a = argv.join(" "); return { code: a.includes("show-ref") ? 1 : 0, stdout: "", stderr: "", truncated: false, timedOut: false }; };
     const n = await createWorktree(none.b, FAKE_ROOT, "42", FAKE_ROOT, { checked });
     expect([n.worktree.path, n.stats.calls.map((c) => c.what).filter((w) => w.startsWith("git worktree"))]).toEqual([`${FAKE_ROOT}/.piayn/worktrees/42`, ["git worktree prune", "git worktree add"]]);
+  });
+
+  test("(Stage 6.8e) a backend's worktreeCheck: one call, the same reasons as the calls one by one; none: the calls one by one", async () => {
+    const ok = (stdout: string, code = 0): RunResult => ({ code, stdout, stderr: "", truncated: false, timedOut: false });
+    const HEAD = "a".repeat(40);
+    const refusal = new Error("not a folder in the project: /x");
+    const check = (answer: unknown) => {
+      const f = fakeBackend();
+      f.b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeCheck: async () => answer as any };
+      return checkWorktreeSupport(f.b, FAKE_ROOT).then((c) => [c.top, c.stats.calls.map((x) => x.what), f.runs.length], (e) => e?.params?.reason ?? e);
+    };
+    expect(await Promise.all([
+      check({ dotGit: "dir", above: false, r: ok(`${FAKE_ROOT}\n${FAKE_ROOT}/.git\n${HEAD}\n`) }),
+      check({ dotGit: "link", above: false, r: ok(`${FAKE_ROOT}\n${FAKE_ROOT}/.git\n${HEAD}\n`) }),
+      check({ dotGit: "missing", above: false, r: ok("", 128) }),
+      check({ dotGit: "missing", above: true, r: ok("", 128) }),
+      check({ dotGit: "dir", above: false, r: ok(`${FAKE_ROOT}/x\n${FAKE_ROOT}/.git\n${HEAD}\n`) }),
+      check({ dotGit: "dir", above: false, r: ok(`${FAKE_ROOT}\n/elsewhere/.git\n${HEAD}\n`) }),
+      check({ dotGit: "dir", above: false, r: ok(`${FAKE_ROOT}\n${FAKE_ROOT}/.git\n`, 1) }),
+      check({ dotGit: "dir", above: false, error: refusal }),
+    ])).toEqual([[FAKE_ROOT, ["worktreeCheck"], 0], "not_main", "not_git", "not_toplevel", "not_toplevel", "not_main", "no_commits", refusal]);
+    // none (a host that cannot): the .git's pathKind and git's rev-parse through run()
+    const none = fakeBackend({ dirs: [`${FAKE_ROOT}/.git`], run: () => ok(`${FAKE_ROOT}\n${FAKE_ROOT}/.git\n${HEAD}\n`) });
+    none.b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeCheck: async () => undefined };
+    expect((await checkWorktreeSupport(none.b, FAKE_ROOT)).stats.calls.map((x) => x.what).sort()).toEqual(["git rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD", "pathKind", "worktreeCheck"]);
   });
 
   test("uploads take the backend's confiner and existence check (the host's only by default)", async () => {

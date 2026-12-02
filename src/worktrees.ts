@@ -93,6 +93,7 @@ function tallied(sb: WtBackend, st: WorktreeStats): WtBackend {
     ...(b ? { batch: {
       copyNew: (o) => time("copyNew", true, () => b.copyNew(o)), appendExclude: () => time("appendExclude", true, () => b.appendExclude()), countNew: (c, p) => b.countNew(c, p),
       ...(b.worktreeAdd ? { worktreeAdd: (o: Parameters<NonNullable<typeof b.worktreeAdd>>[0]) => time("worktreeAdd", true, () => b.worktreeAdd!(o)) } : {}),
+      ...(b.worktreeCheck ? { worktreeCheck: () => time("worktreeCheck", true, () => b.worktreeCheck!()) } : {}),
     } } : {}),
   };
 }
@@ -126,11 +127,16 @@ async function checkSupport(sb: WtBackend, root: string): Promise<string> {
   const P = sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
   // (Stage 6.8c) the .git check and one git rev-parse at once, which answers in lines what three did in a row: the top
   // level, the common git folder (each as many lines as the root has: a newline in a path), HEAD's id. Without a HEAD
-  // (--quiet) it ends 1 after the first two; outside a repository it prints nothing.
-  const [kind, rp] = await Promise.allSettled([
-    sb.pathKind(P.join(root, ".git")),
-    git(sb, undefined, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
-  ]);
+  // (--quiet) it ends 1 after the first two; outside a repository it prints nothing. (Stage 6.8e) An SSH host's helper
+  // looks at both, and above the root, in one call (a posix host; undefined: it cannot, the calls one by one).
+  const one = sb.batch?.worktreeCheck && P === POSIX_PATHS ? await sb.batch.worktreeCheck() : undefined;
+  const [kind, rp] = one
+    ? [{ status: "fulfilled", value: one.dotGit } as const, one.error ? { status: "rejected", reason: one.error } as const : { status: "fulfilled", value: one.r! } as const]
+    : await Promise.allSettled([
+      sb.pathKind(P.join(root, ".git")),
+      git(sb, undefined, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
+    ]);
+  const repoAbove = one ? async () => one.above : () => sb.repoAbove();
   if (kind.status === "rejected") throw kind.reason;
   const dotGit = kind.value;
   if (dotGit !== "missing" && dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
@@ -140,7 +146,7 @@ async function checkSupport(sb: WtBackend, root: string): Promise<string> {
   if (lines.at(-1) === "") lines.pop();
   const part = (i: number) => { const s = lines.slice(i * n, (i + 1) * n).join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
   // (until Stage 6.4 the sandbox saw only the root: a repository above showed as none there; told apart by the backend)
-  if (lines.length < n && await sb.repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
+  if (lines.length < n && await repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
   if (lines.length < n) refuse("not_git", "the project folder is not a git repository");
   const top = part(0), common = part(1);
   if (P === POSIX_PATHS ? top !== root : !P.same(top, root)) refuse("not_toplevel", "the project folder is not the top of its git repository");
@@ -228,6 +234,14 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   const sb = tallied(sbIn, stats);
   let t0 = performance.now();
   const rootTop = checked ? checked.top : await checkSupport(sb, root);
+  const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
+  // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (6.8e: a fork's source too); a
+  // posix host (undefined: it cannot, the steps one by one below)
+  if (sbIn.batch?.worktreeAdd && (sbIn.path ?? POSIX_PATHS) === POSIX_PATHS) {
+    stats.checksMs += lap();
+    const out = await sb.batch!.worktreeAdd!({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES });
+    if (out) return remoteMade(out, root, sessionId, fromCwd !== root ? undefined : rootTop, stats, lap());
+  }
   // the source: a folder inside the project; its own top level (the root, or a worktree of it)
   let source = rootTop;
   if (fromCwd !== root) {
@@ -235,14 +249,7 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
     if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
     source = top.stdout.trim();
   }
-  const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
   stats.checksMs += lap();
-  // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (a posix host; undefined: it
-  // cannot, the steps one by one below)
-  if (sbIn.batch?.worktreeAdd && (sbIn.path ?? POSIX_PATHS) === POSIX_PATHS) {
-    const out = await sb.batch!.worktreeAdd!({ source, sessionId, max: MAX_COPIED_BYTES });
-    if (out) return remoteMade(out, root, sessionId, source, stats, lap());
-  }
   // (Stage 6.8c) at once: none of the four waits for another's answer (an SSH host: one command's round trip for them
   // all). The two file calls one after the other: together a command's time, and a second call at once would start a
   // second file helper on the host.
@@ -290,19 +297,26 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
  * what was made), git worktree add's as worktree_failed, a refusal (`error`) or an fs step's message as such.
  * `ms`: the call's time; the carry's part is the host's.
  */
-function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, source: string, stats: WorktreeStats, ms: number): { worktree: Worktree; skipped: string[]; stats: WorktreeStats } {
+function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, source: string | undefined, stats: WorktreeStats, ms: number): { worktree: Worktree; skipped: string[]; stats: WorktreeStats } {
   stats.host = out.steps;
   stats.carryMs = Math.min(Math.max(0, Math.round(out.carryMs)), ms);
   stats.addMs = ms - stats.carryMs;
   const fail = (message: string) => new WorktreeError(500, "worktree_failed", message);
   if ("made" in out) {
     const { path, branch, skipped } = out.made;
+    // (the source sent, or a fork's as git answered it there: a folder inside the root, fsAnswerCheck)
+    if (source !== undefined && out.made.source !== source) throw fail("the host's helper answered another source than the one asked for");
     const ours = (name: string) => name === sessionId || (name.startsWith(`${sessionId}-`) && /^([2-9]|[1-9]\d)$/.test(name.slice(sessionId.length + 1)));
     const name = path.slice(join(root, WORKTREES_DIR).length + 1);
     if (path !== join(root, WORKTREES_DIR, name) || !ours(name) || !branch.startsWith("piayn/") || !ours(branch.slice(6))) throw fail("the host's helper answered another worktree than the one asked for");
-    return { worktree: { path, branch, source }, skipped, stats };
+    return { worktree: { path, branch, source: out.made.source }, skipped, stats };
   }
   const { failed, r, error, message } = out;
+  if (failed === "source") {
+    // (a fork's: git found no repository there; a refusal as run() throws it)
+    if (r) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
+    throw error ?? new Error(String(message ?? "the source step failed"));
+  }
   const said = String(error?.message ?? message ?? `the ${failed} step failed`);
   const text = (head: string) => (r ? `${head}: ${why(r)}` : said);
   switch (failed) {

@@ -598,9 +598,10 @@ const nothing = (v: unknown) => v === undefined || v === null;
 const worktreeSteps = (v: unknown) => Array.isArray(v) && v.length <= 16 && v.every((s: any) => plainObj(s) && str(s.what) && s.what.length <= 64 && num(s.ms) && Object.keys(s).length === 2);
 /** A message in a worktreeAdd answer: at most SSH_LIMITS.worktree.messageChars. */
 const said = (v: unknown) => str(v) && v.length <= SSH_LIMITS.worktree.messageChars;
-/** A git step's result in a worktreeAdd answer: run()'s RunResult (src/project-runner.ts), each stream's start at most outputChars. */
-const stepResult = (v: any) => plainObj(v) && (v.code === null || Number.isInteger(v.code)) && str(v.stdout) && str(v.stderr) && v.stdout.length <= SSH_LIMITS.worktree.outputChars
-  && v.stderr.length <= SSH_LIMITS.worktree.outputChars && typeof v.truncated === "boolean" && typeof v.timedOut === "boolean" && Object.keys(v).length === 5;
+/** run()'s RunResult (src/project-runner.ts) in an answer. */
+const runResult = (v: any) => plainObj(v) && (v.code === null || Number.isInteger(v.code)) && str(v.stdout) && str(v.stderr) && typeof v.truncated === "boolean" && typeof v.timedOut === "boolean" && Object.keys(v).length === 5;
+/** A failed git step's result in a worktreeAdd answer: each stream's start, at most outputChars. */
+const stepResult = (v: any) => runResult(v) && v.stdout.length <= SSH_LIMITS.worktree.outputChars && v.stderr.length <= SSH_LIMITS.worktree.outputChars;
 /** The run mode's refusal of a step: a code and a message, as its ready frame gives them. */
 const refusal = (v: any) => plainObj(v) && str(v.code) && /^[a-z_]{1,40}$/.test(v.code) && said(v.message) && Object.keys(v).length === 2;
 
@@ -639,9 +640,12 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     countNew: (v) => Array.isArray(v) && v.length <= 200 && v.every((x: any) => plainObj(x) && str(x.path) && (
       (Number.isInteger(x.added) && x.added >= 0 && x.removed === 0 && Object.keys(x).length === 3) || (x.binary === true && Object.keys(x).length === 2))),
     worktreeAdd: (v) => plainObj(v) && worktreeSteps(v.steps) && num(v.carryMs) && (
-      (plainObj(v.made) && inRoot(v.made.path) && str(v.made.branch) && Array.isArray(v.made.skipped) && v.made.skipped.every(str) && Object.keys(v.made).length === 3 && Object.keys(v).length === 3)
+      (plainObj(v.made) && inRoot(v.made.path) && str(v.made.branch) && Array.isArray(v.made.skipped) && v.made.skipped.every(str) && inRoot(v.made.source) && Object.keys(v.made).length === 4 && Object.keys(v).length === 3)
       || ((SSH_WORKTREE_STEPS as readonly unknown[]).includes(v.failed) && Object.keys(v).every((k) => ["failed", "r", "refused", "message", "steps", "carryMs"].includes(k))
         && (v.r === undefined || stepResult(v.r)) && (v.refused === undefined || refusal(v.refused)) && (v.message === undefined || said(v.message)))),
+    // (Stage 6.8e) the check's look: the .git's kind, whether a folder above has one, git's whole result or its refusal
+    worktreeCheck: (v) => plainObj(v) && ["file", "dir", "link", "other", "missing"].includes(v.dotGit) && typeof v.above === "boolean"
+      && ((runResult(v.r) && v.refused === undefined) || (refusal(v.refused) && v.r === undefined)) && Object.keys(v).length === 3,
   };
   return (m: string, r: any): boolean => {
     if (!plainObj(r)) return false;

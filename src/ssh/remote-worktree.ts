@@ -2,14 +2,17 @@
 // the host the steps src/worktrees.ts createWorktree runs one by one for a local project — .git/info/exclude, git
 // worktree prune, a free branch, a free folder, git worktree add, stash create / apply, the new files' list and copy —
 // so a new worktree session waits for one round trip to the host instead of one channel and helper process per git
-// command (each about three round trips, Stage 6.8a's count).
+// command (each about three round trips, Stage 6.8a's count). A fork's source (the top level of the folder it is made
+// from) is its first step (6.8e). worktreeCheck (6.8e) is checkWorktreeSupport's look in one call: the root's .git,
+// git's rev-parse there, a .git above the root — the server decides from them as from its own calls.
 // Each git runs as the run mode runs a command (src/ssh/remote-run.ts runCommand, in this process: its argv check,
 // the root and cwd confined by real path, its own process group, a pidfile the reaper knows, the output caps, the
 // timeout), with the argv and environment the server's run() gives an SSH host's git: GIT_REMOTE_ARGS + GIT_SAFE_ARGS
 // before the step's fixed arguments, the host's login environment (the server sends what it captured, §6.8) under
 // GIT_REMOTE_ENV + GIT_SAFE_ENV (+ the stash identity). Nothing of the argv comes from the request: the session id
-// (digits), the source folder (confined to the root, a folder) and the copy cap are its only inputs. The steps' limits
-// are the server's (src/git-safe.ts, project-runner.ts run()'s defaults: tests/ssh-worktree.test.ts pins them).
+// (digits), the source folder (confined to the root, a folder) or a fork's folder (each step's cwd is confined) and the
+// copy cap are its only inputs. The steps' limits are the server's (src/git-safe.ts, project-runner.ts run()'s
+// defaults: tests/ssh-worktree.test.ts pins them).
 // A failure after git worktree add removes what was made (worktrees.ts discardWorktree's commands), as the server does.
 // The answer carries the failing step and git's RAW output: the server masks it (worktrees.ts why()).
 // A helper that ends (its channel's stdin closed, the pool's deadline, idle) kills the steps still running
@@ -43,6 +46,8 @@ export type WorktreeFs = {
   dirIn(p: unknown): Promise<string>;
   /** lstat / stat of an absolute path: its kind */
   kind(o: { path: string; follow?: boolean }): Promise<string>;
+  /** whether a folder above the root has a .git */
+  repoAbove(): Promise<boolean>;
   appendExclude(): Promise<unknown>;
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
 };
@@ -137,11 +142,9 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     } finally { running.delete(s.cancel); }
   }
 
-  /** The request's inputs checked: the session id, the source folder, the copy cap, the login environment, the server id. */
-  async function inputs(o: any) {
+  /** A call's login environment and server id checked; its budget's end. */
+  function context(o: any): Ctx {
     if (!o || typeof o !== "object") throw invalid("bad parameters");
-    const sessionId = o.sessionId;
-    if (typeof sessionId !== "string" || !NUM_ID.test(sessionId)) throw invalid("invalid sessionId");
     const env = o.env;
     if (!env || typeof env !== "object" || Array.isArray(env)) throw invalid("invalid environment");
     let size = 0;
@@ -151,12 +154,40 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     }
     if (size > SSH_LIMITS.envBytes) throw invalid("the environment is over its cap");
     if (typeof o.serverId !== "string" || !SERVER_ID.test(o.serverId)) throw invalid("invalid serverId");
-    if (typeof o.source !== "string") throw invalid("invalid source");
-    await t.dirIn(o.source); // a folder inside the root (each step confines its cwd again)
     // (a test build may shorten the budget)
     const budget = testBuild && Number.isFinite(o.__budgetMs) ? Number(o.__budgetMs) : SSH_LIMITS.worktree.budgetMs;
-    const ctx: Ctx = { env: env as Record<string, string>, serverId: o.serverId as string, deadline: performance.now() + budget };
-    return { sessionId, source: o.source as string, max: clamp(o.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024), ctx };
+    return { env: env as Record<string, string>, serverId: o.serverId as string, deadline: performance.now() + budget };
+  }
+
+  /**
+   * The request's inputs checked: the session id; the source folder (inside the root) or, for a fork, `from` (a folder
+   * whose top level git answers: the source); the copy cap; the call's context.
+   */
+  async function inputs(o: any) {
+    const ctx = context(o);
+    const sessionId = o.sessionId;
+    if (typeof sessionId !== "string" || !NUM_ID.test(sessionId)) throw invalid("invalid sessionId");
+    if (o.from !== undefined ? typeof o.from !== "string" || o.source !== undefined : typeof o.source !== "string") throw invalid("invalid source");
+    if (o.source !== undefined) await t.dirIn(o.source); // a folder inside the root (each step confines its cwd again)
+    return { sessionId, source: o.source as string | undefined, from: o.from as string | undefined, max: clamp(o.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024), ctx };
+  }
+
+  /**
+   * (Stage 6.8e) src/worktrees.ts checkWorktreeSupport's look, on this host in one call: the root's .git (lstat), git's
+   * one rev-parse there (its whole result: the server reads its lines) or its refusal, whether a folder above the root
+   * has a .git. The server decides from them as from its own calls.
+   */
+  async function worktreeCheck(o: any) {
+    if (t.flavor.name !== "posix") throw Object.assign(new Error("worktreeCheck needs a posix host"), { code: "not_supported" });
+    const ctx = context(o);
+    const [dotGit, rp, above] = await Promise.all([
+      t.kind({ path: P.join(t.root, ".git") }),
+      git(ctx, t.root, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
+      t.repoAbove(),
+    ]);
+    const m = "refused" in rp ? rp.refused.message : "";
+    const said = m.length <= SSH_LIMITS.worktree.messageChars ? m : `the check was refused (its message is over ${SSH_LIMITS.worktree.messageChars} characters)`;
+    return { dotGit, above, ...("refused" in rp ? { refused: { code: rp.refused.code, message: said } } : { r: rp }) };
   }
 
   /** worktreeAdd, counted in flight (endSteps waits for it). */
@@ -173,7 +204,8 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
    */
   async function worktreeAdd(o: any) {
     if (t.flavor.name !== "posix") throw Object.assign(new Error("worktreeAdd needs a posix host"), { code: "not_supported" });
-    const { sessionId, source, max, ctx } = await inputs(o);
+    const { sessionId, from, max, ctx, source: given } = await inputs(o);
+    let source = given ?? ""; // (a fork's: git's answer, below)
     const root = t.root;
     const steps: { what: string; ms: number }[] = [];
     const timed = <T>(what: string, f: () => Promise<T>): Promise<T> => {
@@ -196,6 +228,13 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       });
     };
     const msgOf = (e: any) => String(e?.message ?? e);
+
+    // ---- a fork's source: the top level of the folder it is made from (worktrees.ts: before anything else)
+    if (from !== undefined) {
+      const top = await timed("git rev-parse --show-toplevel", () => git(ctx, from, ["rev-parse", "--show-toplevel"]));
+      if ("refused" in top || top.code !== 0) return failed("source", top);
+      source = top.stdout.trim();
+    }
 
     // ---- worktrees.ts: the exclude, prune, a free branch and (after the exclude) a free folder, at once
     const freeBranch = async (): Promise<{ name: string } | { refused: StepOut }> => {
@@ -271,10 +310,10 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     // copy's failure with the words the cap's own error has (the steps one by one: copyNew's answer, the same cap)
     if (JSON.stringify(skipped).length > SSH_LIMITS.lineBytes - ANSWER_ROOM) return carryFailed("copy", undefined, "the answer is over the helper's line limit");
     carryMs = Math.round(performance.now() - c0);
-    return done({ made: { path, branch, skipped } });
+    return done({ made: { path, branch, skipped, source } });
   }
 
-  return { worktreeAdd: tracked };
+  return { worktreeAdd: tracked, worktreeCheck };
 }
 /** A worktreeAdd call's: the login environment, the pidfiles' server id, the end of its budget (performance.now()). */
 type Ctx = { env: Record<string, string>; serverId: string; deadline: number };
