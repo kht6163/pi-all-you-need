@@ -145,7 +145,8 @@ describe("the modules go through the backend only (a fake one whose root is not 
   test("worktrees: the .git check by pathKind, the top-level check by repoAbove, the folder by pathKind", async () => {
     const link = fakeBackend({ kinds: { [`${FAKE_ROOT}/.git`]: "link" } });
     await expect(checkWorktreeSupport(link.b, FAKE_ROOT)).rejects.toMatchObject({ code: "worktree_unavailable", params: { reason: "not_main" } });
-    expect(link.runs.length).toBe(0); // refused before any git
+    // (Stage 6.8c) git's one rev-parse runs beside the .git check; refused by the check before git's answer is read
+    expect(link.runs.map((r) => r.argv.slice(-7).join(" "))).toEqual(["rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD"]);
     const none = fakeBackend();
     const e = await checkWorktreeSupport(none.b, FAKE_ROOT).catch((x) => x);
     expect([e instanceof WorktreeError, e.params]).toEqual([true, { reason: "not_git" }]);
@@ -159,8 +160,8 @@ describe("the modules go through the backend only (a fake one whose root is not 
       run: (argv) => {
         const a = argv.join(" ");
         const ok = (stdout = "") => ({ code: 0, stdout, stderr: "", truncated: false, timedOut: false });
-        if (a.includes("--show-toplevel")) return ok(`${FAKE_ROOT}\n`);
-        if (a.includes("--git-common-dir")) return ok(`${FAKE_ROOT}/.git\n`);
+        // (Stage 6.8c) one rev-parse: the top level, the common git folder, HEAD
+        if (a.includes("--show-toplevel")) return ok(`${FAKE_ROOT}\n${FAKE_ROOT}/.git\n${"a".repeat(40)}\n`);
         if (a.includes("show-ref")) return { ...ok(), code: 1 };
         return ok();
       },

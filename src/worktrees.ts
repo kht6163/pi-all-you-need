@@ -112,19 +112,30 @@ export async function checkWorktreeSupport(sb: WtBackend, root: string): Promise
 async function checkSupport(sb: WtBackend, root: string): Promise<string> {
   const refuse = (reason: string, message: string) => { throw new WorktreeError(400, "worktree_unavailable", message, { reason }); };
   const P = sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
-  const dotGit = await sb.pathKind(P.join(root, ".git"));
+  // (Stage 6.8c) the .git check and one git rev-parse at once, which answers in lines what three did in a row: the top
+  // level, the common git folder (each as many lines as the root has: a newline in a path), HEAD's id. Without a HEAD
+  // (--quiet) it ends 1 after the first two; outside a repository it prints nothing.
+  const [kind, rp] = await Promise.allSettled([
+    sb.pathKind(P.join(root, ".git")),
+    git(sb, undefined, ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--verify", "--quiet", "HEAD"]),
+  ]);
+  if (kind.status === "rejected") throw kind.reason;
+  const dotGit = kind.value;
   if (dotGit !== "missing" && dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
-  const top = await git(sb, undefined, ["rev-parse", "--show-toplevel"]);
+  if (rp.status === "rejected") throw rp.reason;
+  const r = rp.value, n = root.split("\n").length;
+  const lines = r.timedOut ? [] : r.stdout.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  const part = (i: number) => { const s = lines.slice(i * n, (i + 1) * n).join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
   // (until Stage 6.4 the sandbox saw only the root: a repository above showed as none there; told apart by the backend)
-  if (top.code !== 0 && await sb.repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
-  if (top.code !== 0) refuse("not_git", "the project folder is not a git repository");
-  if (P === POSIX_PATHS ? top.stdout.trim() !== root : !P.same(top.stdout.trim(), root)) refuse("not_toplevel", "the project folder is not the top of its git repository");
+  if (lines.length < n && await sb.repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
+  if (lines.length < n) refuse("not_git", "the project folder is not a git repository");
+  const top = part(0), common = part(1);
+  if (P === POSIX_PATHS ? top !== root : !P.same(top, root)) refuse("not_toplevel", "the project folder is not the top of its git repository");
   if (dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
-  const common = await git(sb, undefined, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  if (common.code !== 0 || (P === POSIX_PATHS ? common.stdout.trim() !== join(root, ".git") : !P.same(common.stdout.trim(), P.join(root, ".git")))) refuse("not_main", "the project's git folder is elsewhere");
-  const head = await git(sb, undefined, ["rev-parse", "--verify", "--quiet", "HEAD"]);
-  if (head.code !== 0) refuse("no_commits", "the repository has no commits yet: commit once, then try again");
-  return top.stdout.trim();
+  if (lines.length < 2 * n || (P === POSIX_PATHS ? common !== join(root, ".git") : !P.same(common, P.join(root, ".git")))) refuse("not_main", "the project's git folder is elsewhere");
+  if (r.code !== 0 || lines.length !== 2 * n + 1 || !lines[2 * n]) refuse("no_commits", "the repository has no commits yet: commit once, then try again");
+  return top;
 }
 
 /**
@@ -146,12 +157,11 @@ async function excludeDataFolder(sb: WtBackend, root: string): Promise<void> {
  * files only (no links, no devices), parent folders created, mode and times kept, at most `max` bytes together. The file
  * list goes from git straight into the loop (no output cap can cut it). Returns the paths left out for size.
  */
-async function copyNewFiles(sb: WtBackend, from: string, into: string, max = MAX_COPIED_BYTES): Promise<string[]> {
+async function copyNewFiles(sb: WtBackend, from: string, into: string, max = MAX_COPIED_BYTES, listed?: Promise<string[]>): Promise<string[]> {
   if (sb.batch) {
-    // an SSH remote project (Stage 3.9e1): git lists the new files, the host's helper copies them (it may have no bash)
-    const l = await git(sb, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: 64 * 1024 * 1024 });
-    if (l.code !== 0 || l.truncated) throw new Error(`could not list the new files: ${why(l)}`);
-    return (await sb.batch.copyNew({ from, into, files: l.stdout.split("\0").filter(Boolean), max })).skipped;
+    // an SSH remote project (Stage 3.9e1): git lists the new files (listNew, started before), the host's helper copies
+    // them (it may have no bash)
+    return (await sb.batch.copyNew({ from, into, files: await (listed ?? listNew(sb, from)), max })).skipped;
   }
   const script = 'set -o pipefail; dst=$1; max=$2; shift 2; total=0; ' +
     'git "$@" ls-files --others --exclude-standard -z | while IFS= read -r -d "" f; do ' +
@@ -161,6 +171,13 @@ async function copyNewFiles(sb: WtBackend, from: string, into: string, max = MAX
   const r = await sb.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: gitSafeEnv(sb), timeoutMs: SLOW_MS });
   if (r.code !== 0) throw new Error(`could not copy the new files: ${why(r)}`);
   return r.stdout.split("\0").filter(Boolean);
+}
+
+/** The new files (untracked, not ignored) of the checkout at `from`, as git lists them (an SSH project's copy). */
+async function listNew(sb: WtBackend, from: string): Promise<string[]> {
+  const l = await git(sb, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: 64 * 1024 * 1024 });
+  if (l.code !== 0 || l.truncated) throw new Error(`could not list the new files: ${why(l)}`);
+  return l.stdout.split("\0").filter(Boolean);
 }
 
 /** A free branch name: piayn/<sessionId>, then piayn/<sessionId>-2, -3... (a branch kept from an earlier home). */
@@ -208,14 +225,28 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   }
   const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
   stats.checksMs += lap();
-  try { await excludeDataFolder(sb, root); } catch (e: any) { throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e)); }
-  await git(sb, root, ["worktree", "prune"]); // a folder deleted behind git's back (crash, rm -rf) frees its name
-  const branch = await freeBranch(sb, root, sessionId);
-  const path = await freeFolder(sb, root, sessionId);
+  // (Stage 6.8c) at once: none of the four waits for another's answer (an SSH host: one command's round trip for them
+  // all). The two file calls one after the other: together a command's time, and a second call at once would start a
+  // second file helper on the host.
+  const excluded = excludeDataFolder(sb, root);
+  const [ex, pr, br, fo] = await Promise.allSettled([
+    excluded,
+    git(sb, root, ["worktree", "prune"]), // a folder deleted behind git's back (crash, rm -rf) frees its name
+    freeBranch(sb, root, sessionId),
+    excluded.then(() => freeFolder(sb, root, sessionId)),
+  ]);
+  if (ex.status === "rejected") throw new WorktreeError(500, "worktree_failed", String(ex.reason?.message ?? ex.reason));
+  if (pr.status === "rejected") throw pr.reason; // (its exit code is not looked at: only a call that failed)
+  if (br.status === "rejected") throw br.reason;
+  if (fo.status === "rejected") throw fo.reason;
+  const branch = br.value, path = fo.value;
   const add = await git(sb, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: SLOW_MS });
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
+  // (Stage 6.8c) an SSH project's list of new files beside the stash (neither changes what the other reads)
+  const listed = sb.batch ? listNew(sb, source) : undefined;
+  listed?.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
   try {
     // uncommitted changes to tracked files, as a commit object that changes nothing in the source; empty when none
     const stash = await git(sb, source, ["stash", "create"], { env: IDENTITY, timeoutMs: SLOW_MS });
@@ -225,7 +256,7 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
       const apply = await git(sb, path, ["stash", "apply", "-q", changes], { env: IDENTITY, timeoutMs: SLOW_MS });
       if (apply.code !== 0) throw new Error(`git stash apply failed: ${why(apply)}`);
     }
-    const skipped = await copyNewFiles(sb, source, path);
+    const skipped = await copyNewFiles(sb, source, path, MAX_COPIED_BYTES, listed);
     stats.carryMs = lap();
     return { worktree, skipped, stats };
   } catch (e: any) {

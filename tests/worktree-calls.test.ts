@@ -8,7 +8,7 @@
 // Run:
 //   bun test tests/worktree-calls.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProjectBackend } from "../src/backend.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
@@ -18,7 +18,7 @@ import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
-import { checkWorktreeSupport, createWorktree, statsText, type WorktreeStats } from "../src/worktrees.ts";
+import { checkWorktreeSupport, createWorktree, statsText, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { lagRelay, type LagRelay } from "./helpers/lag-relay.ts";
@@ -54,7 +54,9 @@ function carried(path: string) {
 }
 const names = (s: WorktreeStats) => s.calls.map((c) => c.what).sort();
 
-const CHECK = ["pathKind", "git rev-parse --show-toplevel", "git rev-parse --path-format=absolute --git-common-dir", "git rev-parse --verify --quiet HEAD"];
+// (Stage 6.8c) one rev-parse for what three answered (--show-toplevel; --path-format=absolute --git-common-dir;
+// --verify --quiet HEAD), beside the .git check
+const CHECK = ["pathKind", "git rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD"];
 // (Stage 6.8b) the caller's check is not made again, and its top level is the source's: before, a second CHECK and a
 // git rev-parse --show-toplevel of the root
 const MAKE = ["git worktree prune", "git show-ref --verify", "pathKind", "git worktree add", "git stash create", "git stash apply"];
@@ -79,6 +81,40 @@ describe("a local project", async () => {
     expect(names(made.stats)).toEqual([...LOCAL].sort());
     expect([made.stats.commands, made.stats.fileCalls]).toEqual([count(LOCAL).commands, count(LOCAL).fileCalls]);
     expect(statsText(made.stats)).toMatch(new RegExp(`^checks \\d+ ms, worktree add \\d+ ms, carry \\d+ ms; ${LOCAL.length} calls: ${count(LOCAL).commands} commands, ${count(LOCAL).fileCalls} file calls$`));
+  }, 30_000);
+
+  test("the check's answers, table (Stage 6.8c: one rev-parse beside the .git check gives what three in a row gave)", async () => {
+    const T = join(tmp, "table");
+    const ok = repo(join(T, "ok"));
+    mkdirSync(join(ok, "sub"));
+    const plain = join(T, "plain");
+    mkdirSync(plain, { recursive: true });
+    const empty = join(T, "empty");
+    mkdirSync(join(empty, ".git"), { recursive: true }); // a .git folder git does not take for a repository
+    const fresh = join(T, "fresh");
+    mkdirSync(fresh, { recursive: true });
+    hostGit(fresh, ["init", "-q"]);
+    const linked = join(T, "linked");
+    hostGit(ok, ["worktree", "add", "-q", linked]);
+    const link = join(T, "link");
+    mkdirSync(link, { recursive: true });
+    hostGit(link, ["init", "-q", "--separate-git-dir", join(T, "link-git")]);
+    rmSync(join(link, ".git"));
+    symlinkSync(join(T, "link-git"), join(link, ".git")); // .git a link to a real git folder
+    const moved = repo(join(T, "moved"));
+    hostGit(moved, ["config", "core.worktree", plain]); // git's top level is elsewhere
+    const spaced = repo(join(T, "a b\tc"));
+    const lines = repo(join(T, "two\nlines")); // (git's answers are lines: a path of two)
+    const cases: [string, string | undefined][] = [
+      [ok, undefined], [join(ok, "sub"), "not_toplevel"], [plain, "not_git"], [empty, "not_git"], [fresh, "no_commits"],
+      [linked, "not_main"], [link, "not_main"], [moved, "not_toplevel"], [spaced, undefined], [lines, undefined],
+    ];
+    const got: [string, string | undefined][] = [];
+    for (const [dir] of cases) {
+      const r = await checkWorktreeSupport(sbs.get({ id: `ptable${String(got.length).padStart(5, "0")}`, path: dir }), dir).then((c) => (c.top === dir ? undefined : `top ${c.top}`), (e) => (e instanceof WorktreeError ? String(e.params?.reason) : `threw ${e}`));
+      got.push([dir, r]);
+    }
+    expect(got).toEqual(cases);
   }, 30_000);
 
   test("(Stage 6.8b) without a check passed in (a fork) it checks itself; from a session's worktree it asks git for that folder's top", async () => {

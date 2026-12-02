@@ -106,8 +106,8 @@ describe("the win32 path flavor", () => {
       run: (argv) => {
         const a = argv.join(" ");
         runs.push(a);
-        if (a.includes("--show-toplevel")) return { code: 0, stdout: "C:/Users/u/proj\n" };
-        if (a.includes("--git-common-dir")) return { code: 0, stdout: "C:/Users/u/proj/.git\n" };
+        // (Stage 6.8c) one rev-parse: the top level, the common git folder, HEAD
+        if (a.includes("--show-toplevel")) return { code: 0, stdout: "C:/Users/u/proj\nC:/Users/u/proj/.git\n0123456789abcdef0123456789abcdef01234567\n" };
         if (a.includes("show-ref")) return { code: 1, stdout: "" };
         return { code: 0, stdout: "" };
       },
