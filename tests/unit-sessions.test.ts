@@ -12,7 +12,7 @@ import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
-import { appSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -390,6 +390,20 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(follow).toContain("if (!btn || !btn.isConnected || !btn.getClientRects().length) { close(); return; }");
     expect(follow).toContain('box = btn.closest("#sessions, #log")');
     expect(follow).toContain("if (r.bottom <= top || r.top >= bottom || r.right <= 0 || r.left >= innerWidth) { close(); return; }");
+  });
+
+  test("7.3b (D382): the drawer's search with the keyboard up lets its head, view tabs and foot wait; the shape stays after a tap moved the focus until the screen is no longer low or the drawer closes", () => {
+    // (the browser proof: tests/e2e.d/phone-keyboard.ts 7.3b step: three rows or more at 360 x 320, a result's ⋯ menu)
+    const app = appSource(), css = cssSource();
+    const low = css.slice(css.indexOf("@media (max-height: 480px) and (max-width: 899px){"));
+    expect(low.slice(0, low.indexOf("\n}\n"))).toContain(".sidebar.side-search :is(.side-head, #side-view, .side-foot){ display:none; }");
+    expect(app).toContain('function sideSearch(on) { $("sidebar").classList.toggle("side-search", on); }');
+    expect(app).toContain('const lowScreen = matchMedia("(max-height: 480px)");');
+    expect(app).toContain('$("search").addEventListener("focus", () => sideSearch(true));');
+    // a blur keeps it on a low screen (a tap's mousedown moved the focus; its click comes after)
+    expect(app).toContain('$("search").addEventListener("blur", () => { if (!lowScreen.matches) sideSearch(false); });');
+    expect(app).toContain('lowScreen.addEventListener("change", () => { if (!lowScreen.matches && document.activeElement !== $("search")) sideSearch(false); });');
+    expect(fnBody(app, "setDrawer")).toContain("if (!open) sideSearch(false);");
   });
 });
 

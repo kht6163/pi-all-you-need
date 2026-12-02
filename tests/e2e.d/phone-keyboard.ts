@@ -18,10 +18,17 @@
 // each menu is open once the keyboard is down, inside the screen next to its button, and an item of it works under a
 // tap. Before 7.1b each closed at the keyboard's first step. A turn of the phone (the width changes) and, with a mouse, a
 // change of the height alone still close the fork menu (4.8e, D241).
+// Stage 7.3b (D382): with the keyboard up from the drawer's search field (360 x 320), the drawer's head, its view tabs
+// and its foot wait, so the list shows three rows or more (before: the head, New session, the search, the tabs and the
+// foot took 259 px, the list 65 px, no row whole); typed, the results show as many. A row's ⋯ tapped then opens its
+// menu (the focus leaves the field, the drawer keeps its shape until the keyboard is down: the tap's click lands on the
+// ⋯), and the menu stays open next to it as the keyboard goes down; then the head, the tabs and the foot are back.
 // Every step ends with the phone undone (the size, touch, the user agent, the binding), also when it fails.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
 import { freshSession, layers, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { poll } from "../helpers/poll.ts";
+import { TEST_PROJECT } from "../helpers/server.ts";
 
 const W = 360, TALL = 740, LOW = 320;
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
@@ -124,8 +131,9 @@ async function androidPhone(page: Page): Promise<Keyboard> {
 
 /**
  * A tap (touch start + end) at the centre of the first element `sel` matches, once the keyboard is still, scrolled into
- * its list first (as a person scrolls until the row shows: with the keyboard up the drawer's list has room for about one
- * row); that element must be the one there (nothing over it).
+ * its list first (as a person scrolls until the row shows: with the keyboard up the drawer's list had room for about one
+ * row; since Stage 7.3b three or more while its search has the focus); that element must be the one there (nothing over
+ * it).
  */
 async function tap(page: Page, kb: Keyboard, sel: string): Promise<void> {
   await kb.settled(`before a tap on ${sel}`);
@@ -200,6 +208,16 @@ async function flip(page: Page, kb: Keyboard, item: string, menu: string): Promi
   await tap(page, kb, item);
   await page.until(`document.querySelector(${JSON.stringify(item)}).getAttribute("aria-checked") !== ${JSON.stringify(was)} && !document.getElementById(${JSON.stringify(menu)}).hidden`, `${item} flipped, ${menu} open`);
 }
+/**
+ * (Stage 7.3b) The drawer as it shows: the rows whole inside the list, the list's height, and which of its parts show
+ * (the head, New session's row, the search row, the view tabs, the foot).
+ */
+const drawerLooks = `(() => {
+  const b = document.getElementById("sessions").getBoundingClientRect();
+  const rows = [...document.querySelectorAll("#sessions .s-row")].filter((r) => { const q = r.getBoundingClientRect(); return q.height > 0 && q.top >= b.top - 0.5 && q.bottom <= b.bottom + 0.5; }).length;
+  const parts = Object.fromEntries([".side-head", ".new-row", ".search-row", "#side-view", ".side-foot"].map((s) => [s, document.querySelector(s).getClientRects().length > 0]));
+  return { size: innerWidth + "x" + innerHeight, list: Math.round(b.height), rows, ...parts };
+})()`;
 /** The field `id` has the focus, inside the screen (not under the keyboard). */
 const fieldShown = (id: string) => `(() => { const q = document.getElementById(${JSON.stringify(id)}), r = q.getBoundingClientRect(); return document.activeElement === q && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`;
 
@@ -357,6 +375,75 @@ export default [
         await viewport(page, null);
       }
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "phone-keyboard (Stage 7.3b, D382): with the keyboard up from the drawer's search, the list shows three rows or more, typed or not; a result's ⋯ opens its menu, which stays open as the keyboard goes down; then the drawer's head, tabs and foot are back",
+    timeout: 60_000,
+    async run(ctx: E2ECtx) {
+      const { page } = ctx;
+      const base = ctx.fragSrv.base;
+      // five sessions with a message each (over HTTP), their titles there before the page loads (a session made while the
+      // page's stream still connects may not come into its list), then a new one open above them
+      const ids: string[] = [];
+      for (let i = 1; i <= 5; i++) {
+        const r = await fetch(`${base}/api/sessions`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ projectId: TEST_PROJECT }) });
+        expect(r.status).toBe(201);
+        const id = String(((await r.json()) as { id: string | number }).id);
+        ids.push(id);
+        expect((await fetch(`${base}/api/sessions/${id}/messages`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ text: `kbdrawer row ${i}` }) })).status).toBe(202);
+      }
+      const titled = async () => {
+        const r = await fetch(`${base}/api/sessions?all=1`);
+        const rows = ((await r.json()) as { sessions: { id: string; title?: string; endedAt?: number }[] }).sessions;
+        return ids.every((id, i) => rows.some((s) => String(s.id) === id && s.title === `kbdrawer row ${i + 1}` && s.endedAt));
+      };
+      await poll("the five sessions titled and answered", titled, { ms: 15_000 });
+      await freshSession(ctx);
+      await page.until(`${JSON.stringify(ids)}.every((id, i) => { const r = document.querySelector('#sessions .s-row[data-id="' + id + '"]'); return r && r.textContent.includes("kbdrawer row " + (i + 1)); })`, "the five sessions listed with their titles");
+      const kb = await androidPhone(page);
+      const found: Record<string, unknown> = {};
+      try {
+        // the keyboard up from the drawer's search: the list's rows, the parts that wait
+        await drawerTyping(page, kb);
+        await later(page);
+        const up = await page.eval<Record<string, unknown>>(drawerLooks);
+        found["the search focused"] = { rows: (up.rows as number) >= 3, ".side-head": up[".side-head"], ".new-row": up[".new-row"], ".search-row": up[".search-row"], "#side-view": up["#side-view"], ".side-foot": up[".side-foot"] };
+        page.events.push(`7.3b the search focused: ${JSON.stringify(up)}`);
+        // typed: the results (the five) as many
+        await page.send("Input.insertText", { text: "kbdrawer" });
+        await page.until(`document.getElementById("search").value === "kbdrawer" && document.querySelectorAll("#sessions .s-row").length === 5`, "the five results");
+        await later(page);
+        const typed = await page.eval<Record<string, unknown>>(drawerLooks);
+        found["typed"] = { rows: (typed.rows as number) >= 3, "#side-view": typed["#side-view"], ".side-foot": typed[".side-foot"] };
+        page.events.push(`7.3b typed: ${JSON.stringify(typed)}`);
+        // the third result's ⋯: the tap opens its menu (the drawer did not move under it), which follows it as the keyboard
+        // goes down; its (the e2e fragment's) item runs under a tap
+        const third = await page.eval<string>(`document.querySelectorAll("#sessions .s-row")[2].dataset.id`);
+        found["the third result's ⋯"] = await openTyped(page, kb, "session-menu", `#sessions .s-row[data-id="${third}"] .s-more`, "the third result's ⋯");
+        // the keyboard down: the head, the tabs and the foot back, the results as they were
+        const down = await page.eval<Record<string, unknown>>(drawerLooks);
+        found["the keyboard down"] = { size: down.size, ".side-head": down[".side-head"], "#side-view": down["#side-view"], ".side-foot": down[".side-foot"], rows: down.rows };
+        if (!(await page.eval<boolean>(`document.getElementById("session-menu").hidden`))) {
+          await tap(page, kb, `#session-menu [data-act="e2e"]`);
+          await page.until(`document.getElementById("session-menu").hidden && e2eFragment.ran.includes("menu:${third}")`, "the row menu's item ran");
+        }
+        expect(found).toEqual({
+          "the search focused": { rows: true, ".side-head": false, ".new-row": true, ".search-row": true, "#side-view": false, ".side-foot": false },
+          typed: { rows: true, "#side-view": false, ".side-foot": false },
+          "the third result's ⋯": [],
+          "the keyboard down": { size: `${W}x${TALL}`, ".side-head": true, "#side-view": true, ".side-foot": true, rows: 5 },
+        });
+        // the search emptied and the drawer closed (Esc in the field)
+        await tap(page, kb, "#search");
+        await kb.settled("the search again", "up");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`!document.body.classList.contains("drawer-open") && document.getElementById("search").value === ""`, "the search emptied, the drawer closed");
+        await kb.settled("Esc", "down");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await kb.stop();
+      }
     },
   },
 ] satisfies E2EStep[];

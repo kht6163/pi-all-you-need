@@ -637,6 +637,12 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
      title, the state, +); the row below it (the meter, Changes, PiP, the work and schedule chips, the pills) waits until
      the keyboard goes down: each has another way in (the session menu, the launcher, Alt+A, /compact) */
   .topbar::after, .topbar > :not(:is(#menu, #proj-chip, .title, .status-pill, #new-top, .home-menu)){ display:none; }
+  /* (Stage 7.3b, D382) the drawer's search with the keyboard up (app.js .side-search: its focus, kept after a tap in the
+     drawer until the keyboard is down): the head (the brand, Running now, close), the view tabs and the foot (settings)
+     wait, New session and the search stay; the list has the room (360 x 320: 65 px and no row whole before, now about
+     228 px: a day's heading and three rows). The scrim and Back close the drawer meanwhile */
+  .sidebar.side-search :is(.side-head, #side-view, .side-foot){ display:none; }
+  .sidebar.side-search .side-actions{ padding-bottom:var(--s-1); }
 }
 /* ---------- settings (#settings/<tab>): a dialog over the app (the sidebar and the chat are inert behind it). Desktop:
    a large centered panel, tabs in a column on the left. Below 900px (the drawer breakpoint): full screen, tabs as a

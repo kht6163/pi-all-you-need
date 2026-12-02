@@ -679,6 +679,7 @@ function followOpener(btn, place, close) {
 const desktop = () => !mobile.matches && !coarse.matches; // (a touch screen at any width counts as a phone)
 function setDrawer(open) {
   closeMenu(false);
+  if (!open) sideSearch(false);
   if (open) backStack.open("drawer", () => setDrawer(false)); else backStack.close("drawer");
   document.body.classList.toggle("drawer-open", open);
   $("menu").setAttribute("aria-expanded", String(open));
@@ -697,6 +698,23 @@ function closeSidebar() { if (mobile.matches) setDrawer(false); else $("app").cl
 $("menu").onclick = openSidebar;
 $("side-close").onclick = () => { closeSidebar(); $("menu").focus(); };
 $("scrim").onclick = () => setDrawer(false);
+/**
+ * (Stage 7.3b, D382) The drawer's search with a phone's keyboard up: on a low screen (app.css's max-height 480px, as
+ * D317's and D318's rules) .side-search lets the drawer's head, its view tabs and its foot wait, so its list has room
+ * for rows (360 x 320: 65 px before, no row whole). It comes with the search field's focus and stays, while the screen
+ * is low, after the focus went to something else in the drawer: a tap on a row or its ⋯ moves the focus at its
+ * mousedown and clicks after it, so nothing may move in between (dropped at the blur, the drawer moved under the finger
+ * and the tap on the launcher's button, a row's ⋯ or the project chooser opened nothing), nor, as the keyboard goes
+ * down, under the ⋯ its menu follows (D378). It goes when the screen is no longer low (the keyboard went down; not while
+ * the field keeps the focus, as when Android's Back lowers the keyboard: tapped again it comes up with the field still
+ * focused) and when the drawer closes. A phone on its side is low with its keyboard down too (as for D317 and D318):
+ * there, once the field lost the focus, the shape stays until the drawer closes.
+ */
+function sideSearch(on) { $("sidebar").classList.toggle("side-search", on); }
+const lowScreen = matchMedia("(max-height: 480px)");
+$("search").addEventListener("focus", () => sideSearch(true));
+$("search").addEventListener("blur", () => { if (!lowScreen.matches) sideSearch(false); });
+lowScreen.addEventListener("change", () => { if (!lowScreen.matches && document.activeElement !== $("search")) sideSearch(false); });
 mobile.addEventListener("change", () => setDrawer(false));
 setDrawer(false);
 addEventListener("keydown", (e) => {
