@@ -71,7 +71,7 @@ mkdir -p "$T/home"
 PORT=$(freeport)
 PRINT=$("$BUN" "$REPO/bin/piayn.ts" service print --home "$T/piayn" --host 127.0.0.1 --port "$PORT") || { echo "service print failed"; exit 1; }
 PROPS=()
-while IFS= read -r l; do case $l in KillMode=*|Restart=*|RestartSec=*|RestartPreventExitStatus=*|WorkingDirectory=*|Type=*) PROPS+=(-p "$l");; esac; done <<< "$PRINT"
+while IFS= read -r l; do case $l in KillMode=*|Restart=*|RestartSec=*|RestartPreventExitStatus=*|WorkingDirectory=*|Type=*|StartLimitIntervalSec=*) PROPS+=(-p "$l");; esac; done <<< "$PRINT"
 EXEC=$(grep '^ExecStart=' <<< "$PRINT"); EXEC=${EXEC#ExecStart=}
 case $EXEC in *[\"\'%\$\\]*) echo "the printed ExecStart has quoting this check does not parse: $EXEC"; exit 1;; esac
 read -r -a CMD <<< "$EXEC"

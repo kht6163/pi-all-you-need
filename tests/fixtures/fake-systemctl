@@ -11,6 +11,7 @@
 #   units/<u>.enabled       there when enabled
 #   units/<u>.starts        how many times it was started (MainPID is 40000 + that, or the server's below)
 #   units/<u>.mainpid       the pretend server's pid while it runs (see server-lock)
+#   units/<u>.needreload    there: NeedDaemonReload=yes (its file changed since the last daemon-reload, which removes it)
 #   start-state             what a start leaves a unit in (default active): failed or auto-restart play a server that
 #                           exits at once (systemctl's start itself succeeds, as for Type=simple)
 #   server-lock             a lock file: an active start runs a pretend supervisor (flock, the unit's MainPID, in a
@@ -43,7 +44,7 @@ shift
 now=; props=(); lines=; args=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --no-block|--no-pager|--value) ;;
+    --no-block|--no-pager) ;;
     --now) now=1;;
     -p) props+=("$2"); shift;;
     -n) lines=$2; shift;;
@@ -82,22 +83,31 @@ start() {
 }
 case $verb in
   daemon-reload)
+    rm -f "$S"/units/*.needreload
     for g in "$S"/units/*.fragment; do [ -e "$g" ] || continue; [ -f "$(cat "$g")" ] || rm -f "$g"; done
     dir="$(cat "$S/unitdir" 2>/dev/null)"
     for g in "$dir"/*.service; do [ -f "$g" ] || continue; echo "$g" > "$S/units/$(basename "$g").fragment"; done
     exit 0;;
   show)
-    for p in "${props[@]}"; do
+    # (Name=value lines, in an order of the fake's own: as systemd's, not the order asked)
+    for p in UnitFileState NeedDaemonReload SubState ActiveState MainPID NRestarts Result ExecMainStatus FragmentPath LoadState; do
+      case " ${props[*]} " in *" $p "*) ;; *) continue;; esac
       case $p in
-        FragmentPath) cat "$U.fragment" 2>/dev/null || echo;;
-        LoadState) if loaded; then echo loaded; else echo not-found; fi;;
-        ActiveState) active_state;;
-        SubState) sub_state;;
-        MainPID) if [ "$(state)" != active ]; then echo 0; elif [ -f "$U.mainpid" ]; then cat "$U.mainpid"; else echo $(( 40000 + $(cat "$U.starts" 2>/dev/null || echo 0) )); fi;;
-        NRestarts) echo 0;;
-        UnitFileState) if ! loaded; then echo; elif [ -f "$U.enabled" ]; then echo enabled; else echo disabled; fi;;
-        *) echo "fake systemctl: unknown property $p" >&2; exit 64;;
+        FragmentPath) printf 'FragmentPath=%s\n' "$(cat "$U.fragment" 2>/dev/null)";;
+        LoadState) if loaded; then echo LoadState=loaded; else echo LoadState=not-found; fi;;
+        ActiveState) echo "ActiveState=$(active_state)";;
+        SubState) echo "SubState=$(sub_state)";;
+        MainPID) if [ "$(state)" != active ]; then echo MainPID=0; elif [ -f "$U.mainpid" ]; then echo "MainPID=$(cat "$U.mainpid")"; else echo "MainPID=$(( 40000 + $(cat "$U.starts" 2>/dev/null || echo 0) ))"; fi;;
+        NRestarts) echo NRestarts=0;;
+        UnitFileState) if ! loaded; then echo UnitFileState=; elif [ -f "$U.enabled" ]; then echo UnitFileState=enabled; else echo UnitFileState=disabled; fi;;
+        NeedDaemonReload) if [ -f "$U.needreload" ]; then echo NeedDaemonReload=yes; else echo NeedDaemonReload=no; fi;;
+        Result) if [ "$(state)" = failed ]; then echo Result=exit-code; else echo Result=success; fi;;
+        ExecMainStatus) if [ "$(state)" = failed ]; then echo ExecMainStatus=3; else echo ExecMainStatus=0; fi;;
       esac
+    done
+    for p in "${props[@]}"; do
+      case $p in FragmentPath|LoadState|ActiveState|SubState|MainPID|NRestarts|UnitFileState|NeedDaemonReload|Result|ExecMainStatus) ;;
+        *) echo "fake systemctl: unknown property $p" >&2; exit 64;; esac
     done
     exit 0;;
   is-active) active_state; [ "$(active_state)" = active ]; exit $(( $? ? 3 : 0 ));;

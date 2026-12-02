@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CTL_DIRS, CTL_ENV_PASS, ctlEnv, ctlProgram, journalctlArgs, runJournalctl, runSystemctl, serviceUnit, SERVICE_UNIT, systemctlArgs, type SystemctlCall } from "../src/service-ctl.ts";
+import { CTL_DIRS, CTL_ENV_PASS, ctlEnv, ctlProgram, journalctlArgs, runJournalctl, runSystemctl, serviceUnit, SERVICE_UNIT, showValues, systemctlArgs, type SystemctlCall } from "../src/service-ctl.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { NO_SESSION, NO_SYSTEMCTL, piaynCli, serverEnv } from "./helpers/server.ts";
 import { fakeSystemd } from "./helpers/systemctl.ts";
@@ -30,8 +30,8 @@ describe("the argv", () => {
       [{ verb: "reset-failed", unit: u }, "--user reset-failed piayn.service"],
       [{ verb: "is-active", unit: u }, "--user is-active piayn.service"],
       [{ verb: "is-enabled", unit: u }, "--user is-enabled piayn.service"],
-      [{ verb: "show", unit: u, props: ["FragmentPath"] }, "--user show piayn.service -p FragmentPath --value"],
-      [{ verb: "show", unit: u, props: ["ActiveState", "SubState"] }, "--user show piayn.service -p ActiveState -p SubState --value"],
+      [{ verb: "show", unit: u, props: ["FragmentPath"] }, "--user show piayn.service -p FragmentPath"],
+      [{ verb: "show", unit: u, props: ["ActiveState", "SubState"] }, "--user show piayn.service -p ActiveState -p SubState"],
       [{ verb: "status", unit: u }, "--user status piayn.service --no-pager"],
       [{ verb: "status", unit: u, lines: 0 }, "--user status piayn.service --no-pager -n 0"],
     ];
@@ -85,7 +85,11 @@ describe("the program and its environment", () => {
     expect([missing.code, missing.err]).toEqual([1, "Failed to enable unit: Unit file piayn.service does not exist.\n"]);
     writeFileSync(join(units, u), "[Service]\n");
     expect((await runSystemctl({ verb: "daemon-reload" }, { env })).code).toBe(0);
-    expect(await runSystemctl({ verb: "show", unit: u, props: ["FragmentPath", "LoadState"] }, { env })).toEqual({ code: 0, out: `${join(units, u)}\nloaded\n`, err: "" });
+    // (Name=value in systemd's order, not the order asked: the fake has its own; showValues reads them)
+    const shown = await runSystemctl({ verb: "show", unit: u, props: ["LoadState", "FragmentPath"] }, { env });
+    expect(shown).toEqual({ code: 0, out: `FragmentPath=${join(units, u)}\nLoadState=loaded\n`, err: "" });
+    expect(showValues(shown.out)).toEqual({ FragmentPath: join(units, u), LoadState: "loaded" });
+    expect(showValues("ExecMainStatus=0\nOther=x\nFragmentPath=/a=b\nnoise\n")).toEqual({ ExecMainStatus: "0", FragmentPath: "/a=b" });
     expect((await runSystemctl({ verb: "enable", unit: u, now: true }, { env })).code).toBe(0);
     expect(sd.unit(u)).toEqual({ fragment: join(units, u), active: "active", enabled: true, starts: 1 });
     sd.set("journal", "line 1\nline 2\nline 3\n");
@@ -94,7 +98,7 @@ describe("the program and its environment", () => {
     expect(await runJournalctl({ unit: u, lines: 1 }, { env })).toEqual({ code: 0, out: "line 3\n", err: "" });
     // inherited: nothing captured, the code still passed on
     expect(await runSystemctl({ verb: "is-enabled", unit: "piayn-x.service" }, { env, inherit: true })).toEqual({ code: 1, out: "", err: "" });
-    expect(sd.verbs()).toEqual(["is-active piayn.service", "enable --now piayn.service", "daemon-reload", "show piayn.service -p FragmentPath -p LoadState --value", "enable --now piayn.service", "status piayn.service --no-pager -n 2", "journalctl -u piayn.service --no-pager -n 1", "is-enabled piayn-x.service"]);
+    expect(sd.verbs()).toEqual(["is-active piayn.service", "enable --now piayn.service", "daemon-reload", "show piayn.service -p LoadState -p FragmentPath", "enable --now piayn.service", "status piayn.service --no-pager -n 2", "journalctl -u piayn.service --no-pager -n 1", "is-enabled piayn-x.service"]);
     // every call: PATH /usr/bin:/bin, the bus it was given; PATH's systemctl (the trap) never run
     expect([...new Set(sd.calls().map((c) => `${c.path} ${c.runtime} ${c.bus}`))]).toEqual(["/usr/bin:/bin /run/user/4242 unix:path=/run/user/4242/bus"]);
     expect(sd.trapped()).toEqual([]);

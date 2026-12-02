@@ -37,9 +37,19 @@ export const CTL_QUERY_MS = 30_000;
 export const CTL_JOB_MS = 150_000;
 /** The most of each output kept (a status or 30 journal lines are far less). */
 export const CTL_OUTPUT_MAX = 1 << 20;
-/** The properties `show` may ask for (always with --value: one value per line, in this order). */
-export const SHOW_PROPS = ["FragmentPath", "LoadState", "ActiveState", "SubState", "MainPID", "NRestarts", "UnitFileState"] as const;
+/**
+ * The properties `show` may ask for. It prints Name=value lines in systemd's own order, not the order asked (Stage 6.7h:
+ * no --value, read with showValues).
+ */
+export const SHOW_PROPS = ["FragmentPath", "LoadState", "ActiveState", "SubState", "MainPID", "NRestarts", "UnitFileState", "NeedDaemonReload", "Result", "ExecMainStatus"] as const;
 export type ShowProp = (typeof SHOW_PROPS)[number];
+
+/** `systemctl show -p ...`'s Name=value lines (the value is everything after the first =). */
+export function showValues(out: string): Partial<Record<ShowProp, string>> {
+  const o: Partial<Record<ShowProp, string>> = {};
+  for (const l of out.split("\n")) { const i = l.indexOf("="); if (i > 0 && (SHOW_PROPS as readonly string[]).includes(l.slice(0, i))) o[l.slice(0, i) as ShowProp] = l.slice(i + 1); }
+  return o;
+}
 
 export class CtlError extends Error {}
 
@@ -80,7 +90,7 @@ export function systemctlArgs(c: SystemctlCall): string[] {
     case "restart": return ["--user", ...(c.noBlock ? ["--no-block"] : []), "restart", unitOf(c.unit)];
     case "show": {
       if (!c.props.length || c.props.some((p) => !(SHOW_PROPS as readonly string[]).includes(p))) throw new CtlError(`show takes ${SHOW_PROPS.join(", ")}`);
-      return ["--user", "show", unitOf(c.unit), ...c.props.flatMap((p) => ["-p", p]), "--value"];
+      return ["--user", "show", unitOf(c.unit), ...c.props.flatMap((p) => ["-p", p])];
     }
     case "status": return ["--user", "status", unitOf(c.unit), "--no-pager", ...(c.lines === undefined ? [] : ["-n", lineCount(c.lines)])];
   }

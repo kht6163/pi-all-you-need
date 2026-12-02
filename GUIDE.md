@@ -281,7 +281,9 @@ to have the service run on `/usr/local/bin/bun`, install with `/usr/local/bin/bu
 2. It writes `piayn.service` (644) in `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`):
    `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this checkout,
    `KillMode=mixed`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the home in use:
-   starting again changes neither), `After=network-online.target`. The unit gets this shell's `PATH` and the `PIAYN_*`
+   starting again changes neither), `After=network-online.target`, `StartLimitIntervalSec=0` (a few restarts from the
+   app in a row would otherwise reach systemd's 5 starts in 10 s and leave it failed; a unit written before Stage 6.7h
+   lacks it: run `service install` again). The unit gets this shell's `PATH` and the `PIAYN_*`
    settings set here, never a key: a key your `models.json` names as `$VAR` goes in with `systemctl --user edit piayn`
    (`[Service]`, `Environment=NAME=value`). A unit piayn wrote is replaced and the lines that changed are shown;
    another file of that name, or a link, only with `--force`.

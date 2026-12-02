@@ -24,7 +24,7 @@ import { bindRefusal } from "./bind.ts";
 import { lockHolder } from "./lock.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
-import { CTL_JOB_MS, CTL_QUERY_MS, type CtlResult, runJournalctl, runSystemctl, SERVICE_UNIT, serviceUnit, type SystemctlCall, systemctlArgs } from "./service-ctl.ts";
+import { CTL_JOB_MS, CTL_QUERY_MS, type CtlResult, runJournalctl, runSystemctl, SERVICE_UNIT, serviceUnit, type ShowProp, showValues, type SystemctlCall, systemctlArgs } from "./service-ctl.ts";
 
 export const SERVICE_NAME = "piayn";
 const UNIT = SERVICE_UNIT;
@@ -108,6 +108,9 @@ export function unitText(s: UnitSpec): string {
     "# A user manager has no network-online.target: this orders nothing there. A bind address that is not up yet",
     "# (Tailscale after boot) fails the start (exit 1) and Restart= below starts it again.",
     "After=network-online.target",
+    "# A restart from the app restarts the whole unit (src/supervise.ts): no start limit, which a few of them in a row would",
+    "# reach (5 starts in 10 s) and leave it failed with nothing to start it again; starts after a failure are 5 s apart.",
+    "StartLimitIntervalSec=0",
     "",
     "[Service]",
     "Type=simple",
@@ -290,6 +293,20 @@ export function lineDiff(a: string, b: string): string[] {
   return out;
 }
 
+/**
+ * (Stage 6.7h) lineDiff as piayn shows it: an Environment= line with a variable piayn does not write (one added by hand,
+ * a key perhaps) has its values left out.
+ */
+export function shownDiff(a: string, b: string): string[] {
+  return lineDiff(a, b).map((l) => {
+    const m = /^([-+] )Environment=(.*)$/.exec(l);
+    if (!m) return l;
+    const words = unitWords(m[2]!), name = (w: string) => w.slice(0, Math.max(0, w.indexOf("=")));
+    if (words.every((w) => (SERVICE_ENV as readonly string[]).includes(name(w)))) return l;
+    return `${m[1]}Environment=${words.map((w) => ((SERVICE_ENV as readonly string[]).includes(name(w)) ? w : `${name(w) || "?"}=…`)).join(" ")}   (a value piayn does not write: not shown)`;
+  });
+}
+
 export type ServiceIo = {
   /** process.execPath */
   exec: string;
@@ -354,6 +371,8 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     if (!quiet) say(`systemctl ${systemctlArgs(c).join(" ")}`);
     return runSystemctl(c, { env: io.env, timeoutMs: ms });
   };
+  /** A look at the unit's properties (Name=value: systemd's order is its own). */
+  const look = async (...props: ShowProp[]) => { const r = await systemctl({ verb: "show", unit: UNIT, props }, CTL_QUERY_MS, true); return { r, v: showValues(r.out) }; };
   const failed = (c: SystemctlCall, r: CtlResult, after: string) => {
     const why = r.missing ? r.err : `${r.timedOut ? "it did not finish in time" : `exit ${r.code}`}${r.err.trim() ? `: ${r.err.trim().split("\n").slice(-3).join(" / ")}` : ""}`;
     complain(`systemctl ${systemctlArgs(c).join(" ")} failed (${why}). ${after}`);
@@ -363,8 +382,10 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     // (Stage 6.7c, D362) to the end: disable --now (when systemd knows it), remove the file, daemon-reload, reset-failed
     if (!st) { say(`no unit at ${file}: nothing to remove`); return 0; }
     if (!ours(old) && !p.force) { complain(`${file}${what}: not removed (--force removes it)`); return 1; }
-    const known = (await systemctl({ verb: "show", unit: UNIT, props: ["LoadState"] }, CTL_QUERY_MS, true)).out.trim() === "loaded";
-    if (known) {
+    // (Stage 6.7h) systemd must answer first: without it the unit could stay enabled and running with its file gone
+    const load = await look("LoadState");
+    if (load.r.code !== 0) return failed({ verb: "show", unit: UNIT, props: ["LoadState"] }, load.r, `${file} is still there.`);
+    if (load.v.LoadState !== "not-found") {
       const off: SystemctlCall = { verb: "disable", unit: UNIT, now: true };
       const r = await systemctl(off, CTL_JOB_MS);
       if (r.code !== 0) return failed(off, r, `${file} is still there.`);
@@ -375,7 +396,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     const r = await systemctl(reload);
     if (r.code !== 0) return failed(reload, r, "The unit file is gone; systemd forgets it at its next reload.");
     // a unit that had failed stays in the manager's memory as failed until this
-    if ((await systemctl({ verb: "show", unit: UNIT, props: ["ActiveState"] }, CTL_QUERY_MS, true)).out.trim() === "failed") await systemctl({ verb: "reset-failed", unit: UNIT });
+    if ((await look("ActiveState")).v.ActiveState === "failed") await systemctl({ verb: "reset-failed", unit: UNIT });
     say(`piayn's systemd service is gone: nothing of it runs, or starts at login. Run piayn again with \`${self} serve ...\`, or as a service with \`${self} service install ...\`.`);
     return 0;
   }
@@ -386,7 +407,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   const serveHome = p.values.has("home") ? absolute(p.values.get("home")!, { cwd: io.cwd, home }) : env.PIAYN_HOME ?? join(home, ".piayn");
   const lock = join(serveHome, "data", "piayn.lock");
   const holder = lockHolder(lock);
-  const main = holder ? Number((await systemctl({ verb: "show", unit: UNIT, props: ["MainPID"] }, CTL_QUERY_MS, true)).out.trim()) || 0 : 0;
+  const main = holder ? Number((await look("MainPID")).v.MainPID) || 0 : 0;
   if (holder && !(main > 0 && holder.pid > 0 && (holder.pid === main || parentOf(holder.pid) === main))) {
     complain(`the home ${serveHome} is in use by another piayn${holder.pid ? ` (pid ${holder.pid})` : ""}: stop it first (Ctrl+C where it runs, such as its tmux window), then run this again; nothing was written`);
     return 1;
@@ -395,7 +416,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   if (old !== text) {
     if (st && !(ours(old) && !st.isSymbolicLink()) && !p.force) {
       complain(`${file} is there and differs${what}; not replaced (--force replaces it):`);
-      if (old !== undefined) io.err(`${lineDiff(old, text).join("\n")}\n`);
+      if (old !== undefined) io.err(`${shownDiff(old, text).join("\n")}\n`);
       return 1;
     }
     const tmp = join(dir, `.${UNIT}.${process.pid}.tmp`);
@@ -415,15 +436,19 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     if (old === undefined) say(`wrote ${file}`);
     else {
       say(`replaced ${file}; what changed:`);
-      for (const l of lineDiff(old, text)) say(`  ${l}`);
+      for (const l of shownDiff(old, text)) say(`  ${l}`);
     }
   } else say(`${file} is already this unit`);
 
   // systemd: load it (the manager's own unit folders must be the ones it was written to), enable it, start or restart it
   const after = `The unit is at ${file}; nothing more was done.`;
-  const fragment = async () => (await systemctl({ verb: "show", unit: UNIT, props: ["FragmentPath"] }, CTL_QUERY_MS, true)).out.trim();
-  let loaded = written ? "" : await fragment();
-  if (written || realMaybe(loaded) !== realMaybe(file)) {
+  const fragment = async () => (await look("FragmentPath")).v.FragmentPath ?? "";
+  // (Stage 6.7h) the same file that systemd has not read since it changed (a reload that failed last time): read it now
+  // and restart a running service, as for a file written now
+  const before = written ? undefined : (await look("FragmentPath", "NeedDaemonReload")).v;
+  const changed = written || before?.NeedDaemonReload === "yes";
+  let loaded = before?.FragmentPath ?? "";
+  if (changed || realMaybe(loaded) !== realMaybe(file)) {
     const reload: SystemctlCall = { verb: "daemon-reload" };
     const r = await systemctl(reload);
     if (r.code !== 0) return failed(reload, r, after);
@@ -436,7 +461,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     return 1;
   }
   const running = (await systemctl({ verb: "is-active", unit: UNIT }, CTL_QUERY_MS, true)).out.trim() === "active";
-  const steps: SystemctlCall[] = !running ? [{ verb: "enable", unit: UNIT, now: true }] : written ? [{ verb: "enable", unit: UNIT }, { verb: "restart", unit: UNIT }] : [{ verb: "enable", unit: UNIT }];
+  const steps: SystemctlCall[] = !running ? [{ verb: "enable", unit: UNIT, now: true }] : changed ? [{ verb: "enable", unit: UNIT }, { verb: "restart", unit: UNIT }] : [{ verb: "enable", unit: UNIT }];
   for (const c of steps) {
     const r = await systemctl(c, CTL_JOB_MS);
     if (r.code !== 0) return failed(c, r, after);
@@ -474,7 +499,7 @@ async function shortCommand(p: ServiceArgs, io: ServiceIo): Promise<number> {
   const self = selfOf(io);
   const look = await runSystemctl({ verb: "show", unit, props: ["LoadState", "FragmentPath"] }, { env: io.env });
   if (look.code !== 0) { complain(look.missing ? look.err : `systemctl --user show ${unit} failed (exit ${look.code}${look.err.trim() ? `: ${lastLines(look.err)}` : ""})`); return 1; }
-  const [load, fragment] = look.out.split("\n");
+  const { LoadState: load, FragmentPath: fragment } = showValues(look.out);
   if (load !== "loaded") { complain(`${unit} is not installed: \`${self} service install <serve options>\` first`); return 1; }
   const served = fragment ? unitServe(readMaybe(fragment) ?? "", io.env.HOME ?? "") : undefined;
   if (p.sub === "logs") {
@@ -515,8 +540,10 @@ async function comeUp(o: { unit: string; host: string; port: number; home: strin
   const up = await waitUp({ unit: o.unit, host: o.host, port: o.port, lock: join(o.home, "data", "piayn.lock"), ms, env: io.env });
   if (up.ok) return true;
   io.err(`piayn: piayn did not come up at ${addr}: ${up.why}\n`);
-  const status = await runSystemctl({ verb: "status", unit: o.unit, lines: 0 }, { env: io.env });
-  if (status.out.trim()) io.out(`${status.out.trimEnd()}\n`);
+  // (Stage 6.7h) systemd's state in one line, not `systemctl status`: its process tree shows every command line in the
+  // unit (an agent's command with a token in it, say)
+  const st = showValues((await runSystemctl({ verb: "show", unit: o.unit, props: ["ActiveState", "SubState", "Result", "ExecMainStatus"] }, { env: io.env })).out);
+  if (st.ActiveState) say(`systemd: ${st.ActiveState} (${st.SubState}), result ${st.Result}, the main process's last exit status ${st.ExecMainStatus}`);
   const log = await runJournalctl({ unit: o.unit, lines: FAILED_LOG_LINES }, { env: io.env });
   if (log.out.trim()) io.out(`${log.out.trimEnd()}\n`);
   say(`The service stays installed and enabled (systemd starts it again after a failure). Fix what its log says, then \`${selfOf(io)} service restart\`.`);
@@ -545,7 +572,7 @@ async function waitUp(o: { unit: string; host: string; port: number; lock: strin
     if (held && answered) { if (++good >= 2) return { ok: true }; } else { good = 0; if (answered) other = true; }
     if (n % 4 === 0) {
       const r = await runSystemctl({ verb: "show", unit: o.unit, props: ["ActiveState", "SubState"] }, { env: o.env });
-      const [active, sub] = r.out.split("\n");
+      const { ActiveState: active, SubState: sub } = showValues(r.out);
       if (r.code === 0 && (active === "failed" || active === "inactive" || sub === "auto-restart")) return { ok: false, why: `systemd says it is ${active} (${sub})` };
     }
     await Bun.sleep(250);
