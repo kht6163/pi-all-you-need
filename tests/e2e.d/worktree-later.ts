@@ -105,6 +105,12 @@ export default [
       // the page leaves the project's sessions first (their requests would 404 once they go): a new one elsewhere
       await page.eval(NEW_ELSEWHERE(pid));
       await page.until(`!!window.__wlId && current === window.__wlId && sessionProjects[current] !== ${JSON.stringify(pid)}`, "a session of another project open");
+      // (Stage 6.9o) and what it asked for them answered: the step before ends once the page has left the failed session,
+      // and the list's refresh then opens its first row, the first step's session, whose opening counts its changes
+      // (app.d/changes.js refreshChangeCount: git status in its worktree, about 50 ms); that look was often still under way
+      // here, and removing the project killed its git: 404 (D360), a console error (5 of 20 runs). Its stream is closed
+      // now, so nothing asks for it again (as pr-comment's cleanup, Stage 6.6l)
+      await page.until(`changeLooks.size === 0`, "the page's Changes counts answered");
       const r = await fetch(`${base}/api/projects/${pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) });
       expect(r.status).toBe(200);
       made = undefined;

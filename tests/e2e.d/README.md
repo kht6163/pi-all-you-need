@@ -112,7 +112,11 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
     `~/.gitconfig` is not read), adds it with `POST /api/projects` and makes its session there from the test process
     (rule 9). Its last step deletes that session and removes the project (`POST /api/projects/<id>/remove`), even when an
     earlier step failed (keep the ids in a module variable; return early when there are none), and turns off any switch
-    it turned on: later modules click New in the fragment server's own project. Example: `pr-watch.ts`.
+    it turned on: later modules click New in the fragment server's own project. Example: `pr-watch.ts`. Before the
+    removal the page's requests for those sessions are answered: the page is on a session elsewhere and
+    `changeLooks.size === 0` (a session opening counts its changes with git in its folder, and the page opens the list's
+    first row on its own once its session goes; removing the project kills that git: 404 or 409, a console error).
+    Examples: `pr-comment.ts` (Stage 6.6l), `worktree-later.ts` (Stage 6.9o).
 12. **A size change goes through `viewport(page, size)`** (`null`: the window's own size again; Stage 5.9a).
     After `Emulation.setDeviceMetricsOverride` `innerWidth` is new at once, but the resize event and the app's media
     query listeners (app.js `mobile` "change" closes the drawer and the menus) run at the next rendering update, which
