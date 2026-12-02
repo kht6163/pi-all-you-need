@@ -11,6 +11,13 @@
 // keeps the keyboard up; /model sent from the composer opens the model menu, whose option takes the focus (the keyboard
 // goes down) and which stays open with its option under a tap. The other way: a row menu's Rename and Find focus a field
 // of theirs, the keyboard comes up, and that field keeps the focus and takes the typing.
+// Stage 7.1b (D378): a menu that takes the focus from a text field sends the keyboard down, and the resizes (the height
+// alone) and the list's or the log's scroll that follow it no longer close it on a touch screen: it moves to its opener
+// (app.js onViewportResize's keyboard handler, followOpener). With the keyboard up from the drawer's search field, a
+// row's ⋯, the project chooser and a Projects header's ⋯; from the composer, an answer's Fork and a message's Resend:
+// each menu is open once the keyboard is down, inside the screen next to its button, and an item of it works under a
+// tap. Before 7.1b each closed at the keyboard's first step. A turn of the phone (the width changes) and, with a mouse, a
+// change of the height alone still close the fork menu (4.8e, D241).
 // Every step ends with the phone undone (the size, touch, the user agent, the binding), also when it fails.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
@@ -179,6 +186,20 @@ async function composerTyping(page: Page, kb: Keyboard): Promise<void> {
 
 /** A few frames more: a close that comes late (a scroll the resize caused, a list drawn again) lands before a look. */
 const later = (page: Page) => page.eval(frames(10));
+
+/** Taps opener `btn`, waits for the keyboard to have gone down (the menu took the focus), and returns menuLooks(id, btn). */
+async function openTyped(page: Page, kb: Keyboard, id: string, btn: string, what: string): Promise<string[]> {
+  await tap(page, kb, btn);
+  await kb.settled(what, "down");
+  await later(page);
+  return await page.eval<string[]>(menuLooks(id, btn));
+}
+/** Taps the menu item `item` (a checkbox item: it flips, the menu stays) and waits for it to show the other state. */
+async function flip(page: Page, kb: Keyboard, item: string, menu: string): Promise<void> {
+  const was = await page.eval<string>(`document.querySelector(${JSON.stringify(item)}).getAttribute("aria-checked")`);
+  await tap(page, kb, item);
+  await page.until(`document.querySelector(${JSON.stringify(item)}).getAttribute("aria-checked") !== ${JSON.stringify(was)} && !document.getElementById(${JSON.stringify(menu)}).hidden`, `${item} flipped, ${menu} open`);
+}
 /** The field `id` has the focus, inside the screen (not under the keyboard). */
 const fieldShown = (id: string) => `(() => { const q = document.getElementById(${JSON.stringify(id)}), r = q.getBoundingClientRect(); return document.activeElement === q && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`;
 
@@ -249,6 +270,93 @@ export default [
       } finally {
         await kb.stop();
       }
+    },
+  },
+  {
+    name: "phone-keyboard (Stage 7.1b, D378): with the keyboard up from the drawer's search, a row's ⋯, the project chooser and a project header's ⋯ open menus that stay open next to their button once it went down, their items working under a tap",
+    timeout: 60_000,
+    async run(ctx: E2ECtx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const kb = await androidPhone(page);
+      const found: Record<string, string[]> = {};
+      try {
+        // a row's ⋯: the session menu; its (the e2e fragment's) item runs under a tap
+        await drawerTyping(page, kb);
+        found["a row's ⋯"] = await openTyped(page, kb, "session-menu", `#sessions .s-row[data-id="${sid}"] .s-more`, "a row's ⋯");
+        if (!(await page.eval<boolean>(`document.getElementById("session-menu").hidden`))) {
+          await tap(page, kb, `#session-menu [data-act="e2e"]`);
+          await page.until(`document.getElementById("session-menu").hidden && e2eFragment.ran.includes("menu:${sid}")`, "the row menu's item ran");
+        }
+        // the project chooser: its "Own git worktree" item flips under a tap (twice: back as it was), the menu stays
+        await drawerTyping(page, kb);
+        found["the project chooser"] = await openTyped(page, kb, "project-menu", "#new-pick", "the project chooser");
+        if (!(await page.eval<boolean>(`document.getElementById("project-menu").hidden`))) {
+          for (let i = 0; i < 2; i++) await flip(page, kb, `#project-menu [data-act="worktree"]`, "project-menu");
+          await page.key("Escape", "Escape", 27);
+          await page.until(`document.getElementById("project-menu").hidden`, "the project chooser closed");
+        }
+        // a project header's ⋯ in the Projects view: its (the e2e fragment's) item runs under a tap
+        await tap(page, kb, `#side-view [data-side="projects"]`);
+        await page.until(`document.querySelector("#sessions .proj-head .proj-more")`, "the Projects view");
+        const pid = await page.eval<string>(`document.querySelector("#sessions .proj-head").dataset.project`);
+        await drawerTyping(page, kb);
+        found["a project header's ⋯"] = await openTyped(page, kb, "project-head-menu", `#sessions .proj-head[data-project="${pid}"] .proj-more`, "a project header's ⋯");
+        if (!(await page.eval<boolean>(`document.getElementById("project-head-menu").hidden`))) {
+          await tap(page, kb, `#project-head-menu [data-act="e2e"]`);
+          await page.until(`document.getElementById("project-head-menu").hidden && e2eFragment.ran.includes("head:${pid}")`, "the header menu's item ran");
+        }
+        await tap(page, kb, `#side-view [data-side="recent"]`);
+        await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true"`, "the Recent view again");
+        expect(found).toEqual({ "a row's ⋯": [], "the project chooser": [], "a project header's ⋯": [] });
+        expect(page.errors).toEqual([]);
+      } finally {
+        await kb.stop();
+      }
+    },
+  },
+  {
+    name: "phone-keyboard (Stage 7.1b, D378): with the keyboard up from the composer, an answer's Fork and a message's Resend open the fork menu, which stays open next to its button once it went down, its option under a tap; a turn of the phone and, with a mouse, a change of the height close it",
+    timeout: 60_000,
+    async run(ctx: E2ECtx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await submit(page, "hello phone keyboard fork");
+      const fork = "#col .msg-assistant .ans-fork", resend = "#col .msg-user .msg-resend", shut = `document.getElementById("fork-menu").hidden`;
+      await page.until(`document.querySelector(${JSON.stringify(fork)}) && document.querySelector(${JSON.stringify(resend)}) && document.getElementById("stop").hidden`, "a forkable answer, a message's Resend");
+      const kb = await androidPhone(page);
+      const found: Record<string, string[]> = {};
+      try {
+        for (const [what, btn] of [["Fork", fork], ["Resend", resend]] as const) {
+          await composerTyping(page, kb);
+          found[what] = await openTyped(page, kb, "fork-menu", btn, what);
+          if (await page.eval<boolean>(shut)) continue;
+          // its "Own git worktree" option flips under a tap (this fork only), the menu stays
+          await flip(page, kb, `#fork-menu [data-act="worktree"]`, "fork-menu");
+          await page.key("Escape", "Escape", 27);
+          await page.until(`${shut} && ${layers(0)}`, `${what}: the fork menu closed`);
+        }
+        expect(found).toEqual({ Fork: [], Resend: [] });
+        // the phone turned (the width changes): the menu closes, as on a desktop (4.8e, D241)
+        await tap(page, kb, fork);
+        await page.until(`!${shut} && ${layers(1)}`, "the fork menu open");
+        await viewport(page, size(W, TALL), { until: `${shut} && ${layers(0)}`, what: "the fork menu closed by the turn" });
+        await viewport(page, size(TALL));
+        expect(page.errors).toEqual([]);
+      } finally {
+        await kb.stop();
+      }
+      // with a mouse (no touch: kb.stop) a change of the height alone closes it too
+      await page.until(`!matchMedia("(pointer: coarse)").matches`, "no touch");
+      await page.eval(`document.querySelector(${JSON.stringify(fork)}).click()`);
+      await page.until(`!${shut} && ${layers(1)}`, "the fork menu open with a mouse");
+      const [w, h] = await page.eval<number[]>(`[innerWidth, innerHeight]`);
+      try {
+        await viewport(page, { width: w, height: h - 120, deviceScaleFactor: 1, mobile: false }, { until: `${shut} && ${layers(0)}`, what: "the fork menu closed by a lower window" });
+      } finally {
+        await viewport(page, null);
+      }
+      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

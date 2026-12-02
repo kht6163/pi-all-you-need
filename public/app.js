@@ -647,10 +647,34 @@ const coarse = matchMedia("(pointer: coarse)");
  * it was: it re-sends a page's sizes late (a document loaded right after device emulation ended got one 0.4-1 s after it
  * loaded, under load), and the menus that close on a resize (their place would be stale) closed under the user's click
  * then (e2e session-tags' row menu: 4.7v's "Edit tags in the menu"). Each listener keeps its own last size.
+ * (Stage 7.1b, D378) `keyboard`, when given, runs instead of `fn` when only the height changed on a touch screen: a
+ * phone's keyboard going up or down (Android Chrome resizes the page for it, index.html's interactive-widget=
+ * resizes-content; iOS Safari does not). A menu takes the focus from the text field when it opens, so the keyboard goes
+ * down after it opened: the menu moves to its opener there (followOpener) instead of closing under the person's tap.
+ * A rotation changes the width: `fn`, as on a desktop.
  */
-function onViewportResize(fn) {
-  let was = `${innerWidth}x${innerHeight}`;
-  addEventListener("resize", () => { const now = `${innerWidth}x${innerHeight}`; if (now === was) return; was = now; fn(); });
+function onViewportResize(fn, keyboard) {
+  let w = innerWidth, h = innerHeight;
+  addEventListener("resize", () => {
+    if (innerWidth === w && innerHeight === h) return;
+    const kb = !!keyboard && innerWidth === w && coarse.matches;
+    w = innerWidth; h = innerHeight;
+    if (kb) keyboard(); else fn();
+  });
+}
+/**
+ * (Stage 7.1b, D378) A menu next to its opener `btn`, on a touch screen, once the page moved under it without a hand on
+ * it (the keyboard went up or down; the list or the log it is in scrolled with that, or by itself): place() puts it next
+ * to the opener again, or close() closes it once the opener is out of sight (not drawn, off the screen, or scrolled out
+ * of #sessions or #log when it is in one). A hand on the page closes such a menu first (its pointer down outside), so on
+ * a touch screen a scroll of the list or the log follows the opener too; with a mouse that scroll closes the menu.
+ */
+function followOpener(btn, place, close) {
+  if (!btn || !btn.isConnected || !btn.getClientRects().length) { close(); return; }
+  const r = btn.getBoundingClientRect(), box = btn.closest("#sessions, #log"), b = box ? box.getBoundingClientRect() : null;
+  const top = Math.max(0, b ? b.top : 0), bottom = Math.min(innerHeight, b ? b.bottom : innerHeight);
+  if (r.bottom <= top || r.top >= bottom || r.right <= 0 || r.left >= innerWidth) { close(); return; }
+  place();
 }
 const desktop = () => !mobile.matches && !coarse.matches; // (a touch screen at any width counts as a phone)
 function setDrawer(open) {
@@ -1565,14 +1589,23 @@ function openProjectMenu() {
   m.replaceChildren(...kids);
   m.hidden = false;
   backStack.open("project-menu", () => closeProjectMenu(false));
-  const r = btn.closest(".new-row").getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), h = m.offsetHeight;
-  m.style.width = `${w}px`;
-  placeUnder(m, r, "left", w, h);
+  placeProjectMenu(m);
   btn.setAttribute("aria-expanded", "true");
   addEventListener("pointerdown", projectMenuOutside, true);
   const items = projectMenuItems();
   (items.find((b) => b.dataset.project === target) || items[0]).focus();
   loadProjects().catch(() => {}); // fresher state for the next opening
+}
+/** The project chooser under the New row, at least 260 px wide. */
+function placeProjectMenu(m) {
+  const r = $("new-pick").closest(".new-row").getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), h = m.offsetHeight;
+  m.style.width = `${w}px`;
+  placeUnder(m, r, "left", w, h);
+}
+/** (Stage 7.1b, D378) On a touch screen, after the keyboard moved or the list scrolled: under the New row again. */
+function followProjectMenu() {
+  const m = $("project-menu");
+  if (!m.hidden) followOpener($("new-pick"), () => placeProjectMenu(m), () => closeProjectMenu(false));
 }
 $("new-pick").onclick = openProjectMenu;
 $("project-menu").addEventListener("keydown", (e) => menuKeys(e, projectMenuItems(), closeProjectMenu));
@@ -1589,8 +1622,8 @@ $("project-menu").addEventListener("click", (e) => {
   if (b.dataset.act === "add") { closeProjectMenu(false); setDrawer(false); openPicker("new"); return; }
   newSession(b.dataset.project);
 });
-$("sessions").addEventListener("scroll", () => closeProjectMenu(false), { passive: true });
-onViewportResize(() => closeProjectMenu(false));
+$("sessions").addEventListener("scroll", () => { if (coarse.matches) followProjectMenu(); else closeProjectMenu(false); }, { passive: true });
+onViewportResize(() => closeProjectMenu(false), followProjectMenu);
 
 // A shared menu's entries (Stage 3.0o): openMenu / openHeadMenu rebuild #session-menu / #project-head-menu from their
 // hook each time they open; every feature registers its entry next to its own code, one line at column 0:
@@ -1626,8 +1659,10 @@ function fillMenu(m, hook, arg) {
 }
 
 // One shared menu for every row. Arrow keys / Home / End move between its items; Esc or Tab closes it and returns focus
-// to the row's ⋯ button. It also closes on a pointer down outside it, a list scroll, the drawer closing and a resize.
-// Its state lives on the element (menu.__btn / __s), so closeMenu is safe before any other script state exists.
+// to the row's ⋯ button. It also closes on a pointer down outside it, a list scroll, the drawer closing and a resize
+// (Stage 7.1b, D378: on a touch screen a resize of the height alone - the keyboard - and a list scroll move it to its ⋯
+// instead, followMenus). Its state lives on the element (menu.__btn / __s), so closeMenu is safe before any other
+// script state exists.
 function menuItems() { return [...$("session-menu").querySelectorAll("button")].filter((b) => !b.hidden); }
 function closeMenu(refocus) {
   closeHeadMenu(false); // the project header menu closes for every reason this one does
@@ -1636,7 +1671,7 @@ function closeMenu(refocus) {
   m.hidden = true;
   backStack.close("session-menu");
   const btn = m.__btn;
-  m.__btn = m.__s = m.__at = null;
+  m.__btn = m.__s = m.__at = m.__atBtn = null;
   removeEventListener("pointerdown", menuOutside, true);
   if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
 }
@@ -1682,6 +1717,8 @@ App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 1
 function placeMenu(m, btn) {
   const at = m.__at, w = m.offsetWidth, h = m.offsetHeight;
   if (!at) { placeUnder(m, btn.getBoundingClientRect(), "right", w, h); return; }
+  const r = btn.getBoundingClientRect();
+  m.__atBtn = { x: r.left, y: r.top }; // (Stage 7.1b: where its ⋯ was, so followMenus moves the point with it)
   m.style.left = `${Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8))}px`;
   m.style.top = `${Math.max(8, Math.min(at.y + h + 8 > innerHeight ? at.y - h : at.y, innerHeight - h - 8))}px`;
 }
@@ -1712,8 +1749,20 @@ $("session-menu").addEventListener("click", (e) => {
 // the context group and delete sit after a separator line each
 App.on("sessionMenu", (menu) => menu.sep(), 70);
 App.on("sessionMenu", (menu) => menu.sep(), 140);
-$("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
-onViewportResize(() => closeMenu(false));
+/**
+ * (Stage 7.1b, D378) The session menu and the project header menu next to their ⋯ again (followOpener): on a touch
+ * screen the keyboard moved, or the list scrolled. Opened at a point (a long press), the point moves as its ⋯ did.
+ */
+function followMenus() {
+  const m = $("session-menu"), hm = $("project-head-menu");
+  if (!m.hidden) followOpener(m.__btn, () => {
+    if (m.__at && m.__atBtn) { const r = m.__btn.getBoundingClientRect(); m.__at = { x: m.__at.x + r.left - m.__atBtn.x, y: m.__at.y + r.top - m.__atBtn.y }; }
+    placeMenu(m, m.__btn);
+  }, () => closeMenu(false));
+  if (!hm.hidden) followOpener(hm.__btn, () => placeUnder(hm, hm.__btn.getBoundingClientRect(), "right"), () => closeHeadMenu(false));
+}
+$("sessions").addEventListener("scroll", () => { if (coarse.matches) followMenus(); else closeMenu(false); }, { passive: true });
+onViewportResize(() => closeMenu(false), followMenus);
 
 // One shared menu for the project headers of the Projects view (their ⋯): the project's default model (shown; opens
 // settings > projects with its model list), project settings, delete project. The same

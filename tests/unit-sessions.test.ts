@@ -372,12 +372,24 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(app).toMatch(/App\.on\("sessionForget", \(id\) => \{ const look = changeLooks\.get\(id\); if \(look\) \{ look\.gone = true;[^\n]*\}, 41\);/);
   });
 
-  test("4.8e (D241): the menus that close on a window resize close only when its size changed", () => {
-    // (the browser proof: tests/e2e.d/core-menus.ts 4.8e step; 4.7v's session-tags row menu closed by a same-size resize)
+  test("4.8e (D241): the menus that close on a window resize close only when its size changed; (7.1b, D378) on a touch screen a change of the height alone (the keyboard) and a scroll of their list move them to their opener", () => {
+    // (the browser proofs: tests/e2e.d/core-menus.ts 4.8e step; 4.7v's session-tags row menu closed by a same-size resize;
+    // tests/e2e.d/phone-keyboard.ts 7.1b steps: an Android phone's keyboard going down after the menu took the focus)
     const app = appSource();
-    expect(app).toMatch(/function onViewportResize\(fn\) \{\n  let was = `\$\{innerWidth\}x\$\{innerHeight\}`;\n  addEventListener\("resize", \(\) => \{ const now = `\$\{innerWidth\}x\$\{innerHeight\}`; if \(now === was\) return; was = now; fn\(\); \}\);\n\}/);
-    for (const close of ["closeProjectMenu", "closeMenu", "closeForkMenu"]) expect(app).toContain(`onViewportResize(() => ${close}(false));`);
+    const resize = fnBody(app, "onViewportResize");
+    expect(resize).toContain("if (innerWidth === w && innerHeight === h) return;");
+    expect(resize).toContain("const kb = !!keyboard && innerWidth === w && coarse.matches;");
+    expect(resize).toContain("if (kb) keyboard(); else fn();");
+    for (const [close, follow, box] of [["closeProjectMenu", "followProjectMenu", "sessions"], ["closeMenu", "followMenus", "sessions"], ["closeForkMenu", "followForkMenu", "log"]]) {
+      expect(app).toContain(`onViewportResize(() => ${close}(false), ${follow});`);
+      expect(app).toContain(`$("${box}").addEventListener("scroll", () => { if (coarse.matches) ${follow}(); else ${close}(false); }, { passive: true });`);
+    }
     expect(app).not.toMatch(/addEventListener\("resize", \(\) => close/); // (none closes on any resize)
+    // the opener out of sight (not drawn, off the screen, out of its list or log): closed, not placed
+    const follow = fnBody(app, "followOpener");
+    expect(follow).toContain("if (!btn || !btn.isConnected || !btn.getClientRects().length) { close(); return; }");
+    expect(follow).toContain('box = btn.closest("#sessions, #log")');
+    expect(follow).toContain("if (r.bottom <= top || r.top >= bottom || r.right <= 0 || r.left >= innerWidth) { close(); return; }");
   });
 });
 

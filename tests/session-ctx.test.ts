@@ -56,7 +56,10 @@ describe("the menu at a point (app.js, app.d/session-ctx.js)", () => {
     expect(body).not.toContain("getBoundingClientRect().width");
     expect(fnBody(app, "openMenu")).toContain("if (!at && !m.hidden && m.__btn === btn && !m.__at) { closeMenu(true); return; }");
     expect(fnBody(app, "openMenu")).toContain("m.__at = at || null;");
-    expect(fnBody(app, "closeMenu")).toContain("m.__btn = m.__s = m.__at = null;");
+    expect(fnBody(app, "closeMenu")).toContain("m.__btn = m.__s = m.__at = m.__atBtn = null;");
+    // (Stage 7.1b, D378) placed again after a phone's keyboard moved the page: the point moves as its ⋯ did
+    expect(body).toContain("m.__atBtn = { x: r.left, y: r.top };");
+    expect(fnBody(app, "followMenus")).toContain("m.__at = { x: m.__at.x + r.left - m.__atBtn.x, y: m.__at.y + r.top - m.__atBtn.y };");
   });
   test("the row's handlers: right-click (Shift keeps the browser's), a long press of a finger or pen, the context-menu key / Shift+F10", () => {
     expect(hooks(app, "sessionRow").find((h) => h.order === 19)?.fn).toBe("ctxRow");

@@ -61,7 +61,8 @@ test("the four menus use them, and no copy of the ring, the place or the item is
   for (const [menu, items, close] of [["project-menu", "projectMenuItems", "closeProjectMenu"], ["session-menu", "menuItems", "closeMenu"], ["project-head-menu", "headMenuItems", "closeHeadMenu"], ["fork-menu", "forkMenuItems", "closeForkMenu"]]) {
     expect(app).toContain(`$("${menu}").addEventListener("keydown", (e) => menuKeys(e, ${items}(), ${close}));`);
   }
-  expect(fnBody(app, "openProjectMenu")).toContain('placeUnder(m, r, "left", w, h);');
+  expect(fnBody(app, "openProjectMenu")).toContain("placeProjectMenu(m);");
+  expect(fnBody(app, "placeProjectMenu")).toContain('placeUnder(m, r, "left", w, h);');
   expect(fnBody(app, "placeMenu")).toContain('placeUnder(m, btn.getBoundingClientRect(), "right", w, h);');
   expect(fnBody(app, "openHeadMenu")).toContain('placeUnder(m, btn.getBoundingClientRect(), "right");');
   expect(fnBody(app, "placeForkMenu")).toContain('placeUnder(m, btn.getBoundingClientRect(), "left");');

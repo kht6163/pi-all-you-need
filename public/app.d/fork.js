@@ -55,8 +55,13 @@ $("fork-menu").addEventListener("click", (e) => {
       .catch((err) => { if (!loggedOut(err)) notice(() => t("resend.failed", { error: requestErrorText(err.code, err.message, err.params) })); });
   }
 });
-$("log").addEventListener("scroll", () => closeForkMenu(false), { passive: true });
-onViewportResize(() => closeForkMenu(false));
+/** (Stage 7.1b, D378) On a touch screen, after the keyboard moved or the log scrolled: next to its button again (app.js followOpener). */
+function followForkMenu() {
+  const m = $("fork-menu");
+  if (!m.hidden) followOpener(m.__btn, () => placeForkMenu(m, m.__btn), () => closeForkMenu(false));
+}
+$("log").addEventListener("scroll", () => { if (coarse.matches) followForkMenu(); else closeForkMenu(false); }, { passive: true });
+onViewportResize(() => closeForkMenu(false), followForkMenu);
 /**
  * Fork session `sid` at its answer `entryId` and open the fork. With the worktree option, a project that cannot have a
  * worktree (400 worktree_unavailable) gets a fork without one instead, and an info notice says why (as postSession).
