@@ -1,7 +1,8 @@
 // SSH remote projects, without a host (Stage 3.9e2, D165; the wiki's SSH remote projects design §7.5, §7.6, §7.8): the
 // win32 path flavor of a Windows host's project (src/path-flavor.ts) through the modules that split and join a
-// project's paths — the viewer, the Files tile, @ files, worktrees (worktreeRootOf, the free folder, git's "/" answers),
-// uploads — driven by a fake backend whose root is a Windows path; the posix flavor is node:path's as always. The
+// project's paths — the viewer, the Files tile, @ files, worktrees (worktreeRootOf, the free folder, git's "/" answers;
+// Stage 6.9c: the check in one helper call, the helper's step under the win32 rules), uploads — driven by a fake backend
+// whose root is a Windows path; the posix flavor is node:path's as always. The
 // ssh_host section's bytes (src/ssh/remote-files.ts sshHostSection) and the remote prompt files' rules over a fake fs:
 // only a changed file read again, the caps and the masking of context-files.ts, the last text kept while the host
 // cannot be read, nothing before a first read.
@@ -9,7 +10,11 @@
 //   bun test tests/ssh-remote-paths.test.ts
 import { describe, expect, test } from "bun:test";
 import { win32 } from "node:path";
-import type { Located, PathKind, ProjectBackend } from "../src/backend.ts";
+import type { Located, PathKind, ProjectBackend, RemoteWorktreeCheck } from "../src/backend.ts";
+import type { RunResult } from "../src/project-runner.ts";
+import { POSIX, WIN32 } from "../src/ssh/confine.ts";
+import { LINUX } from "../src/ssh/remote-os.ts";
+import { worktreeMethods, type WorktreeFs } from "../src/ssh/remote-worktree.ts";
 import { listFiles } from "../src/files.ts";
 import { POSIX_PATHS, WIN32_PATHS } from "../src/path-flavor.ts";
 import { createRemoteFiles, sshHostSection } from "../src/ssh/remote-files.ts";
@@ -113,11 +118,96 @@ describe("the win32 path flavor", () => {
       },
     });
     await checkWorktreeSupport(b, ROOT);
-    // (Stage 6.8d) a Windows host's worktree: the steps one by one, never the helper's worktreeAdd (posix only)
+    // (Stage 6.8d) a Windows host's worktree: the steps one by one, never the helper's worktreeAdd (posix only; Stage
+    // 6.9c, D369: its check is one call, its make still the steps one by one)
     b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeAdd: async () => { throw new Error("not on a Windows host"); } };
     const made = await createWorktree(b, ROOT, "42");
     expect(made.worktree.path).toBe(`${ROOT}\\.piayn\\worktrees\\42`);
     expect(runs.some((r) => r.includes(`worktree add -q -b piayn/42 ${ROOT}\\.piayn\\worktrees\\42 HEAD`))).toBe(true);
+  });
+
+  // (Stage 6.9c, D369) a Windows host's check is its helper's worktreeCheck, as a posix host's (6.8e): one file call
+  // instead of the .git's file call and a command (a channel and a new helper process on the host) for git's rev-parse.
+  // The server reads the look with the code it reads the calls one by one with (the same .git kind, git result and
+  // .git above give the same answer: git's "/" answers, another case, CRLF, each reason, a refusal); that the helper's
+  // git result is the run mode's is its code (the same runCommand, argv, environment and folder: the next test, and
+  // tests/ssh-worktree.test.ts on a posix host). A helper that cannot (not_supported): the calls one by one, as before.
+  test("(Stage 6.9c) a Windows host's check: one worktreeCheck call, the same answers as the calls one by one", async () => {
+    const HEAD = "0123456789abcdef0123456789abcdef01234567";
+    const r = (stdout: string, code: number | null = 0, o: Partial<RunResult> = {}): RunResult => ({ code, stdout, stderr: "", truncated: false, timedOut: false, ...o });
+    const refusal = new Error("the project folder cannot be used (project_missing)");
+    const looks: RemoteWorktreeCheck[] = [
+      { dotGit: "dir", above: false, r: r(`C:/Users/u/proj\nC:/Users/u/proj/.git\n${HEAD}\n`) },
+      { dotGit: "dir", above: false, r: r(`c:/users/U/PROJ\nc:/Users/u/proj/.GIT\n${HEAD}\n`) }, // (another case: the same folder)
+      { dotGit: "dir", above: false, r: r(`C:/Users/u/proj\r\nC:/Users/u/proj/.git\r\n${HEAD}\r\n`) },
+      { dotGit: "link", above: false, r: r(`C:/Users/u/proj\nC:/Users/u/proj/.git\n${HEAD}\n`) },
+      { dotGit: "file", above: false, r: r(`C:/Users/u/proj\nC:/Users/u/repo/.git/worktrees/proj\n${HEAD}\n`) },
+      { dotGit: "missing", above: false, r: r("", 128) },
+      { dotGit: "missing", above: true, r: r("", 128) },
+      { dotGit: "dir", above: false, r: r(`C:/Users/u/proj/sub\nC:/Users/u/proj/.git\n${HEAD}\n`) },
+      { dotGit: "dir", above: false, r: r(`C:/Users/u/proj\nD:/elsewhere/.git\n${HEAD}\n`) },
+      { dotGit: "dir", above: false, r: r("C:/Users/u/proj\nC:/Users/u/proj/.git\n", 1) },
+      { dotGit: "dir", above: false, r: r("", null, { timedOut: true }) },
+      { dotGit: "dir", above: false, error: refusal },
+    ];
+    const outcome = (p: Promise<{ top: string }>) => p.then((c) => c.top, (e) => e?.params?.reason ?? e);
+    // the calls one by one: the .git's kind (a file call), git's rev-parse (a command), a .git above (a file call)
+    const oneByOne = (l: RemoteWorktreeCheck) => {
+      const { b } = winBackend();
+      b.pathKind = async (p) => (p === `${ROOT}\\.git` ? l.dotGit : "missing");
+      b.run = async () => { if (l.error) throw l.error; return l.r!; };
+      b.repoAbove = async () => l.above;
+      return outcome(checkWorktreeSupport(b, ROOT));
+    };
+    const viaHelper = async (l: RemoteWorktreeCheck) => {
+      const { b, calls } = winBackend();
+      const runs: unknown[] = [];
+      b.run = async (argv) => { runs.push(argv); throw new Error("no command"); };
+      b.pathKind = async () => { throw new Error("no pathKind"); };
+      b.repoAbove = async () => { throw new Error("no repoAbove"); };
+      b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeCheck: async () => l };
+      let made: string[] | undefined;
+      const out = await outcome(checkWorktreeSupport(b, ROOT).then((c) => { made = c.stats.calls.map((x) => x.what); return c; }));
+      return { out, calls: made, more: runs.length + calls.length };
+    };
+    const helper = await Promise.all(looks.map(viaHelper));
+    expect(helper.map((h) => h.out)).toEqual(await Promise.all(looks.map(oneByOne)));
+    expect(helper.map((h) => h.out)).toEqual(["C:/Users/u/proj", "c:/users/U/PROJ", "C:/Users/u/proj", "not_main", "not_main", "not_git", "not_toplevel", "not_toplevel", "not_main", "no_commits", "not_git", refusal]);
+    // one call, no command and no other file call (before: pathKind and git's rev-parse, 2 calls: 1 command)
+    expect([helper[0]!.calls, helper.every((h) => h.more === 0)]).toEqual([["worktreeCheck"], true]);
+    const { b: old } = winBackend({ dirs: [`${ROOT}\\.git`], run: () => ({ code: 0, stdout: looks[0]!.r!.stdout }) });
+    old.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [], worktreeCheck: async () => undefined };
+    const c = await checkWorktreeSupport(old, ROOT);
+    expect([c.top, c.stats.calls.map((x) => x.what).sort()]).toEqual(["C:/Users/u/proj", ["git rev-parse --show-toplevel --path-format=absolute --git-common-dir --verify --quiet HEAD", "pathKind", "worktreeCheck"]]);
+  });
+
+  // (Stage 6.9c) the helper's side on a Windows host: worktreeCheck looks at the root's .git by its Windows path and runs
+  // its git step as the run mode does there: runCommand with the helper's win32 rules. This machine has no C:\ root (the
+  // step is refused as the run mode refuses it); a root that starts with two slashes shows the rules apart: to the win32
+  // ones a UNC path, refused before it is resolved (project_missing), to the posix ones a path whose real path differs
+  // (project_replaced). worktreeAdd still answers not_supported there (D369: the server's steps one by one).
+  const HERE = tmpHome("piayn-win-root-");
+  test("(Stage 6.9c) a Windows host's helper: worktreeCheck's look and git step under the win32 rules; worktreeAdd still not_supported", async () => {
+    const asked: string[] = [];
+    const no = async (): Promise<never> => { throw new Error("not asked"); };
+    const t: WorktreeFs = {
+      root: ROOT, flavor: WIN32, dirIn: no, appendExclude: no, copyNew: no, newFile: no, smallFile: no, removeFile: no,
+      kind: async (o) => { asked.push(o.path); return "missing"; },
+      repoAbove: async () => false,
+    };
+    const host = { os: () => LINUX, home: () => HERE };
+    const m = worktreeMethods(t, host);
+    const env = { Path: "C:\\Windows\\System32", SystemRoot: "C:\\Windows" };
+    expect(await m.worktreeCheck({ env, serverId: "srv-win" })).toEqual({ dotGit: "missing", above: false, refused: { code: "project_missing", message: "the project folder is gone" } });
+    expect(asked).toEqual([`${ROOT}\\.git`]);
+    expect(await m.worktreeCheck({ env: { "A-B": "x" }, serverId: "srv-win" }).catch((e) => e.code)).toBe("invalid");
+    expect(await m.worktreeAdd({ source: ROOT, sessionId: "5", max: 0, env, serverId: "srv-win" }).catch((e) => e.code)).toBe("not_supported");
+    // the step's root under the win32 rules, then under the posix ones
+    const unc = `/${HERE}`;
+    const sh = { PATH: "/usr/bin:/bin", HOME: HERE };
+    const under = async (flavor: typeof WIN32) => (await worktreeMethods({ ...t, root: unc, flavor }, host).worktreeCheck({ env: sh, serverId: "srv-win" })).refused?.code;
+    expect([await under(WIN32), await under(POSIX)]).toEqual(["project_missing", "project_replaced"]);
+    expect(asked.slice(1)).toEqual([win32.join(unc, ".git"), `${HERE}/.git`]);
   });
 
   test("uploads on a Windows root: the session's folder checked the Windows way", async () => {

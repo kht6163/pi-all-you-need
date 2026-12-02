@@ -287,8 +287,9 @@ async function checkSupport(sb: WtBackend, root: string): Promise<string> {
   // (Stage 6.8c) the .git check and one git rev-parse at once, which answers in lines what three did in a row: the top
   // level, the common git folder (each as many lines as the root has: a newline in a path), HEAD's id. Without a HEAD
   // (--quiet) it ends 1 after the first two; outside a repository it prints nothing. (Stage 6.8e) An SSH host's helper
-  // looks at both, and above the root, in one call (a posix host; undefined: it cannot, the calls one by one).
-  const one = sb.batch?.worktreeCheck && P === POSIX_PATHS ? await sb.batch.worktreeCheck() : undefined;
+  // looks at both, and above the root, in one call (a Windows host's too, Stage 6.9c, D369: read below as its calls one
+  // by one are; undefined: it cannot, the calls one by one).
+  const one = sb.batch?.worktreeCheck ? await sb.batch.worktreeCheck() : undefined;
   const [kind, rp] = one
     ? [{ status: "fulfilled", value: one.dotGit } as const, one.error ? { status: "rejected", reason: one.error } as const : { status: "fulfilled", value: one.r! } as const]
     : await Promise.allSettled([
@@ -428,7 +429,8 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
 /** createWorktree after its checks (`claim`: written before git makes anything; `died`: the host's helper never answered). */
 async function makeWorktree(sb: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, claim?: string, died?: () => void): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
   // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (6.8e: a fork's source too); a
-  // posix host (undefined: it cannot, the steps one by one below)
+  // posix host (undefined: it cannot, the steps one by one below; a Windows host's steps stay one by one, D369 — see
+  // src/ssh/remote-worktree.ts)
   if (sb.batch?.worktreeAdd && (sb.path ?? POSIX_PATHS) === POSIX_PATHS) {
     stats.checksMs += lap();
     let out: RemoteWorktreeAdd | undefined;

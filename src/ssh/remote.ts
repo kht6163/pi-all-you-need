@@ -477,12 +477,13 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
           const r = await reapRemote(h, claim);
           if (r.killed) o.log(`[${p.id}] killed ${r.killed} worktree step(s) a helper that died left`);
         },
-        // (Stage 6.8e) the check's look in one call (src/worktrees.ts checkSupport decides from it)
+        // (Stage 6.8e) the check's look in one call (src/worktrees.ts checkSupport decides from it; a Windows host's too,
+        // Stage 6.9c, D369)
         worktreeCheck: async () => {
           const i = await ready(hostId, interactive);
           const r = await fs.call("worktreeCheck", [{ env: i.env, serverId: o.hosts.server() }], [root]);
           if (!r?.ok) {
-            if (r?.error?.code === "not_supported") return undefined; // (a Windows host: the calls one by one)
+            if (r?.error?.code === "not_supported") return undefined; // (a helper that cannot: the calls one by one)
             throw failure(r);
           }
           const { refused, ...v } = r.value;

@@ -22,7 +22,13 @@
 // The answer carries the failing step and git's RAW output: the server masks it (worktrees.ts why()).
 // A helper that ends (its channel's stdin closed, the pool's deadline, idle) kills the steps still running
 // (stopSteps, at its exit); one killed outright leaves their pidfiles to the reaper (§6.6).
-// posix hosts only: a Windows host answers not_supported and the server makes the worktree call by call.
+// worktreeCheck runs on every host (a Windows one too, Stage 6.9c, D369: the look and the git step the server's calls
+// one by one make there, its argv, environment and folder through the same runCommand, in one call instead of a file
+// call and a command). worktreeAdd runs on posix hosts only: a Windows host answers not_supported and
+// the server makes the worktree call by call — there every step's pidfile start time and process tracking run
+// PowerShell synchronously (remote-os.ts windowsAdapter), so the steps a make runs at once would wait for each other in
+// this one process where the steps one by one run them in processes of their own; that one call is faster there is
+// not known (D369).
 import { randomBytes } from "node:crypto";
 import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV, GIT_SAFE_ARGS, GIT_SAFE_ENV, GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "../git-safe.ts";
 import { NUM_ID } from "../ids.ts";
@@ -190,10 +196,11 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
   /**
    * (Stage 6.8e) src/worktrees.ts checkWorktreeSupport's look, on this host in one call: the root's .git (lstat), git's
    * one rev-parse there (its whole result: the server reads its lines) or its refusal, whether a folder above the root
-   * has a .git. The server decides from them as from its own calls.
+   * has a .git. The server decides from them as from its own calls. (Stage 6.9c, D369) On every host: its one git step
+   * runs as the run mode runs the server's rev-parse there (the host's path flavor, its OS adapter), with the same argv,
+   * environment and folder.
    */
   async function worktreeCheck(o: any) {
-    if (t.flavor.name !== "posix") throw Object.assign(new Error("worktreeCheck needs a posix host"), { code: "not_supported" });
     const ctx = context(o);
     const [dotGit, rp, above] = await Promise.all([
       t.kind({ path: P.join(t.root, ".git") }),
@@ -218,6 +225,7 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
    * (git's result) | refused (the run mode's refusal) | message}; `steps` each step's time here, `carryMs` the carry's.
    */
   async function worktreeAdd(o: any) {
+    // (a Windows host: the server's steps one by one, D369 — see the head of this file)
     if (t.flavor.name !== "posix") throw Object.assign(new Error("worktreeAdd needs a posix host"), { code: "not_supported" });
     const { sessionId, from, max, ctx, source: given } = await inputs(o);
     let source = given ?? ""; // (a fork's: git's answer, below)
