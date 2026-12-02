@@ -49,7 +49,7 @@ import { rotatingLog } from "./logfile.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
-import { dropSandboxFiles, reapOrphanSandboxes } from "./sandbox-orphans.ts";
+import { dropSandboxFiles } from "./sandbox-orphans.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { loadVendor } from "./vendor.ts";
@@ -276,10 +276,8 @@ export async function serve(opts: ServeOptions) {
 
   const reaped = reapProcessGroups(paths.pgids);
   log(`startup: reaped ${reaped.killed.length} leftover process group(s) (MCP servers, host launches, an older version's sandboxes) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
-  // (Stage 5.8h, D314) a sandbox a dead server of this home left with PPID 1 (src/sandbox-orphans.ts; Stage 6.4e, D351:
-  // the server starts none any more, this stays one release for what an older version left)
-  log(`startup: killed ${reapOrphanSandboxes(paths.run)} orphaned sandbox(es) of this home`);
-  // (Stage 6.4f, D351) and the files its sandbox kept in data/run (entry.sh, fwd.py, node-proxy.cjs, proxy/)
+  // (Stage 7.0c, D376: the kill of the sandboxes a dead server of this home left with PPID 1, Stage 5.8h, D314, is gone)
+  // (Stage 6.4f, D351) the files an older version's sandbox kept in data/run (entry.sh, fwd.py, node-proxy.cjs, proxy/)
   { const gone = dropSandboxFiles(paths.run); if (gone.length) log(`startup: removed the old sandbox's files from data/run: ${gone.join(", ")}`); }
   // (Stage 6.4i, D351) what the projects' commands run through (util-linux): the start said "bwrap is not usable" before
   for (const [bin, what] of [["/usr/bin/setsid", "the projects' commands cannot start (their shell script runs it)"], ["/usr/bin/setpriv", "the file helpers and the projects' commands will not die with the server"]] as const) {

@@ -917,8 +917,8 @@ groups and sessions are SIGKILLed only if the leader still has the recorded pgid
 hit). A child that leaves its session (`setsid`, a daemon, `systemd-run --user`) is out of reach of all that: run the
 server as a **systemd user service** (see [Running as a systemd user service](#running-as-a-systemd-user-service)) and
 every process it started, those included, ends with the service: its supervisor clears what a server left behind
-before it starts the server again and when the service stops. For one release the start also kills the bubblewrap
-sandboxes an older piayn left running for this home (orphans only, logged as a count). Interrupted tool calls are not rerun; the model and the UI
+before it starts the server again and when the service stops. (The bubblewrap sandboxes an older piayn left running
+are no longer killed at the start: stop that version's server before upgrading.) Interrupted tool calls are not rerun; the model and the UI
 see "interrupted" (the UI derives it from pi-durable's tool-result diagnostics codes `interrupted`/`abandoned`;
 `aborted` shows as aborted). Unhandled rejections are logged (masked); an uncaught exception is logged (masked) and the
 process exits 70 so a supervisor restarts it cleanly. The start warns when `/usr/bin/setsid` (the projects' shells need
