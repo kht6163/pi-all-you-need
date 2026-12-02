@@ -33,6 +33,7 @@ import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, realp
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { onSessionDeleted } from "../agent.ts";
 import { archifyReal, archifyRunEnv } from "../archify.ts";
+import { NO_ENV_FILE } from "../bun-env.ts";
 import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
 import { hostRun, type HostRunResult } from "../host-launch.ts";
 import { maskAll, maskClip } from "../mask.ts";
@@ -130,7 +131,8 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
       // (no browser, or Chrome's own sandbox not known yet: Archify's browser check is skipped)
       const chrome = await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l), ...(o.signal ? { signal: o.signal } : {}) });
       return await hostRun({
-        argv: [process.execPath, join(pkg, "bin", "archify.mjs"), ...args], env: archifyRunEnv(home, tmp, typeof chrome === "object" ? chrome : undefined), cwd: dir,
+        // (Stage 7.4g, D386: no .env of the session's folder, which could fill ARCHIFY_CHROME_NO_SANDBOX)
+        argv: [process.execPath, NO_ENV_FILE, join(pkg, "bin", "archify.mjs"), ...args], env: archifyRunEnv(home, tmp, typeof chrome === "object" ? chrome : undefined), cwd: dir,
         pgids: deps.pgids, tag: "archify", timeoutMs: o.timeoutMs ?? 60_000, maxBytes: o.maxBytes ?? 1024 * 1024, ...(o.signal ? { signal: o.signal } : {}),
       });
     } finally { dropChromeTmp(tmp); }

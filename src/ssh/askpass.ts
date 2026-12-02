@@ -3,8 +3,9 @@
  * keyboard-interactive code or a key's passphrase ssh asks while a master logs in is shown to the people in the UI,
  * and the first answer goes back to ssh — never stored, never logged, never sent back over SSE.
  *
- * - The askpass program: data/run/ssh/askpass (700), `#!/bin/sh` + `exec {the server's bun} data/run/ssh/askpass.js
- *   "$@"` (no python, no socat). ssh gives it the question as argv[1]; it sends {token, prompt} to the unix socket
+ * - The askpass program: data/run/ssh/askpass (700), `#!/bin/sh` + `exec {the server's bun} --no-env-file
+ *   data/run/ssh/askpass.js "$@"` (no python, no socat; Stage 7.4g, D386: ssh runs it in data/run/ssh, and a .env
+ *   there would fill what ssh's env lacks, its token too). ssh gives it the question as argv[1]; it sends {token, prompt} to the unix socket
  *   data/run/ssh/askpass.sock (the run folder is 700) and prints the answer, or exits 1 (cancelled, refused).
  * - A master attempt gets a one-use token in its env (PIAYN_SSH_ASKPASS_TOKEN) with SSH_ASKPASS and
  *   SSH_ASKPASS_REQUIRE=force; a question carrying another token is refused at once.
@@ -17,6 +18,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { NO_ENV_FILE } from "../bun-env.ts";
 import { maskClip, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
 import { SSH_LIMITS, type SshAuthEvent } from "./types.ts";
 
@@ -107,7 +109,7 @@ export class AskpassRelay {
     writeFileSync(js, ASKPASS_JS(this.socket), { mode: 0o600 });
     chmodSync(js, 0o600);
     const bun = this.o.bun ?? process.execPath;
-    writeFileSync(this.program, `#!/bin/sh\nexec '${bun.replace(/'/g, `'\\''`)}' '${js.replace(/'/g, `'\\''`)}' "$@"\n`, { mode: 0o700 });
+    writeFileSync(this.program, `#!/bin/sh\nexec '${bun.replace(/'/g, `'\\''`)}' ${NO_ENV_FILE} '${js.replace(/'/g, `'\\''`)}' "$@"\n`, { mode: 0o700 });
     chmodSync(this.program, 0o700);
     rmSync(this.socket, { force: true });
     const self = this;

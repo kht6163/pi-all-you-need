@@ -238,7 +238,8 @@ off). See **Security model > Code mode**.
 
 Any Bun 1.4 binary runs the server: its file helpers (`src/fs-helper.ts`) and language servers run with the same one
 (`process.execPath`). (Until Stage 6.4 the sandbox showed only `/usr`, so the server's Bun had to live there, such as
-`/usr/local/bin/bun`.)
+`/usr/local/bin/bun`.) The Bun processes the server starts for itself (the file helpers, ssh's askpass, design mode's
+check, Archify) read no `.env` of the folder they start in (`--no-env-file`; since Stage 7.3f and 7.4g).
 
 **`serve --supervise`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
 arguments and `PIAYN_SUPERVISED=1`). Bun reads the `.env` files of the folder you start it in once, in the supervisor,

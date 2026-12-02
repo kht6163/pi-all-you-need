@@ -51,7 +51,7 @@ describe("the relay (fake ssh: a password host)", () => {
     const id = await r.add("pw");
     const run = join(r.home, SSH_PATHS.run);
     expect(statSync(join(run, "askpass")).mode & 0o777).toBe(0o700);
-    expect(readFileSync(join(run, "askpass"), "utf8")).toBe(`#!/bin/sh\nexec '${process.execPath}' '${join(run, "askpass.js")}' "$@"\n`);
+    expect(readFileSync(join(run, "askpass"), "utf8")).toBe(`#!/bin/sh\nexec '${process.execPath}' --no-env-file '${join(run, "askpass.js")}' "$@"\n`);
     expect(statSync(join(run, "askpass.sock")).isSocket()).toBe(true);
     const connecting = r.t.connect(id, { interactive: true });
     const q = await r.question();

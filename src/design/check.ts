@@ -28,6 +28,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { onSessionDeleted } from "../agent.ts";
+import { NO_ENV_FILE } from "../bun-env.ts";
 import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
 import { hostRun } from "../host-launch.ts";
 import { maskClip } from "../mask.ts";
@@ -127,7 +128,8 @@ export function designChecker(deps: DesignCheckerDeps) {
       const home = join(deps.homesDir, designHomeId(cid));
       mkdirSync(home, { recursive: true, mode: 0o700 });
       tmp = chromeTmp("design");
-      const argv = [process.execPath, join(runner, "check-runner.mjs"), "--page", "run/page.html", "--out", "run/out", "--viewports", sizes.join(",")];
+      // (Stage 7.4g, D386: no .env of the folder, which could fill DESIGN_CHROME_NO_SANDBOX)
+      const argv = [process.execPath, NO_ENV_FILE, join(runner, "check-runner.mjs"), "--page", "run/page.html", "--out", "run/out", "--viewports", sizes.join(",")];
       const r = await hostRun({ argv, env: designRunEnv(home, tmp, chrome), cwd: run.work, pgids: deps.pgids, tag: "design", timeoutMs: CHECK_TIMEOUT_MS, maxBytes: OUTPUT_MAX, ...(signal ? { signal } : {}) });
       if (r.timedOut) return { result: { status: "skipped", reason: `the check did not finish in ${CHECK_TIMEOUT_MS / 1000} s`, viewports: [] }, shots: [] };
       if (r.code === null) return { result: { status: "skipped", reason: "stopped", viewports: [] }, shots: [] };
