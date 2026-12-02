@@ -31,7 +31,7 @@ import { SSH_LIMITS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
-import { fakeSsh, sshCallEnv } from "./helpers/ssh.ts";
+import { fakeSsh, helperRuntime, sshCallEnv } from "./helpers/ssh.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-helper-");
@@ -65,7 +65,7 @@ function host(name: string, o: Parameters<typeof localChannels>[1] = {}) {
   chans.push(c);
   return { home, c };
 }
-const hostOf = (open: HelperOpen, runtime: string, bundle: HelperBundle): HelperHost => ({ open, family: "posix", runtime, bundle, serverId: "srv-test" });
+const hostOf = (open: HelperOpen, runtime: string, bundle: HelperBundle): HelperHost => ({ open, family: "posix", runtime: helperRuntime(runtime), bundle, serverId: "srv-test" });
 
 let bundle: HelperBundle;
 let main: { home: string; c: LocalChannels };
@@ -115,14 +115,16 @@ describe("frames (src/ssh/frames.ts)", () => {
 
 describe("remote command strings and the probe (§6.2)", () => {
   test("the helper's command per shell family: a checked runtime, the hex token, a mode; nothing else", () => {
-    expect(helperCommand("posix", BUN, "0123456789ab", "fs")).toBe(`/bin/sh -c 'exec "${BUN}" .cache/piayn/helper/0123456789ab.mjs fs'`);
-    expect(helperCommand("cmd", "C:\\Program Files\\nodejs\\node.exe", "0123456789ab", "run")).toBe('"C:\\Program Files\\nodejs\\node.exe" .cache/piayn/helper/0123456789ab.mjs run');
-    expect(helperCommand("powershell", "C:\\bun\\bun.exe", "0123456789ab", "env")).toBe("& 'C:\\bun\\bun.exe' .cache/piayn/helper/0123456789ab.mjs env");
-    for (const rt of ["/a b/node", "/a'b/node", "/a$(x)/node", "node", "C:\\node.exe"]) expect(() => helperCommand("posix", rt, "0123456789ab", "fs")).toThrow();
+    // (Stage 7.3e, D383: bun's argument that loads no .env; tests/ssh-helper-env.test.ts has the rest)
+    const bun = (path: string) => ({ path, kind: "bun" as const, version: "1.4.3" }), node = (path: string) => ({ path, kind: "node" as const, version: "22.11.0" });
+    expect(helperCommand("posix", bun(BUN), "0123456789ab", "fs")).toBe(`/bin/sh -c 'exec "${BUN}" --no-env-file .cache/piayn/helper/0123456789ab.mjs fs'`);
+    expect(helperCommand("cmd", node("C:\\Program Files\\nodejs\\node.exe"), "0123456789ab", "run")).toBe('"C:\\Program Files\\nodejs\\node.exe" .cache/piayn/helper/0123456789ab.mjs run');
+    expect(helperCommand("powershell", bun("C:\\bun\\bun.exe"), "0123456789ab", "env")).toBe("& 'C:\\bun\\bun.exe' --no-env-file .cache/piayn/helper/0123456789ab.mjs env");
+    for (const rt of ["/a b/node", "/a'b/node", "/a$(x)/node", "node", "C:\\node.exe"]) expect(() => helperCommand("posix", node(rt), "0123456789ab", "fs")).toThrow();
     for (const rt of ["C:\\a&b.exe", "C:\\a%x%.exe", "C:\\a'b.exe", "/usr/bin/node"]) expect([rt, checkRuntime("cmd", rt)]).toEqual([rt, false]);
-    expect(() => helperCommand("posix", BUN, "0123456789aB", "fs")).toThrow();
-    expect(() => helperCommand("posix", BUN, "0123456789ab", "env-dump" as any)).toThrow();
-    expect(() => helperCommand("posix", BUN, "0123456789ab", "shell" as any)).toThrow();
+    expect(() => helperCommand("posix", bun(BUN), "0123456789aB", "fs")).toThrow();
+    expect(() => helperCommand("posix", bun(BUN), "0123456789ab", "env-dump" as any)).toThrow();
+    expect(() => helperCommand("posix", bun(BUN), "0123456789ab", "shell" as any)).toThrow();
     expect(installCommand("0123456789ab", "deadbeef")).toBe("/bin/sh -c 'umask 077; mkdir -p .cache/piayn/helper && cat > .cache/piayn/helper/.deadbeef.tmp && mv -f .cache/piayn/helper/.deadbeef.tmp .cache/piayn/helper/0123456789ab.mjs'");
     expect(() => installCommand("0123456789ab", "../x")).toThrow();
   });
@@ -330,7 +332,7 @@ describe("fs mode (§6.3, §6.4)", () => {
   });
 
   test("the idle exit without input, and the pings that prevent it", async () => {
-    const spawn = fsHelperSpawn(main.c.open, helperCommand("posix", BUN, bundle.sha12, "fs"), ws(), { idleMs: 300 });
+    const spawn = fsHelperSpawn(main.c.open, helperCommand("posix", helperRuntime(BUN), bundle.sha12, "fs"), ws(), { idleMs: 300 });
     const quiet = await spawn();
     const pinged = await spawn();
     const ping = setInterval(() => pinged.stdin.write(`${JSON.stringify({ m: "ping" })}\n`), 50);
@@ -428,7 +430,7 @@ describe("run mode (§6.5)", () => {
     const window = { maxBytes: 200, maxLines: 5, minIntervalMs: 0 };
     let bytes = 0, newlines = 0, frames = 0, skips = 0, tail = "";
     const params = runParams(root(), ["sh", "-c", `seq 0 ${lines - 1} | sed 's/^/line-/'`], { timeoutMs: 20_000 }, { serverId: "srv-test", window });
-    const ch = await h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const ch = await h.open({ command: helperCommand("posix", helperRuntime(BUN), bundle.sha12, "run"), kind: "long" });
     const exit = await runStream(ch, params, {
       onOutput: (_s, b, skipped) => {
         frames++;
@@ -463,7 +465,7 @@ describe("run mode (§6.5)", () => {
 
   test("the watchdog: a client gone (its stdin ends) or a heartbeat lost kills the command; heartbeats keep it", async () => {
     const h = hostOf(main.c.open, BUN, bundle);
-    const open = () => h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const open = () => h.open({ command: helperCommand("posix", helperRuntime(BUN), bundle.sha12, "run"), kind: "long" });
     const ch = await open();
     const running = runStream(ch, runParams(root(), ["sleep", `73.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
     await poll("the command", () => pidsOf(`sleep 73\\.${TAG}`).length === 1, { ms: 5000 });
@@ -492,7 +494,7 @@ describe("run mode (§6.5)", () => {
     // the earlier runs' helpers have removed their pidfiles (under load one may still be ending: its file would count)
     const jsons = () => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : []);
     await poll("the earlier runs' pidfiles gone", () => jsons().length === 0, { ms: 5000 });
-    const ch = await h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const ch = await h.open({ command: helperCommand("posix", helperRuntime(BUN), bundle.sha12, "run"), kind: "long" });
     const running = runStream(ch, params);
     const file = join(dir, `${params.nonce}.json`);
     await poll("the pidfile", () => existsSync(file), { ms: 5000 });
@@ -503,7 +505,7 @@ describe("run mode (§6.5)", () => {
     // parent (Stage 4.7i: not every process with the helper's command line — another test file's, another checkout's
     // run with the same bundle has the same one; a pgrep found two now and then and could kill the wrong one)
     const helper = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-    expect(readFileSync(`/proc/${helper}/cmdline`, "utf8").split("\0").filter(Boolean)).toEqual([BUN, `.cache/piayn/helper/${bundle.sha12}.mjs`, "run"]);
+    expect(readFileSync(`/proc/${helper}/cmdline`, "utf8").split("\0").filter(Boolean)).toEqual([BUN, "--no-env-file", `.cache/piayn/helper/${bundle.sha12}.mjs`, "run"]);
     process.kill(helper, "SIGKILL");
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
     expect([pidsOf(`sleep 76\\.${TAG}`).length, existsSync(file)]).toEqual([1, true]);
@@ -652,7 +654,7 @@ describe("over a master and its channels (the fake ssh)", () => {
     expect(await fs.call("readTextFile", ["a.txt"])).toEqual({ ok: true, value: "over ssh" });
     fs.stop();
     // the client killed: the fake's channel command keeps running with its stdin closed; the helper's watchdog ends it
-    const ch = await open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const ch = await open({ command: helperCommand("posix", helperRuntime(BUN), bundle.sha12, "run"), kind: "long" });
     const running = runRemote(ch, runParams(root, ["sleep", `78.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
     await poll("the remote command", () => pidsOf(`sleep 78\\.${TAG}`).length === 1, { ms: 10_000 });
     ch.kill();

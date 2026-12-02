@@ -5,7 +5,8 @@
 // keys and config. tests/helpers.test.ts checks that no other test file gives these variables a value.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import type { HelperRuntime } from "../../src/ssh/helper-client.ts";
 import { ROOT } from "./env.ts";
 
 /** The fake ssh client (a bun script; run it through fakeSsh's wrapper so that its settings reach it from a server). */
@@ -93,6 +94,21 @@ export function sshEnv(t: SshTarget): Record<string, string> {
   if (t.kind === "fake" && !(t.bin.startsWith(`${tmp}/`) && readFileSync(t.bin, "utf8").split("\n")[1] === WRAPPER_MARK)) throw new Error(`sshEnv: ${t.bin} is not a fake ssh wrapper`);
   if (t.kind === "sshd" && t.bin !== "/usr/bin/ssh") throw new Error(`sshEnv: a private sshd runs with /usr/bin/ssh, not ${t.bin}`);
   return { PIAYN_SSH: t.bin, PIAYN_SSH_CONFIG: t.config, PIAYN_SSH_SELF: "allow" };
+}
+
+const versions = new Map<string, string>();
+/**
+ * A helper runtime of this machine as the probe would give it (src/ssh/helper-client.ts HelperRuntime, Stage 7.3e):
+ * the kind from the file name, the version from `<path> --version` (once per path).
+ */
+export function helperRuntime(path: string): HelperRuntime {
+  const kind = /^bun/.test(basename(path)) ? "bun" : "node";
+  let version = versions.get(path);
+  if (version === undefined) {
+    version = /(\d+\.\d+\.\d+)/.exec(Bun.spawnSync([path, "--version"], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString())?.[1] ?? "";
+    versions.set(path, version);
+  }
+  return { path, kind, version };
 }
 
 /** The environment of a test's own ssh call (no agent, a fixed PATH): the server's made env has the same keys (§5.1; its PATH is the server's since Stage 6.6d). */

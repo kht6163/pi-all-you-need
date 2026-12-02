@@ -1,8 +1,9 @@
 // The SSH remote helper (Stage 3.9d, D163; the wiki's SSH remote projects design §6): the one program piayn runs on a
 // remote host, bundled by the server (src/ssh/helper-client.ts buildRemoteHelper: Bun.build target node, ESM, one
 // file named by its content hash) and run by node >= 20 or bun >= 1.1 as `<runtime> .cache/piayn/helper/<sha12>.mjs
-// <mode>` from the account's home. The mode is argv[2] (SSH_HELPER_MODES); every input after it comes on stdin, so the
-// remote command string holds nothing but the fixed template's hex token, mode name and checked runtime path (§6.2).
+// <mode>` from the account's home (bun with the argument that loads none of the .env files there, Stage 7.3e, D383).
+// The mode is argv[2] (SSH_HELPER_MODES); every input after it comes on stdin, so the remote command string holds
+// nothing but the fixed template's hex token, mode name, checked runtime path and that fixed argument (§6.2).
 // Every mode first writes the sync line `piayn-sync <nonce>` (the nonce comes in its first input): the client drops
 // what the login shell printed before it.
 // - fs: the file helper (src/ssh/remote-fs.ts), JSON lines; its worktreeAdd (src/ssh/remote-worktree.ts, Stage 6.8d) runs
@@ -22,6 +23,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { spawn } from "node:child_process";
+import { noEnvFileArgs } from "../bun-env.ts";
 import { browseDirs, makeDir, normalizeInputPath, ProjectError } from "../fs-browse.ts";
 import { encodeFrame, FrameDecoder, frameJson, NONCE, SyncStripper, syncLine, TO_HELPER } from "./frames.ts";
 import { fsMode, type FsTools } from "./remote-fs.ts";
@@ -132,7 +134,15 @@ export function cleanEnv(env: Record<string, unknown>): Record<string, string> {
   return out;
 }
 
-/** The posix login shell's environment: `$SHELL -lc 'exec <runtime> <this bundle> env-dump <nonce>'`. */
+/**
+ * The login shell's line that runs this helper again as env-dump: the runtime (`bun`: its version; undefined: node) with
+ * the argument that loads no .env (Stage 7.3e, D383, src/bun-env.ts noEnvFileArgs: the shell runs it in the account's
+ * home, whose .env bun would put into the dump, the login environment), the bundle, the mode, the nonce.
+ */
+export function envDumpLine(rt: string, me: string, nonce: string, bun: string | undefined): string {
+  return ["exec", `'${rt}'`, ...noEnvFileArgs(bun === undefined ? "node" : "bun", bun ?? "", "posix"), `'${me}'`, "env-dump", nonce].join(" ");
+}
+/** The posix login shell's environment: `$SHELL -lc 'exec <runtime> [<no .env>] <this bundle> env-dump <nonce>'`. */
 function loginEnv(nonce: string): Promise<Record<string, unknown> | undefined> {
   const shell = process.env.SHELL;
   const rt = process.execPath, me = process.argv[1] ?? "";
@@ -140,7 +150,7 @@ function loginEnv(nonce: string): Promise<Record<string, unknown> | undefined> {
   if (!shell || !isAbsolute(shell) || !SSH_RUNTIME_POSIX.test(rt) || !/^\/[A-Za-z0-9/._+-]{1,1024}$/.test(me)) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     let child;
-    try { child = spawn(shell, ["-lc", `exec '${rt}' '${me}' env-dump ${nonce}`], { cwd: home(), stdio: ["ignore", "pipe", "ignore"], detached: true }); }
+    try { child = spawn(shell, ["-lc", envDumpLine(rt, me, nonce, (process.versions as any).bun)], { cwd: home(), stdio: ["ignore", "pipe", "ignore"], detached: true }); }
     catch { return resolve(undefined); }
     const strip = new SyncStripper(nonce, SSH_LIMITS.envBytes);
     const parts: Uint8Array[] = [];

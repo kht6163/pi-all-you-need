@@ -25,6 +25,9 @@ import {
   type SshRunParams, type SshRuntimeKind, type SshShellChoice, type SshShellFamily,
 } from "./types.ts";
 import { HEX64, SHELL_ENV_NAME as ENV_NAME } from "../ids.ts";
+import { noEnvFileArgs } from "../bun-env.ts";
+
+export { noEnvFileArgs };
 
 /** A failure of the helper protocol (code ssh_helper_failed) or a refusal the helper answered (its own code). */
 export class HelperError extends Error {
@@ -81,19 +84,25 @@ const HEX = /^[0-9a-f]{8,64}$/;
 export function checkRuntime(family: SshShellFamily, rt: string): boolean {
   return family === "posix" ? SSH_RUNTIME_POSIX.test(rt) : SSH_RUNTIME_WIN32.test(rt);
 }
+/** The helper's runtime: the probe's (platformOf), its kind and version deciding how it starts (helperCommand). */
+export type HelperRuntime = { path: string; kind: SshRuntimeKind; version: string };
 /**
- * The command that starts the helper in `mode` (§6.2): posix `/bin/sh -c 'exec "<rt>" <bundle> <mode>'`, cmd
- * `"<rt>" <bundle> <mode>`, PowerShell `& '<rt>' <bundle> <mode>`. Throws on anything but a checked runtime, a hex
- * token and a mode name: nothing else ever reaches the remote shell.
+ * The command that starts the helper in `mode` (§6.2): posix `/bin/sh -c 'exec "<rt>" <arg> <bundle> <mode>'`, cmd
+ * `"<rt>" <arg> <bundle> <mode>`, PowerShell `& '<rt>' <arg> <bundle> <mode>`. Throws on anything but a checked
+ * runtime of a known kind, a hex token and a mode name: nothing else ever reaches the remote shell. <arg> (Stage 7.3e,
+ * D383): bun's that loads no .env (src/bun-env.ts noEnvFileArgs, a fixed string), as sshd starts the helper in the
+ * account's home and bun would load the .env files there into the helper and through its env-dump into the login
+ * environment of every remote command; none for node.
  */
-export function helperCommand(family: SshShellFamily, runtime: string, sha12: string, mode: Exclude<SshHelperMode, "env-dump">): string {
-  if (!checkRuntime(family, runtime)) throw new HelperError("bad_runtime", "the runtime path is not one piayn can quote");
+export function helperCommand(family: SshShellFamily, runtime: HelperRuntime, sha12: string, mode: Exclude<SshHelperMode, "env-dump">): string {
+  if (!checkRuntime(family, runtime.path)) throw new HelperError("bad_runtime", "the runtime path is not one piayn can quote");
+  if (runtime.kind !== "bun" && runtime.kind !== "node") throw new HelperError("bad_runtime", "the runtime is neither bun nor node");
   if (!SHA12.test(sha12)) throw new Error("bad helper token");
   if (!(SSH_HELPER_MODES as readonly string[]).includes(mode) || mode === ("env-dump" as string)) throw new Error("bad helper mode");
-  const file = `${HELPER_DIR}/${sha12}.mjs`;
-  if (family === "posix") return `/bin/sh -c 'exec "${runtime}" ${file} ${mode}'`;
-  if (family === "cmd") return `"${runtime}" ${file} ${mode}`;
-  return `& '${runtime}' ${file} ${mode}`;
+  const rt = runtime.path, args = [...noEnvFileArgs(runtime.kind, runtime.version, family === "posix" ? "posix" : "win32"), `${HELPER_DIR}/${sha12}.mjs`, mode].join(" ");
+  if (family === "posix") return `/bin/sh -c 'exec "${rt}" ${args}'`;
+  if (family === "cmd") return `"${rt}" ${args}`;
+  return `& '${rt}' ${args}`;
 }
 /**
  * The posix install (§6.2's fallback when sftp is off or fails; sftpInstallBatch is the first choice): the bundle comes on stdin into a private
@@ -678,7 +687,7 @@ export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string)
 
 /** What the client needs to drive a host's helper: how to open a channel there, its family and runtime, the bundle. */
 export type HelperHost = {
-  open: HelperOpen; family: SshShellFamily; runtime: string; bundle: HelperBundle; serverId: string;
+  open: HelperOpen; family: SshShellFamily; runtime: HelperRuntime; bundle: HelperBundle; serverId: string;
   /**
    * The install over sftp (§6.2): `run(batch)` runs the host sftp over the master (the transport's sftpArgs, the
    * batch on stdin) and answers its exit status; `tmpDir` is where the bundle is written for its put (data/run/ssh).

@@ -39,7 +39,7 @@ import { client, runTools, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture } from "./helpers/lsp.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
-import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeSsh, helperRuntime, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
@@ -215,7 +215,7 @@ describe("the helper's run mode (src/ssh/remote-run.ts runCommand): the server's
       mkdirSync(hhome, { recursive: true });
       const ch = localChannels(hhome);
       chans.push(ch);
-      const h: HelperHost = { open: ch.open, family: "posix", runtime: rt, bundle, serverId: "srv-childpath" };
+      const h: HelperHost = { open: ch.open, family: "posix", runtime: helperRuntime(rt), bundle, serverId: "srv-childpath" };
       await ensureHelper(h);
       const dir = join(hhome, "proj");
       plant(dir, "tar", which("tar"));

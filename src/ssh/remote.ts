@@ -170,7 +170,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const before = host.platform?.flavor;
     if (before && before !== pa.platform.flavor && o.projects.listAll().some((p) => p.host === hostId)) return { reason: "config_changed" };
     const h: HelperHost = {
-      open, family, runtime: pa.platform.runtime.path, bundle: await bundle(), serverId: o.hosts.server(),
+      open, family, runtime: pa.platform.runtime, bundle: await bundle(), serverId: o.hosts.server(),
       sftp: { tmpDir: t.runDir, run: (b) => t.sftp(hostId, b) },
     };
     try { await ensureHelper(h); } catch (e) {
@@ -204,7 +204,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   t.setKeyInstaller(async ({ hostId, open, line }) => {
     const i = infos.get(hostId);
     if (!i) throw new SshError("key_install_failed", "the host's helper is not ready");
-    try { await authorizeRemote({ open, family: i.family, runtime: i.runtime, bundle: await bundle(), serverId: o.hosts.server() }, line); }
+    try { await authorizeRemote({ open, family: i.family, runtime: i.platform.runtime, bundle: await bundle(), serverId: o.hosts.server() }, line); }
     catch (e) {
       if (e instanceof HelperError && e.code === "admin_authorized_keys") throw new SshError("admin_authorized_keys", e.message);
       throw new SshError("key_install_failed", errLine(e, 300));
@@ -221,7 +221,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const helperHost = async (hostId: string, interactive: boolean): Promise<{ h: HelperHost; i: HostInfo }> => {
     const i = await ready(hostId, interactive);
     const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive } as SshChannelRequest);
-    return { h: { open, family: i.family, runtime: i.runtime, bundle: await bundle(), serverId: o.hosts.server() }, i };
+    return { h: { open, family: i.family, runtime: i.platform.runtime, bundle: await bundle(), serverId: o.hosts.server() }, i };
   };
 
   /** A project's fs pool: created on first use, its helpers started over non-interactive channels (the caller waited first). */
@@ -235,7 +235,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       let i: HostInfo;
       try { i = await ready(hostId, false); } catch (x) { throw new HelperStartError(codeOf(x), String((x as any)?.message ?? x)); }
       const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive: false } as SshChannelRequest);
-      return fsHelperSpawn(open, helperCommand(i.family, i.runtime, (await bundle()).sha12, "fs"), p.path)();
+      return fsHelperSpawn(open, helperCommand(i.family, i.platform.runtime, (await bundle()).sha12, "fs"), p.path)();
     };
     const pool = remoteFsPool(spawn, p.path, (l) => o.log(`[${p.id}] ${l}`), {}, flavor);
     e = { hostId, root: p.path, pool, flavor };

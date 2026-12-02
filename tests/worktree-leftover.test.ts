@@ -34,7 +34,7 @@ import { client, pollState, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { testHostRunner } from "./helpers/runner.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeSsh, helperRuntime, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { localChannels } from "./helpers/ssh-helper.ts";
 
 cleanEnv();
@@ -150,11 +150,11 @@ describe("an SSH project (the fake ssh)", () => {
   }, 60_000);
   afterAll(async () => { await srv?.stop(); });
   const project = async (root: string) => { const p = await c.post("/api/projects", { host: hostId, path: root }); expect(p.status).toBe(201); return String(p.j.id); };
-  /** The host's fs helper a filter process runs under: up its parents to `<runtime> .cache/piayn/helper/<sha>.mjs fs`. */
+  /** The host's fs helper a filter process runs under: up its parents to `<runtime> [--no-env-file] .cache/piayn/helper/<sha>.mjs fs`. */
   const helperOf = (pid: number): number => {
     for (let p = pid, i = 0; p > 1 && i < 12; i++) {
       const args = readFileSync(`/proc/${p}/cmdline`, "utf8").split("\0").filter(Boolean);
-      if (args.length === 3 && /\.cache\/piayn\/helper\/[0-9a-f]+\.mjs$/.test(args[1]!) && args[2] === "fs") return p;
+      if (args.length >= 3 && args.length <= 4 && /\.cache\/piayn\/helper\/[0-9a-f]+\.mjs$/.test(args.at(-2)!) && args.at(-1) === "fs") return p;
       const s = readFileSync(`/proc/${p}/stat`, "utf8");
       p = Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1]);
     }
@@ -323,7 +323,7 @@ describe("claims over a local project's backend", () => {
     const home = join(tmp, "helper-home");
     mkdirSync(home, { recursive: true });
     const ch = localChannels(home);
-    const h: HelperHost = { open: ch.open, family: "posix", runtime: "/usr/local/bin/bun", bundle: await buildRemoteHelper(true), serverId: "srv-claim" };
+    const h: HelperHost = { open: ch.open, family: "posix", runtime: helperRuntime("/usr/local/bin/bun"), bundle: await buildRemoteHelper(true), serverId: "srv-claim" };
     await ensureHelper(h);
     const root = realpathSync(home);
     hostGit(root, ["init", "-q"]);

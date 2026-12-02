@@ -26,6 +26,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
+import { helperRuntime } from "./helpers/ssh.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-wt-");
@@ -42,7 +43,7 @@ afterAll(() => {
 const helpers = (n: number) => 5_000 + n * 2_500;
 let bundle: HelperBundle;
 beforeAll(async () => { bundle = await buildRemoteHelper(true); });
-const hostOf = (c: LocalChannels): HelperHost => ({ open: c.open, family: "posix", runtime: BUN, bundle, serverId: "srv-wt" });
+const hostOf = (c: LocalChannels): HelperHost => ({ open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: "srv-wt" });
 async function host(name: string) {
   const home = join(tmp, name);
   mkdirSync(home, { recursive: true });
@@ -223,7 +224,7 @@ describe("worktreeAdd on the host's helper", () => {
     const fields = (pid: number) => { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" "); };
     const gitPid = Number(fields(pidsOf(`sleep 79\\.${TAG}`)[0]!)[2]);
     const helper = Number(fields(gitPid)[1]);
-    expect(readFileSync(`/proc/${helper}/cmdline`, "utf8").split("\0").filter(Boolean)).toEqual([BUN, `.cache/piayn/helper/${bundle.sha12}.mjs`, "fs"]);
+    expect(readFileSync(`/proc/${helper}/cmdline`, "utf8").split("\0").filter(Boolean)).toEqual([BUN, "--no-env-file", `.cache/piayn/helper/${bundle.sha12}.mjs`, "fs"]);
     process.kill(helper, "SIGKILL");
     expect(await two).toMatchObject({ ok: false });
     expect(pidsOf(`sleep 79\\.${TAG}`).length).toBe(1);

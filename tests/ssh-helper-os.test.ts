@@ -33,7 +33,7 @@ import { absoluteWin32PathEntries } from "../src/search-path.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
-import { fakeSsh, sshCallEnv } from "./helpers/ssh.ts";
+import { fakeSsh, helperRuntime, sshCallEnv } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
@@ -55,7 +55,7 @@ function host(name: string) {
 }
 let bundle: HelperBundle;
 beforeAll(async () => { bundle = await buildRemoteHelper(true); });
-const hostOf = (c: LocalChannels, o: Partial<HelperHost> = {}): HelperHost => ({ open: c.open, family: "posix", runtime: BUN, bundle, serverId: "srv-os", ...o });
+const hostOf = (c: LocalChannels, o: Partial<HelperHost> = {}): HelperHost => ({ open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: "srv-os", ...o });
 
 // ---- win32 confinement ------------------------------------------------------------------------------------------------
 
@@ -545,7 +545,7 @@ describe("the install over sftp (§6.2)", () => {
     expect(await ensureHelper(hostOf(a.c, { sftp: { tmpDir: run, run: async () => 1 } }))).toBe("installed");
     expect(existsSync(join(a.home, bundle.path))).toBe(true);
     const w = host("windows-nosftp");
-    const e = await rejection(ensureHelper(hostOf(w.c, { family: "cmd", runtime: "C:\\node\\node.exe" })));
+    const e = await rejection(ensureHelper(hostOf(w.c, { family: "cmd", runtime: { path: "C:\\node\\node.exe", kind: "node", version: "22.11.0" } })));
     expect([e instanceof HelperError, e.code]).toEqual([true, "ssh_sftp_unavailable"]);
   });
 });

@@ -7,6 +7,7 @@
 // (Stage 7.2a, D381) A server runs in the project's folder and runs the project's own code and settings as an editor's
 // would (its TypeScript, a .venv's Python, Rust build scripts, bunfig.toml's preload: the owner's decision), but reads
 // none of the project's .env files: lspRuntime.
+import { bunAtLeast, NO_ENV_FILE, NO_ENV_FILE_MIN_BUN } from "../bun-env.ts";
 
 export type LspServerId = "typescript" | "python" | "rust";
 export type LspStart = { argv: string[]; init?: unknown };
@@ -26,15 +27,8 @@ export type LspServerDef = {
 
 /** A backend's runtime for the shipped servers (src/backend.ts lspHost): the server's bun, or an SSH host's bun or node. */
 export type LspRuntimeHost = { runtime: string; kind: "bun" | "node"; version: string };
-/** (Stage 7.2a, D381) bun's flag that loads no .env file (bun 1.3.3 and later; BUN_OPTIONS since 1.2.15). */
-export const NO_ENV_FILE = "--no-env-file";
-export const NO_ENV_FILE_MIN_BUN = [1, 3, 3] as const;
-const atLeast = (v: string, min: readonly number[]) => {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v);
-  if (!m) return false;
-  for (let i = 0; i < 3; i++) { const n = Number(m[i + 1]); if (n !== min[i]) return n > min[i]!; }
-  return true;
-};
+/** (Stage 7.2a, D381; in src/bun-env.ts since 7.3e) bun's flag that loads no .env file, bun 1.3.3 and later. */
+export { NO_ENV_FILE, NO_ENV_FILE_MIN_BUN };
 /**
  * (Stage 7.2a, D381) How a shipped server's runtime starts, so that it reads none of the project's .env files (bun loads
  * .env, .env.local and .env.<NODE_ENV> from the folder it starts in, the project's, into its environment and so into
@@ -46,7 +40,7 @@ const atLeast = (v: string, min: readonly number[]) => {
  */
 export function lspRuntime(h: LspRuntimeHost): { argv: string[]; env: Record<string, string> } {
   if (h.kind === "node") return { argv: [h.runtime], env: {} };
-  if (!atLeast(h.version, NO_ENV_FILE_MIN_BUN)) throw new Error(`the language servers need bun ${NO_ENV_FILE_MIN_BUN.join(".")} or later (this one is ${h.version || "of an unknown version"}) or node 20 or later`);
+  if (!bunAtLeast(h.version, NO_ENV_FILE_MIN_BUN)) throw new Error(`the language servers need bun ${NO_ENV_FILE_MIN_BUN.join(".")} or later (this one is ${h.version || "of an unknown version"}) or node 20 or later`);
   return { argv: [h.runtime, NO_ENV_FILE], env: { BUN_OPTIONS: NO_ENV_FILE } };
 }
 

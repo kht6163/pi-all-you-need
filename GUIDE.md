@@ -832,7 +832,11 @@ scripts and proc macros, and Bun's `bunfig.toml` with its `preload`. It reads no
 starts, such as tsserver; Node reads none by itself), so the secrets there stay out of its environment. On an SSH
 host whose runtime is Bun, the TypeScript and Python servers need Bun 1.3.3 or later (the first with that flag); with
 an older one they do not start and Settings > LSP says so: update it, or name a Node 20 or later as the host's
-runtime. A `bun` you or the agent run (bash, `!`, goal checks) still loads them as usual.
+runtime. A `bun` you or the agent run (bash, `!`, goal checks) still loads them as usual. The helper piayn runs on an
+SSH host starts in the account's home, and with Bun it loads none of the `.env` files there either (since Stage 7.3e:
+`--no-env-file`, or `--env-file=/dev/null` with a Bun older than 1.3.3, which ignores that flag), so they do not reach
+the login environment every command there gets (yours, piayn's, the language servers'), nor a project that is the
+home; the home's `bunfig.toml` still applies to it as before.
 
 **The agent has your account's power** (accepted with D348, the owner's decision):
 
