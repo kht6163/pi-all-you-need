@@ -66,7 +66,7 @@ describe("a local project's runner is its backend", async () => {
   mkdirSync(hostHome, { recursive: true, mode: 0o700 });
   const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   afterAll(() => runners.stop());
-  const P = join(tmp, "sbproj");
+  const P = join(tmp, "runner-proj");
   mkdirSync(P, { recursive: true });
   const proj = { id: "pbackendaaa", path: P };
 

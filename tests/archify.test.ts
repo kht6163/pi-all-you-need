@@ -123,10 +123,10 @@ describe.skipIf(!CHROME)("visual-check's browser, closed (Stage 5.9j)", () => {
 });
 
 describe("the file tools (Stage 6.4e: the commands no longer see the package at the mount; the archify tool runs it)", async () => {
-  const { ws, sh, sfs, shell } = await testRunner(tmp);
+  const { ws, sh, fsPool, shell } = await testRunner(tmp);
 
   test("the file tools read the package at the mount (paths named there), never write it; other paths stay confined", async () => {
-    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
     const ctx = { abortSignal: new AbortController().signal };
     const t = await env.readTextFile(`${ARCHIFY_MOUNT}/SKILL.md`, ctx);
     expect(t.ok).toBe(true);

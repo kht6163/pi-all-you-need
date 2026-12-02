@@ -23,7 +23,7 @@ const tmp = tmpHome("piayn-qa-");
 const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
 // A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, sh, sfs } = await testRunner(tmp);
+const { home, ws, sh, fsPool } = await testRunner(tmp);
 
 describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warnings, incremental streaming)", () => {
   // (Stage 5.4e) the time each display regex takes on its 1 MiB worst cases (every pattern prefix repeated: glued,
@@ -116,7 +116,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const auth = new Auth(dir, 0);
     createToken(dir);
     M.setTokenHashSource(() => auth.currentTokenHash());
-    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
     const tool: any = createReadTool();
     const LIMIT = 50 * 1024;
     mkdirSync(join(ws, "cut"), { recursive: true });
@@ -426,7 +426,7 @@ describe("Stage 6.2h (D345): line cuts of a known value that holds line breaks",
     const { createReadTool } = await import("@earendil-works/pi-durable/tools");
     const { readCutTail } = await import("../src/agent.ts");
     const { maskExecDeep } = await import("../src/mask.ts");
-    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
     const tool: any = createReadTool();
     mkdirSync(join(ws, "lines62h"), { recursive: true });
     const f = join(ws, "lines62h", "env.txt");

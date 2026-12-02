@@ -19,7 +19,7 @@ cleanEnv();
 const tmp = tmpHome("piayn-qa-");
 // A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, sh, sfs, shell } = await testRunner(tmp);
+const { home, ws, sh, fsPool, shell } = await testRunner(tmp);
 
 const FIXTURE = readFileSync(join(ROOT, "tests", "fixtures", "pattern-lookalikes.txt"), "utf8");
 const JWT_SAMPLE = FIXTURE.split("\n").find((l) => l.startsWith("eyJ"))!;
@@ -43,7 +43,7 @@ describe("pattern look-alikes survive the execution path byte-for-byte (sk- clas
     expect(m.errorMessage).toBe(JWT_SAMPLE);
   });
   test("write -> read -> edit (oldText = the JWT line) -> bash through the project's shell and file helper, with afterTool masking applied", async () => {
-    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
     const f = join(ws, "fixtures", "lookalikes.txt");
     mkdirSync(dirname(f), { recursive: true });
     const w = maskExecDeep({ path: f, content: FIXTURE }); // what the model's write args become

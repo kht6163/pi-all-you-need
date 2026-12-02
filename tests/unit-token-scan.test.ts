@@ -18,7 +18,7 @@ cleanEnv();
 const tmp = tmpHome("piayn-qa-");
 // A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { ws, sh, sfs } = await testRunner(tmp);
+const { ws, sh, fsPool } = await testRunner(tmp);
 
 describe("Stage 1.6 (token scan fails closed)", () => {
   const setup = async (name: string) => {
@@ -167,7 +167,7 @@ describe("Stage 1.6 (token scan fails closed)", () => {
     const { M, fresh } = await setup("t16-read");
     const { createReadTool } = await import("@earendil-works/pi-durable/tools");
     const { readCutTail } = await import("../src/agent.ts");
-    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
     const tool: any = createReadTool();
     const LIMIT = 50 * 1024;
     mkdirSync(join(ws, "cut"), { recursive: true });

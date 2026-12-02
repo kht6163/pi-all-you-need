@@ -19,11 +19,11 @@ cleanEnv();
 const tmp = tmpHome("piayn-qa-");
 // A project exactly like the server's (tests/helpers/runner.ts testHostRunner): the workspace inside a fake
 // PIAYN_HOME under tmp, its entry's shell script and the server's one helper pool.
-const { ws, sh, helperJs, sfs } = await testHostRunner(tmp);
+const { ws, sh, helperJs, fsPool } = await testHostRunner(tmp);
 
 describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, size cap, readers, the pool", () => {
   test("FIFO / device / socket: writes and reads fail fast and cleanly (no hang)", async () => {
-    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
     Bun.spawnSync(["mkfifo", join(ws, "pipe")]);
     const t0 = Date.now();
     const w = await env.writeFile("pipe", "x", ctx);
@@ -108,17 +108,17 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     writeFileSync(join(ws, "eleven.txt"), "a".repeat(11 * 1024 * 1024));
     writeFileSync(join(ws, "nine.txt"), "b".repeat(9 * 1024 * 1024));
     const t0 = Date.now();
-    const r1 = await sfs.call("readTextFile", [big]);
-    const r2 = await sfs.call("readBinaryFile", [join(ws, "eleven.txt")]);
-    const r3 = await sfs.call("readTextLines", [big]);
+    const r1 = await fsPool.call("readTextFile", [big]);
+    const r2 = await fsPool.call("readBinaryFile", [join(ws, "eleven.txt")]);
+    const r3 = await fsPool.call("readTextLines", [big]);
     const elapsed = Date.now() - t0;
-    const ok9 = await sfs.call("readTextFile", [join(ws, "nine.txt")]);
+    const ok9 = await fsPool.call("readTextFile", [join(ws, "nine.txt")]);
     console.log(`size cap: 64GiB/11MB refused in ${elapsed}ms: ${r1.error?.code} "${String(r1.error?.message).replace(ws, "<ws>")}"; 9MB ok=${ok9.ok}`);
     for (const r of [r1, r2, r3]) { expect(r.ok).toBe(false); expect(r.error.code).toBe("file_too_large"); }
     expect(r1.error.message).toContain(", over the 10.0 MiB limit");
     expect(ok9.ok && ok9.value.length).toBe(9 * 1024 * 1024);
     // the edit tool goes through readTextFile: same refusal, through ConfinedEnv
-    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
     const e = await env.readTextFile("big-sparse.txt", ctx);
     expect(e.ok).toBe(false);
     expect(e.error.code).toBe("file_too_large");

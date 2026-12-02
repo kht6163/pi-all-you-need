@@ -686,9 +686,9 @@ describe("parallel runs (Stage 3.0c)", () => {
 
 describe("test projects and fake DOM (Stage 3.0b)", () => {
   test("testRunner: one project per root (own home, workspace and entry), on this computer, HOME the workspace (Stage 6.4e)", async () => {
-    const a = await testRunner(join(tmp, "sb-a"));
-    const b = await testRunner(join(tmp, "sb-b"));
-    expect([a.home, a.ws, a.helperJs]).toEqual([join(tmp, "sb-a", "sbhome"), join(tmp, "sb-a", "sbhome", "workspace"), join(tmp, "sb-a", "sbhome", "data", "run", "fs-helper.js")]);
+    const a = await testRunner(join(tmp, "runner-a"));
+    const b = await testRunner(join(tmp, "runner-b"));
+    expect([a.home, a.ws, a.helperJs]).toEqual([join(tmp, "runner-a", "runner-home"), join(tmp, "runner-a", "runner-home", "workspace"), join(tmp, "runner-a", "runner-home", "data", "run", "fs-helper.js")]);
     expect(b.ws).not.toBe(a.ws);
     expect(readFileSync(join(a.home, "models.json"), "utf8")).toBe('{"secret":"in-home"}');
     writeFileSync(join(a.ws, "only-a.txt"), "a");
@@ -698,22 +698,22 @@ describe("test projects and fake DOM (Stage 3.0b)", () => {
   }, 30000);
 
   test("testHostRunner (Stage 6.3d): testRunner's host-mode pair: on this computer in its workspace, a writable HOME of its own, none of the test process's variables; the file helper and the tool env on the host; what its sessions still run is killed with it", async () => {
-    const leak = { XDG_RUNTIME_DIR: "/run/user/hostsb", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/hostsb/bus", HOSTSB_SECRET: "leaked" };
+    const leak = { XDG_RUNTIME_DIR: "/run/user/hostrunner", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/hostrunner/bus", HOST_RUNNER_SECRET: "leaked" };
     const before = Object.fromEntries(Object.keys(leak).map((k) => [k, process.env[k]]));
     Object.assign(process.env, leak); // (as a developer's shell has them, and a server secret)
     let child = 0;
     try {
-      const h = await testHostRunner(join(tmp, "hsb"));
-      expect([h.home, h.ws, h.hostHome, h.project.id, h.sh]).toEqual([join(tmp, "hsb", "hshome"), join(tmp, "hsb", "hshome", "workspace"), join(tmp, "hsb", "hshome", "host-home"), HOST_RUNNER_PROJECT, join(h.runDir, "sh", HOST_RUNNER_PROJECT)]);
+      const h = await testHostRunner(join(tmp, "host-runner"));
+      expect([h.home, h.ws, h.hostHome, h.project.id, h.sh]).toEqual([join(tmp, "host-runner", "host-runner-home"), join(tmp, "host-runner", "host-runner-home", "workspace"), join(tmp, "host-runner", "host-runner-home", "host-home"), HOST_RUNNER_PROJECT, join(h.runDir, "sh", HOST_RUNNER_PROJECT)]);
       const r = h.shell('readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME"; touch ~/w && echo wrote; env | cut -d= -f1 | sort | tr "\\n" " "');
       const [ns, pwd, home, wrote, names] = r.out.split("\n");
       expect([r.code, ns, pwd, home, wrote]).toEqual([0, readlinkSync("/proc/self/ns/pid"), h.ws, `HOME=${h.hostHome}`, "wrote"]);
       expect(names!.trim().split(" ").filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PWD", "SHLVL", "_", "OLDPWD"].includes(k))).toEqual([]);
-      expect((await h.run(["bash", "-c", 'echo "$HOME ${HOSTSB_SECRET:-none}"'])).stdout).toBe(`${h.hostHome} none\n`);
+      expect((await h.run(["bash", "-c", 'echo "$HOME ${HOST_RUNNER_SECRET:-none}"'])).stdout).toBe(`${h.hostHome} none\n`);
       // the file helper on the host: no confinement, "~" is its HOME
       const env: any = h.env();
       expect([(await env.readTextFile(join(h.home, "models.json"), {})).value, (await env.readTextFile("~/w", {})).ok, env.piaynHostMode]).toEqual(['{"secret":"in-home"}', true, true]);
-      expect((await h.sfs.call("readTextFile", [join(h.home, "models.json")])).ok).toBe(true);
+      expect((await h.fsPool.call("readTextFile", [join(h.home, "models.json")])).ok).toBe(true);
       // a background child left by a command whose shell has ended: killed when the entries stop (the scope's afterAll)
       child = Number(h.shell(`sleep 64.${TAG} > /dev/null 2>&1 & echo $!`).out.trim());
       const alive = () => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${child}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };

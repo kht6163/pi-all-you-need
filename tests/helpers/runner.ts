@@ -36,27 +36,27 @@ async function entry(home: string, ws: string, id: string, hostHome: string) {
 }
 
 /** The project id of testRunner's workspace. */
-export const RUNNER_PROJECT = "psbtestproj";
+export const RUNNER_PROJECT = "prunnertest";
 /**
- * The default project (workspace) inside a fake PIAYN_HOME under `root` (`<root>/sbhome`): its entry's shell script
- * (`sh`), the server's one helper pool (`sfs`), HOME the workspace itself. `models.json` in the home holds
+ * The default project (workspace) inside a fake PIAYN_HOME under `root` (`<root>/runner-home`): its entry's shell script
+ * (`sh`), the server's one helper pool (`fsPool`), HOME the workspace itself. `models.json` in the home holds
  * '{"secret":"in-home"}' (a test can tell when it shows). `shell(cmd)` runs `cmd` through the shell script with the
  * host env deliberately full.
  */
 export async function testRunner(root: string) {
-  const home = join(root, "sbhome");
+  const home = join(root, "runner-home");
   const ws = join(home, "workspace");
   mkdirSync(ws, { recursive: true });
   const e = await entry(home, ws, RUNNER_PROJECT, realpathSync(ws));
-  return { home, ws: e.project.path, runDir: e.runDir, sh: e.runner.shellPath, helperJs: e.helperJs, sfs: e.runner.fs, runners: e.runners, runner: e.runner, shell: e.shell };
+  return { home, ws: e.project.path, runDir: e.runDir, sh: e.runner.shellPath, helperJs: e.helperJs, fsPool: e.runner.fs, runners: e.runners, runner: e.runner, shell: e.shell };
 }
 
 /** The project id of testHostRunner's workspace. */
-export const HOST_RUNNER_PROJECT = "phostsbtest";
+export const HOST_RUNNER_PROJECT = "phostrunner";
 
 /**
- * (Stage 6.3d, wave 6.3 T0, D348) testRunner's pair with a HOME of its own (`<root>/hshome/host-home`, 700, writable:
- * never the developer's), in the same fake PIAYN_HOME layout (`<root>/hshome`, its models.json marker, the workspace):
+ * (Stage 6.3d, wave 6.3 T0, D348) testRunner's pair with a HOME of its own (`<root>/host-runner-home/host-home`, 700, writable:
+ * never the developer's), in the same fake PIAYN_HOME layout (`<root>/host-runner-home`, its models.json marker, the workspace):
  * the project's entry exactly as the server builds it (its shell script data/run/sh/<id>, which leads its own session and
  * records it under data/run/pgids/host/<id>; the one helper pool on this computer; run() and spawnLong() through that
  * script). The commands get exactly hostToolEnv's variables over nothing — PATH, HOME, LANG, TERM, TZ, USER, LOGNAME —
@@ -67,9 +67,9 @@ export const HOST_RUNNER_PROJECT = "phostsbtest";
  * (ProjectRunners.stop), a background child too.
  */
 export async function testHostRunner(root: string) {
-  const home = join(root, "hshome");
+  const home = join(root, "host-runner-home");
   const ws = join(home, "workspace"), hostHome = join(home, "host-home");
   const e = await entry(home, ws, HOST_RUNNER_PROJECT, hostHome);
   const env = () => createConfinedEnv(e.project.path, e.runner.shellPath, { fs: e.runner.fs, homePath: hostHome, unconfined: true });
-  return { home, ws: e.project.path, hostHome, runDir: e.runDir, pgids: e.pgids, sh: e.runner.shellPath, helperJs: e.helperJs, sfs: e.runner.fs, runners: e.runners, runner: e.runner, project: e.project, run: e.runner.run, shell: e.shell, env };
+  return { home, ws: e.project.path, hostHome, runDir: e.runDir, pgids: e.pgids, sh: e.runner.shellPath, helperJs: e.helperJs, fsPool: e.runner.fs, runners: e.runners, runner: e.runner, project: e.project, run: e.runner.run, shell: e.shell, env };
 }

@@ -19,7 +19,7 @@ cleanEnv();
 const tmp = tmpHome("piayn-qa-");
 // A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp, its entry's shell script and the one helper pool.
-const { home, ws, sh, sfs, shell } = await testRunner(tmp);
+const { home, ws, sh, fsPool, shell } = await testRunner(tmp);
 
 describe("the commands' environment", () => {
   test("an allowlist: no CLIPROXYAPI_API_KEY or other variable of the server's process", () => {
@@ -35,7 +35,7 @@ describe("the commands' environment", () => {
 
 
 describe("read/write/edit confinement (ConfinedEnv, used by every file tool)", () => {
-  const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+  const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
   symlinkSync(join(home, "models.json"), join(ws, "homelink"));
   symlinkSync(join(tmp, "does-not-exist", "x"), join(ws, "dangling"));
   test.each([
