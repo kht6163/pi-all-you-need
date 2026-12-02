@@ -963,11 +963,16 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .s-row[data-state=unread] .s-title{ font-weight:600; }
 @media (prefers-reduced-motion: reduce){ .s-state.busy{ animation:none; border-right-color:var(--accent); } }
 /* Projects view: one header per project (rows stay direct children of #sessions; a folded group renders none) */
-.proj-head{ display:flex; align-items:center; gap:2px; margin-top:var(--s-3); padding:0; min-height:32px; border-radius:var(--r-md); }
+/* (Stage 6.8i) two lines: chevron, folder, name, +, ⋯; then the path across the row from the folder (app.js projectHead) */
+.proj-head{ display:flex; flex-wrap:wrap; align-items:center; gap:0 2px; margin-top:var(--s-3); padding:0; min-height:32px; border-radius:var(--r-md); }
 .proj-head:first-child{ margin-top:var(--s-2); }
 .proj-label{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; cursor:pointer; font-size:13px; }
-.proj-name{ font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; max-width:60%; }
-.proj-path{ color:var(--fg-muted); font:12px/1.4 var(--font-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.proj-name{ font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.proj-path{ flex:1 0 100%; min-width:0; box-sizing:border-box; margin-top:-3px; padding:0 var(--s-2) 3px calc(var(--tc1, 28px) + 2px); color:var(--fg-muted); font:11.5px/1.4 var(--font-mono); cursor:pointer; }
+/* (Stage 6.8i) a path too long for its box loses its start, not its end (app.js pathTail: a left-to-right <bdi> in a
+   right-to-left box; the ellipsis then goes on the left; a short one stays on the left) */
+.path-tail{ direction:rtl; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.path-tail > bdi{ direction:ltr; unicode-bidi:isolate; }
 .proj-btn{ display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:var(--r-sm); color:var(--fg-muted); }
 .proj-btn:hover{ background:var(--surface-3); color:var(--fg); }
 .proj-btn:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }

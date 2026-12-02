@@ -3,7 +3,26 @@
 // ::before, css.d/session-tree.css: data-tree "t" ├ / "l" └), the last row's line stops at its middle, and the rows show
 // no project square (the folder names the project). The view is back on Recent at the end.
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
+
+// (Stage 6.8i) the header's geometry: the path on a line of its own under the name, from the folder to the row's end;
+// a path too long for it shows its end (the first character cut, the last one inside), its text whole and in order
+const LONG = "/home/someone/work/clients/acme/a-rather-long-folder-name/nova-intelli";
+const HEAD_GEOMETRY = `(() => {
+  let head = document.querySelector("#sessions .s-row.active"); while (head && !head.classList.contains("proj-head")) head = head.previousElementSibling;
+  const path = head.querySelector(":scope > .proj-path"), bdi = path.querySelector("bdi"), text = bdi.firstChild;
+  const keep = text.data; text.data = ${JSON.stringify(LONG)};
+  const r = (n) => n.getBoundingClientRect(), p = r(path), name = r(head.querySelector(".proj-name")), folder = r(head.querySelector(".proj-folder"));
+  const ends = head.querySelector(".proj-more") || head.querySelector(".proj-plus"), range = document.createRange();
+  range.setStart(text, 0); range.setEnd(text, 1); const first = range.getBoundingClientRect();
+  range.setStart(text, text.length - 1); range.setEnd(text, text.length); const last = range.getBoundingClientRect();
+  const out = { below: p.top >= name.bottom - 1, left: Math.round(p.left + parseFloat(getComputedStyle(path).paddingLeft) - folder.left),
+    across: p.right >= r(ends).right - 1, overflows: path.scrollWidth > path.clientWidth, firstCut: first.left < p.left,
+    lastIn: last.right <= p.right + 1 && last.left >= p.left, whole: path.textContent === ${JSON.stringify(LONG)}, dir: bdi.dir,
+    height: Math.round(r(head).height), line: getComputedStyle(path).backgroundImage.includes("linear-gradient") };
+  text.data = keep;
+  return out;
+})()`;
 
 export default [
   {
@@ -35,6 +54,28 @@ export default [
         expect(m.lastSize.startsWith("1px 50%")).toBe(true); // └: the last row's line stops at its middle
         expect(await page.eval<string>(`document.querySelector("#sessions .proj-head .proj-folder").getAttribute("data-color") || ""`)).not.toBe("");
       } finally {
+        await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`);
+        await page.until(`document.getElementById("sessions").dataset.grouped === undefined`, "the Recent view again");
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "Projects view: the header's path is a line of its own under the name and shows its end (Stage 6.8i)",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await page.eval(`document.querySelector('.seg-btn[data-side="projects"]').click()`);
+      await page.until(`document.getElementById("sessions").dataset.grouped === "1" && document.querySelector("#sessions .s-row.active[data-tree]")`, "the Projects view");
+      const want = { below: true, left: 0, across: true, overflows: true, firstCut: true, lastIn: true, whole: true, dir: "ltr", line: true };
+      try {
+        for (const size of [null, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }]) {
+          if (size) await viewport(page, size, { until: `document.querySelector("#sessions .s-row.active[data-tree]")`, what: "the list at 390 px" });
+          const m = await page.eval<Record<string, unknown>>(HEAD_GEOMETRY);
+          expect([size ? 390 : "desktop", { ...m, height: undefined }]).toEqual([size ? 390 : "desktop", { ...want, height: undefined }]);
+          expect(m.height as number).toBeLessThanOrEqual(56); // two lines, no more
+        }
+      } finally {
+        await viewport(page, null);
         await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`);
         await page.until(`document.getElementById("sessions").dataset.grouped === undefined`, "the Recent view again");
       }

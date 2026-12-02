@@ -1011,9 +1011,21 @@ function sessionRow(s, now, depth = 0, tree = "") {
   return row;
 }
 /**
+ * (Stage 6.8i) A folder path that, too long for its box, loses its start, not its end ("…/clients/nova-intelli"): the
+ * box runs right to left (app.css .path-tail) and the path in it is an isolated left-to-right <bdi>, so its characters
+ * keep their order and its text (a copy, a screen reader) is the whole path.
+ */
+function pathTail(cls, text) {
+  const s = el("span", `${cls} path-tail`), b = el("bdi", "", text);
+  b.dir = "ltr";
+  s.append(b);
+  return s;
+}
+/**
  * A project group's header: the fold chevron (first, Stage 3.6g: its rows' tree line starts under it), a folder in the
- * project's color, name, ~/path (a click folds), "+" (a new session there), "⋯" (the project menu: settings, delete; not
- * on a stand-in group of a project no longer in the list).
+ * project's color, name (a click folds), "+" (a new session there), "⋯" (the project menu: settings, delete; not on a
+ * stand-in group of a project no longer in the list), and (Stage 6.8i) under them the ~/path, across the row from the
+ * folder, its end showing (a click folds too).
  */
 function projectHead(g) {
   const p = g.project, closed = closedProjects.has(p.id), name = projectLabel(p), down = p.available === false;
@@ -1024,7 +1036,6 @@ function projectHead(g) {
   folder.dataset.color = projectColor(p);
   lab.append(folder, el("span", "proj-name", name));
   if (p.host) lab.append(icon("remote", "proj-remote")); // (Stage 3.9f) an SSH remote project: its folder is on that host
-  if (p.display || p.path) lab.append(el("span", "proj-path", projectPlace(p)));
   if (down) lab.append(icon("triangle-alert", "proj-warn"));
   lab.title = `${p.path || name}${down ? ` · ${projectReasonText(p)}` : ""}`;
   lab.onclick = () => toggleProject(p.id);
@@ -1056,6 +1067,12 @@ function projectHead(g) {
     more.append(icon("more"));
     more.onclick = (e) => { e.stopPropagation(); openHeadMenu(known, more); };
     h.append(more);
+  }
+  if (p.display || p.path) { // (Stage 6.8i) its own line: the header's one line left the path a few characters
+    const path = pathTail("proj-path", projectPlace(p));
+    path.title = lab.title;
+    path.onclick = lab.onclick;
+    h.append(path);
   }
   return h;
 }
@@ -1506,7 +1523,7 @@ function openProjectMenu() {
     b.setAttribute("role", "menuitem");
     b.dataset.project = p.id;
     const txt = el("span", "proj-opt-text"), name = projectLabel(p);
-    txt.append(el("span", "proj-opt-name", name), el("span", "proj-opt-path", p.display || p.path));
+    txt.append(el("span", "proj-opt-name", name), pathTail("proj-opt-path", p.display || p.path)); // (Stage 6.8i) its end shows
     b.append(projSq(p), txt);
     if (p.available === false) { b.setAttribute("aria-disabled", "true"); b.title = t("project.unavailable", { reason: projectReasonText(p) }); b.append(icon("triangle-alert", "proj-warn")); }
     else { b.title = t("project.newSession", { name }); if (p.id === target) b.append(icon("check", "proj-opt-check")); }
