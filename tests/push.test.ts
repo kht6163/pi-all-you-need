@@ -24,6 +24,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { join } from "node:path";
 import { createGhChecks, createGhRunner, ghEnv } from "../src/github.ts";
 import { createGitHost, gitRemote, MIRROR_CONFIG, PushError } from "../src/git-host.ts";
+import { hostToolEnv } from "../src/host-shell.ts";
 import { registerSecret } from "../src/mask.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUSH_ENTRY_KIND, pushNoteText } from "../src/push.ts";
@@ -73,7 +74,9 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs });
+  const hostHome = join(tmp, "host-home"); // (Stage 7.1l) the commands' HOME: not the real one
+  mkdirSync(hostHome, { recursive: true, mode: 0o700 });
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   afterAll(() => runners.stop());
   const bin = join(tmp, "bin");
   mkdirSync(bin, { recursive: true });

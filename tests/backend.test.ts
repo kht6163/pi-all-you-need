@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BackendError, Backends, type Located, type PathKind, type ProjectBackend } from "../src/backend.ts";
 import { listFiles } from "../src/files.ts";
+import { hostToolEnv } from "../src/host-shell.ts";
 import { localLocate, localPathKind, localRepoAbove, ProjectRunners, type RunOptions, type RunResult } from "../src/project-runner.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { listTree } from "../src/tree.ts";
@@ -61,7 +62,9 @@ describe("a local project's runner is its backend", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs });
+  const hostHome = join(tmp, "host-home"); // (Stage 7.1l) the commands' HOME: not the real one
+  mkdirSync(hostHome, { recursive: true, mode: 0o700 });
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   afterAll(() => runners.stop());
   const P = join(tmp, "sbproj");
   mkdirSync(P, { recursive: true });

@@ -631,6 +631,39 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(bad).toEqual([]);
   });
 
+  test("(Stage 7.1l) every ProjectRunners a test builds gets a hostHome: without one its commands' HOME is os.homedir(), the real one (git reads the real ~/.gitconfig)", () => {
+    // AGENTS.md section 3: tests give the server and its commands no real HOME (6.3a-6.3e). Built here, so this file's
+    // own text has no call. A call's arguments run to its balanced ")" (a call written in a template string counts too).
+    const NEW = ["new", "ProjectRunners("].join(" ");
+    const calls = (text: string) => {
+      const out: string[] = [];
+      for (let at = text.indexOf(NEW); at >= 0; at = text.indexOf(NEW, at + 1)) {
+        let depth = 0, end = at + NEW.length - 1;
+        for (; end < text.length; end++) { if (text[end] === "(") depth++; else if (text[end] === ")" && --depth === 0) break; }
+        out.push(text.slice(at + NEW.length, end));
+      }
+      return out;
+    };
+    const lacking = (text: string) => calls(text).filter((args) => !/\bhostHome\b/.test(args)).length;
+    for (const [text, n] of [
+      [`${NEW}{ runDir, pgids: join(runDir, "pgids"), helperJs });`, 1], [`${NEW}{ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });`, 0],
+      [`${NEW}{ runDir, helperJs: join(run, "fs-helper.js"), hostHome: d });`, 0], [`${NEW}{ runDir, pgids: join(a, "b") }); x({ hostHome })`, 1],
+      [`${NEW}{ runDir })\n${NEW}{ runDir, hostHome })`, 1], [`${NEW}{ hostHomeDir })`, 1], ["no call", 0],
+    ] as const) expect([text, lacking(text)]).toEqual([text, n]);
+    const files: string[] = [];
+    const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (e.isFile() && /\.(ts|js|mjs)$/.test(e.name)) files.push(p); } };
+    walk(join(ROOT, "tests"));
+    let seen = 0;
+    const bad: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(f, "utf8");
+      seen += calls(text).length;
+      if (lacking(text)) bad.push(`${f.slice(ROOT.length + 1)}: ${lacking(text)}`);
+    }
+    expect(seen).toBeGreaterThan(5); // (the scan reaches tests/helpers and the fixtures)
+    expect(bad).toEqual([]);
+  });
+
   test("package.json test: the bun that ran it, --parallel with tests/timings.json and no pinned port, then the *.serial.test.ts files on their own", () => {
     const script: string = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts.test;
     const [par, ser] = script.split(" && ");

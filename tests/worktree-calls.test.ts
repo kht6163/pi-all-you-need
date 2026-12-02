@@ -15,6 +15,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { join } from "node:path";
 import type { ProjectBackend } from "../src/backend.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
+import { hostToolEnv } from "../src/host-shell.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import type { Project } from "../src/projects.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
@@ -112,7 +113,9 @@ describe("a local project", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs });
+  const hostHome = join(tmp, "host-home"); // (Stage 7.1l) the commands' HOME: not the real one
+  mkdirSync(hostHome, { recursive: true, mode: 0o700 });
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   afterAll(() => runners.stop());
 
   test("a new worktree session's calls, each phase timed; the log line's text", async () => {
