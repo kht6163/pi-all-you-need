@@ -3,7 +3,9 @@
 // through their seams:
 // - the win32 path flavor of the helper's confinement (path.win32 over a fake case-folding file system: case-insensitive
 //   containment, UNC / device paths, alternate data streams, reserved names and trailing dots refused);
-// - the OS adapters (macOS ps, Windows taskkill / Win32_Process / whoami) with fake runners;
+// - the OS adapters (macOS ps, Windows taskkill / Win32_Process / whoami) with fake runners; Windows never kills by the
+//   PID of a process that ended (Stage 6.9s, D374: no tree kill after the exit, a descendant only with the start time
+//   it was seen with, no walk below a PID another process holds), and runCommand telling the adapter which kill is which;
 // - the program a run starts (Stage 6.9r, D373): a bare name from PATH's absolute entries only, in the order libuv
 //   (Windows) or execvp (posix) looks, over a fake file system, and runCommand taking the host OS's rules;
 // - the cmd and PowerShell probes and their parser (Windows paths with blanks, cmd's \r\n), the platform and the bash
@@ -24,11 +26,12 @@ import {
   type HelperBundle, type HelperHost,
 } from "../src/ssh/helper-client.ts";
 import { authorizeKey, checkKeyLine, KeyError } from "../src/ssh/remote-keys.ts";
-import { darwinAdapter, LINUX, windowsAdapter, type OsAdapter, type OsRun } from "../src/ssh/remote-os.ts";
+import { darwinAdapter, LINUX, ticksOf, windowsAdapter, type OsAdapter, type OsRun, type Tracking } from "../src/ssh/remote-os.ts";
 import { checkRunParams, programFile, runCommand, type RunIo } from "../src/ssh/remote-run.ts";
 import { SSH_FRAME } from "../src/ssh/types.ts";
 import { absoluteWin32PathEntries } from "../src/search-path.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, sshCallEnv } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
@@ -153,25 +156,152 @@ describe("the OS adapters (§6.9): macOS ps, Windows taskkill / Win32_Process / 
     expect([gone.startTime(1), gone.groupOf(1)]).toEqual([undefined, undefined]);
   });
 
-  test("Windows: the tree kill with taskkill /T /F, then the descendants seen since (orphans included); CreationDate; Administrators", async () => {
-    let table = "100 1\n200 100\n300 200\n";
+  /** A Windows adapter over a fake process list (`table`: "pid parent start" lines, as the list script prints them). */
+  const fakeWindows = () => {
+    const box = { table: "", listFails: false, lists: 0 };
     const r = recorder((f, a) => {
-      if (f.endsWith("powershell.exe") && a.at(-1)!.startsWith("Get-CimInstance Win32_Process |")) return { status: 0, stdout: table };
+      if (f.endsWith("powershell.exe") && a.at(-1)!.startsWith("Get-CimInstance Win32_Process |")) { box.lists++; return box.listFails ? { status: 1, stdout: "" } : { status: 0, stdout: box.table }; }
       if (f.endsWith("powershell.exe")) return { status: 0, stdout: "2026-10-26T10:00:00.0000000+09:00\r\n" };
       if (f.endsWith("whoami.exe")) return { status: 0, stdout: "BUILTIN\\Administrators Alias S-1-5-32-544 Mandatory group\r\n" };
       return { status: 0, stdout: "" };
     });
     const w = windowsAdapter(r.run, "C:\\Windows", 10);
+    /** the next look done (a tick of track's) */
+    const look = async () => { const n = box.lists; await poll("a look at the process list", () => box.lists > n, { ms: 5000, every: 5 }); };
+    const kills = () => r.calls.filter(([f]) => f.endsWith("taskkill.exe")).map(([, a]) => a.join(" "));
+    return { box, r, w, look, kills };
+  };
+  const PROCESS_LIST = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToString('o') })\" }";
+  const T = (n: number) => `2026-10-26T10:00:${String(n).padStart(2, "0")}.0000000+09:00`;
+  const rows = (...r: string[]) => r.map((x) => `${x}\r\n`).join("");
+
+  test("Windows: the command by its PID while it is its own, then every process below it that is still itself (no taskkill /T); CreationDate; Administrators", async () => {
+    const { box, r, w, look, kills } = fakeWindows();
     expect([w.name, w.envSource, w.groupOf(100), w.startTime(100), w.isAdmin()]).toEqual(["windows", "process", 100, "2026-10-26T10:00:00.0000000+09:00", true]);
     expect(r.calls[0]).toEqual(["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=100").CreationDate.ToString('o')`]]);
-    const stop = w.track(100);
-    await Bun.sleep(60);
-    table = "100 1\n"; // 200 and 300 left the tree (their parent's parent link is gone): only the list remembers them
+    // 50 names the command's PID as its parent but is older than it: an earlier holder of that PID started it (a
+    // csrss.exe, an explorer.exe whose parent ended long ago) — never the command's; 400 has no CreationDate
+    box.table = rows(`100 1 ${T(10)}`, `200 100 ${T(12)}`, `300 200 ${T(13)}`, `400 300 `, `50 100 ${T(5)}`);
+    const tracked = w.track(100, () => T(10));
+    await look();
+    expect([...tracked.seen!]).toEqual([[200, T(12)], [300, T(13)]]);
+    // (Stage 6.9s, D374) 200 left the tree (its parent's link is gone) and lives; 300 ended and its PID is another
+    // process's now; 600 started since the last look: 200 and 600 are the command's, 300's PID and 50 are not
+    box.table = rows(`100 1 ${T(10)}`, `200 7 ${T(12)}`, `300 8 ${T(30)}`, `400 9 ${T(14)}`, `50 100 ${T(5)}`, `600 100 ${T(15)}`);
     r.calls.length = 0;
-    w.killTree(100);
-    stop();
-    expect(r.calls.filter(([f]) => f.endsWith("taskkill.exe")).map(([, a]) => a)).toEqual([["/T", "/F", "/PID", "100"], ["/F", "/PID", "200"], ["/F", "/PID", "300"]]);
+    w.killTree(100, { exited: false, start: T(10), tracked });
+    tracked.stop();
+    expect(kills()).toEqual(["/F /PID 100", "/F /PID 200", "/F /PID 600"]);
+    expect(r.calls.find(([f, a]) => f.endsWith("powershell.exe") && a.at(-1)!.startsWith("Get-CimInstance Win32_Process |"))?.[1].at(-1)).toBe(PROCESS_LIST);
     expect(windowsAdapter(() => ({ status: 0, stdout: "BUILTIN\\Users S-1-5-32-545" })).isAdmin()).toBe(false);
+    // the start times are ordered as instants (another offset, fewer digits, Z); a form without an offset is none
+    expect([ticksOf("2026-10-26T10:00:00.0000000+09:00")! < ticksOf("2026-10-26T01:00:00.0000001Z")!, ticksOf("2026-10-26T01:00:00.5Z")! === ticksOf("2026-10-26T03:00:00.5000000+02:00")!,
+      ticksOf("2026-10-26T10:00:00.0000000"), ticksOf("x")]).toEqual([true, true, undefined, undefined]);
+  });
+
+  test("(Stage 6.9s) Windows: never a taskkill by the PID of a process that ended, or by a PID another process holds", async () => {
+    // the command exited (node no longer holds its handle, its PID may be another's): not the command, what it left
+    const a = fakeWindows();
+    a.box.table = rows(`100 1 ${T(10)}`, `200 100 ${T(12)}`);
+    const ta = a.w.track(100, () => T(10));
+    await a.look();
+    a.r.calls.length = 0;
+    a.w.killTree(100, { exited: true, start: T(10), tracked: ta });
+    ta.stop();
+    expect(a.kills()).toEqual(["/F /PID 200"]);
+
+    // the command's PID taken by another process: what that one starts is not the command's (in a look or at the kill)
+    const b = fakeWindows();
+    b.box.table = rows(`100 1 ${T(10)}`, `200 100 ${T(12)}`);
+    const tb = b.w.track(100, () => T(10));
+    await b.look();
+    b.box.table = rows(`100 5 ${T(20)}`, `900 100 ${T(21)}`, `200 100 ${T(12)}`);
+    await b.look();
+    b.r.calls.length = 0;
+    b.w.killTree(100, { exited: true, start: T(10), tracked: tb });
+    tb.stop();
+    expect([[...tb.seen!.keys()], b.kills()]).toEqual([[200], ["/F /PID 200"]]);
+
+    // the command's PID held by no process: not walked below (a later holder that ended may have left children naming
+    // it) — unless its handle is held (it ended, the PID is still its own): then its orphans, not an older process
+    const c = fakeWindows();
+    c.box.table = rows(`200 100 ${T(12)}`, `210 200 ${T(13)}`, `55 100 ${T(3)}`);
+    const tc = c.w.track(100, () => T(10));
+    await c.look();
+    c.w.killTree(100, { exited: true, start: T(10), tracked: tc });
+    expect([tc.seen!.size, c.kills()]).toEqual([0, []]);
+    c.w.killTree(100, { exited: false, start: T(10), tracked: tc });
+    tc.stop();
+    expect(c.kills()).toEqual(["/F /PID 100", "/F /PID 200", "/F /PID 210"]);
+    // a held command whose PID the list shows with another start (its handle let go before its exit event?): not its own
+    const i = fakeWindows();
+    i.box.table = rows(`100 1 ${T(30)}`, `200 100 ${T(31)}`);
+    i.w.killTree(100, { exited: false, start: T(10) });
+    expect(i.kills()).toEqual([]);
+    // below the first level too: a child older than its own parent is not that parent's; one started in the same tick
+    // is; a loop in the parent links ends
+    const h = fakeWindows();
+    h.box.table = rows(`100 900 ${T(10)}`, `200 100 ${T(12)}`, `310 200 ${T(11)}`, `320 200 ${T(12)}`, `900 100 ${T(15)}`);
+    const th = h.w.track(100, () => T(10));
+    await h.look();
+    th.stop();
+    expect([...th.seen!.keys()]).toEqual([200, 320, 900]);
+    // an ended command nothing was seen below: no look at all (a run's end costs no PowerShell), no kill
+    const n = fakeWindows();
+    n.box.table = rows(`200 100 ${T(12)}`);
+    n.w.killTree(100, { exited: true, start: T(10), tracked: { stop: () => {}, seen: new Map() } });
+    expect([n.box.lists, n.kills()]).toEqual([0, []]);
+
+    // the command's own start not known: nothing is taken below its PID in a look; at a kill while it runs the list's
+    // start for its PID is its own (the handle is held)
+    const d = fakeWindows();
+    d.box.table = rows(`100 1 ${T(10)}`, `200 100 ${T(12)}`);
+    const td = d.w.track(100, () => undefined);
+    await Bun.sleep(40); // ("nothing happens": a fixed wait, coding rules §1)
+    expect([d.box.lists, td.seen!.size]).toEqual([0, 0]);
+    d.w.killTree(100, { exited: true, tracked: td });
+    d.w.killTree(100, { exited: false, tracked: td });
+    td.stop();
+    expect(d.kills()).toEqual(["/F /PID 100", "/F /PID 200"]);
+
+    // the list not readable at the kill: the command itself while its handle is held, nothing by a PID alone
+    const e = fakeWindows();
+    e.box.table = rows(`100 1 ${T(10)}`, `200 100 ${T(12)}`);
+    const te = e.w.track(100, () => T(10));
+    await e.look();
+    e.box.listFails = true;
+    e.w.killTree(100, { exited: true, start: T(10), tracked: te });
+    expect(e.kills()).toEqual([]);
+    e.w.killTree(100, { exited: false, start: T(10), tracked: te });
+    te.stop();
+    expect(e.kills()).toEqual(["/F /PID 100"]);
+
+    // two commands of one helper with the same PID (the first ended, the next got it): each kill takes its own look's
+    const f = fakeWindows();
+    f.box.table = rows(`100 1 ${T(10)}`, `200 100 ${T(12)}`);
+    const first = f.w.track(100, () => T(10));
+    await f.look();
+    f.box.table = rows(`100 1 ${T(20)}`, `300 100 ${T(21)}`, `200 7 ${T(12)}`);
+    const next = f.w.track(100, () => T(20));
+    await f.look();
+    f.r.calls.length = 0;
+    f.w.killTree(100, { exited: true, start: T(10), tracked: first });
+    expect(f.kills()).toEqual(["/F /PID 200"]);
+    f.r.calls.length = 0;
+    f.w.killTree(100, { exited: false, start: T(20), tracked: next });
+    first.stop(); next.stop();
+    expect(f.kills()).toEqual(["/F /PID 100", "/F /PID 300"]);
+
+    // the reaper (no handle): the command by its PID only while the list shows it with the pidfile's start (the same
+    // instant with another offset is the same); another start there, or none: nothing
+    const g = fakeWindows();
+    g.box.table = rows(`100 1 2026-10-26T01:00:10.0000000Z`, `200 100 ${T(12)}`);
+    g.w.killTree(100, { start: T(10) });
+    g.box.table = rows(`100 1 ${T(30)}`, `200 100 ${T(31)}`);
+    g.w.killTree(100, { start: T(10) });
+    g.box.table = rows(`200 100 ${T(12)}`);
+    g.w.killTree(100, { start: T(10) });
+    expect(g.kills()).toEqual(["/F /PID 100", "/F /PID 200"]);
   });
 });
 
@@ -194,6 +324,37 @@ function runIo() {
   };
   return { io, out };
 }
+
+describe("runCommand and the OS adapter (Stage 6.9s, D374): the kill says whether the command exited; the tracker gets its start", () => {
+  test("a kill while it runs says not exited, the one after its exit says exited, both with the pidfile's start and this run's tracking", async () => {
+    mkdirSync(join(tmp, "run-kills"), { recursive: true });
+    const root = realpathSync(join(tmp, "run-kills"));
+    const calls: string[] = [];
+    let startSeen: (() => string | undefined) | undefined;
+    let started: string | undefined;
+    let tracking: Tracking | undefined;
+    let stopped = 0;
+    const os: OsAdapter = {
+      ...LINUX,
+      startTime: (pid) => (started = LINUX.startTime(pid)),
+      killTree: (pid, o) => { calls.push(`kill exited=${o?.exited === true} start=${o?.start === started} own=${o?.tracked === tracking}`); LINUX.killTree(pid, o); },
+      track: (pid, start) => { startSeen = start; tracking = { stop: () => { stopped++; } }; return tracking; },
+    };
+    const params = (argv: string[], timeoutMs: number) => {
+      const v = checkRunParams({ argv, cwd: [], root, stdin: false, timeoutMs, maxBytes: 4096, keepTail: false, nonce: "1".repeat(32), serverId: "srv-os" });
+      if (!v.ok) throw new Error(v.message);
+      return v.value;
+    };
+    const done = runIo();
+    await runCommand(params(["true"], 20_000), done.io, os, tmp);
+    expect([done.out.exit?.code, calls, stopped]).toEqual([0, ["kill exited=true start=true own=true"], 1]);
+    expect([typeof started, startSeen?.()]).toEqual(["string", started]);
+    calls.length = 0;
+    const slow = runIo();
+    await runCommand(params(["sleep", "30"], 300), slow.io, os, tmp); // killed by its timeout while it runs
+    expect([slow.out.exit?.timedOut, calls[0], calls.at(-1), stopped]).toEqual([true, "kill exited=false start=true own=true", "kill exited=true start=true own=true", 2]);
+  });
+});
 
 describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's absolute entries, never the project folder", () => {
   /** programFile over a fake file system: the paths `files` names exist (as files), every other is missing. */

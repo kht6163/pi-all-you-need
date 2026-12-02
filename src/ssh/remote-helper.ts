@@ -202,7 +202,7 @@ export function reapDir(dir: string, os: OsAdapter, prefix = ""): { killed: numb
       const r = JSON.parse(readFileSync(file, "utf8"));
       const pid = Number(r?.pid);
       if (Number.isInteger(pid) && pid > 1 && r.pgid === pid && typeof r.start === "string" && os.startTime(pid) === r.start && os.groupOf(pid) === pid) {
-        os.killTree(pid);
+        os.killTree(pid, { start: r.start }); // (Stage 6.9s: Windows kills it by its PID only while the list shows that start)
         killed++;
       }
     } catch { /* unreadable: removed */ }

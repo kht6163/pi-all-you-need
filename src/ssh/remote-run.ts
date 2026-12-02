@@ -211,19 +211,25 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
   }
   io.send(SSH_FRAME.ready, json({ ok: true }));
   const pid = child.pid;
-  const untrack = pid !== undefined ? os.track(pid) : () => {};
+  // (Stage 6.9s, D374) the start time, read while node holds the command's handle (its PID still its own): the
+  // pidfile's, and what the Windows tracker checks the PID against
+  let start: string | undefined;
+  const tracked = pid !== undefined ? os.track(pid, () => start) : undefined;
   const pidDir = `${home}/.cache/piayn/${p.serverId}/run`;
   const pidFile = `${pidDir}/${p.nonce}.json`;
   if (pid !== undefined) {
+    start = os.startTime(pid);
     try {
       mkdirSync(pidDir, { recursive: true, mode: 0o700 });
-      writeFileSync(pidFile, json({ pid, pgid: pid, start: os.startTime(pid) ?? null }), { mode: 0o600 });
+      writeFileSync(pidFile, json({ pid, pgid: pid, start: start ?? null }), { mode: 0o600 });
     } catch { /* no pidfile: the watchdog still kills it; only the reaper cannot */ }
   }
 
   let killed = false, timedOut = false, truncated = false, exited = false;
   let code: number | null = null, signal: string | null = null;
-  const kill = () => { if (pid !== undefined) { killed ||= !exited; os.killTree(pid); } };
+  // (Stage 6.9s) `exited`: node has let the command's handle go, its PID may be another process's (Windows: no taskkill
+  // by it); `tracked`: this command's own look at its descendants (another command in this helper may get its PID)
+  const kill = () => { if (pid !== undefined) { killed ||= !exited; os.killTree(pid, { exited, start, tracked }); } };
 
   // ---- output ------------------------------------------------------------------------------------------------
   const sent = { stdout: 0, stderr: 0 };
@@ -324,7 +330,7 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
     onEnded = () => { clearTimeout(t); r(); };
   });
   await grace(SSH_LIMITS.exitGraceMs);
-  if (pid !== undefined) os.killTree(pid); // whatever the command left behind in its group
+  if (pid !== undefined) os.killTree(pid, { exited: true, start, tracked }); // whatever the command left behind in its group
   await grace(SSH_LIMITS.exitGraceMs);
   child.stdout?.destroy(); child.stderr?.destroy();
   clearTimeout(timer); clearTimeout(idle);
@@ -336,7 +342,7 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
       sendChunked(typeOf(s), all);
     }
   }
-  untrack();
+  tracked?.stop();
   if (pid !== undefined) { try { rmSync(pidFile, { force: true }); } catch {} }
   const exit: SshRunExit = { code: killed ? null : code, signal: killed ? "SIGKILL" : signal, truncated, timedOut };
   io.finish(SSH_FRAME.exit, json(exit));
