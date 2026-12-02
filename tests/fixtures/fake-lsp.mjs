@@ -12,7 +12,11 @@
 //    open: what the server saw (initialize's options and folders, its folders now, the open documents, its env, cwd, argv);
 //  - (Stage 7.2a, D381) with a .env in its folder: its PIAYN_PROBE* variables, its execArgv, and those of one child of
 //    its own runtime started there (process.execPath -e, as typescript-language-server starts tsserver: the child's
-//    own arguments, the folder and the environment passed on) — tests/lsp-env.test.ts.
+//    own arguments, the folder and the environment passed on) — tests/lsp-env.test.ts;
+//  - (Stage 7.4e, D385) with a .lsp-env-probe in its folder: the runtime variables it got that name files or folders
+//    (RUNTIME_VARS), and it runs there what a real server may: a child of its own runtime that requires a module it may
+//    lack (NODE_PATH's entries are searched for it), and python3 -c with basedpyright's sys.path script (as basedpyright
+//    does: no -I, the project's folder) — tests/lsp-runtime-env.test.ts.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 const probe = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith("PIAYN_PROBE")).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -22,6 +26,17 @@ const probes = existsSync(".env") ? (() => {
   let child = null;
   try { child = JSON.parse(r.stdout); } catch {}
   return { probe: probe(process.env), execArgv: process.execArgv, child };
+})() : {};
+const RUNTIME_VARS = ["NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "PYTHONSTARTUP", "NODE_COMPILE_CACHE", "NODE_EXTRA_CA_CERTS", "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "OPENSSL_CONF", "GCONV_PATH", "XDG_CACHE_HOME"];
+// (basedpyright's FullAccessHost getPythonSearchPaths script, as it runs it)
+const PY_SYS_PATH = 'import os, os.path, sys\nnormalize = lambda p: os.path.normcase(os.path.normpath(p))\ncwd = normalize(os.getcwd())\norig_sys_path = [p for p in sys.path if p != ""]\nsys.path[:] = [p for p in sys.path if p != "" and normalize(p) != cwd]\nimport json\njson.dump(dict(path=orig_sys_path, prefix=sys.prefix), sys.stdout)';
+const runtimeProbe = existsSync(".lsp-env-probe") ? (() => {
+  const vars = Object.fromEntries(RUNTIME_VARS.map((k) => [k, process.env[k] ?? null]));
+  spawnSync(process.execPath, ["-e", 'try { require("hijack"); } catch {}'], { timeout: 20_000 });
+  const py = spawnSync("python3", ["-c", PY_SYS_PATH], { encoding: "utf8", timeout: 20_000 });
+  // (which python that was: -I reads none of the variables)
+  const ver = spawnSync("python3", ["-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], { encoding: "utf8", timeout: 20_000 });
+  return { runtimeVars: vars, python: py.error ? null : py.status, pythonVersion: ver.error ? null : ver.stdout.trim() };
 })() : {};
 const docs = new Map();
 let init = null, folders = [];
@@ -56,7 +71,7 @@ const publish = (uri) => setTimeout(() => {
   });
   send({ method: "textDocument/publishDiagnostics", params: { uri, diagnostics } });
 }, 20);
-const save = () => writeFileSync(".fake-lsp-state.json", JSON.stringify({ init, folders, open: [...docs.keys()], env: { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH }, cwd: process.cwd(), argv: process.argv.slice(1), ...probes }));
+const save = () => writeFileSync(".fake-lsp-state.json", JSON.stringify({ init, folders, open: [...docs.keys()], env: { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH }, cwd: process.cwd(), argv: process.argv.slice(1), ...probes, ...runtimeProbe }));
 const handle = (m) => {
   const p = m.params;
   switch (m.method) {

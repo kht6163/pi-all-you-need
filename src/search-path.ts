@@ -6,7 +6,9 @@
 // src/service.ts is a leaf module (bin/piayn.ts loads it before any home exists), and the remote helper bundles it.
 // (Stage 7.1m, D380) ownCommandEnv: the environment of what piayn starts for itself in a project's folder carries
 // only those entries too (and its loader's and git's paths likewise), so what THAT starts by name (git's filter
-// drivers, git-<sub>, a /bin/sh script's tar) or loads is not looked up in the project either.
+// drivers, git-<sub>, a /bin/sh script's tar) or loads is not looked up in the project either; (Stage 7.4e, D385) and
+// so do the runtimes' variables the language servers' node, bun and python read files by (RUNTIME_LISTS,
+// RUNTIME_PATHS, NODE_OPTIONS' NODE_HEAP_OPTION).
 
 /** PATH's absolute entries, each once, in their order; `keep` drops more (a control character in a value written out). */
 export function absolutePathEntries(path: string | undefined, keep: (dir: string) => boolean = () => true): string[] {
@@ -62,6 +64,38 @@ export const LOADER_LISTS = ["LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT", "DYLD_
 export const GIT_PATHS = ["GIT_EXEC_PATH", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"] as const;
 /** (Stage 7.1m, D380) A shell's start files (bash -c reads $BASH_ENV; an interactive sh $ENV): never piayn's own commands'. */
 export const SHELL_START_FILES = ["BASH_ENV", "ENV"] as const;
+/**
+ * (Stage 7.4e, D385) The lists of folders the runtimes (a language server's, the C library under them) read modules,
+ * libraries or certificates from: node's and bun's NODE_PATH (a module a server requires and does not find beside it),
+ * python's PYTHONPATH (basedpyright runs `python3 -c` without -I in the project's folder: site.py imports a
+ * sitecustomize from there, an entry's json.py hides the stdlib's), glibc's GCONV_PATH (iconv's modules, dlopen'd: git
+ * converting a commit's encoding) and LOCPATH, OpenSSL's SSL_CERT_DIR. An entry that is not absolute is the folder the
+ * runtime runs in (python: an empty one too).
+ */
+export const RUNTIME_LISTS = ["NODE_PATH", "PYTHONPATH", "GCONV_PATH", "LOCPATH", "SSL_CERT_DIR"] as const;
+/**
+ * (Stage 7.4e, D385) The single files and folders the runtimes read code or trust from (PYTHONHOME prefix[:exec_prefix]):
+ * a relative one is in the folder the runtime runs in — python's stdlib (encodings, site) read from there, a user base's
+ * .pth files run, a pycache prefix's .pyc files loaded; node's compile cache and extra CA certificates; OpenSSL's
+ * configuration (node reads OPENSSL_CONF at its start: an engine's or a provider's library, dlopen'd), modules and
+ * engines folders, certificate file; bun's transpiler cache (its compiled output of a large file, run in its place; ""
+ * and "0" turn it off); the XDG base folders (the spec has a relative one ignored; tsserver's typings cache, where npm
+ * runs, is XDG_CACHE_HOME's) and HOME itself (node's ~/.node_modules, python's ~/.local; sshd's is absolute, a login
+ * profile could make it otherwise).
+ */
+export const RUNTIME_PATHS = [
+  "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "NODE_COMPILE_CACHE", "NODE_EXTRA_CA_CERTS", "OPENSSL_CONF", "OPENSSL_MODULES",
+  "OPENSSL_ENGINES", "SSL_CERT_FILE", "BUN_RUNTIME_TRANSPILER_CACHE_PATH", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "HOME",
+] as const;
+/** (Stage 7.4e) A RUNTIME_PATHS value that names no file: bun's transpiler cache turned off. */
+const NOT_A_PATH: Record<string, readonly string[]> = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: ["", "0"] };
+/**
+ * (Stage 7.4e, D385) The only words of NODE_OPTIONS piayn's own commands keep: the heap's sizes (V8's, which node takes
+ * from NODE_OPTIONS, `_` or `-`), a number given with "=". Everything else goes: --require / -r, --import, --loader,
+ * --env-file and the like load a file or a module named relative to the folder node runs in (a module's name too: the
+ * project's node_modules), and such a flag's value may be the next word.
+ */
+export const NODE_HEAP_OPTION = /^--max[-_](?:old|semi)[-_]space[-_]size=\d{1,9}$/;
 
 /**
  * (Stage 7.1m, D380) The environment of a command piayn starts for itself in a project's folder (on an SSH host:
@@ -70,11 +104,16 @@ export const SHELL_START_FILES = ["BASH_ENV", "ENV"] as const;
  * git-<sub>, a credential helper, a /bin/sh script's tar or mkdir, a language server's cargo) or loads is looked up in
  * that folder through an empty, "." or relative entry. posix: PATH's absolutePathEntries, joined by ":" (none left, or
  * no PATH: FALLBACK_PATH); LOADER_LISTS keep their absolute entries (none left: the variable goes); a GIT_PATHS value
- * that is not absolute goes; SHELL_START_FILES go. Windows: absoluteWin32PathEntries of the PATH node passes on (any
- * spelling: the first in sort order, as remote-run.ts pathOf; the other spellings go; none: `parentPath`, the helper's
- * own, which libuv would copy into an environment without one), an entry holding ";" or a quote dropped (Git for
- * Windows and MSYS2 split PATH at ";" without reading quotes), none left: an empty PATH; and
- * NoDefaultCurrentDirectoryInExePath set (CreateProcess, cmd, Go 1.19+, libuv 1.48+ then never look in the folder
+ * that is not absolute goes; SHELL_START_FILES go; (Stage 7.4e, D385) RUNTIME_LISTS keep their absolute entries (none
+ * left: the variable goes), a RUNTIME_PATHS value goes unless it is absolute (PYTHONHOME: each of its ":" parts) or
+ * names no file (NOT_A_PATH), and NODE_OPTIONS keeps only its NODE_HEAP_OPTION words, written anew one blank apart (none: it goes) —
+ * never a word of it parsed as node would, so what reaches node is these words whatever the rest was. (bun reads no NODE_OPTIONS; a language server's
+ * BUN_OPTIONS is the server's, src/lsp/servers.ts lspRuntime; python -c reads no PYTHONSTARTUP.) Windows (no language
+ * server runs there, src/ssh/remote.ts lspHost: the runtimes' variables stay as they are): absoluteWin32PathEntries of
+ * the PATH node passes on (any spelling: the first in sort order, as remote-run.ts pathOf; the other spellings go;
+ * none: `parentPath`, the helper's own, which libuv would copy into an environment without one), an entry holding ";"
+ * or a quote dropped (Git for Windows and MSYS2 split PATH at ";" without reading quotes), none left: an empty PATH;
+ * and NoDefaultCurrentDirectoryInExePath set (CreateProcess, cmd, Go 1.19+, libuv 1.48+ then never look in the folder
  * first; only its presence counts). The rest of the environment is kept as it is.
  */
 export function ownCommandEnv(env: Record<string, string | undefined>, o: { win: boolean; parentPath?: string }): Record<string, string | undefined> {
@@ -89,6 +128,19 @@ export function ownCommandEnv(env: Record<string, string | undefined>, o: { win:
     }
     for (const k of GIT_PATHS) if (env[k] !== undefined && !env[k]!.startsWith("/")) delete out[k];
     for (const k of SHELL_START_FILES) delete out[k];
+    for (const k of RUNTIME_LISTS) {
+      if (env[k] === undefined) continue;
+      const kept = absolutePathEntries(env[k]).join(":");
+      if (kept) out[k] = kept; else delete out[k];
+    }
+    for (const k of RUNTIME_PATHS) {
+      const v = env[k];
+      if (v !== undefined && !NOT_A_PATH[k]?.includes(v) && !(k === "PYTHONHOME" ? v.split(":") : [v]).every((p) => p.startsWith("/"))) delete out[k];
+    }
+    if (env.NODE_OPTIONS !== undefined) {
+      const kept = env.NODE_OPTIONS.split(/\s+/).filter((w) => NODE_HEAP_OPTION.test(w)).join(" ");
+      if (kept) out.NODE_OPTIONS = kept; else delete out.NODE_OPTIONS;
+    }
     return out;
   }
   const keys = Object.keys(env).filter((k) => k.toUpperCase() === "PATH").sort();

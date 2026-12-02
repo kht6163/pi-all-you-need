@@ -824,7 +824,15 @@ bash, `!` commands and goal checks get that account's login environment as it is
 language servers there get only the absolute entries of its `PATH` and of the loader's library lists
 (`LD_LIBRARY_PATH` and the like), git's `GIT_EXEC_PATH`, `GIT_CONFIG_GLOBAL` and `XDG_CONFIG_HOME` only when absolute,
 and no `BASH_ENV` (since Stage 7.1m), so a repository's own `git-lfs`, `tar` or library is not found through an
-empty, `.` or relative entry when piayn looks (a program only such an entry reaches is not found by them). A language
+empty, `.` or relative entry when piayn looks (a program only such an entry reaches is not found by them). The same
+goes for what the language servers' Node, Bun and Python (and the C library under them) read there (since Stage
+7.4e): `NODE_PATH`, `PYTHONPATH`, `GCONV_PATH`, `LOCPATH` and `SSL_CERT_DIR` keep their absolute entries; `HOME`, the
+`XDG_*_HOME` folders, `PYTHONHOME`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`, `NODE_COMPILE_CACHE`,
+`NODE_EXTRA_CA_CERTS`, `OPENSSL_CONF`, `OPENSSL_MODULES`, `OPENSSL_ENGINES`, `SSL_CERT_FILE` and
+`BUN_RUNTIME_TRANSPILER_CACHE_PATH` stay only when absolute; and `NODE_OPTIONS` keeps only its heap sizes
+(`--max-old-space-size=N`, `--max-semi-space-size=N`), so an account's `PYTHONPATH=.` or `NODE_OPTIONS=--require ./x`
+does not run a project's `sitecustomize.py` or `x` in its language servers; your own commands keep them as they are.
+(A local project's commands get none of the server's variables.) A language
 server, here or there, runs in the project's folder and runs the project's own code as an editor's would, on purpose
 (the owner's decision, D381): the project's TypeScript (`node_modules/typescript`), a `.venv`'s Python, Rust build
 scripts and proc macros, and Bun's `bunfig.toml` with its `preload`. It reads none of the project's `.env` files
