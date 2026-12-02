@@ -7,10 +7,13 @@
 //   No value a user or an agent wrote is in it.
 // - the program: /usr/bin/<name>, else /bin/<name> (where systemd puts them; merged /usr has both), not PATH's: the
 //   supervisor's PATH is the unit's copy of the installing shell's, whose ~/.local/bin or ~/.bun/bin hold what any
-//   program of the account (an agent's command) wrote, and the CLI wants the systemd it talks to. PIAYN_SYSTEMCTL /
-//   PIAYN_JOURNALCTL (an absolute path) name another, as PIAYN_GH names gh: tests give the fake
+//   program of the account (an agent's command) wrote, and the CLI wants the systemd it talks to. For the CLI,
+//   PIAYN_SYSTEMCTL / PIAYN_JOURNALCTL (an absolute path) name another, as PIAYN_GH names gh: tests give the fake
 //   (tests/fixtures/fake-systemctl through tests/helpers/systemctl.ts), and every test server and CLI run of the test
-//   helpers has /nonexistent ones (tests/helpers/server.ts NO_SYSTEMCTL).
+//   helpers has /nonexistent ones (tests/helpers/server.ts NO_SYSTEMCTL). (Stage 6.9k, D371) The supervisor's restart
+//   (restartOwnUnit) never follows them: its environment is the unit's, which an Environment= of a drop-in (systemctl
+//   --user edit) sets, and a variable there must not choose the program the server's side runs; its tests give the
+//   folders to look in as an argument instead.
 // - the environment: made (ctlEnv): PATH /usr/bin:/bin, the user manager's bus (XDG_RUNTIME_DIR,
 //   DBUS_SESSION_BUS_ADDRESS: systemctl --user reaches the manager through them and nothing else — without both it
 //   cannot, which is what a test's cleaned environment relies on), the account, the locale and the terminal.
@@ -74,7 +77,9 @@ export type SystemctlCall =
   | { verb: "start" | "stop" | "reset-failed" | "is-active" | "is-enabled"; unit: string }
   | { verb: "restart"; unit: string; noBlock?: boolean }
   | { verb: "show"; unit: string; props: readonly ShowProp[] }
-  | { verb: "status"; unit: string; lines?: number };
+  | { verb: "status"; unit: string; lines?: number }
+  /** (Stage 6.9k) the files systemd loaded the unit from, its file and drop-ins, as they are now ("# <path>" before each) */
+  | { verb: "cat"; unit: string };
 
 const lineCount = (n: number) => {
   if (!Number.isSafeInteger(n) || n < 0 || n > 100_000) throw new CtlError(`a line count from 0 to 100000 (got ${n})`);
@@ -93,6 +98,7 @@ export function systemctlArgs(c: SystemctlCall): string[] {
       return ["--user", "show", unitOf(c.unit), ...c.props.flatMap((p) => ["-p", p])];
     }
     case "status": return ["--user", "status", unitOf(c.unit), "--no-pager", ...(c.lines === undefined ? [] : ["-n", lineCount(c.lines)])];
+    case "cat": return ["--user", "cat", unitOf(c.unit), "--no-pager"];
   }
   throw new CtlError(`systemctl ${String((c as any)?.verb).slice(0, 40)} is not one piayn runs`);
 }
@@ -106,6 +112,9 @@ export function journalctlArgs(c: JournalctlCall): string[] {
 
 const isFile = (f: string) => { try { return statSync(f).isFile(); } catch { return false; } };
 
+/** The program in the first of `dirs` that has it, else undefined. */
+const installed = (p: CtlProgram, dirs: readonly string[]) => dirs.map((d) => join(d, p)).find(isFile);
+
 /** The program to run: PIAYN_SYSTEMCTL / PIAYN_JOURNALCTL (absolute) when set, else /usr/bin's or /bin's, else undefined. */
 export function ctlProgram(p: CtlProgram, env: Record<string, string | undefined>): string | undefined {
   const named = env[CTL_OVERRIDE[p]];
@@ -113,8 +122,7 @@ export function ctlProgram(p: CtlProgram, env: Record<string, string | undefined
     if (!isAbsolute(named) || CONTROL.test(named)) throw new CtlError(`${CTL_OVERRIDE[p]} must be an absolute path`);
     return named;
   }
-  for (const d of CTL_DIRS) if (isFile(join(d, p))) return join(d, p);
-  return undefined;
+  return installed(p, CTL_DIRS);
 }
 
 /** The environment systemctl and journalctl get: PATH /usr/bin:/bin and CTL_ENV_PASS's that are set (no control character). */
@@ -155,13 +163,15 @@ async function capped(s: ReadableStream<Uint8Array> | undefined): Promise<string
   return text.slice(0, CTL_OUTPUT_MAX);
 }
 
-async function run(p: CtlProgram, argv: string[], o: CtlOptions): Promise<CtlResult> {
+async function run(p: CtlProgram, argv: string[], o: CtlOptions, dirs?: readonly string[]): Promise<CtlResult> {
   let file: string | undefined;
-  try { file = ctlProgram(p, o.env); } catch (e: any) { return { code: 127, out: "", err: e.message, missing: true }; }
-  if (!file) return { code: 127, out: "", err: `${p} is not in ${CTL_DIRS.join(" or ")}: is this a systemd system?`, missing: true };
+  try { file = dirs ? installed(p, dirs) : ctlProgram(p, o.env); } catch (e: any) { return { code: 127, out: "", err: e.message, missing: true }; }
+  if (!file) return { code: 127, out: "", err: `${p} is not in ${(dirs ?? CTL_DIRS).join(" or ")}: is this a systemd system?`, missing: true };
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([file, ...argv], { env: ctlEnv(o.env), cwd: "/", stdin: "ignore", stdout: o.inherit ? "inherit" : "pipe", stderr: o.inherit ? "inherit" : "pipe" });
+    // (Stage 6.9k) what piayn reads has no colours, whatever SYSTEMD_COLORS the terminal's user set
+    const env = o.inherit ? ctlEnv(o.env) : { ...ctlEnv(o.env), SYSTEMD_COLORS: "0" };
+    proc = Bun.spawn([file, ...argv], { env, cwd: "/", stdin: "ignore", stdout: o.inherit ? "inherit" : "pipe", stderr: o.inherit ? "inherit" : "pipe" });
   } catch (e: any) {
     return { code: 127, out: "", err: `could not run ${file}: ${e?.code ?? e?.message ?? e}`, missing: true };
   }
@@ -184,6 +194,16 @@ async function run(p: CtlProgram, argv: string[], o: CtlOptions): Promise<CtlRes
 /** Runs systemctl with the call's argv (systemctlArgs). Never throws for what systemctl does: see the result. */
 export function runSystemctl(c: SystemctlCall, o: CtlOptions): Promise<CtlResult> {
   return run("systemctl", systemctlArgs(c), o);
+}
+
+/**
+ * (Stage 6.7e, D363) The supervisor's restart of its own unit (`systemctl --user --no-block restart <unit>`), the one
+ * systemctl the server's side runs. (Stage 6.9k, D371) The program is /usr/bin's or /bin's (`dirs`: a test's folders),
+ * never PIAYN_SYSTEMCTL's: see the head of this file.
+ */
+export async function restartOwnUnit(unit: string, o: { env: Record<string, string | undefined>; dirs?: readonly string[] }): Promise<{ ok: true } | { ok: false; why: string }> {
+  const r = await run("systemctl", systemctlArgs({ verb: "restart", unit, noBlock: true }), { env: o.env }, o.dirs ?? CTL_DIRS);
+  return r.code === 0 ? { ok: true } : { ok: false, why: r.missing ? r.err : `systemctl exit ${r.code}${r.err.trim() ? `: ${r.err.trim().split("\n").at(-1)}` : ""}` };
 }
 
 /** Runs journalctl with the call's argv (journalctlArgs). */

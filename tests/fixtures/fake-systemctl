@@ -7,6 +7,8 @@
 #   unitdir                 the folder its daemon-reload reads units from (one line; the test's unit folder, or another
 #                           to play a manager whose XDG_CONFIG_HOME differs)
 #   units/<u>.fragment      a loaded unit: its file (written by daemon-reload)
+#   units/<u>.dropins       its drop-ins as daemon-reload found them: <unitdir>/<u>.d/*.conf, one a line (Stage 6.9k; cat
+#                           prints the fragment, then each, as systemctl cat does)
 #   units/<u>.active        active | inactive | failed | auto-restart (none: inactive)
 #   units/<u>.enabled       there when enabled
 #   units/<u>.starts        how many times it was started (MainPID is 40000 + that, or the server's below)
@@ -83,10 +85,24 @@ start() {
 }
 case $verb in
   daemon-reload)
-    rm -f "$S"/units/*.needreload
+    rm -f "$S"/units/*.needreload "$S"/units/*.dropins
     for g in "$S"/units/*.fragment; do [ -e "$g" ] || continue; [ -f "$(cat "$g")" ] || rm -f "$g"; done
     dir="$(cat "$S/unitdir" 2>/dev/null)"
-    for g in "$dir"/*.service; do [ -f "$g" ] || continue; echo "$g" > "$S/units/$(basename "$g").fragment"; done
+    for g in "$dir"/*.service; do
+      [ -f "$g" ] || continue
+      n=$(basename "$g"); echo "$g" > "$S/units/$n.fragment"
+      for d in "$dir/$n.d"/*.conf; do [ -f "$d" ] && echo "$d" >> "$S/units/$n.dropins"; done
+    done
+    exit 0;;
+  cat)
+    # (systemctl cat: "# <file>" and the file, a blank line between files; the fragment, then its drop-ins)
+    loaded || { echo "No files found for $u." >&2; exit 1; }
+    first=1
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      [ -n "$first" ] || echo; first=
+      echo "# $g"; cat "$g"
+    done < <(cat "$U.fragment"; cat "$U.dropins" 2>/dev/null)
     exit 0;;
   show)
     # (Name=value lines, in an order of the fake's own: as systemd's, not the order asked)

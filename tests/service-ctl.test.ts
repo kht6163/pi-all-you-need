@@ -5,9 +5,9 @@
 // that does not exist (piayn-test-net-<TAG>.service) is active, which reads nothing of anyone's even if it could. Run:
 //   bun test tests/service-ctl.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CTL_DIRS, CTL_ENV_PASS, ctlEnv, ctlProgram, journalctlArgs, runJournalctl, runSystemctl, serviceUnit, SERVICE_UNIT, showValues, systemctlArgs, type SystemctlCall } from "../src/service-ctl.ts";
+import { CTL_DIRS, CTL_ENV_PASS, ctlEnv, ctlProgram, journalctlArgs, restartOwnUnit, runJournalctl, runSystemctl, serviceUnit, SERVICE_UNIT, showValues, systemctlArgs, type SystemctlCall } from "../src/service-ctl.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { NO_SESSION, NO_SYSTEMCTL, piaynCli, serverEnv } from "./helpers/server.ts";
 import { fakeSystemd } from "./helpers/systemctl.ts";
@@ -34,6 +34,7 @@ describe("the argv", () => {
       [{ verb: "show", unit: u, props: ["ActiveState", "SubState"] }, "--user show piayn.service -p ActiveState -p SubState"],
       [{ verb: "status", unit: u }, "--user status piayn.service --no-pager"],
       [{ verb: "status", unit: u, lines: 0 }, "--user status piayn.service --no-pager -n 0"],
+      [{ verb: "cat", unit: u }, "--user cat piayn.service --no-pager"],
     ];
     for (const [c, want] of shapes) expect([c.verb, systemctlArgs(c).join(" ")]).toEqual([c.verb, want]);
     expect(journalctlArgs({ unit: u, lines: 30 })).toEqual(["--user", "-u", u, "--no-pager", "-n", "30"]);
@@ -102,6 +103,35 @@ describe("the program and its environment", () => {
     // every call: PATH /usr/bin:/bin, the bus it was given; PATH's systemctl (the trap) never run
     expect([...new Set(sd.calls().map((c) => `${c.path} ${c.runtime} ${c.bus}`))]).toEqual(["/usr/bin:/bin /run/user/4242 unix:path=/run/user/4242/bus"]);
     expect(sd.trapped()).toEqual([]);
+  }, 30_000);
+
+  test("(Stage 6.9k, D371) the supervisor's restart of its unit: /usr/bin's or /bin's systemctl (a test: the folders it is given), never PIAYN_SYSTEMCTL's, whatever the unit's environment says", async () => {
+    const sd = fakeSystemd(join(tmp, "own"), join(tmp, "own-units"));
+    // a stand-in for /usr/bin: its systemctl records its argv and the environment it got
+    const dir = join(tmp, "own-bin"), rec = join(tmp, "own-rec");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "systemctl"), `#!/bin/sh\nprintf '%s|%s|%s|%s\\n' "$*" "$PATH" "\${PIAYN_SYSTEMCTL-<unset>}" "\${SYSTEMD_COLORS-<unset>}" >> '${rec}'\nexit 0\n`);
+    chmodSync(join(dir, "systemctl"), 0o755);
+    const env = { ...sd.env, PATH: `${sd.trap}:/usr/bin:/bin`, HOME: join(tmp, "own-home") };
+    expect(await restartOwnUnit("piayn.service", { env, dirs: [join(tmp, "own-none"), dir] })).toEqual({ ok: true });
+    expect(readFileSync(rec, "utf8")).toBe("--user --no-block restart piayn.service|/usr/bin:/bin|<unset>|0\n");
+    // (what piayn reads has no colours; what the user's terminal shows keeps theirs)
+    const colours = { ...env, PIAYN_SYSTEMCTL: join(dir, "systemctl"), SYSTEMD_COLORS: "1" };
+    await runSystemctl({ verb: "cat", unit: "piayn.service" }, { env: colours });
+    await runSystemctl({ verb: "status", unit: "piayn.service" }, { env: colours, inherit: true });
+    expect(readFileSync(rec, "utf8").split("\n").slice(1, 3)).toEqual(["--user cat piayn.service --no-pager|/usr/bin:/bin|<unset>|0", "--user status piayn.service --no-pager|/usr/bin:/bin|<unset>|1"]);
+    expect([sd.calls(), sd.trapped()]).toEqual([[], []]);
+    // none there: said, and the supervisor starts the server again itself (tests/service-cgroup.test.ts)
+    const none = await restartOwnUnit("piayn.service", { env, dirs: [join(tmp, "own-none")] });
+    expect([none.ok, !none.ok && none.why]).toEqual([false, `systemctl is not in ${join(tmp, "own-none")}: is this a systemd system?`]);
+    writeFileSync(join(dir, "systemctl"), "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n");
+    expect(await restartOwnUnit("piayn.service", { env, dirs: [dir] })).toEqual({ ok: false, why: "systemctl exit 1: Failed to connect to bus: No medium found" });
+    await expect(restartOwnUnit("tmux.service", { env, dirs: [dir] })).rejects.toThrow("not a piayn unit");
+    expect([sd.calls(), sd.trapped()]).toEqual([[], []]);
+    // bin/piayn.ts's supervisor restarts through it, and through nothing else of src/service-ctl.ts
+    const bin = readFileSync(join(ROOT, "bin", "piayn.ts"), "utf8");
+    const sup = bin.slice(bin.indexOf('cmd === "serve" && argv.includes("--supervise")'), bin.indexOf('} else if (cmd === "serve") {'));
+    expect([sup.includes(".restartOwnUnit(unit, { env: process.env })"), /runSystemctl|runJournalctl|ctlProgram/.test(sup)]).toEqual([true, false]);
   }, 30_000);
 
   test("a call past its limit is ended (SIGTERM: 143, timedOut); a program that is not there: 127, missing", async () => {

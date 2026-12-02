@@ -151,12 +151,9 @@ if (cmd === "init") {
   const { reapCgroup, serviceCgroup } = await import("../src/service-cgroup.ts");
   const service = serviceCgroup();
   // (Stage 6.7e, D363) there a restart is the whole unit's: systemctl --user --no-block restart <its unit>, the one
-  // systemctl the server's side ever runs (src/service-ctl.ts: fixed argv, the unit of its own cgroup)
-  const restartUnit = async (unit: string) => {
-    const { runSystemctl } = await import("../src/service-ctl.ts");
-    const r = await runSystemctl({ verb: "restart", unit, noBlock: true }, { env: process.env });
-    return r.code === 0 ? { ok: true as const } : { ok: false as const, why: r.missing ? r.err : `systemctl exit ${r.code}${r.err.trim() ? `: ${r.err.trim().split("\n").at(-1)}` : ""}` };
-  };
+  // systemctl the server's side ever runs (src/service-ctl.ts: fixed argv, the unit of its own cgroup, and (Stage 6.9k,
+  // D371) /usr/bin's or /bin's systemctl, whatever PIAYN_SYSTEMCTL the unit's environment has)
+  const restartUnit = async (unit: string) => (await import("../src/service-ctl.ts")).restartOwnUnit(unit, { env: process.env });
   const cgroup = service && { unit: service.unit, reap: () => reapCgroup(service), restart: () => restartUnit(service.unit) };
   process.exit(await supervise({ cmd: [process.execPath, import.meta.path, ...childArgs(argv)], base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
 } else if (cmd === "serve") {

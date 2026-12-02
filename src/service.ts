@@ -17,7 +17,7 @@
 // --force), daemon-reload, and reset-failed when it had failed.
 // A leaf module: node:fs, node:http, the serve settings, the bind rules, PATH's absolute entries, the home lock and
 // src/service-ctl.ts (bin/piayn.ts loads it before any home exists).
-import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { get as httpGet } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
 import { bindRefusal } from "./bind.ts";
@@ -206,10 +206,10 @@ export function parseServiceArgs(args: readonly string[], o: { cwd: string; home
 
 /**
  * The words of a unit file's command line or assignment list (systemd.syntax "Quoting"; as unitText and systemd-run
- * write them): white space between words, "..." or '...' with C escapes inside, and $$ and %% undone. Enough for what
- * piayn and systemd-run write; nothing is run from it.
+ * write them): white space between words, "..." or '...' with C escapes inside, and $$ (a command line's: `dollars`)
+ * and %% undone. Enough for what piayn and systemd-run write; nothing is run from it.
  */
-export function unitWords(line: string): string[] {
+export function unitWords(line: string, dollars = true): string[] {
   const out: string[] = [];
   let i = 0;
   const esc: Record<string, string> = { n: "\n", t: "\t", r: "\r", "\\": "\\", '"': '"', "'": "'", s: " " };
@@ -227,28 +227,118 @@ export function unitWords(line: string): string[] {
         i++;
       } else if (c === "\\" && i + 1 < line.length) { w += esc[line[i + 1]!] ?? line[i + 1]; i += 2; } else w += line[i++];
     }
-    out.push(w.replace(/\$\$/g, "$").replace(/%%/g, "%"));
+    out.push((dollars ? w.replace(/\$\$/g, "$") : w).replace(/%%/g, "%"));
+  }
+  return out;
+}
+
+/** Stand-ins unitServe puts for what systemd expands before it reads the words: %h, and what piayn cannot know. */
+const AT_HOME = "\uE000", UNKNOWN = "\uE001";
+/**
+ * A value with systemd's specifiers (%h: the user's home; %% left for unitWords; any other: UNKNOWN) and, on a command
+ * line (`dollars`), its variables ($NAME, ${NAME}: UNKNOWN; $$ left for unitWords) marked.
+ */
+const marked = (v: string, dollars: boolean) => {
+  const s = v.replace(/%(.?)/gs, (m, c) => (c === "%" ? m : c === "h" ? AT_HOME : UNKNOWN));
+  return dollars ? s.replace(/\$(.?)/gs, (m, c) => (c === "$" ? m : UNKNOWN)) : s;
+};
+
+export type UnitServed = {
+  host: string; port: number; home: string;
+  /** The unit has an EnvironmentFile=, which is not read here (its variables may change these). */
+  envFiles?: true;
+};
+
+const isComment = (l: string) => l.startsWith("#") || l.startsWith(";");
+const isFile = (f: string) => { try { return statSync(f).isFile(); } catch { return false; } };
+
+/**
+ * The [Service] assignments of a unit file, or of `systemctl cat`'s files one after another, in order (systemd.syntax):
+ * a \ at a line's end continues it (a comment line between is skipped), each file's sections are its own (a file starts
+ * at a "# <path>" line of cat's: at the top or after an empty line, a file that is there), and an assignment before a
+ * file's first section is not one (systemd ignores it).
+ */
+function serviceAssignments(text: string): [string, string][] {
+  const raw = text.split("\n");
+  const out: [string, string][] = [];
+  let section: string | undefined;
+  for (let i = 0; i < raw.length; i++) {
+    let l = raw[i]!.trim();
+    if (raw[i]!.startsWith("# /") && (i === 0 || raw[i - 1] === "") && isFile(raw[i]!.slice(2))) { section = undefined; continue; }
+    if (!l || isComment(l)) continue;
+    while (l.endsWith("\\") && i + 1 < raw.length) {
+      const next = raw[++i]!.trim();
+      if (!isComment(next)) l = `${l.slice(0, -1)} ${next}`;
+    }
+    if (l.startsWith("[")) { section = l; continue; }
+    if (section !== "[Service]") continue;
+    const eq = l.indexOf("=");
+    if (eq > 0) out.push([l.slice(0, eq).trim(), l.slice(eq + 1).trim()]);
   }
   return out;
 }
 
 /**
- * What a unit's server listens on and the home it uses, from its file (ExecStart's `serve` options, else its
- * Environment= PIAYN_HOST / PIAYN_PORT / PIAYN_HOME, else serve's defaults; a drop-in's are not read).
+ * What a unit's server listens on and the home it uses: ExecStart's `serve` options, else its environment's
+ * PIAYN_HOST / PIAYN_PORT / PIAYN_HOME, else serve's defaults. (Stage 6.9k, D371) `text` is the unit's file and its
+ * drop-ins one after another (`systemctl cat`: what `systemctl --user edit` writes is there too), read as systemd
+ * merges them: an empty ExecStart= or Environment= drops what came before, a later Environment= value wins,
+ * UnsetEnvironment= removes one; %h is the home (`home`). An EnvironmentFile='s variables are not read (envFiles says
+ * there is one). Undefined when it is not known: no `serve` command, a port that is not one, or a value with what piayn
+ * cannot expand (another specifier, a $VARIABLE of the command line).
  */
-export function unitServe(text: string, home: string): { host: string; port: number; home: string } | undefined {
-  const lines = text.split("\n").map((l) => l.trim());
-  const exec = lines.filter((l) => l.startsWith("ExecStart=") && l.length > "ExecStart=".length).at(-1);
+export function unitServe(text: string, home: string): UnitServed | undefined {
+  let exec: string | undefined;
+  let env = new Map<string, string>();
+  let unset: string[] = [];
+  let envFiles = false;
+  for (const [k, v] of serviceAssignments(text)) {
+    if (k === "ExecStart") exec = v || undefined;
+    else if (k === "Environment") {
+      if (!v) env = new Map();
+      for (const w of unitWords(marked(v, false), false)) { const eq = w.indexOf("="); if (eq > 0) env.set(w.slice(0, eq), w.slice(eq + 1)); }
+    } else if (k === "UnsetEnvironment") unset = v ? [...unset, ...unitWords(marked(v, false), false)] : [];
+    else if (k === "EnvironmentFile") envFiles = v !== "";
+  }
+  for (const u of unset) {
+    const eq = u.indexOf("=");
+    if (eq < 0) env.delete(u);
+    else if (env.get(u.slice(0, eq)) === u.slice(eq + 1)) env.delete(u.slice(0, eq));
+  }
   if (!exec) return undefined;
-  const words = unitWords(exec.slice("ExecStart=".length));
+  const words = unitWords(marked(exec, true));
   const at = words.indexOf("serve");
   if (at < 0) return undefined;
   const opt = new Map<string, string>();
   for (let i = at + 1; i < words.length; i++) if (/^--(host|port|home)$/.test(words[i]!) && words[i + 1] !== undefined && !opt.has(words[i]!)) opt.set(words[i]!, words[++i]!);
-  const env = new Map<string, string>();
-  for (const l of lines) if (l.startsWith("Environment=")) for (const w of unitWords(l.slice("Environment=".length))) { const eq = w.indexOf("="); if (eq > 0) env.set(w.slice(0, eq), w.slice(eq + 1)); }
-  const port = Number(opt.get("--port") ?? (env.get("PIAYN_PORT") || SERVE_PORT));
-  return { host: opt.get("--host") ?? env.get("PIAYN_HOST") ?? "127.0.0.1", port: Number.isSafeInteger(port) ? port : SERVE_PORT, home: opt.get("--home") ?? (env.get("PIAYN_HOME") || join(home, ".piayn")) };
+  const host = opt.get("--host") ?? env.get("PIAYN_HOST") ?? "127.0.0.1";
+  const port = opt.get("--port") ?? (env.get("PIAYN_PORT") || String(SERVE_PORT));
+  const serveHome = (opt.get("--home") ?? (env.get("PIAYN_HOME") || join(home, ".piayn"))).replaceAll(AT_HOME, home);
+  if ([host, port, serveHome].some((v) => v.includes(UNKNOWN)) || !/^\d{1,5}$/.test(port) || Number(port) > 65535) return undefined;
+  return { host: host.replaceAll(AT_HOME, home), port: Number(port), home: serveHome, ...(envFiles ? { envFiles: true as const } : {}) };
+}
+
+/**
+ * (Stage 6.9k) The lines every unit this piayn writes has (not its comments, folder, command or environment): one
+ * piayn wrote that lacks any was written by an older piayn (before Stage 6.7h: no StartLimitIntervalSec=0).
+ */
+export const UNIT_FIXED_LINES = unitText({ exec: "/b", repo: "/r", serve: [], env: {} }).split("\n").filter((l) => l && !l.startsWith("#") && !/^(WorkingDirectory|ExecStart|Environment)=/.test(l));
+
+/**
+ * (Stage 6.9k) A unit file piayn wrote (its first line) that lacks a line this piayn writes (UNIT_FIXED_LINES, looked
+ * for in `merged`: the file and its drop-ins): what it lacks, its serve options (ExecStart's words after serve, but
+ * --supervise) and the piayn settings its Environment= has. Undefined for a current one or one piayn did not write.
+ */
+export function outdatedUnit(file: string, merged: string): { lacks: string[]; serve: string[]; vars: string[] } | undefined {
+  if (file.split("\n", 1)[0] !== HEADER) return undefined;
+  const have = new Set(merged.split("\n").map((l) => l.trim()));
+  const lacks = UNIT_FIXED_LINES.filter((l) => !have.has(l));
+  if (!lacks.length) return undefined;
+  const own = serviceAssignments(file);
+  const words = unitWords(own.filter(([k, v]) => k === "ExecStart" && v).at(-1)?.[1] ?? "");
+  const serve = words.slice(words.indexOf("serve") + 1).filter((w) => w !== "--supervise");
+  const vars = [...new Set(own.filter(([k]) => k === "Environment").flatMap(([, v]) => unitWords(v).map((w) => w.slice(0, Math.max(0, w.indexOf("=")))).filter((n) => n !== "PATH" && (SERVICE_ENV as readonly string[]).includes(n))))];
+  return { lacks, serve: words.includes("serve") ? serve : [], vars };
 }
 
 /**
@@ -467,10 +557,14 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     if (r.code !== 0) return failed(c, r, after);
   }
 
-  // up: the address answers and the home's lock is held (a piayn took it; another program on the port never does)
-  const host = p.values.get("host") ?? env.PIAYN_HOST ?? "127.0.0.1";
-  const port = Number(p.values.get("port") ?? (env.PIAYN_PORT || SERVE_PORT));
-  if (!(await comeUp({ unit: UNIT, host, port, home: serveHome, io }))) return 1;
+  // up: the address answers and the home's lock is held (a piayn took it; another program on the port never does);
+  // (Stage 6.9k, D371) the address and home systemd runs it with: a drop-in's Environment= may change them
+  const host0 = p.values.get("host") ?? env.PIAYN_HOST ?? "127.0.0.1";
+  const port0 = Number(p.values.get("port") ?? (env.PIAYN_PORT || SERVE_PORT));
+  const { served } = await servedBy(UNIT, io.env, file);
+  const { host, port, home: upHome } = served ?? { host: host0, port: port0, home: serveHome };
+  if (served?.envFiles) say(`note: ${UNIT} has an EnvironmentFile=, which piayn does not read: the address below is from its ExecStart= and Environment= only`);
+  if (!(await comeUp({ unit: UNIT, host, port, home: upHome, io }))) return 1;
   say(`piayn runs as the systemd user service ${UNIT}${port ? ` at ${address(host, port)}` : ""}; it starts again after a crash and when you log in.`);
   say(`  its log:     ${self} service logs -f`);
   say(`  its state:   ${self} service status`);
@@ -480,6 +574,17 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   if (!lingers(io.env)) say("note: to have it start at boot and keep running after you log out, run `loginctl enable-linger` once (piayn does not: it is a setting of your account in systemd-logind, not of this service, and it may ask for a password)");
   say(`The service has systemd's environment with ${["PATH", ...SERVICE_ENV.filter((k) => k !== "PATH" && text.includes(`"${k}=`))].join(", ")} from here; a key your models.json names as $VAR is not copied (give it with \`systemctl --user edit ${SERVICE_NAME}\`: Environment=NAME=value).`);
   return 0;
+}
+
+/**
+ * (Stage 6.9k, D371) What a unit's server listens on as systemd runs it: `systemctl --user cat` (the files systemd
+ * loaded it from, its file and drop-ins, as they are now: NeedDaemonReload says when they changed since) read by
+ * unitServe; when that fails, its file alone. `merged` is the text read.
+ */
+async function servedBy(unit: string, env: Record<string, string | undefined>, fragment: string | undefined): Promise<{ served?: UnitServed; merged: string }> {
+  const r = await runSystemctl({ verb: "cat", unit }, { env });
+  const merged = r.code === 0 && r.out.trim() ? r.out : fragment ? readMaybe(fragment) ?? "" : "";
+  return { served: unitServe(merged, env.HOME ?? ""), merged };
 }
 
 /** `<this bun> <this checkout>/bin/piayn.ts`, for the commands piayn prints. */
@@ -497,15 +602,25 @@ async function shortCommand(p: ServiceArgs, io: ServiceIo): Promise<number> {
   let unit: string;
   try { unit = serviceUnit(io.env); } catch (e: any) { complain(e.message); return 2; }
   const self = selfOf(io);
-  const look = await runSystemctl({ verb: "show", unit, props: ["LoadState", "FragmentPath"] }, { env: io.env });
+  const look = await runSystemctl({ verb: "show", unit, props: ["LoadState", "FragmentPath", "NeedDaemonReload"] }, { env: io.env });
   if (look.code !== 0) { complain(look.missing ? look.err : `systemctl --user show ${unit} failed (exit ${look.code}${look.err.trim() ? `: ${lastLines(look.err)}` : ""})`); return 1; }
-  const { LoadState: load, FragmentPath: fragment } = showValues(look.out);
+  const { LoadState: load, FragmentPath: fragment, NeedDaemonReload: stale } = showValues(look.out);
   if (load !== "loaded") { complain(`${unit} is not installed: \`${self} service install <serve options>\` first`); return 1; }
-  const served = fragment ? unitServe(readMaybe(fragment) ?? "", io.env.HOME ?? "") : undefined;
   if (p.sub === "logs") {
     const r = await runJournalctl({ unit, lines: p.lines, follow: p.follow }, { env: io.env, inherit: true, timeoutMs: p.follow ? 0 : CTL_QUERY_MS });
     if (r.missing) complain(r.err);
     return r.code;
+  }
+  // (Stage 6.9k, D371) the address from what systemd loaded: the file and its drop-ins (systemctl --user edit's)
+  const { served, merged } = p.sub === "stop" ? { served: undefined, merged: "" } : await servedBy(unit, io.env, fragment);
+  if (p.sub !== "stop") {
+    if (stale === "yes") say(`note: systemd has not read ${unit}'s files since they changed (\`systemctl --user daemon-reload\` reads them): what runs may differ from what they say`);
+    if (served?.envFiles) say(`note: ${unit} has an EnvironmentFile=, which piayn does not read: the address below is from its ExecStart= and Environment= only`);
+    const old = fragment ? outdatedUnit(readMaybe(fragment) ?? "", merged) : undefined;
+    if (old) {
+      const opts = old.serve.some((w) => CONTROL.test(w)) ? " <its serve options>" : old.serve.map((w) => ` ${shellWord(w)}`).join("");
+      say(`note: ${fragment} was written by an older piayn (it lacks ${old.lacks.join(", ")}): \`${self} service install${opts}\` writes this one's and restarts it${old.vars.length ? ` (in a shell with the same ${old.vars.join(", ")}: the unit has them from the one that installed it)` : ""}`);
+    }
   }
   if (p.sub === "status") {
     const r = await runSystemctl({ verb: "status", unit }, { env: io.env, inherit: true });
