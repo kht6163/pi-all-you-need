@@ -4,6 +4,8 @@
 // - the win32 path flavor of the helper's confinement (path.win32 over a fake case-folding file system: case-insensitive
 //   containment, UNC / device paths, alternate data streams, reserved names and trailing dots refused);
 // - the OS adapters (macOS ps, Windows taskkill / Win32_Process / whoami) with fake runners;
+// - the program a run starts (Stage 6.9r, D373): a bare name from PATH's absolute entries only, in the order libuv
+//   (Windows) or execvp (posix) looks, over a fake file system, and runCommand taking the host OS's rules;
 // - the cmd and PowerShell probes and their parser (Windows paths with blanks, cmd's \r\n), the platform and the bash
 //   tool's shell choice (Git bash, never WSL's; pwsh; Windows PowerShell), PowerShell's -EncodedCommand;
 // - the family probe through the fake ssh's sh / bash / cmd / PowerShell accounts;
@@ -13,8 +15,8 @@
 // - copyNew / appendExclude / countNew, which replace the server's bash scripts for a remote project.
 // Run: bun test tests/ssh-helper-os.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, win32 } from "node:path";
 import { confineWith, folderOf, win32Bad, WIN32, type ConfineIo } from "../src/ssh/confine.ts";
 import {
   authorizeRemote, buildRemoteHelper, encodePowerShell, ensureHelper, FAMILY_PROBE, flavorOf, parseFamily, parseProbe, platformOf,
@@ -22,7 +24,10 @@ import {
   type HelperBundle, type HelperHost,
 } from "../src/ssh/helper-client.ts";
 import { authorizeKey, checkKeyLine, KeyError } from "../src/ssh/remote-keys.ts";
-import { darwinAdapter, windowsAdapter, type OsRun } from "../src/ssh/remote-os.ts";
+import { darwinAdapter, LINUX, windowsAdapter, type OsAdapter, type OsRun } from "../src/ssh/remote-os.ts";
+import { checkRunParams, programFile, runCommand, type RunIo } from "../src/ssh/remote-run.ts";
+import { SSH_FRAME } from "../src/ssh/types.ts";
+import { absoluteWin32PathEntries } from "../src/search-path.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, sshCallEnv } from "./helpers/ssh.ts";
@@ -167,6 +172,108 @@ describe("the OS adapters (§6.9): macOS ps, Windows taskkill / Win32_Process / 
     stop();
     expect(r.calls.filter(([f]) => f.endsWith("taskkill.exe")).map(([, a]) => a)).toEqual([["/T", "/F", "/PID", "100"], ["/F", "/PID", "200"], ["/F", "/PID", "300"]]);
     expect(windowsAdapter(() => ({ status: 0, stdout: "BUILTIN\\Users S-1-5-32-545" })).isAdmin()).toBe(false);
+  });
+});
+
+// ---- the program a run starts (Stage 6.9r, D373) ---------------------------------------------------------------------------
+
+/** A run's frames as runCommand writes them (the RunIo of a test: output text, the ready answer, the exit). */
+function runIo() {
+  const out: { stdout: string; stderr: string; ready?: any; exit?: any } = { stdout: "", stderr: "" };
+  const text = (p: Uint8Array | string) => (typeof p === "string" ? p : new TextDecoder().decode(p));
+  const io: RunIo = {
+    send: (type, payload) => {
+      if (type === SSH_FRAME.stdout) out.stdout += text(payload);
+      else if (type === SSH_FRAME.stderr) out.stderr += text(payload);
+      else if (type === SSH_FRAME.ready) out.ready = JSON.parse(text(payload));
+      return true;
+    },
+    drain: (cb) => cb(),
+    finish: (type, payload) => { if (type === SSH_FRAME.exit) out.exit = JSON.parse(payload); else out.ready = JSON.parse(payload); },
+    frames: () => {},
+  };
+  return { io, out };
+}
+
+describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's absolute entries, never the project folder", () => {
+  /** programFile over a fake file system: the paths `files` names exist (as files), every other is missing. */
+  const lookup = (name: string, env: Record<string, string>, win: boolean, files: string[], parentPath?: string) => {
+    const asked: string[] = [];
+    const found = programFile(name, env, { win, isFile: (p) => { asked.push(p); return files.includes(p); }, ...(parentPath !== undefined ? { parentPath } : {}) });
+    return { found, asked };
+  };
+
+  test("Windows (libuv's search without its first look, the spawn's folder): absolute entries only, the name, .com, .exe", () => {
+    const GIT = "C:\\Program Files\\Git\\cmd";
+    const env = { Path: `.;proj;C:proj;\\tools;;"${GIT}";C:\\Windows\\system32;\\\\srv\\share\\bin` };
+    // the project folder (C:\\Users\\u\\Proj) has its own git.exe: never asked for, only the absolute entries are
+    const r = lookup("git", env, true, [`${GIT}\\git.exe`, "C:\\Users\\u\\Proj\\git.exe", "git.exe", ".\\git.exe", "proj\\git.exe"]);
+    expect(r).toEqual({ found: `${GIT}\\git.exe`, asked: [`${GIT}\\git.com`, `${GIT}\\git.exe`] });
+    // the order: each entry's name.com before its name.exe, a UNC entry; a name with its own extension first as it is
+    expect(lookup("tool", env, true, []).asked).toEqual([
+      `${GIT}\\tool.com`, `${GIT}\\tool.exe`, "C:\\Windows\\system32\\tool.com", "C:\\Windows\\system32\\tool.exe", "\\\\srv\\share\\bin\\tool.com", "\\\\srv\\share\\bin\\tool.exe"]);
+    expect(lookup("git.exe", { PATH: "C:\\bin\\" }, true, []).asked).toEqual(["C:\\bin\\git.exe", "C:\\bin\\git.exe.com", "C:\\bin\\git.exe.exe"]);
+    expect(lookup("git.", { PATH: "D:/x" }, true, []).asked).toEqual(["D:/x\\git.com", "D:/x\\git.exe"]);
+    expect(lookup("git", { PATH: "C:\\a;C:\\b" }, true, ["C:\\a\\git.exe", "C:\\b\\git.com"]).found).toBe("C:\\a\\git.exe");
+    // a quoted entry may hold a ";" (libuv's slicing); the name's PATH is any spelling of it, the first in sort order (node's)
+    expect(lookup("x", { PATH: "'C:\\a;b';C:\\c" }, true, []).asked).toEqual(["C:\\a;b\\x.com", "C:\\a;b\\x.exe", "C:\\c\\x.com", "C:\\c\\x.exe"]);
+    expect(lookup("x", { path: "C:\\low", PATH: "C:\\up", Path: "C:\\mixed" }, true, []).asked).toEqual(["C:\\up\\x.com", "C:\\up\\x.exe"]);
+    // a leading ";", an unclosed quote (to the end), a quote inside an entry
+    expect(absoluteWin32PathEntries(";C:\\a;\"C:\\b;c")).toEqual(["C:\\a", "C:\\b;c"]);
+    expect(absoluteWin32PathEntries("\"C:\\a\"b;;C:/d;")).toEqual(["C:\\a\"b", "C:/d"]);
+    expect([absoluteWin32PathEntries(undefined), absoluteWin32PathEntries(""), absoluteWin32PathEntries(";;")]).toEqual([[], [], []]);
+    // no PATH in the run's environment: the helper's own (libuv's)
+    expect(lookup("x", {}, true, [], "C:\\own").asked).toEqual(["C:\\own\\x.com", "C:\\own\\x.exe"]);
+    // not found; nothing to look up; a name with a folder (or a drive) is started as it is
+    expect(lookup("git", { PATH: ".;rel" }, true, ["git.exe"])).toEqual({ found: undefined, asked: [] });
+    for (const n of ["", "."]) expect(lookup(n, env, true, [`${GIT}\\.com`]).found).toBeUndefined();
+    for (const n of ["C:\\x\\git.exe", "sub\\git", "./git", "C:git"]) expect(lookup(n, env, true, [])).toEqual({ found: n, asked: [] });
+  });
+
+  test("posix (execvp's search without its folder-relative entries): an empty entry, '.' and a relative one left out", () => {
+    expect(lookup("git", { PATH: ":.:bin:/opt/x/:/usr/bin" }, false, ["git", "./git", "bin/git", "/usr/bin/git"])).toEqual({ found: "/usr/bin/git", asked: ["/opt/x//git", "/usr/bin/git"] });
+    expect(lookup("git", { PATH: "/a:/a:/b" }, false, ["/b/git"])).toEqual({ found: "/b/git", asked: ["/a/git", "/b/git"] });
+    // no PATH in the run's environment: node's default; a name with a folder as it is; not found
+    expect(lookup("git", {}, false, []).asked).toEqual(["/usr/bin/git", "/bin/git"]);
+    for (const n of ["./git", "sub/git", "/usr/bin/git"]) expect(lookup(n, { PATH: "/x" }, false, [])).toEqual({ found: n, asked: [] });
+    expect(lookup("git", { PATH: "" }, false, ["git"])).toEqual({ found: undefined, asked: [] });
+    // one it may not execute and none it may: that one (the start then fails with EACCES, 126, as execvp's)
+    const denied = (p: string) => (p === "/a/x" ? "denied" as const : p === "/c/x");
+    expect([programFile("x", { PATH: "/a:/b" }, { win: false, isFile: denied }), programFile("x", { PATH: "/a:/c" }, { win: false, isFile: denied })]).toEqual(["/a/x", "/c/x"]);
+    // the real probe: a regular file this account may execute (a folder or a file without x is passed over, as execvp does)
+    const dir = join(tmp, "posix-probe");
+    mkdirSync(join(dir, "a", "tool"), { recursive: true });
+    mkdirSync(join(dir, "b"));
+    mkdirSync(join(dir, "c"));
+    writeFileSync(join(dir, "b", "tool"), "#!/bin/sh\n", { mode: 0o644 });
+    chmodSync(join(dir, "b", "tool"), 0o644);
+    writeFileSync(join(dir, "c", "tool"), "#!/bin/sh\n");
+    chmodSync(join(dir, "c", "tool"), 0o755);
+    expect(programFile("tool", { PATH: ["a", "b", "c"].map((d) => join(dir, d)).join(":") }, { win: false })).toBe(join(dir, "c", "tool"));
+    expect(programFile("tool", { PATH: ["a", "b"].map((d) => join(dir, d)).join(":") }, { win: false })).toBe(join(dir, "b", "tool")); // only one without x
+  });
+
+  test("runCommand takes the host OS's rules: a posix PATH entry has no drive on Windows, and the folder's git is not run", async () => {
+    mkdirSync(join(tmp, "run-planted"), { recursive: true });
+    const root = realpathSync(join(tmp, "run-planted"));
+    writeFileSync(join(root, "git"), "#!/bin/sh\necho planted\n");
+    chmodSync(join(root, "git"), 0o755);
+    const gitDir = dirname(Bun.which("git")!);
+    const params = (PATH: string) => {
+      const v = checkRunParams({ argv: ["git", "--version"], cwd: [], root, env: { PATH }, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce: "0".repeat(32), serverId: "srv-os" });
+      if (!v.ok) throw new Error(v.message);
+      return v.value;
+    };
+    const win: OsAdapter = { ...LINUX, name: "windows", groupOf: (pid) => pid, killTree: (pid) => { try { process.kill(pid, "SIGKILL"); } catch {} } };
+    for (const [os, PATH, want] of [
+      [LINUX, `.:${gitDir}`, { code: 0, version: true }],
+      [win, gitDir, { code: 127, version: false }], // "/usr/bin" is no Windows absolute path: nothing to look in
+      [win, `.;${gitDir}`, { code: 127, version: false }],
+    ] as const) {
+      const r = runIo();
+      await runCommand(params(PATH), r.io, os, tmp);
+      expect([os.name, PATH, r.out.exit?.code, r.out.stdout.startsWith("git version "), r.out.stdout.includes("planted")]).toEqual([os.name, PATH, want.code, want.version, false]);
+    }
   });
 });
 

@@ -9,14 +9,15 @@
 //   methods, {"ready": false} for a missing or replaced root, the idle exit and the pings that prevent it;
 // - run mode: RunResult as run() gives it, the caps and keepTail, stdin and its end, timeout, a missing command, the
 //   bash tool's window (the exact tail, every skipped byte counted), the exit grace killing a `cmd &`, the watchdog
-//   (the client gone, the heartbeat lost), the pidfile and the reaper;
+//   (the client gone, the heartbeat lost), the pidfile and the reaper; a bare name never from the project folder
+//   (Stage 6.9r: PATH's empty, "." and relative entries left out);
 // - browse with the remote home, env (the login shell's environment after its own junk, what it drops and sets);
 // - a hostile helper (junk without a sync line, unknown frame types, a frame over the cap, ignored caps, misplaced or
 //   malformed frames, wrong ids / extra lines / bytes or paths where they do not belong in fs mode) is cut off.
 // Run: bun test tests/ssh-helper.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { PoolOptions } from "../src/fs-pool.ts";
 import { encodeFrame, FrameDecoder, FrameError, FROM_HELPER, SyncStripper, TO_HELPER } from "../src/ssh/frames.ts";
 import {
@@ -365,6 +366,41 @@ describe("run mode (§6.5)", () => {
       const bad = await rejection(run(["pwd"], { cwd: "link-out" }, rt));
       expect([bad.code, bad.message]).toEqual(["bad_cwd", "not a folder in the project: link-out"]);
     }, helpers(9));
+  }
+
+  // (Stage 6.9r, D373) a program named without a folder is looked up in PATH's absolute entries only: an empty entry,
+  // "." or a relative one would be the project's folder (the spawn's cwd), and a repository's own `git` would run as the
+  // server's git (node takes all three, bun the last two — both did before)
+  for (const rt of RUNTIMES) {
+    test(`(Stage 6.9r) the project's own git never runs for a bare "git": PATH's absolute entries only (${rt.includes("bun") ? "bun" : "node"})`, async () => {
+      const planted = join(main.home, "work", `planted-${rt.includes("bun") ? "bun" : "node"}`);
+      mkdirSync(join(planted, "bin"), { recursive: true });
+      for (const f of [join(planted, "git"), join(planted, "bin", "git"), join(planted, "only-here")]) {
+        writeFileSync(f, "#!/bin/sh\necho planted\n");
+        chmodSync(f, 0o755);
+      }
+      const gitDir = dirname(Bun.which("git")!);
+      const h = hostOf(main.c.open, rt, bundle);
+      for (const PATH of [`:${gitDir}`, `.:${gitDir}`, `bin:${gitDir}`, `${gitDir}:`]) {
+        const r = await remoteRun(h, planted, ["git", "--version"], { env: { PATH } });
+        expect([PATH, r.code, r.stdout.startsWith("git version ")]).toEqual([PATH, 0, true]);
+      }
+      // found nowhere but in the folder: not started, as a name PATH does not have
+      expect(await remoteRun(h, planted, ["only-here"], { env: { PATH: `.:bin::${gitDir}` } })).toEqual({ code: 127, stdout: "", stderr: "piayn: only-here: command not found\n", truncated: false, timedOut: false });
+      // the runtime starts the file found, not the name again (the folder's own cat would answer "planted"), and the
+      // command still sees the name as its argv[0]
+      const catDir = dirname(Bun.which("cat")!);
+      writeFileSync(join(planted, "cat"), "#!/bin/sh\necho planted\n");
+      chmodSync(join(planted, "cat"), 0o755);
+      expect((await remoteRun(h, planted, ["cat", "/proc/self/cmdline"], { env: { PATH: `.:${catDir}` } })).stdout.split("\0").slice(0, 2)).toEqual(["cat", "/proc/self/cmdline"]);
+      // a file PATH has that this account may not execute: refused as before (126), not passed over for "not found"
+      mkdirSync(join(planted, "noexec"), { recursive: true });
+      writeFileSync(join(planted, "noexec", "nox"), "#!/bin/sh\n");
+      chmodSync(join(planted, "noexec", "nox"), 0o644);
+      expect((await remoteRun(h, planted, ["nox"], { env: { PATH: join(planted, "noexec") } })).code).toBe(126);
+      // a name with a folder is the caller's own choice, as before
+      expect((await remoteRun(h, planted, ["./only-here"], { env: { PATH: gitDir } })).stdout).toBe("planted\n");
+    }, helpers(6));
   }
 
   test("refusals before anything runs: argv as run() checks it, stdoutTo, a project root that is gone", async () => {

@@ -1,5 +1,7 @@
 // The remote helper's run mode (Stage 3.9d, D163; the wiki's SSH remote projects design §6.5): one argv in the
 // project's folder for the server's run() (src/project-runner.ts RunOptions / RunResult) and the bash tool's exec.
+// - A command named without a folder (the server's git, rmdir) is started from PATH's absolute entries only, never from
+//   the project folder it runs in (Stage 6.9r, D373, programFile: a repository's own git or git.exe).
 // - The command is spawned detached, so it leads its own process group; a pidfile ~/.cache/piayn/<serverId>/run/
 //   <nonce>.json {pid, pgid, start} lets the reaper (§6.6) kill it if this helper dies first.
 // - The output caps are applied here, before anything crosses SSH: the first (or with keepTail the last) maxBytes of
@@ -13,7 +15,8 @@
 //   namespace takes it down). Then the `x` frame, the pidfile removed, exit. A process that left the group (setsid)
 //   survives: the documented remaining risk.
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { absolutePathEntries, absoluteWin32PathEntries } from "../search-path.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import { SSH_FRAME, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
 import { hostFlavor, rootState } from "./remote-fs.ts";
@@ -105,6 +108,61 @@ export type RunIo = {
 
 const json = (v: unknown) => JSON.stringify(v);
 
+/**
+ * posix: a regular file this account may execute (execvp passes over a folder or a file without x and goes on);
+ * "denied": a regular file it may not (execvp's EACCES when nothing else is found).
+ */
+const posixFile = (p: string): boolean | "denied" => {
+  try { if (!statSync(p).isFile()) return false; } catch { return false; }
+  try { accessSync(p, constants.X_OK); return true; } catch { return "denied"; }
+};
+/** Windows: anything there that is not a folder (libuv's GetFileAttributesW test; a link to a folder is a folder). */
+const win32File = (p: string) => {
+  try { lstatSync(p); } catch { return false; }
+  try { return !statSync(p).isDirectory(); } catch { return true; }
+};
+/** The environment's PATH (Windows: any spelling, the first of them in sort order — node keeps that one for the child). */
+function pathOf(env: Record<string, string | undefined>, win: boolean): string | undefined {
+  if (!win) return typeof env.PATH === "string" ? env.PATH : undefined;
+  const k = Object.keys(env).filter((x) => x.toUpperCase() === "PATH").sort()[0];
+  return k === undefined ? undefined : env[k];
+}
+
+/**
+ * (Stage 6.9r, D373) The file a run starts for argv[0], or undefined: none. A name with a folder in it (posix "/";
+ * Windows also "\" or a drive's ":") is the caller's choice, started as it is. A bare name is looked up in the
+ * absolute entries of the run's PATH only (src/search-path.ts): the runtimes look it up from the spawn's folder too —
+ * the project, whose files a repository brings — on posix for PATH's "." and relative entries (node also for an empty
+ * one), on Windows first of all (libuv's search_path; NoDefaultCurrentDirectoryInExePath only in newer libuv, and in
+ * the helper's environment): a repository's git.exe would run as the server's git, around core.hooksPath=/dev/null.
+ * In the order the OS looks: posix the first regular file this account may execute (execvp; none, but one it may not:
+ * that one, so the start fails with EACCES as before), Windows libuv's, each entry's name as it is when it has an
+ * extension, then name.com, then name.exe. Without a PATH in the run's environment: posix node's default
+ * /usr/bin:/bin, Windows the helper's own PATH (`parentPath`, as libuv).
+ */
+export function programFile(name: string, env: Record<string, string | undefined>, o: { win: boolean; isFile?: (path: string) => boolean | "denied"; parentPath?: string }): string | undefined {
+  const isFile = o.isFile ?? (o.win ? win32File : posixFile);
+  if (!o.win) {
+    if (name.includes("/")) return name;
+    let denied: string | undefined;
+    for (const dir of absolutePathEntries(pathOf(env, false) ?? "/usr/bin:/bin")) {
+      const k = isFile(`${dir}/${name}`);
+      if (k === true) return `${dir}/${name}`;
+      if (k === "denied") denied ??= `${dir}/${name}`;
+    }
+    return denied;
+  }
+  if (/[\\/:]/.test(name)) return name;
+  if (name === "" || name === ".") return undefined;
+  const dot = name.indexOf(".");
+  const names = [...(dot !== -1 && dot < name.length - 1 ? [name] : []), ...["com", "exe"].map((e) => (name.endsWith(".") ? `${name}${e}` : `${name}.${e}`))];
+  for (const dir of absoluteWin32PathEntries(pathOf(env, true) ?? o.parentPath ?? pathOf(process.env, true))) {
+    const at = /[\\/:]$/.test(dir) ? dir : `${dir}\\`;
+    for (const n of names) if (isFile(`${at}${n}`) === true) return `${at}${n}`;
+  }
+  return undefined;
+}
+
 /** Runs one command (the checked params) and reports it over io; resolves when the `x` frame is written. */
 export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: string, o: { idleMs?: number; flavor?: ConfineFlavor } = {}): Promise<void> {
   const refuse = (code: string, message: string) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message } }));
@@ -133,9 +191,14 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
     if (msg.length) io.send(SSH_FRAME.stderr, msg);
     io.finish(SSH_FRAME.exit, json({ code: e?.code === "ENOENT" ? 127 : 126, signal: null, truncated: cut && !p.window, timedOut: false } satisfies SshRunExit));
   };
+  // (Stage 6.9r, D373) the file the OS starts: a bare name from PATH's absolute entries only, never from the folder
+  const file = programFile(p.argv[0]!, p.env ?? process.env, { win: os.name === "windows" });
+  if (file === undefined) return notStarted({ code: "ENOENT" });
   try {
-    child = spawn(p.argv[0]!, p.argv.slice(1), {
-      cwd, env: p.env ?? process.env, detached: os.name !== "windows", windowsHide: true,
+    // argv0: the command still sees the name it was given as its argv[0]; the runtime starts `file` (node: libuv's file;
+    // bun 1.1-1.2's node:child_process hands `file` to Bun.spawn as its argv0, the executable, and the name as cmd[0])
+    child = spawn(file, p.argv.slice(1), {
+      argv0: p.argv[0], cwd, env: p.env ?? process.env, detached: os.name !== "windows", windowsHide: true,
       stdio: [p.stdin ? "pipe" : "ignore", "pipe", "pipe"],
     });
   } catch (e: any) {
