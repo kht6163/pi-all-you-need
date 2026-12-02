@@ -17,7 +17,7 @@ import type { SshRemote } from "./ssh/remote.ts";
 import { SSH_PATHS } from "./ssh/types.ts";
 import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
-import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, worktreeRootOf, WorktreeError } from "./worktrees.ts";
+import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
@@ -978,9 +978,10 @@ export async function serve(opts: ServeOptions) {
    * the new session again (500 worktree_failed). Throws ProjectError / WorktreeError (codedError answers them).
    */
   const newSession = async (pid: string, o: { worktree?: boolean } = {}): Promise<{ conv: any; made?: Made }> => {
+    let checked: WorktreeCheck | undefined;
     if (o.worktree) {
       const p = projects.resolveChecked(pid);
-      await checkWorktreeSupport(backends.get(p), p.path);
+      checked = await checkWorktreeSupport(backends.get(p), p.path);
     }
     // With a worktree, the session's lock is taken the moment it exists (withSessionLock queues synchronously)
     // and held until it has moved into its worktree: a message sent to the new id meanwhile (another tab, the
@@ -993,7 +994,7 @@ export async function serve(opts: ServeOptions) {
       const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
         let made: Made | undefined;
         try {
-          made = await createWorktree(backends.get(p), p.path, sid);
+          made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked });
           await attachWorktree(c, made.worktree, made.skipped.length);
           return made;
         } catch (e: any) {
@@ -1010,7 +1011,7 @@ export async function serve(opts: ServeOptions) {
     });
     if (!attached) return { conv };
     const made = await attached;
-    log(`session ${conv.id} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""}`);
+    log(`session ${conv.id} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""} (${statsText(made.stats)})`);
     return { conv, made };
   };
   /**

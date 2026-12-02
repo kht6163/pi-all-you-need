@@ -16,7 +16,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 
@@ -182,9 +182,14 @@ describe("a remote project", () => {
 
   test("a worktree session: made on the host by its git and the helper's copy, its tools work there", async () => {
     writeFileSync(join(root, "new.txt"), "untracked\n");
+    const before = f.calls().length;
     const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
     expect(r.status).toBe(201);
     const wsid = String(r.j.id);
+    // (Stage 6.8a, D364) the log line counts the calls to the host: a command is a new channel and helper process there
+    // (the fake's log), a file call a message to the resident file helper (tests/worktree-calls.test.ts names them)
+    await waitLog(srv, new RegExp(`session ${wsid} created in a worktree on branch piayn/${wsid} \\(checks \\d+ ms, worktree add \\d+ ms, carry \\d+ ms; 17 calls: 12 commands, 5 file calls\\)`));
+    expect(f.calls().slice(before).filter((x) => x.command?.endsWith(" run'")).length).toBe(12);
     const wt = join(root, ".piayn", "worktrees", wsid);
     expect([existsSync(join(wt, "a.txt")), readFileSync(join(wt, "new.txt"), "utf8")]).toEqual([true, "untracked\n"]);
     expect(readFileSync(join(root, ".git", "info", "exclude"), "utf8")).toContain("/.piayn/");

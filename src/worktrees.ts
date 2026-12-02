@@ -44,6 +44,56 @@ export class WorktreeError extends Refusal {
   constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
+/**
+ * What a new worktree cost (Stage 6.8a, D364): each phase's time and the backend calls made, in the order they ended.
+ * An SSH remote project's command is a new channel and a new helper process on the host (src/ssh/remote.ts run()), its
+ * file call one message to the resident file helper; a local project's are a process here and a host check.
+ */
+export type WorktreeStats = {
+  /** checkWorktreeSupport (also the one a caller made before) and the source's top level */
+  checksMs: number;
+  /** .git/info/exclude, prune, a free branch and folder, git worktree add */
+  addMs: number;
+  /** the source's uncommitted changes (stash create, apply) and new files (their list, the copy) */
+  carryMs: number;
+  commands: number;
+  fileCalls: number;
+  calls: { what: string; ms: number }[];
+};
+/** checkWorktreeSupport's answer: the root it checked, git's top level there, what the check cost. */
+export type WorktreeCheck = { root: string; top: string; stats: WorktreeStats };
+/** The part of a backend the worktree code calls. */
+type WtBackend = Pick<ProjectBackend, "kind" | "path" | "run" | "pathKind" | "repoAbove" | "batch">;
+
+const noStats = (): WorktreeStats => ({ checksMs: 0, addMs: 0, carryMs: 0, commands: 0, fileCalls: 0, calls: [] });
+const GIT_WORDS = new Set(["worktree", "stash", "show-ref", "ls-files"]);
+/** A command's name in the stats: git's subcommand (rev-parse with its options, these with their first word), a script's name. */
+function callName(argv: readonly string[]): string {
+  if (argv[0] === "/bin/bash") return `bash ${argv[3] ?? ""}`;
+  if (argv[0] !== "git") return argv[0] ?? "";
+  const rest = argv.slice(1 + GIT_SAFE_ARGS.length);
+  return ["git", ...rest.slice(0, rest[0] === "rev-parse" ? rest.length : GIT_WORDS.has(rest[0] ?? "") ? 2 : 1)].join(" ");
+}
+/** `sb` with every call counted and timed into `st`. */
+function tallied(sb: WtBackend, st: WorktreeStats): WtBackend {
+  const time = <T>(what: string, file: boolean, p: () => Promise<T>): Promise<T> => {
+    const t0 = performance.now();
+    if (file) st.fileCalls++; else st.commands++;
+    return p().finally(() => { st.calls.push({ what, ms: Math.round(performance.now() - t0) }); });
+  };
+  const b = sb.batch;
+  return {
+    kind: sb.kind, path: sb.path,
+    run: (argv, opts) => time(callName(argv), false, () => sb.run(argv, opts)),
+    pathKind: (p, o) => time("pathKind", true, () => sb.pathKind(p, o)),
+    repoAbove: () => time("repoAbove", true, () => sb.repoAbove()),
+    ...(b ? { batch: { copyNew: (o) => time("copyNew", true, () => b.copyNew(o)), appendExclude: () => time("appendExclude", true, () => b.appendExclude()), countNew: (c, p) => b.countNew(c, p) } } : {}),
+  };
+}
+/** The stats for a log line: "checks 412 ms, worktree add 1830 ms, carry 210 ms; 17 calls: 14 commands, 3 file calls". */
+export const statsText = (s: WorktreeStats): string =>
+  `checks ${s.checksMs} ms, worktree add ${s.addMs} ms, carry ${s.carryMs} ms; ${s.commands + s.fileCalls} calls: ${s.commands} commands, ${s.fileCalls} file calls`;
+
 /** git's stderr for a log line or an error: masked, one line, capped. */
 const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
   r.timedOut ? "timed out" : maskClip((r.stderr || r.stdout || `exit ${r.code}`).trim().replace(/\s+/g, " "), 300);
@@ -53,7 +103,13 @@ const why = (r: { stderr: string; stdout: string; code: number | null; timedOut:
  * backend, lstat: a link is refused too), git's top level is the root, and HEAD exists. Throws WorktreeError 400
  * worktree_unavailable {reason} otherwise.
  */
-export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Promise<void> {
+export async function checkWorktreeSupport(sb: WtBackend, root: string): Promise<WorktreeCheck> {
+  const stats = noStats(), t0 = performance.now();
+  const top = await checkSupport(tallied(sb, stats), root);
+  stats.checksMs = Math.round(performance.now() - t0);
+  return { root, top, stats };
+}
+async function checkSupport(sb: WtBackend, root: string): Promise<string> {
   const refuse = (reason: string, message: string) => { throw new WorktreeError(400, "worktree_unavailable", message, { reason }); };
   const P = sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
   const dotGit = await sb.pathKind(P.join(root, ".git"));
@@ -68,6 +124,7 @@ export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Pr
   if (common.code !== 0 || (P === POSIX_PATHS ? common.stdout.trim() !== join(root, ".git") : !P.same(common.stdout.trim(), P.join(root, ".git")))) refuse("not_main", "the project's git folder is elsewhere");
   const head = await git(sb, undefined, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (head.code !== 0) refuse("no_commits", "the repository has no commits yet: commit once, then try again");
+  return top.stdout.trim();
 }
 
 /**
@@ -76,7 +133,7 @@ export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Pr
  * Written by the project's run() on this computer (Stage 6.4a: the agent may have made info/exclude a link, which is
  * followed, as the agent's own tools could write there anyway, D348).
  */
-async function excludeDataFolder(sb: ProjectBackend, root: string): Promise<void> {
+async function excludeDataFolder(sb: WtBackend, root: string): Promise<void> {
   if (sb.batch) return sb.batch.appendExclude(); // an SSH remote project: the host's helper (Stage 3.9e1; it may have no bash)
   const script = 'f=$1; mkdir -p -- "${f%/*}" || exit 1; [ -f "$f" ] && grep -qxF "/.piayn/" -- "$f" && exit 0; ' +
     '{ [ -s "$f" ] && [ -n "$(tail -c1 -- "$f")" ] && echo; echo "/.piayn/"; } >> "$f"';
@@ -89,7 +146,7 @@ async function excludeDataFolder(sb: ProjectBackend, root: string): Promise<void
  * files only (no links, no devices), parent folders created, mode and times kept, at most `max` bytes together. The file
  * list goes from git straight into the loop (no output cap can cut it). Returns the paths left out for size.
  */
-async function copyNewFiles(sb: ProjectBackend, from: string, into: string, max = MAX_COPIED_BYTES): Promise<string[]> {
+async function copyNewFiles(sb: WtBackend, from: string, into: string, max = MAX_COPIED_BYTES): Promise<string[]> {
   if (sb.batch) {
     // an SSH remote project (Stage 3.9e1): git lists the new files, the host's helper copies them (it may have no bash)
     const l = await git(sb, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: 64 * 1024 * 1024 });
@@ -107,7 +164,7 @@ async function copyNewFiles(sb: ProjectBackend, from: string, into: string, max 
 }
 
 /** A free branch name: piayn/<sessionId>, then piayn/<sessionId>-2, -3... (a branch kept from an earlier home). */
-async function freeBranch(sb: ProjectBackend, root: string, sessionId: string): Promise<string> {
+async function freeBranch(sb: WtBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
     const name = `piayn/${sessionId}${n === 1 ? "" : `-${n}`}`;
     const r = await git(sb, root, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`]);
@@ -117,7 +174,7 @@ async function freeBranch(sb: ProjectBackend, root: string, sessionId: string): 
 }
 
 /** A free folder: <root>/.piayn/worktrees/<sessionId>, then <sessionId>-2... (a folder left by another home). */
-async function freeFolder(sb: ProjectBackend, root: string, sessionId: string): Promise<string> {
+async function freeFolder(sb: WtBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
     const p = (sb.path ?? POSIX_PATHS).join(root, WORKTREES_DIR, `${sessionId}${n === 1 ? "" : `-${n}`}`);
     if (await sb.pathKind(p) === "missing") return p;
@@ -129,16 +186,23 @@ async function freeFolder(sb: ProjectBackend, root: string, sessionId: string): 
  * Makes a worktree for session `sessionId` of the project at `root` (a real path), from `fromCwd` (default the root; a
  * fork passes its source session's worktree): branch piayn/<sessionId> at fromCwd's HEAD, fromCwd's uncommitted
  * changes and new files carried over. Checks support first (WorktreeError 400). Any later failure removes what was
- * made (folder, branch) and throws WorktreeError 500 worktree_failed. Returns the worktree and the new files left out
- * for size (repository-controlled paths: mask before showing them).
+ * made (folder, branch) and throws WorktreeError 500 worktree_failed. Returns the worktree, the new files left out
+ * for size (repository-controlled paths: mask before showing them) and what it cost (`o.checked`: the caller's own
+ * check, counted in).
  */
-export async function createWorktree(sb: ProjectBackend, root: string, sessionId: string, fromCwd: string = root): Promise<{ worktree: Worktree; skipped: string[] }> {
+export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck } = {}): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
   if (!NUM_ID.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
-  await checkWorktreeSupport(sb, root);
+  const stats = noStats();
+  if (o.checked) Object.assign(stats, { ...o.checked.stats, calls: [...o.checked.stats.calls] });
+  const sb = tallied(sbIn, stats);
+  let t0 = performance.now();
+  await checkSupport(sb, root);
   // the source: a folder inside the project; its own top level (the root, or a worktree of it)
   const top = await git(sb, fromCwd, ["rev-parse", "--show-toplevel"]);
   if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
   const source = top.stdout.trim();
+  const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
+  stats.checksMs += lap();
   try { await excludeDataFolder(sb, root); } catch (e: any) { throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e)); }
   await git(sb, root, ["worktree", "prune"]); // a folder deleted behind git's back (crash, rm -rf) frees its name
   const branch = await freeBranch(sb, root, sessionId);
@@ -146,6 +210,7 @@ export async function createWorktree(sb: ProjectBackend, root: string, sessionId
   const add = await git(sb, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: SLOW_MS });
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };
+  stats.addMs = lap();
   try {
     // uncommitted changes to tracked files, as a commit object that changes nothing in the source; empty when none
     const stash = await git(sb, source, ["stash", "create"], { env: IDENTITY, timeoutMs: SLOW_MS });
@@ -156,7 +221,8 @@ export async function createWorktree(sb: ProjectBackend, root: string, sessionId
       if (apply.code !== 0) throw new Error(`git stash apply failed: ${why(apply)}`);
     }
     const skipped = await copyNewFiles(sb, source, path);
-    return { worktree, skipped };
+    stats.carryMs = lap();
+    return { worktree, skipped, stats };
   } catch (e: any) {
     await discardWorktree(sb, root, worktree).catch(() => undefined);
     throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
@@ -168,7 +234,7 @@ export async function createWorktree(sb: ProjectBackend, root: string, sessionId
  * stays, with whatever was committed on it. A folder already gone is only pruned. Throws on a failure (git's message,
  * masked).
  */
-export async function removeWorktree(sb: ProjectBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
+export async function removeWorktree(sb: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
   if (await sb.pathKind(wt.path, { follow: true }) === "dir") {
     const r = await git(sb, root, ["worktree", "remove", "--force", "--force", wt.path], { timeoutMs: SLOW_MS });
     if (r.code !== 0) throw new Error(`git worktree remove failed: ${why(r)}`);
@@ -178,7 +244,7 @@ export async function removeWorktree(sb: ProjectBackend, root: string, wt: Pick<
 }
 
 /** Undoes a worktree a session never got: its folder and its branch. */
-export async function discardWorktree(sb: ProjectBackend, root: string, wt: Worktree): Promise<void> {
+export async function discardWorktree(sb: WtBackend, root: string, wt: Worktree): Promise<void> {
   await removeWorktree(sb, root, wt).catch(() => undefined);
   await git(sb, root, ["branch", "-D", "-q", wt.branch]);
 }
