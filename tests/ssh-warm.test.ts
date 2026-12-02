@@ -3,7 +3,9 @@
 // host idle for the next request, which asks as it would; any other failure is left for the next request too (idle, no
 // backoff), which tries and shows it; nothing for a host that is starting, ready, failed, latched or off, that asked for
 // a login lately or logged in with a password, nor once half the minute's budget (Stage 6.6u) is spent. The route POST
-// /api/ssh/warm {hosts} answers at once, behind the front checks (Origin), and does nothing with the switch off.
+// /api/ssh/warm {hosts} answers at once, behind the front checks (Origin), and does nothing with the switch off. The
+// page (Stage 6.8m, public/app.d/ssh-warm.js) asks when the project menu opens and when a session opens (source here;
+// in Chrome: tests/e2e.d/ssh-warm.ts).
 // The fake ssh only (tests/fixtures/fake-ssh): no network, no ~/.ssh.
 // Run:
 //   bun test tests/ssh-warm.test.ts
@@ -17,6 +19,7 @@ import { client, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { appSource, fnBody, hookFns } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-warm-");
@@ -136,4 +139,14 @@ describe("POST /api/ssh/warm", () => {
     expect(masters()).toBe(before + 1);
     await waitLog(srv, `ssh: warming up "devbox" for `);
   }, 40_000);
+});
+
+describe("the page (Stage 6.8m, source)", () => {
+  test("the project menu's opening and a session's opening ask for their SSH hosts; once a minute per host; nothing shown", () => {
+    const app = appSource();
+    expect(hookFns(app, "sessionOpen")).toContain("sshWarmSession");
+    expect(app).toContain('$("new-pick").addEventListener("click", () => { if (!$("project-menu").hidden) sshWarm(projects.filter((p) => p.available !== false).map(sshHostOf).filter(Boolean)); });');
+    const warm = fnBody(app, "sshWarm");
+    for (const x of ["now - (sshWarmedAt.get(id) || 0) < SSH_WARM_EVERY_MS", ".slice(0, 16)", 'api("/api/ssh/warm", { method: "POST", body: JSON.stringify({ hosts: want }) }).catch(() => {});']) expect(warm).toContain(x);
+  });
 });

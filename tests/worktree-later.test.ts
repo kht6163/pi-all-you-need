@@ -209,6 +209,13 @@ const LAG_MS = 25;
       const down = await click(body);
       lines.push(`${name}: the master up: POST ${up.post} ms + /state ${up.st} ms; the master down: POST ${down.post} ms + /state ${down.st} ms`);
     }
+    // (Stage 6.8m, D366) the master down, warmed up when the project menu opened a second before the click
+    expect((await c.post(`/api/ssh/hosts/${host}/disconnect`, {})).status).toBe(200);
+    await poll("the host idle", async () => (await state()) === "idle", { ms: 10_000 });
+    expect((await c.post("/api/ssh/warm", { hosts: [host] })).j.started).toEqual([host]);
+    await Bun.sleep(1000);
+    const warmed = await click({ background: true });
+    lines.push(`background, the master down but warmed up a second before (the menu opened): POST ${warmed.post} ms + /state ${warmed.st} ms`);
     console.log(`[worktree-later] a host ${2 * LAG_MS} ms away, a new worktree session:\n  ${lines.join("\n  ")}`);
   }, 180_000);
 });

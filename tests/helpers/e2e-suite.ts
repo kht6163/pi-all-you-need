@@ -46,6 +46,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "stream-watch": 2300, // (Stage 6.0f: measured alone)
   "new-busy": 1600, // (Stage 6.8g: measured alone)
   "worktree-later": 600, // (Stage 6.8k: measured alone)
+  "ssh-warm": 900, // (Stage 6.8m: measured alone)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;
