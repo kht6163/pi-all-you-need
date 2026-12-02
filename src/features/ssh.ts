@@ -24,6 +24,10 @@
  *        first; kept 5 minutes); /trust {keys: [sha256], replace?} -> the host (ssh_stale: not the last scan's, a changed
  *        key without replace; ssh_host_key_changed: the old key is in the owner's own known_hosts); /install-key
  *        {expect: the public key's sha256} -> {ok, key} (no_public_key, key_install_failed until 3.9e wires the installer).
+ * - (Stage 6.8l, D366) POST /api/ssh/warm {hosts: [1-16 host ids]} -> {ok, started: [ids]} at once: each listed host
+ *        that is idle starts its master in the background, quietly (src/ssh/transport.ts warm: no login question, a
+ *        failure left for the next request; half the minute's budget below kept for requests); the switch off, an
+ *        unknown or busy host: nothing. The page asks when a person is about to use a host (the project menu, a session).
  * - (3.9c2) POST /api/ssh/auth/<id> {answer} -> {ok} (one use, 1 KiB; 404 no_such_prompt), /cancel {} -> {ok}.
  *        `event: ssh-auth` {id, hostId, prompt, echo, expires} / {id, done: true} on both streams (never the answer).
  * A host's answer (add, edit, approve, test, trust) is its view at the top level and as `host`.
@@ -162,6 +166,14 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       const { body, error } = await smallJson(4096);
       if (error) return error;
       const b = isObj(body) ? body : {};
+      if (rest === "/warm") {
+        // (Stage 6.8l, D366) answered at once; the switch off or a host not idle: nothing (never a 4xx a page would log)
+        const ids = Array.isArray(b.hosts) && b.hosts.length >= 1 && b.hosts.length <= 16 && b.hosts.every((x: unknown) => typeof x === "string" && SSH_HOST_ID.test(x)) ? [...new Set(b.hosts as string[])] : undefined;
+        if (!ids) return json(400, { error: "send {hosts: [1-16 host ids]}", code: "bad_json_body" });
+        const started = enabled() ? ids.filter((id) => transport.warm(id)) : [];
+        if (started.length) log(`ssh: warming up ${started.map((id) => `"${hosts.get(id)?.name ?? id}"`).join(", ")} for ${peer ?? "?"}`);
+        return json(200, { ok: true, started });
+      }
       if (rest === "/resolve") {
         on();
         const t = targetOf(b);
