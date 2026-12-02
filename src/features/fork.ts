@@ -6,14 +6,14 @@
  * (agent.ts exports it).
  */
 import { attachWorktree, branchSession, checkModelChoice, checkSendable, context, deleteSession, deleteSessionLocked, forkPoint, ForkRefused, forkSession, imageInput, InputRejected, resendFork, resendPoint, resendText, sendMessage, SessionGone, sessionProject, sessionWorktree, withSessionLock, worktreeField, type Agent, type ProviderChecks } from "../agent.ts";
-import type { Backends } from "../backend.ts";
+import type { Backends, ProjectBackend } from "../backend.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { personRequest } from "../mcp/tools.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { ExpansionTooLarge, type Expanded } from "../prompts.ts";
 import { badRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
-import { checkWorktreeSupport, createWorktree, discardWorktree, WorktreeError } from "../worktrees.ts";
+import { checkWorktreeSupport, createWorktree, discardWorktree, newClaim, releaseClaim, WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionCtx, SessionRouteFn } from "./route.ts";
 
 type Made = Awaited<ReturnType<typeof createWorktree>>;
@@ -23,6 +23,8 @@ export type ForkRouteDeps = {
   /** src/server.ts modelGate: the send gate (the model the next message uses must be usable, else its 409). */
   modelGate: (conv: any) => Promise<{ next?: { provider: string; modelId: string }; refuse?: Response }>;
   projects: Pick<ProjectStore, "resolveChecked" | "exclusive" | "touch">; backends: Pick<Backends, "get">;
+  /** src/server.ts quietBackend: a backend for what a failed worktree make left (Stage 6.9a; undefined: not now). */
+  quietBackend: (p: Project) => ProjectBackend | undefined;
   /** The provider directory (src/registry.ts ProviderDirectory): a resend's own model is checked as POST /model does. */
   directory: ProviderChecks;
   /** src/server.ts expandFor: a typed template or skill as the text it sends (an edited resend's "/name ..."). */
@@ -35,7 +37,7 @@ export type ForkRouteDeps = {
   MAX_REQUEST_BODY: number;
 };
 
-export function registerForkRoutes({ sessionRoute, json, log, agent, codedError, modelGate, projects, backends, directory, expandFor, uploadsFor, closeStreamsOf, MAX_REQUEST_BODY }: ForkRouteDeps): void {
+export function registerForkRoutes({ sessionRoute, json, log, agent, codedError, modelGate, projects, backends, quietBackend, directory, expandFor, uploadsFor, closeStreamsOf, MAX_REQUEST_BODY }: ForkRouteDeps): void {
   // A new session branched off this one (POST /fork, /resend): made by `make` inside the project store's exclusive
   // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree
   // made from this session's folder (its worktree while that folder exists, else the root), with the same lock,
@@ -59,12 +61,16 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       const fid = String(c.id);
       const attached = !worktree ? undefined : withSessionLock(fid, async (): Promise<Made> => {
         let made: Made | undefined;
+        // (Stage 6.9a, D368) the make's claim (in memory: a fork's make is awaited; what one that fails left goes now)
+        const claim = newClaim();
         try {
-          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p));
+          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p), { claim, dropWith: () => quietBackend(p), dropped: (t) => { if (t) log(`session ${fid}: what its worktree make left: ${t}`); } });
           await attachWorktree(c, made.worktree, made.skipped.length);
+          void releaseClaim(backends.get(p), p.path, fid, made.worktree).catch(() => {});
           return made;
         } catch (e: any) {
-          if (made) await discardWorktree(backends.get(p), p.path, made.worktree).catch(() => {});
+          const m = made;
+          if (m) await discardWorktree(backends.get(p), p.path, m.worktree).then(() => releaseClaim(backends.get(p), p.path, fid, m.worktree)).catch(() => {});
           await deleteSessionLocked(c).catch(() => {});
           log(`session ${fid} (fork of ${id}): no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;

@@ -753,9 +753,12 @@ export async function captureEnv(h: HelperHost): Promise<{ env: Record<string, s
   }
   return { env, source: v.source };
 }
-/** Kills what runs of a previous connection left (§6.6); the counts. */
-export async function reapRemote(h: HelperHost): Promise<{ killed: number; removed: number }> {
-  const v = await call(h, "reap", { serverId: h.serverId });
+/**
+ * Kills what runs of a previous connection left (§6.6); the counts. `prefix` (Stage 6.9a, D368): only the runs whose
+ * nonce starts with it (a worktree make's steps, its claim: their helper died, the connection's other runs go on).
+ */
+export async function reapRemote(h: HelperHost, prefix?: string): Promise<{ killed: number; removed: number }> {
+  const v = await call(h, "reap", { serverId: h.serverId, ...(prefix !== undefined ? { prefix } : {}) });
   if (!plainObj(v) || !isCount(v.killed) || !isCount(v.removed)) throw broken("a reap answer of the wrong shape");
   return { killed: v.killed, removed: v.removed };
 }

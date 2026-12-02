@@ -13,7 +13,7 @@
 //   SIGTERM / SIGHUP (each after its worktree steps' end, Stage 6.8d), or on a line over SSH_LIMITS.lineBytes. An
 //   answer longer than that line cap is replaced by an error answer.
 // Answers carry RAW file text: the server masks what it shows or puts in a prompt.
-import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, utimesSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, utimesSync, writeSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFsOps, MAX_FILE_BYTES } from "../fs-ops.ts";
@@ -56,6 +56,11 @@ export type FsTools = {
   repoAbove(): Promise<boolean>;
   appendExclude(): Promise<unknown>;
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
+  /** (Stage 6.9a) a new file inside the root (never over anything: O_EXCL, no link followed), its folders made */
+  newFile(path: string, text: string): Promise<void>;
+  /** (Stage 6.9a) a small regular file inside the root (no link followed): its text, else undefined; removed (a link: itself) */
+  smallFile(path: string, max: number): Promise<string | undefined>;
+  removeFile(path: string): Promise<void>;
 };
 /** More batch methods, made from the helper's tools (src/ssh/remote-helper.ts gives the worktree's). */
 export type MoreBatch = (t: FsTools) => Record<string, (o: any, c: unknown) => Promise<unknown>>;
@@ -178,6 +183,41 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
       total += st.size;
     }
     return { skipped };
+  }
+  /**
+   * A worktree make's claim (src/ssh/remote-worktree.ts, Stage 6.9a): a new file inside the root, its folders made;
+   * EEXIST / ELOOP (a name taken) as such. A folder swapped for a link meanwhile: the file is checked on its descriptor
+   * (as readCapped) and removed again when it landed outside the root.
+   */
+  async function newFile(p: string, text: string) {
+    const real = await confine(p, undefined);
+    mkdirSync(P.dirname(real), { recursive: true });
+    const fd = openSync(real, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+    try {
+      let viaFd: string | undefined;
+      try { viaFd = realpathSync(`/proc/self/fd/${fd}`); } catch { /* no /proc (macOS): the confined path stands */ }
+      if (viaFd !== undefined && !insideRoot(viaFd)) { unlinkSync(viaFd); throw new Error(`path outside the project: ${p}`); }
+      writeSync(fd, text);
+    } finally { closeSync(fd); }
+  }
+  async function smallFile(p: string, max: number): Promise<string | undefined> {
+    let real: string;
+    try { real = await confine(p, undefined); } catch { return undefined; }
+    let fd: number;
+    try { fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return undefined; }
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size > max) return undefined;
+      const buf = Buffer.alloc(st.size);
+      let got = 0;
+      while (got < st.size) { const n = readSync(fd, buf, got, st.size - got, got); if (n <= 0) break; got += n; }
+      return buf.subarray(0, got).toString("utf8");
+    } finally { closeSync(fd); }
+  }
+  async function removeFile(p: string) {
+    // (its folder confined; the name itself unlinked, never followed)
+    const at = P.join(await dirIn(P.dirname(p)), P.basename(p));
+    try { unlinkSync(at); } catch (e: any) { if (e?.code !== "ENOENT") throw e; }
   }
   async function appendExclude() {
     const file = await confine(P.join(root, ".git", "info", "exclude"), undefined);
@@ -339,7 +379,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     return readSmall(P.join(P.resolve(folderReal, gitDir), "HEAD"));
   }
 
-  if (more) Object.assign(BATCH, more({ root, flavor, dirIn, kind: (o) => BATCH.kind!(o, undefined) as Promise<string>, repoAbove: () => BATCH.repoAbove!({}, undefined) as Promise<boolean>, appendExclude, copyNew }));
+  if (more) Object.assign(BATCH, more({ root, flavor, dirIn, kind: (o) => BATCH.kind!(o, undefined) as Promise<string>, repoAbove: () => BATCH.repoAbove!({}, undefined) as Promise<boolean>, appendExclude, copyNew, newFile, smallFile, removeFile }));
   return { call, readers: () => ops.readers };
 }
 

@@ -12,7 +12,8 @@
 //   its op authorize adds a public key to the account's authorized_keys (src/ssh/remote-keys.ts, 3.9d2).
 // - env: the login environment (§6.8) — the login shell re-runs this helper as env-dump, which prints the sync line and
 //   process.env as JSON; only what follows that line is read (a profile's output before it is ignored).
-// - reap: kills the command groups of pidfiles whose helper died (§6.6).
+// - reap: kills the command groups of pidfiles whose helper died (§6.6); with a prefix (Stage 6.9a, D368) only those whose
+//   nonce starts with it (the steps of one worktree make, its claim's: their helper died while the others still run).
 // - hash: the bundle's own sha256 (the install check).
 // It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
 // root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
@@ -186,13 +187,16 @@ function envDump() {
   process.stdout.write(`${syncLine(nonce)}${JSON.stringify(process.env)}\n`, () => process.exit(0));
 }
 
-/** pidfiles of runs whose helper is gone: the group is killed when its leader is the recorded process (same start). */
-export function reapDir(dir: string, os: OsAdapter): { killed: number; removed: number } {
+/**
+ * pidfiles of runs whose helper is gone: the group is killed when its leader is the recorded process (same start).
+ * `prefix` (Stage 6.9a): only the pidfiles whose nonce starts with it.
+ */
+export function reapDir(dir: string, os: OsAdapter, prefix = ""): { killed: number; removed: number } {
   let killed = 0, removed = 0;
   let names: string[];
   try { names = readdirSync(dir); } catch { return { killed, removed }; }
   for (const name of names) {
-    if (!/^[0-9a-f]{16,64}\.json$/.test(name)) continue;
+    if (!/^[0-9a-f]{16,64}\.json$/.test(name) || !name.startsWith(prefix)) continue;
     const file = join(dir, name);
     try {
       const r = JSON.parse(readFileSync(file, "utf8"));
@@ -211,7 +215,9 @@ export function reapDir(dir: string, os: OsAdapter): { killed: number; removed: 
 async function reap(os: OsAdapter) {
   const { p, io } = await boot();
   if (typeof p.serverId !== "string" || !SERVER_ID.test(p.serverId)) return refuse(io, "invalid", "invalid serverId");
-  answer(io, reapDir(join(home(), ".cache", "piayn", p.serverId, "run"), os));
+  // (Stage 6.9a) one worktree make's steps: its claim (32 hex), the start of their nonces
+  if (p.prefix !== undefined && (typeof p.prefix !== "string" || !/^[0-9a-f]{32}$/.test(p.prefix))) return refuse(io, "invalid", "invalid prefix");
+  answer(io, reapDir(join(home(), ".cache", "piayn", p.serverId, "run"), os, p.prefix ?? ""));
 }
 
 async function hash() {

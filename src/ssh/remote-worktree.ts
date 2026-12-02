@@ -14,6 +14,11 @@
 // copy cap are its only inputs. The steps' limits are the server's (src/git-safe.ts, project-runner.ts run()'s
 // defaults: tests/ssh-worktree.test.ts pins them).
 // A failure after git worktree add removes what was made (worktrees.ts discardWorktree's commands), as the server does.
+// (Stage 6.9a, D368) With a claim (the server's nonce), the folder and the branch share one name, reserved by its claim
+// (worktrees.ts claimPath: made new before git makes either; another make's claim of a name: the next one), and every
+// step's pidfile nonce starts with the nonce, so what a killed helper left is the server's to find: it kills those
+// steps (the reap mode's prefix) and drops the claim (worktrees.ts dropClaim). A failure's cleanup here runs only while
+// the make's claim is there (its nonce), and removes it once the folder and the branch are gone; else the server does.
 // The answer carries the failing step and git's RAW output: the server masks it (worktrees.ts why()).
 // A helper that ends (its channel's stdin closed, the pool's deadline, idle) kills the steps still running
 // (stopSteps, at its exit); one killed outright leaves their pidfiles to the reaper (§6.6).
@@ -50,6 +55,11 @@ export type WorktreeFs = {
   repoAbove(): Promise<boolean>;
   appendExclude(): Promise<unknown>;
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
+  /** a new file inside the root, its folders made (O_EXCL, no link followed) */
+  newFile(path: string, text: string): Promise<void>;
+  /** a small regular file's text (no link followed), else undefined; a file removed (a link: itself) */
+  smallFile(path: string, max: number): Promise<string | undefined>;
+  removeFile(path: string): Promise<void>;
 };
 export type WorktreeHost = { os: () => OsAdapter; home: () => string };
 
@@ -75,6 +85,9 @@ export async function endSteps(ms: number): Promise<void> {
 }
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** (Stage 6.9a) A claim's nonce (src/worktrees.ts CLAIM) and the file of a worktree name's claim in the worktrees' folder (worktrees.ts claimPath). */
+export const CLAIM_NONCE = /^[0-9a-f]{32}$/;
+export const claimFile = (name: string) => `.claim-${name}`;
 /** A full object id (SHA-1 or SHA-256), as git stash create prints one. */
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** What a worktreeAdd answer holds beside its list of new files left out (its steps, the path, the branch). */
@@ -130,7 +143,8 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       argv: ["git", ...GIT_REMOTE_ARGS, ...GIT_SAFE_ARGS, ...args], cwd: [cwd], root: t.root,
       env: { ...ctx.env, ...GIT_REMOTE_ENV, ...GIT_SAFE_ENV, ...(o.env ?? {}) }, stdin: false,
       timeoutMs, maxBytes: o.maxBytes ?? STEP_DEFAULTS.maxBytes, keepTail: false,
-      nonce: randomBytes(16).toString("hex"), serverId: ctx.serverId,
+      // (a claimed make's: the claim and a step number, so the server can reap what a killed helper left, Stage 6.9a)
+      nonce: ctx.claim ? `${ctx.claim}${(++ctx.steps).toString(16).padStart(8, "0")}` : randomBytes(16).toString("hex"), serverId: ctx.serverId,
     });
     if (!v.ok) return { refused: { code: "invalid", message: v.message } };
     const s = stepIo();
@@ -156,7 +170,8 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     if (typeof o.serverId !== "string" || !SERVER_ID.test(o.serverId)) throw invalid("invalid serverId");
     // (a test build may shorten the budget)
     const budget = testBuild && Number.isFinite(o.__budgetMs) ? Number(o.__budgetMs) : SSH_LIMITS.worktree.budgetMs;
-    return { env: env as Record<string, string>, serverId: o.serverId as string, deadline: performance.now() + budget };
+    if (o.claim !== undefined && (typeof o.claim !== "string" || !CLAIM_NONCE.test(o.claim))) throw invalid("invalid claim");
+    return { env: env as Record<string, string>, serverId: o.serverId as string, deadline: performance.now() + budget, claim: o.claim as string | undefined, steps: 0 };
   }
 
   /**
@@ -242,7 +257,9 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
         const name = `piayn/${sessionId}${n === 1 ? "" : `-${n}`}`;
         const r = await git(ctx, root, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`]);
         if ("refused" in r) return { refused: r };
-        if (r.code !== 0) return { name };
+        // (free: git's "no such ref" only, Stage 6.9a — never a name that may exist)
+        if (r.code === 1) return { name };
+        if (r.code !== 0) throw new Error(`could not look up a branch name (git show-ref ${r.timedOut ? "timed out" : `exit ${r.code}`})`);
       }
       throw new Error("no free branch name");
     };
@@ -253,20 +270,43 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       }
       throw new Error("no free worktree folder");
     };
+    // (Stage 6.9a) claimed: worktrees.ts claimedName — one name for the folder and the branch, both free, its claim made
+    // new (another make's claim of it: the next name)
+    const claimed = async (): Promise<{ name: string; path: string } | { refused: StepOut }> => {
+      for (let n = 1; n < 100; n++) {
+        const name = `${sessionId}${n === 1 ? "" : `-${n}`}`, path = P.join(root, WORKTREES_SUBDIR, name);
+        const [k, r] = await Promise.all([t.kind({ path }), git(ctx, root, ["show-ref", "--verify", "--quiet", `refs/heads/piayn/${name}`])]);
+        if ("refused" in r) return { refused: r };
+        if (r.code !== 0 && r.code !== 1) throw new Error(`could not look up a branch name (git show-ref ${r.timedOut ? "timed out" : `exit ${r.code}`})`);
+        if (k !== "missing" || r.code === 0) continue;
+        const text = `${JSON.stringify({ session: sessionId, nonce: ctx.claim, path, branch: `piayn/${name}` })}\n`;
+        try { await t.newFile(P.join(root, WORKTREES_SUBDIR, claimFile(name)), text); return { name: `piayn/${name}`, path }; }
+        catch (e: any) { if (e?.code !== "EEXIST" && e?.code !== "ELOOP") throw e; }
+      }
+      throw new Error("no free worktree name");
+    };
     const excluded = timed("appendExclude", () => t.appendExclude());
     const [ex, pr, br, fo] = await Promise.allSettled([
       excluded,
       timed("git worktree prune", () => git(ctx, root, ["worktree", "prune"])),
-      timed("git show-ref --verify", freeBranch),
-      excluded.then(() => timed("kind", freeFolder)),
+      ctx.claim ? excluded.then(() => timed("claim", claimed)) : timed("git show-ref --verify", freeBranch),
+      ctx.claim ? Promise.resolve("") : excluded.then(() => timed("kind", freeFolder)),
     ]);
     if (ex.status === "rejected") return failed("exclude", undefined, msgOf(ex.reason));
     if (pr.status === "rejected") return failed("prune", undefined, msgOf(pr.reason));
     if ("refused" in pr.value) return failed("prune", pr.value); // (its exit code is not looked at: only a refusal)
-    if (br.status === "rejected") return failed("branch", undefined, msgOf(br.reason));
+    if (br.status === "rejected") return failed(ctx.claim ? "claim" : "branch", undefined, msgOf(br.reason));
     if ("refused" in br.value) return failed("branch", br.value.refused);
     if (fo.status === "rejected") return failed("folder", undefined, msgOf(fo.reason));
-    const branch = br.value.name, path = fo.value;
+    const named = br.value as { name: string; path?: string };
+    const branch = named.name, path = named.path ?? String(fo.value);
+    // (Stage 6.9a) this make's claim still there (its nonce): else the server dropped what the make left (it thought this
+    // helper dead) and the names may be another make's now: nothing of them is this helper's to remove any more
+    const claimAt = P.join(root, WORKTREES_SUBDIR, claimFile(P.basename(path)));
+    const claimHeld = async () => {
+      if (!ctx.claim) return true;
+      try { return JSON.parse((await t.smallFile(claimAt, 4096)) ?? "null")?.nonce === ctx.claim; } catch { return false; }
+    };
     const add = await timed("git worktree add", () => git(ctx, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: WORKTREE_SLOW_MS }));
     if ("refused" in add || add.code !== 0) return failed("add", add);
 
@@ -276,15 +316,18 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     listed.catch(() => undefined);
     const discard = async () => {
       // worktrees.ts discardWorktree: removeWorktree (its errors dropped), then the branch — also while the helper ends
+      if (!await claimHeld()) return;
+      let gone = true;
       try {
-        let gone = true;
         if (await t.kind({ path, follow: true }) === "dir") {
           const r = await git(ctx, root, ["worktree", "remove", "--force", "--force", path], { timeoutMs: WORKTREE_SLOW_MS, cleanup: true });
           gone = !("refused" in r) && r.code === 0;
         }
         if (gone) await git(ctx, root, ["worktree", "prune"], { cleanup: true });
-      } catch { /* as removeWorktree's rejection: dropped */ }
-      await git(ctx, root, ["branch", "-D", "-q", branch], { cleanup: true }).catch(() => undefined);
+      } catch { gone = false; /* as removeWorktree's rejection: dropped */ }
+      const b = await git(ctx, root, ["branch", "-D", "-q", branch], { cleanup: true }).catch(() => undefined);
+      // (Stage 6.9a) both gone: so is the claim (it would only keep the names from other makes; a drop finds nothing)
+      if (ctx.claim && gone && b && !("refused" in b) && b.code === 0) await t.removeFile(claimAt).catch(() => undefined);
     };
     const carryFailed = async (step: SshWorktreeStep, s: StepOut | undefined, message?: string) => {
       await timed("discard", discard).catch(() => undefined);
@@ -315,5 +358,8 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
 
   return { worktreeAdd: tracked, worktreeCheck };
 }
-/** A worktreeAdd call's: the login environment, the pidfiles' server id, the end of its budget (performance.now()). */
-type Ctx = { env: Record<string, string>; serverId: string; deadline: number };
+/**
+ * A worktreeAdd call's: the login environment, the pidfiles' server id, the end of its budget (performance.now()); the
+ * claim (Stage 6.9a) and the steps run so far (their pidfiles' nonces).
+ */
+type Ctx = { env: Record<string, string>; serverId: string; deadline: number; claim?: string; steps: number };

@@ -206,9 +206,10 @@ export const SSH_HELPER_MODES = ["fs", "run", "browse", "env", "env-dump", "reap
 export type SshHelperMode = (typeof SSH_HELPER_MODES)[number];
 /**
  * The steps of the fs mode's worktreeAdd (Stage 6.8d, src/ssh/remote-worktree.ts): the one an answer names when it
- * failed — the order src/worktrees.ts createWorktree takes them in.
+ * failed — the order src/worktrees.ts createWorktree takes them in. (Stage 6.9a, D368) claim: the file that names the
+ * folder and the branch picked, written before git makes them (src/worktrees.ts claimPath).
  */
-export const SSH_WORKTREE_STEPS = ["source", "exclude", "prune", "branch", "folder", "add", "stash", "apply", "list", "copy"] as const;
+export const SSH_WORKTREE_STEPS = ["source", "exclude", "prune", "branch", "folder", "claim", "add", "stash", "apply", "list", "copy"] as const;
 export type SshWorktreeStep = (typeof SSH_WORKTREE_STEPS)[number];
 /**
  * The binary frames of the run / browse / env / reap modes: [u8 type][u32 BE length][payload], payload <= frameBytes.

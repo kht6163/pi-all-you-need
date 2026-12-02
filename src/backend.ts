@@ -78,8 +78,14 @@ export type RemoteBatch = {
   /**
    * (Stage 6.8d, D364) src/worktrees.ts createWorktree's steps after its checks, on the host in one call
    * (src/ssh/remote-worktree.ts); undefined when the host cannot (not_supported: the steps one by one). Absent: none.
+   * `claim` (Stage 6.9a, D368): the helper writes the make's claim before git makes anything (src/worktrees.ts claimPath).
    */
-  worktreeAdd?(o: ({ source: string } | { from: string }) & { sessionId: string; max: number }): Promise<RemoteWorktreeAdd | undefined>;
+  worktreeAdd?(o: ({ source: string } | { from: string }) & { sessionId: string; max: number; claim?: string }): Promise<RemoteWorktreeAdd | undefined>;
+  /**
+   * (Stage 6.9a) Kills the steps a worktreeAdd with this claim left running on the host when its helper died (their
+   * pidfiles: their nonces start with the claim), before src/worktrees.ts dropClaim removes what they made.
+   */
+  stopSteps?(claim: string): Promise<void>;
   /**
    * (Stage 6.8e) src/worktrees.ts checkWorktreeSupport's look on the host in one call: the root's .git kind, git's
    * rev-parse there (`r`, or `error`: its refusal as run() throws it), whether a folder above has a .git; undefined

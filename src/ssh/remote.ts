@@ -470,6 +470,13 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
           if (!refused) return v;
           return { ...v, error: refusedError(refused) };
         }),
+        // (Stage 6.9a, D368) the steps of a claimed worktreeAdd whose helper died: their pidfiles' nonces start with the
+        // claim, so the reap mode kills them alone (the connection's other runs go on)
+        stopSteps: async (claim) => {
+          const { h } = await helperHost(hostId, interactive);
+          const r = await reapRemote(h, claim);
+          if (r.killed) o.log(`[${p.id}] killed ${r.killed} worktree step(s) a helper that died left`);
+        },
         // (Stage 6.8e) the check's look in one call (src/worktrees.ts checkSupport decides from it)
         worktreeCheck: async () => {
           const i = await ready(hostId, interactive);

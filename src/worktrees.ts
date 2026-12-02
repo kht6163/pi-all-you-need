@@ -10,12 +10,16 @@
 // is: its HEAD, its uncommitted changes to tracked files (stash create + stash apply) and its new files (untracked, not
 // ignored; copied by the backend, at most MAX_COPIED_BYTES together). Ignored files (node_modules) are not copied.
 // The branch stays when the worktree is removed (Remove worktree, session delete): its commits are the session's work.
+// (Stage 6.9a, D368) A make that does not end in the session (git worktree add failing, the server or an SSH host's
+// helper killed meanwhile) leaves nothing of its own: before git makes them, the folder and the branch it picked are
+// named in a claim (claimPath), and dropClaim removes what a claim names and nothing else, when git says it is so.
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { ProjectBackend, RemoteWorktreeAdd } from "./backend.ts";
 import { GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
-import { maskClip } from "./mask.ts";
+import { errLine, maskAll, maskClip } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 
@@ -65,8 +69,162 @@ export type WorktreeStats = {
 };
 /** checkWorktreeSupport's answer: the root it checked, git's top level there, what the check cost. */
 export type WorktreeCheck = { root: string; top: string; stats: WorktreeStats };
-/** The part of a backend the worktree code calls. */
-type WtBackend = Pick<ProjectBackend, "kind" | "path" | "run" | "pathKind" | "repoAbove" | "batch">;
+/** The part of a backend the worktree code calls (`fs`: a claim's file, Stage 6.9a). */
+type WtBackend = Pick<ProjectBackend, "kind" | "path" | "run" | "pathKind" | "repoAbove" | "batch"> & Partial<Pick<ProjectBackend, "fs">>;
+
+/**
+ * (Stage 6.9a, D368) A worktree make's claim: a file <root>/.piayn/worktrees/.claim-<name> (one JSON line, ClaimText)
+ * that reserves the folder <name> and the branch piayn/<name> (name: <sessionId> or <sessionId>-<n>, both picked
+ * together) for the make holding the nonce in it. It is made new (never over another: O_EXCL, no link followed) once
+ * the folder and the branch are free and before git makes either, by the make's own steps (createWorktree here, an SSH
+ * host's helper in worktreeAdd): a make that finds a name's claim taken picks the next name, so while a claim is there
+ * no other piayn make (another home's session of the same id) can make that folder or branch. It goes once the
+ * session has the worktree (releaseClaim) or what the make left is gone (dropClaim), never before the folder and the
+ * branch. The nonce (CLAIM, newClaim) is the server's: in the session's meta (worktreeClaim) from its first commit when
+ * the worktree is made after (POST /api/sessions), so a server that stopped meanwhile finds the claim at its next
+ * start; a fork's only in memory.
+ */
+export const CLAIM = /^[0-9a-f]{32}$/;
+export const newClaim = (): string => randomBytes(16).toString("hex");
+/** The claim of the folder name `name` (<sessionId>[-n]). */
+export const claimPath = (P: PathFlavor, root: string, name: string): string => P.join(root, WORKTREES_DIR, `.claim-${name}`);
+/** What a claim says: the session, the make's nonce, the folder and the branch it reserves. */
+export type ClaimText = { session: string; nonce: string; path: string; branch: string };
+/** A folder or branch name of session `sessionId`'s worktree: <id>, or <id>-2 ... <id>-99 (freeBranch, freeFolder). */
+const ownName = (sessionId: string, name: string): boolean =>
+  name === sessionId || (name.startsWith(`${sessionId}-`) && /^([2-9]|[1-9]\d)$/.test(name.slice(sessionId.length + 1)));
+/** A claim's text read back: exactly what a make writes for `name` (its folder and branch), else undefined. */
+function claimOf(text: unknown, P: PathFlavor, root: string, sessionId: string, name: string): ClaimText | undefined {
+  let c: any;
+  try { c = JSON.parse(String(text)); } catch { return undefined; }
+  if (!c || typeof c !== "object" || c.session !== sessionId || typeof c.nonce !== "string" || !CLAIM.test(c.nonce)) return undefined;
+  if (!ownName(sessionId, name) || c.path !== P.join(root, WORKTREES_DIR, name) || c.branch !== `piayn/${name}`) return undefined;
+  return { session: c.session, nonce: c.nonce, path: c.path, branch: c.branch };
+}
+const failCode = (r: any) => String(r?.error?.code ?? "failed");
+/** Makes the claim of `name` (its folder made when it is not there yet): true, or false when another make holds it. */
+async function writeClaim(sb: WtBackend, root: string, name: string, c: ClaimText): Promise<boolean> {
+  if (!sb.fs) throw new Error("no file calls for the worktree's claim");
+  const P = sb.path ?? POSIX_PATHS, file = claimPath(P, root, name);
+  const bytes = { __b64: Buffer.from(`${JSON.stringify(c)}\n`).toString("base64") };
+  let r: any = await sb.fs.call("createNewFile", [file, bytes]);
+  if (r?.ok !== true && r?.error?.code !== "already_exists") {
+    // (the worktrees' folder not made yet: the project's first worktree)
+    const d: any = await sb.fs.call("createDir", [P.join(root, WORKTREES_DIR), { recursive: true }]);
+    if (d?.ok !== true) throw new Error(`could not record the worktree's names: ${failCode(d)}`);
+    r = await sb.fs.call("createNewFile", [file, bytes]);
+  }
+  if (r?.ok === true) return true;
+  if (r?.error?.code === "already_exists") return false;
+  throw new Error(`could not record the worktree's names: ${failCode(r)}`);
+}
+/**
+ * A claimed make's name (Stage 6.9a): the first <sessionId>[-n] whose folder and branch are both free and whose claim
+ * this make then holds (git's "no such ref" only is a free branch: a failure to look never names one that may exist).
+ */
+async function claimedName(sb: WtBackend, root: string, sessionId: string, claim: string): Promise<{ path: string; branch: string }> {
+  const P = sb.path ?? POSIX_PATHS;
+  for (let n = 1; n < 100; n++) {
+    const name = `${sessionId}${n === 1 ? "" : `-${n}`}`, path = P.join(root, WORKTREES_DIR, name), branch = `piayn/${name}`;
+    const [kind, ref] = await Promise.all([sb.pathKind(path), git(sb, root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])]);
+    if (ref.code !== 0 && ref.code !== 1) throw new Error(`could not look up a branch name: ${why(ref)}`);
+    if (kind !== "missing" || ref.code === 0) continue;
+    if (await writeClaim(sb, root, name, { session: sessionId, nonce: claim, path, branch })) return { path, branch };
+  }
+  throw new Error("no free worktree name");
+}
+/**
+ * The session has its worktree (`wt`, made with a claim): the claim goes (a failure leaves a file nothing drops: the
+ * meta's nonce went with the attach; it only keeps the name from another home's make).
+ */
+export async function releaseClaim(sb: Pick<ProjectBackend, "fs" | "path">, root: string, sessionId: string, wt: Pick<Worktree, "path">): Promise<void> {
+  const P = sb.path ?? POSIX_PATHS, base = P.join(root, WORKTREES_DIR);
+  const name = wt.path.slice(base.length + 1);
+  if (!NUM_ID.test(sessionId) || !ownName(sessionId, name) || wt.path !== P.join(base, name)) return;
+  await sb.fs.call("remove", [claimPath(P, root, name), {}]);
+}
+/** What dropClaim found: no claim of the make's (nothing was made, or it is gone already), or what went and stayed. */
+export type ClaimDrop = { claim: undefined } | { claim: ClaimText; removed: string[]; kept: string[] };
+/** A drop for a log line ("" when there was no claim; masked: repository-controlled names). */
+export const dropText = (d: ClaimDrop): string =>
+  !d.claim ? "" : maskAll([d.removed.length ? `removed ${d.removed.join(", ")}` : "", d.kept.length ? `kept ${d.kept.join("; ")}` : ""].filter(Boolean).join("; ") || "nothing");
+
+/**
+ * (Stage 6.9a, D368) What session `sessionId`'s worktree make with nonce `claim` left, gone. The caller knows the
+ * session never had that worktree (its make failed, it was deleted while it was made, its server stopped meanwhile).
+ * The make's claim is the one of the session's names holding the nonce (one another make holds, or that cannot be
+ * read, is not looked at); only what it reserves goes, and only when git says so:
+ * - the folder when git, asked in it, says it is a worktree of this repository whose HEAD is the claimed branch (git
+ *   worktree remove, forced: what it holds was carried from the source; one git half made, locked, too); a folder that
+ *   is anything else stays;
+ * - the branch (from the root) when no worktree has it checked out and another ref holds its commit (it has no commits
+ *   of its own), deleted only at that commit (git update-ref -d <ref> <commit>); else it stays.
+ * `stopSteps` (an SSH host whose helper died during the make): the steps it left running are killed first (their
+ * pidfiles, src/ssh/remote-helper.ts reapDir). Then the claim goes. Throws when it cannot look or remove (the claim
+ * stays, for a later try).
+ */
+export async function dropClaim(sb: WtBackend, root: string, sessionId: string, claim: string, o: { stopSteps?: boolean } = {}): Promise<ClaimDrop> {
+  if (!NUM_ID.test(sessionId) || !CLAIM.test(claim)) throw new Error("bad claim");
+  if (!sb.fs) throw new Error("no file calls for the worktree's claim");
+  const P = sb.path ?? POSIX_PATHS, dir = P.join(root, WORKTREES_DIR);
+  if (o.stopSteps) await sb.batch?.stopSteps?.(claim);
+  // the make's claim: among the claims of the session's names, the one with its nonce
+  const l: any = await sb.fs.call("listDir", [dir]);
+  if (l?.ok !== true) {
+    if (l?.error?.code === "not_found" || await sb.pathKind(dir) === "missing") return { claim: undefined };
+    throw new Error(`could not list the worktrees' folder: ${failCode(l)}`);
+  }
+  let c: ClaimText | undefined, name = "";
+  for (const e of Array.isArray(l.value) ? l.value : []) {
+    const m = typeof e?.name === "string" && e.name.startsWith(".claim-") ? e.name.slice(7) : "";
+    if (!m || !ownName(sessionId, m) || e.kind !== "file" || !(e.size <= 4096)) continue;
+    const r: any = await sb.fs.call("readTextFile", [claimPath(P, root, m)]);
+    const t = r?.ok === true ? claimOf(r.value, P, root, sessionId, m) : undefined;
+    if (t?.nonce === claim) { c = t; name = m; break; }
+  }
+  if (!c) return { claim: undefined };
+  const removed: string[] = [], kept: string[] = [];
+  const same = (a: string, b: string) => (P === POSIX_PATHS ? a === b : P.same(a, b));
+  // the folder: git's own answer in it (a folder without its .git file answers the root's repository: not it)
+  const kind = await sb.pathKind(c.path);
+  if (kind === "dir") {
+    const id = await git(sb, c.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"]);
+    const n = c.path.split("\n").length;
+    const lines = id.code === 0 && !id.timedOut ? id.stdout.split("\n") : [];
+    if (lines.at(-1) === "") lines.pop();
+    const part = (i: number) => { const s = lines.slice(i * n, (i + 1) * n).join("\n"); return P === POSIX_PATHS ? s : s.trim(); };
+    if (lines.length === 2 * n + 1 && same(part(0), c.path) && same(part(1), P.join(root, ".git")) && lines[2 * n]!.trim() === `refs/heads/${c.branch}`) {
+      const rm = await git(sb, root, ["worktree", "remove", "--force", "--force", c.path], { timeoutMs: SLOW_MS });
+      if (rm.code !== 0) throw new Error(`git worktree remove failed: ${why(rm)}`);
+      removed.push("the folder");
+    } else kept.push(`the folder ${c.path} (not that worktree)`);
+  } else if (kind !== "missing") kept.push(`${c.path} (not a folder)`);
+  // git's record of a folder gone (as removeWorktree; a record git half made and locked stays)
+  const pr = await git(sb, root, ["worktree", "prune"]);
+  if (pr.code !== 0) throw new Error(`git worktree prune failed: ${why(pr)}`);
+  const ref = `refs/heads/${c.branch}`;
+  const tip = await git(sb, root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  const at = tip.stdout.trim();
+  if (tip.code === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(at)) {
+    const [wl, held, sym] = await Promise.all([
+      git(sb, root, ["worktree", "list", "--porcelain"]),
+      git(sb, root, ["for-each-ref", "--count=2", "--contains", at, "--format=%(refname)"]),
+      git(sb, root, ["symbolic-ref", "-q", ref]),
+    ]);
+    if (wl.code !== 0 || wl.truncated || held.code !== 0 || (sym.code !== 0 && sym.code !== 1)) throw new Error(`git could not tell where the branch is: ${why(wl.code !== 0 || wl.truncated ? wl : held.code !== 0 ? held : sym)}`);
+    if (sym.code === 0) kept.push(`the branch ${c.branch} (a symbolic ref)`); // (never a make's: its deletion would take its target)
+    else if (wl.stdout.split("\n").some((x) => x.trim() === `branch ${ref}`)) kept.push(`the branch ${c.branch} (checked out)`);
+    else if (!held.stdout.split("\n").some((x) => x.trim() && x.trim() !== ref)) kept.push(`the branch ${c.branch} (commits of its own)`);
+    else {
+      const d = await git(sb, root, ["update-ref", "--no-deref", "-d", ref, at]);
+      if (d.code !== 0) throw new Error(`git update-ref failed: ${why(d)}`);
+      removed.push(`the branch ${c.branch}`);
+    }
+  } else if (tip.code !== 1) throw new Error(`git rev-parse failed: ${why(tip)}`);
+  const gone: any = await sb.fs.call("remove", [claimPath(P, root, name), {}]);
+  if (gone?.ok !== true) throw new Error(`could not remove the worktree's claim: ${failCode(gone)}`);
+  return { claim: c, removed, kept };
+}
 
 const noStats = (): WorktreeStats => ({ checksMs: 0, addMs: 0, carryMs: 0, commands: 0, fileCalls: 0, calls: [] });
 const GIT_WORDS = new Set(["worktree", "stash", "show-ref", "ls-files"]);
@@ -84,9 +242,10 @@ function tallied(sb: WtBackend, st: WorktreeStats): WtBackend {
     if (file) st.fileCalls++; else st.commands++;
     return p().finally(() => { st.calls.push({ what, ms: Math.round(performance.now() - t0) }); });
   };
-  const b = sb.batch;
+  const b = sb.batch, f = sb.fs;
   return {
     kind: sb.kind, path: sb.path,
+    ...(f ? { fs: { call: ((m: string, ...a: any[]) => time(m, true, () => (f.call as any)(m, ...a))) as any, openReader: f.openReader } } : {}), // (a claim's file, Stage 6.9a)
     run: (argv, opts) => time(callName(argv), false, () => sb.run(argv, opts)),
     pathKind: (p, o) => time("pathKind", true, () => sb.pathKind(p, o)),
     repoAbove: () => time("repoAbove", true, () => sb.repoAbove()),
@@ -198,12 +357,17 @@ async function listNew(sb: WtBackend, from: string): Promise<string[]> {
   return l.stdout.split("\0").filter(Boolean);
 }
 
-/** A free branch name: piayn/<sessionId>, then piayn/<sessionId>-2, -3... (a branch kept from an earlier home). */
+/**
+ * A free branch name: piayn/<sessionId>, then piayn/<sessionId>-2, -3... (a branch kept from an earlier home). Free is
+ * git's "no such ref" (exit 1) only: a failure to look (Stage 6.9a) never names a branch that may exist, which a failed
+ * make's drop would then take for its own.
+ */
 async function freeBranch(sb: WtBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
     const name = `piayn/${sessionId}${n === 1 ? "" : `-${n}`}`;
     const r = await git(sb, root, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`]);
-    if (r.code !== 0) return name;
+    if (r.code === 1) return name;
+    if (r.code !== 0) throw new Error(`could not look up a branch name: ${why(r)}`);
   }
   throw new Error("no free branch name");
 }
@@ -225,9 +389,16 @@ async function freeFolder(sb: WtBackend, root: string, sessionId: string): Promi
  * for size (repository-controlled paths: mask before showing them) and what it cost. `o.checked`: the caller's own
  * checkWorktreeSupport of this root (POST /api/sessions, Stage 6.8b): not made again, counted in; its top level is the
  * source's when fromCwd is the root (git's answer for the same folder: not asked again either).
+ * `o.claim` (Stage 6.9a, D368; the backend's file calls needed): the folder and the branch share one name, reserved by
+ * the make's claim before git makes either (claimPath); a make that fails then drops it (dropClaim: also the branch a
+ * failed git worktree add left, and what an SSH host's helper that died left) with `o.dropWith()`'s backend (default
+ * this one; undefined: not now, the caller keeps the nonce for later), and `o.dropped` hears what that removed or kept
+ * ("" when nothing was claimed) and whether the claim is gone. On success the claim stays: the caller releases it
+ * (releaseClaim) once the session has the worktree.
  */
-export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck } = {}): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
+export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck; claim?: string; dropWith?: () => WtBackend | undefined; dropped?: (text: string, done: boolean) => void } = {}): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
   if (!NUM_ID.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
+  if (o.claim !== undefined && !CLAIM.test(o.claim)) throw new Error("bad claim");
   const stats = noStats();
   const checked = o.checked?.root === root ? o.checked : undefined;
   if (checked) Object.assign(stats, { ...checked.stats, calls: [...checked.stats.calls] });
@@ -235,11 +406,34 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   let t0 = performance.now();
   const rootTop = checked ? checked.top : await checkSupport(sb, root);
   const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
+  if (o.claim === undefined) return makeWorktree(sb, root, sessionId, fromCwd, rootTop, stats, lap);
+  const claim = o.claim;
+  let died = false;
+  try {
+    return await makeWorktree(sb, root, sessionId, fromCwd, rootTop, stats, lap, claim, () => { died = true; });
+  } catch (e) {
+    // (an SSH host's helper that never answered may have left its steps running: they are killed first)
+    const by = o.dropWith ? o.dropWith() : sbIn;
+    if (!by) o.dropped?.("not dropped (the host is not connected)", false);
+    else {
+      await dropClaim(by, root, sessionId, claim, { stopSteps: died }).then(
+        (d) => o.dropped?.(dropText(d), true),
+        (x) => o.dropped?.(`its claim stays (${errLine(x, 200)})`, false),
+      );
+    }
+    throw e;
+  }
+}
+
+/** createWorktree after its checks (`claim`: written before git makes anything; `died`: the host's helper never answered). */
+async function makeWorktree(sb: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, claim?: string, died?: () => void): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
   // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (6.8e: a fork's source too); a
   // posix host (undefined: it cannot, the steps one by one below)
-  if (sbIn.batch?.worktreeAdd && (sbIn.path ?? POSIX_PATHS) === POSIX_PATHS) {
+  if (sb.batch?.worktreeAdd && (sb.path ?? POSIX_PATHS) === POSIX_PATHS) {
     stats.checksMs += lap();
-    const out = await sb.batch!.worktreeAdd!({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES });
+    let out: RemoteWorktreeAdd | undefined;
+    try { out = await sb.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES, ...(claim ? { claim } : {}) }); }
+    catch (e) { died?.(); throw e; }
     if (out) return remoteMade(out, root, sessionId, fromCwd !== root ? undefined : rootTop, stats, lap());
   }
   // the source: a folder inside the project; its own top level (the root, or a worktree of it)
@@ -254,17 +448,20 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   // all). The two file calls one after the other: together a command's time, and a second call at once would start a
   // second file helper on the host.
   const excluded = excludeDataFolder(sb, root);
+  // (Stage 6.9a) claimed: one name for the folder and the branch, its claim made (after the exclude: it is under .piayn/)
   const [ex, pr, br, fo] = await Promise.allSettled([
     excluded,
     git(sb, root, ["worktree", "prune"]), // a folder deleted behind git's back (crash, rm -rf) frees its name
-    freeBranch(sb, root, sessionId),
-    excluded.then(() => freeFolder(sb, root, sessionId)),
+    claim ? excluded.then(() => claimedName(sb, root, sessionId, claim)) : freeBranch(sb, root, sessionId),
+    claim ? Promise.resolve(undefined) : excluded.then(() => freeFolder(sb, root, sessionId)),
   ]);
   if (ex.status === "rejected") throw new WorktreeError(500, "worktree_failed", String(ex.reason?.message ?? ex.reason));
   if (pr.status === "rejected") throw pr.reason; // (its exit code is not looked at: only a call that failed)
   if (br.status === "rejected") throw br.reason;
   if (fo.status === "rejected") throw fo.reason;
-  const branch = br.value, path = fo.value;
+  const named = br.value as string | { path: string; branch: string };
+  const branch = typeof named === "string" ? named : named.branch, path = typeof named === "string" ? fo.value! : named.path;
+  // (git makes the branch first: a checkout that fails leaves it, which the claim's drop then takes, Stage 6.9a)
   const add = await git(sb, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: SLOW_MS });
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };

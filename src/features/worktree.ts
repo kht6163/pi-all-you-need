@@ -3,13 +3,14 @@
  * unchanged): DELETE /api/sessions/<id>/worktree, registered by registerWorktreeRoutes with src/server.ts sessionRoute
  * where the handler was. The worktree's state field stays in server.ts (its sessionState.register line). GET (Stage
  * 6.0k, D333): what deleting the session would lose with it (src/worktree-loss.ts), for the delete confirmation.
+ * sweepWorktreeClaims (Stage 6.9a, D368): at a server's start, what worktree makes that did not end left.
  */
-import { detachWorktree, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
-import type { Backends } from "../backend.ts";
-import { maskAll } from "../mask.ts";
-import type { ProjectStore } from "../projects.ts";
+import { clearWorktreeClaim, deleteSession, detachWorktree, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
+import type { Backends, ProjectBackend } from "../backend.ts";
+import { errLine, maskAll } from "../mask.ts";
+import type { Project, ProjectStore } from "../projects.ts";
 import { worktreeLoss } from "../worktree-loss.ts";
-import { removeWorktree, WorktreeError } from "../worktrees.ts";
+import { dropClaim, dropText, removeWorktree, WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 
 export type WorktreeRouteDeps = {
@@ -42,6 +43,66 @@ export async function removeSessionWorktree({ log, agent, projects, backends }: 
   });
   log(`session ${id}: worktree removed (branch ${maskAll(wt.branch)} kept)`);
   return wt;
+}
+
+export type WorktreeSweepDeps = {
+  log: Log; agent: Agent; projects: Pick<ProjectStore, "get">;
+  /** a project's backend for work nobody waits for (an SSH project's asks no login question; undefined: its host is not ready) */
+  backend: (p: Project) => ProjectBackend | undefined;
+  /** whether an SSH host is ready now; `fn` each time one becomes ready (the unsubscribe) */
+  hostReady: (hostId: string) => boolean;
+  onHostReady: (fn: (hostId: string) => void) => () => void;
+};
+
+/**
+ * At a server's start, before any request (Stage 6.8j, D365): a session whose worktree the previous run was making when
+ * it stopped (meta.worktreePending; it held the session's lock, so nothing ran in it) is deleted, as a failure would
+ * delete it. (Stage 6.9a, D368) Then, after this returns, what each worktree make whose claim is still set left
+ * (meta.worktreeClaim: those sessions, and one whose make failed while its drop could not finish) goes
+ * (src/worktrees.ts dropClaim), one at a time: a local project's at once, an SSH project's once its host is ready —
+ * none connects for this (no login question), and a host's probe has reaped the steps its previous connection left
+ * by then. Dropped, the meta's claim goes; a failure keeps it for the next start; a project removed meanwhile drops it
+ * (its folder is not reachable from here).
+ */
+export async function sweepWorktreeClaims(d: WorktreeSweepDeps): Promise<void> {
+  const found = await pendingWorktreeSessions(d.agent).catch(() => []);
+  const left: (typeof found[number] & { claim: string })[] = [];
+  for (const s of found) {
+    if (s.pending) {
+      try { await deleteSession(s.conv); } catch { continue; }
+      d.log(`session ${s.id}: its worktree was still being made when the server stopped; the session was deleted${s.claim ? "" : " (a folder or branch git made for it stays)"}`);
+    }
+    if (s.claim) left.push(s as typeof left[number]);
+  }
+  const drop = async (s: typeof left[number]) => {
+    const p = d.projects.get(s.projectId);
+    try {
+      if (!p) d.log(`session ${s.id}: its project is gone: what its worktree make left (if anything) stays`);
+      else {
+        const b = d.backend(p);
+        if (!b) throw new Error("its host is not connected");
+        const r = await dropClaim(b, p.path, s.id, s.claim);
+        if (r.claim) d.log(`session ${s.id}: what its worktree make left: ${dropText(r)}`);
+      }
+      await clearWorktreeClaim(s.conv, s.claim);
+    } catch (e) { d.log(`session ${s.id}: what its worktree make left was not dropped (${errLine(e, 200)}); tried again at the next start`); }
+  };
+  let chain = Promise.resolve();
+  const later = (s: typeof left[number]) => { chain = chain.then(() => drop(s)); };
+  const waiting = new Map<string, (typeof left)>();
+  for (const s of left) {
+    const host = d.projects.get(s.projectId)?.host;
+    if (host && !d.hostReady(host)) waiting.set(host, [...(waiting.get(host) ?? []), s]);
+    else later(s);
+  }
+  if (!waiting.size) return;
+  const off = d.onHostReady((hostId) => {
+    const list = waiting.get(hostId);
+    if (!list) return;
+    waiting.delete(hostId);
+    for (const s of list) later(s);
+    if (!waiting.size) off();
+  });
 }
 
 export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }: WorktreeRouteDeps): void {

@@ -18,6 +18,7 @@ import { SSH_PATHS } from "./ssh/types.ts";
 import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
+import { newClaim, releaseClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
@@ -107,7 +108,7 @@ import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
-import { registerWorktreeRoutes } from "./features/worktree.ts";
+import { registerWorktreeRoutes, sweepWorktreeClaims } from "./features/worktree.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { modelProblem } from "./agent.ts"; // (why a linked session's model cannot be used now, Stage 3.4r)
@@ -115,7 +116,7 @@ import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's c
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
 import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no queue cap, Stage 5.0d)
-import { pendingWorktreeSessions, registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j)
+import { clearWorktreeClaim, registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j; its make's claim, 6.9a)
 import { addrClass, bindRefusal, checkPort, listenError, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
 export { addrClass, bindRefusal, canonicalHost, checkPort, ipv6Hextets, isWildcardHost, listenError, normHostPort, originFor, PortInUse } from "./bind.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
@@ -991,6 +992,9 @@ export async function serve(opts: ServeOptions) {
    */
   const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
     let checked: WorktreeCheck | undefined;
+    // (Stage 6.9a, D368) the make's claim: in the meta's first commit, so what a make that does not end in the session
+    // leaves goes, now or at the next start (src/worktrees.ts dropClaim; src/features/worktree.ts sweepWorktreeClaims)
+    const claim = o.worktree ? newClaim() : undefined;
     if (o.worktree) {
       const p = projects.resolveChecked(pid);
       checked = await checkWorktreeSupport(backends.get(p), p.path);
@@ -1002,21 +1006,27 @@ export async function serve(opts: ServeOptions) {
     // deletes it at its next start (below), as a failure would.
     const { conv, attached } = await projects.exclusive(async () => {
       const p = projects.resolveChecked(pid);
-      const c = await createSession(agent, p, { worktreePending: !!o.worktree });
+      const c = await createSession(agent, p, { worktreePending: !!o.worktree, ...(claim ? { worktreeClaim: claim } : {}) });
       projects.touch(p.id);
       const sid = String(c.id);
       let ended!: () => void;
       if (o.worktree) prepares.set(sid, new Promise<void>((r) => { ended = r; }));
       const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
         let made: Made | undefined;
+        // (Stage 6.9a) what a make that fails left goes at once over a backend that asks nobody (an SSH host not
+        // connected: at the next start, the meta keeping the nonce); gone, the meta's nonce goes too
+        let dropped = false;
         try {
-          made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked });
+          made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked, claim, dropWith: () => quietBackend(p), dropped: (t, done) => { dropped = done; if (t) log(`session ${sid}: what its worktree make left: ${t}${done ? "" : "; the next start tries again"}`); } });
           await attachWorktree(c, made.worktree, made.skipped.length);
+          void releaseClaim(backends.get(p), p.path, sid, made.worktree).catch(() => {});
           return made;
         } catch (e: any) {
-          // (a session deleted meanwhile never had it: folder and branch go)
-          if (made) await discardWorktree(backends.get(p), p.path, made.worktree).catch(() => {});
+          // (a session deleted meanwhile never had it: folder and branch go, then its claim)
+          const m = made;
+          if (m) await discardWorktree(backends.get(p), p.path, m.worktree).then(() => releaseClaim(backends.get(p), p.path, sid, m.worktree)).then(() => { dropped = true; }, () => {});
           await deleteSessionLocked(c).catch(() => {});
+          if (dropped) await clearWorktreeClaim(c, claim!).catch(() => {});
           log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;
           throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
@@ -1092,6 +1102,9 @@ export async function serve(opts: ServeOptions) {
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
   const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
+  // (Stage 6.9a) a project's backend for work nobody waits for (what a worktree make left): an SSH project's only while
+  // its host is ready, and it asks no login question
+  const quietBackend = (p: Project): ProjectBackend | undefined => (!p.host ? backends.get(p) : ssh.transport.state(p.host)?.state === "ready" ? ssh.remote.backend(p, false) : undefined);
   sshRemote = ssh.remote; // (the agent's prompt side of remote projects, Stage 3.9e2)
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
@@ -1102,12 +1115,15 @@ export async function serve(opts: ServeOptions) {
   // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
   agent.harness.resume();
   // (Stage 6.8j, D365) a session whose worktree the previous run was making when it stopped (meta.worktreePending; it
-  // held the session's lock, so nothing ran in it): deleted before any request, as a failure would delete it. What git
-  // had made by then stays (a folder under .piayn/worktrees, a branch piayn/<id>), as after any crash meanwhile.
-  for (const c of await pendingWorktreeSessions(agent).catch(() => [])) {
-    try { await deleteSession(c); } catch { continue; }
-    log(`session ${c.id}: its worktree was still being made when the server stopped; the session was deleted (a folder or branch git made for it stays)`);
-  }
+  // held the session's lock, so nothing ran in it): deleted before any request, as a failure would delete it. (Stage
+  // 6.9a, D368) What its make left goes after (its claim): a local project's at once, an SSH project's once its host
+  // is ready (no connection or login question for it).
+  await sweepWorktreeClaims({
+    log, agent, projects,
+    backend: quietBackend,
+    hostReady: (h) => ssh.transport.state(h)?.state === "ready",
+    onHostReady: (fn) => ssh.transport.onState((s) => { if (s.state === "ready") fn(s.id); }),
+  });
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
@@ -1297,7 +1313,7 @@ export async function serve(opts: ServeOptions) {
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
   registerBranchRoutes({ sessionRoute, json, log, agent, codedError, headsChanged, sharedProjects, folderOf });
-  registerForkRoutes({ sessionRoute, json, log, agent, codedError, modelGate, projects, backends, directory, expandFor, uploadsFor, closeStreamsOf, MAX_REQUEST_BODY }); // fork and resend (Stage 5.7s14: src/features/fork.ts)
+  registerForkRoutes({ sessionRoute, json, log, agent, codedError, modelGate, projects, backends, quietBackend, directory, expandFor, uploadsFor, closeStreamsOf, MAX_REQUEST_BODY }); // fork and resend (Stage 5.7s14: src/features/fork.ts)
   // Plan mode, the "done when" goal and scheduled messages: src/features/{plan,goals,schedules}.ts (Stage 3.0m).
   registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState, extensions });
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
