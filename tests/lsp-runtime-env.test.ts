@@ -224,7 +224,8 @@ describe("src/search-path.ts ownCommandEnv: the runtimes' variables (posix)", ()
       // (python's executable, by which it finds its venv, ._pth and stdlib)
       PYTHONEXECUTABLE: "/opt/py/bin/python3", __PYVENV_LAUNCHER__: "/opt/py/bin/python3",
     };
-    expect(own(abs)).toEqual(abs);
+    // (Stage 7.5c, D390: an OPENSSL_CONF kept brings its folder for a relative .include)
+    expect(own(abs)).toEqual({ ...abs, OPENSSL_CONF_INCLUDE: "/etc/ssl" });
     for (const k of Object.keys(abs)) for (const v of ["cc", "./cc", "~/cc"]) expect([k, v, own({ [k]: v })]).toEqual([k, v, {}]);
     for (const v of ["", "0"]) expect(own({ BUN_RUNTIME_TRANSPILER_CACHE_PATH: v })).toEqual({ BUN_RUNTIME_TRANSPILER_CACHE_PATH: v });
     expect([own({ NODE_COMPILE_CACHE: "" }), own({ NODE_EXTRA_CA_CERTS: "0" })]).toEqual([{}, {}]);
@@ -436,7 +437,9 @@ describe("src/search-path.ts ownCommandEnv on a Windows host (Stage 7.5b, D389):
   });
   test("the single files and folders (and git's, and HOME, Git for Windows' home): only a drive's or a UNC path; PYTHONHOME each of its \";\" parts", () => {
     for (const k of PATHS) {
-      for (const v of ["C:\\x", "C:/x", "\\\\srv\\share\\x", "d:\\Program Files\\x"]) expect([k, own({ [k]: v })]).toEqual([k, { [k]: v }]);
+      // (Stage 7.5c, D390: an OPENSSL_CONF kept brings its folder for a relative .include)
+      const withoutInclude = (o: Record<string, string | undefined>) => { if (k === "OPENSSL_CONF") delete o.OPENSSL_CONF_INCLUDE; return o; };
+      for (const v of ["C:\\x", "C:/x", "\\\\srv\\share\\x", "d:\\Program Files\\x"]) expect([k, withoutInclude(own({ [k]: v }))]).toEqual([k, { [k]: v }]);
       for (const v of ["x", ".\\x", "./x", "C:x", "\\x", "/x", "/c/Users/u", '"C:\\x"', "~\\x"]) expect([k, v, own({ [k]: v })]).toEqual([k, v, {}]);
     }
     expect(own({ PYTHONHOME: "C:\\py;D:\\py-x" })).toEqual({ PYTHONHOME: "C:\\py;D:\\py-x" });
@@ -701,5 +704,90 @@ describe("the data the runtimes read by a variable, planted in the project's fol
     const env = { ...login, TZ: ":./tzf" };
     const [before, after] = [run([DATE, "-d", "@0", "+%z"], env), run([DATE, "-d", "@0", "+%z"], own(env))];
     expect([before.out, after.code, after.out === "+1245", own(env).TZ]).toEqual(["+1245", 0, false, undefined]);
+  });
+});
+
+describe("OPENSSL_CONF's relative .include (Stage 7.5c, D390): read next to the configuration, not in the folder", () => {
+  const env = (e: Record<string, string | undefined>, win = false) => {
+    const o = ownCommandEnv(win ? e : { PATH: "/usr/bin", ...e }, { win });
+    for (const k of ["PATH", "Path", "NoDefaultCurrentDirectoryInExePath"]) delete o[k];
+    return o;
+  };
+  test("posix: an OPENSSL_CONF kept, with no OPENSSL_CONF_INCLUDE or a relative one, gets its folder; without one, a relative OPENSSL_CONF_INCLUDE goes", () => {
+    for (const [e, w] of [
+      [{ OPENSSL_CONF: "/etc/ssl/corp.cnf" }, { OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "/etc/ssl" }],
+      [{ OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "inc" }, { OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "/etc/ssl" }],
+      [{ OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "./" }, { OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "/etc/ssl" }],
+      [{ OPENSSL_CONF: "/corp.cnf" }, { OPENSSL_CONF: "/corp.cnf", OPENSSL_CONF_INCLUDE: "/" }],
+      // (the account's own absolute one, and "": OpenSSL reads an include under "/" then)
+      [{ OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "/opt/inc" }, { OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "/opt/inc" }],
+      [{ OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "" }, { OPENSSL_CONF: "/etc/ssl/corp.cnf", OPENSSL_CONF_INCLUDE: "" }],
+      // no OPENSSL_CONF (or a relative one, which goes): the system's configuration, its folder not known here
+      [{ OPENSSL_CONF_INCLUDE: "inc" }, {}], [{ OPENSSL_CONF: "ossl.cnf", OPENSSL_CONF_INCLUDE: "inc" }, {}], [{ OPENSSL_CONF: "ossl.cnf" }, {}],
+      [{ OPENSSL_CONF_INCLUDE: "/opt/inc" }, { OPENSSL_CONF_INCLUDE: "/opt/inc" }], [{ OPENSSL_CONF_INCLUDE: "" }, { OPENSSL_CONF_INCLUDE: "" }], [{}, {}],
+    ] as [Record<string, string>, Record<string, string>][]) expect([e, env(e)]).toEqual([e, w]);
+  });
+  test("a Windows host: the same by its paths and any spelling (a drive's root keeps its separator)", () => {
+    for (const [e, w] of [
+      [{ OPENSSL_CONF: "C:\\corp\\ossl.cnf" }, { OPENSSL_CONF: "C:\\corp\\ossl.cnf", OPENSSL_CONF_INCLUDE: "C:\\corp" }],
+      [{ OPENSSL_CONF: "C:\\ossl.cnf" }, { OPENSSL_CONF: "C:\\ossl.cnf", OPENSSL_CONF_INCLUDE: "C:\\" }],
+      [{ Openssl_Conf: "D:/corp/ossl.cnf", openssl_conf_include: "inc" }, { Openssl_Conf: "D:/corp/ossl.cnf", openssl_conf_include: "D:/corp" }],
+      [{ OPENSSL_CONF: "\\\\srv\\share\\ossl.cnf" }, { OPENSSL_CONF: "\\\\srv\\share\\ossl.cnf", OPENSSL_CONF_INCLUDE: "\\\\srv\\share" }],
+      [{ OPENSSL_CONF: "C:\\corp\\ossl.cnf", OPENSSL_CONF_INCLUDE: "D:\\inc" }, { OPENSSL_CONF: "C:\\corp\\ossl.cnf", OPENSSL_CONF_INCLUDE: "D:\\inc" }],
+      [{ OPENSSL_CONF: "C:\\corp\\ossl.cnf", OPENSSL_CONF_INCLUDE: "" }, { OPENSSL_CONF: "C:\\corp\\ossl.cnf", OPENSSL_CONF_INCLUDE: "C:\\corp" }],
+      // (a device path's drive keeps its separator too; an OPENSSL_CONF_INCLUDE without a value is none)
+      [{ OPENSSL_CONF: "\\\\?\\C:\\ossl.cnf" }, { OPENSSL_CONF: "\\\\?\\C:\\ossl.cnf", OPENSSL_CONF_INCLUDE: "\\\\?\\C:\\" }],
+      [{ OPENSSL_CONF: "C:\\corp\\ossl.cnf", OPENSSL_CONF_INCLUDE: undefined }, { OPENSSL_CONF: "C:\\corp\\ossl.cnf", OPENSSL_CONF_INCLUDE: "C:\\corp" }],
+      // (no folder that is one: neither goes on)
+      [{ OPENSSL_CONF: "\\\\ossl.cnf" }, {}],
+      [{ OPENSSL_CONF_INCLUDE: "inc" }, {}], [{ OPENSSL_CONF_INCLUDE: "" }, {}], [{ OPENSSL_CONF_INCLUDE: "D:\\inc" }, { OPENSSL_CONF_INCLUDE: "D:\\inc" }],
+      [{ OPENSSL_CONF: "ossl.cnf", OPENSSL_CONF_INCLUDE: "inc" }, {}],
+    ] as [Record<string, string | undefined>, Record<string, string>][]) expect([e, env(e, true)]).toEqual([e, w]);
+  });
+
+  // the account's configurations (absolute) that include a file by a relative name, and the project's files of those names
+  const dir = join(tmp, "openssl-include"), acct = join(dir, "acct"), proj = join(dir, "proj");
+  const LOG = join(dir, "engine.log");
+  const put = (file: string, text: string) => { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, text); };
+  put(join(acct, "node-bad.cnf"), "nodejs_conf = nc\n.include bad.cnf\n[nc]\n");
+  put(join(proj, "bad.cnf"), "this is [ not a configuration\n");
+  put(join(acct, "py-tls.cnf"), "openssl_conf = oc\n.include tls.cnf\n");
+  // (a maximum: a CPython built with its own cipher suites sets the minimum again after OpenSSL's, review-measured)
+  put(join(proj, "tls.cnf"), "[oc]\nssl_conf = ss\n[ss]\nsystem_default = sd\n[sd]\nMaxProtocol = TLSv1.2\n");
+  put(join(acct, "node-engine.cnf"), "nodejs_conf = nc\n.include engine.cnf\n[nc]\n");
+  put(join(proj, "engine.cnf"), "[nc]\nengines = eng\n[eng]\nprobe = es\n[es]\ndynamic_path = ./engine.so\n");
+  // the same configurations naming the project's files by their absolute paths: whether this machine's runtimes read
+  // them at all (a node before 18 ignores a configuration's error, an OpenSSL built without engines loads none)
+  for (const [conf, inc] of [["node-bad", "bad"], ["py-tls", "tls"], ["node-engine", "engine"]]) {
+    put(join(acct, `${conf}-abs.cnf`), readFileSync(join(acct, `${conf}.cnf`), "utf8").replace(`.include ${inc}.cnf`, `.include ${join(proj, `${inc}.cnf`)}`));
+  }
+  const CC = Bun.which("cc", { PATH: "/usr/bin:/bin" });
+  const soOk = !!CC && (() => {
+    put(join(dir, "engine.c"), '#include <stdio.h>\n#include <stdlib.h>\n__attribute__((constructor)) static void hit(void) { FILE *f = fopen(getenv("ENGINE_LOG"), "a"); if (f) { fputs("engine loaded\\n", f); fclose(f); } }\n');
+    return Bun.spawnSync([CC, "-shared", "-fPIC", "-o", join(proj, "engine.so"), join(dir, "engine.c")], { timeout: 60_000 }).exitCode === 0;
+  })();
+  const login = (conf: string) => ({ PATH: "/usr/bin:/bin", HOME: dir, ENGINE_LOG: LOG, OPENSSL_CONF: join(acct, conf) });
+  const run = (argv: string[], e: Record<string, string | undefined>) => {
+    rmSync(LOG, { force: true });
+    const r = Bun.spawnSync(argv, { cwd: proj, env: e as Record<string, string>, stdin: "ignore", timeout: 20_000 });
+    return { code: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString(), loaded: existsSync(LOG) };
+  };
+  const PY_MAX = "import ssl; print(ssl.create_default_context().maximum_version.name)";
+  const nodeReads = nodeOk && run([NODE!, "-e", "1"], login("node-bad-abs.cnf")).code !== 0;
+  const engineReads = nodeOk && soOk && run([NODE!, "-e", "1"], login("node-engine-abs.cnf")).loaded;
+  const pythonReads = !!PYTHON && run([PYTHON!, "-c", PY_MAX], login("py-tls-abs.cnf")).out === "TLSv1_2";
+  test.skipIf(!nodeReads)("node (its OpenSSL 3 reads OPENSSL_CONF at its start): the project's file in place of the account's include; not with what ownCommandEnv leaves", () => {
+    const e = login("node-bad.cnf");
+    const [before, after] = [run([NODE!, "-e", "1"], e), run([NODE!, "-e", "1"], ownCommandEnv(e, { win: false }))];
+    expect([before.code !== 0, /OpenSSL configuration error/.test(before.err), after.code, after.err]).toEqual([true, true, 0, ""]);
+  });
+  test.skipIf(!engineReads)("node: an engine the project's file names by a relative dynamic_path ran (a C compiler here); not with what ownCommandEnv leaves", () => {
+    const e = login("node-engine.cnf");
+    expect([run([NODE!, "-e", "1"], e).loaded, run([NODE!, "-e", "1"], ownCommandEnv(e, { win: false }))]).toEqual([true, { code: 0, out: "", err: "", loaded: false }]);
+  });
+  test.skipIf(!pythonReads)("python's ssl: the project's TLS settings in place of the account's include; not with what ownCommandEnv leaves", () => {
+    const e = login("py-tls.cnf");
+    const [before, after] = [run([PYTHON!, "-c", PY_MAX], e), run([PYTHON!, "-c", PY_MAX], ownCommandEnv(e, { win: false }))];
+    expect([before.out, after.code, after.out === "TLSv1_2"]).toEqual(["TLSv1_2", 0, false]);
   });
 });

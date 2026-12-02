@@ -852,6 +852,10 @@ Stage 7.5a): ICU's `NODE_ICU_DATA`, `ICU_DATA` and `ICU_TIMEZONE_FILES_DIR` and 
 absolute entries (Guix's `GUIX_LOCPATH` too), `TZDIR`, NixOS's `LOCALE_ARCHIVE`, Python's `PYTHONEXECUTABLE` and git's
 `GIT_TEXTDOMAINDIR` and `GIT_CONFIG_SYSTEM` stay only when absolute, and a `TZ` naming a file by `.` (`:./zone`), with
 a `..` in it or under `/proc` is dropped (a zone's name such as `Asia/Seoul` or a rule such as `KST-9` stays).
+An absolute `OPENSSL_CONF` stays, and since Stage 7.5c a relative `.include` in it is read next to that file, not in
+the project: `OPENSSL_CONF_INCLUDE` is set to its folder unless you set an absolute one (OpenSSL 3 only; it then
+overrides a `.pragma includedir` in any OpenSSL configuration those commands read). A relative `dynamic_path` in your
+own file is still read in the project, so write it absolute.
 On a Windows host (since Stage 7.5b) piayn starts no language server, but its git starts what your git config names
 (a Node or Python filter, say) in the project: there `NODE_PATH`, `PYTHONPATH`, `SSL_CERT_DIR` and the ICU folders
 keep their drive (`C:\…`) and UNC entries, `HOME`, git's paths above and the single files and folders above stay only

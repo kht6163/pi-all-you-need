@@ -126,6 +126,26 @@ export function tzNamesFolderFile(tz: string): boolean {
   return f.startsWith(".") || f.split("/").includes("..") || /^\/(?:proc|dev)(?:\/|$)/.test(f);
 }
 /**
+ * (Stage 7.5c, D390) What OPENSSL_CONF_INCLUDE becomes beside an OPENSSL_CONF kept (`conf`, absolute; undefined: none):
+ * OpenSSL 3 reads a relative `.include` of its configuration under OPENSSL_CONF_INCLUDE, before the file's own
+ * `.pragma includedir` (crypto/conf/conf_def.c), and with neither the name as it is, in the folder the program runs in:
+ * the project's file read in place of the account's, an engine it names by dynamic_path dlopen'd (node 24's OpenSSL
+ * 3.5.4 and python 3.14's 3.5.5, measured; a nested or a folder's include alike). So with an OPENSSL_CONF kept (the
+ * owner's decision: an account's company CA or FIPS settings stay), one that is none or not absolute (`abs`) is that
+ * file's folder (`folder`; one that is not `abs`: OPENSSL_CONF goes too) — where such a name is meant to be; without
+ * one (the system's configuration, whose folder is each runtime's own OPENSSLDIR), a relative one goes. Returns [what
+ * OPENSSL_CONF_INCLUDE becomes (undefined: it goes), whether OPENSSL_CONF goes]. Not covered: a relative dynamic_path in
+ * the account's own files, OpenSSL 1.1 (it reads no OPENSSL_CONF_INCLUDE: a host's node or curl on 1.1.1), the system
+ * configuration's relative includes; any configuration's absolute `.pragma includedir` gives way to the folder (the
+ * variable reaches every OpenSSL 3 the commands start).
+ */
+function opensslInclude(conf: string | undefined, include: string | undefined, abs: (p: string) => boolean, folder: (conf: string) => string): [string | undefined, boolean] {
+  if (conf === undefined) return [include !== undefined && abs(include) ? include : undefined, false];
+  if (include !== undefined && abs(include)) return [include, false];
+  const f = folder(conf);
+  return abs(f) ? [f, false] : [undefined, true];
+}
+/**
  * (Stage 7.5b, D389) The RUNTIME_LISTS a Windows host's runtimes read, ";" lists cut without reading quotes (node's
  * NODE_PATH: path.delimiter; python's; OpenSSL's LIST_SEPARATOR_CHAR; ICU's U_PATH_SEP_CHAR): what git starts there
  * from the account's own config (a node or python filter or merge driver) runs in the project's folder. glibc's and
@@ -297,7 +317,8 @@ export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>, win 
  * left: the variable goes), a RUNTIME_PATHS value goes unless it is absolute (PYTHONHOME: each of its ":" parts) or
  * names no file (NOT_A_PATH), and (Stage 7.4h, D387) NODE_OPTIONS is keptNodeOptions' (none: it goes; `nodeFlags`, the
  * helper's node's own, src/ssh/remote-run.ts) — the options on its list alone, written anew, so what reaches node is
- * these words whatever the rest was; (Stage 7.5a, D388) a TZ naming a file by "." goes (tzNamesFolderFile). (bun
+ * these words whatever the rest was; (Stage 7.5a, D388) a TZ naming a file by "." goes (tzNamesFolderFile);
+ * (Stage 7.5c, D390) OPENSSL_CONF_INCLUDE is opensslInclude's ("" is OpenSSL's "/": absolute). (bun
  * reads no NODE_OPTIONS; a language server's BUN_OPTIONS is the server's, src/lsp/servers.ts lspRuntime; python -c
  * reads no PYTHONSTARTUP.) Windows (no language server runs there, src/ssh/remote.ts lspHost; what piayn starts
  * there is git, with what the account's own git config names): absoluteWin32PathEntries of the PATH node passes on
@@ -309,7 +330,8 @@ export function keptNodeOptions(s: string, nodeFlags?: ReadonlySet<string>, win 
  * files by, and git's own, each by the spelling node passes on (the others go): WIN32_RUNTIME_LISTS keep their
  * absoluteWin32Path entries cut at ";" (none holding a quote; none left: the variable goes), a WIN32_RUNTIME_PATHS or
  * GIT_PATHS value goes unless it is one (PYTHONHOME: each of its ";" parts) or names no file (NOT_A_PATH), and
- * NODE_OPTIONS is keptNodeOptions' by a Windows host's rule. The rest of the environment is kept as it is.
+ * NODE_OPTIONS is keptNodeOptions' by a Windows host's rule; (Stage 7.5c, D390) OPENSSL_CONF_INCLUDE opensslInclude's
+ * (a drive's root keeps its separator). The rest of the environment is kept as it is.
  */
 export function ownCommandEnv(env: Record<string, string | undefined>, o: { win: boolean; parentPath?: string; nodeFlags?: ReadonlySet<string> }): Record<string, string | undefined> {
   const out = { ...env };
@@ -337,6 +359,10 @@ export function ownCommandEnv(env: Record<string, string | undefined>, o: { win:
       if (kept) out.NODE_OPTIONS = kept; else delete out.NODE_OPTIONS;
     }
     if (env.TZ !== undefined && tzNamesFolderFile(env.TZ)) delete out.TZ;
+    const abs = (p: string) => p === "" || p.startsWith("/");
+    const [include, noConf] = opensslInclude(out.OPENSSL_CONF, env.OPENSSL_CONF_INCLUDE, abs, (c) => c.slice(0, c.lastIndexOf("/")) || "/");
+    if (noConf) delete out.OPENSSL_CONF;
+    if (include !== undefined) out.OPENSSL_CONF_INCLUDE = include; else delete out.OPENSSL_CONF_INCLUDE;
     return out;
   }
   const spellings = (name: string) => Object.keys(env).filter((k) => k.toUpperCase() === name).sort();
@@ -360,5 +386,18 @@ export function ownCommandEnv(env: Record<string, string | undefined>, o: { win:
     put(k, (v) => (NOT_A_PATH[k]?.includes(v) || (k === "PYTHONHOME" ? v.split(";") : [v]).every(absolute) ? v : undefined));
   }
   put("NODE_OPTIONS", (v) => keptNodeOptions(v, o.nodeFlags, true));
+  // (Stage 7.5c, D390) the OPENSSL_CONF kept above, in its spelling
+  const confKey = spellings("OPENSSL_CONF")[0];
+  const conf = confKey === undefined ? undefined : out[confKey];
+  // (a drive's root, also a device path's \\?\C:, keeps its separator)
+  const folder = (c: string) => {
+    const at = Math.max(c.lastIndexOf("\\"), c.lastIndexOf("/"));
+    const f = c.slice(0, Math.max(at, 0));
+    return f.endsWith(":") ? f + c[at] : f;
+  };
+  const [include, noConf] = opensslInclude(conf, undefined, absolute, folder);
+  if (noConf) delete out[confKey!];
+  put("OPENSSL_CONF_INCLUDE", (v) => opensslInclude(noConf ? undefined : conf, v, absolute, folder)[0]);
+  if (!spellings("OPENSSL_CONF_INCLUDE").some((k) => out[k] !== undefined) && !noConf && include !== undefined) out.OPENSSL_CONF_INCLUDE = include;
   return out;
 }
