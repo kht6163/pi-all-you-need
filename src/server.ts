@@ -275,7 +275,7 @@ export async function serve(opts: ServeOptions) {
   setMaskLog((l) => log(l)); // token-scan budget exhaustion notices (lengths only)
 
   const reaped = reapProcessGroups(paths.pgids);
-  log(`startup: reaped ${reaped.killed.length} leftover sandbox process group(s) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
+  log(`startup: reaped ${reaped.killed.length} leftover process group(s) (MCP servers, host launches, an older version's sandboxes) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
   // (Stage 5.8h, D314) a sandbox a dead server of this home left with PPID 1 (src/sandbox-orphans.ts; Stage 6.4e, D351:
   // the server starts none any more, this stays one release for what an older version left)
   log(`startup: killed ${reapOrphanSandboxes(paths.run)} orphaned sandbox(es) of this home`);

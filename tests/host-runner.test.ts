@@ -64,7 +64,7 @@ describe("a project's entry", () => {
     expect(existsSync(join(P, "pwned"))).toBe(false);
     expect((await sbs.run(proj.id, ["echo", "by id"])).stdout).toBe("by id\n");
     expect((await sbs.run(proj, ["echo", "by project"])).stdout).toBe("by project\n");
-    await expect(sbs.run("pnosuchproj", ["true"])).rejects.toThrow(/no sandbox/); // a rejection, not a synchronous throw
+    await expect(sbs.run("pnosuchproj", ["true"])).rejects.toThrow(/no runner for project pnosuchproj/); // a rejection, not a synchronous throw
   });
 
   test("the launch checks run() and spawnLong() share (Stage 5.5h): the same refusals, and each one's order", async () => {
@@ -310,13 +310,13 @@ describe("a project's entry", () => {
     // an entry kept after release() (or after its project's path changed) runs nothing through ProjectRunners:
     // nothing could kill it; a run() already holding it (a look in flight when its project went) still starts: it runs
     // the script's text, not its file (release() deleted that; the e2e push module's /changes got ENOENT)
-    await expect(sbs.run(old, ["true"])).rejects.toThrow(/sandbox released/);
+    await expect(sbs.run(old, ["true"])).rejects.toThrow(/project runner released/);
     expect([existsSync(old.shellPath), (await run(old, ["echo", "late"])).stdout]).toEqual([false, "late\n"]);
     sb = sbs.get(proj);
     expect((await sbs.run(sb, ["echo", "ok"])).stdout).toBe("ok\n");
     mkdirSync(join(tmp, "proj2"), { recursive: true });
     sbs.get({ id: proj.id, path: join(tmp, "proj2") });
-    await expect(sbs.run(sb, ["true"])).rejects.toThrow(/sandbox released/);
+    await expect(sbs.run(sb, ["true"])).rejects.toThrow(/project runner released/);
     sb = sbs.get(proj);
     // a pool with a command running is not swept
     const p = sbs.run(proj, ["sleep", "30"]);

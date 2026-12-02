@@ -130,9 +130,9 @@ export class ProjectRunners {
 
   /** The project's entry, created on first use (its shell script; its file calls go to the one pool). */
   get(p: RunnerProject): ProjectRunner {
-    if (this.stopped) throw new Error("sandboxes stopped");
+    if (this.stopped) throw new Error("project runners stopped");
     // fail-safe (D160): a remote project's path must never become this machine's folder of the same name
-    if (p.host) throw new Error(`project ${p.id} is on an SSH host: it has no local sandbox`);
+    if (p.host) throw new Error(`project ${p.id} is on an SSH host: it has no local runner`);
     const old = this.entries.get(p.id);
     if (old && old.path !== p.path) { stopRunner(old.sb); this.entries.delete(p.id); }
     let e = this.entries.get(p.id);
@@ -167,14 +167,14 @@ export class ProjectRunners {
    * kill its commands any more). The output is raw (see run()). Every failure is a rejection, never a synchronous throw.
    */
   async run(target: RunnerProject | ProjectRunner | string, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
-    if (this.stopped) throw new Error("sandboxes stopped");
+    if (this.stopped) throw new Error("project runners stopped");
     let sb: ProjectRunner;
     if (typeof target === "string") {
       const e = this.entries.get(target);
-      if (!e) throw new Error(`no sandbox for project ${target}`);
+      if (!e) throw new Error(`no runner for project ${target}`);
       sb = e.sb;
     } else if ("shellPath" in target) {
-      if (![...this.entries.values()].some((e) => e.sb === target)) throw new Error("sandbox released");
+      if (![...this.entries.values()].some((e) => e.sb === target)) throw new Error("project runner released");
       sb = target;
     } else sb = this.get(target);
     return run(sb, argv, opts);

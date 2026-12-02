@@ -115,7 +115,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
   const safe = opts.unconfined ? hostPathOf(cwdReal, homePath) : confiner.safe;
   const nodeOpts = { cwd: cwdReal, shellPath, shellEnv: toolEnv(homePath) as any };
   // a real path under the root named under `root` (the same path unless the root's path has a symlink)
-  const inSandbox = mapInto(POSIX_PATHS, rootReal, root);
+  const underRoot = mapInto(POSIX_PATHS, rootReal, root);
   const inner: any = new HostExecEnv(nodeOpts, opts.spillDir || undefined, opts.log);
   const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
   const fs = opts.fs;
@@ -191,7 +191,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
             try { const real = realpathSync(resolve(cwdReal, options.cwd)); if ((opts.unconfined || inside(real, rootReal)) && statSync(real).isDirectory()) dir = real; } catch {}
           }
           // (unconfined, Stage 4.7c; every local project since 6.4a: the folder as it is, inside the root or not)
-          if (dir !== rootReal) cmd = `cd -- ${q(opts.unconfined ? dir : inSandbox(dir))} || exit 1\n${cmd}`;
+          if (dir !== rootReal) cmd = `cd -- ${q(opts.unconfined ? dir : underRoot(dir))} || exit 1\n${cmd}`;
           return value.call(target, cmd, { ...(options ?? {}), cwd: rootReal }, context);
         };
       }
