@@ -1,6 +1,6 @@
 // The SSH remote helper (Stage 3.9d, D163; the wiki's SSH remote projects design §6): the one program piayn runs on a
 // remote host, bundled by the server (src/ssh/helper-client.ts buildRemoteHelper: Bun.build target node, ESM, one
-// file named by its content hash) and run by node >= 20 or bun >= 1.1 as `<runtime> .cache/piayn/helper/<sha12>.mjs
+// file named by its content hash) and run by node >= 20 or bun >= 1.2 as `<runtime> .cache/piayn/helper/<sha12>.mjs
 // <mode>` from the account's home (bun with the argument that loads none of the .env files there, Stage 7.3e, D383).
 // The mode is argv[2] (SSH_HELPER_MODES); every input after it comes on stdin, so the remote command string holds
 // nothing but the fixed template's hex token, mode name, checked runtime path and that fixed argument (§6.2).

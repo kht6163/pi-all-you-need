@@ -196,8 +196,13 @@ export const SSH_LIMITS = {
   scanKeepMs: 300_000,
 } as const;
 
-/** The oldest client and runtimes (§5.1, §5.2: the fixed options need OpenSSH 8.7; §6.1). */
-export const SSH_MIN_VERSIONS = { openssh: [8, 7], bun: [1, 1], node: [20, 0] } as const;
+/**
+ * The oldest client and runtimes (§5.1, §5.2: the fixed options need OpenSSH 8.7; §6.1). (Stage 7.4b, D384) bun 1.2: no
+ * bun 1.1 (1.1.0 to 1.1.45, the last) loads the helper bundle, whose node:fs/promises import names statfs (pi-durable's
+ * env/node-watch.js, through src/ssh/remote-fs.ts): SyntaxError before its first line; bun 1.2.0 runs it (the SSH tests
+ * with the real 1.2.0 as the fake host's bun). Refused at the probe, by name, rather than a helper that never answers.
+ */
+export const SSH_MIN_VERSIONS = { openssh: [8, 7], bun: [1, 2], node: [20, 0] } as const;
 
 // ---- the remote helper (§6)
 

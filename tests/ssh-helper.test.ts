@@ -163,7 +163,11 @@ describe("remote command strings and the probe (§6.2)", () => {
     const mac = parseProbe(out(["os=Darwin", "arch=arm64", "home=/Users/u", "rt=/opt/homebrew/bin/node v22.1.0"]), n);
     expect(platformOf(mac, "posix")).toMatchObject({ ok: true, platform: { os: "darwin", shell: "sh", runtime: { kind: "node", version: "22.1.0" } } });
     expect(platformOf(parseProbe(out(["os=FreeBSD", "home=/home/u", "rt=/usr/local/bin/node v22.0.0"]), n), "posix")).toEqual({ ok: false, reason: "os_unsupported", params: { os: "FreeBSD" } });
-    expect(platformOf(parseProbe(out(["os=Linux", "home=/home/u", "rt=/usr/bin/bun 1.0.30"]), n), "posix")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "bun 1.0.30", min: "bun 1.1" } });
+    expect(platformOf(parseProbe(out(["os=Linux", "home=/home/u", "rt=/usr/bin/bun 1.0.30"]), n), "posix")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "bun 1.0.30", min: "bun 1.2" } });
+    // (Stage 7.4b, D384) bun 1.1 cannot load the helper (its node:fs/promises has no statfs: 1.1.0 to 1.1.45, the last):
+    // refused by name at the probe; the first 1.2 runs it
+    expect(platformOf(parseProbe(out(["os=Linux", "home=/home/u", "rt=/usr/bin/bun 1.1.45"]), n), "posix")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "bun 1.1.45", min: "bun 1.2" } });
+    expect(platformOf(parseProbe(out(["os=Linux", "home=/home/u", "rt=/usr/bin/bun 1.1.45", "rt=/opt/bun 1.2.0"]), n), "posix")).toMatchObject({ ok: true, platform: { runtime: { kind: "bun", path: "/opt/bun", version: "1.2.0" } } });
     expect(platformOf(parseProbe(out(["os=Linux", "home=/home/u"]), n), "posix")).toEqual({ ok: false, reason: "runtime_missing" });
     expect(() => parseProbe("os=Linux\n", n)).toThrow(HelperError);
     expect(() => parseProbe(new Uint8Array(SSH_LIMITS.probeBytes + 1), n)).toThrow(/over its cap/);
@@ -178,7 +182,7 @@ describe("remote command strings and the probe (§6.2)", () => {
       const info = parseProbe(bytes, n);
       expect([info.os, info.home, info.loginShell, info.runtimes.some((r) => r.path === BUN)]).toEqual(["Linux", main.home, "/bin/sh", true]);
       const p = platformOf(info, "posix", named);
-      expect(p.ok && p.platform.os === "linux" && p.platform.runtime.version >= "1.1").toBe(true);
+      expect(p.ok && p.platform.os === "linux" && p.platform.runtime.version >= "1.2").toBe(true);
     }
   });
 

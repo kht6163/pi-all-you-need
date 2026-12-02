@@ -464,7 +464,7 @@ describe("Windows: the probes, the platform, the bash tool's shell, -EncodedComm
       ["C:\\Windows\\System32\\bash.exe", "C:\\Program Files\\PowerShell\\7\\pwsh.exe", "C:\\Program Files\\Git\\bin\\bash.exe"]]);
     expect(platformOf(info, "cmd")).toEqual({ ok: true, shellPath: "C:\\Program Files\\Git\\bin\\bash.exe",
       platform: { os: "windows", arch: "AMD64", home: "C:\\Users\\u", family: "cmd", flavor: "win32", shell: "bash", runtime: { kind: "node", path: "C:\\Program Files\\nodejs\\node.exe", version: "22.11.0" } } });
-    expect(platformOf(info, "powershell", "c:\\users\\u\\.bun\\bin\\bun.exe")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "bun 1.0.0", min: "bun 1.1" } });
+    expect(platformOf(info, "powershell", "c:\\users\\u\\.bun\\bin\\bun.exe")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "bun 1.0.0", min: "bun 1.2" } });
     expect(platformOf(info, "posix")).toEqual({ ok: false, reason: "os_unsupported", params: { os: "windows" } }); // a Windows answer to a posix family
     expect(platformOf(info, "cmd", undefined, "pwsh")).toMatchObject({ ok: true, shellPath: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", platform: { shell: "pwsh" } });
     expect(windowsShell(["C:\\Windows\\System32\\bash.exe"])).toBeUndefined(); // WSL's bash is never the tool's shell

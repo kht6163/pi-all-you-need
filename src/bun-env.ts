@@ -21,7 +21,7 @@ export function bunAtLeast(v: string, min: readonly number[]): boolean {
 }
 /**
  * The arguments (before the script) with which a runtime of `kind` and `version` loads no .env file: bun 1.3.3 and
- * later --no-env-file; an older bun (the SSH helper takes 1.1 and later), or one whose version is not read, knows no
+ * later --no-env-file; an older bun (the SSH helper takes 1.2 and later), or one whose version is not read, knows no
  * such flag and ignores it without a word (bun 1.1.0, 1.2.23, 1.3.2: exit 0, the .env read), but an explicit
  * --env-file replaces its own list: the null device (`/dev/null`, Windows `NUL`), an empty file or none at all (a
  * missing explicit file is skipped) — checked with those three and 1.4.3: none of the names loaded, NODE_ENV production
