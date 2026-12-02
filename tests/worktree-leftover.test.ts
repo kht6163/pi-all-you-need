@@ -10,6 +10,7 @@
 // - an SSH project (the fake ssh: the host is this machine) whose file helper is killed outright after git worktree add
 //   (its stash held by a clean filter): the server's next calls kill the steps it left (their pidfiles) and remove the
 //   folder and the branch; git worktree add failing there: its branch goes too;
+// - (Stage 6.9b) a fork with its own worktree on that host checks the repository once (its git records each call);
 // - over a local project's backend: dropClaim (a branch with a commit of its own or checked out stays, a claimed folder
 //   that is another worktree or no worktree stays, another make's claim and names not a make's are not acted on);
 //   createWorktree's claimed names (another make's claim: the next name) and a failed make's drop; the host's helper
@@ -29,7 +30,7 @@ import { CLAIM_NONCE, claimFile } from "../src/ssh/remote-worktree.ts";
 import { CLAIM, claimPath, createWorktree, dropClaim, dropText, newClaim, releaseClaim } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, pollState, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { testHostRunner } from "./helpers/runner.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -129,8 +130,13 @@ describe("a local project", () => {
 describe("an SSH project (the fake ssh)", () => {
   let f: FakeSsh, srv: Srv, c: Client, hostId = "", rhome = "";
   const home = join(tmp, "home-ssh");
+  // (Stage 6.9b) the host's git records its arguments (one write a line), then runs this machine's
+  const recBin = join(tmp, "rec-bin"), recLog = join(tmp, "rec-git.log");
+  const recorded = () => (existsSync(recLog) ? readFileSync(recLog, "utf8").split("\n").filter(Boolean) : []);
   beforeAll(async () => {
-    f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.91\n" });
+    mkdirSync(recBin, { recursive: true });
+    writeFileSync(join(recBin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${recLog}'\nexec '${Bun.which("git")}' "$@"\n`, { mode: 0o755 });
+    f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.91\n", path: `${recBin}:/usr/local/bin:/usr/bin:/bin` });
     rhome = f.remoteHome("192.0.2.91");
     mkdirSync(rhome, { recursive: true });
     srv = await startServer({ home, env: sshEnv(f) });
@@ -184,6 +190,23 @@ describe("an SSH project (the fake ssh)", () => {
     const r = await post;
     expect([r.status, r.j.code, r.j.error]).toEqual([500, "worktree_failed", expect.stringContaining("git worktree add failed")]);
     expect([branches(root), worktrees(root), entries(root)]).toEqual([[], [], []]);
+  }, 60_000);
+
+  test("(Stage 6.9b) a fork with its own worktree checks the repository once, as a new session does: one look on the host, the same fork", async () => {
+    const { root, gate } = gatedRepo(join(rhome, "fork"), "smudge");
+    writeFileSync(join(gate, "open"), "");
+    const pid = await project(root);
+    const src = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect((await c.post(`/api/sessions/${src}/messages`, { text: "hello" })).status).toBe(202);
+    const st = await pollState(c, src, (x) => !x.busy && x.items?.find((i: any) => i.type === "assistant" && i.forkable), { ms: 20_000, what: "the answer" });
+    const looks = () => recorded().filter((l) => l.includes("rev-parse --show-toplevel --path-format=absolute --git-common-dir")).length;
+    const before = looks();
+    const r = await c.post(`/api/sessions/${src}/fork`, { entryId: st.entryId, worktree: true });
+    expect([r.status, r.j.worktree, r.j.forkedFrom]).toEqual([201, { branch: `piayn/${r.j.id}` }, { sessionId: src, entryId: st.entryId }]);
+    // (before Stage 6.9b: two, the route's check and createWorktree's own)
+    expect(looks() - before).toBe(1);
+    expect([readFileSync(join(root, ".piayn", "worktrees", String(r.j.id), "a.txt"), "utf8"), branches(root)]).toEqual(["one\ntwo\n", [`piayn/${r.j.id}`]]);
+    await poll("the fork's claim released", () => !entries(root).some((e) => e.startsWith(".claim-")), { ms: 10_000 });
   }, 60_000);
 
   test("a server killed while the host makes the worktree: its next start drops the claim once the host is ready, not before (no connection for it)", async () => {

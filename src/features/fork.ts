@@ -13,7 +13,7 @@ import type { Project, ProjectStore } from "../projects.ts";
 import { ExpansionTooLarge, type Expanded } from "../prompts.ts";
 import { badRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
-import { checkWorktreeSupport, createWorktree, discardWorktree, newClaim, releaseClaim, WorktreeError } from "../worktrees.ts";
+import { checkWorktreeSupport, createWorktree, discardWorktree, newClaim, releaseClaim, WorktreeError, type WorktreeCheck } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionCtx, SessionRouteFn } from "./route.ts";
 
 type Made = Awaited<ReturnType<typeof createWorktree>>;
@@ -49,10 +49,12 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       const ok = !!srcWt && srcWt.path.startsWith(p.path + "/") && (await backends.get(p).pathKind(srcWt.path, { follow: true })) === "dir";
       return ok ? srcWt!.path : p.path;
     };
+    // (Stage 6.9b) the check made once, as for a new session (src/server.ts newSession): createWorktree takes it
+    let checked: WorktreeCheck | undefined;
     if (worktree) {
       srv.timeout(req, 0); // as POST /api/sessions: git and the copy may take minutes
       const p = projects.resolveChecked(pid);
-      await checkWorktreeSupport(backends.get(p), p.path);
+      checked = await checkWorktreeSupport(backends.get(p), p.path);
     }
     const { forked, attached } = await projects.exclusive(async () => {
       const p = projects.resolveChecked(pid);
@@ -64,7 +66,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
         // (Stage 6.9a, D368) the make's claim (in memory: a fork's make is awaited; what one that fails left goes now)
         const claim = newClaim();
         try {
-          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p), { claim, dropWith: () => quietBackend(p), dropped: (t) => { if (t) log(`session ${fid}: what its worktree make left: ${t}`); } });
+          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p), { checked, claim, dropWith: () => quietBackend(p), dropped: (t) => { if (t) log(`session ${fid}: what its worktree make left: ${t}`); } });
           await attachWorktree(c, made.worktree, made.skipped.length);
           void releaseClaim(backends.get(p), p.path, fid, made.worktree).catch(() => {});
           return made;
