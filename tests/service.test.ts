@@ -11,7 +11,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symli
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
-import { SERVICE_ENV, SERVICE_FLAGS, SERVICE_VALUE_OPTIONS, unitText } from "../src/service.ts";
+import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_VALUE_OPTIONS, unitServe, unitText, unitWords } from "../src/service.ts";
 import { acquireLock } from "../src/lock.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -172,7 +172,7 @@ describe("piayn service", () => {
     expect(w.sd.unit("piayn.service")).toEqual({ fragment: w.unit, active: "active", enabled: true, starts: 1 });
     const self = `${BUN} ${ROOT}/bin/piayn.ts`;
     for (const line of [`wrote ${w.unit}`, "systemctl --user daemon-reload", "systemctl --user enable --now piayn.service", `waiting for piayn at http://127.0.0.1:${web.port}/ ...`,
-      `piayn runs as the systemd user service piayn.service at http://127.0.0.1:${web.port}/`, "journalctl --user -u piayn -f", "systemctl --user status piayn", "systemctl --user restart piayn", `undo:        ${self} service uninstall\n`, `${self} service install <the serve options you want>`,
+      `piayn runs as the systemd user service piayn.service at http://127.0.0.1:${web.port}/`, `its log:     ${self} service logs -f\n`, `its state:   ${self} service status\n`, `restart it:  ${self} service restart      (or in the app: Settings > General > Restart server)\n`, `undo:        ${self} service uninstall\n`, `${self} service install <the serve options you want>`,
       "run `loginctl enable-linger` once", "a key your models.json names as $VAR is not copied"]) expect([line, first.out.includes(line)]).toEqual([line, true]);
     expect(first.out).not.toContain("piayn does not run systemctl");
 
@@ -264,7 +264,7 @@ describe("piayn service", () => {
     expect(failed.err).toContain(`piayn did not come up at http://127.0.0.1:${web.port}/: systemd says it is failed (failed)`);
     expect(failed.out).toContain("     Active: failed (failed)");
     expect([failed.out.includes("journal line 11\n"), failed.out.includes("journal line 40\n"), failed.out.includes("journal line 10\n")]).toEqual([true, true, false]);
-    expect(failed.out).toContain("The service stays installed and enabled (systemd starts it again after a failure). Fix what its log says, then `systemctl --user restart piayn`.");
+    expect(failed.out).toContain(`The service stays installed and enabled (systemd starts it again after a failure). Fix what its log says, then \`${BUN} ${ROOT}/bin/piayn.ts service restart\`.`);
     expect(w.sd.verbs().slice(-2)).toEqual(["status piayn.service --no-pager -n 0", "journalctl -u piayn.service --no-pager -n 30"]);
     // it runs, and its address answers, but nothing holds its home's lock (another program has the port): the limit
     w.sd.set("start-state", undefined);
@@ -371,11 +371,93 @@ describe("piayn service", () => {
     expect(existsSync(w.unit)).toBe(true);
   }, 60_000);
 
+  test("(Stage 6.7d) start, stop, restart, status, logs: systemctl's and journalctl's own output and code; start and restart wait as install does; not installed: exit 1", async () => {
+    const w = world();
+    const self = `${BUN} ${ROOT}/bin/piayn.ts`;
+    for (const sub of ["start", "stop", "restart", "status", "logs"]) {
+      const r = await run(w, ["service", sub]);
+      expect([sub, r.code, r.err]).toEqual([sub, 1, `piayn: piayn.service is not installed: \`${self} service install <serve options>\` first\n`]);
+    }
+    expect(new Set(w.sd.verbs())).toEqual(new Set(["show piayn.service -p LoadState -p FragmentPath --value"]));
+    expect((await run(w, ["service", "install", ...live(w)])).code).toBe(0);
+    const at = `http://127.0.0.1:${web.port}/`;
+    let n = w.sd.verbs().length;
+    const since = () => { const v = steps(w).slice(n); n = w.sd.verbs().length; return v; };
+
+    const status = await run(w, ["service", "status"]);
+    expect([status.code, status.out]).toEqual([0, `● piayn.service - piayn (Pi All You Need) server\n     Loaded: loaded (${w.unit}; enabled)\n     Active: active (running)\naddress ${at}: answers\n`]);
+    expect(since()).toEqual(["show piayn.service -p LoadState -p FragmentPath --value", "status piayn.service --no-pager"]);
+
+    const stop = await run(w, ["service", "stop"]);
+    expect([stop.code, stop.out]).toEqual([0, `systemctl --user stop piayn.service\npiayn.service is stopped; it starts again at login (or boot) while it is enabled: \`${self} service uninstall\` removes it\n`]);
+    expect([since(), w.sd.unit("piayn.service").active]).toEqual([["show piayn.service -p LoadState -p FragmentPath --value", "stop piayn.service"], "inactive"]);
+    expect((await run(w, ["service", "status"])).code).toBe(3); // (systemctl status of a stopped unit)
+    since();
+
+    const start = await run(w, ["service", "start"]);
+    expect([start.code, start.err]).toEqual([0, ""]);
+    expect(start.out).toBe(`systemctl --user start piayn.service\nwaiting for piayn at ${at} ...\npiayn runs at ${at} (piayn.service)\n`);
+    expect(since()).toEqual(["show piayn.service -p LoadState -p FragmentPath --value", "start piayn.service"]);
+    const restart = await run(w, ["service", "restart"]);
+    expect([restart.code, restart.out.startsWith("systemctl --user restart piayn.service\nwaiting for piayn"), since()]).toEqual([0, true, ["show piayn.service -p LoadState -p FragmentPath --value", "restart piayn.service"]]);
+    expect(w.sd.unit("piayn.service").starts).toBe(3);
+
+    w.sd.set("journal", Array.from({ length: 250 }, (_, i) => `journal line ${i + 1}`).join("\n") + "\n");
+    const logs = await run(w, ["service", "logs"]);
+    expect([logs.code, logs.out.split("\n").length - 1, logs.out.startsWith("journal line 51\n")]).toEqual([0, 200, true]);
+    expect((await run(w, ["service", "logs", "-n", "2"])).out).toBe("journal line 249\njournal line 250\n");
+    expect((await run(w, ["service", "logs", "-f"])).code).toBe(0);
+    expect(since().filter((v) => v.startsWith("journalctl "))).toEqual(["journalctl -u piayn.service --no-pager -n 200", "journalctl -u piayn.service --no-pager -n 2", "journalctl -u piayn.service --no-pager -n 200 -f"]);
+
+    // a start that fails: as install's (status, the journal's last 30 lines); a systemctl that fails: its code and words
+    w.sd.set("start-state", "failed");
+    const failed = await run(w, ["service", "restart"]);
+    expect([failed.code, failed.err.includes(`piayn did not come up at ${at}: systemd says it is failed (failed)`), failed.out.includes("journal line 221\n"), failed.out.includes("journal line 220\n")]).toEqual([1, true, true, false]);
+    w.sd.set("fail/stop", "Failed to stop piayn.service: Access denied\n");
+    w.sd.set("fail/stop.code", "5");
+    const denied = await run(w, ["service", "stop"]);
+    expect([denied.code, denied.err]).toEqual([5, "Failed to stop piayn.service: Access denied\n"]);
+    expect(w.sd.trapped()).toEqual([]);
+  }, 60_000);
+
+  test("(Stage 6.7d) PIAYN_SERVICE_UNIT: a check's transient piayn-test-<name>.service, its address from the file systemd-run wrote; any other name: exit 2", async () => {
+    const w = world();
+    const transient = join(w.dir, "piayn-test-x.service");
+    // (systemd-run's transient file: every word quoted)
+    writeFileSync(transient, `[Service]\nExecStart=\nExecStart="${BUN}" "${ROOT}/bin/piayn.ts" "serve" "--supervise" "--home" "${w.serverHome}" "--host" "127.0.0.1" "--port" "${web.port}"\n`);
+    w.sd.set("units/piayn-test-x.service.fragment", `${transient}\n`);
+    w.sd.set("units/piayn-test-x.service.active", "active\n");
+    const status = await run(w, ["service", "status"], { PIAYN_SERVICE_UNIT: "piayn-test-x.service" });
+    expect([status.code, status.out.includes("● piayn-test-x.service"), status.out.endsWith(`address http://127.0.0.1:${web.port}/: answers\n`)]).toEqual([0, true, true]);
+    for (const unit of ["piayn.service", "piayn-other.service", "tmux.service"]) {
+      const r = await run(w, ["service", "status"], { PIAYN_SERVICE_UNIT: unit });
+      expect([unit, r.code, r.err.includes("PIAYN_SERVICE_UNIT takes a check's transient unit")]).toEqual([unit, 2, true]);
+    }
+    expect(w.sd.verbs()).toEqual(["show piayn-test-x.service -p LoadState -p FragmentPath --value", "status piayn-test-x.service --no-pager"]);
+  }, 30_000);
+
+  test("(Stage 6.7d) unitServe: the address and home from a unit's file (unitText's quoting, systemd-run's, Environment=), else serve's defaults", () => {
+    const text = unitText({ exec: "/opt/my bun/bun", repo: "/srv/a%b", serve: ["--host", "100.64.0.7", "--port", "18790", "--home", "/h o%m$e", "--model", 'a "b"'], env: { PATH: "/usr/bin" } });
+    expect(unitServe(text, "/home/u")).toEqual({ host: "100.64.0.7", port: 18790, home: "/h o%m$e" });
+    const env = unitText({ exec: "/b", repo: "/r", serve: [], env: { PIAYN_HOST: "::1", PIAYN_PORT: "18791", PIAYN_HOME: "/var/p h" } });
+    expect(unitServe(env, "/home/u")).toEqual({ host: "::1", port: 18791, home: "/var/p h" });
+    expect(unitServe(unitText({ exec: "/b", repo: "/r", serve: [], env: {} }), "/home/u")).toEqual({ host: "127.0.0.1", port: SERVE_PORT, home: "/home/u/.piayn" });
+    expect(unitServe('ExecStart=\nExecStart="/b" "/r/bin/piayn.ts" "serve" "--port" "1" "--home" "/x"\n', "/h")).toEqual({ host: "127.0.0.1", port: 1, home: "/x" });
+    expect([unitServe("[Service]\n", "/h"), unitServe("ExecStart=/bin/true\n", "/h")]).toEqual([undefined, undefined]);
+    expect(unitWords(`a "b c" 'd e' f\\ g "h\\"i" $$x %%y`)).toEqual(["a", "b c", "d e", "f g", 'h"i', "$x", "%y"]);
+  });
+
   test("usage: no or an unknown subcommand, an option serve does not take, a bad value: exit 2, nothing written", () => {
     const w = world();
     for (const [args, msg] of [
-      [["service"], "install, uninstall or print"],
-      [["service", "start"], "install, uninstall or print"],
+      [["service"], "service needs install, uninstall, print, start, stop, restart, status or logs"],
+      [["service", "begin"], "service needs install, uninstall"],
+      [["service", "start", "--now"], "service start does not take \"--now\" (it takes nothing)"],
+      [["service", "status", "piayn"], "service status does not take"],
+      [["service", "logs", "-n"], "-n needs a number of lines"],
+      [["service", "logs", "--lines", "x"], "--lines needs a number of lines"],
+      [["service", "logs", "-n", "100001"], "-n needs a number of lines from 0 to 100000"],
+      [["service", "logs", "--since", "1h"], "(only -f and -n N)"],
       [["service", "install", "--sandbox-net", "off"], "go away"],
       [["service", "install", "--bogus"], "--bogus"],
       [["service", "install", "stray"], "stray"],
@@ -445,7 +527,7 @@ describe("piayn service", () => {
     expect(earlyRequest(["service", "--help"])).toEqual({ help: "service" });
     expect(earlyRequest(["service", "install", "-h"])).toEqual({ help: "service" });
     const h = helpText("service");
-    for (const s of ["piayn service install", "piayn service uninstall", "piayn service print", "--force", "systemctl --user", "KillMode=mixed", ...SERVICE_VALUE_OPTIONS.map((o) => `--${o}`), ...SERVICE_FLAGS.map((o) => `--${o}`)]) expect([s, h.includes(s)]).toEqual([s, true]);
+    for (const s of ["piayn service install", "piayn service uninstall", "piayn service print", "piayn service start | stop | restart | status", "piayn service logs [-f] [-n N]", "--force", "systemctl --user", "KillMode=mixed", ...SERVICE_VALUE_OPTIONS.map((o) => `--${o}`), ...SERVICE_FLAGS.map((o) => `--${o}`)]) expect([s, h.includes(s)]).toEqual([s, true]);
     expect(helpText()).toContain("  service ");
     const w = world();
     const r = cli(w, ["help", "service"]);

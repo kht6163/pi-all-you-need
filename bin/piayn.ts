@@ -30,11 +30,12 @@
 //     --thinking: the default level; each request uses the nearest level its model supports (clampThinkingLevel).
 //     --code-mode (env PIAYN_CODE_MODE): overrides the saved code mode (Settings > Models) for this process: off, on
 //         (scripts alongside the tools), only (scripts only), auto (per model, from CLIProxyAPI's tool_mode).
-//   piayn service install|uninstall|print [--force] [serve options]
+//   piayn service install|uninstall|print [--force] [serve options] | start|stop|restart|status | logs [-f] [-n N]
 //                                       the systemd user unit that runs `serve --supervise` (src/service.ts, Stage
 //                                       6.4n, D350): install writes it, reloads systemd, enables and starts it and
-//                                       waits for the address (Stage 6.7b, D362: systemctl through
-//                                       src/service-ctl.ts); print shows it; no home is made
+//                                       waits for the address, uninstall undoes that (Stage 6.7b–6.7c, D362:
+//                                       systemctl through src/service-ctl.ts); start ... logs (Stage 6.7d) act on the
+//                                       service; print shows the unit; no home is made
 //   piayn version | --version | -V      print the version (package.json + git commit + bun; src/version.ts)
 //   piayn help [command] | --help | -h  every command and option (src/cli-help.ts; kept in step with this file by
 //                                       tests/cli.test.ts). Both run before anything touches the filesystem.

@@ -61,8 +61,10 @@ Options:
   --force             replace entries that are already stored`;
 
 const SERVICE = `piayn service install [--force] [serve options]
-piayn service print [serve options]
+piayn service start | stop | restart | status
+piayn service logs [-f] [-n N]
 piayn service uninstall [--force]
+piayn service print [serve options]
   Run the server as a systemd user service (src/service.ts): the unit file piayn.service in
   $XDG_CONFIG_HOME/systemd/user (default ~/.config/systemd/user) starts
   \`<this bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>\` in this checkout, with
@@ -77,6 +79,13 @@ piayn service uninstall [--force]
               only with --force), runs systemctl --user daemon-reload and systemctl --user enable --now piayn
               (enable and restart when it runs), and waits up to 30 s for the address to answer (else
               systemd's status and the last 30 log lines, exit 1). Run it again to change the options
+  start       systemctl --user start piayn, then wait for the address as install does
+  stop        systemctl --user stop piayn (it starts again at login, or boot, while it is enabled)
+  restart     systemctl --user restart piayn, the supervisor too (after git pull and bun install), then wait
+  status      systemctl --user status piayn, and whether its address answers
+  logs        journalctl --user -u piayn: the last 200 lines (-n N), then what comes (-f)
+              (start, stop, restart, status and logs pass systemctl's or journalctl's exit code on; a
+              service that is not installed: exit 1)
   print       print the unit, write nothing
   uninstall   one command back: systemctl --user disable --now piayn, removes the unit (one piayn did not
               write only with --force), systemctl --user daemon-reload (and reset-failed when it had failed)
@@ -106,7 +115,7 @@ export function helpText(cmd?: string): string {
     "  init             create the home directory; --import-pi copies Pi's models.json",
     "  token            create a login token (for --auth token)",
     "  import-pi-auth   copy Pi's built-in provider sign-ins into piayn",
-    "  service          run the server as a systemd user service (install, uninstall, print)",
+    "  service          run the server as a systemd user service (install, start, stop, restart, status, logs, uninstall)",
     "  version          print the version",
     "  help [command]   show help",
     "",

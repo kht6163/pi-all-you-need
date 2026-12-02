@@ -24,7 +24,7 @@ import { bindRefusal } from "./bind.ts";
 import { lockHolder } from "./lock.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
-import { CTL_JOB_MS, CTL_QUERY_MS, type CtlResult, runJournalctl, runSystemctl, SERVICE_UNIT, type SystemctlCall, systemctlArgs } from "./service-ctl.ts";
+import { CTL_JOB_MS, CTL_QUERY_MS, type CtlResult, runJournalctl, runSystemctl, SERVICE_UNIT, serviceUnit, type SystemctlCall, systemctlArgs } from "./service-ctl.ts";
 
 export const SERVICE_NAME = "piayn";
 const UNIT = SERVICE_UNIT;
@@ -141,12 +141,41 @@ export function unitDir(env: Record<string, string | undefined>): string {
 
 class Usage extends Error {}
 
-export type ServiceArgs = { sub: "install" | "uninstall" | "print"; force: boolean; serve: string[]; values: Map<string, string> };
+/** serve's port when neither --port nor PIAYN_PORT is given (bin/piayn.ts). */
+export const SERVE_PORT = 8788;
+
+/** The subcommands: the unit's (install, uninstall, print), then (Stage 6.7d) the service's own (SHORT_SUBS). */
+export const SERVICE_SUBS = ["install", "uninstall", "print", "start", "stop", "restart", "status", "logs"] as const;
+export const SHORT_SUBS = ["start", "stop", "restart", "status", "logs"] as const;
+export type ServiceSub = (typeof SERVICE_SUBS)[number];
+/** `service logs`: the lines it shows first (-n). */
+export const LOG_LINES = 200;
+
+export type ServiceArgs = {
+  sub: ServiceSub; force: boolean; serve: string[]; values: Map<string, string>;
+  /** logs: -f (follow), -n N (the last N lines first). */
+  follow: boolean; lines: number;
+};
 
 /** `service <sub> [options]`: the subcommand, --force and serve's options (each once: serve takes the first). */
 export function parseServiceArgs(args: readonly string[], o: { cwd: string; home: string }): ServiceArgs {
-  const sub = args[0];
-  if (sub !== "install" && sub !== "uninstall" && sub !== "print") throw new Usage(`service needs install, uninstall or print (got ${sub === undefined ? "nothing" : JSON.stringify(sub.slice(0, 40))}; see piayn help service)`);
+  const sub = args[0] as ServiceSub;
+  if (!(SERVICE_SUBS as readonly string[]).includes(sub)) throw new Usage(`service needs ${SERVICE_SUBS.slice(0, -1).join(", ")} or logs (got ${sub === undefined ? "nothing" : JSON.stringify(String(sub).slice(0, 40))}; see piayn help service)`);
+  if ((SHORT_SUBS as readonly string[]).includes(sub)) {
+    let follow = false, lines = LOG_LINES;
+    for (let i = 1; i < args.length; i++) {
+      const a = args[i];
+      if (sub === "logs" && (a === "-f" || a === "--follow")) { follow = true; continue; }
+      if (sub === "logs" && (a === "-n" || a === "--lines")) {
+        const v = args[++i];
+        if (v === undefined || !/^\d{1,6}$/.test(v) || Number(v) > 100_000) throw new Usage(`${a} needs a number of lines from 0 to 100000`);
+        lines = Number(v);
+        continue;
+      }
+      throw new Usage(`service ${sub} does not take ${JSON.stringify(a.slice(0, 40))}${sub === "logs" ? " (only -f and -n N)" : " (it takes nothing)"}`);
+    }
+    return { sub, force: false, serve: [], values: new Map(), follow, lines };
+  }
   let force = false;
   const serve: string[] = [];
   const values = new Map<string, string>();
@@ -169,7 +198,54 @@ export function parseServiceArgs(args: readonly string[], o: { cwd: string; home
     values.set(name, v);
     serve.push(a, name === "home" ? absolute(v, o) : v);
   }
-  return { sub, force, serve, values };
+  return { sub, force, serve, values, follow: false, lines: LOG_LINES };
+}
+
+/**
+ * The words of a unit file's command line or assignment list (systemd.syntax "Quoting"; as unitText and systemd-run
+ * write them): white space between words, "..." or '...' with C escapes inside, and $$ and %% undone. Enough for what
+ * piayn and systemd-run write; nothing is run from it.
+ */
+export function unitWords(line: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  const esc: Record<string, string> = { n: "\n", t: "\t", r: "\r", "\\": "\\", '"': '"', "'": "'", s: " " };
+  while (i < line.length) {
+    while (i < line.length && /\s/.test(line[i]!)) i++;
+    if (i >= line.length) break;
+    let w = "";
+    while (i < line.length && !/\s/.test(line[i]!)) {
+      const c = line[i]!;
+      if (c === '"' || c === "'") {
+        i++;
+        while (i < line.length && line[i] !== c) {
+          if (line[i] === "\\" && i + 1 < line.length) { w += esc[line[i + 1]!] ?? line[i + 1]; i += 2; } else w += line[i++];
+        }
+        i++;
+      } else if (c === "\\" && i + 1 < line.length) { w += esc[line[i + 1]!] ?? line[i + 1]; i += 2; } else w += line[i++];
+    }
+    out.push(w.replace(/\$\$/g, "$").replace(/%%/g, "%"));
+  }
+  return out;
+}
+
+/**
+ * What a unit's server listens on and the home it uses, from its file (ExecStart's `serve` options, else its
+ * Environment= PIAYN_HOST / PIAYN_PORT / PIAYN_HOME, else serve's defaults; a drop-in's are not read).
+ */
+export function unitServe(text: string, home: string): { host: string; port: number; home: string } | undefined {
+  const lines = text.split("\n").map((l) => l.trim());
+  const exec = lines.filter((l) => l.startsWith("ExecStart=") && l.length > "ExecStart=".length).at(-1);
+  if (!exec) return undefined;
+  const words = unitWords(exec.slice("ExecStart=".length));
+  const at = words.indexOf("serve");
+  if (at < 0) return undefined;
+  const opt = new Map<string, string>();
+  for (let i = at + 1; i < words.length; i++) if (/^--(host|port|home)$/.test(words[i]!) && words[i + 1] !== undefined && !opt.has(words[i]!)) opt.set(words[i]!, words[++i]!);
+  const env = new Map<string, string>();
+  for (const l of lines) if (l.startsWith("Environment=")) for (const w of unitWords(l.slice("Environment=".length))) { const eq = w.indexOf("="); if (eq > 0) env.set(w.slice(0, eq), w.slice(eq + 1)); }
+  const port = Number(opt.get("--port") ?? (env.get("PIAYN_PORT") || SERVE_PORT));
+  return { host: opt.get("--host") ?? env.get("PIAYN_HOST") ?? "127.0.0.1", port: Number.isSafeInteger(port) ? port : SERVE_PORT, home: opt.get("--home") ?? (env.get("PIAYN_HOME") || join(home, ".piayn")) };
 }
 
 /**
@@ -247,6 +323,12 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   const env: Record<string, string | undefined> = { ...io.env };
   try {
     p = parseServiceArgs(args, { cwd: io.cwd, home });
+  } catch (e: any) {
+    complain(e?.message ?? String(e));
+    return 2;
+  }
+  if ((SHORT_SUBS as readonly string[]).includes(p.sub)) return shortCommand(p, io);
+  try {
     for (const k of ["PIAYN_HOME", "PIAYN_MODELS_JSON"]) env[k] = env[k]?.trim() ? absolute(env[k]!, { cwd: io.cwd, home }) : undefined;
     if (p.sub !== "uninstall") {
       checkServe(p.values, env);
@@ -261,7 +343,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   if (p.sub !== "uninstall" && io.env.PIAYN_SANDBOX_NET) complain(`note: PIAYN_SANDBOX_NET is set here and not given to the service (the sandbox and its network setting go away in this release)`);
   if (p.sub === "print") { io.out(text); return 0; }
   const file = join(dir, UNIT);
-  const self = `${shellWord(io.exec)} ${shellWord(join(io.repo, "bin", "piayn.ts"))}`;
+  const self = selfOf(io);
   const ours = (t: string | undefined) => t !== undefined && t.split("\n", 1)[0] === HEADER;
   const st = lstatMaybe(file);
   if (st?.isDirectory()) { complain(`${file} is a folder: not touched`); return 1; }
@@ -362,32 +444,83 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
 
   // up: the address answers and the home's lock is held (a piayn took it; another program on the port never does)
   const host = p.values.get("host") ?? env.PIAYN_HOST ?? "127.0.0.1";
-  const port = Number(p.values.get("port") ?? (env.PIAYN_PORT || "8788"));
-  const addr = `http://${host.includes(":") ? `[${host}]` : host}:${port}/`;
-  if (port === 0) say(`port 0: the server takes a port the system picks; its log says which (journalctl --user -u ${SERVICE_NAME})`);
-  else {
-    say(`waiting for piayn at ${addr} ...`);
-    const ms = Number(io.env.PIAYN_SERVICE_WAIT_MS) > 0 ? Number(io.env.PIAYN_SERVICE_WAIT_MS) : SERVICE_WAIT_MS;
-    const up = await waitUp({ host, port, lock, ms, env: io.env });
-    if (!up.ok) {
-      complain(`piayn did not come up at ${addr}: ${up.why}`);
-      const status = await systemctl({ verb: "status", unit: UNIT, lines: 0 }, CTL_QUERY_MS, true);
-      if (status.out.trim()) io.out(`${status.out.trimEnd()}\n`);
-      const log = await runJournalctl({ unit: UNIT, lines: FAILED_LOG_LINES }, { env: io.env });
-      if (log.out.trim()) io.out(`${log.out.trimEnd()}\n`);
-      say(`The service stays installed and enabled (systemd starts it again after a failure). Fix what its log says, then \`systemctl --user restart ${SERVICE_NAME}\`.`);
-      return 1;
-    }
-  }
-  say(`piayn runs as the systemd user service ${UNIT}${port ? ` at ${addr}` : ""}; it starts again after a crash and when you log in.`);
-  say(`  its log:     journalctl --user -u ${SERVICE_NAME} -f`);
-  say(`  its state:   systemctl --user status ${SERVICE_NAME}`);
-  say(`  restart it:  systemctl --user restart ${SERVICE_NAME}      (or in the app: Settings > General > Restart server)`);
+  const port = Number(p.values.get("port") ?? (env.PIAYN_PORT || SERVE_PORT));
+  if (!(await comeUp({ unit: UNIT, host, port, home: serveHome, io }))) return 1;
+  say(`piayn runs as the systemd user service ${UNIT}${port ? ` at ${address(host, port)}` : ""}; it starts again after a crash and when you log in.`);
+  say(`  its log:     ${self} service logs -f`);
+  say(`  its state:   ${self} service status`);
+  say(`  restart it:  ${self} service restart      (or in the app: Settings > General > Restart server)`);
   say(`  change it:   ${self} service install <the serve options you want>`);
   say(`  undo:        ${self} service uninstall`);
   if (!lingers(io.env)) say("note: to have it start at boot and keep running after you log out, run `loginctl enable-linger` once (piayn does not: it is a setting of your account in systemd-logind, not of this service, and it may ask for a password)");
   say(`The service has systemd's environment with ${["PATH", ...SERVICE_ENV.filter((k) => k !== "PATH" && text.includes(`"${k}=`))].join(", ")} from here; a key your models.json names as $VAR is not copied (give it with \`systemctl --user edit ${SERVICE_NAME}\`: Environment=NAME=value).`);
   return 0;
+}
+
+/** `<this bun> <this checkout>/bin/piayn.ts`, for the commands piayn prints. */
+const selfOf = (io: ServiceIo) => `${shellWord(io.exec)} ${shellWord(join(io.repo, "bin", "piayn.ts"))}`;
+const address = (host: string, port: number) => `http://${host.includes(":") ? `[${host}]` : host}:${port}/`;
+const lastLines = (t: string) => t.trim().split("\n").slice(-3).join(" / ");
+
+/**
+ * (Stage 6.7d) start, stop, restart, status and logs of the service (serviceUnit: piayn.service, or a check's
+ * piayn-test-* transient unit): systemctl's and journalctl's own output and exit code; start and restart then wait as
+ * install does. A unit systemd does not have loaded is not installed.
+ */
+async function shortCommand(p: ServiceArgs, io: ServiceIo): Promise<number> {
+  const say = (t: string) => io.out(`${t}\n`), complain = (t: string) => io.err(`piayn: ${t}\n`);
+  let unit: string;
+  try { unit = serviceUnit(io.env); } catch (e: any) { complain(e.message); return 2; }
+  const self = selfOf(io);
+  const look = await runSystemctl({ verb: "show", unit, props: ["LoadState", "FragmentPath"] }, { env: io.env });
+  if (look.code !== 0) { complain(look.missing ? look.err : `systemctl --user show ${unit} failed (exit ${look.code}${look.err.trim() ? `: ${lastLines(look.err)}` : ""})`); return 1; }
+  const [load, fragment] = look.out.split("\n");
+  if (load !== "loaded") { complain(`${unit} is not installed: \`${self} service install <serve options>\` first`); return 1; }
+  const served = fragment ? unitServe(readMaybe(fragment) ?? "", io.env.HOME ?? "") : undefined;
+  if (p.sub === "logs") {
+    const r = await runJournalctl({ unit, lines: p.lines, follow: p.follow }, { env: io.env, inherit: true, timeoutMs: p.follow ? 0 : CTL_QUERY_MS });
+    if (r.missing) complain(r.err);
+    return r.code;
+  }
+  if (p.sub === "status") {
+    const r = await runSystemctl({ verb: "status", unit }, { env: io.env, inherit: true });
+    if (r.missing) { complain(r.err); return r.code; }
+    if (served?.port) say(`address ${address(served.host, served.port)}: ${(await answers(served.host, served.port)) ? "answers" : "does not answer"}`);
+    return r.code;
+  }
+  const c = { verb: p.sub, unit } as SystemctlCall;
+  say(`systemctl ${systemctlArgs(c).join(" ")}`);
+  const r = await runSystemctl(c, { env: io.env, timeoutMs: CTL_JOB_MS });
+  if (r.out) io.out(r.out);
+  if (r.err) io.err(r.err);
+  if (r.code !== 0) return r.code;
+  if (p.sub === "stop") { say(`${unit} is stopped; it starts again at login (or boot) while it is enabled: \`${self} service uninstall\` removes it`); return 0; }
+  if (!served) { say(`${unit} is started (its address is not known here: see \`${self} service status\`)`); return 0; }
+  if (!(await comeUp({ unit, ...served, io }))) return 1;
+  say(`piayn runs at ${address(served.host, served.port)} (${unit})`);
+  return 0;
+}
+
+/**
+ * Waits for the unit's server (waitUp), saying so; when it does not come up: why, systemd's status, the journal's last
+ * FAILED_LOG_LINES lines and what next. True when it is up (or the port is 0: nothing to look at).
+ */
+async function comeUp(o: { unit: string; host: string; port: number; home: string; io: ServiceIo }): Promise<boolean> {
+  const { io } = o;
+  const say = (t: string) => io.out(`${t}\n`);
+  if (o.port === 0) { say(`port 0: the server takes a port the system picks; its log says which (${selfOf(io)} service logs)`); return true; }
+  const addr = address(o.host, o.port);
+  say(`waiting for piayn at ${addr} ...`);
+  const ms = Number(io.env.PIAYN_SERVICE_WAIT_MS) > 0 ? Number(io.env.PIAYN_SERVICE_WAIT_MS) : SERVICE_WAIT_MS;
+  const up = await waitUp({ unit: o.unit, host: o.host, port: o.port, lock: join(o.home, "data", "piayn.lock"), ms, env: io.env });
+  if (up.ok) return true;
+  io.err(`piayn: piayn did not come up at ${addr}: ${up.why}\n`);
+  const status = await runSystemctl({ verb: "status", unit: o.unit, lines: 0 }, { env: io.env });
+  if (status.out.trim()) io.out(`${status.out.trimEnd()}\n`);
+  const log = await runJournalctl({ unit: o.unit, lines: FAILED_LOG_LINES }, { env: io.env });
+  if (log.out.trim()) io.out(`${log.out.trimEnd()}\n`);
+  say(`The service stays installed and enabled (systemd starts it again after a failure). Fix what its log says, then \`${selfOf(io)} service restart\`.`);
+  return false;
 }
 
 /** Whether something answers HTTP at host:port (GET /api/version, any status), within 1 s. node:http: no proxy. */
@@ -404,14 +537,14 @@ export function answers(host: string, port: number): Promise<boolean> {
  * cannot have the port holds the lock for a moment only before it exits 4, and systemd starts it again 5 s later).
  * Gives up early when systemd says the unit failed or waits to start it again (every fourth look, a second apart).
  */
-async function waitUp(o: { host: string; port: number; lock: string; ms: number; env: Record<string, string | undefined> }): Promise<{ ok: true } | { ok: false; why: string }> {
+async function waitUp(o: { unit: string; host: string; port: number; lock: string; ms: number; env: Record<string, string | undefined> }): Promise<{ ok: true } | { ok: false; why: string }> {
   const until = Date.now() + o.ms;
   let good = 0, other = false;
   for (let n = 1; Date.now() < until; n++) {
     const held = !!lockHolder(o.lock), answered = await answers(o.host, o.port);
     if (held && answered) { if (++good >= 2) return { ok: true }; } else { good = 0; if (answered) other = true; }
     if (n % 4 === 0) {
-      const r = await runSystemctl({ verb: "show", unit: UNIT, props: ["ActiveState", "SubState"] }, { env: o.env });
+      const r = await runSystemctl({ verb: "show", unit: o.unit, props: ["ActiveState", "SubState"] }, { env: o.env });
       const [active, sub] = r.out.split("\n");
       if (r.code === 0 && (active === "failed" || active === "inactive" || sub === "auto-restart")) return { ok: false, why: `systemd says it is ${active} (${sub})` };
     }
