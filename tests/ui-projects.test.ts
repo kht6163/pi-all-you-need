@@ -399,7 +399,13 @@ describe("no default project: a new session needs a project (askForProject)", ()
   test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {
     // (the browser side: tests/e2e.d/new-busy.ts — a click, New session, Alt N and the menu's entry send one POST)
     const once = fnBody(app, "newOnce");
-    expect(once).toContain("let run = newPending.get(pid);\n  if (run) return run;");
+    expect(once).toContain("let run = newPending.get(pid);\n  if (run) { newSay(pid); return run; }");
+    // (Stage 6.8h) the controls show it: set as it starts and ends, and where they are drawn again
+    expect(once.indexOf("newPending.set(pid, run);\n  syncNewBusy();")).toBeGreaterThan(-1);
+    expect(once).toContain("newPending.delete(pid);\n    syncNewBusy();");
+    expect(fnBody(app, "projectHead")).toContain("busyMark(plus, newPending.has(p.id));");
+    expect(fnBody(app, "openProjectMenu")).toContain("busyMark(b, newPending.has(p.id));");
+    expect(fnBody(app, "syncNewTarget")).toContain('busyMark($("new"), on); busyMark($("new-top"), on);');
     expect(fnBody(app, "newSession")).toContain("return await newOnce(pid, async () => {\n      const r = await postSession(pid);");
     expect(fnBody(app, "ensureSession")).toContain("return newOnce(pid, async () => {\n      const { id, projectId, worktree } = await postSession(pid);");
     // every POST of a new session goes through newOnce (postSession is called nowhere else)

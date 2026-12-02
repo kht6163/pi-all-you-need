@@ -2406,6 +2406,7 @@
     "sidebar.archived": "보관됨",
     "project.newSession": "{name}에서 새 세션",
     "project.newSessionIn": "새 세션 ({name})",
+    "project.creating": "{name}에서 새 세션을 만드는 중…",
     "project.choose": "프로젝트 선택",
     "project.add": "프로젝트 추가…",
     "project.none": "프로젝트 없음",

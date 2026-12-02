@@ -753,13 +753,38 @@ async function postSession(pid) {
 // once open). newOnce(pid, make) runs make() (POST, then open the session; it resolves to the id) unless one is on its
 // way in that project, and then hands back that one's promise: a repeated "+", New session, Alt N, menu or launcher
 // entry, or a first attachment sends nothing more (an SSH project's worktree took seconds, and each click made a session).
-const newPending = new Map();
+// (Stage 6.8h) Meanwhile that project's "+", its project menu entry and New session (when it is their target) are
+// aria-busy (a turning ring, app.css), and after NEW_SAY_MS (or at once on a repeated call) the notice line says the
+// session is being made there; it goes when the session opens (a failure's notice stays).
+const newPending = new Map(), NEW_SAY_MS = 1000;
 function newOnce(pid, make) {
   let run = newPending.get(pid);
-  if (run) return run;
-  run = make().finally(() => { newPending.delete(pid); });
+  if (run) { newSay(pid); return run; }
+  const say = setTimeout(() => newSay(pid), NEW_SAY_MS);
+  run = make().finally(() => {
+    clearTimeout(say);
+    newPending.delete(pid);
+    syncNewBusy();
+    if (noticeMsg && noticeMsg.newFor === pid) notice("");
+  });
   newPending.set(pid, run);
+  syncNewBusy();
   return run;
+}
+/** The notice "Creating a new session in <project>…" while one is on its way there. */
+function newSay(pid) {
+  if (!newPending.has(pid)) return;
+  const msg = () => { const p = projectById(pid); return t("project.creating", { name: p ? projectLabel(p) : pid }); };
+  msg.newFor = pid;
+  notice(msg, "info");
+}
+const busyMark = (b, on) => { if (!b) return; if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy"); };
+/** aria-busy on the new-session controls whose project has a session on its way (newPending). */
+function syncNewBusy() {
+  for (const b of $("sessions").querySelectorAll(".proj-head[data-project] .proj-plus")) busyMark(b, newPending.has(b.closest(".proj-head").dataset.project));
+  for (const b of $("project-menu").querySelectorAll(".proj-opt[data-project]")) busyMark(b, newPending.has(b.dataset.project));
+  const target = newTarget(), on = !!target && newPending.has(target);
+  busyMark($("new"), on); busyMark($("new-top"), on);
 }
 const projectById = (id) => projects.find((p) => p.id === id);
 // The active list holds only the 200 most recent sessions. While it is full, each expanded group of the Projects view
@@ -1010,6 +1035,7 @@ function projectHead(g) {
   // aria-disabled, not disabled: the tooltip saying why must still show
   if (down) { plus.setAttribute("aria-disabled", "true"); plus.title = t("project.unavailable", { reason: projectReasonText(p) }); }
   else plus.title = t("project.newSession", { name });
+  busyMark(plus, newPending.has(p.id)); // (Stage 6.8h) a session on its way there
   plus.onclick = () => { if (!down) newSession(p.id); };
   const fold = el("button", "proj-btn proj-fold");
   fold.type = "button";
@@ -1406,6 +1432,8 @@ function syncNewTarget() {
   const p = projectById(newTarget()), base = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
   const label = ownWorktree ? `${base} · ${t("worktree.option")}` : base; // the remembered option, visible on hover
   if ($("new").title !== label) { $("new").title = label; $("new-top").title = label; $("new-top").setAttribute("aria-label", label); }
+  const on = !!p && newPending.has(p.id); // (Stage 6.8h) its target has a session on its way
+  busyMark($("new"), on); busyMark($("new-top"), on);
 }
 
 // ---- sidebar views (Recent | Projects | Archived): a radio group; arrows switch at once (cheap, nothing is saved)
@@ -1482,6 +1510,7 @@ function openProjectMenu() {
     b.append(projSq(p), txt);
     if (p.available === false) { b.setAttribute("aria-disabled", "true"); b.title = t("project.unavailable", { reason: projectReasonText(p) }); b.append(icon("triangle-alert", "proj-warn")); }
     else { b.title = t("project.newSession", { name }); if (p.id === target) b.append(icon("check", "proj-opt-check")); }
+    busyMark(b, newPending.has(p.id)); // (Stage 6.8h) a session on its way there
     kids.push(b);
   }
   if (kids.length) kids.push(el("div", "menu-sep"));

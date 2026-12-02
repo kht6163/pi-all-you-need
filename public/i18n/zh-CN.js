@@ -2383,6 +2383,7 @@
     "sidebar.archived": "已归档",
     "project.newSession": "在 {name} 中新建会话",
     "project.newSessionIn": "新建会话（{name}）",
+    "project.creating": "正在 {name} 中新建会话…",
     "project.choose": "选择项目",
     "project.add": "添加项目…",
     "project.none": "无项目",

@@ -2384,6 +2384,7 @@
     "sidebar.archived": "Archived",
     "project.newSession": "New session in {name}",
     "project.newSessionIn": "New session ({name})",
+    "project.creating": "Creating a new session in {name}…",
     "project.choose": "Choose project",
     "project.add": "Add project…",
     "project.none": "No project",

@@ -2382,6 +2382,7 @@
     "sidebar.archived": "アーカイブ",
     "project.newSession": "{name} で新しいセッション",
     "project.newSessionIn": "新しいセッション ({name})",
+    "project.creating": "{name} で新しいセッションを作成中…",
     "project.choose": "プロジェクトを選択",
     "project.add": "プロジェクトを追加…",
     "project.none": "プロジェクトなし",
