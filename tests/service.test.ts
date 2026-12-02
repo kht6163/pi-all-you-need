@@ -516,7 +516,12 @@ describe("piayn service", () => {
     // systemctl only to look, stop and forget its own units; no unit file, reload, enable or start
     expect([...new Set([...code.matchAll(/\bsc (\S+)/g)].map((m) => m[1]))].sort()).toEqual(["reset-failed", "show", "stop"]);
     expect(code.split("\n").filter((l) => !/^\s*echo /.test(l)).join("\n").match(/systemctl --user (\S+)/g)).toEqual(["systemctl --user \"$@\";", "systemctl --user list-units"]);
-    for (const bad of ["daemon-reload", "enable", ".config/systemd", "service install", "--unit=piayn ", "--unit=piayn.", "~/.piayn", "$HOME/.piayn", "tmux"]) expect([bad, code.includes(bad)]).toEqual([bad, false]);
+    for (const bad of ["daemon-reload", "enable", ".config/systemd", "service install", "service uninstall", "service start", "service stop", "--unit=piayn ", "--unit=piayn.", "~/.piayn", "$HOME/.piayn", "tmux"]) expect([bad, code.includes(bad)]).toEqual([bad, false]);
+    // (Stage 6.7f) piayn's own service commands only on its unit U (PIAYN_SERVICE_UNIT: a piayn-test-* name, else exit 2),
+    // and only status, logs and restart
+    expect([...code.matchAll(/PIAYN_SERVICE_UNIT=(\S+)/g)].map((m) => m[1])).toEqual(['"$U.service"']);
+    expect([...code.matchAll(/^\s*svc (\w+)/gm)].map((m) => m[1])).toEqual(["status", "logs", "restart"]);
+    expect(code).toContain('svc(){ PIAYN_SERVICE_UNIT="$U.service" timeout 120 "$BUN" "$REPO/bin/piayn.ts" service "$@"; }');
     expect(code).toContain('[ "${PIAYN_SERVICE_CHECK:-}" != 1 ]');
     expect(code).toContain("trap cleanup EXIT");
     expect(code).toContain("--host 127.0.0.1");
