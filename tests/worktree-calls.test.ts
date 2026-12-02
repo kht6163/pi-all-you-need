@@ -55,11 +55,13 @@ function carried(path: string) {
 const names = (s: WorktreeStats) => s.calls.map((c) => c.what).sort();
 
 const CHECK = ["pathKind", "git rev-parse --show-toplevel", "git rev-parse --path-format=absolute --git-common-dir", "git rev-parse --verify --quiet HEAD"];
-const MAKE = ["git rev-parse --show-toplevel", "git worktree prune", "git show-ref --verify", "pathKind", "git worktree add", "git stash create", "git stash apply"];
+// (Stage 6.8b) the caller's check is not made again, and its top level is the source's: before, a second CHECK and a
+// git rev-parse --show-toplevel of the root
+const MAKE = ["git worktree prune", "git show-ref --verify", "pathKind", "git worktree add", "git stash create", "git stash apply"];
 /** A local project's calls: the server's bash scripts write the exclude and copy the new files. */
-const LOCAL = [...CHECK, ...CHECK, ...MAKE, "bash piayn-exclude", "bash piayn-copy"];
+const LOCAL = [...CHECK, ...MAKE, "bash piayn-exclude", "bash piayn-copy"];
 /** An SSH project's: the host's file helper writes the exclude and copies the new files git lists. */
-const REMOTE = [...CHECK, ...CHECK, ...MAKE, "appendExclude", "git ls-files --others", "copyNew"];
+const REMOTE = [...CHECK, ...MAKE, "appendExclude", "git ls-files --others", "copyNew"];
 const count = (list: string[]) => ({ commands: list.filter((x) => x.startsWith("git ") || x.startsWith("bash ")).length, fileCalls: list.filter((x) => !x.startsWith("git ") && !x.startsWith("bash ")).length });
 
 describe("a local project", async () => {
@@ -77,6 +79,19 @@ describe("a local project", async () => {
     expect(names(made.stats)).toEqual([...LOCAL].sort());
     expect([made.stats.commands, made.stats.fileCalls]).toEqual([count(LOCAL).commands, count(LOCAL).fileCalls]);
     expect(statsText(made.stats)).toMatch(new RegExp(`^checks \\d+ ms, worktree add \\d+ ms, carry \\d+ ms; ${LOCAL.length} calls: ${count(LOCAL).commands} commands, ${count(LOCAL).fileCalls} file calls$`));
+  }, 30_000);
+
+  test("(Stage 6.8b) without a check passed in (a fork) it checks itself; from a session's worktree it asks git for that folder's top", async () => {
+    const root = repo(join(tmp, "local-fork"));
+    const b = sbs.get({ id: "pwtcalls003", path: root });
+    const own = await createWorktree(b, root, "9");
+    expect(names(own.stats)).toEqual([...LOCAL].sort());
+    const fork = await createWorktree(b, root, "10", own.worktree.path);
+    carried(fork.worktree.path);
+    expect([fork.worktree.source, names(fork.stats)]).toEqual([own.worktree.path, [...LOCAL, "git rev-parse --show-toplevel"].sort()]);
+    // a check of another root is neither taken for this one nor counted
+    const other = await checkWorktreeSupport(sbs.get({ id: "pwtcalls001", path: join(tmp, "local") }), join(tmp, "local"));
+    expect(names((await createWorktree(b, root, "11", root, { checked: other })).stats)).toEqual([...LOCAL].sort());
   }, 30_000);
 });
 

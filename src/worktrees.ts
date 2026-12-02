@@ -187,20 +187,25 @@ async function freeFolder(sb: WtBackend, root: string, sessionId: string): Promi
  * fork passes its source session's worktree): branch piayn/<sessionId> at fromCwd's HEAD, fromCwd's uncommitted
  * changes and new files carried over. Checks support first (WorktreeError 400). Any later failure removes what was
  * made (folder, branch) and throws WorktreeError 500 worktree_failed. Returns the worktree, the new files left out
- * for size (repository-controlled paths: mask before showing them) and what it cost (`o.checked`: the caller's own
- * check, counted in).
+ * for size (repository-controlled paths: mask before showing them) and what it cost. `o.checked`: the caller's own
+ * checkWorktreeSupport of this root (POST /api/sessions, Stage 6.8b): not made again, counted in; its top level is the
+ * source's when fromCwd is the root (git's answer for the same folder: not asked again either).
  */
 export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck } = {}): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
   if (!NUM_ID.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
   const stats = noStats();
-  if (o.checked) Object.assign(stats, { ...o.checked.stats, calls: [...o.checked.stats.calls] });
+  const checked = o.checked?.root === root ? o.checked : undefined;
+  if (checked) Object.assign(stats, { ...checked.stats, calls: [...checked.stats.calls] });
   const sb = tallied(sbIn, stats);
   let t0 = performance.now();
-  await checkSupport(sb, root);
+  const rootTop = checked ? checked.top : await checkSupport(sb, root);
   // the source: a folder inside the project; its own top level (the root, or a worktree of it)
-  const top = await git(sb, fromCwd, ["rev-parse", "--show-toplevel"]);
-  if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
-  const source = top.stdout.trim();
+  let source = rootTop;
+  if (fromCwd !== root) {
+    const top = await git(sb, fromCwd, ["rev-parse", "--show-toplevel"]);
+    if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
+    source = top.stdout.trim();
+  }
   const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
   stats.checksMs += lap();
   try { await excludeDataFolder(sb, root); } catch (e: any) { throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e)); }
