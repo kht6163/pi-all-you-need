@@ -24,6 +24,7 @@ import { ProjectError, type Project } from "../projects.ts";
 import type { LongProc, RunOptions, RunResult } from "../project-runner.ts";
 import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
 import { binaryRel, ensureBinary, hostBinaryScript, hostCheckScript, targetOf, type BinaryName } from "../lsp/binaries.ts";
+import { checkLspRuntime } from "../lsp/servers.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { HelperStartError, type HelperPool } from "../fs-pool.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
@@ -375,6 +376,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const lspHost = async () => {
       const i = await ready(hostId, interactive);
       if (i.family !== "posix") throw new Error("language servers need a Linux or macOS host");
+      // (Stage 7.4c, D384) a runtime the servers refuse (lspRuntime) is refused before they are sent and installed
+      checkLspRuntime(i.platform.runtime);
       const a = lspArchive();
       const key = `${hostId}:${a.sha12}`;
       let p = lspHomes.get(key);

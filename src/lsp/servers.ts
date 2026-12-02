@@ -44,9 +44,17 @@ export { NO_ENV_FILE, NO_ENV_FILE_MIN_BUN };
  */
 export function lspRuntime(h: LspRuntimeHost): { argv: string[]; env: Record<string, string> } {
   if (h.kind === "node") return { argv: [h.runtime], env: {} };
-  if (!bunAtLeast(h.version, BUN_OPTIONS_MIN_BUN)) throw new Error(`the language servers need bun ${BUN_OPTIONS_MIN_BUN.join(".")} or later (this one is ${h.version || "of an unknown version"}) or node 20 or later`);
+  checkLspRuntime(h);
   const args = noEnvFileArgs("bun", h.version, "posix");
   return { argv: [h.runtime, ...args], env: { BUN_OPTIONS: args.join(" ") } };
+}
+
+/**
+ * (Stage 7.4c, D384) Throws lspRuntime's refusal of a runtime: a bun older than 1.2.15 (or of a version not read). An SSH
+ * host's lspHost asks first, before it sends the servers there (src/ssh/remote.ts): the same why, nothing installed.
+ */
+export function checkLspRuntime(h: Pick<LspRuntimeHost, "kind" | "version">): void {
+  if (h.kind === "bun" && !bunAtLeast(h.version, BUN_OPTIONS_MIN_BUN)) throw new Error(`the language servers need bun ${BUN_OPTIONS_MIN_BUN.join(".")} or later (this one is ${h.version || "of an unknown version"}) or node 20 or later`);
 }
 
 export const LSP_SERVERS: readonly LspServerDef[] = [

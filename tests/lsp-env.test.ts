@@ -15,7 +15,7 @@
 // - src/lsp/servers.ts lspRuntime: every name bun reads (NODE_ENV production, test) and a bun too old for the flag.
 // Run: bun test tests/lsp-env.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LspInstance } from "../src/lsp/manager.ts";
 import { LSP_SERVERS } from "../src/lsp/servers.ts";
@@ -89,7 +89,7 @@ const NODE = Bun.which("node") ?? undefined;
 const nodeOk = !!NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE);
 
 beforeAll(async () => {
-  f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.92\nHost nodebox\n  HostName 192.0.2.93\nHost oldbox\n  HostName 192.0.2.96\n` });
+  f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.92\nHost nodebox\n  HostName 192.0.2.93\nHost oldbox\n  HostName 192.0.2.96\nHost tinybox\n  HostName 192.0.2.97\n` });
   // code mode off: the stub model calls lsp directly
   srv = await startServer({ home: join(tmp, "home"), env: { ...sshEnv(f), ...lspEnv(packages) }, args: ["--code-mode", "off"] });
   c = client(srv.base);
@@ -126,6 +126,25 @@ describe("a language server reads none of the project's .env files; its bunfig.t
     await symbols(await session(p.j.id), "a.ts");
     expect(seen(root)).toEqual({ server: PRELOADED, child: PRELOADED });
     expect(state(root).execArgv).toContain("--env-file=/dev/null");
+  }, 90_000);
+
+  test("an SSH host whose bun is older than 1.2.15 (no BUN_OPTIONS): unavailable with why, before the servers are installed there", async () => {
+    const id = await addHost("tinybox", { runtime: oldBun(join(tmp, "tiny-bun"), "1.2.14") });
+    const home = f.remoteHome("192.0.2.97");
+    const root = project(join(home, "proj"));
+    const p = await c.post("/api/projects", { host: id, path: root });
+    expect(p.status).toBe(201);
+    const sid = await session(p.j.id);
+    for (const path of ["a.ts", "a.py"]) {
+      const [s] = await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "symbols", path })}`, 30_000);
+      expect([s.status, s.output]).toEqual(["error", expect.stringContaining("the language servers need bun 1.2.15 or later (this one is 1.2.14) or node 20 or later")]);
+    }
+    // (Stage 7.4c, D384) refused before the archive went there: no ~/.cache/piayn/lsp, nothing started
+    expect([existsSync(join(home, ".cache/piayn/lsp")), existsSync(join(root, ".fake-lsp-state.json"))]).toEqual([false, false]);
+    // Settings > LSP: the same why
+    const rows = (await c.get("/api/lsp")).j.servers.filter((x: any) => x.projectId === p.j.id).map((x: any) => [x.state, x.lastError]);
+    expect(rows.length).toBe(2);
+    for (const r of rows) expect(r).toEqual(["unavailable", expect.stringContaining("the language servers need bun 1.2.15 or later (this one is 1.2.14) or node 20 or later")]);
   }, 90_000);
 
   test.skipIf(!nodeOk)("an SSH host whose runtime is node (the fake ssh): node reads no .env and no bunfig.toml", async () => {
