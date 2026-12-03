@@ -223,7 +223,9 @@ describe("app wiring (registries only)", () => {
     // (ftRow and ftFocusRow are one-line functions: their own line; renderTree up to its closing brace)
     const oneLine = (f: string) => frag.split("\n").find((l) => l.startsWith(`function ${f}(`))!;
     const fns = `${oneLine("ftRow")}\n${oneLine("ftFocusRow")}\n${fnBody(frag, "renderTree")}\n}\n`;
-    const make = (viewer: unknown) => new Function(...keys, "viewer", `"use strict";\nlet fv = viewer;\n${fns}return { renderTree, ftRow };`)(...keys.map((k) => env[k]), viewer);
+    // (Stage 8.3d) the viewer is React: its opener read and set through bridgeCall("viewerOpener"[, row])
+    const call = (viewer: any) => (name: string, n?: any) => (name === "viewerOpener" && viewer ? (n ? (viewer.opener = n) : viewer.opener) : undefined);
+    const make = (viewer: unknown) => new Function(...keys, "bridgeCall", `"use strict";\n${fns}return { renderTree, ftRow };`)(...keys.map((k) => env[k]), call(viewer));
     // no viewer: the tree drawn, nothing to follow
     const none = make(null);
     none.renderTree();

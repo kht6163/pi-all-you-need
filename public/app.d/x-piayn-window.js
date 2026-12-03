@@ -161,7 +161,7 @@ window.__piayn = Object.freeze({
   get saUnfolded() { return saUnfolded; },
   // app.d/think-chip.js
   get tcClose() { return tcClose; },
-  // app.d/viewer.js
+  // app.d/file-paths.js (the viewer: web/features/viewer, React since Stage 8.3d)
   get openFileViewer() { return openFileViewer; },
   // web/features/memory (React since Stage 8.2e: what it provides)
   get memCalls() { const m = window.PiaynBridge.provided && window.PiaynBridge.provided.memory; return m && m.memCalls; },

@@ -237,8 +237,6 @@ describe("app.js wiring", () => {
       ["closeModelMenu", 'backStack.close("model-menu");', ""],
       ["openFind", 'backStack.open("find", () => closeFind(false));', ""],
       ["closeFind", 'backStack.close("find");', ""],
-      ["openFileViewer", 'backStack.open("viewer", closeFileViewer);', ""],
-      ["closeFileViewer", 'backStack.close("viewer");', ""],
       ["openChanges", 'backStack.open("changes", closeChanges);', ""],
       ["closeChanges", 'backStack.close("changes");', ""],
       ["openCtxDialog", 'backStack.open("ctx-dialog", closeCtxDialog);', ""],
@@ -250,7 +248,7 @@ describe("app.js wiring", () => {
     ];
     for (const [name, code] of pairs) expect([name, fnBody(app, name).includes(code)]).toEqual([name, true]);
     // a close takes the layer off only when it was open (after the early return of an already closed one)
-    for (const [name, guard] of [["closeMenu", "if (m.hidden) return;"], ["closeModelMenu", "if (m.hidden) return;"], ["closeFind", "if (bar.hidden) return;"], ["closeFileViewer", "if (!fv) return;"], ["closeChanges", "if (!ch) return;"], ["closeConfirm", "if (!cf) return;"]]) {
+    for (const [name, guard] of [["closeMenu", "if (m.hidden) return;"], ["closeModelMenu", "if (m.hidden) return;"], ["closeFind", "if (bar.hidden) return;"], ["closeChanges", "if (!ch) return;"], ["closeConfirm", "if (!cf) return;"]]) {
       const f = fnBody(app, name);
       expect([name, f.indexOf(guard) < f.indexOf("backStack.close(")]).toEqual([name, true]);
     }
@@ -285,11 +283,11 @@ describe("app.js wiring", () => {
     expect(ns.slice(0, ns.indexOf("await postSession"))).not.toMatch(/setDrawer\(false\);(?! askForProject)/);
     expect(f.indexOf("if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf('App.closeOverlays("open:settings");'));
     expect(f.indexOf('App.closeOverlays("open:settings");')).toBeLessThan(f.indexOf("const st = history.state"));
-    // the hashchange handler still closes the picker first, then the viewer and the Changes view (Stage 3.0s: its
-    // occasion, tests/ui-overlays.test.ts)
+    // the hashchange handler still closes the picker first, then the Changes view (Stage 3.0s: its occasion,
+    // tests/ui-overlays.test.ts; the viewer's registration is React's since Stage 8.3d: tests/web-viewer.test.tsx)
     const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(hc).toMatch(/^addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/);
-    expect(missingFrom(overlayNames(app, "hashchange"), ["picker", "viewer", "changes"])).toEqual([]);
+    expect(missingFrom(overlayNames(app, "hashchange"), ["picker", "changes"])).toEqual([]);
   });
 });
 

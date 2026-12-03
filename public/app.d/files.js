@@ -270,7 +270,8 @@ function renderTree() {
   if (!entries.some((r) => r.path === ft.focus)) ft.focus = entries.length ? entries[0].path : null;
   // (the file viewer's opener is a row here: its row is built again below, so the viewer gives the focus back to the
   // new one when it closes — a late marks answer, a folder listed, a reload after a run, a language switch)
-  const viewing = fv && fv.opener && d.tree.contains(fv.opener) ? fv.opener.dataset.path : null;
+  const vop = bridgeCall("viewerOpener");
+  const viewing = vop && d.tree.contains(vop) ? vop.dataset.path : null;
   d.tree.replaceChildren(...rows.map((r) => {
     if (r.kind !== "entry") {
       const text = r.kind === "loading" ? t("files.loading") : r.kind === "empty" ? t("files.empty") : r.kind === "more" ? t("files.more", { count: r.count }) : t("files.failed", { error: r.error() });
@@ -306,7 +307,7 @@ function renderTree() {
     return b;
   }));
   d.tree.scrollTop = scrolled; // (rows asked for again keep their place: a reload does not jump)
-  if (viewing) { const r = ftRow(viewing); if (r) fv.opener = r; }
+  if (viewing) { const r = ftRow(viewing); if (r) bridgeCall("viewerOpener", r); }
   const want = ft.reveal && ftRow(ft.reveal);
   if (want) { ft.reveal = null; ftFocusRow(want); want.scrollIntoView({ block: "nearest" }); }
   else if (had) { const f = ftRow(ft.focus); if (f) f.focus(); }

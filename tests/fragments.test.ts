@@ -134,7 +134,7 @@ const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
 /** The sections of app.js moved into fragments (Stage 5.7, D302, review R8 F7): the fragment, some functions it defines. */
 const MOVED: [string, string[]][] = [
   ["app.d/changes.js", ["openChanges", "renderChanges", "revertChange", "syncChangesAfter"]],
-  ["app.d/viewer.js", ["openFileViewer", "loadFileView", "fileViewBody", "renderFileViewer", "openPathFrom"]],
+  ["app.d/file-paths.js", ["openFileViewer", "openPathFrom"]], // (the viewer itself: web/features/viewer, Stage 8.3d)
   ["app.d/find.js", ["openFind", "closeFind", "runFind", "findNode", "findGo", "paintFind", "findMove"]],
   ["app.d/launcher.js", ["syncLaunchBtn", "launcherItems", "launcherSessions", "renderLauncher", "openLauncher", "runLauncher", "renderKeys", "openKeys", "closeKeys"]],
   ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload", "insertPaste"]],

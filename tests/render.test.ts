@@ -180,7 +180,7 @@ describe("page code (app.d/render.js)", () => {
   });
   test("fillMarkdown and the viewer's Markdown hand their nodes to renderRich; a PiP window's nodes are left as written", () => {
     expect(fnBody(appSource(), "fillMarkdown")).toContain("renderRich(n);");
-    expect(appSource()).toContain("renderRich(md); // (Stage 4.7p");
+    // (the viewer's Markdown: React since Stage 8.3d, legacy renderRich after its island, tests/web-viewer.test.tsx)
     expect(fnBody(src, "renderRich")).toContain("root.ownerDocument !== document");
   });
 });

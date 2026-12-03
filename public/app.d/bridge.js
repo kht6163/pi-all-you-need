@@ -51,6 +51,8 @@ window.PiaynBridge = (() => {
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
     onViewportResize: (fn) => onViewportResize(fn), uuid: () => uuid(),
     pipLogDraw: (log, state, sid) => pipLogDraw(log, state, sid), pipLogClick: (e, suggest) => pipLogClick(e, suggest),
+    // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
+    renderRich: (root) => renderRich(root),
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

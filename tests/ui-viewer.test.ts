@@ -1,10 +1,11 @@
 // The file viewer in the web UI (Stage 2.4a): lib.js path helpers (looksLikePath, splitLine, fromBase, dirOf,
-// viewerLang, viewUrl), inline code paths marked in rendered Markdown, the error texts, and source checks of
-// index.html / app.js / app.css (the #viewer modal, the delegated click on #log, tool card paths). Browser-less.
+// viewerLang, viewUrl), inline code paths marked in rendered Markdown, the error texts, and source checks of app.js /
+// app.d/file-paths.js / app.css (the delegated click on #log, tool card paths, the CSS). The viewer itself is React
+// since Stage 8.3d: tests/web-viewer.test.tsx. Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, overlayRegs, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, loadLib, withLocale } from "./helpers/source.ts";
 import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -83,29 +84,11 @@ describe("file paths and the viewer (lib.js)", () => {
   });
 });
 
-describe("the file viewer in the page (source checks)", () => {
-  const html = htmlSource();
+describe("the transcript's paths (source checks; the viewer itself is React since Stage 8.3d: tests/web-viewer.test.tsx)", () => {
   const app = appSource();
   const css = cssSource();
 
-  test("index.html: #viewer is a modal outside #app with its controls", () => {
-    const i = html.indexOf('<div id="viewer"');
-    expect(i).toBeGreaterThan(html.indexOf('<div id="ctx-dialog"'));
-    const d = html.slice(i, html.indexOf("<!-- dictionaries", i));
-    expect(d).toContain('class="confirm viewer" hidden');
-    expect(d).toContain('role="dialog" aria-modal="true" aria-labelledby="fv-title"');
-    for (const id of ["fv-backdrop", "fv-panel", "fv-up", "fv-title", "fv-mode", "fv-copy", "fv-close", "fv-meta", "fv-body"]) expect(d).toContain(`id="${id}"`);
-    // (Stage 5.0p, D269) Download: a link the browser downloads (no blob), hidden until a file that can be
-    expect(d).toContain('<a id="fv-download" class="icon-btn" download hidden data-i18n-aria-label="viewer.download" data-i18n-title="viewer.download"><svg class="i"><use href="#i-download"/></svg></a>');
-    const render = fnBody(app, "renderFileViewer");
-    expect(render).toContain('dl.hidden = !(v && v.download);');
-    expect(render).toContain('const href = viewUrl(fv.sid, v.path, "download");');
-    expect(app).toContain('const r = await fetch(`${href}&check=1`, { credentials: "same-origin" });');
-    expect(app).not.toMatch(/fv-download[^\n]*createObjectURL/);
-    for (const k of ["viewer.up", "viewer.copyPath", "viewer.close", "viewer.label"]) expect(d).toContain(`"${k}"`);
-  });
-
-  test("app.js: #log clicks and keys open paths, tool cards mark their path, the dialog closes on Esc / login and re-renders", () => {
+  test("app.js / app.d/file-paths.js: #log clicks and keys open paths, tool cards mark their path; the vanilla names reach the React viewer", () => {
     const click = app.slice(app.indexOf('$("log").addEventListener("click"'));
     expect(click.slice(0, 300)).toContain('const fp = e.target.closest("[data-path]");');
     expect(click.slice(0, 300)).toContain('if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }');
@@ -114,27 +97,9 @@ describe("the file viewer in the page (source checks)", () => {
     expect(fnBody(app, "fillTool")).toContain("if (PATH_TOOLS.has(item.name) && typeof a.path === \"string\" && a.path && !a.path.includes(\"\\n\")) markPath(target, a.path);");
     expect(fnBody(app, "fillCall")).toContain("markPath(target, c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut
     expect(app).toContain('const PATH_TOOLS = new Set(["read", "write", "edit"]);');
-    const open = fnBody(app, "openFileViewer");
-    for (const s of ['$("app").inert = true', "loadFileView(fv)", 'App.closeOverlays("open:overlay");']) expect(open).toContain(s); // (the menus close: Stage 3.0s)
-    expect(fnBody(app, "loadFileView")).toContain("api(viewUrl(st.sid, st.path))");
-    expect(fnBody(app, "closeFileViewer")).toContain("syncInert()");
-    const keys = app.slice(app.indexOf('$("viewer").addEventListener("keydown"'));
-    expect(keys.slice(0, 300)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeFileViewer\(\); \}/);
-    // showLogin and a hash change close it (Stage 3.0s: its registration's occasions)
-    expect(overlayRegs(app).find((r) => r.name === "viewer")).toMatchObject({ close: "closeFileViewer", closeOn: { login: 60, hashchange: 20 } });
-    expect(hookFns(app, "relocalize")).toContain("renderFileViewer");
-    // the body: highlight / Markdown / the raw image route / folder entries carry absolute paths
-    const body = fnBody(app, "fileViewBody");
-    for (const s of ["renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) })", "highlightFile(viewerLang(v.lang, v.path), text)", "viewUrl(fv.sid, v.path, true)", "b.dataset.path = `${v.path.replace(/\\/+$/, \"\")}/${e.name}`"]) expect(body).toContain(s);
-    expect(app).toContain("openFileViewer(fromBase(dirOf(fv.view.path), path), line)");
-    // (Stage 4.7w, D233) the image's error and a frame /view did not read ask the route why: the access codes as text
-    expect(body).toContain("const code = await fvFailCode(img.src);");
-    expect(body).toContain('if (v.kind === "text") frame.src = src;\n    else fvFailCode(`${src}&check=1`).then((code) => {');
-    expect(app).toContain('const FV_ACCESS = new Set(["file_no_access", "folder_no_access"]);');
-    // an entry whose name came masked (view.ts): disabled, no path to open
-    expect(body).toContain('if (e.masked) { b.disabled = true; b.title = t("viewer.maskedName"); }');
-    // Tab stays in the panel, links of a viewed Markdown file included; Back (hashchange) closes the viewer first
-    expect(keys.slice(0, 600)).toContain('querySelectorAll("button, a[href], input, select, textarea, [tabindex]")');
+    expect(app).toContain('function openFileViewer(path, line = 0) { bridgeCall("viewerOpen", path, line); }');
+    expect(app).toContain('function closeFileViewer() { bridgeCall("viewerClose"); }');
+    expect(app).toContain('e.target.closest("code[data-path], img[data-path]")');
     const hash = app.slice(app.indexOf('addEventListener("hashchange"'));
     expect(hash.slice(0, 200)).toContain('App.closeOverlays("hashchange");');
   });

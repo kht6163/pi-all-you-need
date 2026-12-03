@@ -207,9 +207,8 @@ describe("the fragment (app.d/design.js)", () => {
     expect(() => new Function(ins)).not.toThrow();
   });
 
-  test("the viewer's hook: emitted at the end of renderFileViewer with the view (null on an error) and the head", () => {
-    expect(fnBody(app, "renderFileViewer")).toContain('App.emit("fileViewer", fv.error ? null : v, $("fv-panel").querySelector(".fv-head"));');
-    expect(fnBody(app, "dsnViewerBtn")).toContain("v && v.preview && fv && dsnOn === true");
+  test("the viewer's hook: an HTML preview of the open viewer (React since Stage 8.3d: its emit, tests/web-viewer.test.tsx)", () => {
+    expect(fnBody(app, "dsnViewerBtn")).toContain('v && v.preview && bridgeCall("viewerNow") && dsnOn === true');
   });
 
   test("the frame: the version's page route, sandbox allow-scripts (Archify: + allow-downloads), never allow-same-origin", () => {

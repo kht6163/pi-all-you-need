@@ -108,7 +108,6 @@ describe("app.js registrations", () => {
       "renderConfirm",
       "renderCtxDialog",
       "() => { syncLaunchBtn(); relocalizeLauncher(); }",
-      "renderFileViewer",
       "() => { renderChanges(); syncChangesBtn(); }",
       "() => { if (mention) renderMention(fileLists.get(mention.sid)); }",
       "() => { if (cmdPop) renderCommands(); }",

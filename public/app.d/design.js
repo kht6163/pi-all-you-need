@@ -1033,14 +1033,14 @@ App.on("toolCard", dsnArchifyCard, 49);
 function dsnViewerBtn(v, head) {
   if (!head) return;
   let b = $("fv-design");
-  const show = !!(v && v.preview && fv && dsnOn === true);
+  const show = !!(v && v.preview && bridgeCall("viewerNow") && dsnOn === true);
   if (!b && !show) return;
   if (!b) {
     b = el("button", "btn btn-outline fv-design");
     b.id = "fv-design";
     b.type = "button";
     b.onclick = () => {
-      const st = fv, view = st && st.view;
+      const st = bridgeCall("viewerNow"), view = st && st.view; // (the viewer is React since Stage 8.3d)
       if (!view) return;
       const name = designArchifyName(view.path);
       const want = name && view.path.includes(`/archify/${st.sid}/`) ? { archify: name } : { path: view.path };

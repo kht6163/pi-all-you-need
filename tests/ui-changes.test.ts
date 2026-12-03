@@ -122,7 +122,7 @@ describe("the Changes view (index.html, app.js, app.css)", () => {
     expect(rv.indexOf("await confirmDanger(")).toBeLessThan(rv.indexOf("/changes/revert"));
     expect(rv).toContain('{ method: "POST", body: JSON.stringify({ path: f.path }) }');
     expect(app).toContain('$("app").inert = !$("changes").hidden; // a confirmation over the Changes view');
-    expect(app).toContain('$("app").inert = !$("changes").hidden; // opened from the Changes view');
+    // (the viewer opened from it keeps #app inert when it closes: React since Stage 8.3d, web/core/host-modal.ts)
     // a masked path is never sent back; a row without a change opens the viewer
     expect(app).toContain("if (!st || !row || row.masked) return;");
     expect(app).toContain("if (row.noChange) { if (st.sid === current) openFileViewer(row.path); return; }");

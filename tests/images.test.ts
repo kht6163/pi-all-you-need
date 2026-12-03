@@ -206,12 +206,12 @@ describe("the page wiring (source checks)", () => {
     expect(fnBody(app, "fillMarkdown")).toContain("renderMarkdown(document, text, old.map((o) => o.__src), { image })");
     // a rebuilt block (streaming) keeps its images: no second request, no flicker
     expect(fnBody(app, "fillMarkdown")).toContain("carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b);");
-    expect(fnBody(app, "fileViewBody")).toContain("renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) })");
+    // (a viewed Markdown file's images: React since Stage 8.3d, tests/web-viewer.test.tsx)
     expect(fnBody(app, "fillTool")).toContain("syncToolImages(body, item);");
     expect(fnBody(app, "fillTool")).toContain('t("tool.images", { count: item.images })');
     expect(fnBody(app, "syncToolImages")).toContain("toolImages(document, current, item)");
     expect(fnBody(app, "toolOutput")).toContain('item.status === "pending" || item.images > 0 ? ""');
-    expect(app).toContain('e.target.matches("code[data-path], img[data-path]")');
+    // (Enter / Space on a path in a viewed Markdown file: React since Stage 8.3d, tests/web-viewer.test.tsx)
     expect(app).toContain('e.target.closest("code[data-path], img[data-path]")');
     expect(css).toContain(".md img.md-img{ display:block; max-width:100%;");
     expect(css).toContain(".tool-images{");
