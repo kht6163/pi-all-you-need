@@ -468,7 +468,7 @@ describe("over HTTP (stub server)", () => {
     const stop = await call("session_stop", { session: e });
     expect(stop.output).toStartWith(`Stopped “STUB_LONG:300” (#${e}).\n#${e} now: idle, 1 held for the user.`);
     expect([(await state(e)).busy, (await state(e)).held?.map((h: any) => h.text)]).toEqual([false, ["kept for later"]]);
-    await c.call(`/api/sessions/${e}/held/${(await state(e)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
+    expect((await c.call(`/api/sessions/${e}/held/${(await state(e)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ dropped: true });
     // a target stopped by a person while PiP's message waited in its queue (Stage 5.3d: held, so it says so; the follow
     // goes on, tested at the end: a report more here would slow the tests after it, 5.0q), and one deleted while followed
     const [x, y] = [await busyRead(), await busyRead()];
@@ -684,7 +684,7 @@ describe("over HTTP (stub server)", () => {
     expect(await nth(t, 2)).toMatchObject({ status: "answered", text: expect.stringContaining("held for later") });
     // dropped: PiP hears it was withdrawn
     const u = await holdOne("dropped later");
-    await c.call(`/api/sessions/${u}/held/${(await state(u)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
+    expect((await c.call(`/api/sessions/${u}/held/${(await state(u)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ dropped: true });
     expect(await nth(u, 2)).toMatchObject({ status: "stopped", text: `${REPORT_HEAD}“STUB_LONG:3000” (#${u}) was stopped by the user, who withdrew your message.` });
     await until(pip, (s) => !s.busy && s);
   }, 60_000);

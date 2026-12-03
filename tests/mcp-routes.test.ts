@@ -92,7 +92,7 @@ describe("auth off", () => {
     const d = await create({ name: "line-docker", scope: "global", transport: "stdio", stdio: { line: `docker run -i --rm -e API_KEY=${SECRET2} mcp/img:1.0` } });
     expect([d.secrets.env, d.env, d.launch.flags]).toEqual([[{ name: "API_KEY", set: true, short: false }], [], ["-i", "--rm", "-e", "API_KEY"]]);
     expect(JSON.stringify(diskDoc())).not.toContain(SECRET);
-    for (const id of [s.id, d.id]) await fetch(`${srv.base}/api/mcp/${id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
+    for (const id of [s.id, d.id]) expect((await c.del(`/api/mcp/${id}`)).status).toBe(200);
   });
 
   test("http: the URL's path and query stay server-side; a new origin needs its values again; a public https server needs no approval", async () => {

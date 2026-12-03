@@ -316,7 +316,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
       const gh = records().slice(before).filter((x) => x.call[0] === esRun && !x.call.slice(5).join(" ").includes(H));
       expect(gh.length).toBeGreaterThan(0);
       for (const { call, tokens } of gh) expect([call.slice(5), tokens]).toEqual([call.slice(5), ["tok", "tok", ""]]);
-      await fetch(`${es.base}/api/sessions/${id3}/watch`, { method: "DELETE", headers: { origin: es.base, "content-type": "application/json" } });
+      expect((await fetch(`${es.base}/api/sessions/${id3}/watch`, { method: "DELETE", headers: { origin: es.base, "content-type": "application/json" } })).status).toBe(200);
     } finally {
       await es.stop();
       answer(`host-${H}`, null);

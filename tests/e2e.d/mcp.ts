@@ -55,13 +55,27 @@ async function closeTab(ctx: E2ECtx) {
   await ctx.page.eval(`document.getElementById("st-close").click()`);
   await ctx.page.until(`document.getElementById("settings").hidden`, "settings closed");
 }
-/** Every MCP server deleted and the switch off (from the test process: also after a failed step). */
-async function cleanup(ctx: E2ECtx) {
-  const base = ctx.fragSrv.base;
-  const c = client(base);
-  const list = (await c.get("/api/mcp")).j;
-  for (const s of list?.servers ?? []) await c.call(`/api/mcp/${s.id}`, { method: "DELETE", headers: { origin: base } });
-  expect((await c.post("/api/extensions", { id: "mcp", on: false })).status).toBe(200);
+/**
+ * Every MCP server deleted and the switch off (from the test process: also after a failed step). Each is tried; what
+ * did not answer 200 fails the step that `passed` (Stage 7.7a: a DELETE without a JSON content-type was refused 415 and
+ * left its servers, unseen) — after a failed step it is only written to the log, so it never takes the step's own error's
+ * place.
+ */
+async function cleanup(ctx: E2ECtx, passed: boolean) {
+  const c = client(ctx.fragSrv.base);
+  const bad: string[] = [];
+  const list = await c.get("/api/mcp");
+  if (list.status !== 200) bad.push(`GET /api/mcp ${list.status}`);
+  for (const s of list.j?.servers ?? []) {
+    const r = await c.del(`/api/mcp/${s.id}`);
+    if (r.status !== 200) bad.push(`DELETE ${s.id} ${r.status} ${r.j?.code ?? ""}`);
+  }
+  const off = await c.post("/api/extensions", { id: "mcp", on: false });
+  if (off.status !== 200) bad.push(`the switch off ${off.status}`);
+  if (!bad.length) return;
+  const text = `mcp cleanup: ${bad.join("; ")}`;
+  if (passed) throw new Error(text);
+  console.error(`[e2e] ${text} (after the step's own failure)`);
 }
 /** A server made over HTTP (the add card's own path is step 1's): its id. */
 async function create(ctx: E2ECtx, body: Record<string, unknown>): Promise<string> {
@@ -227,6 +241,7 @@ export default [
       const base = ctx.fragSrv.base;
       const c = client(base);
       const fixture = join(import.meta.dir, "..", "fixtures", "fake-mcp.ts");
+      let passed = false;
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "mcp", on: true })).toBe(200);
         // a name as long as the config allows (20): the badge's "MCP · <server>" part gives way at 390 px, "· host" never
@@ -320,8 +335,9 @@ export default [
         await page.until(`${statusIs("mcp.st.stopped")} && !!${card}.querySelector('[data-ui-key="start:${id}"]')`, "stopped");
         await closeTab(ctx);
         expect(page.errors).toEqual([]);
+        passed = true;
       } finally {
-        await cleanup(ctx);
+        await cleanup(ctx, passed);
       }
     },
   },
@@ -344,6 +360,7 @@ export default [
       } catch (e) {
         throw new Error(`the fake registry's port ${REGISTRY_PORT} (chosen at load) is taken; run again: ${e}`);
       }
+      let passed = false;
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "mcp", on: true })).toBe(200);
         const id = await create(ctx, { name: "e2e-npm", scope: "global", transport: "stdio", stdio: { line: "npx -y @piayn-test/fake-mcp@0.0.1" } });
@@ -391,9 +408,10 @@ export default [
         await install("0.0.2");
         await closeTab(ctx);
         expect(page.errors).toEqual([]);
+        passed = true;
       } finally {
         reg.stop(true);
-        await cleanup(ctx);
+        await cleanup(ctx, passed);
       }
     },
   },

@@ -129,9 +129,11 @@ export default [
     async run(ctx) {
       if (!made) return;
       const base = ctx.fragSrv.base;
-      await fetch(`${base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H(base), body: "{}" });
-      await fetch(`${base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) });
+      // (Stage 7.7a: their answers seen — the session is gone already when the steps before passed: they deleted it)
+      const del = (await fetch(`${base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H(base), body: "{}" })).status;
+      const rm = (await fetch(`${base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) })).status;
       made = undefined;
+      expect([[200, 404].includes(del), rm]).toEqual([true, 200]);
     },
   },
 ] satisfies E2EStep[];
