@@ -46,7 +46,7 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       await submit(page, HOLD);
-      await page.until(`busy && !sending`, "at work");
+      await page.until(`__piayn.busy && !__piayn.sending`, "at work");
       for (const t of ["q1", "q2"]) expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: t, whenBusy: "followUp", requestId: `e2e-${sid}-${t}` })).toBe(202);
       await page.until(`document.querySelectorAll("#col .msg-user.queued").length === 2 && !document.getElementById("queue-row").hidden`, "two queued, the bar");
       await page.eval(setValue("#text", DRAFT, { focus: true }));
@@ -82,7 +82,7 @@ export default [
       const desk = await page.eval<any>(MEASURE);
       expect([desk.field >= 190, desk.wrapped, desk.spread <= 4]).toEqual([true, [], true]);
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!busy`, "stopped");
+      await page.until(`!__piayn.busy`, "stopped");
       await page.eval(`(() => { ${setValue("#text", "")}; document.getElementById("text").blur(); })()`);
     },
   },

@@ -53,7 +53,7 @@ export default [
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
         await page.eval(`(() => { window.__dsnProbe = []; window.addEventListener("message", (e) => { if (e.data && e.data.dsnProbe) window.__dsnProbe.push(e.data.dsnProbe); }); })()`);
-        await page.eval(`openFileViewer(${JSON.stringify(file)})`);
+        await page.eval(`__piayn.openFileViewer(${JSON.stringify(file)})`);
         await page.until(`document.getElementById("fv-design") && !document.getElementById("fv-design").hidden && ${layers(1)}`, "the viewer's Open in Design");
         expect(await page.eval(`document.getElementById("fv-design").textContent`)).toBe(await tr(page, "design.openIn"));
         await page.eval(`document.getElementById("fv-design").click()`);
@@ -166,8 +166,8 @@ export default [
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
         await page.eval(`(() => { window.__dsnPage = 0; window.addEventListener("message", (e) => { if (e.data && e.data.dsnPageClick) window.__dsnPage++; }); })()`);
-        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
-        await page.until(`${canvasShown} && ${frame} && dsn && dsn.ready && dsn.ready.pid.includes("hero-title")`, "the canvas with the bridge ready");
+        await page.eval(`__piayn.App.design.open({ path: ${JSON.stringify(file)} })`);
+        await page.until(`${canvasShown} && ${frame} && __piayn.dsn && __piayn.dsn.ready && __piayn.dsn.ready.pid.includes("hero-title")`, "the canvas with the bridge ready");
         expect(await page.eval(`[...document.querySelectorAll('#design [data-ui-key^="dsn-mode:"]')].map((b) => b.dataset.value + (b.getAttribute("aria-checked") === "true" ? "*" : ""))`)).toEqual(["view*", "comment", "edit"]);
         // (the frame settles first: its scale follows the board once the panel and the list are drawn)
         const rectNow = `JSON.stringify(${frame}.getBoundingClientRect())`;
@@ -184,7 +184,7 @@ export default [
         await page.eval(`document.querySelector('#design [data-ui-key="dsn-mode:comment"]').click()`);
         await clickH1();
         await page.until(`document.getElementById("dsn-new-text")`, "the new comment's form");
-        expect(await page.eval(`[window.__dsnPage, document.querySelector("#design .cm-new .cm-h").textContent, dsn.draft.target.kind, dsn.draft.target.id, dsn.draft.target.text]`))
+        expect(await page.eval(`[window.__dsnPage, document.querySelector("#design .cm-new .cm-h").textContent, __piayn.dsn.draft.target.kind, __piayn.dsn.draft.target.id, __piayn.dsn.draft.target.text]`))
           .toEqual([1, await tr(page, "design.newComment", { target: "h1 [hero-title]" }), "pid", "hero-title", "Pick me"]);
         await page.eval(`(() => { ${setValue("#dsn-new-text", "Shorter title, one line")}; document.querySelector('#design [data-act="pin"]').click(); })()`);
         await page.until(`document.querySelectorAll("#design .cm-list .cm").length === 1 && !document.getElementById("dsn-new-text")`, "the pinned comment listed");
@@ -225,7 +225,7 @@ export default [
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
         expect(await postFromPage(page, `/api/sessions/${sid}/design/open`, { path: file })).toBe(200);
         writeFileSync(file, pageOf("Second title"));
-        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
+        await page.eval(`__piayn.App.design.open({ path: ${JSON.stringify(file)} })`);
         const chips = `[...document.querySelectorAll("#design .dsn-versions .dsn-ver")].map((b) => b.dataset.n + (b.getAttribute("aria-pressed") === "true" ? "*" : "") + (b.classList.contains("cmp") ? "c" : ""))`;
         await page.until(`${canvasShown} && ${frame} && JSON.stringify(${chips}) === '["1","2*"]'`, "two versions, v2 shown");
         expect(new URL(await page.eval<string>(`${frame}.src`)).pathname).toEndWith("/h-vers/v/2/page");
@@ -262,23 +262,23 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const a = await freshSession(ctx), b = await freshSession(ctx);
-      const go = async (id: string) => { await page.eval(`openSession(${JSON.stringify(id)})`); await page.until(`current === ${JSON.stringify(id)}`, `session ${id}`); };
+      const go = async (id: string) => { await page.eval(`__piayn.openSession(${JSON.stringify(id)})`); await page.until(`__piayn.current === ${JSON.stringify(id)}`, `session ${id}`); };
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
         await page.eval(`(sessionStorage.removeItem("piayn.panels"), localStorage.removeItem("piayn.panels"))`);
         await go(a);
-        await page.until(`dsnOn === true`, "the switch known");
-        await page.eval(`openDesign(current, {})`);
-        await page.until(`${canvasShown} && dsn && dsn.sid === ${JSON.stringify(a)}`, "the canvas in A");
+        await page.until(`__piayn.dsnOn === true`, "the switch known");
+        await page.eval(`__piayn.openDesign(__piayn.current, {})`);
+        await page.until(`${canvasShown} && __piayn.dsn && __piayn.dsn.sid === ${JSON.stringify(a)}`, "the canvas in A");
         await go(b);
         await page.until(canvasHidden, "closed in B");
         await go(a);
-        await page.until(`${canvasShown} && dsn && dsn.sid === ${JSON.stringify(a)}`, "open again in A");
+        await page.until(`${canvasShown} && __piayn.dsn && __piayn.dsn.sid === ${JSON.stringify(a)}`, "open again in A");
         expect(await page.eval(`document.getElementById("design").contains(document.activeElement)`)).toBe(false); // (put back without the focus)
         // a reload on A: open again (once the switch is known)
         await page.eval(`window.__e2ePnl = 1`);
         await leave(page);
-        await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(a)} && ${canvasShown}`, "open in A after the reload");
+        await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof __piayn.current !== "undefined" && __piayn.current === ${JSON.stringify(a)} && ${canvasShown}`, "open in A after the reload");
         // 390 px: not by itself (it would cover the chat)
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         try {
@@ -301,7 +301,7 @@ export default [
         expect(await page.eval(canvasHidden)).toBe(true);
         expect(page.errors).toEqual([]);
       } finally {
-        try { await page.eval(`(() => { if (typeof dsnClose === "function") dsnClose(false); sessionStorage.removeItem("piayn.panels"); localStorage.removeItem("piayn.panels"); })()`); } catch {}
+        try { await page.eval(`(() => { if (typeof __piayn.dsnClose === "function") __piayn.dsnClose(false); sessionStorage.removeItem("piayn.panels"); localStorage.removeItem("piayn.panels"); })()`); } catch {}
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
     },

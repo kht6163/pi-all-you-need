@@ -103,7 +103,7 @@ const pipTrace = (pip: string) => `(() => {
   window.fetch = function (u, o) {
     try {
       const s = String((u && u.url) || u);
-      if (/\\/api\\/sessions\\/${pip}\\/(changes|files)/.test(s)) window.__e2ePipHits.push({ url: s, at: Math.round(performance.now()), hash: location.hash, current: v(() => current), pip: v(() => pipNow.id), stored: v(() => localStorage.getItem("piayn.pip.id")), shown: v(() => pipShown ? 1 : 0), stack: String(new Error().stack).split("\\n").slice(2, 10).map((l) => l.trim()).join(" | ") });
+      if (/\\/api\\/sessions\\/${pip}\\/(changes|files)/.test(s)) window.__e2ePipHits.push({ url: s, at: Math.round(performance.now()), hash: location.hash, current: v(() => __piayn.current), pip: v(() => __piayn.pipNow.id), stored: v(() => localStorage.getItem("piayn.pip.id")), shown: v(() => __piayn.pipShown ? 1 : 0), stack: String(new Error().stack).split("\\n").slice(2, 10).map((l) => l.trim()).join(" | ") });
     } catch {}
     return was.apply(this, arguments);
   };
@@ -154,7 +154,7 @@ export default [
       const b = await page.eval<string>(`location.hash.slice(1)`);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await page.eval(`(() => { const x = document.getElementById("pip-btn"); x.focus(); x.click(); })()`);
-      await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.querySelector("#pip-log .pip-welcome") && App.auxList().some((h) => h.kind === "pip" && h.status === "open") && ${layers(0)}`, "the window, its welcome, its stream");
+      await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.querySelector("#pip-log .pip-welcome") && __piayn.App.auxList().some((h) => h.kind === "pip" && h.status === "open") && ${layers(0)}`, "the window, its welcome, its stream");
       expect(await page.eval(`document.getElementById("pip-btn").getAttribute("aria-expanded")`)).toBe("true");
       // a suggestion fills the box; the send button sends what is typed
       await page.eval(`document.querySelector("#pip-log .pip-suggest").click()`);
@@ -182,7 +182,7 @@ export default [
       await page.until(`innerWidth !== 1024 && ${pipOpen}`, "the usual width again");
       await page.eval(`document.getElementById("pip-text").focus()`);
       await page.key("Escape", "Escape", 27);
-      await page.until(`${pipClosed} && document.activeElement === document.getElementById("pip-btn") && !App.auxList().length && !document.body.classList.contains("pip-window")`, "the window closed by Esc, the focus on the button, its stream closed");
+      await page.until(`${pipClosed} && document.activeElement === document.getElementById("pip-btn") && !__piayn.App.auxList().length && !document.body.classList.contains("pip-window")`, "the window closed by Esc, the focus on the button, its stream closed");
       expect(await page.eval(`[document.getElementById("esc-hint").hidden, document.getElementById("stop").hidden, sessionStorage.getItem("piayn.pip.open")]`)).toEqual([true, false, null]);
       await page.eval(`document.getElementById("stop").click()`);
       await page.until(`document.getElementById("stop").hidden`, "the session stopped");
@@ -331,22 +331,22 @@ export default [
         // is the same): its /state says it is PiP, so the newest session opens instead and the panel waits for PiP's state
         await page.eval(`sessionStorage.setItem("e2e.pipHold", "1"), localStorage.removeItem("piayn.pip.id"), history.replaceState(history.state, "", "#${pip}"), window.__e2ePipStale = true`);
         await leave(page);
-        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && location.hash === "#${sid}" && ${shown} === "${sid}" && pipNow.id === null`, "the newest session open instead, PiP's id still unknown");
+        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && location.hash === "#${sid}" && ${shown} === "${sid}" && __piayn.pipNow.id === null`, "the newest session open instead, PiP's id still unknown");
         expect(await page.eval<string>(hits)).toBe("[]");
         expect(await page.eval(`[!!document.getElementById("pip") && !document.getElementById("pip").hidden, sessionStorage.getItem("piayn.pip.open")]`)).toEqual([false, "1"]);
         await page.eval(`window.__e2ePipGo = true`);
-        await page.until(`document.getElementById("pip") && ${pipOpen} && pipNow.id === "${pip}" && localStorage.getItem("piayn.pip.id") === "${pip}" && location.hash === "#${sid}"`, "the panel once GET /api/pip answered");
+        await page.until(`document.getElementById("pip") && ${pipOpen} && __piayn.pipNow.id === "${pip}" && localStorage.getItem("piayn.pip.id") === "${pip}" && location.hash === "#${sid}"`, "the panel once GET /api/pip answered");
         await page.eval(`document.getElementById("pip-close").click()`);
         await page.until(pipClosed, "closed");
         // (2) a hash change to #<PiP's id> before GET /api/pip has answered (pipRoute does not know the id yet)
         await page.eval(`window.__e2ePipStale = true`);
         await leave(page);
-        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && ${shown} === "${sid}" && pipNow.id === null`, "the session again, PiP's id unknown");
+        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && ${shown} === "${sid}" && __piayn.pipNow.id === null`, "the session again, PiP's id unknown");
         await page.eval(`location.hash = "#${pip}"`);
         await page.until(`location.hash === "#${sid}" && sessionStorage.getItem("piayn.pip.open") === "1"`, "the address back, the panel asked for");
-        expect(await page.eval<string>(`[${shown}, current, ${hits}].join(" ")`)).toBe(`${sid} ${sid} []`);
+        expect(await page.eval<string>(`[${shown}, __piayn.current, ${hits}].join(" ")`)).toBe(`${sid} ${sid} []`);
         await page.eval(`window.__e2ePipGo = true`);
-        await page.until(`document.getElementById("pip") && ${pipOpen} && pipNow.id === "${pip}" && location.hash === "#${sid}" && ${shown} === "${sid}"`, "the panel beside the session");
+        await page.until(`document.getElementById("pip") && ${pipOpen} && __piayn.pipNow.id === "${pip}" && location.hash === "#${sid}" && ${shown} === "${sid}"`, "the panel beside the session");
         expect(await page.eval<string>(hits)).toBe("[]");
         await page.eval(`document.getElementById("pip-close").click()`);
         await page.until(pipClosed, "closed");
@@ -636,7 +636,7 @@ export default [
       // hand; under load, the stream's state after Follow the default came late, after the default changed): the
       // default going back before the tab's next /api/me leaves its sig as it was, yet that /api/me reads PiP's again
       await setDefault({ provider: before.model.provider, modelId: before.model.modelId, thinkingLevel: lv });
-      await page.eval(`pipModelLoad()`);
+      await page.eval(`__piayn.pipModelLoad()`);
       await page.until(`${lvNow} === ${JSON.stringify(levelText)} && !document.getElementById("pip-model").classList.contains("own")`, "PiP's chip: a read ahead of the tab's /api/me");
       await setDefault({ model: null });
       await page.eval(`dispatchEvent(new Event("focus"))`);
@@ -692,13 +692,13 @@ export default [
       // page's cache (app.js modelRows / modelsAt) so that no reload replaces them: more than 8 models show the search
       await page.until(`!document.getElementById("pip-model").hidden`, "PiP's model chip (its stream's first state)");
       await page.eval(`document.getElementById("pip-model").click()`);
-      await page.until(`${menuShown} && ${opts}.some((o) => o.dataset.key === "piayn-stub/stub") && !modelsLoading`, "PiP's model menu, the models loaded");
-      await page.eval(`(() => { window.__e2eRows = modelRows; modelRows = [...modelRows, ...Array.from({ length: 9 }, (_, i) => ({ provider: "e2e-many", id: "e2e-many-" + i, name: "Many " + i }))]; modelsAt = Date.now(); pipModelFill(); })()`);
+      await page.until(`${menuShown} && ${opts}.some((o) => o.dataset.key === "piayn-stub/stub") && !__piayn.modelsLoading`, "PiP's model menu, the models loaded");
+      await page.eval(`(() => { window.__e2eRows = __piayn.modelRows; __piayn.modelRows = [...__piayn.modelRows, ...Array.from({ length: 9 }, (_, i) => ({ provider: "e2e-many", id: "e2e-many-" + i, name: "Many " + i }))]; __piayn.modelsAt = Date.now(); __piayn.pipModelFill(); })()`);
       await page.until(`!document.querySelector("#pip-model-menu .pip-model-search").hidden && ${opts}.some((o) => o.dataset.key === "e2e-many/e2e-many-8")`, "the search with the added rows");
       // opened again: the focus in the search (a desktop)
       await page.eval(`document.getElementById("pip-model").click()`);
       await page.until(`document.getElementById("pip-model-menu").hidden`, "the menu closed by its chip");
-      await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+      await page.eval(`__piayn.modelsAt = Date.now(); document.getElementById("pip-model").click()`);
       await page.until(`${menuShown} && document.activeElement === ${q} && !document.querySelector("#pip-model-menu .pip-model-search").hidden`, "the search shown and focused");
       // "many 3": one option, no Follow the default (a search shows models only)
       await typeIn("many 3");
@@ -715,7 +715,7 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("pip-model-menu").hidden && ${pipOpen} && document.activeElement === document.getElementById("pip-model") && document.getElementById("esc-hint").hidden`, "Esc again closed the menu only");
       // "piayn-stub" and Enter: the first model (a starred one also shows in the starred group: no count) becomes PiP's own
-      await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+      await page.eval(`__piayn.modelsAt = Date.now(); document.getElementById("pip-model").click()`);
       await page.until(`${menuShown} && document.activeElement === ${q}`, "the search focused again");
       await typeIn("piayn-stub");
       await page.until(`${q}.value === "piayn-stub" && ${opts}.length > 0 && !${opts}.some((o) => o.dataset.key.startsWith("e2e-many/"))`, "the stub's models");
@@ -725,7 +725,7 @@ export default [
       const own = await model();
       expect([own.modelSet, own.model?.provider, own.model?.modelId]).toEqual([true, "piayn-stub", "stub"]);
       // Follow the default again
-      await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+      await page.eval(`__piayn.modelsAt = Date.now(); document.getElementById("pip-model").click()`);
       await page.until(`${menuShown} && document.querySelector("#pip-model-list .pip-model-opt[data-follow]")`, "the menu again");
       await page.eval(`document.querySelector("#pip-model-list .pip-model-opt[data-follow]").click()`);
       await page.until(`document.getElementById("pip-model-menu").hidden && !document.getElementById("pip-model").classList.contains("own")`, "following the default again");
@@ -738,7 +738,7 @@ export default [
         await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
         await page.eval(`document.getElementById("pip-btn").click()`);
         await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && !document.getElementById("pip-model").hidden`, "the sheet and its chip");
-        await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+        await page.eval(`__piayn.modelsAt = Date.now(); document.getElementById("pip-model").click()`);
         await page.until(`${menuShown} && document.querySelector("#pip-model-list .pip-model-opt")`, "the menu in the sheet");
         expect(await page.eval(`[!document.querySelector("#pip-model-menu .pip-model-search").hidden, document.activeElement === ${q}, document.documentElement.scrollWidth]`)).toEqual([true, false, 390]);
         await page.eval(`history.back()`);
@@ -746,7 +746,7 @@ export default [
       } finally {
         await viewport(page, null);
         // the app's own list again (the next load reads it from the server)
-        await page.eval(`(() => { if (window.__e2eRows) modelRows = window.__e2eRows; delete window.__e2eRows; modelsAt = 0; })()`);
+        await page.eval(`(() => { if (window.__e2eRows) __piayn.modelRows = window.__e2eRows; delete window.__e2eRows; __piayn.modelsAt = 0; })()`);
       }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
@@ -845,7 +845,7 @@ export default [
       // the line says PiP takes images only (Stage 3.5f; 3.4q: no files); the main composer gets nothing (the drop
       // effect "none": no drop event, the drag just leaves)
       const noFiles = JSON.stringify(await tr(page, "pip.imagesOnly"));
-      await page.eval(`pipSetErr(null)`);
+      await page.eval(`__piayn.pipSetErr(null)`);
       const [lx, ly, lw, lh] = await rectOf(ctx, "pip-log");
       const drag = { items: [], files: [dragFile], dragOperationsMask: 1 | 2 | 16 };
       for (const type of ["dragEnter", "dragOver"]) await page.send("Input.dispatchDragEvent", { type, x: lx + lw / 2, y: ly + lh / 2, data: drag });
@@ -853,7 +853,7 @@ export default [
       await page.send("Input.dispatchDragEvent", { type: "drop", x: lx + lw / 2, y: ly + lh / 2, data: drag });
       expect(await page.eval(`[document.getElementById("attachments").hidden, document.getElementById("attachments").children.length, document.getElementById("form").classList.contains("dragover"), document.getElementById("pip-err").textContent === ${noFiles}]`)).toEqual([true, 0, false, true]);
       const file = `(() => { const dt = new DataTransfer(); dt.items.add(new File(["x"], "a.txt", { type: "text/plain" })); return dt; })()`;
-      await page.eval(`(() => { pipSetErr(null); document.getElementById("pip-text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: ${file}, bubbles: true, cancelable: true })); })()`);
+      await page.eval(`(() => { __piayn.pipSetErr(null); document.getElementById("pip-text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: ${file}, bubbles: true, cancelable: true })); })()`);
       await page.until(`!document.getElementById("pip-err").hidden && document.getElementById("pip-err").textContent === ${noFiles}`, "the paste's line");
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
@@ -958,7 +958,7 @@ export default [
           try {
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${pipOpen}`, `${w} x ${h}`);
             if (files) {
-              await page.eval(`openFiles({ quiet: true })`); // (Stage 5.0w: put there, not a person's open: no record for the session)
+              await page.eval(`__piayn.openFiles({ quiet: true })`); // (Stage 5.0w: put there, not a person's open: no record for the session)
               await page.until(`document.body.classList.contains("files-open") && ${pipOpen}`, "the Files tile");
             }
             await page.eval(draft(0));
@@ -970,14 +970,14 @@ export default [
             await page.eval(draft(0));
             await page.until(`${settled} && (() => { const p = document.getElementById("pip").getBoundingClientRect(); return Math.abs(p.bottom - ${low}) <= 1; })()`, `back down at ${w} x ${h}`);
             if (files) {
-              await page.eval(`closeFiles(false)`);
+              await page.eval(`__piayn.closeFiles(false)`);
               await page.until(`!document.body.classList.contains("files-open")`, "the Files tile closed");
             }
           } finally { await viewport(page, null); }
         }
         expect(page.errors).toEqual([]);
       } finally {
-        try { await page.eval(`(() => { ${draft(0)}; if (document.body.classList.contains("files-open")) closeFiles(false); const p = document.getElementById("pip"); if (p && !p.hidden) document.getElementById("pip-close").click(); })()`); } catch {}
+        try { await page.eval(`(() => { ${draft(0)}; if (document.body.classList.contains("files-open")) __piayn.closeFiles(false); const p = document.getElementById("pip"); if (p && !p.hidden) document.getElementById("pip-close").click(); })()`); } catch {}
       }
     },
   },
@@ -989,7 +989,7 @@ export default [
       const sid = await freshSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await submit(page, "ask about this 5.0u");
-      await page.until(`!busy && !sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: ask about this 5.0u"))`, "answered");
+      await page.until(`!__piayn.busy && !__piayn.sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: ask about this 5.0u"))`, "answered");
       const title = await page.eval<string>(`document.getElementById("title").textContent`);
       // a part of the answer's text selected (`to`: its last character, or all): Reply and Send to PiP side by side
       const select = (to: number | null) => page.eval<string>(`(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1), m = a.querySelector(".md") || a; const r = document.createRange(); const w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT); const first = w.nextNode(); r.setStart(first, 0); if (${to === null ? "true" : "false"}) r.setEnd(m, m.childNodes.length); else r.setEnd(first, ${to ?? 0}); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return s.toString(); })()`);
@@ -1039,13 +1039,13 @@ export default [
         await leave(page);
         await page.until(`document.readyState === "complete" && window.PiaynLib && document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden && location.hash === ${JSON.stringify(`#${sid}`)}`, "reloaded");
         expect(await page.eval(`[sessionStorage.getItem("piayn.pip.quote"), JSON.parse(localStorage.getItem("piayn.pip.quotes"))]`)).toEqual([null, [{ sid, title: "old title", text: "the old one" }]]);
-        await page.eval(`openPip()`);
+        await page.eval(`__piayn.openPip()`);
         await page.until(`${pipOpen} && ${QUOTE} && !${QUOTE}.hidden && ${STRIPS}.length === 1 && ${STRIPS}[0].querySelector(".qr-text").textContent === "the old one"`, "the old quote over PiP's box");
         await page.eval(`document.getElementById("pip-close").click()`);
         await page.until(pipClosed, "closed");
         // the composer's strips: Send to PiP moves them all after PiP's, the composer's strips empty
         await submit(page, "move these 5.6n");
-        await page.until(`!busy && !sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: move these 5.6n"))`, "answered");
+        await page.until(`!__piayn.busy && !__piayn.sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: move these 5.6n"))`, "answered");
         await page.eval(`(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1), m = a.querySelector(".md") || a; const r = document.createRange(); r.setStart(m, 0); r.setEnd(m, m.childNodes.length); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
         await page.until(`!document.querySelector(".qr-offer").hidden`, "Reply offered");
         await page.eval(`document.querySelector(".qr-offer").click()`);

@@ -129,7 +129,7 @@ export default [
       // a subagent that fails: its parent's row names it (failedAgents), the subagents tab counts it
       const spawn = { action: "spawn", name: "e2e-sb-fail", message: "STUB_FAIL:400 the e2e stub refuses" };
       expect(await postFromPage(page, `/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify(spawn)}` })).toBe(202);
-      await page.until(`(knownSessions().find((s) => s.id === "${parent}") || {}).failedAgents?.includes("e2e-sb-fail")`, "the parent's row names the failure", 20000);
+      await page.until(`(__piayn.knownSessions().find((s) => s.id === "${parent}") || {}).failedAgents?.includes("e2e-sb-fail")`, "the parent's row names the failure", 20000);
       // the sidebar's button: the sessions tab, one layer; the subagents tab's count and its words
       await page.eval(`document.getElementById("rn-btn").click()`);
       await page.until(`${onTab("sessions")} && ${layers(1)} && !${badge}.hidden && Number(${badge}.textContent) >= 1`, "the sessions tab, the subagents tab's count");
@@ -160,13 +160,13 @@ export default [
       await page.eval(`history.back()`);
       await page.until(`document.getElementById("rn-board").hidden && ${layers(0)} && !document.getElementById("app").inert`, "one Back closed it");
       // (Stage 5.6a) a Dismiss on the board: the parent's row, and so the count, drop it at once
-      await page.eval(`openBoard()`);
+      await page.eval(`__piayn.openBoard()`);
       await page.until(`${onTab("subagents")} && ${failed}`, "the board again");
       const fid = await page.eval<string>(`[...document.querySelectorAll('#sb-main .sb-cell[data-needs="1"]')].find((c) => c.title === "e2e-sb-fail").dataset.id`);
       await page.eval(`document.querySelector('#sb-main .sb-cell[data-id="${fid}"]').click()`);
       await page.until(`document.querySelector("#sb-detail .sb-detail-name")?.textContent === "e2e-sb-fail" && document.querySelector("#sb-detail .sb-dismiss")`, "the failure's card");
       await page.eval(`document.querySelector("#sb-detail .sb-dismiss").click()`);
-      await page.until(`!document.querySelector('#sb-main .sb-cell[data-id="${fid}"][data-needs]') && !(knownSessions().find((s) => s.id === "${parent}") || {}).failedAgents?.includes("e2e-sb-fail") && (${badge}.hidden || Number(${badge}.textContent) === ${n - 1})`, "dismissed: the board, the row and the count", 15000);
+      await page.until(`!document.querySelector('#sb-main .sb-cell[data-id="${fid}"][data-needs]') && !(__piayn.knownSessions().find((s) => s.id === "${parent}") || {}).failedAgents?.includes("e2e-sb-fail") && (${badge}.hidden || Number(${badge}.textContent) === ${n - 1})`, "dismissed: the board, the row and the count", 15000);
       await page.eval(`document.getElementById("rn-close").focus()`);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("rn-board").hidden && ${layers(0)}`, "Esc closed it");

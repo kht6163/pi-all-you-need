@@ -71,19 +71,19 @@ export default [
       const run = async (w: string) => {
         // Ctrl/Cmd+F (open:menu): the find bar replaces the menu
         await open("#col .msg-assistant .ans-fork", `${w} Fork`);
-        await page.eval("openFind()");
+        await page.eval("__piayn.openFind()");
         await page.until(`${shut} && !document.getElementById("find").hidden && ${layers(1)}`, `${w}: find closed the menu`);
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("find").hidden && ${layers(0)}`, `${w}: find closed`);
         // Ctrl/Cmd+K (open:launcher): the launcher replaces it
         await open("#col .msg-user .msg-resend", `${w} Resend`);
-        await page.eval("openLauncher()");
+        await page.eval("__piayn.openLauncher()");
         await page.until(`${shut} && !document.getElementById("launcher").hidden && ${layers(1)}`, `${w}: the launcher closed the menu`);
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("launcher").hidden && ${layers(0)}`, `${w}: the launcher closed`);
         // a route change (hashchange: another session; the handler's own call, without a second session)
         await open("#col .msg-assistant .ans-fork", `${w} Fork`);
-        await page.eval(`App.closeOverlays("hashchange")`);
+        await page.eval(`__piayn.App.closeOverlays("hashchange")`);
         await page.until(`${shut} && ${layers(0)}`, `${w}: a route change closed the menu`);
       };
       try {

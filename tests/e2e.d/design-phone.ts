@@ -34,7 +34,7 @@ export default [
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px with touch");
-        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} }, ${JSON.stringify(sid)})`);
+        await page.eval(`__piayn.App.design.open({ path: ${JSON.stringify(file)} }, ${JSON.stringify(sid)})`);
         await page.until(`${shown} && ${frame} && ${layers(1)}`, "the canvas");
         // over the whole screen: the chat's composer is under it
         expect(await page.eval(`(() => { const r = document.getElementById("design").getBoundingClientRect(), s = document.getElementById("send").getBoundingClientRect();
@@ -85,7 +85,7 @@ export default [
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390`, "390 px");
-        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
+        await page.eval(`__piayn.App.design.open({ path: ${JSON.stringify(file)} })`);
         await page.until(`${shown} && ${frame} && ${frame}.src.endsWith("/v/2/page")`, "v2 in the canvas");
         // the version row is the sheet's tab here
         expect(await page.eval(`document.querySelector("#design .dsn-versions").hidden`)).toBe(true);

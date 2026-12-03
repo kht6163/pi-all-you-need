@@ -69,7 +69,7 @@ export default [
         await submit(page, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "workflow-edit", candidate: readFileSync(EXAMPLE, "utf8") })}`);
         await page.until(`document.querySelector("#col details.tool .arc-call .arc-design")`, "the card's Open in Design", 60000);
         await page.eval(`(() => { const d = document.querySelector("#col .arc-call").closest("details"); d.open = true; d.querySelector(".arc-design").click(); })()`);
-        await page.until(`${canvasShown} && ${frame} && ${layers(1)} && dsn && dsn.ready && dsn.ready.node.includes("user")`, "the diagram in the canvas, its bridge ready", 15000);
+        await page.until(`${canvasShown} && ${frame} && ${layers(1)} && __piayn.dsn && __piayn.dsn.ready && __piayn.dsn.ready.node.includes("user")`, "the diagram in the canvas, its bridge ready", 15000);
         // (the turn's answer done: an edit waits for it, Q4)
         for (let end = Date.now() + 20000; Date.now() < end && (((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/state`)).json()) as any).busy); ) await Bun.sleep(50);
         const items = await itemsOf(ctx, sid);
@@ -87,8 +87,8 @@ export default [
         await Bun.sleep(150);
         await page.send("Input.insertText", { text: "Customer" });
         await page.key("Enter", "Enter", 13);
-        await page.until(`dsn.edits && dsn.edits.size === 1 && ${bar}.querySelector(".dsn-apply")`, "one waiting edit");
-        expect(await page.eval(`[...dsn.edits.values()]`)).toEqual([{ kind: "node", id: "user", before: "User", after: "Customer" }]);
+        await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 1 && ${bar}.querySelector(".dsn-apply")`, "one waiting edit");
+        expect(await page.eval(`[...__piayn.dsn.edits.values()]`)).toEqual([{ kind: "node", id: "user", before: "User", after: "Customer" }]);
         expect(await page.eval(`${bar}.querySelector(".dsn-edits-n").textContent`)).toBe(await tr(page, "design.edits", { count: 1 }));
         // (the picture shows the new words until it is made again)
         expect(await inFrame<boolean>(page, path, `[...document.querySelectorAll('[data-node-id="user"] text')].some((t) => t.textContent === "Customer")`)).toBe(true);
@@ -96,7 +96,7 @@ export default [
         await page.eval(`${bar}.querySelector(".dsn-apply").click()`);
         await page.until(`${chips} === '["1","2*"]' && ${frame} && ${frame}.src.endsWith("/a-workflow-edit/v/2/page") && ${bar}.querySelector(".dsn-edits-n") === null`, "v2 made and shown", 60000);
         expect(await versionsOf(ctx, sid, "a-workflow-edit")).toEqual([[1, "pi", null], [2, "edit", 1]]);
-        await page.until(`dsn && dsn.ready`, "v2's bridge");
+        await page.until(`__piayn.dsn && __piayn.dsn.ready`, "v2's bridge");
         expect(await inFrame<string>(page, "/a-workflow-edit/v/2/page", `document.querySelector('[data-node-id="user"]').getAttribute("data-node-label")`)).toBe("Customer");
         // no model call: the transcript is as it was
         expect(await itemsOf(ctx, sid)).toBe(items);
@@ -125,23 +125,23 @@ export default [
       };
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
-        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
-        await page.until(`${canvasShown} && ${frame} && dsn && dsn.ready && dsn.ready.pid.includes("hero-title")`, "the canvas with the bridge ready");
+        await page.eval(`__piayn.App.design.open({ path: ${JSON.stringify(file)} })`);
+        await page.until(`${canvasShown} && ${frame} && __piayn.dsn && __piayn.dsn.ready && __piayn.dsn.ready.pid.includes("hero-title")`, "the canvas with the bridge ready");
         await page.eval(`document.querySelector('#design [data-ui-key="dsn-mode:edit"]').click()`);
         await page.until(`${bar} && !${bar}.hidden`, "the Text mode's bar");
         // only the text-only element is editable
         for (let end = Date.now() + 3000; Date.now() < end && !(await inFrame<boolean>(page, path, `document.querySelector("h1").isContentEditable`)); ) await Bun.sleep(50);
         expect(await inFrame(page, path, `[document.querySelector("h1").getAttribute("contenteditable"), document.querySelector("p").isContentEditable]`)).toEqual(["plaintext-only", false]);
         await type("Discarded words");
-        await page.until(`dsn.edits && dsn.edits.size === 1`, "one waiting edit");
+        await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 1`, "one waiting edit");
         // Discard: the page as it was, no edit waiting
         await page.eval(`${bar}.querySelector(".dsn-discard").click()`);
-        await page.until(`dsn.edits && dsn.edits.size === 0 && dsn.ready && !${bar}.querySelector(".dsn-apply")`, "the page loaded again");
+        await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 0 && __piayn.dsn.ready && !${bar}.querySelector(".dsn-apply")`, "the page loaded again");
         for (let end = Date.now() + 3000; Date.now() < end && !(await inFrame<boolean>(page, path, `document.querySelector("h1").isContentEditable`)); ) await Bun.sleep(50);
         expect(await inFrame<string>(page, path, `document.querySelector("h1").textContent`)).toBe("Old title");
         await type("New title");
-        await page.until(`dsn.edits && dsn.edits.size === 1 && ${bar}.querySelector(".dsn-apply")`, "the edit again");
-        expect(await page.eval(`[...dsn.edits.values()]`)).toEqual([{ kind: "pid", id: "hero-title", before: "Old title", after: "New title" }]);
+        await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 1 && ${bar}.querySelector(".dsn-apply")`, "the edit again");
+        expect(await page.eval(`[...__piayn.dsn.edits.values()]`)).toEqual([{ kind: "pid", id: "hero-title", before: "Old title", after: "New title" }]);
         await page.eval(`${bar}.querySelector(".dsn-apply").click()`);
         await page.until(`${chips} === '["1","2*"]' && ${frame}.src.endsWith("/h-texts/v/2/page")`, "v2 made and shown");
         expect(await versionsOf(ctx, sid, "h-texts")).toEqual([[1, "import", null], [2, "edit", 1]]);

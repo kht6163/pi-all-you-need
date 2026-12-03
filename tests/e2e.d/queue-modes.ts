@@ -16,7 +16,7 @@ const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => 
 };
 // (Stage 4.9r) working, and the page's own send answered: until then (sending) the next submit is not sent. The
 // session's busy event can come before the POST's answer (the server is busy as the run starts).
-const WORKING = "busy && !sending";
+const WORKING = "__piayn.busy && !__piayn.sending";
 const PRESSED = `[...document.querySelectorAll("#queue-bar .seg-btn")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.mode).join()`;
 
 export default [
@@ -35,7 +35,7 @@ export default [
       expect(await page.eval<string>(`document.getElementById("text").placeholder`)).toBe(await tr(page, "composer.busyInterrupt"));
       expect(await page.eval<string | null>(`localStorage.getItem("piayn-busy-mode")`)).toBe(saved); // never remembered
       await submit(page, "never mind");
-      await page.until(`!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: never mind"))`, "the message answered after the stop");
+      await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: never mind"))`, "the message answered after the stop");
       expect(await page.eval<string>(PRESSED)).toBe(saved === "followUp" ? "followUp" : "steer");
       expect(await page.eval<boolean>(`${BTN("interrupt")}.hidden`)).toBe(true);
       // chosen but unused: back when the agent stops
@@ -44,7 +44,7 @@ export default [
       await page.eval(`${BTN("interrupt")}.click()`);
       expect(await page.eval<string>(PRESSED)).toBe("interrupt");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!busy && ${PRESSED} !== "interrupt"`, "an unused Interrupt goes back when idle");
+      await page.until(`!__piayn.busy && ${PRESSED} !== "interrupt"`, "an unused Interrupt goes back when idle");
       expect(page.errors).toEqual([]);
     },
   },
@@ -72,16 +72,16 @@ export default [
       expect(await page.eval<boolean>(`document.activeElement === ${Q("m1")}.querySelector(".q-move")`)).toBe(true); // the refill kept the focus
       await page.key("Escape", "Escape", 27);
       await page.until(`!${Q("m1")}.querySelector(".q-actions") && document.activeElement === ${Q("m1")}.querySelector(".q-more")`, "Esc closed the row, focus on its button");
-      expect(await page.eval<boolean>(`busy`)).toBe(true); // (that Esc did not count toward Esc-Esc stop)
+      expect(await page.eval<boolean>(`__piayn.busy`)).toBe(true); // (that Esc did not count toward Esc-Esc stop)
       // Interrupt on m2: the first tap asks, the second sends it; m1 stays queued behind it
       await page.eval(`${Q("m2")}.querySelector(".q-more").click()`);
       await page.until(`${Q("m2")}.querySelector(".q-int")`, "m2's row");
       await page.eval(`${Q("m2")}.querySelector(".q-int").click()`);
       await page.until(`${Q("m2")}.querySelector(".q-int[data-armed]")`, "Interrupt? armed");
       expect(await page.eval<string>(`${Q("m2")}.querySelector(".q-int").textContent`)).toBe(await tr(page, "queue.interruptConfirm"));
-      expect(await page.eval<boolean>(`busy`)).toBe(true); // nothing sent yet
+      expect(await page.eval<boolean>(`__piayn.busy`)).toBe(true); // nothing sent yet
       await page.eval(`${Q("m2")}.querySelector(".q-int").click()`);
-      await page.until(`!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: m1"))`, "m2 then m1 answered", 20_000);
+      await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: m1"))`, "m2 then m1 answered", 20_000);
       const users = await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`);
       expect(users.slice(-3)).toEqual(["STUB_LONG:3000@400", "m2", "m1"]);
       expect(page.errors).toEqual([]);
@@ -111,7 +111,7 @@ export default [
       expect(await page.eval<number[]>(`(() => { const x = document.getElementById("text"); return [x.selectionStart, x.selectionEnd, document.activeElement === x ? 1 : 0]; })()`)).toEqual([13, 13, 1]);
       expect(await page.eval<boolean>(`document.getElementById("send").disabled`)).toBe(false);
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!busy`, "stopped");
+      await page.until(`!__piayn.busy`, "stopped");
       // sent again as it is now: the file goes with it
       await page.eval(`document.getElementById("form").requestSubmit()`);
       await page.until(`[...document.querySelectorAll("#col .msg-user:not(.queued)")].some((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title\\ntyped meanwhile" && n.querySelector("img"))`, "sent with its file");
@@ -141,7 +141,7 @@ export default [
       const steer = await tr(page, "queue.metaSteer");
       await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steer)})`, "Ctrl+Enter steers as chosen");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!busy`, "stopped");
+      await page.until(`!__piayn.busy`, "stopped");
       expect(page.errors).toEqual([]);
     },
   },
@@ -155,13 +155,13 @@ export default [
       try {
         await submit(page, "held one");
         await hold.paused();
-        expect(await page.eval<boolean>(`sending && document.getElementById("notice").hidden`)).toBe(true);
+        expect(await page.eval<boolean>(`__piayn.sending && document.getElementById("notice").hidden`)).toBe(true);
         await page.eval(`document.getElementById("form").requestSubmit()`); // (Ctrl+Enter again on the held text)
         await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent === PiaynI18n.t("send.stillSending")`, "it says the one before is still being sent");
         expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("held one");
         expect(hold.ids.length).toBe(1); // not sent a second time
       } finally { await hold.release(); }
-      await page.until(`!busy && !sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held one"))`, "the first one answered");
+      await page.until(`!__piayn.busy && !__piayn.sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held one"))`, "the first one answered");
       expect(await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`)).toEqual(["held one"]);
       expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("");
       expect(await page.eval<boolean>(`document.getElementById("notice").hidden`)).toBe(true); // it was the same text: nothing to send again
@@ -176,7 +176,7 @@ export default [
       await freshSession(ctx);
       const users = `document.querySelectorAll("#col .msg-user").length`;
       const bubble = (text: string) => `[...document.querySelectorAll("#col .msg-user .bubble")].some((n) => n.textContent === ${JSON.stringify(text)})`;
-      const answered = (text: string) => `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(text)}))`;
+      const answered = (text: string) => `!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(text)}))`;
       const type = (text: string) => page.send("Input.insertText", { text });
       await page.eval(`(() => { ${setValue("#text", "")}; document.getElementById("text").focus(); })()`);
       await type("line one");

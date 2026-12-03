@@ -37,7 +37,7 @@ export default [
       try {
         // the frame cannot be read from here (an opaque origin, and Chrome runs it in its own process): it posts its findings
         await page.eval(`(() => { window.__hpProbe = null; window.addEventListener("message", (e) => { if (e.data && e.data.probe) window.__hpProbe = e.data.probe; }); })()`);
-        await page.eval(`openFileViewer(${JSON.stringify(join(dir, "probe.html"))})`);
+        await page.eval(`__piayn.openFileViewer(${JSON.stringify(join(dir, "probe.html"))})`);
         await page.until(`document.querySelector("#fv-body iframe.fv-frame") && !document.getElementById("fv-mode").hidden && ${layers(1)}`, "the preview frame");
         expect(await page.eval(`(() => { const f = document.querySelector("#fv-body iframe.fv-frame"); return [f.getAttribute("sandbox"), new URL(f.src).pathname.endsWith("/html"), document.getElementById("fv-mode").textContent]; })()`))
           .toEqual(["allow-scripts allow-downloads", true, await tr(page, "viewer.source")]);
@@ -71,10 +71,10 @@ export default [
       chmodSync(big, 0o000);
       const before = page.errors.length;
       try {
-        const want = await page.eval<string>(`t("viewer.failed", { error: window.PiaynLib.requestErrorText("file_no_access") })`);
+        const want = await page.eval<string>(`PiaynI18n.t("viewer.failed", { error: window.PiaynLib.requestErrorText("file_no_access") })`);
         expect(want).toContain(await tr(page, "err.file_no_access"));
         for (const p of [png, big]) {
-          await page.eval(`openFileViewer(${JSON.stringify(p)})`);
+          await page.eval(`__piayn.openFileViewer(${JSON.stringify(p)})`);
           await page.until(`(() => { const e = document.querySelector("#fv-body .fv-error"); return !!e && e.textContent === ${JSON.stringify(want)} && !document.querySelector("#fv-body img, #fv-body iframe"); })()`, `the error text for ${p}`);
         }
         await page.key("Escape", "Escape", 27);
@@ -102,7 +102,7 @@ export default [
         const r = Bun.spawnSync([process.execPath, join(ARCHIFY, "bin", "archify.mjs"), "deliver", "workflow", "c.json", "d.html", "--quality", "showcase", "--json"],
           { cwd: dir, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, ARCHIFY_UPDATE_CHECK_DISABLED: "1" } });
         expect(r.exitCode).toBe(0);
-        await page.eval(`openFileViewer(${JSON.stringify(join(dir, "d.html"))})`);
+        await page.eval(`__piayn.openFileViewer(${JSON.stringify(join(dir, "d.html"))})`);
         // (Stage 4.7w) too large to show as text: the frame gets its src once the html route's check passed
         await page.until(`document.querySelector("#fv-body iframe.fv-frame")?.getAttribute("src") && ${layers(1)}`, "the preview frame");
         expect(page.errors).toEqual([]);

@@ -9,7 +9,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 const CHIPS = `[...document.querySelectorAll("#attachments .att-chip")].map((li) => li.dataset.status + ":" + li.querySelector(".att-name").textContent + (li.hasAttribute("data-going") ? ":going" : ""))`;
 const KEPT = (sid: string) => `JSON.parse(localStorage.getItem("piayn.attached.${sid}") || "[]").map((a) => a.name)`;
 /** Files through the composer's own path (addFiles: what a paste, a drop or the picker does). */
-const ADD = (files: [string, string][]) => `addFiles([${files.map(([name, type]) => (type === "image/png"
+const ADD = (files: [string, string][]) => `__piayn.addFiles([${files.map(([name, type]) => (type === "image/png"
   ? `new File([Uint8Array.from(atob(${JSON.stringify(PNG)}), (c) => c.charCodeAt(0))], ${JSON.stringify(name)}, { type: "image/png" })`
   : `new File(["hello\\n"], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} })`)).join(", ")}], false)`;
 const CHIP_X = (name: string) => `[...document.querySelectorAll("#attachments .att-chip")].find((li) => li.querySelector(".att-name").textContent === ${JSON.stringify(name)}).querySelector(".icon-btn:last-of-type").click()`;
@@ -31,7 +31,7 @@ export default [
       await page.eval(`localStorage.setItem("piayn.attached.${sid}", JSON.stringify([...JSON.parse(localStorage.getItem("piayn.attached.${sid}")), { name: "sent.png", display: "sent.png", size: 70, image: true }, { name: "gone.png", display: "gone.png", size: 5, image: true }]))`);
       await page.eval(`window.__e2eAttStale = true`);
       await leave(page);
-      await page.until(`!window.__e2eAttStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && ${CHIPS}.length === 2`, "the kept chips back after the reload");
+      await page.until(`!window.__e2eAttStale && document.readyState === "complete" && __piayn.current === ${JSON.stringify(sid)} && ${CHIPS}.length === 2`, "the kept chips back after the reload");
       expect(await page.eval<string[]>(CHIPS)).toEqual(["done:shot.png", "done:notes.txt"]);
       expect(await page.eval<boolean>(`!!document.querySelector("#attachments .att-chip img.att-thumb")`)).toBe(true);
       expect(await page.eval<string[]>(KEPT(sid))).toEqual(["shot.png", "notes.txt"]); // the other two left the list

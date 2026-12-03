@@ -57,9 +57,9 @@ export default [
           for (let i = 0; i < 3; i++) {
             await submit(page, `long message ${i}\n${"a line of text\n".repeat(30)}`);
             // (Stage 4.9r) taken: the next submit while this one is on its way would not be sent (and would say so)
-            await page.until(`!sending && !document.getElementById("text").value`, "sent");
+            await page.until(`!__piayn.sending && !document.getElementById("text").value`, "sent");
           }
-          await page.until(`!busy && (() => { const l = document.getElementById("log"); return l.scrollHeight > 2 * l.clientHeight; })()`, "all answered, a log taller than two screens", 15000);
+          await page.until(`!__piayn.busy && (() => { const l = document.getElementById("log"); return l.scrollHeight > 2 * l.clientHeight; })()`, "all answered, a log taller than two screens", 15000);
           await flat(page, `${w}x${h} long session`);
           await page.eval(setValue("#text", "typing\n".repeat(14), { focus: true }));
           await flat(page, `${w}x${h} long session, many lines typed`);
@@ -75,16 +75,16 @@ export default [
           await page.eval(`document.getElementById("menu").click()`);
           await page.until(`document.body.classList.contains("drawer-open")`, "the drawer");
           await flat(page, `${w}x${h} drawer`);
-          await page.eval(`setDrawer(false)`);
+          await page.eval(`__piayn.setDrawer(false)`);
           await page.until(`!document.body.classList.contains("drawer-open")`, "the drawer closed");
           await page.eval(`document.getElementById("model-chip").click()`);
           await page.until(`!document.getElementById("model-menu").hidden`, "the model menu");
           await flat(page, `${w}x${h} model menu`);
-          await page.eval(`closeModelMenu(false)`);
-          await page.eval(`openLauncher()`);
+          await page.eval(`__piayn.closeModelMenu(false)`);
+          await page.eval(`__piayn.openLauncher()`);
           await page.until(`!document.getElementById("launcher").hidden`, "the launcher");
           await flat(page, `${w}x${h} launcher`);
-          await page.eval(`closeLauncher(false)`);
+          await page.eval(`__piayn.closeLauncher(false)`);
           const back = await page.eval<string>(`location.hash`);
           await page.eval(`location.hash = "#settings/general"`);
           await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-general").hidden`, "Settings");

@@ -52,10 +52,10 @@ export default [
       await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`innerWidth === 390`, "phone width");
-        await page.eval(`setDrawer(true)`);
+        await page.eval(`__piayn.setDrawer(true)`);
         await page.until(`document.querySelector("#sessions .prio-group") && document.getElementById("sessions").getBoundingClientRect().width > 0`, "the drawer shows the view");
         expect(await page.eval<boolean>(`[...document.querySelectorAll("#sessions > *"), document.getElementById("side-view")].every((n) => n.getBoundingClientRect().right <= innerWidth + 0.5)`)).toBe(true);
-        await page.eval(`setDrawer(false)`);
+        await page.eval(`__piayn.setDrawer(false)`);
       } finally { await viewport(page, null); }
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`!document.querySelector("#sessions .prio-group") && localStorage.getItem("piayn.sideView") === "recent"`, "back to Recent");
@@ -73,7 +73,7 @@ export default [
       // the tab as activityCounts should make it: "(N) " / "● " before the open session's title, the favicon's dot
       const TAB = (prefix: string, icon: string) => `document.title === ${JSON.stringify(prefix)} + (document.getElementById("title").textContent || "piayn") && document.getElementById("favicon").getAttribute("href") === ${JSON.stringify(icon ? `/favicon-${icon}.svg` : "/favicon.svg")}`;
       // nothing else counted: the other sessions read (an earlier module's answers), none at work
-      await page.until(`(() => { for (const r of knownSessions()) if (typeof r.endedAt === "number") markSeen(store(), seen, r.id, r.endedAt); for (const id of [...marked]) markUnread(store(), marked, id, false); syncRowStates(); return ${TAB("", "")}; })()`, "a quiet tab", 20_000);
+      await page.until(`(() => { for (const r of __piayn.knownSessions()) if (typeof r.endedAt === "number") __piayn.markSeen(__piayn.store(), __piayn.seen, r.id, r.endedAt); for (const id of [...__piayn.marked]) __piayn.markUnread(__piayn.store(), __piayn.marked, id, false); __piayn.syncRowStates(); return ${TAB("", "")}; })()`, "a quiet tab", 20_000);
       let child = "";
       try {
         const spawn = { action: "spawn", name: "e2e-linked", message: `STUB_BASH:sleep 45.${process.pid}${Date.now() % 100000}` };
@@ -86,7 +86,7 @@ export default [
         // (Stage 4.6g) the parent's run end seen while it is open: the open session's own idle state draws the mark, the
         // list's event with its endedAt can land later (under load, seconds); left before that, the run counts unread
         // and the Mark unread below would mark it read
-        await page.until(`knownSessions().some((r) => r.id === ${JSON.stringify(parent)} && typeof r.endedAt === "number" && seen[${JSON.stringify(parent)}] >= r.endedAt)`, "the parent's run end seen while it is open", 15_000);
+        await page.until(`__piayn.knownSessions().some((r) => r.id === ${JSON.stringify(parent)} && typeof r.endedAt === "number" && __piayn.seen[${JSON.stringify(parent)}] >= r.endedAt)`, "the parent's run end seen while it is open", 15_000);
         // another session open: the same; in Priority, Working
         await page.eval(`document.getElementById("new").click()`);
         await page.until(`location.hash.slice(1) !== ${JSON.stringify(parent)} && ${MARK} && ${TAB("● ", "busy")}`, "another session, the parent still counted");
@@ -110,7 +110,7 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         if (child) await postFromPage(page, `/api/sessions/${child}/abort`, {});
-        await page.eval(`markUnread(store(), marked, ${JSON.stringify(parent)}, false)`);
+        await page.eval(`__piayn.markUnread(__piayn.store(), __piayn.marked, ${JSON.stringify(parent)}, false)`);
         await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
         await page.until(`localStorage.getItem("piayn.sideView") === "recent"`, "back to Recent");
       }

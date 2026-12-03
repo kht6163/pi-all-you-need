@@ -73,15 +73,15 @@ export default [
         expect(await page.eval(`location.hash`)).toBe(`#${psid}`);
         // Go to session: the child opens; the preview's entry went first, so the child's entry is right over the parent's
         await page.eval(`document.getElementById("peek-go").click()`);
-        await page.until(`location.hash === "#${child}" && current === "${child}" && !${SHOWN} && ${layers(0)} && !document.getElementById("sa-parent").hidden`, "the child's session");
+        await page.until(`location.hash === "#${child}" && __piayn.current === "${child}" && !${SHOWN} && ${layers(0)} && !document.getElementById("sa-parent").hidden`, "the child's session");
         expect(await page.eval(`[${at}, !!(history.state && history.state.piaynLayers)]`)).toEqual([start + 1, false]);
         await page.until(`document.getElementById("col").textContent.includes(${JSON.stringify(HOLD_TEXT)})`, "the child's log has its answer");
         // a deleted session: its preview says so, its box takes nothing
         await page.eval(`history.back()`);
-        await page.until(`location.hash === "#${psid}" && current === "${psid}"`, "back in the parent");
+        await page.until(`location.hash === "#${psid}" && __piayn.current === "${psid}"`, "back in the parent");
         expect(await postFromPage(page, `/api/sessions/${child}/delete`, {})).toBe(200);
         await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open")`, "the card says deleted");
-        await page.eval(`peekOpen("${child}", { label: "e2e-peek" })`);
+        await page.eval(`__piayn.peekOpen("${child}", { label: "e2e-peek" })`);
         await page.until(`${SHOWN} && ${LOG} === ${JSON.stringify(await tr(page, "peek.gone"))} && document.getElementById("peek-text").disabled && document.getElementById("peek-send").disabled`, "the deleted session's preview");
         // (its stream asked and was refused: the page's console may have that 404, which is expected here; nothing else)
         expect(page.errors.filter((x) => !JSON.stringify(x).includes(`/api/sessions/${child}/`))).toEqual([]);
@@ -133,7 +133,7 @@ export default [
       const board = `!document.getElementById("rn-board").hidden`;
       const cell = `document.querySelector('#sb-main .sb-cell[data-id="${child}"]')`;
       const open = `document.querySelector("#sb-detail .sb-open")`;
-      await page.eval(`openBoard()`);
+      await page.eval(`__piayn.openBoard()`);
       await page.until(`${board} && ${layers(1)} && ${cell}`, "the board with the child");
       await page.eval(`${cell}.click()`);
       await page.until(`${open} && ${open}.dataset.peek === "${child}"`, "the child selected, its Open");
@@ -158,7 +158,7 @@ export default [
       await page.eval(`${open}.click()`);
       await page.until(over, "the preview a fourth time");
       await page.eval(`document.getElementById("peek-go").click()`);
-      await page.until(`location.hash === "#${child}" && current === "${child}" && !${SHOWN} && !${board} && ${layers(0)} && !document.getElementById("app").inert && !document.getElementById("rn-board").inert`, "Go to session: the child, nothing over it");
+      await page.until(`location.hash === "#${child}" && __piayn.current === "${child}" && !${SHOWN} && !${board} && ${layers(0)} && !document.getElementById("app").inert && !document.getElementById("rn-board").inert`, "Go to session: the child, nothing over it");
     },
   },
   {
@@ -178,21 +178,21 @@ export default [
       expect(await page.eval(area)).toEqual([false, false, "open"]);
       expect(await page.eval(geo)).toEqual({ right: 0, width: 280, gap: 0, form: true, line: 0 });
       // (this browser has made no choice: unfolded on a screen this wide, 1280 px; folded below 1200 px)
-      expect(await page.eval(`(() => { localStorage.removeItem("piayn.linkedPanel"); return [saFolded(), lpRoomy.matches]; })()`)).toEqual([false, true]);
+      expect(await page.eval(`(() => { localStorage.removeItem("piayn.linkedPanel"); return [__piayn.saFolded(), __piayn.lpRoomy.matches]; })()`)).toEqual([false, true]);
       // folded: a 44 px rail, this browser's choice (after a reload too); unfolded again
       await page.eval(`document.getElementById("lp-fold").click()`);
       await page.until(`document.getElementById("app").dataset.lp === "closed" && Math.round(document.getElementById("lp").getBoundingClientRect().width) === 44 && document.getElementById("lp-fold").getAttribute("aria-expanded") === "false" && document.activeElement === document.getElementById("lp-fold")`, "folded to its rail");
       expect(await page.eval(`[localStorage.getItem("piayn.linkedPanel"), document.getElementById("lp-body").getClientRects().length]`)).toEqual(["closed", 0]);
       await leave(page);
-      await page.until(`document.readyState === "complete" && current === "${psid}" && document.getElementById("app").dataset.lp === "closed" && document.querySelector("#sa-rows .sa-row-link")`, "folded after a reload");
-      await page.eval(`openSubagents()`);
+      await page.until(`document.readyState === "complete" && __piayn.current === "${psid}" && document.getElementById("app").dataset.lp === "closed" && document.querySelector("#sa-rows .sa-row-link")`, "folded after a reload");
+      await page.eval(`__piayn.openSubagents()`);
       await page.until(`document.getElementById("app").dataset.lp === "open" && document.activeElement && document.activeElement.classList.contains("sa-row-link") && localStorage.getItem("piayn.linkedPanel") === "open"`, "Subagents unfolds it, its row focused");
       // a phone: no panel; the line above the composer; its sheet from the bottom with the rows; a row's preview over it
       try {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
         await page.until(`innerWidth === 390 && document.getElementById("lp-line").getClientRects().length && !document.getElementById("lp").getClientRects().length`, "390 px: the line, no panel");
-        expect(await page.eval(`(() => { const l = document.getElementById("lp-line").getBoundingClientRect(), q = document.getElementById("form").getBoundingClientRect(); return [l.bottom <= q.top + 1, Math.round(l.height) >= 44, document.querySelector("#lp-line .lp-line-text").textContent === PiaynLib.subagentGroupText(PiaynLib.subagentGroupCounts(saChildren)), document.scrollingElement.scrollHeight - innerHeight]; })()`)).toEqual([true, true, true, 0]);
+        expect(await page.eval(`(() => { const l = document.getElementById("lp-line").getBoundingClientRect(), q = document.getElementById("form").getBoundingClientRect(); return [l.bottom <= q.top + 1, Math.round(l.height) >= 44, document.querySelector("#lp-line .lp-line-text").textContent === PiaynLib.subagentGroupText(PiaynLib.subagentGroupCounts(__piayn.saChildren)), document.scrollingElement.scrollHeight - innerHeight]; })()`)).toEqual([true, true, true, 0]);
         await page.eval(`(() => { const b = document.getElementById("lp-line"); b.focus(); b.click(); })()`);
         await page.until(`!document.getElementById("lp-sheet").hidden && ${layers(1)} && document.getElementById("lp-sheet").contains(document.getElementById("lp-body")) && document.getElementById("lp-line").getAttribute("aria-expanded") === "true" && document.activeElement && document.activeElement.classList.contains("sa-row-link")`, "the sheet with the rows, its row focused");
         expect(await page.eval(`(() => { const p = document.querySelector("#lp-sheet .lp-sheet-panel").getBoundingClientRect(); return [Math.round(innerHeight - p.bottom), p.top > 0]; })()`)).toEqual([0, true]);

@@ -24,12 +24,12 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      const pid = await page.eval<string>(`currentProjectId()`);
-      const name = await page.eval<string>(`projectLabel(projectById(${JSON.stringify(pid)}))`);
+      const pid = await page.eval<string>(`__piayn.currentProjectId()`);
+      const name = await page.eval<string>(`__piayn.projectLabel(__piayn.projectById(${JSON.stringify(pid)}))`);
       const head = `document.querySelector('#sessions .proj-head[data-project="${pid}"]')`;
       const plus = `${head}.querySelector(".proj-plus")`;
       const creating = await tr(page, "project.creating", { name });
-      const before = await page.eval<number>(`sessionList.filter((s) => s.projectId === ${JSON.stringify(pid)}).length`);
+      const before = await page.eval<number>(`__piayn.sessionList.filter((s) => s.projectId === ${JSON.stringify(pid)}).length`);
       await page.eval(`document.querySelector('.seg-btn[data-side="projects"]').click()`);
       await page.until(`!!${head} && !!${plus}`, "the project's header in the Projects view");
       await page.eval(HOLD);
@@ -59,16 +59,16 @@ export default [
         expect(await page.eval<string | null>(`${opt}.getAttribute("aria-busy")`)).toBe("true");
         await page.eval(`${opt}.click()`);
         await page.eval(`new Promise((r) => setTimeout(r, 300))`);
-        expect(await page.eval<[number, string]>(`[window.__nbPosts, current]`)).toEqual([1, sid]);
+        expect(await page.eval<[number, string]>(`[window.__nbPosts, __piayn.current]`)).toEqual([1, sid]);
         // a list redraw keeps the "+" busy
-        await page.eval(`renderSessions()`);
+        await page.eval(`__piayn.renderSessions()`);
         expect(await page.eval<string | null>(`${plus}.getAttribute("aria-busy")`)).toBe("true");
         // the POST lands: the one new session opens, the controls and the notice let go
         await page.eval(`window.__nbGo()`);
-        await page.until(`current !== ${JSON.stringify(sid)} && sessionList.some((s) => s.id === current) && !!${plus} && !${plus}.hasAttribute("aria-busy") && !document.getElementById("new").hasAttribute("aria-busy")`, "the new session open, nothing busy");
+        await page.until(`__piayn.current !== ${JSON.stringify(sid)} && __piayn.sessionList.some((s) => s.id === __piayn.current) && !!${plus} && !${plus}.hasAttribute("aria-busy") && !document.getElementById("new").hasAttribute("aria-busy")`, "the new session open, nothing busy");
         expect(await page.eval<boolean>(`${NOTICE}.hidden || ${NOTICE}.textContent !== ${JSON.stringify(creating)}`)).toBe(true);
         expect(await page.eval<number>(`window.__nbPosts`)).toBe(1);
-        expect(await page.eval<number>(`sessionList.filter((s) => s.projectId === ${JSON.stringify(pid)}).length`)).toBe(before + 1);
+        expect(await page.eval<number>(`__piayn.sessionList.filter((s) => s.projectId === ${JSON.stringify(pid)}).length`)).toBe(before + 1);
       } finally {
         await page.send("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
         await page.eval(UNHOLD).catch(() => {});

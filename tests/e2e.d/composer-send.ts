@@ -30,14 +30,14 @@ const WRAP = `(() => {
 const UNWRAP = `if (window.__e2eFetch) { window.fetch = window.__e2eFetch; for (const k of ["__e2eFetch", "__e2eIds", "__e2eDone", "__e2eGo", "__e2eHold", "__e2eLose"]) delete window[k]; }`;
 const type = (box: string, words: string) => setValue(`#${box}`, words);
 const send = (form: string) => `document.getElementById(${JSON.stringify(form)}).requestSubmit()`;
-const free = `!document.getElementById("form").hasAttribute("data-sending") && !sending`;
+const free = `!document.getElementById("form").hasAttribute("data-sending") && !__piayn.sending`;
 /** Session `sid`'s user messages (the server's own transcript) with exactly `words`. */
 async function userCount(base: string, sid: string, words: string): Promise<number> {
   const st = (await (await fetch(`${base}/api/sessions/${sid}/state`)).json()) as { items?: { type: string; text?: string }[] };
   return (st.items ?? []).filter((x) => x.type === "user" && x.text === words).length;
 }
 /** Waits until the session is idle with `n` answers in its log. */
-const answers = (page: Page, n: number) => page.until(`!busy && document.querySelectorAll("#col .msg-assistant").length === ${n}`, `${n} answer(s), idle`);
+const answers = (page: Page, n: number) => page.until(`!__piayn.busy && document.querySelectorAll("#col .msg-assistant").length === ${n}`, `${n} answer(s), idle`);
 
 export default [
   {
@@ -53,7 +53,7 @@ export default [
         await page.eval(send("form"));
         await page.until(`typeof window.__e2eGo === "function" && document.getElementById("text").readOnly`, "the message on its way, the box held");
         // a queued message taken back to edit (takeQueued's putInComposer) while the send is on its way
-        await page.eval(`putInComposer(${JSON.stringify(sid)}, { text: "taken back" })`);
+        await page.eval(`__piayn.putInComposer(${JSON.stringify(sid)}, { text: "taken back" })`);
         expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("first words"); // (held: nothing changes it now)
         await page.eval(`window.__e2eGo()`);
         await page.until(`${free} && window.__e2eDone === 1`, "the send ended");
@@ -118,7 +118,7 @@ export default [
       await freshSession(ctx, ctx.srv); // (the main server's PiP: the fragment server's starts empty for pip.ts' welcome)
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await page.eval(`document.getElementById("pip-btn").click()`);
-      await page.until(`!document.getElementById("pip").hidden && pipNow.id`, "the PiP panel on PiP's session");
+      await page.until(`!document.getElementById("pip").hidden && __piayn.pipNow.id`, "the PiP panel on PiP's session");
       const reply = (w: string) => `[...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes(${JSON.stringify(`stub reply: ${w}`)}))`;
       await page.eval(WRAP);
       try {
@@ -131,16 +131,16 @@ export default [
         await page.send("Input.insertText", { text: " more" });
         expect(await page.eval<[string, boolean]>(`[document.getElementById("pip-text").value, document.getElementById("pip-text").readOnly]`)).toEqual(["pip words", true]);
         await page.eval(`window.__e2eHold = false, window.__e2eGo()`);
-        await page.until(`!pipSending && window.__e2eDone === 1 && document.getElementById("pip-text").value === "" && !document.getElementById("pip-text").readOnly && ${reply("pip words")}`, "taken: PiP's box empty and free, answered");
+        await page.until(`!__piayn.pipSending && window.__e2eDone === 1 && document.getElementById("pip-text").value === "" && !document.getElementById("pip-text").readOnly && ${reply("pip words")}`, "taken: PiP's box empty and free, answered");
         // a lost answer: the same words go again with the same id
         await page.eval(`window.__e2eLose = true`);
         await page.eval(type("pip-text", "pip again"));
         await page.eval(send("pip-form"));
-        await page.until(`!pipSending && window.__e2eDone === 2`, "the server took it, the answer lost");
+        await page.until(`!__piayn.pipSending && window.__e2eDone === 2`, "the server took it, the answer lost");
         expect(await page.eval<string>(`document.getElementById("pip-text").value`)).toBe("pip again");
         await page.eval(`window.__e2eLose = false`);
         await page.eval(send("pip-form"));
-        await page.until(`!pipSending && window.__e2eDone === 3 && document.getElementById("pip-text").value === "" && ${reply("pip again")}`, "sent again");
+        await page.until(`!__piayn.pipSending && window.__e2eDone === 3 && document.getElementById("pip-text").value === "" && ${reply("pip again")}`, "sent again");
         const ids = await page.eval<string[]>(`window.__e2eIds`);
         expect(ids[2]).toBe(ids[1]);
         expect(ids[1]).not.toBe(ids[0]);

@@ -89,7 +89,7 @@ export default [
             await viewport(page, { width, height: 800, deviceScaleFactor: 1, mobile: true });
             await page.until(`window.innerWidth === ${width}`, `${width} px`);
           }
-          await page.eval(`openFileViewer(${JSON.stringify(`fdir-dl/résumé #1.zip`)})`);
+          await page.eval(`__piayn.openFileViewer(${JSON.stringify(`fdir-dl/résumé #1.zip`)})`);
           await page.until(`!document.getElementById("viewer").hidden && !document.getElementById("fv-download").hidden && document.getElementById("fv-download").getAttribute("href")`, "the viewer with Download");
           const m = await page.eval<any>(`(() => { const a = document.getElementById("fv-download"), r = a.getBoundingClientRect(), h = document.querySelector("#fv-panel .fv-head").getBoundingClientRect(); return { href: a.getAttribute("href"), inside: r.left >= h.left - 1 && r.right <= Math.min(h.right, window.innerWidth) + 1 && r.width > 0, download: a.hasAttribute("download") }; })()`);
           expect([m.inside, m.download, m.href.includes("/download?path=")]).toEqual([true, true, true]);
@@ -105,7 +105,7 @@ export default [
           await page.until(`document.getElementById("viewer").hidden`, "the viewer closed");
         }
         // a folder: no Download
-        await page.eval(`openFileViewer("fdir-dl")`);
+        await page.eval(`__piayn.openFileViewer("fdir-dl")`);
         await page.until(`!document.getElementById("viewer").hidden && document.querySelector("#fv-body .fv-list") && document.getElementById("fv-download").hidden`, "a folder without Download");
         await page.key("Escape", "Escape", 27);
         expect(page.errors).toEqual([]);
@@ -123,7 +123,7 @@ export default [
       const { page } = ctx;
       const a = await freshSession(ctx), b = await freshSession(ctx);
       const open = `document.body.classList.contains("files-open")`;
-      const go = async (id: string) => { await page.eval(`openSession(${JSON.stringify(id)})`); await page.until(`current === ${JSON.stringify(id)}`, `session ${id}`); };
+      const go = async (id: string) => { await page.eval(`__piayn.openSession(${JSON.stringify(id)})`); await page.until(`__piayn.current === ${JSON.stringify(id)}`, `session ${id}`); };
       try {
         await page.eval(`(sessionStorage.removeItem("piayn.panels"), localStorage.removeItem("piayn.panels"))`);
         await go(a);
@@ -143,19 +143,19 @@ export default [
         // a reload on A: open again
         await page.eval(`window.__e2ePnl = 1`);
         await leave(page);
-        await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(a)} && ${open}`, "open in A after the reload");
+        await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof __piayn.current !== "undefined" && __piayn.current === ${JSON.stringify(a)} && ${open}`, "open in A after the reload");
         // 390 px: B closes it, A does not open it (it would cover the chat); its record stays
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`innerWidth === 390`, "390 px");
           await go(b);
           await page.until(`!${open}`, "closed in B at 390 px");
-          expect(await page.eval(`(openSession(${JSON.stringify(a)}), [current, ${open}])`)).toEqual([a, false]);
+          expect(await page.eval(`(__piayn.openSession(${JSON.stringify(a)}), [__piayn.current, ${open}])`)).toEqual([a, false]);
           expect(await page.eval(`PiaynLib.panelsGet(sessionStorage.getItem("piayn.panels"), null, ${JSON.stringify(a)})`)).toEqual({ f: 1 });
         } finally { await viewport(page, null); }
         expect(page.errors).toEqual([]);
       } finally {
-        try { await page.eval(`(() => { if (document.body.classList.contains("files-open")) closeFiles(false); sessionStorage.removeItem("piayn.panels"); localStorage.removeItem("piayn.panels"); })()`); } catch {}
+        try { await page.eval(`(() => { if (document.body.classList.contains("files-open")) __piayn.closeFiles(false); sessionStorage.removeItem("piayn.panels"); localStorage.removeItem("piayn.panels"); })()`); } catch {}
       }
     },
   },

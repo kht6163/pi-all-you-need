@@ -121,7 +121,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.eval(`openBg("all")`);
+      await page.eval(`__piayn.openBg("all")`);
       await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.activeElement === document.getElementById("bg-close")`, "the panel, Close focused");
       await tabStaysIn(page, "#bg-panel .bg-pnl");
       await page.key("Escape", "Escape", 27);

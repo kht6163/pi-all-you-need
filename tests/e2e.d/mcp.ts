@@ -141,7 +141,7 @@ export default [
       await page.eval(`${q('[data-ui-key="e:save"]')}.click()`);
       await page.until(`!document.querySelector(".smc-editing") && ${card}.querySelector(".smc-ap").dataset.state === "needed" && ${card}.textContent.includes(PiaynI18n.t("mcp.ap.again"))`, "changed: approve again");
       // the project view (the listbox by keyboard): off in this project, then on again
-      const pid = await page.eval<string>(`projects[0].id`);
+      const pid = await page.eval<string>(`__piayn.projects[0].id`);
       await page.eval(`${q('[data-ui-key="scope"]')}.click()`);
       await page.until(`!!document.querySelector(".smc-listbox") && document.activeElement.getAttribute("role") === "option" && document.activeElement.getAttribute("aria-selected") === "true"`, "the view listbox, the chosen view focused");
       // (Stage 3.7r) every option's name whole (the folder's path gives way first), the popup within the window

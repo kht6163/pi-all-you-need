@@ -101,7 +101,7 @@ export default [
       expect([kept?.v, Object.values(kept?.cards ?? {}).map((c: any) => [c.picked, c.other])]).toEqual([1, [[[["Postgres"], ["CLI"]], ["", "and the tests"]]]]);
       await page.eval(`window.__e2eAskReload = true`);
       await leave(page);
-      await page.until(`!window.__e2eAskReload && document.readyState === "complete" && current === ${JSON.stringify(sid)} && ${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 2`, "the card again after the reload", 15_000);
+      await page.until(`!window.__e2eAskReload && document.readyState === "complete" && __piayn.current === ${JSON.stringify(sid)} && ${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 2`, "the card again after the reload", 15_000);
       const pressed = `[...${CARD}.querySelectorAll('.ask-opt[aria-pressed="true"]')].map((b) => b.dataset.label)`;
       await page.until(`${pressed}.join() === "Postgres,CLI"`, "the picks are back");
       expect(await page.eval<string>(`${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input').value`)).toBe("and the tests");

@@ -24,7 +24,7 @@ const shown = `!document.getElementById("inc-sheet").hidden`;
 const key = (k: string) => `document.querySelector('#inc-body [data-inc-key="${k}"]')`;
 const more = `document.querySelector('#sessions .s-row.active .s-more')`;
 /** PR watch's group as drawn: its buttons' keys and whether its last line is the loading one. */
-const prwShape = `(() => { const g = document.querySelector('#inc-body [data-inc="prw"]'); return g && { keys: [...g.querySelectorAll("[data-inc-key]")].map((n) => n.dataset.incKey), loading: g.lastElementChild.textContent === t("inc.loading") }; })()`;
+const prwShape = `(() => { const g = document.querySelector('#inc-body [data-inc="prw"]'); return g && { keys: [...g.querySelectorAll("[data-inc-key]")].map((n) => n.dataset.incKey), loading: g.lastElementChild.textContent === PiaynI18n.t("inc.loading") }; })()`;
 const WAIT = { keys: [], loading: true };
 
 export default [
@@ -36,7 +36,7 @@ export default [
       const sid = await freshSession(ctx);
       const post = (path: string, body: unknown) => page.eval<any>(`fetch(${JSON.stringify(path)}, { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then(async (r) => ({ status: r.status, body: await r.json() }))`);
       const del = (path: string) => fetch(`${fragSrv.base}${path}`, { method: "DELETE", headers: { origin: fragSrv.base, "content-type": "application/json" } }).then((r) => r.status);
-      const pid = await page.eval<string>(`sessionList.find((s) => s.id === ${JSON.stringify(sid)}).projectId`);
+      const pid = await page.eval<string>(`__piayn.sessionList.find((s) => s.id === ${JSON.stringify(sid)}).projectId`);
       let other = "";
       const hooks: string[] = [];
       try {
@@ -63,11 +63,11 @@ export default [
           expect(["PR watch in the sheet's first frame", first]).toEqual(["PR watch in the sheet's first frame", WAIT]);
           await page.until(`${shown} && ${layers(1)} && document.getElementById("app").inert && !!${key("sched:1")} && !!document.querySelector('#inc-body [data-inc="hooks"] .inc-hook')`, "the sheet with its groups");
         };
-        await page.until(`!extSwitchesLoad`, "no GET of the switches under way");
+        await page.until(`!__piayn.extSwitchesLoad`, "no GET of the switches under way");
         const held = await holdRequests(page, "*/api/extensions*");
         try {
           // (one that began before the hold took hold ends: the sheet's own GET is then a held one, or joins one)
-          await poll("the switches' GET held or none under way", async () => held.ids.length > 0 || (await page.eval<boolean>(`!extSwitchesLoad`)));
+          await poll("the switches' GET held or none under way", async () => held.ids.length > 0 || (await page.eval<boolean>(`!__piayn.extSwitchesLoad`)));
           await open();
           await held.paused();
           expect(["PR watch while the switches are held back", await page.eval<unknown>(prwShape)]).toEqual(["PR watch while the switches are held back", WAIT]);

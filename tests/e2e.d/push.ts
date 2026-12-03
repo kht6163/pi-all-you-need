@@ -68,7 +68,7 @@ export default [
         // as GET /api/extensions answering after a page load would), the entry shows in the menu still open, and hides
         // again when it is turned off — no reopening (a list refresh landing now would close a row's menu: settled first)
         await page.until(`!!document.querySelector("#sessions .s-row.active .s-more")`, "the open session's row");
-        await page.eval(`refreshSessions()`);
+        await page.eval(`__piayn.refreshSessions()`);
         await page.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
         const entry = `document.querySelector('#session-menu [data-act="push"]')`;
         const menuOpen = `!document.getElementById("session-menu").hidden && document.getElementById("session-menu").__btn === document.querySelector("#sessions .s-row.active .s-more")`;

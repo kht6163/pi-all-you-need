@@ -21,7 +21,7 @@ export default [
       await freshSession(ctx);
       const fake = fakeOpenAI({ key: KEY });
       try {
-        await page.eval(`openSettings("providers")`);
+        await page.eval(`__piayn.openSettings("providers")`);
         await page.until(`${CARD} && ${CARD}.querySelector(".ep-add") && !${CARD}.querySelector(".ep-add").disabled`, "the endpoints card");
         expect(await page.eval<string>(`${CARD}.querySelector(".ep-title").textContent`)).toBe(await tr(page, "ep.title"));
         expect(await page.eval<boolean>(`document.getElementById("pv-card").nextElementSibling === ${CARD}`)).toBe(true);

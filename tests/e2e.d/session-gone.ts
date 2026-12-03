@@ -16,7 +16,7 @@ async function deleteElsewhere(base: string, sid: string): Promise<void> {
   expect(r.status).toBe(200);
 }
 /** The page has forgotten `sid`: not open, not in its lists. */
-const forgotten = (sid: string) => `current !== ${JSON.stringify(sid)} && !knownSessions().some((s) => s.id === ${JSON.stringify(sid)}) && location.hash !== ${JSON.stringify(`#${sid}`)}`;
+const forgotten = (sid: string) => `__piayn.current !== ${JSON.stringify(sid)} && !__piayn.knownSessions().some((s) => s.id === ${JSON.stringify(sid)}) && location.hash !== ${JSON.stringify(`#${sid}`)}`;
 /** From now on the page's requests are counted (resource timing: room for all of them; the time they count from). */
 const COUNT_FROM_NOW = `(performance.setResourceTimingBufferSize(5000), window.__e2eGoneT0 = performance.now())`;
 /** The page's requests for `sid`'s own endpoints started since COUNT_FROM_NOW (a stream opened before ends in the
@@ -36,7 +36,7 @@ export default [
         // a list asked now (the server lists the session) whose answer lands only after the page has forgotten it
         await page.eval(`(() => { const f0 = window.fetch, h = window.__e2eGoneHold = { on: true, held: [], f0, done: false };
           window.fetch = async (u, o) => { const r = await f0(u, o); if (h.on && String(u) === "/api/sessions") await new Promise((go) => h.held.push(go)); return r; };
-          refreshSessions().catch(() => {}).finally(() => { h.done = true; }); })()`);
+          __piayn.refreshSessions().catch(() => {}).finally(() => { h.done = true; }); })()`);
         await page.until(`window.__e2eGoneHold.held.length > 0`, "the list's answer held");
         await deleteElsewhere(ctx.fragSrv.base, sid);
         await page.until(forgotten(sid), "the deleted session forgotten (its `gone`)");
@@ -47,7 +47,7 @@ export default [
         expect(await page.eval<boolean>(forgotten(sid))).toBe(true);
         expect(await page.eval<string>(shown)).not.toBe(sid);
         await page.eval(unhold);
-        await page.until(`listOrder.taken === listOrder.asked`, "every held list taken");
+        await page.until(`__piayn.listOrder.taken === __piayn.listOrder.asked`, "every held list taken");
         await Bun.sleep(300); // (what an opening would ask starts at once: none may come)
         expect(await page.eval<string[]>(askedSince(sid))).toEqual([]);
         expect(await page.eval<boolean>(forgotten(sid))).toBe(true);
@@ -63,16 +63,16 @@ export default [
       const path = `/api/sessions/${sid}/changes`;
       try {
         // the opening's own count first (not held), then a look whose answer is held and a second ask meanwhile
-        await page.until(`changeLooks.size === 0`, "the opening's count done");
+        await page.until(`__piayn.changeLooks.size === 0`, "the opening's count done");
         await page.eval(COUNT_FROM_NOW);
         await page.eval(`(() => { const f0 = window.fetch, h = window.__e2eGoneHold = { on: true, held: [], f0 };
           window.fetch = async (u, o) => { const r = await f0(u, o); if (h.on && String(u) === ${JSON.stringify(path)}) await new Promise((go) => h.held.push(go)); return r; };
-          refreshChangeCount(${JSON.stringify(sid)}); refreshChangeCount(${JSON.stringify(sid)}); })()`);
-        await page.until(`window.__e2eGoneHold.held.length === 1 && changeLooks.get(${JSON.stringify(sid)}).again`, "a look held, asked again meanwhile");
+          __piayn.refreshChangeCount(${JSON.stringify(sid)}); __piayn.refreshChangeCount(${JSON.stringify(sid)}); })()`);
+        await page.until(`window.__e2eGoneHold.held.length === 1 && __piayn.changeLooks.get(${JSON.stringify(sid)}).again`, "a look held, asked again meanwhile");
         await deleteElsewhere(ctx.fragSrv.base, sid);
         await page.until(forgotten(sid), "the deleted session forgotten (its `gone`)");
         await page.eval(unhold);
-        await page.until(`changeLooks.size === 0`, "the held look done");
+        await page.until(`__piayn.changeLooks.size === 0`, "the held look done");
         await Bun.sleep(300);
         expect(await page.eval<string[]>(askedSince(sid))).toEqual([path]); // (the held look only)
         expect(page.errors).toEqual([]);

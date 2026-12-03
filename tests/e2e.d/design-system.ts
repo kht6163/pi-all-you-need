@@ -75,8 +75,8 @@ export default [
       writeFileSync(file, `<!doctype html><title>sys page</title><h1 data-pid="t">Hello</h1>`);
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
-        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} }, ${JSON.stringify(sid)})`);
-        await page.until(`${shown} && ${frame} && ${layers(1)} && typeof dsn === "object" && !!dsn && !!dsn.system`, "the canvas with the design and the system read");
+        await page.eval(`__piayn.App.design.open({ path: ${JSON.stringify(file)} }, ${JSON.stringify(sid)})`);
+        await page.until(`${shown} && ${frame} && ${layers(1)} && typeof __piayn.dsn === "object" && !!__piayn.dsn && !!__piayn.dsn.system`, "the canvas with the design and the system read");
         // the picker: "Design system" first, a line, then the design
         await page.eval(`document.querySelector('#design [data-ui-key="dsn-pick"]').click()`);
         await page.until(`document.querySelectorAll('#design .smc-listbox [role="option"]').length === 2`, "the picker's rows");
@@ -149,8 +149,8 @@ export default [
       const none = await tr(page, "design.sys.edit.none", { mode: await tr(page, "design.sys.modeDefault") });
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
-        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
-        await page.until(`${view} && !!dsn.sysState && !!dsn.sysState.base && !!document.querySelector('#dss [data-act="dse-edit"]')`, "the System view with Edit");
+        await page.eval(`__piayn.App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.until(`${view} && !!__piayn.dsn.sysState && !!__piayn.dsn.sysState.base && !!document.querySelector('#dss [data-act="dse-edit"]')`, "the System view with Edit");
         await page.eval(`document.querySelector('#dss [data-act="dse-edit"]').click()`);
         await page.until(`${view}.dataset.edit === "on" && !!${field("default|color.brand")}`, "the edit fields");
         expect(await page.eval(`[${field("default|color.brand")}.value, ${field("default|space.s")}.value, ${field("default|color.text")}.value, document.querySelector('#dss [data-token="color.brand"] input[type=color]').value, !!document.querySelector('#dss [data-token="font.bold"] .smc-select'), ${status}]`))
@@ -201,7 +201,7 @@ export default [
         await page.until(`window.innerWidth > 900 && !document.getElementById("sidebar").inert && ${view} && ${view}.dataset.edit === "on"`, "back to the desktop width");
         // Save: the files in place (every other byte as it was), dark's token added under its groups; the bar empty again
         await page.eval(`document.querySelector('#dse-bar [data-act="dse-save"]').click()`);
-        await page.until(`!!dsn.sysState && dsn.sysState.system.tokens.find((t) => t.name === "color.brand").modes.default.css === "#ff0000" && ${status} === ${JSON.stringify(await tr(page, "design.sys.edit.none", { mode: "dark" }))}`, "saved");
+        await page.until(`!!__piayn.dsn.sysState && __piayn.dsn.sysState.system.tokens.find((t) => t.name === "color.brand").modes.default.css === "#ff0000" && ${status} === ${JSON.stringify(await tr(page, "design.sys.edit.none", { mode: "dark" }))}`, "saved");
         expect(readFileSync(join(dir, "tokens.json"), "utf8")).toBe(base.replace('"$value": "#1a73e8"', '"$value": "#ff0000"').replace('"$value": "2rem"', '"$value": "3rem"').replace('"$value": 700', '"$value": 600'));
         expect(JSON.parse(readFileSync(join(dir, "tokens.dark.json"), "utf8")).color).toEqual({ ink: { $value: "#f5f5f5" }, paper: { $value: "#121212" }, brand: { $value: "#00ff00" } });
         // Done leaves the edit (Edit comes back)
@@ -209,8 +209,8 @@ export default [
         await page.until(`${view}.dataset.edit === "off" && !!document.querySelector('#dss [data-act="dse-edit"]')`, "Done");
         // a reload: the System view shows the saved values (default and dark)
         await leave(page);
-        await page.until(`document.readyState === "complete" && typeof current === "string" && current === ${JSON.stringify(sid)}`, "the session after the reload");
-        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.until(`document.readyState === "complete" && typeof __piayn.current === "string" && __piayn.current === ${JSON.stringify(sid)}`, "the session after the reload");
+        await page.eval(`__piayn.App.design.open({ system: true }, ${JSON.stringify(sid)})`);
         await page.until(`${view} && ${view}.dataset.edit === "off" && ${swatch("color.brand")} === "rgb(255, 0, 0)"`, "the saved value after the reload");
         expect(await page.eval(`document.querySelector('#dss [data-token="space.l"] .dss-v').textContent`)).toBe("3rem");
         await page.eval(`document.querySelector('#dss [data-ui-key="dss-mode:dark"]').click()`);
@@ -239,7 +239,7 @@ export default [
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
         // no system: the view says what one is and offers the scan
-        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.eval(`__piayn.App.design.open({ system: true }, ${JSON.stringify(sid)})`);
         await page.until(`${view} && ${view}.classList.contains("dss-blank") && !!document.querySelector('#dss [data-act="dss-scan"]')`, "the way to a system");
         expect(await page.eval(`[document.querySelector('#design [data-ui-key="dsn-pick"] .smc-select-value').textContent, document.querySelector("#dss .dss-empty-none").textContent]`))
           .toEqual([await tr(page, "design.sys.row"), await tr(page, "design.sys.none")]);
@@ -253,7 +253,7 @@ export default [
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(TOKENS, null, 2)}\n`);
         writeFileSync(join(dir, "tokens.dark.json"), `${JSON.stringify(DARK, null, 2)}\n`);
-        await page.eval(`dsnLoad()`);
+        await page.eval(`__piayn.dsnLoad()`);
         await page.until(`${view} && !${view}.classList.contains("dss-blank") && !!document.querySelector('#dss [data-act="dse-edit"]')`, "the system and Edit");
         await click('#dss [data-act="dse-edit"]');
         await page.until(`${view}.dataset.edit === "on"`, "editing");
@@ -308,7 +308,7 @@ export default [
         await click('#dse-add [data-act="dse-add-cancel"]');
         // Save: the files
         await page.eval(`document.querySelector('#dse-bar [data-act="dse-save"]').click()`);
-        await page.until(`!!dsn.sysState && dsn.sysState.system.tokens.some((t) => t.name === "color.primary") && !document.querySelector('#dss .dse-chip')`, "saved");
+        await page.until(`!!__piayn.dsn.sysState && __piayn.dsn.sysState.system.tokens.some((t) => t.name === "color.primary") && !document.querySelector('#dss .dse-chip')`, "saved");
         const doc = JSON.parse(readFileSync(join(dir, "tokens.json"), "utf8")), dk = JSON.parse(readFileSync(join(dir, "tokens.dark.json"), "utf8"));
         expect([Object.keys(doc.color), doc.color.accent, doc.color.primary, doc.space, dk.color.accent]).toEqual([["$type", "ink", "paper", "text", "primary", "accent"], { $value: "#ff8800" }, { $value: "#1a73e8" }, { $type: "dimension", s: { $value: "8px" } }, { $value: "#0088ff" }]);
         expect(page.errors).toEqual([]);
@@ -344,7 +344,7 @@ export default [
       const save = `document.querySelector('#dse-bar [data-act="dse-save"]')`;
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
-        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.eval(`__piayn.App.design.open({ system: true }, ${JSON.stringify(sid)})`);
         await page.until(`${view} && !!document.querySelector('#dss [data-token="line.thin"]')`, "the System view with composites");
         expect(await page.eval(`[...document.querySelectorAll("#dss .dss-sec")].map((s) => s.dataset.sec + ":" + (s.querySelector(".dss-n") ? s.querySelector(".dss-n").textContent : ""))`))
           .toEqual(["colors:5", "type:3", "space:2", "borders:2", "shadows:1", "motion:2", "problems:1"]);
@@ -384,7 +384,7 @@ export default [
         await page.until(`!!document.querySelector('#dss [data-token="line.focus"]') && ${cs("line.focus", ".dss-border", "borderTopColor")} === "rgb(26, 115, 232)"`, "the border added");
         // Save: the composites written whole, their members in the file's order
         await page.eval(`${save}.click()`);
-        await page.until(`!!dsn.sysState && dsn.sysState.system.tokens.some((t) => t.name === "line.focus") && !document.querySelector('#dss .dse-chip')`, "saved");
+        await page.until(`!!__piayn.dsn.sysState && __piayn.dsn.sysState.system.tokens.some((t) => t.name === "line.focus") && !document.querySelector('#dss .dse-chip')`, "saved");
         const doc = JSON.parse(readFileSync(join(dir, "tokens.json"), "utf8"));
         expect([doc.line, doc.grad.brand.$value, doc.type.body.$value, doc.anim.fade.$value]).toEqual([
           { thin: { $type: "border", $value: { width: "3px", style: "{stroke.dash}", color: "{color.ink}" } }, focus: { $type: "border", $value: { width: "2px", style: "solid", color: "{color.brand}" } } },
@@ -415,8 +415,8 @@ export default [
       const rs = `document.getElementById("dss-rs")`;
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
-        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
-        await page.until(`${view} && !!dsn.sysState && !!document.querySelector('#dss [data-act="dss-resync"]')`, "the System view with Resync");
+        await page.eval(`__piayn.App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.until(`${view} && !!__piayn.dsn.sysState && !!document.querySelector('#dss [data-act="dss-resync"]')`, "the System view with Resync");
         await page.eval(`document.querySelector('#dss [data-act="dss-resync"]').click()`);
         await page.until(`${rs} && ${rs}.getAttribute("aria-busy") === "false" && !!${rs}.querySelector(".dss-rs-add")`, "the resync panel");
         const items = (cls: string) => `[...${rs}.querySelectorAll(".${cls} li")].map((li) => li.textContent)`;

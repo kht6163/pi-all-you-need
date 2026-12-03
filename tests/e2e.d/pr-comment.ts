@@ -94,7 +94,7 @@ export default [
       // (Stage 6.6l) the session idle and the Changes count the page asked for after its last run (a tool call ended:
       // app.d/changes.js refreshChangeCount) answered first: removing the project kills that look's git, answered 500
       // ("git status failed: "), a console error that failed the next module's first step (push; wave 6.5 and here)
-      await page.until(`!(lastState && lastState.busy) && changeLooks.size === 0`, "the session idle, the page's Changes count done");
+      await page.until(`!(__piayn.lastState && __piayn.lastState.busy) && __piayn.changeLooks.size === 0`, "the session idle, the page's Changes count done");
       const H = { origin: ctx.fragSrv.base, "content-type": "application/json" };
       expect((await fetch(`${ctx.fragSrv.base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H, body: "{}" })).status).toBe(200);
       expect((await fetch(`${ctx.fragSrv.base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H, body: "{}" })).status).toBe(200);

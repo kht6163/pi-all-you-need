@@ -1,33 +1,47 @@
-// (Stage 8.1i, D416) The browser e2e steps stay independent of how the page is built: what they run in the page (the
-// string and template literals of tests/e2e.d/*.ts and tests/helpers/e2e.ts, read with the TypeScript compiler, a
-// template's substitutions standing in as one name) never puts a field's value by assigning `.value` (React's
-// controlled input does not see it: setValue / setValueAt in tests/helpers/e2e.ts).
+// (Stages 8.1i-8.1j, D416) The browser e2e steps stay independent of how the page is built. What they run in the page
+// (the string and template literals of tests/e2e.d/*.ts and tests/helpers/e2e.ts, read with the TypeScript compiler, a
+// template's substitutions standing in as same-length names) never
+//  - puts a field's value by assigning `.value` (React's controlled input does not see it: setValue / setValueAt in
+//    tests/helpers/e2e.ts), nor
+//  - names one of the app's own top-level names (public/app.js and app.d, a classic script's shared scope: gone once the
+//    frontend is a bundle) other than through window.__piayn (public/app.d/x-piayn-window.js), the steps' one window.
+// tests/e2e.test.ts is kept as it is and not read; tests/helpers/e2e-suite.ts's zz-e2e fragments are app code, not steps.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 
 const ROOT = join(import.meta.dir, "..");
-/** The files whose strings run in the page: the e2e modules and their helper (not tests/e2e.test.ts, kept as it is). */
+/** The files whose strings run in the page: the e2e modules and their helper. */
 const FILES = [...readdirSync(join(ROOT, "tests/e2e.d")).filter((f) => /^[a-z0-9][a-z0-9-]*\.ts$/.test(f)).sort().map((f) => `tests/e2e.d/${f}`), "tests/helpers/e2e.ts"];
 
-/** One string of a file as page code: its text, `__S__` for each substitution, and the line it starts on. */
-type Code = { file: string; line: number; code: string };
-function codes(file: string): Code[] {
-  const sf = ts.createSourceFile(file, readFileSync(join(ROOT, file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+/**
+ * One string of a file as page code: its raw text (a template's `${...}` replaced by a name of the same length), the
+ * line it starts on, and whether it is the page expression itself (the first argument of `.eval(` / `.until(`).
+ */
+type Code = { file: string; line: number; code: string; direct: boolean };
+function codes(file: string, src = readFileSync(join(ROOT, file), "utf8")): Code[] {
+  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: Code[] = [];
-  const at = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+  const direct = (n: ts.Node) => ts.isCallExpression(n.parent) && n.parent.arguments[0] === n && ts.isPropertyAccessExpression(n.parent.expression) && ["eval", "until"].includes(n.parent.expression.name.text);
   const visit = (n: ts.Node): void => {
-    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) out.push({ file, line: at(n), code: n.text });
+    const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) out.push({ file, line, code: n.getText(sf).slice(1, -1), direct: direct(n) });
     else if (ts.isTemplateExpression(n)) {
-      out.push({ file, line: at(n), code: n.head.text + n.templateSpans.map((s) => " __S__ " + s.literal.text).join("") });
+      const start = n.getStart(sf) + 1;
+      let code = src.slice(start, n.getEnd() - 1);
+      for (const s of n.templateSpans) {
+        const a = s.expression.getFullStart() - 2 - start, b = s.literal.getStart(sf) + 1 - start;
+        code = code.slice(0, a) + "__S" + "_".repeat(Math.max(0, b - a - 3)) + code.slice(b);
+      }
+      out.push({ file, line, code, direct: direct(n) });
       for (const s of n.templateSpans) visit(s.expression);
     } else ts.forEachChild(n, visit);
   };
   visit(sf);
   return out;
 }
-const ALL = FILES.flatMap(codes);
+const ALL = FILES.flatMap((f) => codes(f));
 
 /** The tokens of `code` (scanned as JS: strings, comments and regular expressions in it stay single tokens). */
 function tokens(code: string): { kind: ts.SyntaxKind; text: string }[] {
@@ -37,10 +51,69 @@ function tokens(code: string): { kind: ts.SyntaxKind; text: string }[] {
   return out;
 }
 
+/** The top-level names an app script declares (functions, classes, let/const/var with their destructured names). */
+function topNames(src: string): string[] {
+  const sf = ts.createSourceFile("x.js", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const out: string[] = [];
+  const add = (n: ts.BindingName) => { if (ts.isIdentifier(n)) out.push(n.text); else for (const e of n.elements) if (!ts.isOmittedExpression(e)) add(e.name); };
+  for (const st of sf.statements) {
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) out.push(st.name.text);
+    else if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) add(d.name);
+  }
+  return out;
+}
+const WINDOW = "public/app.d/x-piayn-window.js";
+const appFiles = () => {
+  try { return ["public/app.js", ...readdirSync(join(ROOT, "public/app.d")).filter((f) => f.endsWith(".js")).map((f) => `public/app.d/${f}`)]; } catch { return []; }
+};
+/** window.__piayn's keys (its getters). */
+const KEYS = [...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\)/gm)].map((m) => m[1]!);
+/** The names a step must not use bare: the app's top-level names (while it is a classic script) and __piayn's keys. */
+const NAMES = new Set([...appFiles().flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...KEYS]);
+
+/**
+ * The app names `code` uses as free references, when it parses as JS (a fragment that does not parse is not read).
+ * Not counted: a property name, a name declared in the code itself, a word inside a CSS selector or a path
+ * (`#pip-text`, `${base}/api/projects`), a lowercase word that is the whole code of a string that is not itself the
+ * page expression (an id, a dictionary key, an action: "text", "stop.withQueue"), a lowercase word assigned to a
+ * property (`user.name=t`, a git option). camelCase names always count.
+ */
+function bare(c: Pick<Code, "code" | "direct">, names: Set<string> = NAMES): string[] {
+  const js = ts.createSourceFile("x.js", c.code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  if ((js as any).parseDiagnostics?.length) return [];
+  const local = new Set<string>();
+  const decl = (b: ts.BindingName) => { if (ts.isIdentifier(b)) local.add(b.text); else for (const e of b.elements) if (!ts.isOmittedExpression(e)) decl(e.name); };
+  const w1 = (x: ts.Node) => { if (ts.isVariableDeclaration(x) || ts.isParameter(x)) decl(x.name); if ((ts.isFunctionDeclaration(x) || ts.isFunctionExpression(x)) && x.name) local.add(x.name.text); ts.forEachChild(x, w1); };
+  w1(js);
+  const out: string[] = [];
+  const w2 = (x: ts.Node) => {
+    if (ts.isIdentifier(x) && names.has(x.text) && !local.has(x.text)) {
+      const p = x.parent;
+      const isName = (ts.isPropertyAccessExpression(p) && p.name === x) || (ts.isPropertyAssignment(p) && p.name === x) || (ts.isMethodDeclaration(p) && p.name === x) || ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p);
+      if (!isName && countable(x, js, c.direct)) out.push(x.text);
+    }
+    ts.forEachChild(x, w2);
+  };
+  w2(js);
+  return out;
+}
+function countable(x: ts.Identifier, js: ts.SourceFile, direct: boolean): boolean {
+  let top: ts.Node = x; // x, or the x.y / x[...] chain it heads
+  while ((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent)) && top.parent.expression === top) top = top.parent;
+  for (let n: ts.Node = x; n !== js; n = n.parent) if (ts.isBinaryExpression(n) && [ts.SyntaxKind.MinusToken, ts.SyntaxKind.SlashToken].includes(n.operatorToken.kind)) return false;
+  if (/[A-Z]/.test(x.text)) return true;
+  const st = js.statements;
+  if (!direct && st.length === 1 && ts.isExpressionStatement(st[0]!) && st[0]!.expression === top && /^[\w$.]+$/.test(top.getText(js))) return false;
+  const p = top.parent;
+  if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right === top && ts.isPropertyAccessExpression(p.left)) return false;
+  return true;
+}
+
 describe("e2e page code (D416)", () => {
   test("the modules' strings are read (the scan is not empty)", () => {
     expect(FILES.length).toBeGreaterThan(50);
     expect(ALL.some((c) => c.code.includes("document.getElementById"))).toBe(true);
+    expect(ALL.filter((c) => c.direct).length).toBeGreaterThan(500);
   });
 
   test("no field value is put by assigning .value (setValue / setValueAt)", () => {
@@ -54,8 +127,43 @@ describe("e2e page code (D416)", () => {
     expect(bad).toEqual([]);
   });
 
-  test("the check sees an assignment (the scan works on a known bad string)", () => {
+  test("no app name is used bare: only through window.__piayn", () => {
+    expect(NAMES.size).toBeGreaterThan(KEYS.length);
+    const bad = ALL.flatMap((c) => bare(c).map((n) => `${c.file}:${c.line} ${n}`));
+    expect(bad).toEqual([]);
+  });
+
+  test("window.__piayn holds what the steps use and nothing else: each key used as __piayn.<key>, each a name the app declares", () => {
+    const used = new Set(ALL.flatMap((c) => [...c.code.matchAll(/\b__piayn\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]!)));
+    expect(KEYS.length).toBeGreaterThan(20);
+    expect(KEYS.filter((k) => !used.has(k))).toEqual([]);
+    expect([...used].filter((k) => !KEYS.includes(k))).toEqual([]);
+    const declared = new Set(appFiles().filter((f) => f !== WINDOW).flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))));
+    if (declared.size) expect(KEYS.filter((k) => !declared.has(k))).toEqual([]);
+  });
+
+  test("the checks see what they look for (known strings)", () => {
     const t = tokens(`(() => { const x = document.getElementById("text"); x.value = "a"; })()`);
     expect(t.some((x, i) => x.text === "value" && t[i - 1]?.kind === ts.SyntaxKind.DotToken && t[i + 1]?.kind === ts.SyntaxKind.EqualsToken)).toBe(true);
+    const names = new Set(["current", "refreshSessions", "busy", "text", "t", "projects", "lastState"]);
+    const seen = (code: string, direct = false) => bare({ code, direct }, names);
+    expect(seen(`(() => { refreshSessions(); return current === "x"; })()`)).toEqual(["refreshSessions", "current"]);
+    expect(seen(`busy`, true)).toEqual(["busy"]);
+    expect(seen(`lastState`)).toEqual(["lastState"]);
+    expect(seen(`!busy && lastState.items.length`)).toEqual(["busy", "lastState"]);
+    expect(seen(`({ current })`)).toEqual(["current"]);
+    expect(seen(`t("hook.saved")`)).toEqual(["t"]);
+    // not counted
+    expect(seen(`__piayn.current === "x" && __piayn.refreshSessions()`)).toEqual([]);
+    expect(seen(`text`)).toEqual([]);
+    expect(seen(`#pip-text`)).toEqual([]);
+    expect(seen(`__S__/api/projects`)).toEqual([]);
+    expect(seen(`user.name=t`)).toEqual([]);
+    expect(seen(`(() => { const current = 1; return current; })()`)).toEqual([]);
+    expect(seen(`document.querySelector("[aria-current]").current`)).toEqual([]);
+    expect(seen(`the current session`)).toEqual([]); // (does not parse: a step's name)
+    // a template's substitutions keep the positions: the names after them are found
+    const [c] = codes("x.ts", "const a = 1; page.eval(`${a} && current`);");
+    expect([c!.direct, bare(c!, names)]).toEqual([true, ["current"]]);
   });
 });

@@ -118,7 +118,7 @@ export default [
       await page.until(`document.getElementById("confirm").hidden && ${layers(0)} && document.activeElement === ${row(lead)}.querySelector(".s-more")`, "cancelled, the focus back on the row's ⋯");
       // (Stage 4.7v, D235) the list drawn again (the member's and the subagent's answers and titles do it; under load they
       // landed after the focus came back and left it on <body>): the new row's ⋯ has it
-      const kept = await page.eval<boolean>(`(() => { const b = document.activeElement; renderSessions(); return b !== document.activeElement && document.activeElement === ${row(lead)}.querySelector(".s-more"); })()`);
+      const kept = await page.eval<boolean>(`(() => { const b = document.activeElement; __piayn.renderSessions(); return b !== document.activeElement && document.activeElement === ${row(lead)}.querySelector(".s-more"); })()`);
       expect(kept).toBe(true);
       expect(await page.eval(`fetch("/api/sessions/${lead}/state").then((r) => r.status)`)).toBe(200);
       expect(page.errors).toEqual([]);
@@ -170,7 +170,7 @@ export default [
         // search: a member whose lead does not match is top level (with its mark), no toggle; a matching lead nests them
         // and the fold is ignored while searching
         expect(await postFromPage(page, `/api/sessions/${lead}/rename`, { title: "e2e-tree-lead" })).toBe(200);
-        await page.eval(`refreshSessions()`);
+        await page.eval(`__piayn.refreshSessions()`);
         await page.until(`${row(lead)} && ${row(lead)}.querySelector("a.session").dataset.title === "e2e-tree-lead"`, "the lead renamed");
         await search("e2e-tree-a");
         await page.until(`${row(a)} && !${row(a)}.dataset.depth && ${row(a)}.querySelector("svg.s-team:not(.lead)") && !${row(lead)} && !document.querySelector("#sessions .st-toggle")`, "the member alone at top level");

@@ -15,11 +15,11 @@ const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
   items.push({ type: "assistant", text: "answer " + i + " " + "word ".repeat(40 + (i % 7) * 40) + (i === 20 ? " lvneedle" : ""), entryId: 1001 + 2 * i });
 } return items; })()`;
 /** Only states marked e2eLV are drawn from here on (the session's own late ones would draw its real, empty log). */
-const ONLY_MINE = `(() => { const real = render; render = function (state, cached) { if (state && state.e2eLV) return real(state, cached); window.__e2eLVDropped = (window.__e2eLVDropped || 0) + 1; }; })()`;
-const DRAW = (earlier = false) => `render({ ...lastState, items: ${ITEMS}, busy: false, live: null, earlier: ${earlier}, e2eLV: true })`;
+const ONLY_MINE = `(() => { const real = __piayn.render; __piayn.render = function (state, cached) { if (state && state.e2eLV) return real(state, cached); window.__e2eLVDropped = (window.__e2eLVDropped || 0) + 1; }; })()`;
+const DRAW = (earlier = false) => `__piayn.render({ ...__piayn.lastState, items: ${ITEMS}, busy: false, live: null, earlier: ${earlier}, e2eLV: true })`;
 /** How far the log is from its end (px), and whether it follows. */
-const GAP = `(() => { const l = document.getElementById("log"); return { gap: Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), stick }; })()`;
-const AT_END = `(() => { const l = document.getElementById("log"); return { end: l.scrollHeight - l.scrollTop - l.clientHeight < 2, stick }; })()`;
+const GAP = `(() => { const l = document.getElementById("log"); return { gap: Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), stick: __piayn.stick }; })()`;
+const AT_END = `(() => { const l = document.getElementById("log"); return { end: l.scrollHeight - l.scrollTop - l.clientHeight < 2, stick: __piayn.stick }; })()`;
 const FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))`;
 /** The last item grows by a long paragraph, as an image or a diagram does when it loads. */
 const GROW = `(() => { const p = document.createElement("p"); p.textContent = "grown ".repeat(1500); document.querySelector("#col > [data-key]:last-child").append(p); })()`;
@@ -31,7 +31,7 @@ const MIXED = `(() => { const items = [], fence = "\\u0060\\u0060\\u0060"; for (
   if (i % 4 === 2) for (let k = 0; k < 3; k++) items.push({ type: "tool", id: "t" + i + "-" + k, name: "read", args: { path: "src/f" + k + ".ts" }, status: "done", output: "line\\n".repeat(5 + k), entryId: e + 2 + k });
   if (i % 4 === 3) items.push({ type: "tool", id: "b" + i, name: "bash", args: { command: "ls -la" }, status: "done", output: "a\\nb\\nc", entryId: e + 5 });
   items.push({ type: "assistant", text: "answer " + i + "\\n\\n- one\\n- two\\n\\n| a | b |\\n|---|---|\\n| 1 | 2 |\\n\\n" + fence + "js\\nconst x = " + i + ";\\n" + fence + "\\n\\n" + "word ".repeat(20 + (i % 5) * 30), entryId: e + 6 });
-} render({ ...lastState, items, busy: false, live: null, earlier: false, e2eLV: true }); })()`;
+} __piayn.render({ ...__piayn.lastState, items, busy: false, live: null, earlier: false, e2eLV: true }); })()`;
 /**
  * The parts of the items in view, each against its item's box (with the item's size), as drawn now and with every item
  * drawn (#log.log-drawn: no containment), and the items' content-visibility in each case.
@@ -56,20 +56,20 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(ONLY_MINE);
       await page.eval(DRAW());
       await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400`, "the 400 items");
       // (Stage 5.7q) the items near the end are drawn after the state's scroll: the log comes to its end as they are
       // (the items are laid out at the frames after the drawing: the end is read once they were, twice in a row)
-      const END = `(() => { const l = document.getElementById("log"); return stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2; })()`;
+      const END = `(() => { const l = document.getElementById("log"); return __piayn.stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2; })()`;
       await page.until(END, "the log at its end, following", 3000);
       await page.eval(FRAMES);
       await page.until(END, "the log at its end, following, a frame later", 3000);
       // grown later, no state: followed (the log's ResizeObserver; before 5.7p it stayed where the state put it). Its
       // scroll events are noted for the failure's message (a frame's order is the browser's)
       await page.eval(`(() => { const l = document.getElementById("log"); window.__e2eLVScrolls = [];
-        l.addEventListener("scroll", () => window.__e2eLVScrolls.push([Math.round(l.scrollTop), Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), stick, Math.round(performance.now() - logTouchedAt)])); })()`);
+        l.addEventListener("scroll", () => window.__e2eLVScrolls.push([Math.round(l.scrollTop), Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), __piayn.stick, Math.round(performance.now() - logTouchedAt)])); })()`);
       await page.eval(GROW);
       await page.eval(FRAMES);
       try { await page.until(END, "the grown end followed", 2000); }
@@ -77,19 +77,19 @@ export default [
       // a hand in the log: its time is taken; within 500 ms of one, a growth is not followed; later it is again
       await page.eval(`document.getElementById("log").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
       expect(await page.eval<number>(`performance.now() - logTouchedAt`)).toBeLessThan(5000);
-      await page.eval(`logTouchedAt = performance.now() + 60000`); // (just touched, whatever the load: no clock in the check)
+      await page.eval(`__piayn.logTouchedAt = performance.now() + 60000`); // (just touched, whatever the load: no clock in the check)
       await page.eval(GROW);
       await page.eval(FRAMES);
       expect((await page.eval<any>(GAP)).gap).toBeGreaterThan(100);
-      await page.eval(`logTouchedAt = -Infinity`);
+      await page.eval(`__piayn.logTouchedAt = -Infinity`);
       await page.eval(GROW);
       await page.eval(FRAMES);
       expect(await page.eval<any>(AT_END)).toEqual({ end: true, stick: true });
       // scrolled to the top: not following; Jump to latest (smooth) lands at the end and follows again
       await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
-      await page.until(`!stick && !document.getElementById("jump-latest").hidden`, "Jump to latest shown");
+      await page.until(`!__piayn.stick && !document.getElementById("jump-latest").hidden`, "Jump to latest shown");
       await page.eval(`document.getElementById("jump-latest").click()`);
-      await page.until(`(() => { const l = document.getElementById("log"); return stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2 && !l.classList.contains("log-drawn"); })()`, "at the end, following, every item drawn no more", 5000);
+      await page.until(`(() => { const l = document.getElementById("log"); return __piayn.stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2 && !l.classList.contains("log-drawn"); })()`, "at the end, following, every item drawn no more", 5000);
       expect(page.errors).toEqual([]);
     },
   },
@@ -99,14 +99,14 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(ONLY_MINE);
       await page.eval(DRAW());
       await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400`, "the 400 items");
       await page.eval(FRAMES);
       const key = await page.eval<string>(`document.querySelector('#col > [data-eid="1041"]').dataset.key`);
       // (the server found it: its match, as runFind keeps it; findGo places it)
-      const go = `(() => { openFind(); Object.assign(find, { sid: current, q: "lvneedle", matches: [{ entryId: 1041, type: "assistant", n: 0 }], total: 1, i: -1 }); return findGo(0, false); })()`;
+      const go = `(() => { __piayn.openFind(); Object.assign(__piayn.find, { sid: __piayn.current, q: "lvneedle", matches: [{ entryId: 1041, type: "assistant", n: 0 }], total: 1, i: -1 }); return __piayn.findGo(0, false); })()`;
       // the scroll at rest: the same place for 10 frames in a row (a smooth scroll moves every frame), at most 5 s
       const settled = `new Promise((r) => { const l = document.getElementById("log"); let last = -1, same = 0; setTimeout(() => r(false), 5000);
         const f = () => { same = l.scrollTop === last ? same + 1 : 0; last = l.scrollTop; if (same >= 10 && !l.classList.contains("log-drawn")) r(true); else requestAnimationFrame(f); }; requestAnimationFrame(f); })`;
@@ -119,7 +119,7 @@ export default [
           await page.until(`document.querySelector('#col > [data-key="${key}"]').dataset.find === "1"`, "the match marked");
           expect([reduce, await page.eval<boolean>(settled)]).toEqual([reduce, true]);
           expect([reduce, Math.abs(await page.eval<number>(OFF_CENTER(key))) < 4]).toEqual([reduce, true]);
-          await page.eval(`closeFind(false)`);
+          await page.eval(`__piayn.closeFind(false)`);
         }
       } finally {
         await page.send("Emulation.setEmulatedMedia", { features: [] });
@@ -133,7 +133,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(ONLY_MINE);
       // the history's page: 60 earlier items (the server's GET /history answer, made up in the page for this session)
       await page.eval(`(() => { const real = window.fetch; window.__e2eLVFetch = real;
@@ -142,7 +142,7 @@ export default [
           { headers: { "content-type": "application/json" } })) : real(u, o); })()`);
       try {
         for (const anchor of ["auto", "none"]) {
-          await page.eval(`(() => { resetEarlier(current); document.getElementById("log").style.overflowAnchor = "${anchor}"; })()`);
+          await page.eval(`(() => { __piayn.resetEarlier(__piayn.current); document.getElementById("log").style.overflowAnchor = "${anchor}"; })()`);
           await page.eval(DRAW(true));
           await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400 && !document.getElementById("earlier-btn").hidden`, "the items and Load earlier");
           // read near item 100: scrolled there (not following), its place against the log's top noted once drawn
@@ -151,9 +151,9 @@ export default [
           await page.eval(FRAMES);
           const top = `document.querySelector('#col > [data-eid="1100"]').getBoundingClientRect().top - document.getElementById("log").getBoundingClientRect().top`;
           const before = await page.eval<number>(top);
-          expect(await page.eval<boolean>(`stick`)).toBe(false);
+          expect(await page.eval<boolean>(`__piayn.stick`)).toBe(false);
           await page.eval(`document.getElementById("earlier-btn").click()`);
-          await page.until(`document.querySelectorAll("#hist > [data-key]").length >= 60 && !earlier.loading`, "the earlier items in #hist");
+          await page.until(`document.querySelectorAll("#hist > [data-key]").length >= 60 && !__piayn.earlier.loading`, "the earlier items in #hist");
           await page.eval(FRAMES);
           expect([anchor, Math.abs((await page.eval<number>(top)) - before) < 2]).toEqual([anchor, true]);
         }
@@ -169,7 +169,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(ONLY_MINE);
       await page.eval(MIXED);
       await page.until(`document.querySelectorAll("#col > .tool-group").length >= 5 && !!document.querySelector("#col > details.reasoning")`, "every kind of row");

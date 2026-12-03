@@ -53,7 +53,7 @@ export default [
       // nothing loads before an answer has math or a diagram (a fresh page: freshSession navigates)
       expect(await page.eval<boolean[]>(`[!!window.katex, !!document.querySelector('link[href^="/vendor/"], script[src^="/vendor/"], iframe.render-frame')]`)).toEqual([false, false]);
       await submit(page, MESSAGE);
-      await page.until(`!busy && ${ANSWER}`, "the answer");
+      await page.until(`!__piayn.busy && ${ANSWER}`, "the answer");
       await page.until(`(() => { const a = ${ANSWER}; return a && a.querySelectorAll(".md-math-on").length === 4; })()`, "the math set", 20_000);
       const math = await page.eval<any>(`(() => {
         const a = ${ANSWER};
@@ -103,13 +103,13 @@ export default [
       const source = "graph LR\n  K[kept] --> R[reload]";
       await submit(page, `a diagram to keep\n\n\`\`\`mermaid\n${source}\n\`\`\``); // (the stub's echo starts with its own words: the fence on a line of its own)
       const IMG = `(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1); const img = a && a.querySelector('.codeblock[data-render="mermaid"] .cb-render img'); return img && img.complete && img.naturalWidth > 100 ? img : null; })()`;
-      await page.until(`!busy && ${IMG}`, "the diagram drawn", 40_000);
-      const key = JSON.stringify(`${await page.eval<string>("renderTheme()")}\n${source}`);
-      await poll("the diagram kept on the device", () => page.eval<boolean>(`dcDiagram(${key}).then((s) => typeof s === "string" && s.startsWith("<svg"))`), { ms: 10_000 });
+      await page.until(`!__piayn.busy && ${IMG}`, "the diagram drawn", 40_000);
+      const key = JSON.stringify(`${await page.eval<string>("__piayn.renderTheme()")}\n${source}`);
+      await poll("the diagram kept on the device", () => page.eval<boolean>(`__piayn.dcDiagram(${key}).then((s) => typeof s === "string" && s.startsWith("<svg"))`), { ms: 10_000 });
       const src = await page.eval<string>(`${IMG}.getAttribute("src")`);
       await page.eval(`window.__e2eRenderStale = true`);
       await leave(page);
-      await page.until(`!window.__e2eRenderStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && lastState && ${IMG}`, "the diagram again after the reload", 20_000);
+      await page.until(`!window.__e2eRenderStale && document.readyState === "complete" && __piayn.current === ${JSON.stringify(sid)} && __piayn.lastState && ${IMG}`, "the diagram again after the reload", 20_000);
       expect(await page.eval<[boolean, string]>(`[!!document.querySelector("iframe.render-frame"), ${IMG}.getAttribute("src")]`)).toEqual([false, src]);
       const wrap = `[...document.querySelectorAll("#col .msg-assistant")].at(-1).querySelector('.codeblock[data-render="mermaid"]')`;
       await page.eval(`${wrap}.querySelector(".cb-view").click()`);

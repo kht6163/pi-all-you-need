@@ -17,7 +17,7 @@ const STRIPS = `[...document.querySelectorAll(".qr-strips .qr-strip")]`;
 const select = (i: number, j = i) => `(() => { const as = [...document.querySelectorAll("#col .msg-assistant")]; const pick = (k) => as.at(k).querySelector(".md") || as.at(k);
   const r = document.createRange(); r.setStart(pick(${i}).firstChild || pick(${i}), 0); const end = pick(${j}); r.setEnd(end, end.childNodes.length);
   const s = getSelection(); s.removeAllRanges(); s.addRange(r); return s.toString(); })()`;
-const answered = (text: string) => `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(text)}))`;
+const answered = (text: string) => `!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(text)}))`;
 
 export default [
   {
@@ -63,7 +63,7 @@ export default [
       await page.until(`${STRIP}.hidden`, "removed");
       // a queued quote reply taken back to edit: the passage to the strip, the words to the box
       await submit(page, "STUB_LONG:3000@400");
-      await page.until(`busy`, "working");
+      await page.until(`__piayn.busy`, "working");
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "> a passage\n> of two lines\n\nmy reply", whenBusy: "followUp", requestId: `e2e-${sid}-q` })).toBe(202);
       const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".qr-quote"))`;
       await page.until(Q, "queued, shown with its quote block");
@@ -72,7 +72,7 @@ export default [
       await page.eval(`${Q}.querySelector(".q-edit").click()`);
       await page.until(`!${STRIP}.hidden && ${STRIP}.querySelector(".qr-text").textContent === "a passage\\nof two lines" && document.getElementById("text").value.startsWith("my reply")`, "the passage back in the strip");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!busy`, "stopped");
+      await page.until(`!__piayn.busy`, "stopped");
       expect(page.errors).toEqual([]);
     },
   },
@@ -135,7 +135,7 @@ export default [
       // a reload keeps them (localStorage piayn.quotes.<id>)
       await page.eval(`window.__e2eQr = 1`);
       await leave(page);
-      await page.until(`!window.__e2eQr && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(sid)} && ${STRIPS}.length === 2`, "two strips after the reload");
+      await page.until(`!window.__e2eQr && document.readyState === "complete" && typeof __piayn.current !== "undefined" && __piayn.current === ${JSON.stringify(sid)} && ${STRIPS}.length === 2`, "two strips after the reload");
       // on its way (the POST held): the x and "Remove all" disabled; once taken, both leave and the card shows two blocks
       const hold = await holdRequests(page, `*/api/sessions/${sid}/messages*`);
       try {
@@ -151,7 +151,7 @@ export default [
       expect(await page.eval<string[]>(`[...(${card}).querySelectorAll(".qr-quote")].map((q) => q.textContent).concat((${card}).querySelector(".qr-rest").textContent)`)).toEqual([...texts, "both?"]);
       const st = await page.eval<any>(`fetch("/api/sessions/${sid}/state").then((r) => r.json())`);
       expect(st.items.filter((i: any) => i.type === "user").at(-1).text).toBe(`${texts.map((t) => `> ${t.split("\n").join("\n> ").replace(/^> $/gm, ">")}`).join("\n\n")}\n\nboth?`);
-      await page.until(`!busy && !sending`, "answered");
+      await page.until(`!__piayn.busy && !__piayn.sending`, "answered");
       expect(page.errors).toEqual([]);
     },
   },

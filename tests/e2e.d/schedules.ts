@@ -122,7 +122,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const id = await freshSession(ctx);
-      await page.eval(`openSchedules(${JSON.stringify(id)})`);
+      await page.eval(`__piayn.openSchedules(${JSON.stringify(id)})`);
       await page.until(`${shown} && ${layers(1)} && document.activeElement === document.getElementById("sch-quick-text")`, "the sheet, the quick field focused");
       await tabStaysIn(page, "#sched-sheet .sch-pnl");
       await page.key("Escape", "Escape", 27);

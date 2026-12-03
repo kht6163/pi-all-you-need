@@ -120,13 +120,13 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const usage = `launcherItems().some((i) => i.label === PiaynI18n.t("spend.launcher"))`;
+      const usage = `__piayn.launcherItems().some((i) => i.label === PiaynI18n.t("spend.launcher"))`;
       expect(await setSpend(ctx, false)).toBe(200);
       let reset = 0;
       try {
         // a reload (the page loaded afresh): the stream's open reads the switch
         await freshSession(ctx);
-        await page.until(`spendOn === false`, "the switch read at the stream's open");
+        await page.until(`__piayn.spendOn === false`, "the switch read at the stream's open");
         expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
         expect(await page.eval<boolean>(usage)).toBe(false);
         // (Stage 3.7w) Settings > Spend's off banner: its link opens Settings > Extensions at the "spend" card, its switch focused
@@ -139,7 +139,7 @@ export default [
       } finally { reset = await setSpend(ctx, null).catch(() => 0); } // (a failure above stays the one reported)
       expect(reset).toBe(200);
       // on again (the event): the entry and the launcher's line show at once
-      await page.until(`spendOn === true`, "the switch on again");
+      await page.until(`__piayn.spendOn === true`, "the switch on again");
       expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend"]);
       expect(await page.eval<boolean>(usage)).toBe(true);
       const ext = ((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as any).extensions.find((e: any) => e.id === "spend");
@@ -161,7 +161,7 @@ export default [
         await page.eval(`window.__e2eStale = true`);
         await leave(page);
         await page.until(`!window.__e2eStale && document.readyState === "complete" && !document.getElementById("settings").hidden && !!document.querySelector('#se-list [data-ext="spend"]')`, "Settings > Extensions loaded afresh, its list shown");
-        await page.until(`spendOn === false`, "the switch from the tab's list");
+        await page.until(`__piayn.spendOn === false`, "the switch from the tab's list");
         await page.eval(`document.getElementById("st-close").click()`);
         await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
         if (!(await page.eval<boolean>(`!!document.querySelector('#sessions .s-row.active')`))) {
@@ -171,7 +171,7 @@ export default [
         expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
       } finally { reset = await setSpend(ctx, null).catch(() => 0); }
       expect(reset).toBe(200);
-      await page.until(`spendOn === true`, "the switch on again (its default)");
+      await page.until(`__piayn.spendOn === true`, "the switch on again (its default)");
       expect(page.errors).toEqual([]);
     },
   },
@@ -275,7 +275,7 @@ export default [
         await page.until(`${visible("spend-dialog")} && !!document.querySelector('#spd-body [data-ssp-key="dlg-parent"]')`, "the dialog: the other session's limit, its button");
         expect(await page.eval(`[...document.querySelectorAll("#spd-body .ssp-lline")].some((p) => p.textContent === PiaynI18n.t("spend.limit.parent", { used: "5k", limit: "4k" }))`)).toBe(true);
         await page.eval(`document.querySelector('#spd-body [data-ssp-key="dlg-parent"]').click()`);
-        await page.until(`${visible("spend-dialog")} && spDlg && spDlg.sid === "${parent}" && !!spDlg.view && !document.querySelector('#spd-body [data-ssp-key="dlg-parent"]') && !!document.getElementById("spd-limit") && ${layers(1)}`, "the other session's dialog in its place");
+        await page.until(`${visible("spend-dialog")} && __piayn.spDlg && __piayn.spDlg.sid === "${parent}" && !!__piayn.spDlg.view && !document.querySelector('#spd-body [data-ssp-key="dlg-parent"]') && !!document.getElementById("spd-limit") && ${layers(1)}`, "the other session's dialog in its place");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("spend-dialog").hidden && ${layers(0)} && location.hash === "#${child}"`, "closed, still in the session");
       } finally { await page.eval(`window.fetch = window.__e2eFetch || window.fetch`); }

@@ -20,7 +20,7 @@ export default [
       // a kind of the test's own: every callback as text in window.__e2eAux
       await page.eval(`(() => {
         window.__e2eAux = [];
-        App.auxStream("e2e-aux", {
+        __piayn.App.auxStream("e2e-aux", {
           state: (s, h) => window.__e2eAux.push("state:" + h.id + ":" + s.items.length + ":" + JSON.stringify(s.items).includes("stub reply: hello aux")),
           open: (h) => window.__e2eAux.push("open:" + h.id),
           closed: (h, why) => window.__e2eAux.push("closed:" + h.id + ":" + why),
@@ -33,13 +33,13 @@ export default [
       expect(b).not.toBe(a);
       const sse0 = await page.eval<number>(`window.e2eFragment.sse.length`);
       // B's stream: open, its first (full) state
-      expect(await page.eval(`(() => { const h = App.openAux("e2e-aux", ${JSON.stringify(b)}); return [h.kind, h.id, App.openAux("e2e-aux", ${JSON.stringify(b)}) === h, App.auxList().length]; })()`)).toEqual(["e2e-aux", b, true, 1]);
+      expect(await page.eval(`(() => { const h = __piayn.App.openAux("e2e-aux", ${JSON.stringify(b)}); return [h.kind, h.id, __piayn.App.openAux("e2e-aux", ${JSON.stringify(b)}) === h, __piayn.App.auxList().length]; })()`)).toEqual(["e2e-aux", b, true, 1]);
       await page.until(`window.__e2eAux.includes("open:${b}") && window.__e2eAux.includes("state:${b}:0:false")`, "B's stream open, its first state");
       // the cap: a second stream (A itself, beside its main stream) is fine, a third is refused before any request
-      expect(await page.eval(`(() => { App.openAux("e2e-aux", ${JSON.stringify(a)}); try { App.openAux("e2e-aux", "999999"); return "opened"; } catch (e) { return e.code; } })()`)).toBe("aux_full");
+      expect(await page.eval(`(() => { __piayn.App.openAux("e2e-aux", ${JSON.stringify(a)}); try { __piayn.App.openAux("e2e-aux", "999999"); return "opened"; } catch (e) { return e.code; } })()`)).toBe("aux_full");
       await page.until(`window.__e2eAux.includes("open:${a}")`, "A's aux stream open");
-      await page.eval(`App.auxList().find((h) => h.id === ${JSON.stringify(a)}).close()`);
-      expect(await page.eval(`[window.__e2eAux.includes("closed:${a}:owner"), App.auxList().map((h) => h.id)]`)).toEqual([true, [b]]);
+      await page.eval(`__piayn.App.auxList().find((h) => h.id === ${JSON.stringify(a)}).close()`);
+      expect(await page.eval(`[window.__e2eAux.includes("closed:${a}:owner"), __piayn.App.auxList().map((h) => h.id)]`)).toEqual([true, [b]]);
       // a message to B: its states reach the kind's callback, A's view does not move
       expect(await page.eval(`fetch("/api/sessions/${b}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello aux" }) }).then((r) => r.status)`)).toBe(202);
       await page.until(`window.__e2eAux.some((x) => x.startsWith("state:${b}:") && x.endsWith(":true"))`, "B's answer in the aux states");
@@ -49,7 +49,7 @@ export default [
       expect(await page.eval(`window.e2eFragment.sse.slice(${sse0}).filter((x) => x === "?")`)).toEqual([]);
       // B deleted: its aux stream ends with gone, once; A stays open and untouched
       expect(await page.eval(`fetch("/api/sessions/${b}/delete", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.status)`)).toBe(200);
-      await page.until(`window.__e2eAux.includes("closed:${b}:gone") && App.auxList().length === 0`, "B's aux stream closed: gone");
+      await page.until(`window.__e2eAux.includes("closed:${b}:gone") && __piayn.App.auxList().length === 0`, "B's aux stream closed: gone");
       await page.until(`!document.querySelector('#sessions .s-row[data-id="${b}"]')`, "B's row gone from the list");
       expect(await page.eval(`window.__e2eAux.filter((x) => x.startsWith("closed:${b}:"))`)).toEqual([`closed:${b}:gone`]);
       expect(await page.eval<string>(view)).toBe(before);

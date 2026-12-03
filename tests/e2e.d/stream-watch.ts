@@ -9,7 +9,7 @@
 import { expect } from "bun:test";
 import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
 
-const answered = (word: string) => `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(word)}))`;
+const answered = (word: string) => `!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(word)}))`;
 
 export default [
   {
@@ -20,7 +20,7 @@ export default [
       const sid = await freshSession(ctx);
       await submit(page, "before the quiet");
       await page.until(answered("before the quiet"), "the first answer", 15000);
-      await page.until(`!sending && !!events && events.readyState === 1`, "the session's stream open");
+      await page.until(`!__piayn.sending && !!__piayn.events && __piayn.events.readyState === 1`, "the session's stream open");
       await page.eval(`(() => { window.__e2eSwUrls = []; const ES = window.EventSource; window.__e2eSwES = ES;
         window.EventSource = class extends ES { constructor(url, o) { super(url, o); window.__e2eSwUrls.push(String(url)); } };
         window.__e2eSwOld = events; })()`);
@@ -30,12 +30,12 @@ export default [
         // that often would say)
         process.kill(fragSrv.pid, "SIGSTOP");
         stopped = true;
-        await page.eval(`events.dispatchEvent(new MessageEvent("ping", { data: JSON.stringify({ every: 500 }) }))`);
-        await page.until(`window.__e2eSwUrls.some((u) => u.startsWith("/api/sessions/${sid}/events")) && window.__e2eSwOld.readyState === 2 && events !== window.__e2eSwOld`,
+        await page.eval(`__piayn.events.dispatchEvent(new MessageEvent("ping", { data: JSON.stringify({ every: 500 }) }))`);
+        await page.until(`window.__e2eSwUrls.some((u) => u.startsWith("/api/sessions/${sid}/events")) && window.__e2eSwOld.readyState === 2 && __piayn.events !== window.__e2eSwOld`,
           "a new stream of the session while the server is stopped (the quiet one closed)", 6000);
         process.kill(fragSrv.pid, "SIGCONT");
         stopped = false;
-        await page.until(`!!events && events.readyState === 1 && events !== window.__e2eSwOld`, "the new stream open", 10000);
+        await page.until(`!!__piayn.events && __piayn.events.readyState === 1 && __piayn.events !== window.__e2eSwOld`, "the new stream open", 10000);
         const url = await page.eval<string>(`window.__e2eSwUrls.filter((u) => u.startsWith("/api/sessions/${sid}/events")).at(-1)`);
         expect(url).toMatch(new RegExp(`^/api/sessions/${sid}/events(\\?|$)`));
         // another client's message, drawn through the new stream

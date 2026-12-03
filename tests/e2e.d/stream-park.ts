@@ -11,7 +11,7 @@ const HIDE = (hidden: boolean) => `(() => { Object.defineProperty(document, "hid
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${hidden ? '"hidden"' : '"visible"'} });
   document.dispatchEvent(new Event("visibilitychange")); })()`;
 const UNHIDE = `(() => { delete document.hidden; delete document.visibilityState; document.dispatchEvent(new Event("visibilitychange")); })()`;
-const answered = (word: string) => `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(word)}))`;
+const answered = (word: string) => `!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(word)}))`;
 
 export default [
   {
@@ -22,15 +22,15 @@ export default [
       const sid = await freshSession(ctx);
       await submit(page, "first words");
       await page.until(answered("first words"), "the first answer", 15000);
-      await page.until(`!sending && !!lastState && lastState.items.length >= 2`, "the state with the answer");
-      await page.eval(`(() => { window.__e2eOpens = 0; App.on("sessionOpen", () => { window.__e2eOpens++; }, 999);
+      await page.until(`!__piayn.sending && !!__piayn.lastState && __piayn.lastState.items.length >= 2`, "the state with the answer");
+      await page.eval(`(() => { window.__e2eOpens = 0; __piayn.App.on("sessionOpen", () => { window.__e2eOpens++; }, 999);
         window.__e2eUrls = []; const ES = window.EventSource; window.__e2eES = ES;
         window.EventSource = function (url, o) { window.__e2eUrls.push(String(url)); return new ES(url, o); }; window.EventSource.CLOSED = ES.CLOSED;
-        document.querySelector("#col > [data-key]").__e2eMark = 1; window.__e2eResumed = dcResumed; })()`);
+        document.querySelector("#col > [data-key]").__e2eMark = 1; window.__e2eResumed = __piayn.dcResumed; })()`);
       try {
         await page.eval(HIDE(true));
-        await page.eval(`streamPark()`);
-        expect(await page.eval<any>(`({ events: events === null, list: !!listEvents && listEvents.readyState !== EventSource.CLOSED, parked: streamParked === current })`)).toEqual({ events: true, list: true, parked: true });
+        await page.eval(`__piayn.streamPark()`);
+        expect(await page.eval<any>(`({ events: __piayn.events === null, list: !!__piayn.listEvents && __piayn.listEvents.readyState !== EventSource.CLOSED, parked: __piayn.streamParked === __piayn.current })`)).toEqual({ events: true, list: true, parked: true });
         // another client's message, answered while the page has no stream of the session: nothing drawn here
         const drawn = await page.eval<number>(`document.querySelectorAll("#col > [data-key]").length`);
         const r = await fetch(`${fragSrv.base}/api/sessions/${sid}/messages`, { method: "POST", headers: { origin: fragSrv.base, "content-type": "application/json" }, body: JSON.stringify({ text: "while hidden" }) });
@@ -43,18 +43,18 @@ export default [
           await Bun.sleep(50);
         }
         expect(await page.eval<number>(`document.querySelectorAll("#col > [data-key]").length`)).toBe(drawn);
-        expect(await page.eval<boolean>(`events === null`)).toBe(true);
+        expect(await page.eval<boolean>(`__piayn.events === null`)).toBe(true);
         // shown: the stream again, by itself, with the cursor; what is new comes as a delta; the old nodes stay
         await page.eval(HIDE(false));
         await page.until(answered("while hidden"), "the answer drawn once shown", 10000);
         const got = await page.eval<any>(`({ url: window.__e2eUrls.at(-1), urls: window.__e2eUrls.filter((u) => u.startsWith("/api/sessions/${sid}/events")).length, feed: window.__e2eUrls.includes("/api/sessions/events"), resumed: dcResumed - window.__e2eResumed, opens: window.__e2eOpens,
-          mark: document.querySelector("#col > [data-key]").__e2eMark, list: !listEvents, open: !!events && events.readyState !== EventSource.CLOSED })`);
+          mark: document.querySelector("#col > [data-key]").__e2eMark, list: !__piayn.listEvents, open: !!__piayn.events && __piayn.events.readyState !== EventSource.CLOSED })`);
         expect(got.url).toMatch(new RegExp(`^/api/sessions/${sid}/events\\?.*\\bhave=`));
         expect(got).toMatchObject({ urls: 1, feed: true, opens: 0, mark: 1, list: true, open: true });
         expect(got.resumed).toBeGreaterThan(0);
         // the log ends with the server's state
         const server = (await (await fetch(`${fragSrv.base}/api/sessions/${sid}/state`)).json()) as any;
-        await page.until(`JSON.stringify(lastState.items.map((i) => [i.type, i.text || ""])) === ${JSON.stringify(JSON.stringify(server.items.map((i: any) => [i.type, i.text || ""])))}`, "the server's items", 5000);
+        await page.until(`JSON.stringify(__piayn.lastState.items.map((i) => [i.type, i.text || ""])) === ${JSON.stringify(JSON.stringify(server.items.map((i: any) => [i.type, i.text || ""])))}`, "the server's items", 5000);
       } finally {
         await page.eval(`(() => { if (window.__e2eES) window.EventSource = window.__e2eES; })()`);
         await page.eval(UNHIDE);

@@ -19,7 +19,7 @@ export default [
       const sid = await freshSession(ctx);
       expect(await page.eval<boolean>(shownNow)).toBe(false);
       try {
-        await page.eval(`App.emit("sessionClose", current); syncHash(); syncHeader(null)`);
+        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
         await page.until(shownNow, "shown with no session");
         const label = await tr(page, "home.menu", { keys: "Ctrl K" });
         expect(await page.eval<string[]>(`[${BTN}.getAttribute("aria-label"), ${BTN}.title, ${BTN}.getAttribute("aria-controls")]`)).toEqual([label, label, "launcher"]);
@@ -45,7 +45,7 @@ export default [
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
       }
-      await page.eval(`openSession(${JSON.stringify(sid)})`);
+      await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       await page.until(`!${shownNow}`, "hidden again with the session open");
       expect(page.errors).toEqual([]);
     },

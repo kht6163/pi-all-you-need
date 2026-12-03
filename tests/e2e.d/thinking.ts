@@ -25,10 +25,10 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.until(`current && sessionInfo && sessionInfo.sid === current`, "the session's model state");
+      await page.until(`__piayn.current && __piayn.sessionInfo && __piayn.sessionInfo.sid === __piayn.current`, "the session's model state");
       const use = (ref: string, level: string) => page.eval(`(() => {
-        modelRows = ${JSON.stringify(ROWS)}; modelsAt = Date.now();
-        sessionInfo = { ...sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: false };
+        __piayn.modelRows = ${JSON.stringify(ROWS)}; __piayn.modelsAt = Date.now();
+        __piayn.sessionInfo = { ...__piayn.sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: false };
       })()`);
       const type = async (s: string) => { await page.eval(setValue("#text", "", { focus: true })); await page.send("Input.insertText", { text: s }); };
       try {
@@ -49,7 +49,7 @@ export default [
         await page.until(`!document.getElementById("cmd").hidden`, "open again");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("cmd").hidden`, "Esc closed it");
-        await page.eval(`updateCommands()`);
+        await page.eval(`__piayn.updateCommands()`);
         expect(await page.eval<boolean>(`document.getElementById("cmd").hidden`)).toBe(true);
         // a model without levels: why, and the models that have them
         await use(`{ provider: "zeta", modelId: "flat" }`, "");
@@ -62,7 +62,7 @@ export default [
         await page.key("Tab", "Tab", 9);
         await page.until(`document.getElementById("text").value === "/model alpha/deep"`, "Tab filled /model");
       } finally {
-        await page.eval(`(() => { ${setValue("#text", "")}; closeCommands(); modelsAt = 0; refreshSessionModel(); })()`);
+        await page.eval(`(() => { ${setValue("#text", "")}; __piayn.closeCommands(); __piayn.modelsAt = 0; __piayn.refreshSessionModel(); })()`);
       }
       expect(page.errors).toEqual([]);
     },
@@ -73,11 +73,11 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.until(`current && sessionInfo && sessionInfo.sid === current`, "the session's model state");
+      await page.until(`__piayn.current && __piayn.sessionInfo && __piayn.sessionInfo.sid === __piayn.current`, "the session's model state");
       const use = (ref: string, level: string, pinned = false) => page.eval(`(() => {
-        modelRows = ${JSON.stringify(ROWS)}; modelsAt = Date.now();
-        sessionInfo = { ...sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: ${pinned} };
-        renderChip();
+        __piayn.modelRows = ${JSON.stringify(ROWS)}; __piayn.modelsAt = Date.now();
+        __piayn.sessionInfo = { ...__piayn.sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: ${pinned} };
+        __piayn.renderChip();
       })()`);
       try {
         await use(`{ provider: "alpha", modelId: "deep" }`, "medium");
@@ -103,7 +103,7 @@ export default [
         await use(`{ provider: "alpha", modelId: "deep" }`, "high", true);
         expect(await page.eval<any>(`[document.getElementById("think-chip").hidden, document.getElementById("think-chip").disabled]`)).toEqual([false, true]);
       } finally {
-        await page.eval(`(() => { tcClose(false); modelsAt = 0; refreshSessionModel(); })()`);
+        await page.eval(`(() => { __piayn.tcClose(false); __piayn.modelsAt = 0; __piayn.refreshSessionModel(); })()`);
       }
       expect(page.errors).toEqual([]);
     },

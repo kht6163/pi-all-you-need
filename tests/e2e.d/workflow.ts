@@ -18,7 +18,7 @@ export default [
       await freshSession(ctx);
       // the guide: its card names it and stays folded
       await submit(page, tool({ op: "guide" }));
-      await page.until(`!busy && !sending && document.querySelector('#log .tool[data-wf-guide="1"]')`, "the guide's card");
+      await page.until(`!__piayn.busy && !__piayn.sending && document.querySelector('#log .tool[data-wf-guide="1"]')`, "the guide's card");
       const guide = `document.querySelector('#log .tool[data-wf-guide="1"]')`;
       expect(await page.eval<[string, boolean]>(`[${guide}.querySelector("summary .target").textContent, ${guide}.open]`)).toEqual([await tr(page, "wf.guideCard"), false]);
       // the run
@@ -27,7 +27,7 @@ export default [
         { id: "b", brief: "after a", dependsOn: ["a"], toolset: "read-only" },
         { id: "c", brief: "STUB_FAIL:the check broke", toolset: "read-only" },
       ] }));
-      await page.until(`!busy && !sending && ${CARD} && ${ROW("a")}?.dataset.state === "running" && ${ROW("c")}?.dataset.state === "failed"`, "the card: a at work, c failed");
+      await page.until(`!__piayn.busy && !__piayn.sending && ${CARD} && ${ROW("a")}?.dataset.state === "running" && ${ROW("c")}?.dataset.state === "failed"`, "the card: a at work, c failed");
       expect(await page.eval<string>(`${CARD}.querySelector(".wf-title").textContent`)).toBe(await tr(page, "wf.card", { name: "e2e run" }));
       const head = `${await tr(page, "wf.wave", { current: 1, total: 2 })} · ${await tr(page, "wf.done", { done: 0, total: 3 })}, ${await tr(page, "wf.running", { count: 1 })}, ${await tr(page, "wf.failed", { count: 1 })}`;
       expect(await page.eval<string>(`${CARD}.querySelector(".wf-sum").textContent`)).toBe(head);

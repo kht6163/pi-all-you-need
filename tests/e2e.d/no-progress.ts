@@ -18,7 +18,7 @@ export default [
       const value = (key: string) => page.eval<string>(`${pick(key)}.querySelector(".smc-select-value").textContent`);
       const reset: number[] = [];
       try {
-        await page.eval(`openSettings("extensions")`);
+        await page.eval(`__piayn.openSettings("extensions")`);
         await page.until(`!document.getElementById("settings").hidden && ${pick("sb-stall")} && !${pick("sb-stall")}.disabled && ${pick("bg-quiet")} && !${pick("bg-quiet")}.disabled && document.querySelector("#se-list .se-card")`, "the card with both times read, the list drawn");
         // at the top of the tab, before the switches' list and not in it; the switches' cards carry neither time
         expect(await page.eval(`[document.getElementById("np-card").nextElementSibling === document.getElementById("se-list"), !document.querySelector('#se-list [data-ui-key="sb-stall"], #se-list [data-ui-key="bg-quiet"]'), document.getElementById("np-title").textContent]`)).toEqual([true, true, await tr(page, "np.title")]);

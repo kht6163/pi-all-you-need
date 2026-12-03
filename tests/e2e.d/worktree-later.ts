@@ -15,8 +15,8 @@ const H = (base: string) => ({ origin: base, "content-type": "application/json" 
 const PILL = `document.getElementById("wt-pill")`, BRANCH = `document.getElementById("wt-branch")`;
 const NOTICE = `document.getElementById("notice")`;
 /** The step's new session: newSession(pid) (not awaited by the eval: it resolves once the session opens). */
-const NEW = (pid: string) => `(window.__wlId = undefined, newSession(${JSON.stringify(pid)}).then((id) => { window.__wlId = id || "none"; }), true)`;
-const NEW_ELSEWHERE = (pid: string) => `(window.__wlId = undefined, newSession(projects.find((p) => p.id !== ${JSON.stringify(pid)} && p.available !== false).id).then((id) => { window.__wlId = id || "none"; }), true)`;
+const NEW = (pid: string) => `(window.__wlId = undefined, __piayn.newSession(${JSON.stringify(pid)}).then((id) => { window.__wlId = id || "none"; }), true)`;
+const NEW_ELSEWHERE = (pid: string) => `(window.__wlId = undefined, __piayn.newSession(__piayn.projects.find((p) => p.id !== ${JSON.stringify(pid)} && p.available !== false).id).then((id) => { window.__wlId = id || "none"; }), true)`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** The gate's file `name` exists (the smudge got there): polled from the test process. */
 async function gateAt(gate: string, name: string, ms = 15_000) {
@@ -48,13 +48,13 @@ export default [
       git("config", "filter.gate.required", "true");
       const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
       const pid = String(p.project?.id ?? p.id);
-      made = { pid, gate, was: await page.eval<boolean>(`ownWorktree`) };
-      await page.eval(`(ownWorktree = true, loadProjects())`);
+      made = { pid, gate, was: await page.eval<boolean>(`__piayn.ownWorktree`) };
+      await page.eval(`(__piayn.ownWorktree = true, __piayn.loadProjects())`);
       await page.eval(NEW(pid));
       await page.until(`!!window.__wlId`, "the new session open");
       const id = await page.eval<string>(`window.__wlId`);
       const preparing = await tr(page, "worktree.preparing");
-      await page.until(`current === ${JSON.stringify(id)} && !${PILL}.hidden && ${PILL}.classList.contains("preparing")`, "the pill: preparing");
+      await page.until(`__piayn.current === ${JSON.stringify(id)} && !${PILL}.hidden && ${PILL}.classList.contains("preparing")`, "the pill: preparing");
       expect(await page.eval<[string, string | null, string]>(`[${BRANCH}.textContent, ${PILL}.getAttribute("aria-busy"), ${PILL}.title]`)).toEqual([preparing, "true", await tr(page, "worktree.preparingTitle")]);
       expect(await page.eval<string>(`getComputedStyle(${PILL}.querySelector(".i")).animationName`)).toBe("spin");
       await gateAt(gate, "entered");
@@ -64,11 +64,11 @@ export default [
       // a message: held by the server until the folder is made; the notice says so
       await submit(page, "hello while it is prepared");
       const waits = await tr(page, "worktree.sendWaits");
-      await page.until(`sending && !${NOTICE}.hidden && ${NOTICE}.textContent === ${JSON.stringify(waits)}`, "the notice: it starts once the folder is ready");
+      await page.until(`__piayn.sending && !${NOTICE}.hidden && ${NOTICE}.textContent === ${JSON.stringify(waits)}`, "the notice: it starts once the folder is ready");
       writeFileSync(join(gate, "open"), "");
       await page.until(`!${PILL}.classList.contains("preparing") && ${BRANCH}.textContent === ${JSON.stringify(`piayn/${id}`)} && !${PILL}.hasAttribute("aria-busy")`, "the pill: the session's branch");
-      await page.until(`!sending && (${NOTICE}.hidden || ${NOTICE}.textContent !== ${JSON.stringify(waits)})`, "the message taken, the notice gone");
-      await page.until(`!busy && [...document.querySelectorAll("#col .msg-user")].some((m) => m.textContent.includes("hello while it is prepared"))`, "the message in the log");
+      await page.until(`!__piayn.sending && (${NOTICE}.hidden || ${NOTICE}.textContent !== ${JSON.stringify(waits)})`, "the message taken, the notice gone");
+      await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-user")].some((m) => m.textContent.includes("hello while it is prepared"))`, "the message in the log");
       expect(page.errors).toEqual([]);
     },
   },
@@ -83,12 +83,12 @@ export default [
       await page.eval(NEW(pid));
       await page.until(`!!window.__wlId`, "the new session open");
       const id = await page.eval<string>(`window.__wlId`);
-      await page.until(`current === ${JSON.stringify(id)} && ${PILL}.classList.contains("preparing")`, "the pill: preparing");
+      await page.until(`__piayn.current === ${JSON.stringify(id)} && ${PILL}.classList.contains("preparing")`, "the pill: preparing");
       await gateAt(gate, "entered");
       writeFileSync(join(gate, "fail"), "");
       const prefix = (await tr(page, "worktree.prepareFailed", { error: "\u0000" })).split("\u0000")[0]!;
-      await page.until(`current !== ${JSON.stringify(id)} && !${NOTICE}.hidden && ${NOTICE}.textContent.startsWith(${JSON.stringify(prefix)})`, "the session left, the notice with the reason");
-      await page.until(`!sessionList.some((s) => s.id === ${JSON.stringify(id)}) && !document.querySelector('#sessions .s-row[data-id="${id}"]')`, "the list without it");
+      await page.until(`__piayn.current !== ${JSON.stringify(id)} && !${NOTICE}.hidden && ${NOTICE}.textContent.startsWith(${JSON.stringify(prefix)})`, "the session left, the notice with the reason");
+      await page.until(`!__piayn.sessionList.some((s) => s.id === ${JSON.stringify(id)}) && !document.querySelector('#sessions .s-row[data-id="${id}"]')`, "the list without it");
       expect(page.errors).toEqual([]);
     },
   },
@@ -99,22 +99,22 @@ export default [
       if (!made) return;
       const { pid, gate, was } = made;
       writeFileSync(join(gate, "fail"), ""); // (a checkout still waiting ends)
-      await page.eval(`(ownWorktree = ${was}, true)`);
+      await page.eval(`(__piayn.ownWorktree = ${was}, true)`);
       const base = ctx.fragSrv.base;
-      await page.until(`!busy && !sending`, "the page idle");
+      await page.until(`!__piayn.busy && !__piayn.sending`, "the page idle");
       // the page leaves the project's sessions first (their requests would 404 once they go): a new one elsewhere
       await page.eval(NEW_ELSEWHERE(pid));
-      await page.until(`!!window.__wlId && current === window.__wlId && sessionProjects[current] !== ${JSON.stringify(pid)}`, "a session of another project open");
+      await page.until(`!!window.__wlId && __piayn.current === window.__wlId && __piayn.sessionProjects[__piayn.current] !== ${JSON.stringify(pid)}`, "a session of another project open");
       // (Stage 6.9o) and what it asked for them answered: the step before ends once the page has left the failed session,
       // and the list's refresh then opens its first row, the first step's session, whose opening counts its changes
       // (app.d/changes.js refreshChangeCount: git status in its worktree, about 50 ms); that look was often still under way
       // here, and removing the project killed its git: 404 (D360), a console error (5 of 20 runs). Its stream is closed
       // now, so nothing asks for it again (as pr-comment's cleanup, Stage 6.6l)
-      await page.until(`changeLooks.size === 0`, "the page's Changes counts answered");
+      await page.until(`__piayn.changeLooks.size === 0`, "the page's Changes counts answered");
       const r = await fetch(`${base}/api/projects/${pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) });
       expect(r.status).toBe(200);
       made = undefined;
-      await page.eval(`loadProjects().then(renderSessions)`);
+      await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
       expect(page.errors).toEqual([]);
     },
   },

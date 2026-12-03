@@ -26,7 +26,7 @@ export default [
       await freshSession(ctx);
       const fakes = [FAKE("pswarmfake1", "hswarmfake1"), FAKE("pswarmfake2", "hswarmfake2", false), FAKE("pswarmfake3", "hswarmfake3")];
       // (openProjectMenu's loadProjects may take them out again: put back before each opening)
-      const add = () => page.eval(`(() => { for (const f of ${JSON.stringify(fakes)}) if (!projects.some((p) => p.id === f.id)) projects.push(f); return true; })()`);
+      const add = () => page.eval(`(() => { for (const f of ${JSON.stringify(fakes)}) if (!__piayn.projects.some((p) => p.id === f.id)) __piayn.projects.push(f); return true; })()`);
       await add();
       await page.eval(SPY);
       try {
@@ -46,11 +46,11 @@ export default [
         // a session of an SSH project opens (its row named that project): its host, once
         await add();
         await page.eval(`(() => {
-          const row = knownSessions().find((s) => s.id === current), was = row.projectId;
-          window.__swForget = (sshWarmedAt.delete("hswarmfake1"), () => { row.projectId = was; });
+          const row = __piayn.knownSessions().find((s) => s.id === __piayn.current), was = row.projectId;
+          window.__swForget = (__piayn.sshWarmedAt.delete("hswarmfake1"), () => { row.projectId = was; });
           row.projectId = "pswarmfake1";
-          sshWarmSession(current);
-          sshWarmSession(current);
+          __piayn.sshWarmSession(__piayn.current);
+          __piayn.sshWarmSession(__piayn.current);
           window.__swForget();
         })()`);
         await page.until(`window.__swPosts.length === 2`, "the session's host asked");
@@ -59,7 +59,7 @@ export default [
         expect(await page.eval<unknown>(`window.__swFetch("/api/ssh/warm", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ hosts: ["hswarmfake1"] }) }).then((r) => r.json().then((j) => [r.status, j]))`)).toEqual([200, { ok: true, started: [] }]);
       } finally {
         await page.eval(UNSPY).catch(() => {});
-        await page.eval(`(() => { for (let i = projects.length - 1; i >= 0; i--) if (/^pswarmfake/.test(projects[i].id)) projects.splice(i, 1); sshWarmedAt.clear(); renderSessions(); })()`).catch(() => {});
+        await page.eval(`(() => { for (let i = projects.length - 1; i >= 0; i--) if (/^pswarmfake/.test(__piayn.projects[i].id)) __piayn.projects.splice(i, 1); __piayn.sshWarmedAt.clear(); __piayn.renderSessions(); })()`).catch(() => {});
       }
       expect(page.errors).toEqual([]);
     },

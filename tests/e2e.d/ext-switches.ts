@@ -16,12 +16,12 @@ import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
 import { freshSession, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
-const FORGET = `pushOn = null; spendOn = null; tagsOn = null; dsnOn = null;`;
-const KNOWN = `[pushOn, spendOn, tagsOn, dsnOn]`;
+const FORGET = `__piayn.pushOn = null; __piayn.spendOn = null; __piayn.tagsOn = null; __piayn.dsnOn = null;`;
+const KNOWN = `[__piayn.pushOn, __piayn.spendOn, __piayn.tagsOn, __piayn.dsnOn]`;
 const COUNT = `(() => { const f = window.fetch; window.__e2eExtGets = 0; window.__e2eExtFetch = f;
   window.fetch = (u, i) => { if (String(u).endsWith("/api/extensions") && !(i && i.method && i.method !== "GET")) window.__e2eExtGets++; return f(u, i); }; })()`;
 const UNCOUNT = `(() => { if (window.__e2eExtFetch) window.fetch = window.__e2eExtFetch; window.__e2eExtFetch = null; })()`;
-const QUIET = `(events && events.readyState === 1 && (!listEvents || listEvents.readyState === 1) && !extSwitchesLoad)`;
+const QUIET = `(__piayn.events && __piayn.events.readyState === 1 && (!__piayn.listEvents || __piayn.listEvents.readyState === 1) && !__piayn.extSwitchesLoad)`;
 
 /**
  * The session stream's `open` dispatched at a quiet moment (QUIET, in the same task: nothing can start a GET between the
@@ -29,9 +29,9 @@ const QUIET = `(events && events.readyState === 1 && (!listEvents || listEvents.
  */
 async function openCount(page: Page, forget: boolean): Promise<number> {
   for (const end = Date.now() + 10_000; ; await Bun.sleep(20)) {
-    const n = await page.eval<number | null>(`(() => { if (!${QUIET}) return null; window.__e2eExtGets = 0; ${forget ? FORGET : ""} events.dispatchEvent(new Event("open")); return window.__e2eExtGets; })()`);
+    const n = await page.eval<number | null>(`(() => { if (!${QUIET}) return null; window.__e2eExtGets = 0; ${forget ? FORGET : ""} __piayn.events.dispatchEvent(new Event("open")); return window.__e2eExtGets; })()`);
     if (n !== null) return n;
-    if (Date.now() > end) throw new Error(`ext-switches: no quiet moment in 10 s (${JSON.stringify(await page.eval(`[events && events.readyState, listEvents && listEvents.readyState, !!extSwitchesLoad]`))})`);
+    if (Date.now() > end) throw new Error(`ext-switches: no quiet moment in 10 s (${JSON.stringify(await page.eval(`[__piayn.events && __piayn.events.readyState, __piayn.listEvents && __piayn.listEvents.readyState, !!__piayn.extSwitchesLoad]`))})`);
   }
 }
 
@@ -53,14 +53,14 @@ export default [
         await page.until(`${KNOWN}.every((x) => typeof x === "boolean")`, "the switches back");
         expect(await page.eval(KNOWN)).toEqual(want);
         // Settings > Extensions shows: its load joins the same request
-        await page.eval(`openSettings("extensions")`);
+        await page.eval(`__piayn.openSettings("extensions")`);
         await page.until(`!document.getElementById("st-extensions").hidden && !!document.querySelector('#se-list [data-ext="spend"]')`, "the Extensions tab");
         expect(await openCount(page, true)).toBe(1);
         await page.until(`${KNOWN}.every((x) => typeof x === "boolean")`, "the switches back with the tab shown");
         expect(await page.eval(KNOWN)).toEqual(want);
         // the next open sends its own (a request is shared only while it is under way)
         expect(await openCount(page, false)).toBe(1);
-        await page.until(`!extSwitchesLoad`, "that load done");
+        await page.until(`!__piayn.extSwitchesLoad`, "that load done");
       } finally {
         await page.eval(UNCOUNT);
       }
@@ -79,7 +79,7 @@ export default [
       const block = (id: string) => `${group}.querySelector('.se-sub[data-ext="${id}"]')`;
       try {
         expect([...(await server())].filter(([id]) => ["pr-watch", "push", "pr-comment"].includes(id))).toEqual([["pr-watch", false], ["push", false], ["pr-comment", false]]);
-        await page.eval(`openSettings("extensions")`);
+        await page.eval(`__piayn.openSettings("extensions")`);
         await page.until(`!!${group}`, "the GitHub card");
         // one card, its title, the three blocks in the server's order (each its own title, description and Off / On); no card of their own
         expect(await page.eval(`[${group}.querySelector("h3").textContent, [...${group}.querySelectorAll(".se-sub")].map((s) => [s.dataset.ext, s.querySelector("h4").textContent, s.querySelectorAll('[role="radio"]').length, s.querySelector(".field-hint").textContent.length > 0]),
@@ -87,12 +87,12 @@ export default [
           .toEqual([await tr(page, "ext.group.github.title"), await Promise.all(["pr-watch", "push", "pr-comment"].map(async (id) => [id, await tr(page, `ext.${id}.title`), 2, true])), 0]);
         // push On: push alone saved, the focus on push's chosen option after the render
         await page.eval(`(() => { const b = ${block("push")}.querySelector('[data-ext-opt="on"]'); b.focus(); b.click(); })()`); // (focused, as a tap leaves it)
-        await page.until(`!extBusy && ${block("push")}.querySelector('[data-ext-opt="on"]').getAttribute("aria-checked") === "true"`, "push on");
+        await page.until(`!__piayn.extBusy && ${block("push")}.querySelector('[data-ext-opt="on"]').getAttribute("aria-checked") === "true"`, "push on");
         const after = await server();
         expect([after.get("pr-watch"), after.get("push"), after.get("pr-comment")]).toEqual([false, true, false]);
         await page.until(`document.activeElement === ${block("push")}.querySelector('[data-ext-opt="on"]')`, "push's On focused");
         // a link to pr-comment's switch: its block in view, its chosen option focused
-        await page.eval(`openExtension("pr-comment")`);
+        await page.eval(`__piayn.openExtension("pr-comment")`);
         await page.until(`document.activeElement === ${block("pr-comment")}.querySelector('[aria-checked="true"]')`, "pr-comment's switch focused");
         expect(await page.eval(`(() => { const r = ${block("pr-comment")}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`)).toBe(true);
         // a phone: nothing wider than the card or the page

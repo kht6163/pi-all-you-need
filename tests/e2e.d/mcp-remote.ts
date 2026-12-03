@@ -117,7 +117,7 @@ export default [
       expect(s.status).toBe(201);
       made.sid = String(s.j.id);
       await leave(page);
-      await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib && !document.getElementById("new").disabled && projects.some((p) => p.id === ${JSON.stringify(made.pid)}) && !!document.querySelector('#sessions .s-row[data-id="${made.sid}"]')`, "the app again, the remote project and its session known");
+      await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib && !document.getElementById("new").disabled && __piayn.projects.some((p) => p.id === ${JSON.stringify(made.pid)}) && !!document.querySelector('#sessions .s-row[data-id="${made.sid}"]')`, "the app again, the remote project and its session known");
       // Settings > MCP: the listbox's SSH hosts group has the host; its view: no server there, the global ones to read
       await openTab(ctx);
       await page.eval(`${q('[data-ui-key="scope"]')}.click()`);
@@ -238,7 +238,7 @@ export default [
         await page.until(`document.getElementById("settings").hidden`, "settings closed");
         if (made.home && made.sid) {
           await page.eval(`location.hash = "#${made.home}"`);
-          await page.until(`${shown} === ${JSON.stringify(made.home)} && !(lastState && lastState.busy) && changeLooks.size === 0`, "step 1's session, the page's looks answered");
+          await page.until(`${shown} === ${JSON.stringify(made.home)} && !(__piayn.lastState && __piayn.lastState.busy) && __piayn.changeLooks.size === 0`, "step 1's session, the page's looks answered");
         }
       });
       for (const id of [made.stdio, made.http, made.global]) if (id) await attempt(`delete ${id}`, () => ok(`DELETE /api/mcp/${id}`, c.del(`/api/mcp/${id}`)));

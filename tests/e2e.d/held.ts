@@ -17,14 +17,14 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       await submit(page, "STUB_LONG:3000@400");
-      await page.until("busy && !sending", "working");
+      await page.until("__piayn.busy && !__piayn.sending", "working");
       for (const [text, whenBusy] of [["held one", "followUp"], ["held two", "steer"]]) {
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text, whenBusy, requestId: `e2e-held-${sid}-${text}` })).toBe(202);
       }
       await page.until(`document.querySelectorAll("#col .msg-user.queued").length === 2`, "both queued");
       expect(await page.eval<string>(`document.getElementById("stop").title`)).toBe(await tr(page, "stop.withQueue"));
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!busy && ${BAR} && !${BAR}.hidden && !document.querySelector("#col .msg-user.queued")`, "the held bar, nothing queued");
+      await page.until(`!__piayn.busy && ${BAR} && !${BAR}.hidden && !document.querySelector("#col .msg-user.queued")`, "the held bar, nothing queued");
       expect(await page.eval<string>(`document.getElementById("held-count").textContent`)).toBe(await page.eval<string>(`PiaynI18n.t("held.count", { count: 2 })`));
       // (Stage 5.6g) the group is the queue bar's first row; idle with nothing queued the toggle's row is hidden and the
       // bar shows for the group alone
@@ -42,7 +42,7 @@ export default [
       await page.eval(setValue("#text", ""));
       // Send all: the other one goes and is answered; the bar goes
       await page.eval(`document.getElementById("held-send-all").click()`);
-      await page.until(`${BAR}.hidden && !busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held two"))`, "sent and answered, the bar gone");
+      await page.until(`${BAR}.hidden && !__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held two"))`, "sent and answered, the bar gone");
       // nothing held, nothing queued, idle: the whole bar is gone (no empty margin)
       await page.until(`getComputedStyle(${QUEUE_BAR}).display === "none"`, "the queue bar hidden");
       expect(page.errors).toEqual([]);

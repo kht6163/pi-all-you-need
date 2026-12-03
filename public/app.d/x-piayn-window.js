@@ -1,0 +1,175 @@
+// (Stage 8.1j, D416) The browser e2e steps' one window into the app: window.__piayn. A step (tests/e2e.d/*.ts) runs JS in
+// the page and used to read app.js's top-level names directly (`current`, `lastState`, `refreshSessions()`), which only
+// a classic script that shares its scope with the page allows; once the frontend is a bundle (wave 8.x, React) they are
+// gone. Here are exactly the names the steps use (tests/lint-e2e-internals.test.ts fails on one used bare), each read
+// when asked (a getter: a `let` is read at that moment, never copied) and, for the few a step assigns (a stub list, a
+// test double of render), a setter that assigns the app's own binding. When an area moves to React only its getters
+// change (to read the store); the steps stay. Nothing secret: only what the page already holds. Grouped by the file
+// that declares the name, then by name. Named to come after the app's fragments ("x-"): it names theirs, and a
+// fragment's own tests check that nothing of it comes before it (ui-subagent-models); "zz-" stays for test stand-ins.
+window.__piayn = Object.freeze({
+  // app.js
+  get App() { return App; },
+  get busy() { return busy; },
+  get closeModelMenu() { return closeModelMenu; },
+  get closeSettings() { return closeSettings; },
+  get current() { return current; },
+  get currentProjectId() { return currentProjectId; },
+  get earlier() { return earlier; },
+  get events() { return events; },
+  get find() { return find; },
+  get knownSessions() { return knownSessions; },
+  get lastMe() { return lastMe; }, set lastMe(v) { lastMe = v; },
+  get lastState() { return lastState; },
+  get listEvents() { return listEvents; },
+  get listOrder() { return listOrder; },
+  get loadProjects() { return loadProjects; },
+  get logTouchedAt() { return logTouchedAt; }, set logTouchedAt(v) { logTouchedAt = v; },
+  get markSeen() { return markSeen; },
+  get markUnread() { return markUnread; },
+  get marked() { return marked; },
+  get meDefault() { return meDefault; },
+  get modelRows() { return modelRows; }, set modelRows(v) { modelRows = v; },
+  get modelsAt() { return modelsAt; }, set modelsAt(v) { modelsAt = v; },
+  get modelsLoading() { return modelsLoading; },
+  get newSession() { return newSession; },
+  get openSession() { return openSession; },
+  get openSettings() { return openSettings; },
+  get ownWorktree() { return ownWorktree; }, set ownWorktree(v) { ownWorktree = v; },
+  get projectById() { return projectById; },
+  get projectLabel() { return projectLabel; },
+  get projectOfSession() { return projectOfSession; },
+  get projects() { return projects; },
+  get refreshMe() { return refreshMe; },
+  get refreshSessionModel() { return refreshSessionModel; },
+  get refreshSessions() { return refreshSessions; },
+  get render() { return render; }, set render(v) { render = v; },
+  get renderChip() { return renderChip; },
+  get renderSessions() { return renderSessions; },
+  get resetEarlier() { return resetEarlier; },
+  get seen() { return seen; },
+  get sending() { return sending; },
+  get sessionInfo() { return sessionInfo; }, set sessionInfo(v) { sessionInfo = v; },
+  get sessionList() { return sessionList; },
+  get sessionProjects() { return sessionProjects; },
+  get setDrawer() { return setDrawer; },
+  get showApp() { return showApp; },
+  get showLogin() { return showLogin; },
+  get stick() { return stick; },
+  get store() { return store; },
+  get syncHash() { return syncHash; },
+  get syncHeader() { return syncHeader; },
+  get syncRowStates() { return syncRowStates; },
+  // app.d/agent-defs.js
+  get agScope() { return agScope; },
+  // app.d/attachments.js
+  get addFiles() { return addFiles; },
+  get putInComposer() { return putInComposer; },
+  // app.d/background.js
+  get openBg() { return openBg; },
+  // app.d/changes.js
+  get changeLooks() { return changeLooks; },
+  get refreshChangeCount() { return refreshChangeCount; },
+  // app.d/commands.js
+  get closeCommands() { return closeCommands; },
+  get updateCommands() { return updateCommands; },
+  // app.d/ctx-dialog.js
+  get sessionName() { return sessionName; },
+  // app.d/design.js
+  get dsn() { return dsn; },
+  get dsnClose() { return dsnClose; },
+  get dsnLoad() { return dsnLoad; },
+  get dsnOn() { return dsnOn; }, set dsnOn(v) { dsnOn = v; },
+  get openDesign() { return openDesign; },
+  // app.d/device-cache.js
+  get dcBooted() { return dcBooted; }, set dcBooted(v) { dcBooted = v; },
+  get dcClear() { return dcClear; },
+  get dcCtx() { return dcCtx; },
+  get dcDiagram() { return dcDiagram; },
+  get dcFlushAll() { return dcFlushAll; },
+  get dcGrown() { return dcGrown; },
+  get dcIndexRead() { return dcIndexRead; },
+  get dcMem() { return dcMem; },
+  get dcNoHave() { return dcNoHave; },
+  get dcOpen() { return dcOpen; },
+  get dcOpening() { return dcOpening; },
+  get dcPushed() { return dcPushed; },
+  get dcRead() { return dcRead; },
+  get dcResumed() { return dcResumed; },
+  get dcSaw() { return dcSaw; },
+  get dcSignedOut() { return dcSignedOut; },
+  get dcTimers() { return dcTimers; },
+  // app.d/extensions.js
+  get extBusy() { return extBusy; },
+  get extSwitchesLoad() { return extSwitchesLoad; },
+  get openExtension() { return openExtension; },
+  // app.d/files.js
+  get closeFiles() { return closeFiles; },
+  get openFiles() { return openFiles; },
+  // app.d/find.js
+  get closeFind() { return closeFind; },
+  get findGo() { return findGo; },
+  get findNode() { return findNode; },
+  get openFind() { return openFind; },
+  // app.d/launcher.js
+  get closeLauncher() { return closeLauncher; },
+  get launcherItems() { return launcherItems; },
+  get ln() { return ln; },
+  get openLauncher() { return openLauncher; },
+  // app.d/memory.js
+  get memCalls() { return memCalls; },
+  get memCallsLoad() { return memCallsLoad; },
+  get memCallsRender() { return memCallsRender; },
+  // app.d/peek.js
+  get peekOpen() { return peekOpen; },
+  // app.d/pip.js
+  get openPip() { return openPip; },
+  get pipModelFill() { return pipModelFill; },
+  get pipModelLoad() { return pipModelLoad; },
+  get pipNow() { return pipNow; },
+  get pipSending() { return pipSending; },
+  get pipSetErr() { return pipSetErr; },
+  get pipShown() { return pipShown; },
+  // app.d/push.js
+  get pushOn() { return pushOn; }, set pushOn(v) { pushOn = v; },
+  // app.d/render.js
+  get renderTheme() { return renderTheme; },
+  // app.d/schedules.js
+  get openSchedules() { return openSchedules; },
+  // app.d/session-tags.js
+  get tagRowOf() { return tagRowOf; },
+  get tagsOn() { return tagsOn; }, set tagsOn(v) { tagsOn = v; },
+  // app.d/settings-projects.js
+  get deleteProject() { return deleteProject; },
+  // app.d/spend.js
+  get spDlg() { return spDlg; },
+  get spendOn() { return spendOn; }, set spendOn(v) { spendOn = v; },
+  // app.d/ssh-warm.js
+  get sshWarmSession() { return sshWarmSession; },
+  get sshWarmedAt() { return sshWarmedAt; },
+  // app.d/stream-park.js
+  get streamPark() { return streamPark; },
+  get streamParked() { return streamParked; },
+  // app.d/subagent-models.js
+  get smlRender() { return smlRender; },
+  get smlState() { return smlState; }, set smlState(v) { smlState = v; },
+  // app.d/subagents-board.js
+  get openBoard() { return openBoard; },
+  // app.d/subagents.js
+  get lpRoomy() { return lpRoomy; },
+  get openSubagents() { return openSubagents; },
+  get saChildren() { return saChildren; }, set saChildren(v) { saChildren = v; },
+  get saFolded() { return saFolded; },
+  get saGroupCards() { return saGroupCards; },
+  get saSyncCards() { return saSyncCards; },
+  get saSyncParent() { return saSyncParent; },
+  get saUnfolded() { return saUnfolded; },
+  // app.d/think-chip.js
+  get tcClose() { return tcClose; },
+  // app.d/viewer.js
+  get openFileViewer() { return openFileViewer; },
+  // app.d/webhooks.js
+  get loadWebhooks() { return loadWebhooks; },
+  get renderWebhooks() { return renderWebhooks; },
+  get whDraft() { return whDraft; },
+});

@@ -22,7 +22,7 @@ async function modelMenuUnfocused(ctx: E2ECtx): Promise<void> {
   const { page } = ctx;
   await page.eval(`document.getElementById("model-chip").click()`);
   // the models loaded (openModelMenu's loadModels(true).then focuses the menu again when the focus is outside it)
-  await page.until(`!document.getElementById("model-menu").hidden && ${layers(1)} && modelsLoading === null`, "the model menu open, its models loaded");
+  await page.until(`!document.getElementById("model-menu").hidden && ${layers(1)} && __piayn.modelsLoading === null`, "the model menu open, its models loaded");
   await clickAt(ctx, "#model-menu .mm-title");
   await page.until(`document.activeElement === document.body`, "the focus on <body> after a click on the menu's title");
   expect(await page.eval<boolean>(`!document.getElementById("model-menu").hidden`)).toBe(true);
@@ -41,7 +41,7 @@ async function loginAgain(ctx: E2ECtx, id: string, open: () => Promise<void>): P
     await open();
     got = await page.eval<string[] | null>(`(() => {
       if (document.getElementById(${JSON.stringify(id)}).hidden) return null;
-      window.__cmShown = false; showLogin(); showApp().then(() => { window.__cmShown = true; });
+      window.__cmShown = false; __piayn.showLogin(); __piayn.showApp().then(() => { window.__cmShown = true; });
       return ["model-menu", "session-menu", "project-head-menu"].map((id) => id + ":" + document.getElementById(id).hidden);
     })()`);
   }
@@ -119,7 +119,7 @@ export default [
       const sid = await page.eval<string>(shown);
       expect(typeof sid).toBe("string");
       const btn = `.s-row[data-id="${sid}"] .s-more`;
-      await cancelAfterRedraw(ctx, "session-menu", btn, "renderSessions()");
+      await cancelAfterRedraw(ctx, "session-menu", btn, "__piayn.renderSessions()");
       const was = await page.eval<string>(`PiaynI18n.locale()`);
       const to = was === "en" ? "ko" : "en";
       try {
@@ -139,7 +139,7 @@ export default [
       await page.eval(`document.querySelector('#side-view [data-side="projects"]').click()`);
       await page.until(`document.querySelector("#sessions .proj-head .proj-more")`, "the Projects view");
       const pid = await page.eval<string>(`document.querySelector("#sessions .proj-head .proj-more").closest(".proj-head").dataset.project`);
-      await cancelAfterRedraw(ctx, "project-head-menu", `.proj-head[data-project="${pid}"] .proj-more`, "renderSessions()");
+      await cancelAfterRedraw(ctx, "project-head-menu", `.proj-head[data-project="${pid}"] .proj-more`, "__piayn.renderSessions()");
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
       expect(page.errors).toEqual([]);

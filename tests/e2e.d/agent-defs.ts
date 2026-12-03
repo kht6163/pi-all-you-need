@@ -42,7 +42,7 @@ export default [
       expect(await page.eval<string>(`${card}.querySelector(".ag-desc").textContent`)).toBe("an e2e reviewer");
       expect(await page.eval<number>(`${card}.querySelectorAll(".ag-chip").length`)).toBe(4); // caller's model, thinking, read-only, who
       expect(await page.eval<string>(`${col}.querySelector("#sag-msg").textContent`)).toBe(await tr(page, "agents.saved", { name: NAME }));
-      const pid = await page.eval<string>(`agScope`);
+      const pid = await page.eval<string>(`__piayn.agScope`);
       const file = await page.eval<any>(`fetch("/api/agents?scope=${pid}").then((r) => r.json())`);
       expect(file.defs.map((d: any) => [d.name, d.toolset, d.thinking])).toEqual([[NAME, "read-only", "low"]]);
       await page.eval(`location.hash = ""`);

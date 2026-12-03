@@ -14,7 +14,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const msid = await freshSession(ctx);
-      const pid = await page.eval(`currentProjectId()`) as string;
+      const pid = await page.eval(`__piayn.currentProjectId()`) as string;
       const say = (args: unknown) => page.eval(`fetch("/api/sessions/${msid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text: `STUB_TOOL:remember ${JSON.stringify(args)}` }))} }).then((r) => r.status)`);
       const card = (n: number) => `[...document.querySelectorAll("#log details.tool[data-mem-call]")][${n}]`;
       const state = (n: number) => `(${card(n)} && ${card(n)}.querySelector(".mem-call") && ${card(n)}.querySelector(".mem-call").dataset.state)`;
@@ -50,16 +50,16 @@ export default [
       // server's first state then fetches the notes once more (syncMemChip: its memory signature is new to this
       // document) — a GET that came within the 100 ms below was counted as the cards' own (__memGets 2)
       await leave(page);
-      await page.until(`document.readyState === "complete" && ${state(0)} === "approved" && ${state(1)} === "kept" && ${state(2)} === "applied" && !!lastState && document.getElementById("log").dataset.cached === undefined && !memCalls.loading`, "the same after a reload (the server's state, its notes loaded)");
+      await page.until(`document.readyState === "complete" && ${state(0)} === "approved" && ${state(1)} === "kept" && ${state(2)} === "applied" && !!__piayn.lastState && document.getElementById("log").dataset.cached === undefined && !__piayn.memCalls.loading`, "the same after a reload (the server's state, its notes loaded)");
       expect(await page.eval(`document.querySelectorAll("#log .mem-call button").length`)).toBe(0);
       // the notes cannot be fetched (offline, a restart): one request, no loop from the cards' own render; the next
       // change (here an explicit load) fetches them again and the cards come back
       await page.eval(`(() => { window.__memGets = 0; window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).startsWith("/api/memory/") ? (window.__memGets++, Promise.reject(new TypeError("offline"))) : window.__fetch(u, o)); })()`);
-      await page.eval(`(() => { memCalls.notes = null; memCallsRender(); })()`);
-      await page.until(`window.__memGets >= 1 && !memCalls.loading`, "the failed load");
+      await page.eval(`(() => { __piayn.memCalls.notes = null; __piayn.memCallsRender(); })()`);
+      await page.until(`window.__memGets >= 1 && !__piayn.memCalls.loading`, "the failed load");
       await page.eval(`new Promise((r) => setTimeout(r, 100))`);
       expect(await page.eval(`window.__memGets`)).toBe(1);
-      await page.eval(`(() => { window.fetch = window.__fetch; memCallsLoad(memCalls.pid); })()`);
+      await page.eval(`(() => { window.fetch = window.__fetch; __piayn.memCallsLoad(__piayn.memCalls.pid); })()`);
       await page.until(`${state(0)} === "approved" && ${state(2)} === "applied"`, "the cards back after the next load");
     },
   },
@@ -68,7 +68,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const msid = await freshSession(ctx);
-      const pid = await page.eval(`currentProjectId()`) as string;
+      const pid = await page.eval(`__piayn.currentProjectId()`) as string;
       const card = `document.querySelector("#log details.tool[data-mem-call]")`;
       const state = `(${card} && ${card}.querySelector(".mem-call") && ${card}.querySelector(".mem-call").dataset.state)`;
       const on = `(document.activeElement === ${card}.querySelector(":scope > summary"))`;

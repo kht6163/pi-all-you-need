@@ -61,12 +61,12 @@ export default [
       await page.until(`document.getElementById("swh-e-name")?.value === "e2e hook"`, "the form again, from the hook");
       await type("swh-e-name", "e2e hook edited");
       await type("swh-e-instr", "E2E edited instructions");
-      await page.eval(`(() => { const n = document.getElementById("swh-e-instr"); n.focus(); n.setSelectionRange(3, 3); renderWebhooks(); })()`);
+      await page.eval(`(() => { const n = document.getElementById("swh-e-instr"); n.focus(); n.setSelectionRange(3, 3); __piayn.renderWebhooks(); })()`);
       expect(await page.eval(`[document.getElementById("swh-e-name").value, document.getElementById("swh-e-instr").value, document.activeElement?.id, document.activeElement?.selectionStart]`)).toEqual(["e2e hook edited", "E2E edited instructions", "swh-e-instr", 3]);
       // a chosen session gone meanwhile (a catch-up redrew the form): the select and the draft agree on the hook's own one
-      expect(await page.eval(`(() => { whDraft.session = "999999"; renderWebhooks(); return [document.getElementById("swh-e-session").value, whDraft.session]; })()`)).toEqual([wsid, wsid]);
+      expect(await page.eval(`(() => { __piayn.whDraft.session = "999999"; __piayn.renderWebhooks(); return [document.getElementById("swh-e-session").value, __piayn.whDraft.session]; })()`)).toEqual([wsid, wsid]);
       await page.eval(`document.querySelector('#swh-edit [data-wh-act="save"]').click()`);
-      await page.until(`!document.getElementById("swh-edit") && document.querySelector("#swh-list .swh-name").textContent === "e2e hook edited" && document.getElementById("swh-msg").textContent === t("hook.saved")`, "saved: the card's new name");
+      await page.until(`!document.getElementById("swh-edit") && document.querySelector("#swh-list .swh-name").textContent === "e2e hook edited" && document.getElementById("swh-msg").textContent === PiaynI18n.t("hook.saved")`, "saved: the card's new name");
       expect(await page.eval(`[document.querySelector("#swh-list .swh-addr").textContent, document.querySelector("#swh-list .swh-instr-text").textContent, document.activeElement === ${editBtn}]`)).toEqual([addr, "E2E edited instructions", true]);
       expect(await post(first)).toBe(202); // the same address: nothing new for the service
       for (let end = Date.now() + 8000; Date.now() < end;) {
@@ -103,24 +103,24 @@ export default [
       await page.until(`!document.getElementById("swh-made").hidden && !!document.querySelector('#swh-made [data-wh-act="copy-secret"]')`, "the GitHub hook's secret, once");
       const [ghUrl, ghSecret] = await page.eval(`[document.getElementById("swh-copy-copy-url").value, document.getElementById("swh-copy-copy-secret").value]`) as [string, string];
       await page.eval(`document.querySelector('#swh-made [data-wh-act="copy-secret"]').click()`);
-      await page.until(`[t("hook.copied"), t("hook.copyFailed")].includes(document.getElementById("swh-msg").textContent)`, "secret copy answered");
+      await page.until(`[PiaynI18n.t("hook.copied"), PiaynI18n.t("hook.copyFailed")].includes(document.getElementById("swh-msg").textContent)`, "secret copy answered");
       await page.eval(`document.querySelector('#swh-made [data-wh-act="done"]').click()`);
       await page.until(`document.getElementById("swh-made").hidden`, "the secret card gone");
       const meta = `document.querySelector("#swh-list .swh-meta").textContent`;
-      expect(await page.eval(`[document.getElementById("swh-events").value, ${meta}.endsWith(" · " + t("hook.eventsOnly", { list: "push" }))]`)).toEqual(["", true]);
+      expect(await page.eval(`[document.getElementById("swh-events").value, ${meta}.endsWith(" · " + PiaynI18n.t("hook.eventsOnly", { list: "push" }))]`)).toEqual(["", true]);
       // a signed post of an event it does not take: 200 ignored (sent from here: the page must not post to /hook/), and
       // the card counts it at the next catch-up
       const issue = JSON.stringify({ action: "opened", e2e: "an ignored issue" });
       const ignored = await fetch(ghUrl, { method: "POST", body: issue, headers: { "content-type": "application/json", "x-github-event": "issues", "x-hub-signature-256": `sha256=${createHmac("sha256", ghSecret).update(issue).digest("hex")}` } });
       expect([ignored.status, ((await ignored.json()) as any).message]).toEqual([200, "ignored: this webhook does not take this event"]);
-      await page.eval(`loadWebhooks()`);
-      await page.until(`${meta}.endsWith(" · " + t("hook.eventsOnly", { list: "push" }) + " · " + t("hook.ignored", { count: 1 }))`, "the card: only push, 1 ignored");
+      await page.eval(`__piayn.loadWebhooks()`);
+      await page.until(`${meta}.endsWith(" · " + PiaynI18n.t("hook.eventsOnly", { list: "push" }) + " · " + PiaynI18n.t("hook.ignored", { count: 1 }))`, "the card: only push, 1 ignored");
       // its edit form holds the events; Save sends the new list
       await page.eval(`document.querySelector('#swh-list .swh-hook [data-wh-act="edit"]').click()`);
       await page.until(`document.getElementById("swh-e-events")?.value === "push" && document.activeElement === document.getElementById("swh-e-name")`, "the GitHub hook's edit form, its events");
       await type("swh-e-events", "push, Issues.opened");
       await page.eval(`document.querySelector('#swh-edit [data-wh-act="save"]').click()`);
-      await page.until(`!document.getElementById("swh-edit") && ${meta}.endsWith(" · " + t("hook.eventsOnly", { list: "push, issues.opened" }) + " · " + t("hook.ignored", { count: 1 }))`, "saved: only push, issues.opened; the ignored count kept");
+      await page.until(`!document.getElementById("swh-edit") && ${meta}.endsWith(" · " + PiaynI18n.t("hook.eventsOnly", { list: "push, issues.opened" }) + " · " + PiaynI18n.t("hook.ignored", { count: 1 }))`, "saved: only push, issues.opened; the ignored count kept");
       expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => j.hooks.map((h) => h.events))`)).toEqual([["push", "issues.opened"]]);
       expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => Promise.all(j.hooks.map((h) => fetch("/api/webhooks/" + h.id, { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status))))`)).toEqual([200]);
       await page.eval(`document.getElementById("st-close").click()`);

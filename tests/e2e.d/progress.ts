@@ -23,7 +23,7 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       await submit(page, "Plan:\n- [x] a\n- [ ] b\n- [~] c");
-      await page.until(`!busy && !sending && !${WRAP}.hidden && !${PROG}.hidden && ${GOAL}.hidden && ${ROW_MARK(sid)}`, "the chip and the row mark");
+      await page.until(`!__piayn.busy && !__piayn.sending && !${WRAP}.hidden && !${PROG}.hidden && ${GOAL}.hidden && ${ROW_MARK(sid)}`, "the chip and the row mark");
       expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
       expect(await page.eval<string>(`document.getElementById("progress-chip-now").textContent`)).toBe(await tr(page, "progress.now", { step: "b" }));
       expect(await page.eval<string>(`${ROW_MARK(sid)}.textContent`)).toBe("1/3");
@@ -61,7 +61,7 @@ export default [
       expect(await postFromPage(page, "/api/extensions", { id: "progress", on: true })).toBe(200);
       try {
         await submit(page, `STUB_TOOL:progress ${JSON.stringify({ set: ["read", "fix", "test"], done: [1] })}`);
-        await page.until(`!busy && !sending && document.querySelector("#log .prog-call") && !${WRAP}.hidden`, "the card and the chip");
+        await page.until(`!__piayn.busy && !__piayn.sending && document.querySelector("#log .prog-call") && !${WRAP}.hidden`, "the card and the chip");
         expect(await page.eval<string>(`document.querySelector("#log .prog-call").textContent`)).toBe(`${await tr(page, "progress.card", { done: 1, total: 3 })} · ${await tr(page, "progress.now", { step: "fix" })}`);
         expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
         await page.eval(`${CHIP}.click()`);
@@ -94,7 +94,7 @@ export default [
       await page.until(`document.getElementById("ctx-dialog").hidden && ${layers(0)}`, "the editor closed");
       // a checklist answer: the progress beside the goal; the check passes after it: met (✓), the checks beside the numbers
       await submit(page, "Plan:\n- [x] a\n- [ ] b");
-      await page.until(`!busy && !sending && !${PROG}.hidden && ${GOAL}.dataset.goal === "met"`, "the progress and the goal met", 20_000);
+      await page.until(`!__piayn.busy && !__piayn.sending && !${PROG}.hidden && ${GOAL}.dataset.goal === "met"`, "the progress and the goal met", 20_000);
       expect(await page.eval<string[]>(`[document.getElementById("progress-chip-count").textContent, document.getElementById("goal-chip-mark").textContent, document.getElementById("goal-chip-text").textContent, document.getElementById("progress-chip-now").hidden ? "now hidden" : "now shown"]`)).toEqual(["1/2", "✓", "", "now hidden"]);
       expect(await page.eval<string>(`${CHIP}.title`)).toContain(await tr(page, "progress.goalMetState", { tries: 1, max: 5 }));
       // Hide: the list goes; the end stays alone ("Goal met"); Hide again: the end goes (POST /goal {clear}), the chip too.
@@ -117,17 +117,17 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      await page.until(`!!currentProjectId()`, "the session's project");
-      await page.eval(`localStorage.setItem("piayn.goalLast." + currentProjectId(), "true")`);
+      await page.until(`!!__piayn.currentProjectId()`, "the session's project");
+      await page.eval(`localStorage.setItem("piayn.goalLast." + __piayn.currentProjectId(), "true")`);
       expect(await postFromPage(page, `/api/sessions/${sid}/plan`, { on: true })).toBe(200);
       await submit(page, "STUB_PLAN");
       const ROW = `document.getElementById("plan-goal")`;
-      await page.until(`!busy && !sending && !document.getElementById("plan-approve").hidden && !${ROW}.hidden`, "the plan ready, the goal row");
+      await page.until(`!__piayn.busy && !__piayn.sending && !document.getElementById("plan-approve").hidden && !${ROW}.hidden`, "the plan ready, the goal row");
       expect(await page.eval<string>(`${ROW}.querySelector(".ui-input-field").value`)).toBe("true");
       await page.eval(`${ROW}.querySelector(".ui-check-input").click()`);
       await page.eval(`document.getElementById("plan-approve").click()`);
       await page.until(`document.getElementById("plan-bar").hidden && !${WRAP}.hidden && ["set", "checking", "met"].includes(${GOAL}.dataset.goal)`, "approved with the goal");
-      await page.until(`!busy && ${GOAL}.dataset.goal === "met"`, "the goal met after the approval's answer", 20_000);
+      await page.until(`!__piayn.busy && ${GOAL}.dataset.goal === "met"`, "the goal met after the approval's answer", 20_000);
       expect(await page.eval<string>(`document.getElementById("notice").textContent`)).not.toContain("[REDACTED]");
       expect(await postFromPage(page, `/api/sessions/${sid}/goal`, { clear: true })).toBe(200);
       await page.until(`${WRAP}.hidden`, "the end cleared");
@@ -147,12 +147,12 @@ export default [
         // the checklist, then words enough that the answer is still on its way when the send's own list is made (the
         // send asks the list once its POST is answered: that list has no numbers for the row)
         await submit(page, `Plan:\n- [x] a\n- [ ] b\n- [~] c\n\n${"more ".repeat(400)}`);
-        await page.until(`!busy && !sending && ${ROW_MARK(sid)} && window.__e2eLists.length > 0 && window.__e2eLists.every((l) => l.made)`, "the row mark from the sessions event, the send's list answered and held");
+        await page.until(`!__piayn.busy && !__piayn.sending && ${ROW_MARK(sid)} && window.__e2eLists.length > 0 && window.__e2eLists.every((l) => l.made)`, "the row mark from the sessions event, the send's list answered and held");
       } finally {
         await page.eval(`(() => { window.fetch = window.__e2eListFetch; for (const l of window.__e2eLists) if (l.go) l.go(); })()`);
       }
       // taken now, after the event: the row keeps the numbers the event gave it
-      await page.until(`listOrder.taken === listOrder.asked`, "the held lists taken");
+      await page.until(`__piayn.listOrder.taken === __piayn.listOrder.asked`, "the held lists taken");
       expect(await page.eval<string | null>(`(${ROW_MARK(sid)} || {}).textContent || null`)).toBe("1/3");
       expect(page.errors).toEqual([]);
     },

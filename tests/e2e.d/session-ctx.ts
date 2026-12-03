@@ -66,7 +66,7 @@ export default [
       const b = await page.eval<Box>(box(`${ROW(sid)}.querySelector(".s-more")`)), mm = await page.eval<Box>(box(MENU));
       expect(Math.abs(mm.right - b.right)).toBeLessThan(2); // (by its ⋯, as before: right edges aligned)
       // (Stage 4.1k) a list refresh landing now draws the rows again: the menu stays open on the new row's ⋯, the focus in it
-      await page.eval(`(window.__e2eOldMore = ${ROW(sid)}.querySelector(".s-more"), refreshSessions().then(() => true))`);
+      await page.eval(`(window.__e2eOldMore = ${ROW(sid)}.querySelector(".s-more"), __piayn.refreshSessions().then(() => true))`);
       await page.until(`${ROW(sid)}.querySelector(".s-more") !== window.__e2eOldMore`, "the rows drawn again");
       expect(await page.eval(`[${MENU}.hidden, ${MENU}.contains(document.activeElement), ${ROW(sid)}.querySelector(".s-more").getAttribute("aria-expanded"), (delete window.__e2eOldMore)]`)).toEqual([false, true, "true", true]);
       await page.eval(`${ROW(sid)}.querySelector(".s-more").click()`);
@@ -85,10 +85,10 @@ export default [
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px with touch");
-        await page.eval(`refreshSessions().then(() => true)`); // (as in the step above)
+        await page.eval(`__piayn.refreshSessions().then(() => true)`); // (as in the step above)
         // the drawer open and its slide-in over: the row stays put (Stage 5.9a: the phone width's resize and media query
         // change have come in viewport(); a 400 ms sleep here did not cover a tab's first phone emulation, 1.3-1.6 s)
-        const at = `(document.body.classList.contains("drawer-open") || (setDrawer(true), false)) && ${ROW(other)} && JSON.stringify(${box(`${ROW(other)}.querySelector("a.session")`)})`;
+        const at = `(document.body.classList.contains("drawer-open") || (__piayn.setDrawer(true), false)) && ${ROW(other)} && JSON.stringify(${box(`${ROW(other)}.querySelector("a.session")`)})`;
         let r: Box | null = null;
         for (let i = 0, last = ""; i < 100; i++) {
           const now = await page.eval<string | false>(at);

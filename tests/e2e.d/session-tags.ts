@@ -23,13 +23,13 @@ const listedIds = `[...document.querySelectorAll("#sessions .s-row")].map((n) =>
 const HOLD_LIST = `(() => { const f = window.fetch; let go; const gate = new Promise((ok) => { go = ok; }); window.__e2eListRelease = go;
   window.fetch = (url, init) => { const p = f(url, init); if (!/\\/api\\/sessions$/.test(String(url)) || (init && init.method && init.method !== "GET")) return p; window.fetch = f; return p.then((r) => { window.__e2eListAnswered = true; return gate.then(() => r); }); }; })()`;
 /** Session `id`'s own words match `q` in the list's search (its title, project, path: e.g. a temp folder's random name), no tags. */
-const ownMatch = (id: string, q: string) => `(() => { const s = knownSessions().find((x) => x.id === ${JSON.stringify(id)}); return !!s && !s.tags && PiaynLib.filterSessions([s], ${JSON.stringify(q)}, projectOfSession).length > 0; })()`;
+const ownMatch = (id: string, q: string) => `(() => { const s = __piayn.knownSessions().find((x) => x.id === ${JSON.stringify(id)}); return !!s && !s.tags && PiaynLib.filterSessions([s], ${JSON.stringify(q)}, __piayn.projectOfSession).length > 0; })()`;
 let a = "", b = "";
 
 /** Opens session `id`'s row menu and picks Edit tags; the dialog shows. */
 async function openEditor(ctx: any, id: string) {
   const { page } = ctx;
-  await page.eval(`refreshSessions()`); // (a list refresh landing later would close the row's menu: settled first)
+  await page.eval(`__piayn.refreshSessions()`); // (a list refresh landing later would close the row's menu: settled first)
   await page.until(`!!${row(id)}`, "the row");
   await page.eval(`${row(id)}.querySelector(".s-more").click()`);
   const entry = `document.querySelector('#session-menu [data-act="tags"]')`;
@@ -37,7 +37,7 @@ async function openEditor(ctx: any, id: string) {
   // state says why: open or not, for which row, its entries, the switch and the row as the fragment sees them. 4.8a
   // forced the one cause found: a list asked before the session was made, answered after the click, took the row and
   // closed the menu - refreshSessions now leaves such an answer out, pinned in step 2)
-  const why = `JSON.stringify({ open: !document.getElementById("session-menu").hidden, for: (document.getElementById("session-menu").__s || {}).id, btnInList: !!(document.getElementById("session-menu").__btn && document.getElementById("sessions").contains(document.getElementById("session-menu").__btn)), acts: [...document.querySelectorAll("#session-menu [data-act]")].map((n) => n.dataset.act + (n.hidden ? ":hidden" : "")), tagsOn, known: !!tagRowOf(${JSON.stringify(id)}), row: !!${row(id)}, active: document.activeElement && (document.activeElement.id || document.activeElement.className) })`;
+  const why = `JSON.stringify({ open: !document.getElementById("session-menu").hidden, for: (document.getElementById("session-menu").__s || {}).id, btnInList: !!(document.getElementById("session-menu").__btn && document.getElementById("sessions").contains(document.getElementById("session-menu").__btn)), acts: [...document.querySelectorAll("#session-menu [data-act]")].map((n) => n.dataset.act + (n.hidden ? ":hidden" : "")), tagsOn: __piayn.tagsOn, known: !!__piayn.tagRowOf(${JSON.stringify(id)}), row: !!${row(id)}, active: document.activeElement && (document.activeElement.id || document.activeElement.className) })`;
   try { await page.until(`!document.getElementById("session-menu").hidden && !!${entry} && !${entry}.hidden`, "Edit tags in the menu"); }
   catch (e) { throw new Error(`${(e as Error).message}\n  the menu: ${await page.eval<string>(why).catch((x) => String(x))}`); }
   await page.eval(`${entry}.click()`);
@@ -58,7 +58,7 @@ export default [
       a = await freshSession(ctx);
       await page.eval(`sessionStorage.removeItem("piayn.tagFilter")`);
       expect(await page.eval<boolean>(visible("#tag-filter-btn"))).toBe(false);
-      await page.eval(`refreshSessions()`);
+      await page.eval(`__piayn.refreshSessions()`);
       await page.until(`!!${row(a)}`, "the row");
       await page.eval(`${row(a)}.querySelector(".s-more").click()`);
       await page.until(`!document.getElementById("session-menu").hidden`, "the menu");
@@ -67,7 +67,7 @@ export default [
       expect(await postFromPage(page, "/api/extensions", { id: "session-tags", on: true })).toBe(200);
       await page.until(visible("#tag-filter-btn"), "the filter button (switch on)");
       await openEditor(ctx, a);
-      expect(await page.eval<string>(`document.getElementById("cx-title").textContent`)).toBe(await page.eval<string>(`PiaynI18n.t("tags.title", { title: sessionName(${JSON.stringify(a)}) })`));
+      expect(await page.eval<string>(`document.getElementById("cx-title").textContent`)).toBe(await page.eval<string>(`PiaynI18n.t("tags.title", { title: __piayn.sessionName(${JSON.stringify(a)}) })`));
       expect(await page.eval<string>(`document.getElementById("cx-ok").textContent`)).toBe(await tr(page, "tags.save"));
       // a bad tag is said in the dialog (the browser's rule), nothing sent
       await page.eval(`(() => { ${setValue("#cx-text", "-nope")}; document.getElementById("cx-form").requestSubmit(); })()`);
@@ -91,19 +91,19 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const base = ctx.fragSrv.base, H = { origin: base, "content-type": "application/json" };
-      const pid = await page.eval<string>(`knownSessions().find((s) => s.id === ${JSON.stringify(a)}).projectId`);
+      const pid = await page.eval<string>(`__piayn.knownSessions().find((s) => s.id === ${JSON.stringify(a)}).projectId`);
       // (Stage 4.8a, D237) a list refresh asked before b exists answers only after a newer one drew b's row and b's ⋯ menu
       // opened: the older list is left out (before: it took b's row away and the menu closed with it - 4.7v's "Edit tags in
       // the menu" timeout under load, the menu opened right after a session was made)
-      await page.eval(`(${HOLD_LIST}, window.__e2eOlder = refreshSessions().catch((e) => String(e)), 1)`);
+      await page.eval(`(${HOLD_LIST}, window.__e2eOlder = __piayn.refreshSessions().catch((e) => String(e)), 1)`);
       await page.until(`window.__e2eListAnswered === true`, "the older list answered");
       b = String(((await (await fetch(`${base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ projectId: pid }) })).json()) as any).id);
-      await page.eval(`refreshSessions()`);
+      await page.eval(`__piayn.refreshSessions()`);
       await page.until(`${listedIds}.includes(${JSON.stringify(b)}) && ${listedIds}.includes(${JSON.stringify(a)})`, "both rows");
       await page.eval(`${row(b)}.querySelector(".s-more").click()`);
       await page.until(`!document.getElementById("session-menu").hidden && document.getElementById("session-menu").__s.id === ${JSON.stringify(b)}`, "b's menu");
       await page.eval(`(window.__e2eListRelease(), window.__e2eOlder)`);
-      expect(await page.eval<unknown>(`[${listedIds}.includes(${JSON.stringify(b)}), !document.getElementById("session-menu").hidden && (document.getElementById("session-menu").__s || {}).id, knownSessions().some((s) => s.id === ${JSON.stringify(b)})]`)).toEqual([true, b, true]);
+      expect(await page.eval<unknown>(`[${listedIds}.includes(${JSON.stringify(b)}), !document.getElementById("session-menu").hidden && (document.getElementById("session-menu").__s || {}).id, __piayn.knownSessions().some((s) => s.id === ${JSON.stringify(b)})]`)).toEqual([true, b, true]);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("session-menu").hidden`, "b's menu closed");
       // a tap on the chip: only the sessions tagged bug; the strip shows it pressed, the button counts it
@@ -125,30 +125,30 @@ export default [
       expect(await page.eval<string | null>(`sessionStorage.getItem("piayn.tagFilter")`)).toBe(null);
       // the search finds a session by its tag (its words have it); b has no tags: listed only when its own words match
       // (Stage 4.8a: the project's path is searched too, and a temp folder's random name can hold "bug")
-      expect(await page.eval<string[]>(`PiaynLib.sessionWords(knownSessions().find((s) => s.id === ${JSON.stringify(a)})).split("\\n")`)).toContain("bug");
+      expect(await page.eval<string[]>(`PiaynLib.sessionWords(__piayn.knownSessions().find((s) => s.id === ${JSON.stringify(a)})).split("\\n")`)).toContain("bug");
       const bOwn = await page.eval<boolean>(ownMatch(b, "bug"));
       await page.eval(setValue("#search", "bug"));
       await page.until(`${listedIds}.includes(${JSON.stringify(a)}) && ${listedIds}.includes(${JSON.stringify(b)}) === ${bOwn}`, "the search by tag");
       await page.eval(setValue("#search", ""));
       // the launcher: a session found by its tag, and the open session's editor
-      await page.eval(`openSession(${JSON.stringify(a)}, "")`);
+      await page.eval(`__piayn.openSession(${JSON.stringify(a)}, "")`);
       await page.until(`(document.querySelector("#sessions .s-row.active") || { dataset: {} }).dataset.id === ${JSON.stringify(a)}`, "session a open");
       await page.eval(`document.getElementById("launch-btn").click()`);
       await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");
       await page.eval(setValue("#ln-q", "@bug"));
       // (seen once under load, 4.7m, not again in the 4.7u stress runs: on a timeout the launcher's state says why — its
       // rows come from a snapshot of the lists taken when it opened, so session a's row then, with or without its tag)
-      const why = `JSON.stringify({ ln: !!ln, q: document.getElementById("ln-q").value, a: ln && ln.items.filter((x) => x.kind === "session" && x.detail.endsWith("#${a}")).map((x) => x.keywords), rows: ln && ln.rows.map((r) => r.item.detail), aNow: knownSessions().filter((s) => s.id === ${JSON.stringify(a)}).map((s) => s.tags), layers: history.state && history.state.piaynLayers, current })`;
-      try { await page.until(`ln && ln.rows.some((r) => r.item.kind === "session" && r.item.detail.endsWith("#${a}"))`, "session a found by its tag"); }
+      const why = `JSON.stringify({ ln: !!__piayn.ln, q: document.getElementById("ln-q").value, a: __piayn.ln && __piayn.ln.items.filter((x) => x.kind === "session" && x.detail.endsWith("#${a}")).map((x) => x.keywords), rows: __piayn.ln && __piayn.ln.rows.map((r) => r.item.detail), aNow: __piayn.knownSessions().filter((s) => s.id === ${JSON.stringify(a)}).map((s) => s.tags), layers: history.state && history.state.piaynLayers, current: __piayn.current })`;
+      try { await page.until(`__piayn.ln && __piayn.ln.rows.some((r) => r.item.kind === "session" && r.item.detail.endsWith("#${a}"))`, "session a found by its tag"); }
       catch (e) { throw new Error(`${(e as Error).message}\n  the launcher: ${await page.eval<string>(why).catch((x) => String(x))}`); }
       // (Stage 4.8a: 4.7m's failure here was b in the rows - not a timeout: the launcher matches a session's project path too,
       // and the temp folder's random name had a b, a u and a g in order. a's entry has its tag among its words, b's has
       // none; b shows only when its own words match, as the launcher ranks them)
-      expect(await page.eval<boolean[]>(`["${a}", "${b}"].map((id) => ln.items.find((x) => x.kind === "session" && x.detail.endsWith("#" + id)).keywords.split("\\n").includes("bug"))`)).toEqual([true, false]);
-      expect(await page.eval<boolean>(`ln.rows.some((r) => r.item.detail.endsWith("#${b}")) && !PiaynLib.rankLauncher(ln.items.filter((x) => x.kind === "session" && x.detail.endsWith("#${b}")), "@bug").length`)).toBe(false);
+      expect(await page.eval<boolean[]>(`["${a}", "${b}"].map((id) => __piayn.ln.items.find((x) => x.kind === "session" && x.detail.endsWith("#" + id)).keywords.split("\\n").includes("bug"))`)).toEqual([true, false]);
+      expect(await page.eval<boolean>(`__piayn.ln.rows.some((r) => r.item.detail.endsWith("#${b}")) && !PiaynLib.rankLauncher(__piayn.ln.items.filter((x) => x.kind === "session" && x.detail.endsWith("#${b}")), "@bug").length`)).toBe(false);
       const label = await tr(page, "tags.launcher");
       await page.eval(setValue("#ln-q", `>${label}`));
-      await page.until(`ln && ln.rows.length > 0 && ln.rows[0].item.label === ${JSON.stringify(label)}`, "the launcher's Edit this session's tags");
+      await page.until(`__piayn.ln && __piayn.ln.rows.length > 0 && __piayn.ln.rows[0].item.label === ${JSON.stringify(label)}`, "the launcher's Edit this session's tags");
       await page.key("Enter", "Enter", 13);
       await page.until(`document.getElementById("launcher").hidden && !document.getElementById("ctx-dialog").hidden`, "the editor from the launcher");
       expect(await page.eval<string[]>(`[...document.querySelectorAll("#cx-list .tags-row .s-tag")].map((n) => n.textContent)`)).toEqual(["bug"]);
@@ -167,7 +167,7 @@ export default [
         // (the phone media query's change handler closed the drawer the step before left open; viewport() waited for
         // it: open it again)
         await page.until(`innerWidth === 390 && matchMedia("(max-width: 899px)").matches`, "390 px");
-        await page.until(`(document.body.classList.contains("drawer-open") || (setDrawer(true), false))`, "the drawer");
+        await page.until(`(document.body.classList.contains("drawer-open") || (__piayn.setDrawer(true), false))`, "the drawer");
         // (still open from the step before, where Clear left it open: the button closes it, then opens it again)
         expect(await page.eval<string | null>(`document.getElementById("tag-filter-btn").getAttribute("aria-expanded")`)).toBe("true");
         await page.eval(`document.getElementById("tag-filter-btn").click()`);
@@ -178,7 +178,7 @@ export default [
         expect(fit).toEqual([true, true, true]);
         await page.eval(`document.getElementById("tag-filter-btn").click()`);
         await page.until(`document.getElementById("tag-filter").hidden`, "the strip closed");
-        await page.eval(`setDrawer(false)`);
+        await page.eval(`__piayn.setDrawer(false)`);
       } finally {
         await viewport(page, null);
       }

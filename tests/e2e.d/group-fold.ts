@@ -16,7 +16,7 @@ const STATE = (b: number) => `(() => {
   } return out; };
   const items = [{ type: "user", text: "first", entryId: 1 }, ...run("a", 30, 100, false), { type: "assistant", text: "done", entryId: 200 },
     { type: "user", text: "second", entryId: 201 }, ...run("b", ${b}, 300, true)];
-  render({ ...lastState, items, busy: false, live: null });
+  __piayn.render({ ...__piayn.lastState, items, busy: false, live: null });
 })()`;
 const GROUPS = `[...document.querySelectorAll("#col > .tool-group")]`;
 const READ = `${GROUPS}.map((g) => ({ open: g.classList.contains("open"), steps: g.lastChild.children.length, last: g.lastChild.lastElementChild.dataset.key,
@@ -30,7 +30,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(STATE(30));
       await page.until(`${GROUPS}.length === 2`, "two groups");
       // (Stage 5.7q) a log item drawn for the first time is laid out at the next frame (content-visibility: until then the
@@ -45,7 +45,7 @@ export default [
         const c = document.querySelector('#col [data-key="t:b14"]'); c.__mark = 1;
         log.scrollTop = log.scrollTop + c.getBoundingClientRect().top - log.getBoundingClientRect().top - 40;
         log.dispatchEvent(new Event("scroll")); })()`);
-      expect(await page.eval<boolean>(`stick`)).toBe(false);
+      expect(await page.eval<boolean>(`__piayn.stick`)).toBe(false);
       const before = await page.eval<number>(`document.querySelector('#col [data-key="t:b14"]').getBoundingClientRect().top`);
       await page.eval(STATE(31));
       r = await page.eval<any[]>(READ);
@@ -63,7 +63,7 @@ export default [
       expect((await page.eval<any[]>(READ))[1]).toMatchObject({ steps: 38, last: "t:b31", button: null });
 
       // Find's lookup of a call the folded group leaves out: that group shows whole and the card is found
-      const found = await page.eval<any>(`(() => { const n = findNode({ entryId: 101, type: "tool", n: 0 }); return n ? n.dataset.key : null; })()`);
+      const found = await page.eval<any>(`(() => { const n = __piayn.findNode({ entryId: 101, type: "tool", n: 0 }); return n ? n.dataset.key : null; })()`);
       expect(found).toBe("t:a1");
       expect((await page.eval<any[]>(READ))[0]).toMatchObject({ steps: 36, button: null });
       await page.eval(`document.getElementById("log").style.overflowAnchor = ""`);

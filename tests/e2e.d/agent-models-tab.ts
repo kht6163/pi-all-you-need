@@ -53,7 +53,7 @@ export default [
       await page.eval(`document.getElementById("sml-all").click()`);
       await page.until(`document.getElementById("sml-list").hidden`, "hidden again");
       // a gone key (page-only: no model row has it): struck, "Not available now", removable (the server takes any removal)
-      await page.eval(`smlState = { ...smlState, list: [...smlState.list, "piayn-stub/gone-model"] }; smlRender()`);
+      await page.eval(`__piayn.smlState = { ...__piayn.smlState, list: [...__piayn.smlState.list, "piayn-stub/gone-model"] }; __piayn.smlRender()`);
       await page.until(`JSON.stringify(${chips}) === ${JSON.stringify(JSON.stringify([STUB, "piayn-stub/gone-model:gone"]))}`, "the gone chip");
       expect(await page.eval(`(() => { const c = document.querySelector("#sml-chips .sml-chip.gone"); return [getComputedStyle(c.querySelector(".sml-chip-name")).textDecorationLine, c.querySelector(".sml-chip-sub").textContent]; })()`))
         .toEqual(["line-through", await tr(page, "sml.gone")]);
@@ -72,7 +72,7 @@ export default [
     name: "agent models tab (Stage 3.8k): the Models tab's default model folded, [Change] opens it, a choice saves; its link opens the tab",
     async run(ctx) {
       const { page } = ctx;
-      const me = await page.eval<{ provider: string; modelId: string; thinkingLevel?: string }>(`(({ provider, modelId, thinkingLevel }) => ({ provider, modelId, ...(thinkingLevel ? { thinkingLevel } : {}) }))(meDefault)`);
+      const me = await page.eval<{ provider: string; modelId: string; thinkingLevel?: string }>(`(({ provider, modelId, thinkingLevel }) => ({ provider, modelId, ...(thinkingLevel ? { thinkingLevel } : {}) }))(__piayn.meDefault)`);
       await page.eval(`document.getElementById("st-tab-models").click()`);
       await page.until(`location.hash === "#settings/models" && !document.getElementById("st-models").hidden && document.getElementById("sm-list").querySelectorAll("input").length > 1`, "the Models tab with its rows");
       // folded: the current default and [Change]; the search and the list hidden; the subagent card is not here any more
@@ -93,7 +93,7 @@ export default [
       } finally {
         expect(await postFromPage(page, "/api/models/default", me)).toBe(200); // (the default put back for the later modules)
       }
-      await page.eval(`refreshMe()`);
+      await page.eval(`__piayn.refreshMe()`);
       await page.until(`document.getElementById("sm-current-id").textContent === ${JSON.stringify(cur)}`, "the old default back");
       // fold it again
       await page.eval(`document.getElementById("sm-change").click()`);
@@ -125,11 +125,11 @@ export default [
         // the tab itself: a long gone key (page-only) wraps inside its chip
         // (the tab's own load (smlLoad) puts a new smlState from the server: waited for, else it can land after the
         // page-only key below and take it away again — under load it did)
-        await page.eval(`window.__e2eSml = smlState; document.getElementById("st-tab-agent-models").click()`);
-        await page.until(`smlState !== window.__e2eSml && !document.getElementById("st-agent-models").hidden && document.querySelectorAll("#sml-chips .sml-chip").length === 1`, "the tab at 390 px with its chip, loaded");
+        await page.eval(`window.__e2eSml = __piayn.smlState; document.getElementById("st-tab-agent-models").click()`);
+        await page.until(`__piayn.smlState !== window.__e2eSml && !document.getElementById("st-agent-models").hidden && document.querySelectorAll("#sml-chips .sml-chip").length === 1`, "the tab at 390 px with its chip, loaded");
         await page.eval(`delete window.__e2eSml`);
         expect(await page.eval(`(() => { const b = document.getElementById("sml-badge"); return [getComputedStyle(b).fontSize, b.getBoundingClientRect().width > 8]; })()`)).toEqual(["11px", true]); // (the chosen tab shows its name and the number)
-        await page.eval(`smlState = { ...smlState, list: [...smlState.list, "piayn-stub/" + "x".repeat(200)] }; smlRender()`);
+        await page.eval(`__piayn.smlState = { ...__piayn.smlState, list: [...__piayn.smlState.list, "piayn-stub/" + "x".repeat(200)] }; __piayn.smlRender()`);
         await page.until(`document.querySelectorAll("#sml-chips .sml-chip.gone").length === 1`, "the long gone chip drawn");
         await page.eval(setValue("#sml-q", "stub"));
         await page.until(`!document.getElementById("sml-list").hidden && !!${ROW}`, "the rows");
@@ -148,7 +148,7 @@ export default [
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
-        await page.eval(`(() => { ${setValue("#sml-q", "")}; smlState = { ...smlState, list: smlState.list.filter((k) => !k.includes("xxxx")) }; smlRender(); })()`);
+        await page.eval(`(() => { ${setValue("#sml-q", "")}; __piayn.smlState = { ...__piayn.smlState, list: __piayn.smlState.list.filter((k) => !k.includes("xxxx")) }; __piayn.smlRender(); })()`);
         expect(await postFromPage(page, "/api/settings/subagent-models", { model: STUB, on: false })).toBe(200); // (none allowed again)
       }
       await page.until(`innerWidth > 899`, "the desktop width again");

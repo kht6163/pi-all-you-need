@@ -66,13 +66,13 @@ export default [
       const { page } = ctx;
       if (!made) throw new Error("no project from the step before");
       const { pid, wt } = made;
-      await page.eval(`(deleteProject(projects.find((x) => x.id === ${JSON.stringify(pid)}), "sidebar"), true)`); // (not awaited: it waits for the answer)
+      await page.eval(`(__piayn.deleteProject(__piayn.projects.find((x) => x.id === ${JSON.stringify(pid)}), "sidebar"), true)`); // (not awaited: it waits for the answer)
       const total = await tr(page, "cleanup.total", { count: 1 }), changes = await tr(page, "cleanup.totalChanges", { count: 2 }), env = await tr(page, "cleanup.totalEnv", { count: 1 });
       await page.until(`!document.getElementById("confirm").hidden && ${lines}.some((l) => l[1] === ${JSON.stringify(env)})`, "the project's confirmation with the worktrees' lines");
       const got = await page.eval<string[][]>(lines);
       expect(got.slice(1, 4)).toEqual([["cf-note", total], ["cf-warn", changes], ["cf-warn", env]]);
       await page.eval(`document.getElementById("cf-cancel").click()`);
-      await page.until(`document.getElementById("confirm").hidden && projects.some((x) => x.id === ${JSON.stringify(pid)})`, "kept");
+      await page.until(`document.getElementById("confirm").hidden && __piayn.projects.some((x) => x.id === ${JSON.stringify(pid)})`, "kept");
       expect(existsSync(wt)).toBe(true);
       expect(page.errors).toEqual([]);
     },
@@ -87,7 +87,7 @@ export default [
       const s2 = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: H(base), body: JSON.stringify({ projectId: pid, worktree: true }) })).json() as any;
       const sid2 = String(s2.id), wt2 = join(wt, "..", sid2);
       for (const x of [sid, sid2]) expect((await fetch(`${base}/api/sessions/${x}/archive`, { method: "POST", headers: H(base), body: JSON.stringify({ archived: true }) })).status).toBe(200);
-      await page.eval(`openSettings("projects")`);
+      await page.eval(`__piayn.openSettings("projects")`);
       await page.until(`!!document.getElementById("cu-open") && document.getElementById("cu-open").getClientRects().length > 0`, "the card under the projects");
       await page.eval(`(() => { const b = document.getElementById("cu-open"); b.focus(); b.click(); })()`); // (a click focuses a button; .click() alone does not)
       const none = await tr(page, "cleanup.none");

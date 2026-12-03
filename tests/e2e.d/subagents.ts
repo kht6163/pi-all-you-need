@@ -61,7 +61,7 @@ export default [
       // (Stage 5.8v) the area: a panel beside the chat (no layer) with the child's row; the menu's Subagents focuses it
       await page.until(`!document.getElementById("lp").hidden && document.getElementById("app").dataset.lp === "open" && document.querySelector("#sa-rows .sa-row-link")`, "the area's panel with its row");
       expect(await page.eval(`[document.querySelectorAll("#sa-rows .sa-row").length, document.querySelector("#sa-rows .sa-row-link").dataset.peek, ${layers(0)}]`)).toEqual([1, child, true]);
-      await page.eval(`openSubagents()`);
+      await page.eval(`__piayn.openSubagents()`);
       await page.until(`document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "its row focused");
       await goChild(page, `document.querySelector("#sa-rows .sa-row-link")`);
       await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("lp").hidden && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
@@ -104,7 +104,7 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.querySelector("#col .sa-card .sa-more")`, "the card's menu closed");
       // (Stage 5.0x) the child's state changes (working, then idle again) and the card is redrawn: the focus stays on its ⋯
-      expect(await page.eval(`(() => { const n = document.querySelector("#col .sa-card"), s = saChildren.find((x) => x.id === n.dataset.sid), was = s.status; s.status = "working"; saSyncCards(); const mid = n.dataset.status === "working" && document.activeElement === n.querySelector(".sa-more"); s.status = was; saSyncCards(); return [mid, n.dataset.status === was, document.activeElement === n.querySelector(".sa-more")]; })()`)).toEqual([true, true, true]);
+      expect(await page.eval(`(() => { const n = document.querySelector("#col .sa-card"), s = __piayn.saChildren.find((x) => x.id === n.dataset.sid), was = s.status; s.status = "working"; __piayn.saSyncCards(); const mid = n.dataset.status === "working" && document.activeElement === n.querySelector(".sa-more"); s.status = was; __piayn.saSyncCards(); return [mid, n.dataset.status === was, document.activeElement === n.querySelector(".sa-more")]; })()`)).toEqual([true, true, true]);
       // (Stage 5.8v) the area's row ⋯: the menu opens at it; Esc puts the focus back on it
       const rowMore = `document.querySelector("#sa-rows .sa-row .sa-row-more")`;
       await page.until(rowMore, "the area's row ⋯");
@@ -118,7 +118,7 @@ export default [
       await goChild(page, `document.querySelector("#col .sa-card .sa-open")`);
       await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("title").textContent === "e2e-rowmenu" && ${layers(0)}`, "the child's session");
       // (Stage 5.0x) the parent line redrawn with the focus on its ⋯ (another parent title, then back): the focus stays there
-      expect(await page.eval(`(() => { const box = document.getElementById("sa-parent"), b = box.querySelector(".sa-parent-more"); b.focus(); saSyncParent({ ...lastState, subagentOf: { ...lastState.subagentOf, title: "e2e other title" } }); const mid = box.textContent.includes("e2e other title") && document.activeElement === b; saSyncParent(lastState); return [mid, !box.textContent.includes("e2e other title"), document.activeElement === b]; })()`)).toEqual([true, true, true]);
+      expect(await page.eval(`(() => { const box = document.getElementById("sa-parent"), b = box.querySelector(".sa-parent-more"); b.focus(); __piayn.saSyncParent({ ...__piayn.lastState, subagentOf: { ...__piayn.lastState.subagentOf, title: "e2e other title" } }); const mid = box.textContent.includes("e2e other title") && document.activeElement === b; __piayn.saSyncParent(__piayn.lastState); return [mid, !box.textContent.includes("e2e other title"), document.activeElement === b]; })()`)).toEqual([true, true, true]);
       await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
       await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)} && !document.querySelector('#session-menu [data-act="rename"]').hidden`, "the parent line's menu, Rename shown");
       await page.eval(`document.querySelector('#session-menu [data-act="rename"]').click()`);
@@ -169,7 +169,7 @@ export default [
         // line's open menu open (it is no sidebar row's)
         await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
         await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the parent line's menu");
-        await page.eval(`refreshSessions()`);
+        await page.eval(`__piayn.refreshSessions()`);
         expect(await page.eval(`[document.getElementById("session-menu").hidden, document.getElementById("title").textContent, document.querySelector("#sa-parent .sa-parent-more").getAttribute("aria-expanded")]`)).toEqual([false, "e2e-same", "true"]);
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.querySelector("#sa-parent .sa-parent-more") && document.getElementById("title").textContent === "e2e-same"`, "the menu closed, the name kept");
@@ -198,7 +198,7 @@ export default [
       const at = `navigation.currentEntry.index`;
       const start = await page.eval<number>(at);
       const inChild = `location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-link[href="#${psid}"]') && ${layers(0)}`;
-      const inParent = `location.hash === "#${psid}" && current === "${psid}" && document.getElementById("sa-parent").hidden`;
+      const inParent = `location.hash === "#${psid}" && __piayn.current === "${psid}" && document.getElementById("sa-parent").hidden`;
       // opened from the parent (its card's Open: an entry over the parent's), then up: back to the parent's entry, so
       // Back from the parent no longer opens the child again (before: main -> child -> main)
       await goChild(page, `document.querySelector("#col .sa-card .sa-open")`);
@@ -232,7 +232,7 @@ export default [
       await page.until(`${busy} && ${busy}.dataset.status === "working"`, "the working card");
       const kid = await page.eval<string>(`${busy}.dataset.sid`);
       const row = `(document.querySelector('#sa-rows a.sa-row-link[href="#${kid}"]') || null)`;
-      await page.until(`(() => { const r = ${row}, h = ${busy}.querySelector(".sa-run-head .sa-run-counts"); return r && r.querySelector(".sa-progress .sa-progress-turn") && r.querySelector(".sa-progress-now") && r.querySelector(".sa-progress-elapsed") && h && h.textContent === ${counts([["working", 1], ["done", 1]])}; })()`, "the working row's line, the group's counts in its first card").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([[...document.querySelectorAll("#col .sa-card")].map((c) => [c.dataset.name, c.dataset.status, c.textContent, c.previousElementSibling && c.previousElementSibling.className]), document.getElementById("sa-rows").textContent, lastState && lastState.linkedProgress, lastState && lastState.subagents])`)}`); });
+      await page.until(`(() => { const r = ${row}, h = ${busy}.querySelector(".sa-run-head .sa-run-counts"); return r && r.querySelector(".sa-progress .sa-progress-turn") && r.querySelector(".sa-progress-now") && r.querySelector(".sa-progress-elapsed") && h && h.textContent === ${counts([["working", 1], ["done", 1]])}; })()`, "the working row's line, the group's counts in its first card").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([[...document.querySelectorAll("#col .sa-card")].map((c) => [c.dataset.name, c.dataset.status, c.textContent, c.previousElementSibling && c.previousElementSibling.className]), document.getElementById("sa-rows").textContent, __piayn.lastState && __piayn.lastState.linkedProgress, __piayn.lastState && __piayn.lastState.subagents])`)}`); });
       expect(await page.eval(`[${row}.querySelector(".sa-progress-turn").textContent, ${row}.querySelector(".sa-progress-now").textContent, document.querySelectorAll("#col .sa-run-head").length, !!document.querySelector("#col .sa-card .sa-progress"), !!document.querySelector('#sa-rows .sa-row:not([data-status="working"]) .sa-progress')]`))
         .toEqual([await page.eval(`PiaynI18n.t("sa.progress.turn", { turns: "1" }) + " (" + PiaynI18n.t("sa.progress.tools", { count: 1 }) + ")"`), `bash sleep 30.${tag.slice(-6)}`, 1, false, false]);
       // the time ticks by itself (text only: the line is the same node)
@@ -246,16 +246,16 @@ export default [
       await page.until(`${busy}.dataset.status === "stopped" && !${row}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");
       // a group of 7: its finished cards past the first fold (at work, waiting, failed never), "+K done" opens it
       expect(await page.eval(`(() => {
-        const sts = ["idle", "working", "idle", "queued", "failed", "stopped", "idle"], box = document.createElement("div"), keep = saChildren;
+        const sts = ["idle", "working", "idle", "queued", "failed", "stopped", "idle"], box = document.createElement("div"), keep = __piayn.saChildren;
         sts.forEach((_, i) => { const d = document.createElement("div"); d.className = "sa-card"; d.dataset.sid = String(900001 + i); d.dataset.kind = "subagent"; box.append(d); });
         try {
-          saChildren = sts.map((status, i) => ({ name: "n" + i, id: String(900001 + i), status }));
-          saGroupCards([...box.children]);
+          __piayn.saChildren = sts.map((status, i) => ({ name: "n" + i, id: String(900001 + i), status }));
+          __piayn.saGroupCards([...box.children]);
           const shut = [...box.children].map((n) => n.dataset.fold || "").join(","), head = box.firstChild.__saRun;
-          saUnfolded.add("900001"); saGroupCards([...box.children]);
+          __piayn.saUnfolded.add("900001"); __piayn.saGroupCards([...box.children]);
           const open = [...box.children].map((n) => n.dataset.fold || "").join(",");
           return [shut, head.fold, head.open, open, box.children[1].__saRun];
-        } finally { saChildren = keep; saUnfolded.delete("900001"); }
+        } finally { __piayn.saChildren = keep; __piayn.saUnfolded.delete("900001"); }
       })()`)).toEqual([",,1,,,1,1", 3, false, ",,,,,,", null]);
       expect(page.errors).toEqual([]);
     },
