@@ -296,7 +296,7 @@ describe("Settings > Extensions in the page", () => {
       const said = values.filter((m) => /sandbox|샌드박스|サンドボックス|沙箱|沙盒/i.test(m[2]!)).map((m) => m[1]);
       expect([loc, said]).toEqual([loc, []]);
       // (6.5f) ext.ssh.desc, rewritten in 6.5c, no longer says Archify is off for remote projects: it runs on this
-      // server for them since Stage 3.9m (D175; src/ssh/types.ts SSH_REMOTE_OFF is push and project MCP servers)
+      // server for them since Stage 3.9m (D175; src/ssh/types.ts SSH_REMOTE_OFF is push since wave 7.6, D402)
       expect([loc, values.find((m) => m[1] === "ext.ssh.desc")![2]!.includes("Archify")]).toEqual([loc, false]);
     }
   });

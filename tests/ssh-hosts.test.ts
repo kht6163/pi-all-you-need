@@ -113,6 +113,8 @@ describe("SshHosts", () => {
     const s = new SshHosts({ file, log: (l) => logs.push(l) });
     s.load();
     expect([s.unreadable, s.list().map((h) => h.id), logs.length]).toEqual([false, ["habcdefghij"], 3]);
+    // (wave 7.6) the skipped rows' ids are still known (the MCP routes keep their servers until the next save drops them)
+    expect(s.knownIds()).toEqual(["habcdefghij", "hbadbadbadb", "hkkkkkkkkkk"]);
     expect(existsSync(file)).toBe(true);
   });
 });

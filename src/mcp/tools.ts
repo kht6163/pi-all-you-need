@@ -470,7 +470,7 @@ export const MCP_SECTION_LINES = [
   "Do not send secrets or project content to an MCP tool unless the task needs it.",
   "An interrupted MCP call may or may not have taken effect: never rerun one without asking.",
 ];
-/** `place` (wave 7.6, D391; a remote project's session only): where the server runs, at the end of its line. */
+/** `place` (wave 7.6, D391; a remote project's session only): where the server runs, at the end of its line ("this computer", "host <name>"). */
 export type SectionServer = { name: string; unavailable?: string; instructions?: string; place?: string };
 /** The `mcp` section's text (undefined: no server). */
 export function mcpSectionText(servers: readonly SectionServer[], o: { deferred: boolean; only: boolean }): string | undefined {
@@ -490,8 +490,11 @@ export function mcpSectionText(servers: readonly SectionServer[], o: { deferred:
 
 /** A server the manager says a project gets (config.ts effectiveServers), with its config state (statusOf). */
 export type McpEffectiveServer = {
-  server: McpServer; source: "global" | "project"; status: McpConfigStatus;
-  /** (wave 7.6, D391) Where it runs, for a remote project's prompt section ("this computer"); none for a local project. */
+  server: McpServer; source: McpServer["scope"]; status: McpConfigStatus;
+  /**
+   * (wave 7.6, D391) Where it runs, for a remote project's prompt section ("this computer", or "host <name>" for a
+   * server of its SSH host); none for a local project.
+   */
   place?: string;
 };
 /** A server's cached tools/list (maskExecDeep'd definitions) and its initialize instructions (exec-masked). */

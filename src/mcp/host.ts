@@ -277,7 +277,8 @@ export const AGENT_WRITABLE: McpWarning = "agent_writable_file";
  */
 export function warningsOf(s: McpServer, projectPaths: readonly string[], g: { project: string | null } & Pick<GuardInput, "env" | "mp">): McpWarning[] {
   let writable = false;
-  try { writable = s.transport === "stdio" && agentWritable(s, g.project, projectPaths, g); } catch {}
+  // (wave 7.6) a server of an SSH host: its arguments name the host's files, never this computer's
+  try { writable = s.transport === "stdio" && !s.remote && agentWritable(s, g.project, projectPaths, g); } catch {}
   return [...new Set<McpWarning>([...(writable ? [AGENT_WRITABLE] : []), ...configWarnings(s)])];
 }
 

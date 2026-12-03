@@ -1096,7 +1096,7 @@ export async function serve(opts: ServeOptions) {
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
   registerSubagentBoardRoutes({ route, json, log, agent, stall }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i), /api/subagents/settings (Stage 4.9i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
-  registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
+  registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, ssh: () => ssh }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
   const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
   // (Stage 6.9a) a project's backend for work nobody waits for (what a worktree make left): an SSH project's only while
   // its host is ready, and it asks no login question

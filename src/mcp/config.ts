@@ -25,11 +25,13 @@ import { errLine, maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from
 import { addressClass, refreshOwnAddresses } from "../addresses.ts";
 import {
   LAUNCH_KINDS, MCP_DOC_VERSION, MCP_ERRORS, MCP_ID, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
-  MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC,
+  MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC, RESOLVED_KEYS,
   type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
   type McpRuntimeName, type McpRuntimeView, type McpSecretsDoc, type McpServer, type McpWarning, type ResolvedPaths,
 } from "./types.ts";
 import { Refusal } from "../refusal.ts";
+import { destOk } from "../ssh/argv.ts";
+import { SSH_HOST_ID } from "../ssh/types.ts";
 
 /** POST /api/mcp/<id>/test's cap on tools/list (§2.9). */
 export const MCP_TEST_TIMEOUT_MS = 30_000;
@@ -171,8 +173,11 @@ export function resolvedFor(launch: LaunchSpec, o: { env: Record<string, string 
 
 // ---- approval (§2.6)
 
-/** Whether the server needs the confirm-dialog approval: every stdio server, an http one whose class is not public. */
-export const approvalNeeded = (s: Pick<McpServer, "transport" | "http">) => s.transport === "stdio" || (s.http?.net ?? "public") !== "public";
+/**
+ * Whether the server needs the confirm-dialog approval: every stdio server, an http one whose class is not public, and
+ * (wave 7.6, D396) every server of an SSH host whatever its class (where it runs is approved too).
+ */
+export const approvalNeeded = (s: Pick<McpServer, "transport" | "http" | "remote">) => !!s.remote || s.transport === "stdio" || (s.http?.net ?? "public") !== "public";
 
 /** The launch spec with every field of its kind (absent optional ones as null), for the approval spec. */
 function launchOf(l: LaunchSpec): Record<string, unknown> {
@@ -189,14 +194,17 @@ const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1
  * What the approval covers (§2.6.1), normalized: transport, scope, project, install seq; for stdio the whole launch, the
  * env entries (name, secret or not, plain value; sorted by name), passEnv (sorted), cwd, every opt-in and every resolved
  * realpath; for http the origin and the address class. No secret value, no name, no switch, limit or tool filter.
+ * (wave 7.6, D392, D396) A server of an SSH host adds `remote` {hostId, dest} (its realpaths and class are the host's);
+ * this computer's servers have no such key, so their hash is the one they had.
  * The confirm dialog shows exactly this object (GET .../approve).
  */
 export function approvalSpec(s: McpServer): Record<string, unknown> {
   const spec: Record<string, unknown> = { transport: s.transport, scope: s.scope, projectId: s.projectId ?? null, install: { seq: s.install.seq } };
+  if (s.remote) spec.remote = { hostId: s.remote.hostId, dest: s.remote.dest };
   if (s.stdio) {
     const st = s.stdio;
     const resolved: Record<string, string> = {};
-    for (const k of ["command", "node", "npm", "uv", "docker"] as const) if (st.resolved[k]) resolved[k] = st.resolved[k]!;
+    for (const k of RESOLVED_KEYS) if (st.resolved[k]) resolved[k] = st.resolved[k]!;
     spec.stdio = {
       launch: launchOf(st.launch),
       env: [...st.env].sort(byName).map((e) => (e.secret ? { name: e.name, secret: true } : { name: e.name, secret: false, value: e.value })),
@@ -219,26 +227,33 @@ export const isApproved = (s: McpServer) => !!s.approval && s.approval.hash === 
 
 // ---- scope merge (§2.7)
 
-export type Effective = { server: McpServer; source: "global" | "project"; shadows?: string };
+export type Effective = { server: McpServer; source: McpServer["scope"]; shadows?: string };
 const PROJECT_ID_SHAPE = /^p[a-z0-9]{10}$/;
 /**
  * The servers a project's sessions get: [] with the switch off or no real project (PiP's "pip", no project); enabled
- * globals not turned off for the project, and the project's enabled servers. Same name: the enabled project server wins
- * (the global one is left out; `shadows` names its id). A disabled project server hides nothing.
+ * globals not turned off for the project, (wave 7.6, D393) the enabled servers of its SSH host (`where.hostId`, a remote
+ * project's) not turned off for it, and the project's enabled servers. Same name: project > host > global (the hidden
+ * one is left out; `shadows` names the id the winner hides: a project server the host's of that name, else the
+ * global's). A disabled server, or one turned off here, hides nothing.
  */
-export function effectiveServers(doc: McpDoc, projectId: string, switchOn: boolean): Effective[] {
+export function effectiveServers(doc: McpDoc, projectId: string, switchOn: boolean, where: { hostId?: string } = {}): Effective[] {
   if (!switchOn || !PROJECT_ID_SHAPE.test(projectId)) return [];
   const off = new Set(doc.projects[projectId]?.disabledGlobals ?? []);
   const mine = doc.servers.filter((s) => s.scope === "project" && s.projectId === projectId && s.enabled);
-  const names = new Map(mine.map((s) => [s.name, s]));
+  const hostOn = where.hostId ? doc.servers.filter((s) => s.scope === "host" && s.remote?.hostId === where.hostId && s.enabled && !off.has(s.id)) : [];
+  const globalOn = doc.servers.filter((s) => s.scope === "global" && s.enabled && !off.has(s.id));
+  const names = new Set(mine.map((s) => s.name));
+  const hostS = hostOn.filter((s) => !names.has(s.name));
+  for (const s of hostS) names.add(s.name);
   const out: Effective[] = [];
-  for (const s of doc.servers) {
-    if (s.scope !== "global" || !s.enabled || off.has(s.id) || names.has(s.name)) continue;
-    out.push({ server: s, source: "global" });
+  for (const s of globalOn) if (!names.has(s.name)) out.push({ server: s, source: "global" });
+  for (const s of hostS) {
+    const g = globalOn.find((x) => x.name === s.name);
+    out.push({ server: s, source: "host", ...(g ? { shadows: g.id } : {}) });
   }
   for (const s of mine) {
-    const g = doc.servers.find((x) => x.scope === "global" && x.enabled && !off.has(x.id) && x.name === s.name);
-    out.push({ server: s, source: "project", ...(g ? { shadows: g.id } : {}) });
+    const h = hostOn.find((x) => x.name === s.name) ?? globalOn.find((x) => x.name === s.name);
+    out.push({ server: s, source: "project", ...(h ? { shadows: h.id } : {}) });
   }
   return out;
 }
@@ -257,19 +272,32 @@ export type StatusCtx = {
   moved?: (s: McpServer) => string | null;
   /** The install pin (Stage 3.7d; command files 3.7c): "needs_install", "pin_changed", or null when it is in place. */
   install?: (s: McpServer) => "needs_install" | "pin_changed" | null;
+  /**
+   * (wave 7.6) A server of an SSH host (s.remote): its host ("ssh_off": the ssh switch is off; "no_host": the host is
+   * gone) and the platform a stdio server cannot run on (remote_unsupported {what}). Without them: neither holds.
+   */
+  host?: (s: McpServer) => "ssh_off" | "no_host" | null;
+  unsupported?: (s: McpServer) => string | null;
 };
-/** The first state that holds, in MCP_CONFIG_STATES's order: approval comes before install (install runs host code). */
+/**
+ * The first state that holds, in MCP_CONFIG_STATES's order: approval comes before install (install runs host code).
+ * (wave 7.6) A server of an SSH host is never given to the guard or the move check (they read this computer's files).
+ */
 export function configStatus(s: McpServer, ctx: StatusCtx): McpConfigStatus {
   if (!ctx.switchOn) return { config: "switch_off" };
   if (!s.enabled) return { config: "disabled" };
+  const h = s.remote ? ctx.host?.(s) : null;
+  if (h) return { config: h };
   if (ctx.fileUnusable) return { config: "file_unusable" };
   if (ctx.configChanged) return { config: "config_changed" };
   const names = ctx.missing(s);
   if (names.length) return { config: "needs_value", params: { names } };
   if (approvalNeeded(s) && !isApproved(s)) return { config: "needs_approval" };
-  const g = ctx.guard?.(s);
+  const os = s.remote ? ctx.unsupported?.(s) : null;
+  if (os) return { config: "remote_unsupported", params: { what: os } };
+  const g = s.remote ? null : ctx.guard?.(s);
   if (g) return g;
-  const what = ctx.moved?.(s);
+  const what = s.remote ? null : ctx.moved?.(s);
   if (what) return { config: "command_moved", params: { what } };
   const inst = ctx.install?.(s);
   if (inst) return { config: inst };
@@ -281,6 +309,9 @@ export function statusRefusal(st: McpConfigStatus): McpRefused | null {
     case "ok": return null;
     case "switch_off": return refuse("mcp_off", "MCP is turned off (Settings > Extensions)");
     case "disabled": return refuse("mcp_disabled", "this MCP server is turned off");
+    case "ssh_off": return refuse("mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { reason: "ssh_off" });
+    case "no_host": return refuse("mcp_no_host", "the SSH host of this MCP server is gone", undefined, 409);
+    case "remote_unsupported": return refuse("mcp_remote_unsupported", "this MCP server cannot run on its SSH host's platform", st.params, 409);
     case "file_unusable": return refuse("mcp_file_unusable", "the MCP config file cannot be used; fix or remove it and restart");
     case "config_changed": return refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
     case "needs_value": return refuse("mcp_needs_value", "a secret value is missing", st.params);
@@ -294,7 +325,7 @@ export function statusRefusal(st: McpConfigStatus): McpRefused | null {
 /** command_moved's check: the command's realpath now, against the approved one. */
 export function commandMoved(s: McpServer): string | null {
   const l = s.stdio?.launch;
-  if (!l || l.kind !== "command") return null;
+  if (!l || l.kind !== "command" || s.remote) return null; // (a host's path is not this computer's, wave 7.6)
   const now = realOr(l.command);
   return now && now === s.stdio!.resolved.command ? null : "command";
 }
@@ -393,6 +424,15 @@ export type ValidateCtx = {
    * name and pass it; without it (tests, no URL) provisionalNet (a name: public).
    */
   net?: McpNet;
+  /** (wave 7.6) The SSH hosts (id -> destination): scope host's hostId must name one. */
+  hosts?: ReadonlyMap<string, { dest: string }>;
+  /** (wave 7.6) The SSH remote projects (id -> host id and remote path): a project server of one runs on its host. */
+  remoteProjects?: ReadonlyMap<string, { hostId: string; path: string }>;
+  /**
+   * (wave 7.6, D396) A remote stdio server's realpaths on its host for this request's launch (the routes ask the host:
+   * its `which`); without it a remote command must be an absolute path and nothing is resolved (its hash then has none).
+   */
+  remoteResolved?: ResolvedPaths;
 };
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -524,7 +564,7 @@ function envEntries(x: unknown, scope: McpServer["scope"]): { entries: EnvEntry[
         throw refuse("mcp_bad_env", `env ${e.name}: a plain value of at most ${MCP_LIMITS.envValueBytes} bytes`, { max: MCP_LIMITS.env });
       }
       if (maskSecrets(e.value).text !== e.value || maskAll(e.value) !== e.value) throw refuse("mcp_plain_looks_secret", `env ${e.name} looks like a secret: make it a secret entry`, { name: e.name });
-      if (scope === "global" && hasPlaceholder(e.value)) throw refuse("mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
+      if (scope !== "project" && hasPlaceholder(e.value)) throw refuse("mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
       entries.push({ name: e.name, secret: false, value: e.value });
     } else throw bad("env.secret");
   }
@@ -613,27 +653,43 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
       if ((x[f] ?? undefined) !== undefined && x[f] !== (existing as any)[f]) throw refuse("mcp_immutable", `${f} cannot be changed`, { field: f });
     }
   }
+  // (wave 7.6) hostId: a scope host server's, given at the create only (immutable as scope; `remote` never comes from a request)
+  if (existing && x.hostId !== undefined && x.hostId !== null && x.hostId !== existing.remote?.hostId) throw refuse("mcp_immutable", "hostId cannot be changed", { field: "hostId" });
+  if (x.remote !== undefined) throw refuse("mcp_immutable", "remote is set by piayn", { field: "remote" });
   const scope: McpServer["scope"] = existing?.scope ?? x.scope;
-  if (scope !== "global" && scope !== "project") throw bad("scope");
+  if (scope !== "global" && scope !== "host" && scope !== "project") throw bad("scope");
   const transport: McpServer["transport"] = existing?.transport ?? x.transport;
   if (transport !== "stdio" && transport !== "http") throw bad("transport");
   let projectId: string | undefined = existing?.projectId;
+  let remote = existing?.remote ? { ...existing.remote } : undefined;
   if (!existing) {
     if (scope === "project") {
-      if (typeof x.projectId !== "string" || !ctx.projects.has(x.projectId)) throw refuse("mcp_no_project", "no such project");
+      const r = typeof x.projectId === "string" ? ctx.remoteProjects?.get(x.projectId) : undefined;
+      if (typeof x.projectId !== "string" || (!ctx.projects.has(x.projectId) && !r)) throw refuse("mcp_no_project", "no such project");
       projectId = x.projectId;
+      if (r) {
+        const h = ctx.hosts?.get(r.hostId);
+        if (!h) throw refuse("mcp_no_host", "the project's SSH host is gone");
+        remote = { hostId: r.hostId, dest: h.dest };
+      }
     } else if (x.projectId !== undefined && x.projectId !== null) throw refuse("mcp_project_only", "a global server has no project");
+    if (scope === "host") {
+      const h = typeof x.hostId === "string" ? ctx.hosts?.get(x.hostId) : undefined;
+      if (!h) throw refuse("mcp_no_host", "no such SSH host");
+      remote = { hostId: x.hostId, dest: h.dest };
+    } else if (x.hostId !== undefined && x.hostId !== null) throw bad("hostId", "only a host server names a host");
   }
   const name = x.name === undefined && existing ? existing.name : x.name;
   if (typeof name !== "string" || !MCP_NAME.test(name) || name.length > MCP_NAME_MAX) throw refuse("mcp_bad_name", `a name of 1-${MCP_NAME_MAX} lowercase letters and digits, words joined by single "-"`, { max: MCP_NAME_MAX });
   if (existing && name !== existing.name) changed.add("name");
-  const taken = ctx.doc.servers.some((s) => s.id !== existing?.id && s.scope === scope && s.name === name && (scope === "global" || s.projectId === projectId));
+  // one name per scope key: this computer's global servers / one host's / one project's
+  const taken = ctx.doc.servers.some((s) => s.id !== existing?.id && s.scope === scope && s.name === name && (scope === "global" || (scope === "host" ? s.remote?.hostId === remote?.hostId : s.projectId === projectId)));
   if (taken) throw refuse("mcp_name_taken", "another server here has this name");
 
   const patch: SecretPatch = { env: {}, headers: {} };
   const server: McpServer = {
     id: existing?.id ?? newMcpId(ctx.doc),
-    name, scope, ...(projectId ? { projectId } : {}), transport,
+    name, scope, ...(projectId ? { projectId } : {}), ...(remote ? { remote } : {}), transport,
     enabled: existing?.enabled ?? false,
     install: { seq: existing?.install.seq ?? 0 },
     limits: { ...MCP_LIMIT_DEFAULTS },
@@ -650,13 +706,23 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     if (!isObj(st)) throw bad("stdio");
     if (!prev && st.launch === undefined) throw bad("stdio.launch", "a create needs stdio.launch");
     const launch = st.launch === undefined ? prev!.launch : validateLaunch(st.launch);
+    // (wave 7.6, D400) no install job and no docker kind on an SSH host (a docker run is a command server's to approve)
+    if (remote && launch.kind === "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host cannot be a docker image: run docker as a command server", { what: "docker" });
     let launchNow = launch;
-    if (launch.kind === "command" && !isAbsolute(launch.command)) {
+    if (remote) {
+      // a host's command: its realpath on the host (the routes' `which`), else as given when absolute (never this
+      // computer's PATH or files)
+      if (launch.kind === "command" && st.launch !== undefined) {
+        const abs = ctx.remoteResolved?.command ?? (launch.command.startsWith("/") ? launch.command : undefined);
+        if (!abs) throw refuse("mcp_bad_command", `${launch.command}: give the absolute path on the SSH host`);
+        launchNow = { ...launch, command: abs };
+      }
+    } else if (launch.kind === "command" && !isAbsolute(launch.command)) {
       const abs = whichCommand(launch.command, { env: ctx.env, projectPaths: [...ctx.projects.values()] });
       if (!abs) throw refuse("mcp_bad_command", `${launch.command} is not on the server's PATH: give the absolute path`);
       launchNow = { ...launch, command: abs };
     }
-    if (launchNow.kind === "command" && !executable(launchNow.command)) throw refuse("mcp_bad_command", "the command is not an executable file");
+    if (!remote && launchNow.kind === "command" && !executable(launchNow.command)) throw refuse("mcp_bad_command", "the command is not an executable file");
     const { entries, values } = st.env === undefined ? { entries: prev ? prev.env.map((e) => ({ ...e })) : [], values: {} } : envEntries(st.env, scope);
     // (Stage 3.7j) docker's own variables come from piayn's environment only (mcpEnv): a docker server's entry is refused
     // when the request sets the env or the launch (an entry a server saved before 3.7j keeps: mcpEnv drops it, and an
@@ -670,14 +736,19 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     if (cwd !== "neutral" && cwd !== "project") throw bad("stdio.cwd");
     if (cwd === "project" && scope !== "project") throw refuse("mcp_project_only", "cwd \"project\" is for project servers only");
     const opt = (k: "allowInstallScripts" | "allowBuild" | "allowRepoHooks" | "reachesHome") => bool(st[k], `stdio.${k}`, prev?.[k] ?? false);
-    const resolved = st.launch === undefined && prev ? { ...prev.resolved } : resolvedFor(launchNow, { env: ctx.env, runtimes: ctx.doc.runtimes, projectPaths: [...ctx.projects.values()] });
+    // (wave 7.6) a remote server's realpaths are its host's (the routes' `which`, ctx.remoteResolved), never this computer's
+    const resolved = st.launch === undefined && prev ? { ...prev.resolved }
+      : remote ? { ...(ctx.remoteResolved ?? {}), ...(launchNow.kind === "command" ? { command: launchNow.command } : {}) }
+      : resolvedFor(launchNow, { env: ctx.env, runtimes: ctx.doc.runtimes, projectPaths: [...ctx.projects.values()] });
+    // (wave 7.6) a remote server's arguments never reach $PIAYN_HOME (it is on this computer): reachesHome stays false
+    const reachesHome = remote ? false : opt("reachesHome");
     server.stdio = {
       launch: launchNow, env: entries, passEnv, cwd,
-      allowInstallScripts: opt("allowInstallScripts"), allowBuild: opt("allowBuild"), allowRepoHooks: opt("allowRepoHooks"), reachesHome: opt("reachesHome"),
+      allowInstallScripts: opt("allowInstallScripts"), allowBuild: opt("allowBuild"), allowRepoHooks: opt("allowRepoHooks"), reachesHome,
       resolved,
     };
     const tokens = launchTokens(launchNow);
-    if (scope === "global" && tokens.some(hasPlaceholder)) throw refuse("mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
+    if (scope !== "project" && tokens.some(hasPlaceholder)) throw refuse("mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
     if (prev && canonicalJson(prev.launch) !== canonicalJson(launchNow)) changed.add("launch");
     if (prev && canonicalJson({ e: prev.env, p: prev.passEnv, c: prev.cwd }) !== canonicalJson({ e: entries, p: passEnv, c: cwd })) changed.add("launch");
   } else {
@@ -833,6 +904,7 @@ export function configWarnings(s: McpServer): McpWarning[] {
   }
   if (s.http && s.http.net === "private" && s.http.origin.startsWith("http:")) out.add("cleartext");
   if (s.transport === "stdio" && s.scope === "global") out.add("shared_global");
+  if (s.transport === "stdio" && s.scope === "host") out.add("shared_host");
   return [...out];
 }
 
@@ -855,13 +927,17 @@ export type FileProblem = "unreadable" | "newer";
 function serverOk(s: any): s is McpServer {
   try {
     if (!isObj(s) || typeof s.id !== "string" || !MCP_ID.test(s.id) || typeof s.name !== "string" || !MCP_NAME.test(s.name) || s.name.length > MCP_NAME_MAX) return false;
-    if ((s.scope !== "global" && s.scope !== "project") || (s.scope === "project") !== (typeof s.projectId === "string" && PROJECT_ID_SHAPE.test(s.projectId))) return false;
+    if ((s.scope !== "global" && s.scope !== "host" && s.scope !== "project") || (s.scope === "project") !== (typeof s.projectId === "string" && PROJECT_ID_SHAPE.test(s.projectId))) return false;
+    // (wave 7.6) remote: a host server's always, a remote project server's, never a global one's
+    if (s.remote !== undefined && (!isObj(s.remote) || typeof s.remote.hostId !== "string" || !SSH_HOST_ID.test(s.remote.hostId) || !destOk(s.remote.dest) || Object.keys(s.remote).length !== 2)) return false;
+    if ((s.scope === "host") !== (s.remote !== undefined) && s.scope !== "project") return false;
     if (typeof s.enabled !== "boolean" || !isObj(s.install) || !Number.isInteger(s.install.seq) || !isObj(s.limits) || !isObj(s.tools)) return false;
     if (typeof s.rev !== "number" || typeof s.createdAt !== "number" || typeof s.updatedAt !== "number") return false;
     if (s.approval !== undefined && (!isObj(s.approval) || typeof s.approval.hash !== "string" || typeof s.approval.at !== "number")) return false;
     if (s.transport === "stdio") {
       if (!isObj(s.stdio) || s.http !== undefined) return false;
       validateLaunch(s.stdio.launch);
+      if (s.remote && (s.stdio.launch.kind === "docker" || s.stdio.reachesHome !== false)) return false; // (wave 7.6, D400)
       if (!Array.isArray(s.stdio.env) || !Array.isArray(s.stdio.passEnv) || !isObj(s.stdio.resolved)) return false;
       if (s.stdio.env.some((e: any) => !isObj(e) || typeof e.name !== "string" || !ENV_NAME.test(e.name) || (e.secret !== true && (e.secret !== false || typeof e.value !== "string")))) return false;
       for (const k of ["allowInstallScripts", "allowBuild", "allowRepoHooks", "reachesHome"]) if (typeof s.stdio[k] !== "boolean") return false;
@@ -1193,6 +1269,30 @@ export class McpStore {
     delete doc.projects[projectId];
     this.commit(doc, sec);
     return ids;
+  }
+  /**
+   * (wave 7.6, D403) A removed SSH host: its host servers (and secrets) go, and every project's "off" mark of them.
+   * Returns the removed server ids.
+   */
+  removeHost(hostId: string): string[] {
+    const ids = this.d.servers.filter((s) => s.scope === "host" && s.remote?.hostId === hostId).map((s) => s.id);
+    if (!ids.length) return [];
+    this.writable();
+    const doc = clone(this.d), sec = clone(this.sec);
+    doc.servers = doc.servers.filter((s) => !ids.includes(s.id));
+    for (const id of ids) delete sec.servers[id];
+    for (const [pid, p] of Object.entries(doc.projects)) {
+      p.disabledGlobals = p.disabledGlobals.filter((x) => !ids.includes(x));
+      if (!p.disabledGlobals.length) delete doc.projects[pid];
+    }
+    this.commit(doc, sec);
+    return ids;
+  }
+  /** (wave 7.6) At startup: the host servers of SSH hosts that are gone (`known`: the host list's ids). Returns the removed ids. */
+  sweepHosts(known: ReadonlySet<string>): string[] {
+    if (this.problem || this.configChanged) return [];
+    const gone = new Set(this.d.servers.filter((s) => s.scope === "host" && s.remote && !known.has(s.remote.hostId)).map((s) => s.remote!.hostId));
+    return [...gone].flatMap((h) => this.removeHost(h));
   }
   /** At startup: the servers and marks of projects that are gone (kept: every id projects.json holds). Returns the removed server ids. */
   sweep(known: ReadonlySet<string>): string[] {

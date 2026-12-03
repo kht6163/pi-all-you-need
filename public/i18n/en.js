@@ -1435,6 +1435,7 @@
     "mcp.warn.docker_host_net": "Host networking: it reaches every port of this machine.",
     "mcp.warn.cleartext": "Plain http: the header secrets cross the LAN unencrypted.",
     "mcp.warn.shared_global": "A global stdio server is one process every project shares (its state too).",
+    "mcp.warn.shared_host": "A stdio server of an SSH host is one process every remote project on that host shares (its state too).",
     "mcp.warn.other": "A setting needs a look.",
     "mcp.toolsChanged": "{count, plural, one {# tool changed} other {# tools changed}}",
     "mcp.tools": "{count, plural, one {# tool} other {# tools}}",
@@ -1456,6 +1457,9 @@
     "mcp.st.install_failed": "install failed",
     "mcp.st.needs_install": "needs installing",
     "mcp.st.pin_changed": "installed files changed",
+    "mcp.st.ssh_off": "SSH is off",
+    "mcp.st.no_host": "its SSH host is gone",
+    "mcp.st.remote_unsupported": "cannot run on this host ({what})",
     "mcp.st.idle": "not connected · connects when needed",
     "mcp.st.not_listed": "not reached yet · Test to get its tools",
     "mcp.st.stopped": "stopped · starts when needed",
@@ -1803,6 +1807,14 @@
     "err.mcp_bad_session_id": "The server's session id is not valid.",
     "err.mcp_session_expired": "The server session expired.",
     "err.mcp_reconnect_budget": "Too many reconnects.",
+    "err.mcp_no_host": "No such SSH host.",
+    "err.mcp_not_here": "This server belongs to another SSH host.",
+    "err.mcp_remote_unsupported": "A server on an SSH host cannot do this ({what}).",
+    "err.mcp_ssh_unavailable": "Cannot reach the SSH host ({reason}).",
+    "err.mcp_ssh_busy": "The SSH host's connections are all in use; try again soon.",
+    "err.mcp_ssh_closed": "The SSH connection closed; it connects again on the next use.",
+    "err.mcp_forward_refused": "The SSH host refused to forward the connection.",
+    "err.mcp_relay_failed": "The relay through the SSH host failed ({reason}).",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's

@@ -40,13 +40,32 @@ export type LaunchSpec =
 export type LaunchKind = LaunchSpec["kind"];
 export const LAUNCH_KINDS = ["npm", "pypi", "docker", "command"] as const satisfies readonly LaunchKind[];
 
-export type McpScope = "global" | "project";
+/**
+ * (wave 7.6, D392) "host": a server of one SSH host (McpServer.remote), offered to every remote project on it; a
+ * "project" server of a remote project runs on its host too (remote set). "global" servers run on this computer.
+ */
+export type McpScope = "global" | "host" | "project";
+export const MCP_SCOPES = ["global", "host", "project"] as const satisfies readonly McpScope[];
+/**
+ * (wave 7.6, D392) Where a server of an SSH host runs: the host's id and its destination as it was when the server was
+ * made (a host's destination never changes: a new destination is a new host), so the approval hash needs no host list.
+ */
+export type McpRemote = { hostId: string; dest: string };
+/**
+ * (wave 7.6, D401 as the user turned it, 2026-12-03) The host platforms a remote stdio server runs on; another one is
+ * the config state remote_unsupported {what: <os>}. Stage 7.6h adds "windows" here when its spawn lands.
+ */
+export const MCP_REMOTE_STDIO_OS: readonly string[] = ["linux", "darwin"];
 export type McpTransport = "stdio" | "http";
 /** The address class an http server's origin resolved to, fixed when it is saved or approved (§4.2). */
 export type McpNet = "public" | "loopback" | "tailnet" | "private";
 export const MCP_NETS = ["public", "loopback", "tailnet", "private"] as const satisfies readonly McpNet[];
-/** The host paths the server resolved and recorded (realpaths; in the launch hash). */
-export type ResolvedPaths = { command?: string; node?: string; npm?: string; uv?: string; docker?: string };
+/**
+ * The host paths the server resolved and recorded (realpaths; in the launch hash). A remote server's (wave 7.6) are its
+ * host's realpaths; npx and uvx only there (the remote npm / pypi kinds run them, D400).
+ */
+export type ResolvedPaths = { command?: string; node?: string; npm?: string; uv?: string; docker?: string; npx?: string; uvx?: string };
+export const RESOLVED_KEYS = ["command", "node", "npm", "uv", "docker", "npx", "uvx"] as const satisfies readonly (keyof ResolvedPaths)[];
 export type McpLimitValues = { startSec: number; callSec: number; callMaxMin: number; idleMin: number; outputKiB: number };
 export type ToolExposure = "auto" | "inline" | "deferred";
 
@@ -86,6 +105,11 @@ export type McpServer = {
   scope: McpScope;
   /** Set exactly when scope is "project". Immutable. */
   projectId?: string;
+  /**
+   * (wave 7.6, D392) Set exactly when scope is "host", or scope is "project" and the project is an SSH remote one (the
+   * routes fill it from the host; a request never gives it). Immutable; in the approval hash.
+   */
+  remote?: McpRemote;
   /** Immutable. */
   transport: McpTransport;
   /** false for a new server. */
@@ -177,17 +201,24 @@ export const MCP_LIMITS = {
  * is gone; Stage 6.6q took the names, and McpListResponse.unsafe, out of the contract and the UI: no stored state holds
  * them.)
  */
+/**
+ * (wave 7.6) A server of an SSH host: ssh_off (the ssh switch is off), no_host (its host is gone; the server goes with
+ * it, D403), remote_unsupported {what} (a stdio server on a platform MCP_REMOTE_STDIO_OS does not name). Its
+ * needs_install is "no program pin" and pin_changed "the last start found another file" (the pin is taken at the
+ * approval, D396); unsafe_arg and command_moved never hold for it (nothing of it is on this computer).
+ */
 export const MCP_CONFIG_STATES = [
-  "switch_off", "disabled", "file_unusable", "config_changed", "needs_value", "needs_approval",
-  "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok",
+  "switch_off", "disabled", "ssh_off", "no_host", "file_unusable", "config_changed", "needs_value", "needs_approval",
+  "remote_unsupported", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok",
 ] as const;
 export type McpConfigState = (typeof MCP_CONFIG_STATES)[number];
-/** configStatus's answer; params by state: needs_value {names}, unsafe_arg {index}, command_moved {what}. */
+/** configStatus's answer; params by state: needs_value {names}, unsafe_arg {index}, command_moved {what}, remote_unsupported {what}. */
 export type McpConfigStatus =
   | { config: "needs_value"; params: { names: string[] } }
   | { config: "unsafe_arg"; params: { index: number } }
   | { config: "command_moved"; params: { what: string } }
-  | { config: Exclude<McpConfigState, "needs_value" | "unsafe_arg" | "command_moved">; params?: undefined };
+  | { config: "remote_unsupported"; params: { what: string } }
+  | { config: Exclude<McpConfigState, "needs_value" | "unsafe_arg" | "command_moved" | "remote_unsupported">; params?: undefined };
 
 /** A running instance's state (McpManager). http uses "starting" for connecting and "stopped" for idle (one enum). */
 export const MCP_INSTANCE_STATES = [
@@ -205,6 +236,7 @@ export type McpOrigin = "person" | "webhook" | "pr-watch" | "schedule" | "team" 
 export type SecretRef = { name: string; set: boolean; short: boolean };
 export const MCP_WARNINGS = [
   "agent_writable_file", "docker_privileged", "docker_host_mount", "docker_socket", "docker_host_net", "cleartext", "shared_global",
+  "shared_host", // (wave 7.6) a host's stdio server: one process every remote project on the host shares
 ] as const;
 export type McpWarning = (typeof MCP_WARNINGS)[number];
 export type McpEffective = "on" | "off" | "off-here" | "shadowed" | "switch-off";
@@ -267,6 +299,8 @@ export type McpView = {
   scope: McpScope;
   projectId: string | null;
   projectName: string | null;
+  /** (wave 7.6) Where a server of an SSH host runs (name null: the host is gone); null for this computer's. */
+  host: { id: string; name: string | null; dest: string } | null;
   transport: McpTransport;
   enabled: boolean;
   launch?: {
@@ -320,7 +354,13 @@ export type McpRuntimeName = "node" | "npm" | "uv" | "docker";
 /** Where a runtime came from (§3.7.2 resolveRuntime): PIAYN_MCP_<NAME>, McpDoc.runtimes, or the server's PATH. */
 export type McpRuntimeView = { path: string; version: string | null; source: "env" | "doc" | "path" };
 
-/** GET /api/mcp[?project=<pid>]. */
+/** (wave 7.6) An SSH host as Settings > MCP lists it: no secret, its transport state (and reason) only. */
+export type McpHostView = { id: string; name: string; dest: string; os: string | null; state: string; reason?: string };
+
+/**
+ * GET /api/mcp[?project=<pid> | ?host=<hostId>]. (wave 7.6) ?project= of a remote project: the global servers, its host's
+ * and its own, `effective` over the three; ?host=: the global servers (to read) and the host's, no `effective`.
+ */
 export type McpListResponse = {
   enabled: boolean;
   auth: "off" | "token";
@@ -333,6 +373,10 @@ export type McpListResponse = {
   runtimes: Record<McpRuntimeName, McpRuntimeView | null>;
   servers: McpView[];
   effective?: { id: string; source: McpScope; shadows?: string }[];
+  /** (wave 7.6) The ssh switch. */
+  ssh: boolean;
+  /** (wave 7.6) The SSH hosts (only while the ssh switch is on). */
+  hosts?: McpHostView[];
 };
 
 /**
@@ -342,7 +386,8 @@ export type McpListResponse = {
 export type McpApproveInfo = {
   hash: string;
   spec: Record<string, unknown>;
-  notes: { projectName: string | null; warnings: McpWarning[]; needed: boolean };
+  /** host (wave 7.6): the SSH host a remote server runs on (name null: gone). */
+  notes: { projectName: string | null; warnings: McpWarning[]; needed: boolean; host?: { name: string | null; dest: string } };
 };
 /** POST /api/mcp/<id>/approve: the hash the dialog got, or null to revoke. */
 export type McpApproveBody = { hash: string | null };
@@ -363,11 +408,13 @@ export type McpEvent = {
 
 // ---- error codes (§2.11, fixed here in full; the body is {error, code, params?})
 
-type E = { status: 400 | 404 | 409 | 413 | null; group: "config" | "not_found" | "conflict" | "size" | "runtime" | "remote"; params: readonly string[] };
+type E = { status: 400 | 404 | 409 | 413 | null; group: "config" | "not_found" | "conflict" | "size" | "runtime" | "remote" | "ssh"; params: readonly string[] };
 const c400 = (...params: string[]): E => ({ status: 400, group: "config", params });
 const c409 = (...params: string[]): E => ({ status: 409, group: "conflict", params });
 const run = (...params: string[]): E => ({ status: null, group: "runtime", params });
 const rem = (...params: string[]): E => ({ status: null, group: "remote", params });
+/** (wave 7.6) A server of an SSH host: its host or the way there (a route answers 409 for one, as a runtime code). */
+const ssh = (...params: string[]): E => ({ status: null, group: "ssh", params });
 
 /**
  * Every MCP error code with its HTTP status (null: a runtime or remote code, carried in a state or a tool result) and
@@ -401,6 +448,12 @@ export const MCP_ERRORS = {
   mcp_bad_tools: c400("max"),
   mcp_import_empty: c400(),
   mcp_shell_syntax: c400(),
+  // (wave 7.6) servers of SSH hosts: scope host's hostId names no host (or a remote project's host is gone); a host's
+  // server turned on or off in a project not on that host; what a remote server cannot be or do ({what}: "docker",
+  // "install", or a platform's os for a stdio server)
+  mcp_no_host: c400(),
+  mcp_not_here: c400(),
+  mcp_remote_unsupported: c400("what"),
   // 404
   no_such_mcp: { status: 404, group: "not_found", params: [] },
   mcp_no_project: { status: 404, group: "not_found", params: [] },
@@ -458,6 +511,15 @@ export const MCP_ERRORS = {
   mcp_bad_session_id: rem(),
   mcp_session_expired: rem(),
   mcp_reconnect_budget: rem(),
+  // (wave 7.6) ssh: the host cannot be reached ({reason}: ssh_<reason> of the transport, ssh_off, ssh_auth_needed) at a
+  // save, an approval or a start; the host's channels or its remote stdio servers (3 a host) are all in use; the SSH
+  // connection under a running server closed (not a crash: the next use starts it again, D397); the host's sshd refused
+  // the port forward and no relay could be used (D398); the helper's TCP relay failed ({reason}, D405)
+  mcp_ssh_unavailable: ssh("reason"),
+  mcp_ssh_busy: ssh(),
+  mcp_ssh_closed: ssh(),
+  mcp_forward_refused: ssh(),
+  mcp_relay_failed: ssh("reason"),
 } as const satisfies Record<string, E>;
 export type McpErrorCode = keyof typeof MCP_ERRORS;
 /** A refusal's JSON body (McpRefused in src/features/mcp.ts, Stage 3.7b). */

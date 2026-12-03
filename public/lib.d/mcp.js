@@ -39,7 +39,8 @@
     "mcp_address_class_changed", "mcp_self_target", "mcp_dns_failed", "mcp_cross_origin", "mcp_redirect", "mcp_tls",
     "mcp_unreachable", "mcp_too_large", "mcp_event_too_large", "mcp_stream_flood", "mcp_request_too_large",
     "mcp_unauthorized", "mcp_http_error", "mcp_bad_content_type", "mcp_bad_session_id", "mcp_session_expired",
-    "mcp_reconnect_budget",
+    "mcp_reconnect_budget", "mcp_no_host", "mcp_not_here", "mcp_remote_unsupported", "mcp_ssh_unavailable", "mcp_ssh_busy",
+    "mcp_ssh_closed", "mcp_forward_refused", "mcp_relay_failed",
   ]);
   const ID = /^m[a-z0-9]{10}$/;
   const PID = /^p[a-z0-9]{10}$/;
@@ -51,8 +52,9 @@
   const strs = (x) => (Array.isArray(x) ? x.filter((s) => typeof s === "string") : []);
   const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   const oneOf = (x, list, d) => (list.includes(x) ? x : d);
-  const WARNINGS = ["agent_writable_file", "docker_privileged", "docker_host_mount", "docker_socket", "docker_host_net", "cleartext", "shared_global"];
-  const CONFIG_STATES = ["switch_off", "disabled", "file_unusable", "config_changed", "needs_value", "needs_approval", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok"];
+  const WARNINGS = ["agent_writable_file", "docker_privileged", "docker_host_mount", "docker_socket", "docker_host_net", "cleartext", "shared_global", "shared_host"];
+  const CONFIG_STATES = ["switch_off", "disabled", "ssh_off", "no_host", "file_unusable", "config_changed", "needs_value", "needs_approval", "remote_unsupported", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok"];
+  const HID = /^h[a-z0-9]{10}$/;
   const INSTANCE_STATES = ["stopped", "starting", "ready", "stopping", "backoff", "broken", "installing", "install_failed", "error"];
   const LIMIT_KEYS = ["startSec", "callSec", "callMaxMin", "idleMin", "outputKiB"];
   /** (Stage 3.7r) src/mcp/types.ts MCP_LIMIT_RANGES (inclusive; tests/ui-mcp.test.ts pins them equal): the edit form's min / max. */
@@ -125,8 +127,11 @@
     const lim = isObj(s.limits) ? s.limits : {};
     const opts = isObj(s.opts) ? s.opts : {};
     return {
-      id: s.id, name: s.name, scope: s.scope === "project" ? "project" : "global", projectId: typeof s.projectId === "string" && PID.test(s.projectId) ? s.projectId : null,
-      projectName: strOrNull(s.projectName), transport: s.transport === "http" ? "http" : "stdio", enabled: bool(s.enabled),
+      id: s.id, name: s.name, scope: oneOf(s.scope, ["global", "host", "project"], "global"), projectId: typeof s.projectId === "string" && PID.test(s.projectId) ? s.projectId : null,
+      projectName: strOrNull(s.projectName),
+      // (wave 7.6) the SSH host a server runs on (null: this computer)
+      host: isObj(s.host) && typeof s.host.id === "string" && HID.test(s.host.id) ? { id: s.host.id, name: strOrNull(s.host.name), dest: str(s.host.dest) } : null,
+      transport: s.transport === "http" ? "http" : "stdio", enabled: bool(s.enabled),
       launch: l ? {
         kind: oneOf(l.kind, ["npm", "pypi", "docker", "command"], "command"), display: str(l.display), package: strOrNull(l.package),
         version: strOrNull(l.version), image: strOrNull(l.image), args: strs(l.args), cwd: l.cwd === "project" ? "project" : "neutral", flags: strs(l.flags),
@@ -212,6 +217,10 @@
     if (s.effective === "off-here") return out("off_here", "muted");
     if (s.effective === "shadowed") return out("shadowed", "muted");
     const c = s.status.config, p = s.status.params || {};
+    // (wave 7.6) a server of an SSH host: the ssh switch, its host gone, a platform it cannot run on
+    if (c === "ssh_off") return out("ssh_off", "muted");
+    if (c === "no_host") return out("no_host", "danger");
+    if (c === "remote_unsupported") return out("remote_unsupported", "danger", { what: str(p.what) });
     if (c === "file_unusable") return out("file_unusable", "danger");
     if (c === "config_changed") return out("config_changed", "warn");
     if (c === "needs_value") return out("needs_value", "warn", { names: strs(p.names).join(", ") });

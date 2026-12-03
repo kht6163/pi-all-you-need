@@ -1435,6 +1435,7 @@
     "mcp.warn.docker_host_net": "使用主机网络:可访问本机所有端口。",
     "mcp.warn.cleartext": "使用明文 http:请求头中的密钥将未加密地经过局域网。",
     "mcp.warn.shared_global": "全局 stdio 服务器是所有项目共享的一个进程(状态也共享)。",
+    "mcp.warn.shared_host": "SSH 主机的 stdio 服务器是该主机上所有远程项目共享的一个进程(状态也共享)。",
     "mcp.warn.other": "有需要确认的设置。",
     "mcp.toolsChanged": "{count, plural, other {# 个工具有变化}}",
     "mcp.tools": "{count, plural, other {# 个工具}}",
@@ -1456,6 +1457,9 @@
     "mcp.st.install_failed": "安装失败",
     "mcp.st.needs_install": "需要安装",
     "mcp.st.pin_changed": "已安装文件有变化",
+    "mcp.st.ssh_off": "SSH 已关闭",
+    "mcp.st.no_host": "SSH 主机已不存在",
+    "mcp.st.remote_unsupported": "无法在此主机上运行({what})",
     "mcp.st.idle": "未连接 · 需要时连接",
     "mcp.st.not_listed": "尚未连接 · 用“测试”获取工具",
     "mcp.st.stopped": "已停止 · 需要时启动",
@@ -1803,6 +1807,14 @@
     "err.mcp_bad_session_id": "服务器的会话 id 无效。",
     "err.mcp_session_expired": "服务器会话已过期。",
     "err.mcp_reconnect_budget": "重连次数过多。",
+    "err.mcp_no_host": "没有该 SSH 主机。",
+    "err.mcp_not_here": "这是另一个 SSH 主机的服务器。",
+    "err.mcp_remote_unsupported": "SSH 主机上的服务器不能这样做({what})。",
+    "err.mcp_ssh_unavailable": "无法连接到 SSH 主机({reason})。",
+    "err.mcp_ssh_busy": "SSH 主机的连接都在使用中,请稍后再试。",
+    "err.mcp_ssh_closed": "SSH 连接已断开,下次使用时会重新连接。",
+    "err.mcp_forward_refused": "SSH 主机拒绝了连接转发(端口转发)。",
+    "err.mcp_relay_failed": "经由 SSH 主机的中继失败({reason})。",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's

@@ -59,7 +59,7 @@ import { reapRuns } from "./procs.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
 import { matchesTool, type McpEffectiveServer } from "./tools.ts";
 import {
-  MCP_ERRORS, MCP_ID, MCP_LIMITS, type LaunchSpec, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
+  MCP_ERRORS, MCP_ID, MCP_LIMITS, MCP_REMOTE_STDIO_OS, type LaunchSpec, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
   type McpTestResult, type McpToolsView, type McpToolView, type McpView,
 } from "./types.ts";
 
@@ -67,7 +67,12 @@ import {
 export const MCP_EXTENSION = "mcp";
 registerExtension(MCP_EXTENSION, { order: 47, default: false });
 
-export type McpKind = McpServer["transport"];
+/**
+ * A transport kind: this computer's "stdio" / "http", and (wave 7.6) a server of an SSH host's "ssh-stdio" / "ssh-http"
+ * (kindOf: a server with `remote` never starts on a local kind; without its kind registered: mcp_transport_missing).
+ */
+export type McpKind = McpServer["transport"] | "ssh-stdio" | "ssh-http";
+export const kindOf = (s: Pick<McpServer, "transport" | "remote">): McpKind => (s.remote ? (s.transport === "stdio" ? "ssh-stdio" : "ssh-http") : s.transport);
 /** How a host process ended on its own (a stop by the manager is not reported). */
 export type StdioExit = { code: number | null; signal: string | null; reason?: "mcp_message_too_large" | "mcp_protocol" };
 /** What a host transport (stdio, Stage 3.7c) needs from the manager for one instance. */
@@ -190,6 +195,11 @@ export interface McpManager {
   guard(server: McpServer): McpConfigStatus | null;
   /** The install pin (Stage 3.7d; command files 3.7c). */
   installStatus(server: McpServer): "needs_install" | "pin_changed" | null;
+  /**
+   * (wave 7.6, D396) A server of an SSH host's program pin as its last start found it: `changed` true when the host's
+   * file was not the pinned one (config state pin_changed until a new pin), false when it was (the ssh-stdio kind tells).
+   */
+  notePin(id: string, changed: boolean): void;
   installView(server: McpServer): McpView["install"];
   toolsView(id: string): McpToolsView;
   instancesOf(id: string): McpInstanceView[];
@@ -227,6 +237,11 @@ export type Attached = {
    * store's protectedFolders(), then projects.json (Stage 3.7c, projectList; in-process tests).
    */
   projects: { get: (id: string) => { id: string; path: string; host?: string } | undefined; list?: () => readonly (GuardedProject & { id?: string })[]; ids?: () => readonly string[] };
+  /**
+   * (wave 7.6) The SSH side, for the servers of SSH hosts: the ssh switch, and a host by id (its name, and the os its
+   * last probe found). Without it every such server is ssh_off.
+   */
+  hosts?: { sshOn(): boolean; get(hostId: string): { name: string; os?: string } | undefined };
 };
 
 type Inst = {
@@ -355,6 +370,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   /** The last failed install of a server, for the seq and specHash it was for (installView "failed", the pseudo-instance). */
   const failures = new Map<string, { code: McpErrorCode; text: string; at: number; key: string; params?: Record<string, unknown> }>();
   const checks = new Map<string, NonNullable<McpView["install"]["check"]>>();
+  /** (wave 7.6, D396) Servers of SSH hosts whose last start found another program file than the pin (notePin). */
+  const pinChanged = new Set<string>();
   /** The last install's output tail (masked, at most INSTALL_TAIL_BYTES; GET .../log). */
   const installOut = new Map<string, string>();
   const installKey = (s: McpServer) => `${s.install.seq}:${specHash(s)}`;
@@ -445,7 +462,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // data/run/mcp, the home's config folders, a server's runtime and program folders, docker's) kept a SANDBOXED agent
       // from changing what a host MCP server runs through its project; every project's agent runs as the server's user
       // since 6.4a. The argument guard stays: what a server the owner approved is handed (piayn's own files) is his choice.
-      if (s.transport === "stdio") {
+      // (wave 7.6) a project server not where its project is (a hand-edited file: a remote project's without `remote`)
+      // never runs: on this computer it would get a host's path
+      if (!s.remote && s.scope === "project" && a?.projects.get(s.projectId!)?.host) return { config: "no_host" };
+      if (s.transport === "stdio" && !s.remote) { // (wave 7.6: a host's arguments name the host's files)
         const index = unsafeArg(s, projectPathOf(s), guardInput());
         if (index !== null) return { config: "unsafe_arg", params: { index } };
       }
@@ -453,6 +473,13 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     },
     installStatus(s) {
       if (!s.stdio) return null;
+      // (wave 7.6, D396) a server of an SSH host: its program pin, taken on the host at the approval
+      // (mcp/pkgs/<id>/install.json {remote: true, seq, approval}); a start that found another file: pin_changed
+      if (s.remote) {
+        if (pinChanged.has(s.id)) return "pin_changed";
+        const r = readInstall(mp, s.id);
+        return r?.remote === true && r.seq === s.install.seq && r.approval === s.approval?.hash ? null : "needs_install";
+      }
       if (s.stdio.launch.kind === "command") return commandPin(s, mp, projectPathOf(s));
       return packagePin(s, mp); // npm, pypi, docker (Stage 3.7d): install.json for this seq and specHash, its files
     },
@@ -460,13 +487,40 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const { store, enabled } = need();
       // the command pin is taken at the approval (the approve route's answer reads this status), whatever the switches,
       // the server's own switch or the guards say; installStatus below checks it
-      if (server.stdio?.launch.kind === "command" && isApproved(server)) { try { commandPin(server, mp, projectPathOf(server)); } catch {} }
+      // (a server of an SSH host: its pin is the host's file, never this computer's, wave 7.6)
+      if (server.stdio?.launch.kind === "command" && !server.remote && isApproved(server)) { try { commandPin(server, mp, projectPathOf(server)); } catch {} }
       return configStatus(server, {
         switchOn: enabled(), fileUnusable: !!store.problem, configChanged: !!store.configChanged,
         missing: (s) => store.missing(s), guard: (s) => self.guard(s), moved: commandMoved, install: (s) => self.installStatus(s),
+        // (wave 7.6) memory only: the switch, the host list and the platform the host's last probe found (unknown: no
+        // refusal here, the host's helper refuses at the start)
+        // (a remote project server whose project is on another host, or gone from SSH: no_host as well)
+        host: (s) => {
+          if (!a?.hosts?.sshOn()) return "ssh_off";
+          if (!a.hosts.get(s.remote!.hostId)) return "no_host";
+          return s.scope === "project" && a.projects.get(s.projectId!)?.host !== s.remote!.hostId ? "no_host" : null;
+        },
+        unsupported: (s) => {
+          if (s.transport !== "stdio") return null;
+          const os = a?.hosts?.get(s.remote!.hostId)?.os;
+          return os && !MCP_REMOTE_STDIO_OS.includes(os) ? os : null;
+        },
       });
     },
+    notePin(id, isChanged) {
+      if (isChanged === pinChanged.has(id)) return;
+      if (isChanged) pinChanged.add(id); else pinChanged.delete(id);
+      changed();
+    },
     installView(s) {
+      if (s.remote) {
+        // (wave 7.6, D400) no install job on an SSH host: the version a package server runs, the pin's first file
+        const l = s.stdio?.launch;
+        const r = s.stdio ? readInstall(mp, s.id) : undefined;
+        const pinned = !!r && r.remote === true && r.seq === s.install.seq && r.approval === s.approval?.hash;
+        const sha = pinned && Array.isArray(r!.files) && typeof r!.files[0]?.sha256 === "string" ? String(r!.files[0].sha256).slice(0, 12) : null;
+        return { state: "none", version: l && (l.kind === "npm" || l.kind === "pypi") ? l.version : null, digest12: sha, at: pinned && typeof r!.at === "number" ? r!.at : null, error: null, check: checks.get(s.id) ?? null };
+      }
       if (s.stdio?.launch.kind === "command") {
         const r = readInstall(mp, s.id);
         const pinned = isApproved(s) && commandPinned(s, r);
@@ -488,7 +542,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     installs() {
       const store = a?.store;
       if (!store) return [];
-      return store.list().filter((s) => isPackageKind(s.stdio?.launch.kind)).map((s) => { const v = self.installView(s); return { id: s.id, state: v.state, version: v.version }; });
+      return store.list().filter((s) => !s.remote && isPackageKind(s.stdio?.launch.kind)).map((s) => { const v = self.installView(s); return { id: s.id, state: v.state, version: v.version }; });
     },
     toolsView: (id) => { const s = a?.store.get(id); return s ? cache.view(s) : { list: [], at: null }; },
     instancesOf: (id) => views().filter((v) => v.id === id).map(({ id: _id, tools: _t, ...v }) => v),
@@ -516,9 +570,11 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const p = a?.projects.get(pid);
       if (!a || !p) return []; // (a removed project: nothing)
       const { store, enabled } = a;
-      // (wave 7.6, D391) a remote project's sessions get this computer's global servers too; their prompt section names
-      // where each runs (`place`; a local project's has none: its bytes stay)
-      return effectiveServers(store.doc(), pid, enabled()).map((e) => ({ ...e, status: self.statusOf(e.server), ...(p.host ? { place: "this computer" } : {}) }));
+      // (wave 7.6, D391, D393) a remote project's sessions get this computer's global servers, its host's and its own;
+      // their prompt section names where each runs (`place`; a local project's has none: its bytes stay)
+      const where = p.host ? { hostId: p.host } : {};
+      const placeOf = (s: McpServer) => (s.remote ? `host ${a!.hosts?.get(s.remote.hostId)?.name ?? s.remote.dest}` : "this computer");
+      return effectiveServers(store.doc(), pid, enabled(), where).map((e) => ({ ...e, status: self.statusOf(e.server), ...(p.host ? { place: placeOf(e.server) } : {}) }));
     },
     async refreshTools(id) { const i = insts.get(id); if (i?.state === "ready" && i.client) await listInst(i); },
     autoList(id, why) {
@@ -565,6 +621,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!s) throw refuse("no_such_mcp", "no such MCP server");
       const l = s.stdio?.launch;
       if (!l || !isPackageKind(l.kind)) throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
+      if (s.remote) throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed (its package runs by its exact version)", { what: "install" });
       if (job) throw refuse("mcp_installing", job.id === id ? "this MCP server is being installed" : "another MCP server is being installed (one at a time)");
       const st = self.statusOf(s);
       if (st.config === "ok") return; // installed for this approval already
@@ -685,6 +742,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (c) await c;
       failures.delete(id);
       checks.delete(id);
+      pinChanged.delete(id);
       installOut.delete(id);
       personActs(id);
       await stopInst(id);
@@ -982,8 +1040,9 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       }
       break;
     }
-    const factory = own.get(server.transport) ?? kinds.get(server.transport);
-    if (!factory) throw refuse("mcp_transport_missing", `the ${server.transport} transport is not available in this build`);
+    const kind = kindOf(server); // (wave 7.6) a server of an SSH host never starts on this computer's kinds
+    const factory = own.get(kind) ?? kinds.get(kind);
+    if (!factory) throw refuse("mcp_transport_missing", `the ${kind} transport is not available in this build`);
     const { store, projects } = need();
     const project = server.scope === "project" ? projects.get(server.projectId!) ?? null : null;
     const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), slots: new Semaphore(perInstance), idleAt: null };

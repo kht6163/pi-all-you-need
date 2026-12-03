@@ -1457,6 +1457,7 @@
     "mcp.warn.docker_host_net": "호스트 네트워크를 써요: 이 컴퓨터의 모든 포트에 닿아요.",
     "mcp.warn.cleartext": "http로 연결해요: 헤더의 비밀이 LAN에 암호화 없이 가요.",
     "mcp.warn.shared_global": "전역 stdio 서버는 프로세스 하나를 모든 프로젝트가 공유해요(상태도 공유).",
+    "mcp.warn.shared_host": "SSH 호스트의 stdio 서버는 프로세스 하나를 그 호스트의 모든 원격 프로젝트가 공유해요(상태도 공유).",
     "mcp.warn.other": "확인이 필요한 설정이 있어요.",
     "mcp.toolsChanged": "{count, plural, other {도구 #개 바뀜}}",
     "mcp.tools": "{count, plural, other {도구 #개}}",
@@ -1478,6 +1479,9 @@
     "mcp.st.install_failed": "설치 실패",
     "mcp.st.needs_install": "설치 필요",
     "mcp.st.pin_changed": "설치 파일이 바뀜",
+    "mcp.st.ssh_off": "SSH 꺼짐",
+    "mcp.st.no_host": "SSH 호스트가 없어짐",
+    "mcp.st.remote_unsupported": "이 호스트에서 실행할 수 없음({what})",
     "mcp.st.idle": "연결 안 함 · 필요할 때 연결",
     "mcp.st.not_listed": "아직 연결 안 됨 · [시험]으로 도구 받기",
     "mcp.st.stopped": "멈춤 · 필요할 때 시작",
@@ -1825,6 +1829,14 @@
     "err.mcp_bad_session_id": "서버의 세션 id가 올바르지 않아요.",
     "err.mcp_session_expired": "서버 세션이 끝났어요.",
     "err.mcp_reconnect_budget": "다시 연결을 너무 많이 시도했어요.",
+    "err.mcp_no_host": "그 SSH 호스트가 없어요.",
+    "err.mcp_not_here": "다른 SSH 호스트의 서버예요.",
+    "err.mcp_remote_unsupported": "SSH 호스트의 서버는 이것을 할 수 없어요({what}).",
+    "err.mcp_ssh_unavailable": "SSH 호스트에 닿지 못했어요({reason}).",
+    "err.mcp_ssh_busy": "SSH 호스트의 연결을 모두 쓰고 있어요. 잠시 뒤 다시 해 주세요.",
+    "err.mcp_ssh_closed": "SSH 연결이 끊겼어요. 다음에 쓸 때 다시 연결해요.",
+    "err.mcp_forward_refused": "SSH 호스트가 연결 전달(포워딩)을 거절했어요.",
+    "err.mcp_relay_failed": "SSH 호스트를 거친 중계가 실패했어요({reason}).",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's

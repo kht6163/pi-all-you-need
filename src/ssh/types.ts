@@ -371,4 +371,4 @@ export type SshErrorCode = keyof typeof SSH_ERRORS;
 /** A refusal's JSON body (codedError: {error, code, params?}). */
 export type SshErrorBody = { error: string; code: SshErrorCode; params?: Record<string, unknown> };
 /** The features a remote project turns off (Q6, §8): remote_unsupported {feature}. */
-export const SSH_REMOTE_OFF = ["push", "mcp_project"] as const; // (archify: on since Stage 3.9m, D175 — it runs on this server)
+export const SSH_REMOTE_OFF = ["push"] as const; // (archify: on since Stage 3.9m, D175 — it runs on this server)

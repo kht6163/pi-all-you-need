@@ -100,7 +100,7 @@ describe("the contract (src/ssh/types.ts)", () => {
     expect(T.SSH_ERRORS.host_exists.params).toEqual(["id", "name"]);
     expect(T.SSH_ERRORS.remote_unsupported.params).toEqual(["feature"]);
     expect([T.SSH_ERRORS.ssh_busy.status, T.SSH_ERRORS.resolve_rate.status, T.SSH_ERRORS.no_such_host.status]).toEqual([503, 429, 404]);
-    expect([...T.SSH_REMOTE_OFF]).toEqual(["push", "mcp_project"]);
+    expect([...T.SSH_REMOTE_OFF]).toEqual(["push"]); // (wave 7.6, D402: a remote project has MCP servers of its own)
     // the front's request error codes are one map (public/lib.js registerErrors): an SSH code must not mean something
     // else already (the shell's bad_shell is why the host's field is bad_host_shell). Since Stage 5.8l (D315) a code
     // whose text is its own err.<code> has no entry (one dictionary key per code: a second feature's same code fails the

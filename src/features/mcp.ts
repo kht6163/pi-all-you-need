@@ -6,17 +6,21 @@
  *
  * Routes (all JSON; refusals {error, code, params?} with MCP_ERRORS's status; every answer goes through maskDeep and
  * carries no secret value, URL path or query, pid or resolved path but the approve spec's and the runtimes'):
- * - GET  /api/mcp[?project=<pid>] -> {enabled, auth, fileProblem?, configChanged?, limits, rev, boot, runtimes,
- *        servers: McpView[], effective?} (a project's view: the global servers and that project's, each with `effective`).
- * - POST /api/mcp {name, scope, projectId?, transport, stdio? | http?, limits?, tools?, unattended?, instructions?,
+ * - GET  /api/mcp[?project=<pid> | ?host=<hostId>] -> {enabled, auth, fileProblem?, configChanged?, limits, rev, boot,
+ *        runtimes, servers: McpView[], effective?, ssh, hosts?} (a project's view: the global servers, (wave 7.6) its SSH
+ *        host's when it is a remote project, and that project's, each with `effective`; a host's view: the global
+ *        servers and the host's; `hosts` while the ssh switch is on).
+ * - POST /api/mcp {name, scope, projectId?, hostId?, transport, stdio? | http?, limits?, tools?, unattended?, instructions?,
  *        maskPatterns?} -> 201 {ok, server, rev}: disabled, unapproved; stdio.resolved computed here. stdio.launch is a
- *        LaunchSpec, or stdio.line one command line (parsed as import does).
+ *        LaunchSpec, or stdio.line one command line (parsed as import does). (wave 7.6, D392) scope "host" with hostId, or
+ *        "project" of a remote project: the server runs on that SSH host (`remote`, filled here).
  * - POST /api/mcp/<id> {...fields, rev?} -> {ok, server, rev}: an edit (409 mcp_changed for another rev, 400
  *        mcp_immutable {field} for scope / projectId / transport). Secrets: {name, secret: true, value?}: a string sets,
  *        null clears, absent keeps. DELETE /api/mcp/<id> -> {ok, rev}: stopped, its secrets, files and "off" marks gone.
  * - POST /api/mcp/<id>/enable {on} (installs nothing; Stage 3.7u: on, with the switch on and the config state ok, starts
  *        it once in the background to list its tools — manager.autoList — and the idle stop ends it), /project
- *        {projectId, on} (a global server on or off in one project; Stage 3.7z: on where it was off, the same auto-list).
+ *        {projectId, on} (a global server on or off in one project, (wave 7.6, D393) or a host's in one remote project on
+ *        that host — 400 mcp_not_here elsewhere; Stage 3.7z: on where it was off, the same auto-list).
  *        (Stage 3.7z) The switch turned on lists every server that is on, runnable and never listed (no tools cache).
  * - GET  /api/mcp/<id>/approve -> {hash, spec, notes}; POST {hash} approves (409 mcp_approval_stale when it is not the
  *        current hash, 409 mcp_config_changed while an outside change waits; Stage 3.7u: then the auto-list as enable's),
@@ -38,7 +42,8 @@ import { mcpPaths, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
-import { MCP_ID, MCP_LIMITS, type McpEvent, type McpListResponse, type McpNet, type McpServer, type McpView } from "../mcp/types.ts";
+import { MCP_ID, MCP_LIMITS, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView } from "../mcp/types.ts";
+import type { SshFeature } from "./ssh.ts";
 import type { LookupFn } from "../addresses.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -61,18 +66,64 @@ export type McpRouteDeps = {
   env?: Record<string, string | undefined>;
   /** (Stage 3.7j, tests) The name lookup of classifyTarget at a save (the system resolver by default). */
   lookup?: LookupFn;
+  /**
+   * (wave 7.6) The SSH feature (src/server.ts registers it after these routes: a getter, read from the next microtask
+   * on); absent (tests): no SSH host, and every server of one is ssh_off or no_host.
+   */
+  ssh?: () => { hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">; transport: Pick<SshFeature["transport"], "state">; onHostRemoved: SshFeature["onHostRemoved"] } | undefined;
 };
+/** The ssh switch's id (src/features/ssh.ts SSH_EXTENSION; not imported: that module loads the whole SSH side). */
+const SSH_SWITCH = "ssh";
+const HOST_ID = /^h[a-z0-9]{10}$/;
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /** Registers /api/mcp, the project cleanup, the watch and `event: mcp`; returns the store (tests, the manager has it too). */
-export function registerMcpRoutes({ route, json, log, paths, extensions, projects, auth, manager, notify, env = process.env, lookup }: McpRouteDeps): McpStore {
+export function registerMcpRoutes({ route, json, log, paths, extensions, projects, auth, manager, notify, env = process.env, lookup, ssh }: McpRouteDeps): McpStore {
   const store = new McpStore({ data: paths.data, log: (l) => log(l), protectedPaths: () => [...projects.list().map((p) => p.path), paths.root] });
   store.load();
   store.watch();
   const enabled = () => extensions.isEnabled(MCP_EXTENSION);
-  manager.attach({ store, enabled, projects: {
+  // (wave 7.6) the SSH side: the switch, the hosts (a host's name for views, the prompt and the approval notes), and a
+  // removed host's servers (D403: they go with it; at startup those of hosts removed meanwhile, never while the host
+  // list is unreadable)
+  const sshOn = () => extensions.isEnabled(SSH_SWITCH);
+  let sshF: ReturnType<NonNullable<McpRouteDeps["ssh"]>>;
+  const sshFeature = () => {
+    if (sshF || !ssh) return sshF;
+    try { sshF = ssh(); } catch { return undefined; } // (still being registered)
+    if (!sshF) return undefined;
+    sshF.onHostRemoved((hid) => {
+      try {
+        const ids = store.removeHost(hid);
+        dropServers(ids);
+        if (ids.length) log(`ssh host ${hid}: its MCP servers were removed (${ids.join(", ")})`);
+      } catch (e) {
+        if (e instanceof McpRefused) log(`ssh host ${hid}: its MCP servers stay until the MCP config can be written (${e.code})`);
+        else throw e;
+      }
+    });
+    if (!sshF.hosts.unreadable) {
+      // (a row the host list skipped keeps its servers: fixing the row brings the host back)
+      const gone = store.sweepHosts(new Set(sshF.hosts.knownIds()));
+      dropServers(gone);
+      if (gone.length) log(`mcp: removed ${gone.length} server(s) of SSH hosts that are gone (${gone.join(", ")})`);
+    }
+    return sshF;
+  };
+  queueMicrotask(() => {
+    try { sshFeature(); } catch (e) { log(`mcp: the SSH hosts' servers could not be checked (${e instanceof Error ? e.message : String(e)})`); }
+  });
+  const hostOf = (id: string) => sshFeature()?.hosts.get(id);
+  const hostViews = (): McpHostView[] => (sshFeature()?.hosts.list() ?? []).map((h) => {
+    const st = sshF!.transport.state(h.id);
+    return { id: h.id, name: h.name, dest: h.dest, os: h.platform?.os ?? null, state: st?.state ?? "off", ...(st?.reason ? { reason: st.reason } : {}) };
+  });
+  manager.attach({ store, enabled, hosts: {
+    sshOn,
+    get: (id) => { const h = hostOf(id); return h ? { name: h.name, ...(h.platform?.os ? { os: h.platform.os } : {}) } : undefined; },
+  }, projects: {
     // (wave 7.6, D391) a remote project too, with its host: its sessions get this computer's global servers (Stage
     // 3.9b3's Q6 left it out, and with it the global servers)
     get: (id) => { const p = projects.get(id); return p ? { id: p.id, path: p.path, ...(p.host ? { host: p.host } : {}) } : undefined; },
@@ -128,7 +179,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
 
   // a removed project's servers (secrets, files) and marks go with it; at startup those of projects removed meanwhile
   // (never while the list is unreadable; knownIds keeps an entry the list skipped for a bad path)
-  const dropServers = (ids: string[]) => { for (const id of ids) void manager.forget(id).catch(() => {}); };
+  function dropServers(ids: string[]) { for (const id of ids) void manager.forget(id).catch(() => {}); }
+  // (wave 7.6) the ssh switch off: the servers of SSH hosts stop (their config state is ssh_off from now)
+  extensions.onChange?.((v) => {
+    if (v.id !== SSH_SWITCH || v.on) return;
+    for (const i of manager.status()) if (store.get(i.id)?.remote) void manager.stop(i.id).catch(() => {});
+  });
   projects.onRemoved((pid) => {
     void manager.stopProject(pid).catch(() => {}); // stopping needs no config write: also when the write below is refused
     try {
@@ -153,13 +209,27 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   // McpView.warnings and the approve notes (Stage 3.7p): agent_writable_file reads the in-memory project list the manager's guards read
   const warnings = (s: McpServer) =>
     warningsOf(s, projects.list().map((p) => p.path), { project: s.scope === "project" && s.projectId ? projects.get(s.projectId)?.path ?? null : null, env, mp });
-  const vctx = (net?: McpNet): ValidateCtx => ({ doc: store.doc(), secrets: store.secretsDoc(), projects: projectMap(), home: paths.root, env, now: Date.now(), ...(net ? { net } : {}) });
+  const remoteProjects = () => new Map((projects.listAll?.() ?? []).flatMap((p) => (p.host ? [[p.id, { hostId: p.host, path: p.path }] as const] : [])));
+  const hostMap = () => new Map((sshFeature()?.hosts.list() ?? []).map((h) => [h.id, { dest: h.dest }] as const));
+  const vctx = (net?: McpNet): ValidateCtx => ({
+    doc: store.doc(), secrets: store.secretsDoc(), projects: projectMap(), home: paths.root, env, now: Date.now(), ...(net ? { net } : {}),
+    hosts: hostMap(), remoteProjects: remoteProjects(),
+  });
+  /** (wave 7.6) Where a create request's server would run: its SSH host (scope host, or a remote project's), else none. */
+  const remoteOfBody = (b: Record<string, any>): McpRemote | undefined => {
+    const hid = b.scope === "host" && typeof b.hostId === "string" ? b.hostId : b.scope === "project" && typeof b.projectId === "string" ? projects.get(b.projectId)?.host : undefined;
+    const h = hid ? hostOf(hid) : undefined;
+    return hid ? { hostId: hid, dest: h?.dest ?? "" } : undefined;
+  };
   /**
    * (Stage 3.7j, design §4.2) The class of an http server's new URL, fixed at the save: every address its name resolves
    * to (classifyTarget: one class, none "never"); a refusal is its code as 400. Undefined when the body sets no URL.
    */
-  const classify = async (b: Record<string, any>): Promise<McpNet | undefined> => {
+  const classify = async (b: Record<string, any>, remote?: McpRemote): Promise<McpNet | undefined> => {
     if (!isObj(b.http) || b.http.url === undefined) return undefined;
+    // (wave 7.6, D399) a server of an SSH host: its class is the host's view of the name, never this computer's lookup
+    // (Stage 7.6e asks the host; until then the save's provisional class: a name is public)
+    if (remote) return undefined;
     // (the http kind's module on demand: like the manager's first start, nothing of it loads at boot)
     const { classifyTarget } = await import("../mcp/http.ts");
     try { return (await classifyTarget(b.http.url, lookup)).net; } catch (e) {
@@ -175,9 +245,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
    * A project id of a request. `remote` (wave 7.6, D391): an SSH remote project is one too (its view, a global server
    * turned off there); a server of its own is not made yet, so create and import take local ones only.
    */
-  const projectOf = (raw: unknown, remote = true): string => {
+  const projectOf = (raw: unknown): string => {
     const p = typeof raw === "string" && PROJECT_ID.test(raw) ? projects.get(raw) : undefined;
-    if (!p || (p.host && !remote)) throw refuse("mcp_no_project", "no such project");
+    if (!p) throw refuse("mcp_no_project", "no such project");
     return p.id;
   };
 
@@ -191,6 +261,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const l = s.stdio?.launch;
     const v: McpView = {
       id: s.id, name: s.name, scope: s.scope, projectId: s.projectId ?? null, projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null,
+      host: s.remote ? { id: s.remote.hostId, name: hostOf(s.remote.hostId)?.name ?? null, dest: s.remote.dest } : null,
       transport: s.transport, enabled: s.enabled,
       ...(l ? { launch: {
         kind: l.kind, display: launchDisplay(l), package: l.kind === "npm" || l.kind === "pypi" ? l.package : null,
@@ -221,10 +292,14 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     if (pid) {
       if (!enabled()) v.effective = "switch-off";
       else if (!s.enabled) v.effective = "off";
-      else if (s.scope === "global" && doc.projects[pid]?.disabledGlobals.includes(s.id)) v.effective = "off-here";
+      else if (s.scope !== "project" && doc.projects[pid]?.disabledGlobals.includes(s.id)) v.effective = "off-here";
       else {
-        const shadow = s.scope === "global" ? doc.servers.find((x) => x.scope === "project" && x.projectId === pid && x.enabled && x.name === s.name) : undefined;
-        if (shadow) { v.effective = "shadowed"; v.shadowedBy = shadow.id; } else v.effective = "on";
+        // (wave 7.6, D393) project > host > global: a server left out of the project's effective list is hidden by the
+        // one of its name there
+        const host = projects.get(pid)?.host;
+        const eff = effectiveServers(doc, pid, true, host ? { hostId: host } : {});
+        const shadow = eff.some((e) => e.server.id === s.id) ? undefined : eff.find((e) => e.server.name === s.name);
+        if (shadow) { v.effective = "shadowed"; v.shadowedBy = shadow.server.id; } else v.effective = "on";
       }
     }
     return v;
@@ -264,15 +339,22 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const p = url.searchParams.get("project");
     return p === null ? undefined : projectOf(p);
   };
+  /** (wave 7.6) ?host=<hostId>: an SSH host's view (400 mcp_no_host for none). */
+  const pickHost = (url: URL) => {
+    const h = url.searchParams.get("host");
+    if (h === null) return undefined;
+    if (!HOST_ID.test(h) || !hostOf(h)) throw refuse("mcp_no_host", "no such SSH host");
+    return h;
+  };
 
   /**
    * A candidate from import -> a create request with its values (the text's own, then `values`; values[<text's name>].name,
    * Stage 3.7r: the name the preview gave it, so a name the text shares with a server already here can be changed
    * before the create — buildServer checks it like any name).
    */
-  const fromCandidate = (c: ImportCandidate, scope: "global" | "project", projectId: string | undefined, values: Record<string, any>) => {
+  const fromCandidate = (c: ImportCandidate, scope: McpServer["scope"], projectId: string | undefined, values: Record<string, any>, hostId?: string) => {
     const v = isObj(values[c.name]) ? values[c.name] : {};
-    const base = { name: finalName(c, values), scope, ...(projectId ? { projectId } : {}), transport: c.transport };
+    const base = { name: finalName(c, values), scope, ...(projectId ? { projectId } : {}), ...(hostId ? { hostId } : {}), transport: c.transport };
     if (c.transport === "http") {
       const auth = c.bearer !== undefined || typeof v.bearer === "string" ? "bearer" : "none";
       return { ...base, http: {
@@ -303,7 +385,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const create = async (body: Record<string, any>, net?: Promise<{ net?: McpNet; err?: unknown }>) => {
     let cls: McpNet | undefined;
     if (body.transport === "http") {
-      if (!net) cls = await classify(body);
+      if (!net) cls = await classify(body, remoteOfBody(body));
       else { const r = await net; if (r.err) throw r.err; cls = r.net; }
     }
     const ctx = vctx(cls);
@@ -329,16 +411,23 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       // ---- the list and create
       if (!segs.length) {
         if (m === "GET") {
-          const pid = pickProject(url);
+          const pid = pickProject(url), hid = pickHost(url);
+          if (pid && hid) throw refuse("bad_mcp", "a project's view or a host's, not both", { field: "host" });
           const doc = store.doc();
-          const list = pid ? doc.servers.filter((s) => s.scope === "global" || s.projectId === pid) : doc.servers;
+          // (wave 7.6) a remote project's view has its host's servers too; a host's view the global ones (to read) and its own
+          const ph = pid ? projects.get(pid)?.host : undefined;
+          const list = pid ? doc.servers.filter((s) => s.scope === "global" || (s.scope === "host" && !!ph && s.remote?.hostId === ph) || s.projectId === pid)
+            : hid ? doc.servers.filter((s) => s.scope === "global" || (s.scope === "host" && s.remote?.hostId === hid))
+            : doc.servers;
+          const on = sshOn();
           const res: McpListResponse = {
             enabled: enabled(), auth,
             ...(store.problem ? { fileProblem: store.problem } : {}),
             ...(store.configChanged ? { configChanged: { ...store.configChanged } } : {}),
             limits: MCP_LIMITS, rev: store.rev(), boot: store.boot, runtimes: runtimes(),
             servers: list.map((s) => view(s, pid)),
-            ...(pid ? { effective: effectiveServers(doc, pid, enabled()).map((e) => ({ id: e.server.id, source: e.source, ...(e.shadows ? { shadows: e.shadows } : {}) })) } : {}),
+            ...(pid ? { effective: effectiveServers(doc, pid, enabled(), ph ? { hostId: ph } : {}).map((e) => ({ id: e.server.id, source: e.source, ...(e.shadows ? { shadows: e.shadows } : {}) })) } : {}),
+            ssh: on, ...(on ? { hosts: hostViews() } : {}),
           };
           return ok(200, res);
         }
@@ -354,17 +443,18 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (m !== "POST") return json(405, { error: "method not allowed" });
         const b = await body();
         const scope = b.scope ?? "global";
-        if (scope !== "global" && scope !== "project") throw refuse("bad_mcp", "scope is global or project", { field: "scope" });
-        const projectId = scope === "project" ? projectOf(b.projectId, false) : undefined;
-        const cands = parseImport(b.text, scope);
+        if (scope !== "global" && scope !== "host" && scope !== "project") throw refuse("bad_mcp", "scope is global, host or project", { field: "scope" });
+        const projectId = scope === "project" ? projectOf(b.projectId) : undefined;
+        const hostId = scope === "host" ? (typeof b.hostId === "string" && hostOf(b.hostId) ? b.hostId : (() => { throw refuse("mcp_no_host", "no such SSH host"); })()) : undefined;
+        const cands = parseImport(b.text, scope === "project" ? "project" : "global");
         if (b.apply !== true) return ok(200, { ok: true, candidates: cands.map(previewOf) });
         if (!Array.isArray(b.pick) || b.pick.some((x: unknown) => typeof x !== "string")) throw refuse("bad_mcp", "pick: the names to create", { field: "pick" });
         const values = isObj(b.values) ? b.values : {};
         const created: McpView[] = [], skipped: { name: string; from?: string; code: string; params?: Record<string, unknown> }[] = [];
         // (Stage 3.7j) the http candidates' names are looked up side by side (each up to 5 s), not one after another
         const bodies = new Map(cands.filter((c) => b.pick.includes(c.name) && !c.issues.length).map((c) => {
-          const body = fromCandidate(c, scope, projectId, values);
-          const net = body.transport === "http" ? classify(body).then((n) => ({ net: n }), (err: unknown) => ({ err })) : undefined;
+          const body = fromCandidate(c, scope, projectId, values, hostId);
+          const net = body.transport === "http" ? classify(body, remoteOfBody(body)).then((n) => ({ net: n }), (err: unknown) => ({ err })) : undefined;
           return [c, { body, net }] as const;
         }));
         for (const c of cands) {
@@ -414,7 +504,8 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         }
         if (b.rescan !== undefined && typeof b.rescan !== "boolean") throw refuse("bad_mcp", "rescan: true", { field: "rescan" });
         const projectPaths = [...projectMap().values()];
-        const resolved = Object.fromEntries(doc.servers.filter((s) => s.stdio).map((s) => [s.id, resolvedFor(s.stdio!.launch, { env, runtimes: next, projectPaths })]));
+        // (a server of an SSH host keeps the host's realpaths: this computer's runtimes are not its, wave 7.6)
+        const resolved = Object.fromEntries(doc.servers.filter((s) => s.stdio && !s.remote).map((s) => [s.id, resolvedFor(s.stdio!.launch, { env, runtimes: next, projectPaths })]));
         const changed = store.setRuntimes(next, resolved);
         if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.join(", ")})`);
         return ok(200, { ok: true, runtimes: runtimes(), changed, rev: store.rev() });
@@ -430,7 +521,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       const b: Record<string, any> = withBody ? await body() : {};
       // (Stage 3.7j) an edit's new URL is classified before the row is read too (the lookup is another await)
       // (a body whose rev is already stale is refused below without a lookup)
-      const net = !verb && m === "POST" && first.transport === "http" && (b.rev === undefined || b.rev === first.rev) ? await classify(b) : undefined;
+      const net = !verb && m === "POST" && first.transport === "http" && (b.rev === undefined || b.rev === first.rev) ? await classify(b, first.remote) : undefined;
       const s = getServer(id);
       if (!verb) {
         if (m === "DELETE") {
@@ -453,7 +544,10 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       if (verb === "approve") {
         if (m === "GET") {
           const hash = launchHash(s);
-          return ok(200, { hash, spec: approvalSpec(s), notes: { projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null, warnings: warnings(s), needed: approvalNeeded(s) } });
+          return ok(200, { hash, spec: approvalSpec(s), notes: {
+            projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null, warnings: warnings(s), needed: approvalNeeded(s),
+            ...(s.remote ? { host: { name: hostOf(s.remote.hostId)?.name ?? null, dest: s.remote.dest } } : {}),
+          } });
         }
         if (m !== "POST") return json(405, { error: "method not allowed" });
         if (b.hash === null) {
@@ -467,6 +561,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (store.configChanged) throw refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
         if (b.hash !== launchHash(s)) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
         store.setApproval(id, b.hash);
+        if (s.remote) manager.notePin(id, false); // (wave 7.6, D396: a new approval takes a new pin)
         log(`mcp ${id} (${s.name}): approved ${b.hash.slice(0, 12)}`);
         void manager.autoList(id, "approved"); // (Stage 3.7u: when it is on and needs no install; see enable)
         return ok(200, answer(s));
@@ -491,8 +586,10 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           return ok(200, answer(s));
         }
         case "project": {
-          if (s.scope !== "global") throw refuse("bad_mcp", "only a global server is turned on or off per project", { field: "projectId" });
+          if (s.scope === "project") throw refuse("bad_mcp", "only a global or host server is turned on or off per project", { field: "projectId" });
           const pid = projectOf(b.projectId);
+          // (wave 7.6, D393) a host's server: in the remote projects on that host only
+          if (s.scope === "host" && projects.get(pid)?.host !== s.remote?.hostId) throw refuse("mcp_not_here", "this server belongs to another SSH host");
           if (typeof b.on !== "boolean") throw refuse("bad_mcp", "on: true or false", { field: "on" });
           const wasOff = store.doc().projects[pid]?.disabledGlobals.includes(id) ?? false;
           store.setProjectOff(id, pid, !b.on);
@@ -527,7 +624,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         case "reinstall":
         case "trust": {
           const l = s.stdio?.launch;
-          if (!l || (verb === "trust") !== (l.kind === "command")) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers are installed", { field: "kind" });
+          // (wave 7.6) a server of an SSH host: no install (D400); its program pin (any kind's) is trusted again
+          if (s.remote && verb === "reinstall") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed", { what: "install" });
+          if (!l || (!s.remote && (verb === "trust") !== (l.kind === "command"))) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers are installed", { field: "kind" });
           s.install.seq++;
           store.replace(bump(s));
           log(`mcp ${id} (${s.name}): ${verb}, needs approval (launch)`);

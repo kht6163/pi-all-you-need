@@ -352,15 +352,21 @@ describe("scope merge and config state (§2.7)", () => {
     const s = build(stdioBody({}, { launch: { kind: "npm", package: "x", version: "1.0.0", args: [] }, env: [{ name: "API_KEY", secret: true }] })).server;
     s.enabled = true;
     const approved = { ...s, approval: { hash: launchHash(s), at: 1 } };
+    // (wave 7.6) a server of an SSH host: its host's states; the guard and the move check are never asked for it
+    const r0: McpServer = { ...s, remote: { hostId: "habcdefghij", dest: "devbox" } };
+    const rApproved = { ...r0, approval: { hash: launchHash(r0), at: 1 } };
     const all: StatusCtx = { switchOn: true, fileUnusable: false, configChanged: false, missing: () => [], guard: () => null, moved: () => null, install: () => null };
     const st = (x: McpServer, o: Partial<StatusCtx>) => configStatus(x, { ...all, ...o });
     const rows: [McpServer, Partial<StatusCtx>, string][] = [
       [s, { switchOn: false, fileUnusable: true }, "switch_off"],
       [{ ...s, enabled: false }, { fileUnusable: true }, "disabled"],
-      [s, { fileUnusable: true, configChanged: true }, "file_unusable"],
+      [r0, { host: () => "ssh_off", fileUnusable: true }, "ssh_off"],
+      [r0, { host: () => "no_host", fileUnusable: true }, "no_host"],
+      [s, { fileUnusable: true, configChanged: true, host: () => "ssh_off" }, "file_unusable"], // (this computer's: no host state)
       [s, { configChanged: true, missing: () => ["API_KEY"] }, "config_changed"],
       [s, { missing: () => ["API_KEY"] }, "needs_value"],
       [s, { install: () => "needs_install" }, "needs_approval"], // not approved: install never comes first
+      [rApproved, { unsupported: () => "windows", guard: () => ({ config: "unsafe_arg", params: { index: 0 } }) }, "remote_unsupported"],
       [approved, { guard: () => ({ config: "unsafe_arg", params: { index: 0 } }), moved: () => "command" }, "unsafe_arg"],
       [approved, { moved: () => "command", install: () => "needs_install" }, "command_moved"],
       [approved, { install: () => "needs_install" }, "needs_install"],
@@ -370,6 +376,9 @@ describe("scope merge and config state (§2.7)", () => {
     expect(rows.map((r) => r[2])).toEqual([...MCP_CONFIG_STATES]);
     for (const [x, o, want] of rows) expect(st(x, o).config).toBe(want as any);
     expect(st(s, { missing: () => ["API_KEY"] })).toEqual({ config: "needs_value", params: { names: ["API_KEY"] } });
+    expect(st(rApproved, { unsupported: () => "windows" })).toEqual({ config: "remote_unsupported", params: { what: "windows" } });
+    expect(st(rApproved, { guard: () => ({ config: "unsafe_arg", params: { index: 0 } }), moved: () => "command" }).config).toBe("ok");
+    expect(st({ ...r0, approval: { hash: launchHash(s), at: 1 } }, {}).config).toBe("needs_approval"); // (the host is in the hash)
     // a public https server needs no approval; a loopback one does
     const h = { ...build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/" } }).server, enabled: true };
     expect([st(h, {}).config, st({ ...h, http: { ...h.http!, net: "loopback" } }, {}).config]).toEqual(["ok", "needs_approval"]);

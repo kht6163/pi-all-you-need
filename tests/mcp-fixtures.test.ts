@@ -150,13 +150,13 @@ describe("the dependency and the contract (src/mcp/types.ts)", () => {
 
   test("error codes (§2.11): statuses by group, no MCP 403, one name per meaning, params as listed", () => {
     const codes = Object.entries(T.MCP_ERRORS);
-    const group = { config: 400, not_found: 404, conflict: 409, size: 413, runtime: null, remote: null } as const;
+    const group = { config: 400, not_found: 404, conflict: 409, size: 413, runtime: null, remote: null, ssh: null } as const;
     for (const [c, e] of codes) {
       expect([c, e.status]).toEqual([c, group[e.group]]);
       expect([c, /^(?:mcp_[a-z_]+|bad_mcp|no_such_mcp|too_large)$/.test(c)]).toEqual([c, true]);
     }
     const n = (g: string) => codes.filter(([, e]) => e.group === g).length;
-    expect([n("config"), n("not_found"), n("conflict"), n("size"), n("runtime"), n("remote")]).toEqual([25, 2, 18, 1, 12, 19]); // (Stage 6.6q: mcp_unsafe_project went)
+    expect([n("config"), n("not_found"), n("conflict"), n("size"), n("runtime"), n("remote"), n("ssh")]).toEqual([28, 2, 18, 1, 12, 19, 5]); // (Stage 6.6q: mcp_unsafe_project went; wave 7.6: SSH hosts' 3 config and 5 ssh)
     expect(codes.some(([, e]) => (e.status as number | null) === 403)).toBe(false);
     for (const gone of ["mcp_approve_cli", "mcp_ack_cli"]) expect(gone in T.MCP_ERRORS).toBe(false);
     expect([T.MCP_ERRORS.mcp_changed.params, T.MCP_ERRORS.mcp_pin_changed.status]).toEqual([[], 409]);

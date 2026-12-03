@@ -83,7 +83,8 @@ export type SshRouteDeps = {
   /** tests (in-process): the transport's options */
   transport?: { readyMs?: number; idleMs?: (h: SshHost) => number; channelWaitMs?: number; authMs?: number; setpriv?: string | null; now?: () => number };
 };
-export type SshFeature = { transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void> };
+/** onHostRemoved (wave 7.6, D403): fn(id) after a host was removed (the MCP routes drop its servers). */
+export type SshFeature = { transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void>; onHostRemoved(fn: (id: string) => void): void };
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 
@@ -96,6 +97,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   // D358, there is no SSH guard at all)
   remoteHelperBundle().catch((e) => log(`ssh: cannot bundle the remote helper (SSH installs fail until a restart): ${e instanceof Error ? e.message : String(e)}`));
   const enabled = () => extensions.isEnabled(SSH_EXTENSION);
+  const removedFns: ((id: string) => void)[] = [];
   const hosts = new SshHosts({ file: join(d.home, SSH_PATHS.hosts), log: (l) => log(l) });
   hosts.load();
   const transport = createSshTransport({
@@ -268,6 +270,8 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       }
       if (verb === "remove") {
         const h = await hosts.remove(id, () => remoteCount(id));
+        // (wave 7.6, D403) the host's MCP servers go first: their instances stop before its connection is forgotten
+        for (const fn of removedFns) { try { fn(id); } catch (e) { log(`ssh: host ${id}: a removal listener failed (${e instanceof Error ? e.message : String(e)})`); } }
         await transport.forget(id);
         remote.forgetHost(id);
         push();
@@ -281,5 +285,5 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
     }
   });
 
-  return { transport, hosts, remote, close: async () => { remote.stop(); await transport.close(); } };
+  return { transport, hosts, remote, close: async () => { remote.stop(); await transport.close(); }, onHostRemoved: (fn) => { removedFns.push(fn); } };
 }

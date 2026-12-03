@@ -107,11 +107,14 @@ export class SshHosts {
   private serverId = "";
   /** true: the file is there but cannot be used (nothing listed, nothing written) */
   unreadable = false;
+  /** (wave 7.6) Ids of rows load() skipped (they stay in the file until the next save): knownIds. */
+  private skipped: string[] = [];
   private chain: Promise<unknown> = Promise.resolve();
   constructor(private o: { file: string; log?: (line: string) => void }) {}
 
   load(): void {
     this.hosts = [];
+    this.skipped = [];
     this.unreadable = false;
     if (!existsSync(this.o.file)) { this.serverId = ""; return; }
     try {
@@ -120,7 +123,11 @@ export class SshHosts {
       this.serverId = doc.serverId;
       for (const x of doc.hosts) {
         const h = rowOf(x);
-        if (!h || this.hosts.some((y) => y.id === h.id || sameTarget(y, h))) { this.o.log?.(`ssh: a row of ${SSH_FILE} was skipped (not a host, or its id or destination taken)`); continue; }
+        if (!h || this.hosts.some((y) => y.id === h.id || sameTarget(y, h))) {
+          if (typeof x?.id === "string" && SSH_HOST_ID.test(x.id)) this.skipped.push(x.id);
+          this.o.log?.(`ssh: a row of ${SSH_FILE} was skipped (not a host, or its id or destination taken)`);
+          continue;
+        }
         this.hosts.push(h);
       }
     } catch {
@@ -130,6 +137,8 @@ export class SshHosts {
   }
   rev(): number { return this.revNo; }
   list(): StoredHost[] { return this.hosts.map(copy); }
+  /** (wave 7.6) Every host id the file holds, the skipped rows' too (the MCP routes' startup sweep keeps their servers). */
+  knownIds(): string[] { return [...this.hosts.map((h) => h.id), ...this.skipped]; }
   get(id: string): StoredHost | undefined { const h = this.hosts.find((x) => x.id === id); return h && copy(h); }
   /** The remote helper's cache folder name on every host (T11): made with the first host. */
   server(): string { return this.serverId; }

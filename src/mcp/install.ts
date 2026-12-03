@@ -566,7 +566,8 @@ export function recordedDockers(mp: McpPaths): string[] {
   for (const id of ids) {
     if (!MCP_ID.test(id)) continue;
     const r = readInstall(mp, id);
-    if (r?.kind === "docker" && typeof r.runtime?.path === "string" && isAbsolute(r.runtime.path)) out.add(r.runtime.path);
+    // (wave 7.6) a server of an SSH host's pin record names the host's files, never a program here
+    if (r?.remote !== true && r?.kind === "docker" && typeof r.runtime?.path === "string" && isAbsolute(r.runtime.path)) out.add(r.runtime.path);
   }
   return [...out];
 }

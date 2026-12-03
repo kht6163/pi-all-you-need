@@ -1434,6 +1434,7 @@
     "mcp.warn.docker_host_net": "ホストネットワークを使います。このマシンのすべてのポートに届きます。",
     "mcp.warn.cleartext": "http で接続します。ヘッダーの秘密が LAN を暗号化なしで流れます。",
     "mcp.warn.shared_global": "グローバルな stdio サーバーは 1 つのプロセスを全プロジェクトで共有します(状態も共有)。",
+    "mcp.warn.shared_host": "SSH ホストの stdio サーバーは 1 つのプロセスをそのホストの全リモートプロジェクトで共有します(状態も共有)。",
     "mcp.warn.other": "確認が必要な設定があります。",
     "mcp.toolsChanged": "{count, plural, other {ツール # 個が変更}}",
     "mcp.tools": "{count, plural, other {ツール # 個}}",
@@ -1455,6 +1456,9 @@
     "mcp.st.install_failed": "インストール失敗",
     "mcp.st.needs_install": "インストールが必要",
     "mcp.st.pin_changed": "インストール済みファイルが変化",
+    "mcp.st.ssh_off": "SSH オフ",
+    "mcp.st.no_host": "SSH ホストがなくなった",
+    "mcp.st.remote_unsupported": "このホストでは実行できない({what})",
     "mcp.st.idle": "未接続 · 必要なときに接続",
     "mcp.st.not_listed": "まだ未接続 · 「テスト」でツールを取得",
     "mcp.st.stopped": "停止中 · 必要なときに起動",
@@ -1802,6 +1806,14 @@
     "err.mcp_bad_session_id": "サーバーのセッション id が正しくありません。",
     "err.mcp_session_expired": "サーバーセッションが終了しました。",
     "err.mcp_reconnect_budget": "再接続を試みすぎました。",
+    "err.mcp_no_host": "その SSH ホストはありません。",
+    "err.mcp_not_here": "別の SSH ホストのサーバーです。",
+    "err.mcp_remote_unsupported": "SSH ホストのサーバーではこれはできません({what})。",
+    "err.mcp_ssh_unavailable": "SSH ホストに接続できません({reason})。",
+    "err.mcp_ssh_busy": "SSH ホストの接続がすべて使用中です。少し後でもう一度試してください。",
+    "err.mcp_ssh_closed": "SSH 接続が切れました。次に使うときに再接続します。",
+    "err.mcp_forward_refused": "SSH ホストが接続の転送(ポートフォワード)を拒否しました。",
+    "err.mcp_relay_failed": "SSH ホスト経由の中継に失敗しました({reason})。",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's

@@ -57,7 +57,7 @@ describe("lib.d/mcp.js: the tab, the error codes, the texts", () => {
     expect([...UI.MCP_ERROR_CODES].sort()).toEqual(codes);
     for (const l of I18N_LOCALES) withLocale(l, () => {
       for (const c of [...codes, "secret_in_args", "client_install_line"]) {
-        const text = UI.requestErrorText(c, "server words", { name: "X_NAME", names: ["A", "B"], max: 7, index: 2, field: "f", min: 1, status: 503, retryInSec: 9, runtime: "node", what: "w", project: "P1" });
+        const text = UI.requestErrorText(c, "server words", { name: "X_NAME", names: ["A", "B"], max: 7, index: 2, field: "f", min: 1, status: 503, retryInSec: 9, runtime: "node", what: "w", project: "P1", reason: "ssh_off" });
         expect([l, c, text === "server words" || text.startsWith("err.")]).toEqual([l, c, false]);
         for (const p of (MCP_ERRORS as any)[c]?.params ?? []) if (p !== "signal" && p !== "code") expect([l, c, p, /\{\w+\}/.test(text)]).toEqual([l, c, p, false]);
       }
