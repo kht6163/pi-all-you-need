@@ -1,13 +1,13 @@
-// Ops polish in the web UI (Stage 2.5v): Settings > General > About from GET /api/version (public/lib.js aboutRows,
-// app.js loadAbout / renderAbout, the index.html card) and the CLIProxyAPI list fetch's added / removed counts
-// (src/provider.ts listChanges, lib.js listChangesText in pvRequest), with the texts in all four locales.
+// Ops polish in the web UI (Stage 2.5v): the CLIProxyAPI list fetch's added / removed counts (src/provider.ts
+// listChanges, lib.js listChangesText in pvRequest) and the docs of GET /api/version. Settings > General > About itself
+// is React since Stage 8.1d: tests/web-about.test.tsx.
 // Run: bun test tests/ui-about.test.ts
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { listChanges } from "../src/provider.ts";
-import { appSource, between, cssSource, hookFns, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, between, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -15,8 +15,6 @@ require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const app = appSource();
-const html = htmlSource();
-const css = cssSource();
 
 describe("Stage 2.5v: model list changes", () => {
   test("listChanges: counts against the list before; none without one", () => {
@@ -34,6 +32,14 @@ describe("Stage 2.5v: model list changes", () => {
     for (const r of [null, undefined, {}, { added: 1 }, { added: "1", removed: 0 }, { added: -1, removed: 0 }, { added: 1.5, removed: 0 }]) expect(UI.listChangesText(r)).toBe("");
   }));
 
+  test("its texts in every language", () => {
+    for (const loc of I18N_LOCALES) withLocale(loc, () => {
+      expect([loc, I18N.t("pv.noChanges") !== "pv.noChanges"]).toEqual([loc, true]);
+      const c = I18N.t("pv.changes", { added: 7, removed: 9 });
+      expect([loc, c.includes("7") && c.includes("9")]).toEqual([loc, true]);
+    });
+  });
+
   test("pvRequest adds it to the loaded line", () => {
     const body = between(app, "async function pvRequest(");
     expect(body).toContain("const changed = listChangesText(res);");
@@ -41,37 +47,7 @@ describe("Stage 2.5v: model list changes", () => {
   });
 });
 
-describe("Stage 2.5v: Settings > General > About", () => {
-  test("aboutRows: version, commit (or a muted note), bun; odd values dropped", () => withLocale("en", () => {
-    expect(UI.aboutRows({ version: "0.2.0", commit: "abc1234", bun: "1.4.3" })).toEqual([["about.version", "0.2.0", false], ["about.commit", "abc1234", false], ["about.bun", "1.4.3", false]]);
-    expect(UI.aboutRows({ version: "0.2.0", bun: "1.4.3" })).toEqual([["about.version", "0.2.0", false], ["about.commit", "(not a git checkout)", true], ["about.bun", "1.4.3", false]]);
-    expect(UI.aboutRows({ version: "0.2.0", commit: 5 })).toEqual([["about.version", "0.2.0", false], ["about.commit", "(not a git checkout)", true]]);
-    for (const v of [null, undefined, {}, { version: "" }, { version: 1 }, { version: "x".repeat(81) }]) expect(UI.aboutRows(v)).toEqual([]);
-  }));
-
-  test("index.html card, app.js loading on the general tab, relocalized; texts in every language", () => {
-    expect(html).toMatch(/<section id="sg-about-card" class="card st-card" aria-labelledby="sg-about-h">\s*<h3 id="sg-about-h" class="card-title" data-i18n="settings.about"><\/h3>\s*<dl id="sg-about" class="about-list"><\/dl>\s*<p id="sg-about-msg" class="pv-meta error" role="status" hidden><\/p>/);
-    expect(html.indexOf('id="sg-about-card"')).toBeGreaterThan(html.indexOf('id="sg-restart-card"'));
-    expect(between(app, "function selectTab(")).toContain("else { syncSettingsGeneral(); loadAbout(); }");
-    const load = between(app, "async function loadAbout(");
-    expect(load).toContain('aboutInfo = await api("/api/version")');
-    expect(load).toContain("if (aboutInfo || aboutLoading) return;");
-    const render = between(app, "function renderAbout(");
-    expect(render).toContain("aboutRows(aboutInfo)");
-    expect(render).toContain("dd.textContent = value;"); // text only, never markup
-    expect(render).not.toContain("innerHTML");
-    expect(hookFns(app, "relocalize")).toContain("renderAbout");
-    expect(css).toContain(".about-list{");
-    for (const loc of I18N_LOCALES) withLocale(loc, () => {
-      for (const k of ["settings.about", "about.version", "about.commit", "about.bun", "about.noCommit", "about.loadFailed", "pv.noChanges"]) {
-        expect([loc, k, I18N.has(k)]).toEqual([loc, k, true]);
-        if (k !== "about.bun") expect([loc, k, I18N.t(k) !== k]).toEqual([loc, k, true]);
-      }
-      const c = I18N.t("pv.changes", { added: 7, removed: 9 });
-      expect([loc, c.includes("7") && c.includes("9")]).toEqual([loc, true]);
-    });
-  });
-
+describe("Stage 2.5v: GET /api/version in the docs", () => {
   test("GUIDE lists GET /api/version and README the CLI's --help / --version", () => {
     // the HTTP route table lives in GUIDE.md (the full reference) since Stage 3.6d; README.md keeps the quick start
     expect(readFileSync(join(ROOT, "GUIDE.md"), "utf8")).toContain("| `GET /api/version` |");

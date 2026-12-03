@@ -147,7 +147,7 @@ describe("settingsTab", () => {
     const env = {
       App, $: () => node(), stTabs: () => [], mobile: { matches: false }, pvBusy: false, pvModelBusy: false, flowActive: () => false, page: "settings",
       loadProvider: () => calls.push("providers"), loadSettingsModels: () => calls.push("models"), loadSettingsProjects: () => calls.push("projects"),
-      settingsPanes: new Map([["sample", () => calls.push("sample-pane")]]), syncSettingsGeneral: () => calls.push("general"), loadAbout: () => {},
+      settingsPanes: new Map([["sample", () => calls.push("sample-pane")]]), syncSettingsGeneral: () => calls.push("general"), bridgeTab: () => {},
       syncHash: () => calls.push("hash"), refreshMe: () => { calls.push("me"); return Promise.resolve(); },
       ...over,
     };

@@ -6,12 +6,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ownCommandEnv } from "./search-path.ts";
+import type { VersionInfo } from "./shared/version.ts";
 
 const ROOT = join(import.meta.dir, "..");
 /** A version string we show: semver-like, short, printable. */
 const VERSION_SHAPE = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:[-+][0-9A-Za-z.-]{1,40})?$/;
 
-export type VersionInfo = { version: string; commit?: string; bun: string };
+export type { VersionInfo };
 
 /** package.json's version, or "0.0.0" when it is missing or odd. */
 export function pkgVersion(root = ROOT): string {

@@ -147,7 +147,7 @@ describe("Settings > Extensions in the page", () => {
 
   test("app.js: a registered pane loads when its tab is selected and when the page catches up; registration checked", () => {
     const app = appSource();
-    expect(between(app, "function selectTab(")).toContain("else if (settingsPanes.has(tab)) settingsPanes.get(tab)();\n  else { syncSettingsGeneral(); loadAbout(); }");
+    expect(between(app, "function selectTab(")).toContain("else if (settingsPanes.has(tab)) settingsPanes.get(tab)();\n  else syncSettingsGeneral();");
     expect(fnBody(app, "catchUp")).toContain("else if (settingsPanes.has(settingsTab)) settingsPanes.get(settingsTab)();");
     const reg = between(app, "App.settingsPane = ", "\n};\n");
     expect(reg).toContain("settingsPanes.has(tab) || !SETTINGS_TABS.includes(tab) || !$(`st-tab-${tab}`) || !$(`st-${tab}`)");

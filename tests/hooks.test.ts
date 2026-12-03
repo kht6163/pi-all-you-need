@@ -105,7 +105,6 @@ describe("app.js registrations", () => {
       '() => { if (page === "settings" && settingsTab === "projects") renderSettingsProjects(); }',
       "() => { if (spMsg) setSpMsg(spMsg.fn, spMsg.kind); }",
       "() => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }",
-      "renderAbout",
       "renderConfirm",
       "renderCtxDialog",
       "() => { syncLaunchBtn(); relocalizeLauncher(); }",

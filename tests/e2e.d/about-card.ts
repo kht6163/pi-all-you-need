@@ -1,0 +1,43 @@
+// Stage 8.1d (D415): the first React island in the real page. The bundle (web/main.tsx, track B's build) runs after
+// app.js, fills window.PiaynBridge and mounts web/features/about into index.html's #sg-about-card; Settings > General
+// shows GET /api/version's rows there with the vanilla card's ids, classes and ARIA, and a language switch redraws it
+// through useT.
+import { expect } from "bun:test";
+import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
+
+const CARD = `(() => {
+  const s = document.getElementById("sg-about-card"), h = document.getElementById("sg-about-h"), m = document.getElementById("sg-about-msg");
+  return { labelled: s.getAttribute("aria-labelledby"), kids: [...s.children].map((n) => n.tagName + "#" + n.id + "." + n.className),
+    h: h.textContent, rows: [...document.querySelectorAll("#sg-about > *")].map((n) => n.tagName + ":" + n.textContent),
+    msg: [m.getAttribute("role"), m.hidden], islands: PiaynBridge.islands() };
+})()`;
+
+export default [
+  {
+    name: "about card: React draws Settings > General > About from /api/version (Stage 8.1d)",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await freshSession(ctx); // a fresh load of the app (an earlier module may leave about:blank)
+      const v = await page.eval<{ version: string; commit?: string; bun: string }>(`fetch("/api/version").then((r) => r.json())`);
+      await page.eval(`location.hash = "#settings/general"`);
+      await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-general").hidden && document.querySelectorAll("#sg-about dd").length === 3`, "Settings > General with the about rows");
+      const commit = v.commit ?? await tr(page, "about.noCommit");
+      expect(await page.eval(CARD)).toEqual({
+        labelled: "sg-about-h", kids: ["H3#sg-about-h.card-title", "DL#sg-about.about-list", "P#sg-about-msg.pv-meta error"],
+        h: await tr(page, "settings.about"),
+        rows: [`DT:${await tr(page, "about.version")}`, `DD:${v.version}`, `DT:${await tr(page, "about.commit")}`, `DD:${commit}`, `DT:${await tr(page, "about.bun")}`, `DD:${v.bun}`],
+        msg: ["status", true], islands: ["about"],
+      });
+      // a language switch: React redraws the title (no relocalize handler)
+      const lang = await page.eval<string>(`PiaynI18n.locale()`);
+      try {
+        await page.eval(`PiaynI18n.setLocale("ja", { persist: false })`);
+        await page.until(`PiaynI18n.locale() === "ja" && document.getElementById("sg-about-h").textContent === PiaynI18n.t("settings.about")`, "the title in Japanese");
+      } finally { await page.eval(`PiaynI18n.setLocale(${JSON.stringify(lang)}, { persist: false })`); }
+      await page.until(`PiaynI18n.locale() === ${JSON.stringify(lang)} && document.getElementById("sg-about-h").textContent === PiaynI18n.t("settings.about")`, "the title back");
+      await page.eval(`document.getElementById("st-close").click()`);
+      await page.until(`document.getElementById("settings").hidden`, "settings closed");
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

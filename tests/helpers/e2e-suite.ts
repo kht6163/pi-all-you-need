@@ -41,6 +41,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "sidebar-tree": 200, spend: 1500, ssh: 1400, "ssh-warm": 400, "stream-park": 200, "stream-watch": 1800,
   subagents: 2900, "subagents-board": 1000, teams: 2000, thinking: 200, "touch-targets": 300, webhooks: 400,
   workflow: 500, "worktree-later": 600,
+  "about-card": 500, // (Stage 8.1d, alone)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

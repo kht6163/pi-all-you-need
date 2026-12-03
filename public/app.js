@@ -280,7 +280,7 @@ const MAX_ATTACH = 10;
 // holds the key, only whether one is stored).
 let page = "chat", providerReady = true, provider = null, pvBusy = false, pvModelBusy = false, pvSig = "", pvLocalError = "", pvLastQ = null, pvGroupOpen = false;
 const rowById = new Map(); // model id -> its row in the list (never looked up with a selector built from a server id)
-const { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, aboutRows, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom } = window.PiaynLib;
+const { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom } = window.PiaynLib;
 
 // crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.
 // crypto.getRandomValues works everywhere, so build a v4 UUID from it.
@@ -3361,7 +3361,8 @@ function selectTab(tab, focus) {
   else if (tab === "models") loadSettingsModels();
   else if (tab === "projects") loadSettingsProjects();
   else if (settingsPanes.has(tab)) settingsPanes.get(tab)();
-  else { syncSettingsGeneral(); loadAbout(); }
+  else syncSettingsGeneral(); // (Stage 8.1d) the about card is React's (web/features/about): it loads on bridgeTab
+  bridgeTab(tab); // (Stage 8.1d) the React parts' ui store
   App.emit("settingsTab", tab); // (Stage 3.4b) what features add to a built-in tab
   syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
 }
@@ -3369,6 +3370,7 @@ function selectTab(tab, focus) {
 function hideSettings() {
   if (page !== "settings") return;
   page = "chat";
+  bridgePage(page); // (Stage 8.1d) the React parts' ui store
   $("settings").hidden = true;
   $("settings-btn").setAttribute("aria-expanded", "false");
   syncInert();
@@ -3458,6 +3460,7 @@ function applyMe(me) {
   me = me || {};
   if (me !== lastMe) meSeq++; // (a new answer, not relocalize's lastMe again)
   lastMe = me;
+  bridgeMe(me); // (Stage 8.1d) the React parts' me store
   // configured: any provider (CLIProxyAPI or built-in); modelState: whether the default model can be sent with
   // (old servers without the field: configured means ready). The open session may use its own model (sessionInfo).
   anyConfigured = me.provider ? me.provider.configured !== false : true;
@@ -4741,30 +4744,7 @@ radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"))
 $("sg-fold").onchange = () => setFoldActivity($("sg-fold").checked);
 syncSettingsGeneral();
 
-// -- settings > general > about (Stage 2.5v): GET /api/version (package.json version, git commit, Bun), fetched the
-// first time the tab shows (a restart reloads the page, so once per page); a failure is retried on the next visit.
-let aboutInfo = null, aboutFailed = false, aboutLoading = false;
-function renderAbout() {
-  const dl = $("sg-about");
-  dl.replaceChildren();
-  for (const [key, value, muted] of aboutRows(aboutInfo)) {
-    const dt = document.createElement("dt"), dd = document.createElement("dd");
-    dt.textContent = t(key);
-    dd.textContent = value;
-    if (muted) dd.className = "muted";
-    dl.append(dt, dd);
-  }
-  const msg = $("sg-about-msg");
-  msg.hidden = !aboutFailed;
-  msg.textContent = aboutFailed ? t("about.loadFailed") : "";
-}
-App.on("relocalize", renderAbout, 180); // its labels
-async function loadAbout() {
-  if (aboutInfo || aboutLoading) return;
-  aboutLoading = true;
-  try { aboutInfo = await api("/api/version"); aboutFailed = false; } catch (err) { if (err.message !== "unauthorized") aboutFailed = true; } finally { aboutLoading = false; }
-  renderAbout();
-}
+// (settings > general > about: React since Stage 8.1d, web/features/about)
 
 // -- settings > models: session titles (Stage 2.5r, src/titles.ts): by the first message (off) or written by the
 // session's model after its first answer (on), from GET /api/models (autoTitles). Saved on the server (POST
@@ -4922,8 +4902,9 @@ App.on("relocalize", relocalizeProviders, 130); // providers list, sign-in card,
 // (Stage 3.0h; before, boot started here and only its first await let the code after it load in time).
 queueMicrotask(async () => {
   const asked = fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-  // (Stage 5.7t2, D309) the saved language's dictionary when the page came without it: shown once it has come (or failed)
-  await I18N.ready();
+  // (Stage 5.7t2, D309) the saved language's dictionary when the page came without it: shown once it has come (or failed);
+  // (Stage 8.1d, D415) and the React parts registered (public/app.d/bridge.js)
+  await Promise.all([I18N.ready(), window.PiaynBridge.ready]);
   const r = await asked;
   if (r && r.ok) {
     const me = await r.json().catch(() => ({}));

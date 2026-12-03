@@ -157,9 +157,9 @@ describe("a dictionary fetched when picked (Stage 5.7t2, D309)", () => {
     expect(pickers.map((p) => p.value)).toEqual(["ko", "ko"]);
     // the boot: /api/me asked first, the screen after the dictionary (or its failure)
     const boot = app.slice(app.lastIndexOf("\nqueueMicrotask(async () => {"));
-    expect(boot.indexOf('fetch("/api/me"')).toBeLessThan(boot.indexOf("await I18N.ready();"));
-    expect(boot.indexOf("await I18N.ready();")).toBeLessThan(boot.indexOf("showApp()"));
-    expect(boot.indexOf("await I18N.ready();")).toBeLessThan(boot.indexOf("showLogin()"));
+    expect(boot.indexOf('fetch("/api/me"')).toBeLessThan(boot.indexOf("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);"));
+    expect(boot.indexOf("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);")).toBeLessThan(boot.indexOf("showApp()"));
+    expect(boot.indexOf("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);")).toBeLessThan(boot.indexOf("showLogin()"));
   });
 });
 

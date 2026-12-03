@@ -1,0 +1,76 @@
+// The bridge between the vanilla app and the React parts while both live (Stage 8.1d, D415; design 8.0 §4.3; gone
+// in 8.8). public/app.d/bridge.js makes window.PiaynBridge before this bundle runs ({ ready, resolve, legacy }); boot
+// fills it with install() and resolves `ready` once every feature is registered, and app.js's boot waits for it.
+//   vanilla -> React: PiaynBridge.stores.me / .ui setState (applyMe, selectTab), PiaynBridge.mount(el, name, props)
+//   React -> vanilla: legacy() (app.js's api, backStack, App.on), PiaynBridge.hook(name, order, fn)
+import { createElement, type ComponentType } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { bridgeShell, legacy, type BridgeShell } from "./globals.ts";
+import { stores, type Stores } from "./store.ts";
+
+const islands = new Map<string, ComponentType<any>>();
+const roots = new Map<Element, Root>();
+
+/** A component the vanilla app may mount by name (PiaynBridge.mount). A name is registered once. */
+export function registerIsland<P>(name: string, Component: ComponentType<P>): void {
+  if (islands.has(name)) throw new Error(`island ${name} registered twice`);
+  islands.set(name, Component);
+}
+
+/** Renders island `name` into `el` (again: new props, the same root). Unknown name: an Error. */
+export function mount<P extends object>(el: Element, name: string, props?: P): void {
+  const C = islands.get(name);
+  if (!C) throw new Error(`unknown island: ${name}`);
+  let root = roots.get(el);
+  if (!root) { root = createRoot(el); roots.set(el, root); }
+  root.render(createElement(C, props ?? {}));
+}
+
+/** Mounts island `name` into the element with id `id` when the page has it (a page without it: nothing). */
+export function mountById<P extends object>(id: string, name: string, props?: P): boolean {
+  const el = typeof document !== "undefined" ? document.getElementById(id) : null;
+  if (!el) return false;
+  mount(el, name, props);
+  return true;
+}
+
+/** Unmounts the island in `el` (none: nothing). */
+export function unmount(el: Element): void {
+  const root = roots.get(el);
+  if (!root) return;
+  roots.delete(el);
+  root.unmount();
+}
+
+/** A React feature's handler on a vanilla hub hook (App.on): the adapter goes when the host becomes React. */
+export function hook(name: string, order: number, fn: (...a: any[]) => unknown): void {
+  const on = legacy().on;
+  if (!on) throw new Error(`no vanilla hub for hook ${name}`);
+  on(name, fn, order);
+}
+
+export type Bridge = BridgeShell & {
+  stores: Stores;
+  mount: typeof mount;
+  unmount: typeof unmount;
+  hook: typeof hook;
+  islands: () => string[];
+};
+
+/** Fills window.PiaynBridge (made by app.d/bridge.js; a page without it gets a fresh one). */
+export function install(): Bridge {
+  const g = globalThis as unknown as { PiaynBridge?: BridgeShell };
+  let shell = bridgeShell();
+  if (!shell) {
+    let resolve = () => {};
+    const ready = new Promise<void>((r) => { resolve = r; });
+    shell = g.PiaynBridge = { ready, resolve, legacy: {} };
+  }
+  return Object.assign(shell, { stores: stores(), mount, unmount, hook, islands: () => [...islands.keys()].sort() });
+}
+
+/** Test only: unmount every island and forget the registered names. */
+export function resetBridge(): void {
+  for (const el of [...roots.keys()]) unmount(el);
+  islands.clear();
+}
