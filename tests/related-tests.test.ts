@@ -135,7 +135,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
     expect(require("node:fs").readdirSync(join(ROOT, "tests")).some((f: string) => f.endsWith(".serial.test.ts"))).toBe(true);
     const t = JSON.parse(readFileSync(join(ROOT, "tests", "timings.json"), "utf8"));
     expect(t.version).toBe(1);
-    for (const [f, ms] of Object.entries(t.files)) expect([f, f.startsWith("tests/") && f.endsWith(".test.ts"), typeof ms === "number" && ms >= 0]).toEqual([f, true, true]);
+    for (const [f, ms] of Object.entries(t.files)) expect([f, f.startsWith("tests/") && /\.test\.tsx?$/.test(f), typeof ms === "number" && ms >= 0]).toEqual([f, true, true]);
   });
 
   test("leftAtEnd: an empty folder that stays empty is []; one emptied while it waits is []; one written again late, or never emptied, says what is there", async () => {
