@@ -573,8 +573,12 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // (wave 7.6, D391, D393) a remote project's sessions get this computer's global servers, its host's and its own;
       // their prompt section names where each runs (`place`; a local project's has none: its bytes stay)
       const where = p.host ? { hostId: p.host } : {};
-      const placeOf = (s: McpServer) => (s.remote ? `host ${a!.hosts?.get(s.remote.hostId)?.name ?? s.remote.dest}` : "this computer");
-      return effectiveServers(store.doc(), pid, enabled(), where).map((e) => ({ ...e, status: self.statusOf(e.server), ...(p.host ? { place: placeOf(e.server) } : {}) }));
+      const hostName = (s: McpServer) => a!.hosts?.get(s.remote!.hostId)?.name ?? s.remote!.dest;
+      return effectiveServers(store.doc(), pid, enabled(), where).map((e) => ({
+        ...e, status: self.statusOf(e.server),
+        ...(p.host ? { place: e.server.remote ? `host ${hostName(e.server)}` : "this computer" } : {}),
+        ...(e.server.remote ? { host: hostName(e.server) } : {}),
+      }));
     },
     async refreshTools(id) { const i = insts.get(id); if (i?.state === "ready" && i.client) await listInst(i); },
     autoList(id, why) {

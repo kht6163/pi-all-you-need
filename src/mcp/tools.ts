@@ -212,7 +212,7 @@ export type McpContent = { type: "text"; text: string } | { type: "image"; data:
  * maxBytes / maxLines: the text is cut to these before it is fenced (the tool's outputLimits less the fence), so the
  * harness never cuts a closing fence off.
  */
-export type ConvertOpts = { nested: boolean; server: string; tool: string; maskPatterns: boolean; scope?: string; transport?: string; ms?: number; maxBytes?: number; maxLines?: number };
+export type ConvertOpts = { nested: boolean; server: string; tool: string; maskPatterns: boolean; scope?: string; transport?: string; host?: string; ms?: number; maxBytes?: number; maxLines?: number };
 export type Converted = { output: McpContent[]; isError: boolean; details: { mcp: Record<string, unknown> } };
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -329,7 +329,7 @@ export function convertResult(raw: any, o: ConvertOpts): Converted {
   if (limited !== text) { text = limited; cut = true; }
   const body = o.nested ? text : mcpFence(o.server, o.tool, text);
   const details: Record<string, unknown> = {
-    server: o.server, ...(o.scope ? { scope: o.scope } : {}), ...(o.transport ? { transport: o.transport } : {}), tool: o.tool,
+    server: o.server, ...(o.scope ? { scope: o.scope } : {}), ...(o.transport ? { transport: o.transport } : {}), ...(o.host ? { host: o.host } : {}), tool: o.tool,
     ...(o.ms !== undefined ? { ms: o.ms } : {}), ...(images.length ? { images: images.length } : {}), ...(links.length ? { links } : {}),
     ...(structured ? { structured: true } : {}), ...(omitted ? { omitted } : {}), ...(cut ? { cut: true } : {}),
   };
@@ -338,7 +338,9 @@ export function convertResult(raw: any, o: ConvertOpts): Converted {
 
 /** The longest original tool name a card shows (Stage 3.7i). */
 export const MCP_CARD_TOOL_CHARS = 128;
-export type McpCard = { server: string; transport?: "stdio" | "http"; scope?: "global" | "project"; tool?: string };
+/** host (wave 7.6): the SSH host's name a server of one runs on (the card's "· <host>"; none: this computer's). */
+export type McpCard = { server: string; transport?: "stdio" | "http"; scope?: "global" | "host" | "project"; tool?: string; host?: string };
+export const MCP_CARD_HOST_CHARS = 40;
 /**
  * What a tool card shows of an MCP call (Stage 3.7i, design §5.5, §6.2 "the session view"): `{mcp: {server, transport?, scope?,
  * tool?}}` from the result's details.mcp (convertResult and execute's refusals write it), for a tool named mcp__…; else
@@ -357,8 +359,9 @@ export function mcpCardOf(name: unknown, details: unknown): { mcp?: McpCard } {
   return { mcp: {
     server: m.server,
     ...(m.transport === "stdio" || m.transport === "http" ? { transport: m.transport } : {}),
-    ...(m.scope === "global" || m.scope === "project" ? { scope: m.scope } : {}),
+    ...(m.scope === "global" || m.scope === "host" || m.scope === "project" ? { scope: m.scope } : {}),
     ...(tool ? { tool } : {}),
+    ...(typeof m.host === "string" && m.host.trim() ? { host: oneLine(m.host, MCP_CARD_HOST_CHARS) } : {}),
   } };
 }
 
@@ -496,6 +499,8 @@ export type McpEffectiveServer = {
    * server of its SSH host); none for a local project.
    */
   place?: string;
+  /** (wave 7.6) The SSH host's name of a server of one (its tool cards' "· <host>"; not in the prompt but through place). */
+  host?: string;
 };
 /** A server's cached tools/list (maskExecDeep'd definitions) and its initialize instructions (exec-masked). */
 export type McpCachedTools = { tools: unknown[]; at: number; instructions?: string };
@@ -516,7 +521,7 @@ export type McpToolSource = {
   projectIds?(): string[];
 };
 /** A project's exposed tool: its server (id, name, and its scope and transport when the extension was built) and original name. */
-type Entry = { serverId: string; serverName: string; original: string; scope: McpServer["scope"]; transport: McpServer["transport"] };
+type Entry = { serverId: string; serverName: string; original: string; scope: McpServer["scope"]; transport: McpServer["transport"]; host?: string };
 type ProjectState = {
   ext?: any; sig: string; dirty: boolean; installs: number;
   index: Map<string, Entry>;
@@ -583,7 +588,7 @@ export function createMcpTools(o: {
     const nested = String(api?.callId ?? "").includes("/");
     const e = source.effective(pid).find((x) => x.server.id === entry.serverId);
     const s = e?.server;
-    const base = { server: s?.name ?? entry.serverName, tool: entry.original, ...(s ? { scope: s.scope, transport: s.transport } : {}) };
+    const base = { server: s?.name ?? entry.serverName, tool: entry.original, ...(s ? { scope: s.scope, transport: s.transport } : {}), ...(s && e?.host ? { host: e.host } : {}) };
     // text the server chose (an error message, a start failure) reaches the model fenced as data, as a result does
     // (§5.13-5); the server's tool name only quoted
     const data = (text: string) => (nested ? text : `\n${mcpFence(entry.serverName, entry.original, text)}`);
@@ -642,7 +647,7 @@ export function createMcpTools(o: {
       return fail(`MCP call failed:${data(msg)}`, base);
     }
     const r = convertResult(raw, {
-      nested, server: s.name, tool: entry.original, maskPatterns: s.maskPatterns, scope: s.scope, transport: s.transport, ms: Date.now() - t0,
+      nested, server: s.name, tool: entry.original, maskPatterns: s.maskPatterns, scope: s.scope, transport: s.transport, ...(e.host ? { host: e.host } : {}), ms: Date.now() - t0,
       // room for the fence and the cut note within the tool's outputLimits (§5.4)
       maxBytes: s.limits.outputKiB * 1024 - 1024, maxLines: 2000 - 8,
     });
@@ -680,7 +685,7 @@ export function createMcpTools(o: {
     const built: Built[] = [];
     const defer: DeferInput = [];
     let total = 0;
-    for (const { server, place } of eff) {
+    for (const { server, place, host } of eff) {
       const cached = source.cachedTools(server.id);
       const defs = (Array.isArray(cached?.tools) ? cached!.tools : []).slice(0, MCP_TOOLS_PER_SERVER) as any[];
       if (Array.isArray(cached?.tools) && cached!.tools.length > MCP_TOOLS_PER_SERVER) o.log(`mcp ${server.id} (${server.name}): ${cached!.tools.length} tools, the first ${MCP_TOOLS_PER_SERVER} offered`);
@@ -694,13 +699,13 @@ export function createMcpTools(o: {
         if (!input.ok) continue;
         const output = def.outputSchema !== undefined ? accepted(def.outputSchema) : undefined;
         const description = maskClip(String(def.description ?? def.title ?? ""), MCP_DESCRIPTION_CHARS, { ...CLIPPED, exec: true });
-        const entry: Entry = { serverId: server.id, serverName: server.name, original: def.name, scope: server.scope, transport: server.transport };
+        const entry: Entry = { serverId: server.id, serverName: server.name, original: def.name, scope: server.scope, transport: server.transport, ...(host ? { host } : {}) };
         st.index.set(name, entry);
         const structured = !!output?.ok;
         const outputKiB = server.limits.outputKiB;
         built.push({
           server,
-          sig: [name, server.id, def.name, definitionHash(def), structured && output?.ok ? sha256(stableJson(output.schema)) : null, outputKiB, description],
+          sig: [name, server.id, def.name, definitionHash(def), structured && output?.ok ? sha256(stableJson(output.schema)) : null, outputKiB, description, ...(host ? [host] : [])],
           reg: {
             name, label: `${server.name} › ${def.name}`, description, parameters: input.schema,
             replay: "unsafe" as const,
@@ -807,7 +812,7 @@ export function createMcpTools(o: {
       if (!tool.startsWith("mcp__")) return undefined;
       const e = states.get(pid)?.index.get(tool);
       if (!e) return undefined;
-      const card = mcpCardOf(tool, { mcp: { server: e.serverName, transport: e.transport, scope: e.scope, tool: e.original } });
+      const card = mcpCardOf(tool, { mcp: { server: e.serverName, transport: e.transport, scope: e.scope, tool: e.original, ...(e.host ? { host: e.host } : {}) } });
       return card.mcp ? { mcp: card.mcp } : undefined;
     },
     /** The exposed tools of a project (tests, the UI later). */

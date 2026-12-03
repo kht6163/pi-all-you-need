@@ -555,7 +555,7 @@ describe("the shared form controls (Stage 3.7s)", () => {
 // form controls (uiSeg / uiCheck / uiInput, Stage 3.7s) run as they are
 const CONTROLS = ["uiSeg", "uiCheck", "uiInput"].map((n) => `${fnBody(appSource(), n)}\n}\n`).join("");
 type Harness = Record<string, any>;
-function harness(answer: (path: string, opts?: { method?: string; body?: string }) => unknown, opts: { page?: string; tab?: string } = {}): Harness {
+function harness(answer: (path: string, opts?: { method?: string; body?: string }) => unknown, opts: { page?: string; tab?: string; projects?: any[] } = {}): Harness {
   const els = new Map<string, any>();
   const node = (tag: string) => {
     const e: any = new FakeEl(tag.toUpperCase());
@@ -573,7 +573,7 @@ function harness(answer: (path: string, opts?: { method?: string; body?: string 
     window: { PiaynLib: UI }, $, calls, confirms,
     document: { ...fakeDoc, createElement: node, activeElement: null },
     App: { on() {}, onSse() {}, overlay() {}, settingsPane() {}, closeOverlays() {} },
-    t: I18N.t, I18N: { dateTime: () => "Oct 22" }, fullTime: (ts: number) => (ts ? "Oct 22" : ""), requestErrorText: UI.requestErrorText, projects: [{ id: PID, name: "piayn", path: "/w/piayn" }],
+    t: I18N.t, I18N: { dateTime: () => "Oct 22" }, fullTime: (ts: number) => (ts ? "Oct 22" : ""), requestErrorText: UI.requestErrorText, projects: opts.projects ?? [{ id: PID, name: "piayn", path: "/w/piayn" }], projectPlace: UI.projectPlace,
     projectLabel: (p: any) => p.name, displayPath: (p: string) => p, el: (tag: string, cls?: string, text?: string) => { const n = node(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; },
     icon: (name: string) => { const n = node("svg"); n.setAttribute("data-icon", name); return n; },
     radioGroup: () => {}, setRadio: (b: any, on: boolean) => b.setAttribute("aria-checked", String(on)), stepIndex: UI.stepIndex,
@@ -1188,5 +1188,142 @@ describe("app.d/mcp.js on a fake DOM", () => {
     expect(css.indexOf("  .st-seg .seg-btn{ min-height:44px; }")).toBeGreaterThan(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }"));
     for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "@media (pointer: coarse){\n  #st-close{ width:44px; height:44px; }\n  .st-seg .seg-btn{ min-height:44px; }\n}", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     expect(between(css, ".menu.smc-listbox{", "}")).not.toContain("right:0");
+  });
+});
+
+// ---- (wave 7.6, Stage 7.6f) servers of SSH hosts: the view's hosts, the scope picker's three groups, a host's view, a
+// remote project's three sections, the cards' pills and host state, the add card's notes and body, the approve dialog's
+// host rows, a session's tool card naming the host
+describe("servers of SSH hosts (wave 7.6)", () => {
+  const HID = "hdevboxaaaa", RPID = "premoteaaaa";
+  const hosts = [{ id: HID, name: "devbox", dest: "u@devbox", os: "linux", state: "ready" }, { id: "hbrokenaaaa", name: "broken", dest: "broken", os: null, state: "latched", reason: "config_changed" }];
+  const hostView = (o: Record<string, any> = {}) => view({ id: "mhostaaaaaa", name: "fs", scope: "host", host: { id: HID, name: "devbox", dest: "u@devbox" }, warnings: ["shared_host"], ...o });
+  const keys = (n: any): string[] => { const out: string[] = []; const walk = (x: any) => { if (x.dataset?.uiKey) out.push(x.dataset.uiKey); for (const c of x.childNodes || []) walk(c); }; walk(n); return out; };
+  const remoteProjects = [{ id: PID, name: "piayn", path: "/w/piayn" }, { id: RPID, name: "remote", path: "/home/u/proj", display: "~/proj", host: { id: HID, name: "devbox" } }];
+
+  test("lib: mcpView keeps ssh, the hosts and a host's source; a server's host passes the whitelist; mcpWhere; the SSH states' status lines", () => {
+    const v = list([hostView(), view({ host: { id: "not-a-host", name: "x" } })], { ssh: true, hosts: [...hosts, { id: "bad" }], effective: [{ id: "mhostaaaaaa", source: "host", shadows: ID }], secret: SECRET });
+    expect([v.ssh, v.hosts.map((h: any) => [h.id, h.state, h.reason]), v.effective]).toEqual([true, [[HID, "ready", null], ["hbrokenaaaa", "latched", "config_changed"]], [{ id: "mhostaaaaaa", source: "host", shadows: ID }]]);
+    expect([v.servers[0].scope, v.servers[0].host, v.servers[1].host, JSON.stringify(v)]).toEqual(["host", { id: HID, name: "devbox", dest: "u@devbox" }, null, expect.not.stringContaining(SECRET)]);
+    expect([list([]).ssh, list([]).hosts]).toEqual([false, []]);
+    expect(UI.mcpWhere(v.servers[0], v.hosts)).toEqual({ host: "devbox", state: null, reason: null });
+    expect(UI.mcpWhere({ ...v.servers[0], host: { id: "hbrokenaaaa", name: null, dest: "broken" } }, v.hosts)).toEqual({ host: "broken", state: "latched", reason: "config_changed" });
+    expect(UI.mcpWhere(v.servers[1], v.hosts)).toBeNull();
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const st = (config: string, params?: any) => UI.mcpStatus(UI.mcpView({ servers: [hostView({ enabled: true, status: { config, params } })] }).servers[0], null, true);
+      expect([l, st("ssh_off").id, st("ssh_off").tone, st("no_host").tone, st("remote_unsupported", { what: "windows" }).text]).toEqual([l, "ssh_off", "muted", "danger", I18N.t("mcp.st.remote_unsupported", { what: "windows" })]);
+      expect([l, /\{/.test(st("remote_unsupported", { what: "windows" }).text)]).toEqual([l, false]);
+    });
+    // shadowed by the host's server, or by the project's; a host's server off
+    withLocale("en", () => {
+      const servers = UI.mcpView({ servers: [view(), hostView(), view({ id: "mprojaaaaaa", scope: "project", projectId: RPID, name: "e2e" })] }).servers;
+      expect(UI.mcpEffectiveText({ ...servers[0], effective: "shadowed", shadowedBy: "mhostaaaaaa" }, servers)).toBe(I18N.t("mcp.eff.shadowedHost", { name: "fs" }));
+      expect(UI.mcpEffectiveText({ ...servers[0], effective: "shadowed", shadowedBy: "mprojaaaaaa" }, servers)).toBe(I18N.t("mcp.eff.shadowed", { name: "e2e" }));
+      expect(UI.mcpEffectiveText({ ...servers[1], effective: "off" }, servers)).toBe(I18N.t("mcp.eff.offHost"));
+    });
+  });
+
+  test("lib: the approve dialog says which machine (its name and destination), the scope host, no lock for a package; a tool card names the host", () => {
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const spec = { transport: "stdio", scope: "host", projectId: null, remote: { hostId: HID, dest: "u@devbox" }, install: { seq: 0 }, stdio: { launch: { kind: "npm", package: "@x/mcp", version: "1.2.3", bin: null, args: [] }, resolved: { npx: "/usr/bin/npx" }, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false } };
+      const rows = UI.mcpApprovalBody(spec, { host: { name: "devbox", dest: "u@devbox" }, warnings: ["shared_host"] }, HASH).map((r: string[]) => r[1]);
+      const hn = { name: "devbox", dest: "u@devbox" };
+      expect([l, rows[0], rows[1]]).toEqual([l, I18N.t("mcp.approve.remoteStdio", hn), I18N.t("mcp.approve.remoteNoLock", hn)]);
+      expect([l, rows.includes(I18N.t("mcp.ap.host")), rows.includes(I18N.t("mcp.ap.scopeHost", hn)), rows.includes("devbox (u@devbox)"), rows.includes(HID), rows.includes("/usr/bin/npx")]).toEqual([l, false, true, true, true, true]);
+      expect([l, rows.includes(I18N.t("mcp.warn.shared_host")), rows.some((r: string) => /\{\w+\}/.test(r))]).toEqual([l, true, false]);
+      const http = UI.mcpApprovalBody({ transport: "http", scope: "project", projectId: RPID, remote: { hostId: HID, dest: "u@devbox" }, install: { seq: 0 }, http: { origin: "http://localhost:9000", net: "loopback" } }, { projectName: "remote", host: { name: "devbox", dest: "u@devbox" } }, HASH).map((r: string[]) => r[1]);
+      expect([l, http[0]]).toEqual([l, I18N.t("mcp.approve.remoteHttp", hn)]);
+      const b = UI.mcpToolBadge({ mcp: { server: "fs", transport: "stdio", scope: "host", tool: "read", host: "devbox" } });
+      expect([l, b.text, b.head + b.tail, b.tail.includes("devbox"), b.title, b.host]).toEqual([l, I18N.t("mcp.card.ssh", { server: "fs", host: "devbox" }), b.text, true, I18N.t("mcp.card.sshTitle", { server: "fs", host: "devbox" }), false]);
+    });
+    // a host's name a server never sends here as markup: clipped, control characters shown
+    expect(UI.mcpToolBadge({ mcp: { server: "fs", transport: "http", host: `d\u202Eb${"x".repeat(60)}` } }).text).toContain("d\\u{202e}b");
+  });
+
+  test("the scope picker: global, the SSH hosts, the local then the remote projects; a host's view and a remote project's sections", async () => {
+    const g = view({ id: "mglobalaaaa", name: "web", enabled: true, projectsOff: [RPID] });
+    const h = hostView({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } });
+    const own = view({ id: "mprojaaaaaa", name: "own", scope: "project", projectId: RPID, projectName: "remote", host: { id: HID, name: "devbox", dest: "u@devbox" } });
+    const h0 = harness((path) => (path.startsWith("/api/mcp?host=") ? list([g, h], { ssh: true, hosts }) : path.startsWith("/api/mcp?project=") ? list([g, h, own], { ssh: true, hosts }) : list([g, h, own], { ssh: true, hosts })), { projects: remoteProjects });
+    await h0.loadMcp();
+    const picker = withLocale("en", () => { h0.renderMcp(); return dump(h0.$("smc-scope-wrap")); });
+    // the trigger keeps its options (b.__lb): their order
+    const trigger = (n: any): any => (n.__lb ? n : (n.childNodes || []).map(trigger).find(Boolean));
+    const opts = trigger(h0.$("smc-scope-wrap")).__lb.options.map((o: any) => o.value ?? (o.caption ? `[${o.caption}]` : "--"));
+    withLocale("en", () => expect(opts).toEqual(["", "--", `[${I18N.t("mcp.scope.hosts")}]`, HID, "hbrokenaaaa", "--", `[${I18N.t("mcp.scope.projects")}]`, PID, RPID]));
+    withLocale("en", () => expect([picker.includes("Global"), trigger(h0.$("smc-scope-wrap")).__lb.options[0].hint]).toEqual([true, I18N.t("mcp.scope.globalHint")]));
+    // the global view's cards: the host's server says where it runs
+    withLocale("en", () => {
+      h0.renderMcp();
+      const out = dump(h0.$("smc-list"));
+      for (const s of [I18N.t("mcp.scope.host", { host: "devbox" }), I18N.t("mcp.tr.stdioOn", { host: "devbox" }), I18N.t("mcp.scope.remoteProject", { name: "remote", host: "devbox" }), I18N.t("mcp.warnShort.shared_host")]) expect([s, out.includes(s)]).toEqual([s, true]);
+    });
+    // a host's view: GET ?host=, its servers as cards, this computer's global ones to read (no toggle)
+    h0.mcpSetScope(HID);
+    await flush();
+    expect(h0.calls.at(-1).path).toBe(`/api/mcp?host=${HID}`);
+    withLocale("en", () => {
+      h0.renderMcp();
+      const out = dump(h0.$("smc-list"));
+      expect([out.includes(I18N.t("mcp.group.hostServers", { host: "devbox" })), out.includes(I18N.t("mcp.group.globalsHere")), out.includes(I18N.t("mcp.thisComputer")), keys(h0.$("smc-list")).some((k) => k.startsWith("here:"))]).toEqual([true, true, true, false]);
+      expect(ser(h0.$("smc-add-label"))).toContain(I18N.t("mcp.addHost"));
+    });
+    // a remote project's view: its own, its host's (on / off here) and this computer's (off here)
+    h0.mcpSetScope(RPID);
+    await flush();
+    expect(h0.calls.at(-1).path).toBe(`/api/mcp?project=${RPID}`);
+    withLocale("en", () => {
+      h0.renderMcp();
+      const out = dump(h0.$("smc-list"));
+      const at = (s: string) => out.indexOf(s);
+      expect([at(I18N.t("mcp.group.project")) < at(I18N.t("mcp.group.hostServers", { host: "devbox" })), at(I18N.t("mcp.group.hostServers", { host: "devbox" })) < at(I18N.t("mcp.group.globalsHere"))]).toEqual([true, true]);
+      const k = keys(h0.$("smc-list"));
+      expect([k.includes("here:mhostaaaaaa:true"), k.includes("here:mglobalaaaa:false")]).toEqual([true, true]);
+      expect(ser(h0.$("smc-lede"))).toContain(I18N.t("mcp.ledeRemoteProject", { host: "devbox" }).slice(0, 20));
+    });
+    // a host that is gone: the global view
+    const h1 = harness((path) => { if (path.startsWith("/api/mcp?host=")) { const e: any = new Error("no such SSH host"); e.code = "mcp_no_host"; throw e; } return list([g], { ssh: true, hosts }); }, { projects: remoteProjects });
+    h1.mcpScope = "hgoneaaaaaa";
+    await h1.loadMcp();
+    await flush();
+    expect(h1.calls.map((c: any) => c.path)).toEqual(["/api/mcp?host=hgoneaaaaaa", "/api/mcp"]);
+  });
+
+  test("a card on a failed host says so; nothing is installed on a host (no install, no reinstall; trust for a missing or changed pin); the add card says where it runs and sends the host", async () => {
+    const broken = hostView({ id: "mbrokenaaaa", host: { id: "hbrokenaaaa", name: "broken", dest: "broken" }, enabled: true, status: { config: "needs_install" }, approval: { state: "approved", hash12: "x" },
+      launch: { kind: "npm", display: "npx @x/mcp@1.2.3", package: "@x/mcp", version: "1.2.3", image: null, args: [], cwd: "neutral", flags: [] } });
+    const h0 = harness(() => list([broken], { ssh: true, hosts }), { projects: remoteProjects });
+    await h0.loadMcp();
+    h0.mcpOpen.add("mbrokenaaaa");
+    withLocale("en", () => {
+      h0.renderMcp();
+      const out = dump(h0.$("smc-list"));
+      expect(out).toContain(I18N.t("mcp.hostState", { state: I18N.t("mcp.hostSt.latched") }));
+      expect(out).toContain(I18N.t("mcp.hint.remotePin"));
+      const k = keys(h0.$("smc-list"));
+      expect([k.includes("install:mbrokenaaaa"), k.includes("reinstall:mbrokenaaaa"), k.includes("trust:mbrokenaaaa"), k.includes("test:mbrokenaaaa")]).toEqual([false, false, true, true]);
+    });
+    // the add card on a host: the note names it, a docker candidate is refused, the create goes to the host
+    const h1 = harness((path, o) => (o?.method === "POST" ? { ok: true, server: hostView(), rev: 6 } : list([], { ssh: true, hosts })), { projects: remoteProjects });
+    h1.mcpScope = HID;
+    await h1.loadMcp();
+    h1.mcpAddOpen();
+    h1.mcpAddDraft.mode = "direct";
+    Object.assign(h1.mcpAddDraft.direct, { name: "fs", line: "/usr/bin/fs-mcp" });
+    withLocale("en", () => { h1.renderMcp(); expect(dump(h1.$("smc-add"))).toContain(I18N.t("mcp.hostNoteRemote", { host: "devbox" })); });
+    await h1.mcpAddSubmit();
+    const post = h1.calls.find((c: any) => c.method === "POST");
+    expect([post.path, post.body.scope, post.body.hostId, post.body.projectId]).toEqual(["/api/mcp", "host", HID, undefined]);
+    // a remote project's add card: scope project (the server fills its host)
+    const h2 = harness((path, o) => (o?.method === "POST" ? { ok: true, server: hostView(), rev: 6 } : list([], { ssh: true, hosts })), { projects: remoteProjects });
+    h2.mcpScope = RPID;
+    await h2.loadMcp();
+    h2.mcpAddOpen();
+    h2.mcpAddDraft.mode = "direct";
+    Object.assign(h2.mcpAddDraft.direct, { name: "fs", line: "/usr/bin/fs-mcp" });
+    withLocale("en", () => { h2.renderMcp(); expect(dump(h2.$("smc-add"))).toContain(I18N.t("mcp.hostNoteRemote", { host: "devbox" })); });
+    await h2.mcpAddSubmit();
+    const p2 = h2.calls.find((c: any) => c.method === "POST");
+    expect([p2.body.scope, p2.body.projectId, p2.body.hostId]).toEqual(["project", RPID, undefined]);
   });
 });

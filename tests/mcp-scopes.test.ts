@@ -267,6 +267,9 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     await waitFor(() => (r.section(REMOTE) ?? "").includes("- fs ") && !(r.section(REMOTE) ?? "").includes("- git "), 5000, "the remote section");
     expect(r.section(REMOTE)!.split("\n").filter((l) => l.startsWith("- "))).toEqual(["- web (tools mcp__web__*) (this computer)", "- fs (tools mcp__fs__*) (host devbox)"]);
     expect(r.section(LOCAL)!.split("\n").filter((l) => l.startsWith("- "))).toEqual(["- fs (tools mcp__fs__*)", "- web (tools mcp__web__*)"]);
+    // (Stage 7.6f) a tool card names the SSH host its server runs on (details only: never the model's text)
+    expect([r.agent.cardOf(REMOTE, "mcp__fs__echo")?.mcp, r.agent.cardOf(REMOTE, "mcp__web__echo")?.mcp.host, r.agent.cardOf(LOCAL, "mcp__fs__echo")?.mcp.host])
+      .toEqual([{ server: "fs", transport: "stdio", scope: "project", tool: "echo", host: "devbox" }, undefined, undefined]);
   });
 
   test("a removed host takes its servers and their off marks (D403); at startup those of a host removed meanwhile", async () => {

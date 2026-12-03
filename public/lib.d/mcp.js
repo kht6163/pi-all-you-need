@@ -168,8 +168,23 @@
       rev: num(b.rev), boot: str(b.boot),
       runtimes: Object.fromEntries(["node", "npm", "uv", "docker"].map((k) => [k, runtimeOf(rt[k])])),
       servers: Array.isArray(b.servers) ? b.servers.map(serverOf).filter(Boolean) : [],
-      effective: Array.isArray(b.effective) ? b.effective.filter((e) => isObj(e) && typeof e.id === "string").map((e) => ({ id: e.id, source: e.source === "project" ? "project" : "global", ...(typeof e.shadows === "string" ? { shadows: e.shadows } : {}) })) : null,
+      effective: Array.isArray(b.effective) ? b.effective.filter((e) => isObj(e) && typeof e.id === "string").map((e) => ({ id: e.id, source: oneOf(e.source, ["global", "host", "project"], "global"), ...(typeof e.shadows === "string" ? { shadows: e.shadows } : {}) })) : null,
+      // (wave 7.6) the ssh switch and the SSH hosts (only while it is on): the scope picker's host group, a card's host state
+      ssh: b.ssh === true,
+      hosts: Array.isArray(b.hosts) ? b.hosts.filter((h) => isObj(h) && typeof h.id === "string" && HID.test(h.id)).map((h) => ({
+        id: h.id, name: str(h.name, h.id), dest: str(h.dest), os: strOrNull(h.os), state: str(h.state, "off"), reason: strOrNull(h.reason),
+      })) : [],
     };
+  }
+  /**
+   * (wave 7.6) Where a server runs, for its pills: null for this computer's; else {host} (its SSH host's name, its
+   * destination when the host is gone) and the host's state from the list when that is not one a request starts from.
+   */
+  function mcpWhere(s, hosts) {
+    if (!s || !s.host) return null;
+    const h = (hosts || []).find((x) => x.id === s.host.id);
+    const bad = h && ["failed", "latched"].includes(h.state) ? h.state : null;
+    return { host: mcpVisible(mcpClip(s.host.name || (h && h.name) || s.host.dest, 40)), state: bad, reason: bad && h.reason ? h.reason : null };
   }
 
   /** A command server's program (the first word of its display, unquoted as src/mcp/import.ts launchDisplay quotes it). */
@@ -325,9 +340,10 @@
     if (s.effective === "off-here") return t("mcp.eff.offHere");
     if (s.effective === "shadowed") {
       const by = (servers || []).find((x) => x.id === s.shadowedBy);
-      return t("mcp.eff.shadowed", { name: by ? by.name : s.name });
+      // (wave 7.6) project > host > global: hidden by the project's server or by its host's
+      return t(by && by.scope === "host" ? "mcp.eff.shadowedHost" : "mcp.eff.shadowed", { name: by ? by.name : s.name });
     }
-    if (s.effective === "off") return t("mcp.eff.off");
+    if (s.effective === "off") return t(s.scope === "host" ? "mcp.eff.offHost" : "mcp.eff.off");
     if (s.effective === "switch-off") return t("mcp.eff.switchOff");
     return "";
   }
@@ -388,7 +404,7 @@
   // ---- the confirm dialogs (design §6.3): [class, text] paragraphs for confirmDanger; app.css's .cf-body draws them.
   // Rows are pairs: ["smc-ap-k", label] then ["smc-ap-v", value] (css.d/mcp.css lays them out as a two-column grid);
   // ["cf-warn smc-ap-w", text] / ["cf-note smc-ap-w", text] span both columns.
-  const SPEC_ORDER = ["transport", "scope", "projectId", "install", "stdio", "http"];
+  const SPEC_ORDER = ["transport", "scope", "projectId", "remote", "install", "stdio", "http"];
   const LAUNCH_ORDER = ["kind", "package", "version", "bin", "python", "with", "image", "tag", "digest", "flags", "command", "args"];
   const STDIO_ORDER = ["launch", "resolved", "env", "passEnv", "cwd", "allowInstallScripts", "allowBuild", "allowRepoHooks", "reachesHome"];
   const ordered = (o, order) => [...order.filter((k) => Object.prototype.hasOwnProperty.call(o, k)), ...Object.keys(o).filter((k) => !order.includes(k)).sort()];
@@ -411,7 +427,14 @@
     const kv = (label, value, mono) => rows.push(["smc-ap-k", mcpVisible(label)], [mono ? "smc-ap-v smc-mono" : "smc-ap-v", mcpVisible(value)]);
     const warn = (text) => rows.push(["cf-warn smc-ap-w", text]);
     const note = (text) => rows.push(["cf-note smc-ap-w", text]);
-    warn(t(sp.transport === "http" ? "mcp.ap.remote" : "mcp.ap.host"));
+    // (wave 7.6) a server of an SSH host: which machine, in its owner's words (notes.host: its name, else the spec's dest)
+    const rm = isObj(sp.remote) ? sp.remote : null;
+    const hn = rm ? { name: mcpVisible(mcpClip(isObj(n.host) && typeof n.host.name === "string" && n.host.name ? n.host.name : str(rm.dest), 60)), dest: mcpVisible(str(rm.dest)) } : null;
+    if (hn) {
+      warn(t(sp.transport === "http" ? "mcp.approve.remoteHttp" : "mcp.approve.remoteStdio", hn));
+      const kind = isObj(sp.stdio) && isObj(sp.stdio.launch) ? sp.stdio.launch.kind : "";
+      if (kind === "npm" || kind === "pypi") warn(t("mcp.approve.remoteNoLock", hn));
+    } else warn(t(sp.transport === "http" ? "mcp.ap.remote" : "mcp.ap.host"));
     // (Stage 3.7u) what the approval sets off: a server that is on starts (connects) once now to list its tools
     note(t(sp.transport === "http" ? "mcp.ap.listsNowRemote" : "mcp.ap.listsNow"));
     const unknown = (path, v) => {
@@ -423,8 +446,9 @@
     for (const k of ordered(sp, SPEC_ORDER)) {
       const v = sp[k];
       if (k === "transport") kv(t("mcp.ap.transport"), v === "http" ? t("mcp.tr.http") : v === "stdio" ? t("mcp.tr.stdio") : leafText(v));
-      else if (k === "scope") kv(t("mcp.ap.scope"), v === "project" ? t("mcp.ap.scopeProject", { name: str(n.projectName) || str(sp.projectId) }) : v === "global" ? t("mcp.ap.scopeGlobal") : leafText(v));
+      else if (k === "scope") kv(t("mcp.ap.scope"), v === "project" ? t("mcp.ap.scopeProject", { name: str(n.projectName) || str(sp.projectId) }) : v === "global" ? t("mcp.ap.scopeGlobal") : v === "host" && hn ? t("mcp.ap.scopeHost", hn) : leafText(v));
       else if (k === "projectId") { if (v !== null) kv(t("mcp.ap.projectId"), leafText(v), true); }
+      else if (k === "remote" && hn && Object.keys(rm).every((x) => x === "hostId" || x === "dest")) { kv(t("mcp.ap.remoteHost"), `${hn.name} (${hn.dest})`); kv(t("mcp.ap.remoteHostId"), leafText(rm.hostId), true); }
       else if (k === "install" && isObj(v) && Object.keys(v).every((x) => x === "seq")) kv(t("mcp.ap.seq"), String(v.seq));
       else if (k === "stdio" && isObj(v)) {
         for (const sk of ordered(v, STDIO_ORDER)) {
@@ -461,7 +485,7 @@
         }
       } else unknown(k, v);
     }
-    for (const w of strs(n.warnings)) (w === "shared_global" ? note : warn)(t(`mcp.warn.${WARNINGS.includes(w) ? w : "other"}`));
+    for (const w of strs(n.warnings)) (w === "shared_global" || w === "shared_host" ? note : warn)(t(`mcp.warn.${WARNINGS.includes(w) ? w : "other"}`));
     kv(t("mcp.ap.hash"), typeof hash === "string" ? hash.slice(0, 12) : "", true);
     return rows;
   }
@@ -671,13 +695,15 @@
     const m = isObj(item) && isObj(item.mcp) ? item.mcp : null;
     if (!m || typeof m.server !== "string" || !m.server.trim()) return null;
     const server = mcpVisible(mcpClip(m.server.trim(), 40));
-    const host = m.transport === "stdio", remote = m.transport === "http";
-    const text = t(host ? "mcp.card.host" : remote ? "mcp.card.remote" : "mcp.card.name", { server });
+    // (wave 7.6) a server of an SSH host: "MCP · <server> · <host>" (it runs there, whatever its transport)
+    const via = typeof m.host === "string" && m.host.trim() ? mcpVisible(mcpClip(m.host.trim(), 40)) : "";
+    const host = !via && m.transport === "stdio", remote = !via && m.transport === "http";
+    const text = t(via ? "mcp.card.ssh" : host ? "mcp.card.host" : remote ? "mcp.card.remote" : "mcp.card.name", { server, host: via });
     const name = t("mcp.card.name", { server });
-    const cut = host && text.startsWith(name) && text.length > name.length;
+    const cut = (host || !!via) && text.startsWith(name) && text.length > name.length;
     return {
       text, head: cut ? name : text, tail: cut ? text.slice(name.length) : "",
-      title: t(host ? "mcp.card.hostTitle" : remote ? "mcp.card.remoteTitle" : "mcp.card.title", { server }),
+      title: t(via ? "mcp.card.sshTitle" : host ? "mcp.card.hostTitle" : remote ? "mcp.card.remoteTitle" : "mcp.card.title", { server, host: via }),
       tool: typeof m.tool === "string" ? mcpVisible(mcpClip(m.tool.trim(), 128)) : "", host,
     };
   }
@@ -686,6 +712,6 @@
     mcpToolBadge,
     mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,
     mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, MCP_ERROR_CODES,
-    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact,
+    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact, mcpWhere,
   });
 })(typeof window !== "undefined" ? window : globalThis);

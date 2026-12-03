@@ -2,7 +2,11 @@
 // ---- Settings > MCP (Stage 3.7h, D142; docs/mcp-design.md §6, docs/mcp.md, src/features/mcp.ts) -----------------------
 // The MCP servers the sessions' agents may use, in two views chosen with #smc-scope (a listbox, not a native select —
 // mcpSelect below): global (every server) or one project's (that project's servers as cards, the global ones as rows
-// with "on in this project" / off, a global one shadowed by a project server of the same name greyed out). Each card:
+// with "on in this project" / off, a global one shadowed by a project server of the same name greyed out). (wave 7.6)
+// The picker's third kind is an SSH host (GET ?host=: its servers as cards, this computer's global ones to read); a
+// remote project's view has three sections (its own, its host's, this computer's; host and global on / off here); a
+// server of a host says where it runs in its pills ("host: devbox", "stdio · devbox" / "HTTP · via devbox · class"),
+// its host's failed / latched state, and is never installed (D400: [Trust the current file] re-pins it). Each card:
 // name, scope, transport (stdio · host / HTTP · class), warnings, its status (lib.d mcpStatus, live from `event: mcp`),
 // what runs (the command line or the origin), the approval, install and secrets lines, and its buttons; "⋯" opens the
 // rest (install and updates, approval revoke, the unattended / masking / instructions switches, the tools with their
@@ -19,7 +23,7 @@
 // Registrations (design §8.5): settingsPane mcp, relocalize 287, headMenu 27, SSE mcp 77 / extensions 87 / open 97 (both
 // streams), the overlay mcp-listbox (the spares: login 77, hashchange 37, open:overlay 27, settings 47, open:settings 57),
 // toolCard 57 (Stage 3.7i: a session's MCP tool card — the server icon, the server's own tool name, its badge).
-const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, mcpToolBadge, mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact } = window.PiaynLib;
+const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, mcpToolBadge, mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact, mcpWhere } = window.PiaynLib;
 let mcpData = null, mcpScope = "", mcpBusy = false, mcpSeq = 0, mcpMsg = null, mcpDraft = null, mcpAddDraft = null, mcpLoadFailed = false, mcpFailCode = "", mcpFailParams = null;
 /** Cards whose "⋯" part is open, the <details> open (`<id>:tools`, `<id>:log`), tools whose diff shows (`<id>:<tool>`). */
 const mcpOpen = new Set(), mcpDetails = new Set(), mcpDiffs = new Set();
@@ -33,8 +37,34 @@ let mcpLb = null;
 let mcpFocusWait = null;
 try { mcpScope = localStorage.getItem("piayn.mcp.scope") || ""; } catch {}
 
-/** The project the tab shows (a known project's id), or "" for the global view. */
-function mcpScopeNow() { return mcpScope && projects.some((p) => p.id === mcpScope) ? mcpScope : ""; }
+/** (wave 7.6) An SSH host's id (the host view's scope value; a project's id starts with p). */
+const MCP_HID = /^h[a-z0-9]{10}$/;
+const mcpIsHost = (v) => typeof v === "string" && MCP_HID.test(v);
+/**
+ * The view the tab shows: a known project's id, (wave 7.6) an SSH host's id (GET ?host=; one that is gone answers
+ * mcp_no_host and the tab goes back to the global view), or "" for the global view.
+ */
+function mcpScopeNow() { return mcpScope && (projects.some((p) => p.id === mcpScope) || mcpIsHost(mcpScope)) ? mcpScope : ""; }
+/** (wave 7.6) The project of a project view (null: the global or a host view). */
+const mcpProjectOf = (v) => (v && !mcpIsHost(v) ? projects.find((p) => p.id === v) || null : null);
+/** (wave 7.6) A host's name from the list (its id when the list does not have it). */
+const mcpHostName = (id) => { const h = mcpData && mcpData.hosts.find((x) => x.id === id); return h ? h.name : id; };
+/**
+ * (wave 7.6) The views and scopes as listbox options: global (this computer), the SSH hosts (while the ssh switch is on),
+ * the projects (local first, then the remote ones as "host:~/path").
+ */
+function mcpScopeOptions() {
+  const options = [{ value: "", label: t("mcp.scope.global"), hint: t("mcp.scope.globalHint"), icon: "globe" }];
+  const hosts = mcpData ? mcpData.hosts : [];
+  if (hosts.length) {
+    options.push({ sep: true }, { caption: t("mcp.scope.hosts") });
+    for (const h of hosts) options.push({ value: h.id, label: h.name, hint: t("mcp.scope.hostHint", { dest: h.dest }), icon: "remote" });
+  }
+  if (projects.length) options.push({ sep: true }, { caption: t("mcp.scope.projects") });
+  for (const p of projects.filter((x) => !x.host)) options.push({ value: p.id, label: projectLabel(p), hint: p.path ? displayPath(p.path) : "", icon: "folder" });
+  for (const p of projects.filter((x) => x.host)) options.push({ value: p.id, label: projectLabel(p), hint: projectPlace(p), icon: "remote" });
+  return options;
+}
 const mcpShown = () => page === "settings" && settingsTab === "mcp";
 function setMcpMsg(fn, kind) {
   mcpMsg = fn ? { fn, kind } : null;
@@ -191,13 +221,14 @@ function renderMcp() {
   const taken = mcpListboxTake($("st-mcp"));
   // the focused control (by its data-ui-key) and caret, put back after; a disabled one waits for a later render
   const now = keepFocus($("st-mcp"), "uiKey", true), keep = now.key ? now : mcpFocusWait;
-  const pid = mcpScopeNow(), proj = pid ? projects.find((p) => p.id === pid) : null;
+  const pid = mcpScopeNow(), proj = mcpProjectOf(pid), hid = mcpIsHost(pid) ? pid : "";
   const title = $("smc-title");
   title.replaceChildren(el("span", "", t("mcp.title")));
   if (proj) title.appendChild(el("span", "smc-title-proj", projectLabel(proj)));
-  $("smc-lede").textContent = t(proj ? "mcp.ledeProject" : "mcp.lede");
+  else if (hid) title.appendChild(el("span", "smc-title-proj", mcpHostName(hid)));
+  $("smc-lede").textContent = proj ? t(proj.host ? "mcp.ledeRemoteProject" : "mcp.ledeProject", { host: proj.host ? proj.host.name : "" }) : hid ? t("mcp.ledeHost", { host: mcpHostName(hid) }) : t("mcp.lede");
   $("smc-scope-wrap").replaceChildren(mcpScopePicker(pid));
-  $("smc-add-label").textContent = t(pid ? "mcp.addProject" : "mcp.add");
+  $("smc-add-label").textContent = t(proj ? "mcp.addProject" : hid ? "mcp.addHost" : "mcp.add");
   $("smc-add-btn").disabled = mcpBusy;
   $("smc-add-btn").setAttribute("aria-expanded", String(!!mcpAddDraft));
   const d = mcpData;
@@ -243,9 +274,9 @@ function mcpListboxKeep(taken, root) {
   }
 }
 function mcpScopePicker(pid) {
-  const options = [{ value: "", label: t("mcp.scope.global"), hint: t("mcp.scope.allProjects"), icon: "globe" }];
-  if (projects.length) options.push({ sep: true }, { caption: t("mcp.scope.projects") });
-  for (const p of projects) options.push({ value: p.id, label: projectLabel(p), hint: p.path ? displayPath(p.path) : "", icon: "folder" });
+  const options = mcpScopeOptions();
+  // (a host view picked before the list came: its row until the list has it)
+  if (mcpIsHost(pid) && !options.some((o) => o.value === pid)) options.push({ value: pid, label: mcpHostName(pid), icon: "remote" });
   return mcpSelect({ key: "scope", label: t("mcp.view"), options, value: pid, onPick: mcpSetScope, wide: true });
 }
 function mcpSetScope(pid) {
@@ -281,26 +312,54 @@ function mcpRenderList(pid) {
     list.replaceChildren(...(servers.length ? servers.map(mcpCard) : [el("p", "field-hint smc-empty", t("mcp.none"))]));
     return;
   }
-  const own = servers.filter((s) => s.scope === "project" && s.projectId === pid);
   const globals = servers.filter((s) => s.scope === "global");
+  const rows = (list2, empty, rowOf) => {
+    if (!list2.length) return [el("p", "field-hint smc-empty", empty)];
+    const box = el("div", "card st-card smc-globals");
+    for (const s of list2) box.appendChild(rowOf(s));
+    return [box];
+  };
+  // (wave 7.6) a host's view: its servers as cards, this computer's global ones to read (they run here, not there)
+  if (mcpIsHost(pid)) {
+    const mine = servers.filter((s) => s.scope === "host" && s.host && s.host.id === pid);
+    const kids = [el("h4", "smc-group", t("mcp.group.hostServers", { host: mcpHostName(pid) }))];
+    kids.push(...(mine.length ? mine.map(mcpCard) : [el("p", "field-hint smc-empty", t("mcp.noneHost"))]));
+    kids.push(el("h4", "smc-group", t("mcp.group.globalsHere")), ...rows(globals, t("mcp.noneGlobal"), mcpReadRow));
+    list.replaceChildren(...kids);
+    return;
+  }
+  const proj = mcpProjectOf(pid);
+  const own = servers.filter((s) => s.scope === "project" && s.projectId === pid);
   const kids = [el("h4", "smc-group", t("mcp.group.project"))];
   kids.push(...(own.length ? own.map(mcpCard) : [el("p", "field-hint smc-empty", t("mcp.noneProject"))]));
-  kids.push(el("h4", "smc-group", t("mcp.group.global")));
-  if (!globals.length) kids.push(el("p", "field-hint smc-empty", t("mcp.noneGlobal")));
-  else {
-    const box = el("div", "card st-card smc-globals");
-    for (const s of globals) box.appendChild(mcpGlobalRow(s, pid));
-    kids.push(box);
-  }
+  // (wave 7.6, D393) a remote project: its host's servers, then this computer's, each on or off here
+  if (proj && proj.host) {
+    const hs = servers.filter((s) => s.scope === "host" && s.host && s.host.id === proj.host.id);
+    kids.push(el("h4", "smc-group", t("mcp.group.hostServers", { host: proj.host.name })), ...rows(hs, t("mcp.noneHost"), (s) => mcpGlobalRow(s, pid)));
+    kids.push(el("h4", "smc-group", t("mcp.group.globalsHere")));
+  } else kids.push(el("h4", "smc-group", t("mcp.group.global")));
+  kids.push(...rows(globals, t("mcp.noneGlobal"), (s) => mcpGlobalRow(s, pid)));
   list.replaceChildren(...kids);
 }
-/** A global server in a project's view: its name and transport, on / off in this project, or why it does not apply. */
+/** (wave 7.6) A global server in a host's view: its name and transport, to read (it runs on this computer). */
+function mcpReadRow(s) {
+  const row = el("div", "smc-grow");
+  row.dataset.mcpId = s.id;
+  row.append(el("span", "smc-grow-name", s.name), mcpPill(mcpTransportText(s)), el("span", "smc-spacer"), el("span", "smc-grow-note", t("mcp.thisComputer")));
+  return row;
+}
+/**
+ * A global server (or, wave 7.6, a host's) in a project's view: its name and transport, on / off in this project, or
+ * why it does not apply.
+ */
 function mcpGlobalRow(s, pid) {
   const row = el("div", "smc-grow");
   row.dataset.mcpId = s.id;
   // shadowed by this project's server of the same name that is on (an off one hides nothing: config.ts effectiveServers,
-  // Stage 3.7r), also while the mcp switch is off (the route then says switch-off)
-  const by = s.effective === "shadowed" ? null : mcpData.servers.find((x) => x.scope === "project" && x.projectId === pid && x.enabled && x.name === s.name);
+  // Stage 3.7r), (wave 7.6) a global one also by its host's that is on here, also while the mcp switch is off (the route
+  // then says switch-off)
+  const above = (x) => x.enabled && x.name === s.name && ((x.scope === "project" && x.projectId === pid) || (s.scope === "global" && x.scope === "host" && !x.projectsOff.includes(pid)));
+  const by = s.effective === "shadowed" ? null : mcpData.servers.find((x) => x.id !== s.id && above(x)) || null;
   const eff = by ? "shadowed" : s.effective || "on";
   row.dataset.effective = eff;
   row.append(el("span", "smc-grow-name", s.name), mcpPill(mcpTransportText(s)));
@@ -314,7 +373,20 @@ function mcpGlobalRow(s, pid) {
   }
   return row;
 }
-const mcpTransportText = (s) => (s.transport === "http" ? t("mcp.tr.httpNet", { net: t(`mcp.net.${s.http ? s.http.net : "public"}`) }) : t("mcp.tr.stdio"));
+/** The transport pill: "stdio · host" / "HTTP · <class>", (wave 7.6) for a server of an SSH host "stdio · <host>" / "HTTP · via <host> · <class>". */
+const mcpTransportText = (s) => {
+  const w = mcpWhere(s, mcpData ? mcpData.hosts : []);
+  const net = t(`mcp.net.${s.http ? s.http.net : "public"}`);
+  if (w) return s.transport === "http" ? t("mcp.viaHost", { host: w.host, net }) : t("mcp.tr.stdioOn", { host: w.host });
+  return s.transport === "http" ? t("mcp.tr.httpNet", { net }) : t("mcp.tr.stdio");
+};
+/** A card's scope pill: global, (wave 7.6) a host's, a project's (with its host for a remote one). */
+function mcpScopeText(s) {
+  const w = mcpWhere(s, mcpData ? mcpData.hosts : []);
+  if (s.scope === "host") return t("mcp.scope.host", { host: w ? w.host : "" });
+  if (s.scope === "project") return w ? t("mcp.scope.remoteProject", { name: s.projectName || "", host: w.host }) : t("mcp.scope.project", { name: s.projectName || "" });
+  return t("mcp.scope.global");
+}
 /** The instance a card shows: this project's (or the shared one) in a project's view, else the first. */
 function mcpInst(s) {
   const pid = mcpScopeNow();
@@ -337,10 +409,13 @@ function mcpCard(s) {
   h.id = `smc-h-${s.id}`;
   card.setAttribute("aria-labelledby", h.id);
   const head = el("div", "smc-card-head");
-  head.append(h, mcpPill(s.scope === "project" ? t("mcp.scope.project", { name: s.projectName || "" }) : t("mcp.scope.global")), mcpPill(mcpTransportText(s)));
+  head.append(h, mcpPill(mcpScopeText(s)), mcpPill(mcpTransportText(s)));
+  // (wave 7.6) its SSH host failed or stopped trying: why (a host that is only idle or connecting says nothing)
+  const w = mcpWhere(s, mcpData.hosts);
+  if (w && w.state) head.appendChild(mcpPill(t("mcp.hostState", { state: t(`mcp.hostSt.${w.state}`) }), "danger"));
   if (s.opts.reachesHome) head.appendChild(mcpPill(t("mcp.reachesHome"), "danger"));
   for (const k of ["allowInstallScripts", "allowBuild", "allowRepoHooks"]) if (s.opts[k]) head.appendChild(mcpPill(t(`mcp.ap.o.${k}`), "warn"));
-  for (const w of s.warnings) head.appendChild(mcpPill(t(`mcp.warnShort.${w}`), w === "shared_global" ? "" : "warn"));
+  for (const w of s.warnings) head.appendChild(mcpPill(t(`mcp.warnShort.${w}`), w === "shared_global" || w === "shared_host" ? "" : "warn"));
   const changed = s.tools.list.filter((x) => x.state === "changed" || x.state === "new").length;
   if (changed) head.appendChild(mcpPill(t("mcp.toolsChanged", { count: changed }), "accent"));
   head.appendChild(el("span", "smc-spacer"));
@@ -393,7 +468,8 @@ function mcpMetaLine(s, inst) {
 function mcpCardHint(s, st, inst) {
   if (st.id === "needs_approval") return t(s.transport === "http" ? "mcp.hint.approveRemote" : "mcp.hint.approve");
   if (st.id === "needs_value") return t("mcp.hint.needsValue");
-  if (st.id === "needs_install") return t("mcp.hint.install");
+  if (st.id === "needs_install") return t(s.host ? "mcp.hint.remotePin" : "mcp.hint.install");
+  if (st.id === "ssh_off") return t("mcp.hint.sshOff");
   if (st.id === "install_failed" && s.install.error) return mcpClip(s.install.error, 300);
   // (Stage 3.7r) never listed: no session has its tools until [Test] (one of this project's shadowing a global server: none of that name)
   const notListed = () => {
@@ -418,7 +494,7 @@ function mcpActions(s, inst, st) {
     (v) => mcpChange(`/api/mcp/${id}/enable`, "POST", { on: v }, () => t(v ? "mcp.turnedOn" : "mcp.turnedOff", { name: s.name })), mcpBusy));
   row.appendChild(el("span", "smc-spacer"));
   const running = inst && (inst.state === "ready" || inst.state === "starting");
-  const pkg = s.launch && s.launch.kind !== "command";
+  const pkg = s.launch && s.launch.kind !== "command" && !s.host; // (wave 7.6: nothing is installed on an SSH host, D400)
   if (!needs && s.enabled && mcpData.enabled) {
     if (st.id === "needs_install" && pkg) row.appendChild(mcpBtn(`install:${s.id}`, t("mcp.install"), "btn-primary", () => mcpInstall(s)));
     // (Stage 3.7r) an install that failed is tried again as it is (the same approval: the route takes the same seq); a
@@ -459,8 +535,10 @@ function mcpDetail(s, inst) {
     if (inl.update && inl.latest && s.launch.kind !== "docker") left.appendChild(mcpBtn(`update:${s.id}`, t("mcp.updateTo", { version: inl.latest }), "btn-outline", () => mcpUpdate(s, inl.latest)));
     if (inl.update) left.appendChild(el("p", "field-hint", t("mcp.updateHint")));
     const again = el("div", "smc-btns");
-    if (["npm", "pypi", "docker"].includes(s.launch.kind)) again.appendChild(mcpBtn(`reinstall:${s.id}`, t("mcp.reinstall"), "btn-ghost", () => mcpSeqBump(s, "reinstall")));
-    if (s.launch.kind === "command" && s.status.config === "pin_changed") again.appendChild(mcpBtn(`trust:${s.id}`, t("mcp.trust"), "btn-ghost", () => mcpSeqBump(s, "trust")));
+    if (["npm", "pypi", "docker"].includes(s.launch.kind) && !s.host) again.appendChild(mcpBtn(`reinstall:${s.id}`, t("mcp.reinstall"), "btn-ghost", () => mcpSeqBump(s, "reinstall")));
+    // (wave 7.6) a server of an SSH host: its program pin (any kind's) is trusted again, also when it has none
+    const trust = s.host ? ["pin_changed", "needs_install"].includes(s.status.config) : s.launch.kind === "command" && s.status.config === "pin_changed";
+    if (trust) again.appendChild(mcpBtn(`trust:${s.id}`, t("mcp.trust"), "btn-ghost", () => mcpSeqBump(s, "trust")));
     if (again.childNodes.length) left.appendChild(again);
   }
   left.appendChild(el("span", "field-label", t("mcp.approvalLabel")));
@@ -807,12 +885,23 @@ function mcpRenderAdd() {
   box.replaceChildren(...kids);
 }
 function mcpAddScopeField(a) {
-  const options = [{ value: "", label: t("mcp.scope.global"), hint: t("mcp.scope.allProjects"), icon: "globe" }];
-  if (projects.length) options.push({ sep: true }, { caption: t("mcp.scope.projects") });
-  for (const p of projects) options.push({ value: p.id, label: projectLabel(p), hint: p.path ? displayPath(p.path) : "", icon: "folder" });
-  const value = a.scope && projects.some((p) => p.id === a.scope) ? a.scope : "";
+  const options = mcpScopeOptions();
+  const value = mcpAddWhere(a).value;
   return mcpField(t("mcp.scopeLabel"), mcpSelect({ key: "a:scope", name: t("mcp.scopeLabel"), options, value, onPick: (v) => { a.scope = v; a.dirty = true; if (a.parsed) a.parsed = null; renderMcp(); } }));
 }
+/**
+ * (wave 7.6) Where the add card's servers go: {value (the picker's), body (the create's scope fields), host (the SSH
+ * host's name when they run there, else "")} — a host of the list, a known project (a remote one runs on its host), or global.
+ */
+function mcpAddWhere(a) {
+  const v = a && a.scope;
+  if (mcpIsHost(v) && mcpData && mcpData.hosts.some((h) => h.id === v)) return { value: v, body: { scope: "host", hostId: v }, host: mcpHostName(v) };
+  const p = v && !mcpIsHost(v) ? projects.find((x) => x.id === v) : null;
+  if (p) return { value: p.id, body: { scope: "project", projectId: p.id }, host: p.host ? p.host.name : "" };
+  return { value: "", body: { scope: "global" }, host: "" };
+}
+/** (wave 7.6) The add card's note on where a stdio server runs: this computer, or the SSH host with its account's rights. */
+const mcpRunsNote = (a) => { const h = mcpAddWhere(a).host; return h ? t("mcp.hostNoteRemote", { host: h }) : t("mcp.hostNote"); };
 function mcpAddPaste(a) {
   const out = [];
   const f = el("div", "field");
@@ -847,8 +936,7 @@ async function mcpAddParse() {
   const ps = mcpPastedSecrets(a.text);
   a.dirty = true;
   // (the box keeps what was pasted until the server answers: a refusal or a dropped connection loses no secret)
-  const pid = a.scope && projects.some((p) => p.id === a.scope) ? a.scope : "";
-  const r = await mcpChange("/api/mcp/import", "POST", { text: ps.text, scope: pid ? "project" : "global", ...(pid ? { projectId: pid } : {}), apply: false }, null, { noReload: true, keepDraft: true });
+  const r = await mcpChange("/api/mcp/import", "POST", { text: ps.text, ...mcpAddWhere(a).body, apply: false }, null, { noReload: true, keepDraft: true });
   if (!r || mcpAddDraft !== a) return;
   a.text = ps.text;
   const cands = Array.isArray(r.candidates) ? r.candidates : [];
@@ -934,13 +1022,20 @@ function mcpCandidate(a, c, i) {
   }
   for (const is of c.issues || []) block.appendChild(el("p", "pv-banner error", requestErrorText(is.code, is.code, is.params)));
   for (const w of c.warnings || []) block.appendChild(el("p", "field-hint smc-cand-warn", t(`mcp.importWarn.${["shell_syntax", "legacy_sse", "relative_script"].includes(w) ? w : "other"}`)));
-  if (c.transport === "stdio") block.appendChild(el("p", "field-hint smc-cand-note", t("mcp.hostNote")));
+  // (wave 7.6, D400) on an SSH host: no docker image (a docker run is a command server), a package runs unlocked
+  const remote = !!mcpAddWhere(a).host;
+  if (remote && c.launch && c.launch.kind === "docker") block.appendChild(el("p", "pv-banner error", t("mcp.remoteDockerNo")));
+  if (remote && c.launch && (c.launch.kind === "npm" || c.launch.kind === "pypi")) block.appendChild(el("p", "field-hint smc-cand-warn", t("mcp.remoteNoLock")));
+  if (c.transport === "stdio") block.appendChild(el("p", "field-hint smc-cand-note", mcpRunsNote(a)));
   return block;
 }
-/** (Stage 3.7r) Whether a server in `pid`'s scope ("": global) has `name` (the list this tab holds; unknown: no). */
-function mcpNameTaken(name, pid) {
-  const scope = pid && projects.some((p) => p.id === pid) ? pid : "";
-  return !!(mcpData && mcpData.servers.some((s) => s.name === name && (scope ? s.scope === "project" && s.projectId === scope : s.scope === "global")));
+/**
+ * (Stage 3.7r) Whether a server in `scope`'s scope ("": global; wave 7.6: a host's id, a project's id) has `name` (the
+ * list this tab holds; unknown: no).
+ */
+function mcpNameTaken(name, scope) {
+  const w = mcpAddWhere({ scope }).body;
+  return !!(mcpData && mcpData.servers.some((s) => s.name === name && s.scope === w.scope && (w.scope === "host" ? s.host && s.host.id === w.hostId : w.scope === "project" ? s.projectId === w.projectId : true)));
 }
 /** A field's hint and warning border set in place while typing ([text, kind]): no render, so the caret stays. */
 function mcpLiveHint(field, [text, kind]) {
@@ -993,7 +1088,7 @@ function mcpAddDirect(a) {
   });
   rows.appendChild(mcpBtn("a:d:add", t(x.transport === "stdio" ? "mcp.envAdd" : "mcp.headerAdd"), "btn-ghost", () => { list.push({ name: "", value: "", secret: true }); renderMcp(); }, { icon: "plus" }));
   box.appendChild(rows);
-  if (x.transport === "stdio") box.appendChild(el("p", "field-hint smc-cand-note", t("mcp.hostNote")));
+  if (x.transport === "stdio") box.appendChild(el("p", "field-hint smc-cand-note", mcpRunsNote(a)));
   return box;
 }
 /** Direct entry: the Add button follows what is typed (no render: the caret stays). */
@@ -1006,8 +1101,7 @@ function mcpAddCan() {
 async function mcpAddSubmit() {
   const a = mcpAddDraft;
   if (!a || mcpBusy) return;
-  const pid = a.scope && projects.some((p) => p.id === a.scope) ? a.scope : "";
-  const where = { scope: pid ? "project" : "global", ...(pid ? { projectId: pid } : {}) };
+  const where = mcpAddWhere(a).body;
   if (a.mode === "direct") {
     const x = a.direct;
     const body = { name: x.name.trim(), ...where, transport: x.transport, unattended: x.unattended };
@@ -1136,13 +1230,15 @@ async function mcpFetch() {
   const heard = mcpHeard = [];
   let again = false;
   try {
-    const r = await api(`/api/mcp${pid ? `?project=${encodeURIComponent(pid)}` : ""}`);
+    const r = await api(`/api/mcp${pid ? `?${mcpIsHost(pid) ? "host" : "project"}=${encodeURIComponent(pid)}` : ""}`);
     if (seq !== mcpSeq) return;
     mcpData = mcpView(r);
     for (const ev of heard) { const m = mcpMerge(mcpData, ev); if (m.reload) again = true; else mcpData = m.view; }
     mcpLoadFailed = false;
   } catch (err) {
     if (err.message === "unauthorized" || seq !== mcpSeq) return;
+    // (wave 7.6) a host view of a host that is gone: the global view
+    if (err.code === "mcp_no_host" && mcpIsHost(pid)) { if (mcpHeard === heard) mcpHeard = null; mcpSetScope(""); return; }
     mcpLoadFailed = true;
     mcpData = null;
   } finally { if (mcpHeard === heard) mcpHeard = null; }
@@ -1234,12 +1330,12 @@ async function mcpSeqBump(s, verb) {
   await mcpChange(`/api/mcp/${encodeURIComponent(s.id)}/${verb}`, "POST", null, () => t(verb === "trust" ? "mcp.trusted" : "mcp.reinstalled", { name: s.name }));
 }
 async function mcpTest(s) {
-  const pid = mcpScopeNow();
+  const pid = mcpProjectOf(mcpScopeNow()) ? mcpScopeNow() : "";
   const r = await mcpChange(`/api/mcp/${encodeURIComponent(s.id)}/test${pid ? `?project=${encodeURIComponent(pid)}` : ""}`, "POST", null, null);
   if (r) setMcpMsg(() => t(r.ok ? "mcp.testOk" : "mcp.testFailed", { count: Array.isArray(r.tools) ? r.tools.length : 0, ms: Number(r.ms) || 0 }), r.ok ? "ok" : "error");
 }
 async function mcpRun(s, verb) {
-  const pid = mcpScopeNow();
+  const pid = mcpProjectOf(mcpScopeNow()) ? mcpScopeNow() : "";
   await mcpChange(`/api/mcp/${encodeURIComponent(s.id)}/${verb}${pid ? `?project=${encodeURIComponent(pid)}` : ""}`, "POST", null, () => t(verb === "stop" ? "mcp.stopped" : verb === "restart" ? "mcp.restarted" : "mcp.started", { name: s.name }));
 }
 async function mcpRescan() {
