@@ -168,7 +168,7 @@ describe("keepFocus (Stage 5.5q)", () => {
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
     // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx; mcp: 8.2c, tests/web-mcp.test.tsx)
-    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["schedules", 'keepFocus(node, "uiKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
+    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
       expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
     }
   });
@@ -275,7 +275,6 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
     ["pr-watch", "buildPrWatch", "prw-dialog", "openPrWatch", 'sheetShow($("prw-dialog"), "pr-watch", () => closePrWatch(true));', "closePrWatch"],
     ["branch", "buildBranchPicker", "branch-picker", "openBranchPicker", 'sheetShow($("branch-picker"), "branch", () => closeBranchPicker(true));', "closeBranchPicker"],
     ["background", "buildBg", "bg-panel", "openBg", 'sheetShow($("bg-panel"), "background", () => closeBg(true));', "closeBg"],
-    ["schedules", "schBuild", "sched-sheet", "openSchedules", 'sheetShow($("sched-sheet"), "schedules", () => closeSchedules(true));', "closeSchedules"],
   ];
   test("each is framed by sheetFrame, shown by sheetShow, hidden by sheetHide, and gives the focus back by focusBack", () => {
     for (const [frag, build, id, open, show, close] of SHEETS) {

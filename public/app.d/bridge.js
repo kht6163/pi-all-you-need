@@ -30,6 +30,9 @@ window.PiaynBridge = (() => {
     extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
     // (Stage 8.2i) Settings > Agent definitions: app.d/mcp-listbox.js's listbox button for its pickers, its @ cache dropped on a save
     mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),
+    // (Stage 8.2k) scheduled messages
+    command: App.command, sessionName: (id) => sessionName(id), lastState: () => lastState,
+    setLastSchedules: (items) => { if (!lastState) return; lastState = { ...lastState }; if (items.length) lastState.schedules = items; else delete lastState.schedules; },
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

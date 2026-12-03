@@ -125,7 +125,7 @@ function incSchedules(v) {
       if (s.paused) top.append(el("span", "inc-badge", t("sched.paused")));
       if (s.skipped) top.append(el("span", "inc-badge inc-warn", t("inc.sched.skipped")));
       b.append(top, el("span", "inc-text", s.text));
-      b.onclick = () => incGo(true, () => openSchedules(sid, s.id));
+      b.onclick = () => incGo(true, () => bridgeCall("openSchedules", sid, s.id));
       const li = el("li", "inc-item");
       li.append(b);
       ul.append(li);
@@ -133,7 +133,7 @@ function incSchedules(v) {
     sec.append(ul);
     if (v.more) sec.append(incLine("inc.sched.more", { count: v.more }));
   } else sec.append(incLine("inc.sched.none"));
-  sec.append(incActs(incButton("sched-open", t(v.items.length ? "inc.sched.open" : "inc.sched.add"), () => incGo(true, () => openSchedules(sid)))));
+  sec.append(incActs(incButton("sched-open", t(v.items.length ? "inc.sched.open" : "inc.sched.add"), () => incGo(true, () => bridgeCall("openSchedules", sid)))));
   return sec;
 }
 function incPrw(v) {

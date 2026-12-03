@@ -1,12 +1,12 @@
 // Scheduled messages in the UI (Stage 2.5k): lib.js scheduleWhen / scheduleCount, /schedule in the command registry,
-// the sched.* / err.* / note.schedule_* texts in every language, and source checks of index.html / app.js / app.css
-// (#sched-chip, the session ⋯ menu entry, the mark on a scheduled message), and (Stage 5.0m) the sheet and its card editor
-// (app.d / lib.d / css.d schedules). Browser-less.
+// the sched.* / err.* / note.schedule_* texts in every language, what stays in the vanilla page (the chip's button, the
+// mark on a scheduled message, the CSS), and (Stage 5.0m) the editor's draft (web/lib/schedules.ts). The chip's inside,
+// the sheet and its card editor are React since Stage 8.2k: tests/web-schedules.test.tsx. Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { readFileSync } from "node:fs";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, overlayRegs, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -79,59 +79,15 @@ describe("scheduled messages in the page", () => {
   const app = appSource();
   const css = cssSource();
 
-  test("index.html: the header chip; the menu entry after the goal; the CSS in css.d/schedules.css", () => {
-    expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden>');
-    // the session menu's entry, after the goal's (Stage 3.0o: an App.on("sessionMenu", ...) line, built when the menu opens)
-    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(acts.indexOf("schedules")).toBeGreaterThan(acts.indexOf("goal"));
+  test("what stays in the vanilla page (Stage 8.2k: the chip's inside, the sheet and its ways in are React's, tests/web-schedules.test.tsx): the chip's button, the bubble's mark, the server's clock from the lists, the CSS", () => {
+    expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden></button>');
+    expect(fnBody(app, "fillUser")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
+    expect(fnBody(app, "refreshSessions")).toContain('bridgeCall("noteServerClock", listed && listed.now);');
+    expect(fnBody(app, "onActivity")).toContain('bridgeCall("noteServerClock", ev && ev.now);');
     const own = readFileSync(join(ROOT, "public/css.d/schedules.css"), "utf8");
     for (const rule of [".sched-chip{", ".sched-mark{", ".sch-pnl{", ".sch-editing{", "@media (max-width: 599px){\n  .sch-board{ place-items:end stretch;"]) expect([rule, own.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain(".sched-mark{");
-    // (Stage 5.0l) Running now says paused
-    expect(css).toContain(".rn-paused{");
-  });
-
-  test("app.d/schedules.js (Stage 5.0m): the menu, the chip, the launcher and /schedule open the sheet; quick add posts the browser's zone; the card editor", () => {
-    expect(menuEntry(app, "sessionMenu", "schedules")).toBe('(menu) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s) => editSchedules(s.id) })');
-    expect(app).toContain('$("sched-chip").onclick = () => { if (current) editSchedules(current); };');
-    expect(app).toContain("if (!String(arg ?? \"\").trim()) { editSchedules(sid); return; }");
-    expect(fnBody(app, "editSchedules")).toContain("openSchedules(String(id))");
-    expect(fnBody(app, "postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");
-    expect(hookFns(app, "state")).toContain("syncSchedules");
-    expect(hookFns(app, "launcher").some((f) => f.includes("editSchedules(current)"))).toBe(true);
-    expect(fnBody(app, "syncSchedules")).toContain("sch.sid === current");
-    // the sheet is an overlay: Back closes it, a login / another route / another overlay closes it
-    expect(overlayRegs(app).find((r) => r.name === "schedules")).toBeDefined();
-    expect(fnBody(app, "openSchedules")).toContain('sheetShow($("sched-sheet"), "schedules", () => closeSchedules(true));');
-    expect(fnBody(app, "closeSchedules")).toContain('sheetHide($("sched-sheet"), "schedules", ');
-    // a card: when, skipped, Paused, Pause / Resume; a paused one-time message past its time says Resume sends it now
-    const card = fnBody(app, "schCard");
-    for (const k of ['t("sched.skipped", w.skipped)', 't("sched.paused")', '"sched.resume" : "sched.pause"', 't("sched.resumeSendsNow")']) expect([k, card.includes(k)]).toEqual([k, true]);
-    expect(fnBody(app, "schPause")).toContain("JSON.stringify({ paused })");
-    // the editor: a 6-row message, When as aria-pressed buttons, the preview; Save sends the time (and the zone) only
-    // when it changed, the revision it was opened from; the draft is not rebuilt by a state push (schRender keeps its node)
-    const fill = fnBody(app, "schEditorFill");
-    for (const k of ["ta.rows = 6;", "sched.ed.kind.${k}", "schDays(", 'uiCheck("sch-win"', "sch-q:${q}"]) expect([k, fill.includes(k)]).toEqual([k, true]);
-    expect(fnBody(app, "schToggle")).toContain('b.setAttribute("aria-pressed", String(!!pressed));');
-    const save = fnBody(app, "schSave");
-    for (const k of ["schedTimeKey(d) !== e.key0", "revision: Number(e.base.revision) || 0", '{ method: "PUT", body: JSON.stringify(body) }', "zone ? { zone } : {}"]) expect([k, save.includes(k)]).toEqual([k, true]);
-    expect(fnBody(app, "schRender")).toContain("e.id === String(s.id)) { out.push(e.node); continue; }");
-    expect(fnBody(app, "schEditorSync")).toContain('e.state === "changed" ? t("sched.ed.changed")');
-    expect(fnBody(app, "schDelete")).toContain("if (!e.del) { e.del = true;");
-    // (Stage 6.0p, D335) a repeat's editor has Compact first; Save sends it (an edit: when it changed); the card says it
-    expect(fill).toContain('if (d.kind !== "once") kids.push(uiCheck("sch-compact", t("sched.ed.compact"), t("sched.ed.compactHint"), d.compact,');
-    for (const k of ["...(compact ? { compactBefore: true } : {})", "if (compact !== (e.base.compactBefore === true)) body.compactBefore = compact;", "body.compactBefore === undefined) {"]) expect([k, save.includes(k)]).toEqual([k, true]);
-    expect(card).toContain('if (s.every && s.compactBefore) { const k = el("span", "sch-compacts", t("sched.compacts"));');
-    // (Stage 5.0n) the server's clock from the session list and the sessions events; one timer, only while something counts down and the tab shows
-    expect(fnBody(app, "refreshSessions")).toContain("noteServerClock(listed && listed.now);");
-    expect(fnBody(app, "onActivity")).toContain("noteServerClock(ev && ev.now);");
-    expect(fnBody(app, "schTick")).toContain("schTimer = App.tick(schTick);"); // (Stage 5.5s: App.tick does not tick a hidden tab)
-    expect(fnBody(app, "syncSchedules")).toContain('"sched.chipPaused" : "sched.chip"');
-    expect(html).toContain('<span id="sched-chip-count" class="sched-chip-count" hidden></span>');
-    // a scheduled message's bubble has the mark
-    expect(fnBody(app, "fillUser")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
-    // the chip is hidden when a session is left or another opened
-    expect(app.match(/\$\("sched-chip"\)\.hidden = true;/g)?.length).toBe(2);
+    expect(css).toContain(".rn-paused{"); // (Stage 5.0l) Running now says paused
   });
 });
 

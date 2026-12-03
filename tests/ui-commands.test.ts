@@ -5,6 +5,7 @@
 // pinned as an ordered subsequence of it, and the ranking cases run on those only, so a feature that adds a command
 // (say /clear) edits none of these lines; its own test checks its entry. Browser-less.
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { COMMAND_LINE, appSource, between, commandRegs, commandRunner, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
@@ -249,7 +250,10 @@ describe("slash command wiring (source checks)", () => {
     const reg = UI.commandRegistry();
     for (const r of regs) reg.command(r.name, () => {});
     // the pairing, per name (a feature adding a command adds both lines and edits none of these)
-    const entries = names(UI.COMMANDS), runners = regs.map((r) => r.name);
+    // (Stage 8.2k) and the React features' (web/features/<name>/index.ts: command?.("<name>", ...) through legacy App.command)
+    const web = readdirSync(join(ROOT, "web/features")).flatMap((f) => { try { return [...readFileSync(join(ROOT, "web/features", f, "index.ts"), "utf8").matchAll(/\bcommand\?\.\("([\w-]+)"/g)].map((m) => m[1]!); } catch { return []; } });
+    for (const n of web) reg.command(n, () => {});
+    const entries = names(UI.COMMANDS), runners = [...regs.map((r) => r.name), ...web];
     for (const n of entries) expect([n, runners.filter((x) => x === n).length]).toEqual([n, 1]);
     for (const n of runners) expect([n, entries.filter((x) => x === n).length]).toEqual([n, 1]);
     for (const n of KNOWN) expect(runners).toContain(n);

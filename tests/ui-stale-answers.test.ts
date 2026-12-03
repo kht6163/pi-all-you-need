@@ -111,7 +111,7 @@ describe("the session lists (app.js)", () => {
       since: 0, seenSince: () => 0, store: () => null, sessionListFull: () => false, current: "9", archivedLookup: "9", sideView: "recent",
       sessionUsable: async () => "ok", applyActivity: UI.applyActivity, renderSessions: () => {}, syncForked: () => {}, pruneStaleDrafts: async () => {},
       openSession: () => {}, window: { PiaynLib: UI }, tagsOn: true, takeTags: () => {}, forgotten: [], unforgotten: (rows: any[]) => rows,
-      noteServerClock: () => {}, // (Stage 5.0n: app.d/schedules.js)
+      bridgeCall: () => {}, // (Stage 5.0n: noteServerClock, web/features/schedules since Stage 8.2k)
     };
     const code = `const ROW_HEARD_MAX = 100, rowHeard = [];
       const knownSessions = () => [...sessionList, ...archivedList];

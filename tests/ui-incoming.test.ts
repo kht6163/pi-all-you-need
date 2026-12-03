@@ -72,7 +72,7 @@ describe("app.d/incoming.js", () => {
   test("registrations: the session menu's entry (after Scheduled messages), the launcher's, state, sessionForget, relocalize, the overlay", () => {
     expect(menuEntry(app, "sessionMenu", "incoming")).toBe('(menu) => menu.item({ act: "incoming", icon: "log-in", label: "inc.menu", run: (s) => openIncoming(s.id) })');
     const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(acts.indexOf("incoming")).toBe(acts.indexOf("schedules") + 1);
+    expect(acts.indexOf("incoming")).toBe(acts.indexOf("goal") + 1); // (Stage 8.2k: Scheduled messages' entry, 110, is React's: tests/web-schedules.test.tsx)
     const frag = publicSource("app.d/incoming.js");
     const mine = (hook: string) => hooks(frag, hook).map((h) => h.order);
     expect([mine("state"), mine("sessionForget"), mine("relocalize"), mine("sessionMenu"), mine("launcher")]).toEqual([[203], [73], [243], [113], [103]]);
@@ -89,7 +89,7 @@ describe("app.d/incoming.js", () => {
     expect(fnBody(app, "incLoad")).not.toContain('api("/api/extensions")');
     // the open session's sheet follows its state; another's is a snapshot
     expect(fnBody(app, "incState")).toContain("if (inc && inc.sid === current && state)");
-    expect(fnBody(app, "openSchedules")).toContain('if (card && $("sch-list").querySelector(`[data-sch-edit="${CSS.escape(String(card))}"]`)) schFocusCard(String(card));');
+    // (the schedules sheet opened at a card focuses it: tests/web-schedules.test.tsx, Stage 8.2k)
     expect(cssSource()).toContain(".inc-pnl{ width:min(560px, 100%);");
   });
 
@@ -101,8 +101,8 @@ describe("app.d/incoming.js", () => {
       el, icon: (name: string) => el("svg", `i i-${name}`), t: I18N.t, current: o.current,
       inc: { sid: o.sid, state: o.state === undefined ? {} : o.state, stateErr: o.stateErr ?? null },
       requestErrorText: (code: string, m: string) => `${code}: ${m}`, prWatchStatusKey: UI.prWatchStatusKey, prWatchChecksKey: UI.prWatchChecksKey,
-      closeIncoming: (back: boolean) => calls.push(`close:${back}`), openSchedules: (sid: string, card?: string) => calls.push(`schedules:${sid}${card ? `:${card}` : ""}`),
-      openPrWatch: () => calls.push("prwatch"), openExtension: (id: string) => calls.push(`ext:${id}`), bridgeCall: (name: string, arg: string) => calls.push(name === "openWebhook" ? `hook:${arg}` : name === "openWebhookNew" ? `newhook:${arg}` : `${name}:${arg}`), // (Stage 8.2d: React provides them)
+      closeIncoming: (back: boolean) => calls.push(`close:${back}`),
+      openPrWatch: () => calls.push("prwatch"), openExtension: (id: string) => calls.push(`ext:${id}`), bridgeCall: (name: string, arg: string, more?: string) => calls.push(name === "openWebhook" ? `hook:${arg}` : name === "openWebhookNew" ? `newhook:${arg}` : name === "openSchedules" ? `schedules:${arg}${more ? `:${more}` : ""}` : `${name}:${arg}`), // (Stage 8.2d: React provides them)
     };
     const fns = ["incGo", "incGroup", "incButton", "incActs", "incLine", "incStateLine", "incSchedules", "incPrw", "incHooks"].map((n) => `${fnBody(app, n)}\n}\n`).join("");
     const h = new Function(...Object.keys(env), `${fns}return { incSchedules, incPrw, incHooks };`)(...Object.values(env));

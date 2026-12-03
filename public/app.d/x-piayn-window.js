@@ -129,8 +129,8 @@ window.__piayn = Object.freeze({
   get pushOn() { return pushOn; }, set pushOn(v) { pushOn = v; },
   // app.d/render.js
   get renderTheme() { return renderTheme; },
-  // app.d/schedules.js
-  get openSchedules() { return openSchedules; },
+  // web/features/schedules
+  get openSchedules() { return window.PiaynBridge.provided.openSchedules; }, // (React since Stage 8.2k)
   // app.d/session-tags.js
   get tagRowOf() { return tagRowOf; },
   get tagsOn() { return tagsOn; }, set tagsOn(v) { tagsOn = v; },

@@ -307,7 +307,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
-const { planToggle, planProposed, latestAnswerAt, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: app.d/schedules.js, Stage 5.0m)
+const { planToggle, planProposed, latestAnswerAt, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
 
 // ---- form controls (user rule 2026-10-22: no native select, no native-looking checkbox, no plain input): a radio
 // segment, a checkbox and a text input in the app's look, shared by the settings fragments (first Settings > MCP, Stage
@@ -1247,7 +1247,7 @@ async function refreshSessions() {
   const lp = api("/api/sessions");
   if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
-  noteServerClock(listed && listed.now); // (Stage 5.0n: the server's clock, app.d/schedules.js)
+  bridgeCall("noteServerClock", listed && listed.now); // (Stage 5.0n: the server's clock, web/features/schedules)
   if (ask > listOrder.taken) { // (else a newer refresh's list was taken already: it stays)
     listOrder.taken = ask;
     sessionList = unforgotten(listed.sessions, mark); sessionsLoaded = true;
@@ -1362,7 +1362,7 @@ function syncTab() {
 /** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
 function onActivity(ev) {
   lastActivity = ev; listOrder.events++;
-  noteServerClock(ev && ev.now); // (Stage 5.0n)
+  bridgeCall("noteServerClock", ev && ev.now); // (Stage 5.0n)
   const r = applyActivity(knownSessions(), ev);
   if (since === null && ev && typeof ev.now === "number") since = seenSince(store(), ev.now);
   const fresh = r.unknown.filter((id) => !unknownBusy.has(id));
@@ -4830,7 +4830,7 @@ $("sg-restart").addEventListener("click", async () => {
   setRestartMsg(() => t("settings.restart.timeout"), "error");
 });
 
-// ---- scheduled messages: public/app.d/schedules.js (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet)
+// ---- scheduled messages: web/features/schedules (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet; React since Stage 8.2k)
 
 // ---- the confirmation of a destructive action (#confirm): a modal over everything (#app inert behind it, like the
 // folder picker). Cancel has the focus; Esc, the backdrop and Cancel answer false, the red button true; Tab stays on

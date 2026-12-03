@@ -136,7 +136,6 @@ describe("app.js registrations", () => {
       "syncBusy",
       "(state) => renderMeter(state.usage)",
       '(state) => { $("instr-chip").hidden = !state.instructions; }',
-      "syncSchedules", // (Stage 5.6i: syncGoal went, the work chip is app.d/progress.js progState)
       "watchCompaction",
       "syncTitleTip",
       "syncComposer",
@@ -170,7 +169,6 @@ describe("app.js registrations", () => {
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',
       '() => { $("goal-chip").hidden = true; }',
-      '() => { $("sched-chip").hidden = true; }',
       "refreshSessionModel",
     ])).toEqual([]);
   });
@@ -191,7 +189,7 @@ describe("app.js registrations", () => {
     expect(html).toContain('<div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden></div>');
     expect(html).toContain('<div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>');
     const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(missingFrom(acts, ["rename", "archive", "find", "export", "changes", "worktree", "-", "instructions", "plan", "goal", "schedules", "compact", "reset", "-", "delete"])).toEqual([]);
+    expect(missingFrom(acts, ["rename", "archive", "find", "export", "changes", "worktree", "-", "instructions", "plan", "goal", "compact", "reset", "-", "delete"])).toEqual([]); // (Stage 8.2k: "schedules" (110) is web/features/schedules' hook)
     const items = acts.filter((a) => a !== "-");
     expect([items.at(-1), new Set(items).size]).toEqual(["delete", items.length]); // delete stays last; no act twice
     const head = menuEntries(app, "headMenu").map((e) => e.act);
@@ -243,7 +241,6 @@ describe("app.js registrations", () => {
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',
       '() => { $("goal-chip").hidden = true; }',
-      '() => { $("sched-chip").hidden = true; }',
       "(id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }",
       "() => setView(true)",
       "renderSessions",

@@ -31,7 +31,7 @@ test("dayNames: exported, the names the schedule editor's day buttons had (Sunda
     const f = new Intl.DateTimeFormat(loc, { weekday: "short", timeZone: "UTC" });
     expect(UI.dayNames(loc)).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => f.format(new Date(Date.UTC(2026, 9, 4 + d)))));
   }
-  expect(fnBody(publicSource("app.d/schedules.js"), "schDays")).toContain("const names = window.PiaynLib.dayNames(I18N.locale());");
+  expect(readFileSync(join(ROOT, "web/features/schedules/SchedBody.tsx"), "utf8")).toContain("const names = lib().dayNames(lang());"); // (React since Stage 8.2k)
 });
 
 test("one copy each: the short clock, the day names, the full date's options; MCP and webhooks ask fullTime", () => {
