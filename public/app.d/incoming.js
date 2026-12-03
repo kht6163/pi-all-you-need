@@ -3,7 +3,7 @@
 // what can send that session a message by itself: its scheduled messages (the next time, how it repeats, paused), its PR
 // watches and the webhooks that post to it (lib.d/incoming.js incomingView). Read only: each group's buttons go where it
 // is changed — the schedules sheet (a line: its card focused), the PR watch dialog (the open session's, not a
-// subagent's), Settings > Webhooks at the hook's card (openWebhook) or its create form set to this session
+// subagent's), Settings > Webhooks at the hook's card (openWebhook, React's since Stage 8.2d: bridgeCall) or its create form set to this session
 // (openWebhookNew), Settings > Extensions at a switch that is off. The open session's sheet follows its state (the
 // `state` hook); another session's is what it was when opened (GET /state). The webhooks and the switches are read
 // when it opens; until the switches answer, PR watch is neither on nor off (its watches and a loading line: Stage 5.9g,
@@ -176,14 +176,14 @@ function incHooks(v) {
       li.dataset.hook = h.id;
       const txt = el("span", "inc-hook-text");
       txt.append(el("span", "inc-name", h.name), el("span", "inc-meta", h.meta));
-      li.append(txt, incButton(`hook:${h.id}`, t("inc.hooks.show"), () => incGo(false, () => openWebhook(h.id))));
+      li.append(txt, incButton(`hook:${h.id}`, t("inc.hooks.show"), () => incGo(false, () => bridgeCall("openWebhook", h.id))));
       ul.append(li);
     }
     sec.append(ul);
   } else sec.append(incLine("inc.hooks.none"));
   const acts = [];
   if (v.mode === "off") { sec.append(incLine("inc.hooks.off")); acts.push(incButton("hooks-ext", t("inc.openExtensions"), () => incGo(false, () => openExtension("webhooks")))); }
-  if (!v.items.length) acts.push(incButton("hooks-new", t("inc.hooks.make"), () => incGo(false, () => openWebhookNew(sid))));
+  if (!v.items.length) acts.push(incButton("hooks-new", t("inc.hooks.make"), () => incGo(false, () => bridgeCall("openWebhookNew", sid))));
   if (acts.length) sec.append(incActs(...acts));
   return sec;
 }

@@ -10,8 +10,20 @@ window.PiaynBridge = (() => {
   const ready = new Promise((r) => { resolve = r; });
   document.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
   // (Stage 8.2a) projects: the list as it is when called; notice: the line above the composer
-  return { ready, resolve: () => resolve(), legacy: { api, backStack, on: App.on, projects: () => projects, notice } };
+  // (Stage 8.2d) the settings tabs moved to React call these: functions read when called (app.js's own bindings)
+  const legacy = {
+    api, backStack, on: App.on, projects: () => projects, notice, onSse: App.onSse,
+    confirmDanger: (o) => confirmDanger(o), openSettings: (tab) => openSettings(tab), copyText: (s) => copyText(s),
+    currentSession: () => current || "", currentProjectId: () => (current ? currentProjectId() : ""),
+    afterProviderChange: () => afterProviderChange(),
+  };
+  return { ready, resolve: () => resolve(), legacy };
 })();
+/** (Stage 8.2d) Calls what a React feature provided (web/core/bridge.ts provide): a function by name; missing: undefined. */
+function bridgeCall(name, ...args) {
+  const f = window.PiaynBridge.provided && window.PiaynBridge.provided[name];
+  return typeof f === "function" ? f(...args) : undefined;
+}
 /** Writes to a React store once the bundle has made them (before that, and without the bundle: nothing). */
 function bridgeSet(store, patch) {
   const s = window.PiaynBridge.stores;

@@ -102,7 +102,7 @@ describe("app.d/incoming.js", () => {
       inc: { sid: o.sid, state: o.state === undefined ? {} : o.state, stateErr: o.stateErr ?? null },
       requestErrorText: (code: string, m: string) => `${code}: ${m}`, prWatchStatusKey: UI.prWatchStatusKey, prWatchChecksKey: UI.prWatchChecksKey,
       closeIncoming: (back: boolean) => calls.push(`close:${back}`), openSchedules: (sid: string, card?: string) => calls.push(`schedules:${sid}${card ? `:${card}` : ""}`),
-      openPrWatch: () => calls.push("prwatch"), openExtension: (id: string) => calls.push(`ext:${id}`), openWebhook: (id: string) => calls.push(`hook:${id}`), openWebhookNew: (sid: string) => calls.push(`newhook:${sid}`),
+      openPrWatch: () => calls.push("prwatch"), openExtension: (id: string) => calls.push(`ext:${id}`), bridgeCall: (name: string, arg: string) => calls.push(name === "openWebhook" ? `hook:${arg}` : name === "openWebhookNew" ? `newhook:${arg}` : `${name}:${arg}`), // (Stage 8.2d: React provides them)
     };
     const fns = ["incGo", "incGroup", "incButton", "incActs", "incLine", "incStateLine", "incSchedules", "incPrw", "incHooks"].map((n) => `${fnBody(app, n)}\n}\n`).join("");
     const h = new Function(...Object.keys(env), `${fns}return { incSchedules, incPrw, incHooks };`)(...Object.values(env));

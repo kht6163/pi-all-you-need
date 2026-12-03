@@ -20,6 +20,19 @@ export type Legacy = {
   projects?: () => { id: string; path: string; name?: string; [k: string]: unknown }[];
   /** (Stage 8.2a) app.js notice(): the line above the composer (kind "error" by default, "info"). */
   notice?: (msg: string | (() => string), kind?: string) => void;
+  /** App.onSse of the vanilla hub (an SSE event's handler: {stream, order}). */
+  onSse?: (event: string, fn: (ev: { data: unknown }) => unknown, o: { stream: string; order: number }) => void;
+  /** (Stage 8.2d) app.js's confirmDanger: the #confirm dialog, true when the person said yes. */
+  confirmDanger?: (o: Record<string, unknown>) => Promise<boolean>;
+  /** app.js's openSettings(tab). */
+  openSettings?: (tab: string) => void;
+  /** app.js's copyText: true when it reached the clipboard. */
+  copyText?: (s: string) => Promise<boolean>;
+  /** The open session's id ("" for none) and its project's id. */
+  currentSession?: () => string;
+  currentProjectId?: () => string;
+  /** app.js's afterProviderChange: the model lists and the setup bar follow a provider change. */
+  afterProviderChange?: () => void;
   [k: string]: unknown;
 };
 
@@ -41,3 +54,13 @@ export const legacy = (): Legacy => bridgeShell()?.legacy ?? {};
  * helpers through this instead of importing web/lib (which would put a second copy of the whole lib in the bundle).
  */
 export const pageLib = (): Record<string, any> => w().PiaynLib ?? {};
+/** A function app.js lends (legacy); missing: an Error naming it. */
+export function legacyFn<F extends (...a: any[]) => any>(name: keyof Legacy & string): F {
+  const f = legacy()[name];
+  if (typeof f !== "function") throw new Error(`no vanilla ${name}`);
+  return f as F;
+}
+/** A request that met a sign-out (app.js loggedOut): api's 401, with no code (the login form shows; nothing else is said). */
+export const loggedOut = (err: unknown): boolean => err instanceof Error && err.message === "unauthorized" && !(err as { code?: string }).code;
+/** A failed request's code and params (app.js's api puts them on the Error). */
+export type ApiError = Error & { code?: string; params?: Record<string, unknown> };

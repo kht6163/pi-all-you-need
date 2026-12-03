@@ -28,7 +28,7 @@ export default [
       await page.eval(`document.getElementById("settings-btn").click()`);
       await page.until(`!document.getElementById("settings").hidden`, "settings open");
       await page.eval(`document.getElementById("st-tab-webhooks").click()`);
-      await page.until(`location.hash === "#settings/webhooks" && !document.getElementById("st-webhooks").hidden && document.getElementById("swh-session").value === ${JSON.stringify(wsid)} && !!document.querySelector("#swh-list .swh-empty")`, "the Webhooks tab, the open session chosen");
+      await page.until(`location.hash === "#settings/webhooks" && !document.getElementById("st-webhooks").hidden && document.getElementById("swh-session")?.value === ${JSON.stringify(wsid)} && !!document.querySelector("#swh-list .swh-empty")`, "the Webhooks tab, the open session chosen");
       expect(await page.eval(`document.getElementById("swh-off").hidden`)).toBe(true);
       await page.eval(`(() => { ${setValue("#swh-name", "e2e hook")}; ${setValue("#swh-kind", "generic", { events: ["change"] })}; ${setValue("#swh-instr", "E2E webhook instructions")}; document.getElementById("swh-add-ok").click(); })()`);
       const url = `document.getElementById("swh-copy-copy-url")`;

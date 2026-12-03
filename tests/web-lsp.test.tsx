@@ -218,7 +218,7 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
     expect(html).toContain('<section id="st-lsp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-lsp" tabindex="-1" hidden></section>');
     expect(existsSync(join(ROOT, "public", "app.d", "lsp.js"))).toBe(false);
     for (const gone of ["slsp-", "loadLsp", 'settingsPane("lsp"']) expect([gone, app.includes(gone)]).toEqual([gone, false]);
-    expect(app).toContain("legacy: { api, backStack, on: App.on, projects: () => projects, notice }");
+    expect(app).toContain("api, backStack, on: App.on, projects: () => projects, notice,"); // (Stage 8.2d: more lent after them)
     const keys = ["settings.lsp", "settings.lsp.lede", "lsp.off", "lsp.empty", "lsp.loadFailed", "lsp.actFailed", "lsp.restart", "lsp.stop", "lsp.stderr", "lsp.memory", "lsp.uptime", "lsp.restarts", "lsp.openDocs", "lsp.pid", "lsp.typescript", "lsp.ageS", "lsp.ageM", "lsp.ageH"];
     expect(missingKeys(keys)).toEqual([]);
     for (const loc of I18N_LOCALES) withLocale(loc, () => { for (const k of keys) expect([loc, k, W.I18N.t(k, { n: 1 }) !== k]).toEqual([loc, k, true]); });

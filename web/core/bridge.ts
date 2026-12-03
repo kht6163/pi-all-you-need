@@ -49,11 +49,30 @@ export function hook(name: string, order: number, fn: (...a: any[]) => unknown):
   on(name, fn, order);
 }
 
+/** A React feature's handler on a vanilla SSE event (App.onSse; stream "both" | "session" | "list"), at its order. */
+export function sse(event: string, fn: (ev: { data: unknown }) => unknown, order: number, stream = "both"): void {
+  const on = legacy().onSse;
+  if (!on) throw new Error(`no vanilla hub for SSE ${event}`);
+  on(event, fn, { stream, order });
+}
+
+const provided: Record<string, unknown> = {};
+/**
+ * (Stage 8.2d) What a React feature lends the vanilla app (and window.__piayn): PiaynBridge.provided[name]. The
+ * vanilla side calls it through app.d/bridge.js bridgeCall(name, ...args) (missing: nothing happens).
+ */
+export function provide(name: string, value: unknown): void {
+  if (name in provided) throw new Error(`${name} provided twice`);
+  provided[name] = value;
+}
+
 export type Bridge = BridgeShell & {
   stores: Stores;
   mount: typeof mount;
   unmount: typeof unmount;
   hook: typeof hook;
+  sse: typeof sse;
+  provided: Record<string, unknown>;
   islands: () => string[];
 };
 
@@ -66,11 +85,12 @@ export function install(): Bridge {
     const ready = new Promise<void>((r) => { resolve = r; });
     shell = g.PiaynBridge = { ready, resolve, legacy: {} };
   }
-  return Object.assign(shell, { stores: stores(), mount, unmount, hook, islands: () => [...islands.keys()].sort() });
+  return Object.assign(shell, { stores: stores(), mount, unmount, hook, sse, provided, islands: () => [...islands.keys()].sort() });
 }
 
 /** Test only: unmount every island and forget the registered names. */
 export function resetBridge(): void {
   for (const el of [...roots.keys()]) unmount(el);
   islands.clear();
+  for (const k of Object.keys(provided)) delete provided[k];
 }

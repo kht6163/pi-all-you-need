@@ -168,8 +168,8 @@ window.__piayn = Object.freeze({
   get tcClose() { return tcClose; },
   // app.d/viewer.js
   get openFileViewer() { return openFileViewer; },
-  // app.d/webhooks.js
-  get loadWebhooks() { return loadWebhooks; },
-  get renderWebhooks() { return renderWebhooks; },
-  get whDraft() { return whDraft; },
+  // web/features/webhooks (React since Stage 8.2d: what it provides)
+  get loadWebhooks() { const w = window.PiaynBridge.provided && window.PiaynBridge.provided.webhooks; return w && w.load; },
+  get renderWebhooks() { const w = window.PiaynBridge.provided && window.PiaynBridge.provided.webhooks; return w && w.render; },
+  get whDraft() { const w = window.PiaynBridge.provided && window.PiaynBridge.provided.webhooks; return w && w.draft; },
 });

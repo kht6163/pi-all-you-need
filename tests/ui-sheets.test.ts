@@ -171,7 +171,7 @@ describe("keepFocus (Stage 5.5q)", () => {
     expect([at.length, at[0]! > act.indexOf("memCallsRender();"), at[0]! < act.indexOf("await api("), at[1]! > act.lastIndexOf("memCallsRender();")]).toEqual([2, true, true, true]);
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
-    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["schedules", 'keepFocus(node, "uiKey")'], ["endpoints", 'keepFocus(card, "uiKey")'], ["agent-defs", 'keepFocus(col, "uiKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["mcp", 'keepFocus($("st-mcp"), "uiKey", true)'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
+    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["schedules", 'keepFocus(node, "uiKey")'], ["agent-defs", 'keepFocus(col, "uiKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["mcp", 'keepFocus($("st-mcp"), "uiKey", true)'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
       expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
     }
   });
@@ -204,7 +204,7 @@ describe("msgLine and errLine (Stage 5.5u)", () => {
     const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
     expect(code.split('(err.code ? requestErrorText(err.code, err.message, err.params) : t(').length - 1).toBe(1);
     expect(code.split('.className = `pv-meta ${kind || ""}`.trim();').length - 1).toBe(0);
-    for (const [f2, name] of [["mcp", 'errLine(err, "mcp.failed")'], ["memory", 'errLine(err, "mem.saveFailed")'], ["webhooks", 'errLine(err, "hook.saveFailed")']]) expect([f2, publicSource(`app.d/${f2}.js`).includes(name)]).toEqual([f2, true]);
+    for (const [f2, name] of [["mcp", 'errLine(err, "mcp.failed")'], ["memory", 'errLine(err, "mem.saveFailed")']] /* (Stage 8.2d) webhooks: React's model (failed) */) expect([f2, publicSource(`app.d/${f2}.js`).includes(name)]).toEqual([f2, true]);
   });
 });
 

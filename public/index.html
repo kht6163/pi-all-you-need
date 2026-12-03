@@ -364,6 +364,8 @@
             </details>
               </div>
             </details>
+            <!-- OpenAI-compatible endpoints (Stage 4.7q, D229): drawn by React (web/features/endpoints, Stage 8.2d) -->
+            <details id="ep-card" class="card prov-custom ep-card" hidden></details>
             <div id="prov-list" class="prov-list" role="list" data-i18n-aria-label="prov.list_label"></div>
             <p id="prov-empty" class="pv-empty" hidden></p>
           </div>
@@ -540,34 +542,8 @@
           </div>
         </section>
         <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE
-             /api/webhooks[/<id>[/rotate]]); a new address / secret shows once in #swh-made; a hook is edited in its own
-             card (POST /api/webhooks/<id>, Stage 3.4x); a GitHub hook's events (#swh-events, Stage 3.4y); built by app.d/webhooks.js -->
-        <section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="settings.webhooks.lede"></p>
-            <p id="swh-off" class="pv-banner" data-i18n="hook.off" hidden></p>
-            <div id="swh-made" class="card st-card swh-made" hidden></div>
-            <ul id="swh-list" class="swh-list" data-i18n-aria-label="settings.webhooks"></ul>
-            <form id="swh-add" class="card st-card swh-add">
-              <h3 class="card-title" data-i18n="hook.addTitle"></h3>
-              <label class="field"><span class="field-label" data-i18n="hook.name"></span>
-                <input id="swh-name" class="input" type="text" maxlength="60" autocomplete="off" data-i18n-placeholder="hook.namePlaceholder"></label>
-              <label class="field"><span class="field-label" data-i18n="hook.target"></span>
-                <select id="swh-session" class="input"></select></label>
-              <label class="field"><span class="field-label" data-i18n="hook.kind"></span>
-                <select id="swh-kind" class="input"><option value="github" data-i18n="hook.kindGithub"></option><option value="generic" data-i18n="hook.kindGeneric"></option></select></label>
-              <label id="swh-events-field" class="field"><span class="field-label" data-i18n="hook.events"></span>
-                <input id="swh-events" class="input" type="text" aria-describedby="swh-events-hint" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="hook.eventsPlaceholder"></label>
-              <p id="swh-events-hint" class="field-hint" data-i18n="hook.eventsHint"></p>
-              <label class="field"><span class="field-label" data-i18n="hook.instructions"></span>
-                <textarea id="swh-instr" class="input swh-instr" rows="3" maxlength="2000" data-i18n-placeholder="hook.instructionsPlaceholder"></textarea></label>
-              <p class="field-hint" data-i18n="hook.addHint"></p>
-              <p id="swh-full" class="field-hint" hidden></p>
-              <div class="swh-actions"><button id="swh-add-ok" type="submit" class="btn btn-sm btn-primary" data-i18n="hook.add"></button></div>
-            </form>
-            <p id="swh-msg" class="pv-meta" role="status" hidden></p>
-          </div>
-        </section>
+             /api/webhooks[/<id>[/rotate]]). Drawn by React (web/features/webhooks, Stage 8.2d) the first time the tab shows -->
+        <section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden></section>
         <section id="st-general" class="st-pane" role="tabpanel" aria-labelledby="st-tab-general" tabindex="-1" hidden>
           <div class="pv-col">
             <p class="pv-lede" data-i18n="settings.general.lede"></p>

@@ -138,6 +138,24 @@ describe("Stage 8.1d: the bridge", () => {
     expect(() => B.hook("sessionMenu", 128, fn)).toThrow("no vanilla hub");
   });
 
+  test("(Stage 8.2d) sse goes to the vanilla App.onSse at its order (both streams by default); provide lends a value once, bridgeCall calls it", async () => {
+    const got: unknown[] = [];
+    const fn = () => {};
+    await withShell({ ready: Promise.resolve(), resolve() {}, legacy: { onSse: (...a: unknown[]) => got.push(a) } }, () => { B.sse("ssh", fn, 159); B.sse("x", fn, 9, "session"); });
+    expect(got).toEqual([["ssh", fn, { stream: "both", order: 159 }], ["x", fn, { stream: "session", order: 9 }]]);
+    expect(() => B.sse("ssh", fn, 159)).toThrow("no vanilla hub");
+    const f = (a: number) => a + 1;
+    B.provide("e2e:inc", f);
+    expect(() => B.provide("e2e:inc", f)).toThrow("provided twice");
+    const shell = B.install();
+    expect((shell.provided as any)["e2e:inc"]).toBe(f);
+    const src = readFileSync(join(ROOT, "public/app.d/bridge.js"), "utf8");
+    const bridgeCall = new Function("window", `${src.slice(src.indexOf("function bridgeCall("), src.indexOf("\n}\n", src.indexOf("function bridgeCall(")) + 2)}\nreturn bridgeCall;`)({ PiaynBridge: shell });
+    expect([bridgeCall("e2e:inc", 1), bridgeCall("none", 1)]).toEqual([2, undefined]);
+    B.resetBridge();
+    expect(B.install().provided).toEqual({});
+  });
+
   test("api: a test's fake, else app.js's api, else fetch (401: unauthorized)", async () => {
     setApi(async (p) => `fake ${p}`);
     expect(await api("/a")).toBe("fake /a");

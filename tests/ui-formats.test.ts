@@ -7,7 +7,10 @@
 // (the card's head and Running now's line); the same bytes as the copies before, in every language.
 // Run: bun test tests/ui-formats.test.ts
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { ROOT } from "./helpers/env.ts";
 import { fnBody, loadLib, publicSource, uiSources, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -36,7 +39,7 @@ test("one copy each: the short clock, the day names, the full date's options; MC
   const count = (s: string) => code.split(s).length - 1;
   expect([count('timeStyle: "short" }) : d.toISOString().slice(11, 16)'), count("Date.UTC(2026, 9, 4 + d)"), count('dateStyle: "medium", timeStyle: "short"')]).toEqual([1, 1, 1]);
   expect(publicSource("app.d/mcp.js")).toContain('t("mcp.toolsAt", { when: fullTime(s.tools.at) })');
-  expect(publicSource("app.d/webhooks.js")).toContain("const when = fullTime(h.lastAt);");
+  expect(readFileSync(join(ROOT, "web/features/webhooks/WebhooksPane.tsx"), "utf8")).toContain("L.webhookMeta(h, L.fullTime(h.lastAt))"); // (React since Stage 8.2d)
 });
 
 test("wfProgress: done, then at work and failed when there are; the card's head and Running now's line use it", () => {

@@ -68,6 +68,8 @@ const appFiles = () => {
 };
 /** window.__piayn's keys (its getters). */
 const KEYS = [...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\)/gm)].map((m) => m[1]!);
+/** (Stage 8.2d) The keys a React feature lends (their getter reads PiaynBridge.provided): not app declarations. */
+const PROVIDED = new Set([...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\).*PiaynBridge\.provided/gm)].map((m) => m[1]!));
 /** The names a step must not use bare: the app's top-level names (while it is a classic script) and __piayn's keys. */
 const NAMES = new Set([...appFiles().flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...KEYS]);
 
@@ -139,7 +141,7 @@ describe("e2e page code (D416)", () => {
     expect(KEYS.filter((k) => !used.has(k))).toEqual([]);
     expect([...used].filter((k) => !KEYS.includes(k))).toEqual([]);
     const declared = new Set(appFiles().filter((f) => f !== WINDOW).flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))));
-    if (declared.size) expect(KEYS.filter((k) => !declared.has(k))).toEqual([]);
+    if (declared.size) expect(KEYS.filter((k) => !declared.has(k) && !PROVIDED.has(k))).toEqual([]);
   });
 
   test("the checks see what they look for (known strings)", () => {

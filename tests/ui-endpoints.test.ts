@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, hooks, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -75,19 +75,8 @@ describe("a model's meta in the form (Stage 5.0f, D264)", () => {
   });
 });
 
-describe("app.d/endpoints.js", () => {
-  const src = publicSource("app.d/endpoints.js");
-  test("registrations: the providers tab loads the card, a language switch redraws it", () => {
-    expect(hooks(appSource(), "settingsTab").filter((h) => h.fn.includes("epLoad"))).toEqual([{ fn: '(tab) => { if (tab === "providers" && !epBusy) void epLoad(); }', order: 16 }]);
-    expect(hooks(appSource(), "relocalize").filter((h) => h.fn.includes("epRender")).map((h) => h.order)).toEqual([296]);
-  });
-  test("the shared form controls only, server strings as text, the key field a password that is never refilled", () => {
-    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|fillMarkdown|<select|createElement\("select"\)|el\("select"|el\("input"/);
-    expect(src).toContain('secret: true');
-    expect(src).toContain('d.apiKey = ""'); // gone from the page once the server has it
-    expect(src).toContain('el("div", "card pv-sub ep-form")'); // a div, not a form (no password-saving heuristics)
-    expect(src).not.toMatch(/console\.(log|info|debug)/);
-  });
+describe("app.js and the endpoints card", () => {
+  // (Stage 8.2d) the card's registrations and controls: tests/web-endpoints.test.tsx (React)
   test("the built-in provider list leaves endpoint rows to their card", () => {
     expect(appSource()).toContain('shown.filter((r) => r.kind !== "custom" && r.kind !== "endpoint")');
   });
