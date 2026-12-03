@@ -226,7 +226,7 @@ export type Attached = {
    * `list` (the registered projects: a config-shaped argument inside one is warned about; the routes give the server's in-memory one with ids, Stage 3.7j): when absent, the
    * store's protectedFolders(), then projects.json (Stage 3.7c, projectList; in-process tests).
    */
-  projects: { get: (id: string) => { id: string; path: string } | undefined; list?: () => readonly (GuardedProject & { id?: string })[] };
+  projects: { get: (id: string) => { id: string; path: string; host?: string } | undefined; list?: () => readonly (GuardedProject & { id?: string })[]; ids?: () => readonly string[] };
 };
 
 type Inst = {
@@ -510,11 +510,15 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     onChange(fn) { changeFns.add(fn); return () => changeFns.delete(fn); },
     onToolsChanged(fn) { toolFns.add(fn); return () => toolFns.delete(fn); },
     onConfigChange(fn) { configFns.add(fn); return () => configFns.delete(fn); },
-    projectIds: () => (a?.projects.list?.() ?? []).flatMap((p) => (typeof p.id === "string" ? [p.id] : [])),
+    // (wave 7.6, D391) every project's id, the SSH remote ones too (`ids`; `list` is the local folders the warnings read)
+    projectIds: () => (a?.projects.ids ? [...a.projects.ids()] : (a?.projects.list?.() ?? []).flatMap((p) => (typeof p.id === "string" ? [p.id] : []))),
     effective(pid) {
-      if (!a || !a.projects.get(pid)) return []; // (a removed project: nothing)
+      const p = a?.projects.get(pid);
+      if (!a || !p) return []; // (a removed project: nothing)
       const { store, enabled } = a;
-      return effectiveServers(store.doc(), pid, enabled()).map((e) => ({ ...e, status: self.statusOf(e.server) }));
+      // (wave 7.6, D391) a remote project's sessions get this computer's global servers too; their prompt section names
+      // where each runs (`place`; a local project's has none: its bytes stay)
+      return effectiveServers(store.doc(), pid, enabled()).map((e) => ({ ...e, status: self.statusOf(e.server), ...(p.host ? { place: "this computer" } : {}) }));
     },
     async refreshTools(id) { const i = insts.get(id); if (i?.state === "ready" && i.client) await listInst(i); },
     autoList(id, why) {

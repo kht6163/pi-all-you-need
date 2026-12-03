@@ -52,7 +52,7 @@ export type McpRouteDeps = {
   route: RouteFn; json: Json; log: Log;
   paths: { root: string; data: string; run: string; logs: string };
   extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">;
-  projects: Pick<ProjectStore, "get" | "list" | "knownIds" | "onRemoved" | "unreadable">;
+  projects: Pick<ProjectStore, "get" | "list" | "knownIds" | "onRemoved" | "unreadable"> & Partial<Pick<ProjectStore, "listAll">>;
   auth: "off" | "token";
   manager: McpManagerImpl;
   /** Sends `data` as `event: <ev>` on every open SSE stream (src/server.ts streams). */
@@ -73,8 +73,11 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   store.watch();
   const enabled = () => extensions.isEnabled(MCP_EXTENSION);
   manager.attach({ store, enabled, projects: {
-    // (a remote project, Stage 3.9b3: none — its path is not this machine's; project MCP servers are local, Q6)
-    get: (id) => { const p = projects.get(id); return p && !p.host ? { id: p.id, path: p.path } : undefined; },
+    // (wave 7.6, D391) a remote project too, with its host: its sessions get this computer's global servers (Stage
+    // 3.9b3's Q6 left it out, and with it the global servers)
+    get: (id) => { const p = projects.get(id); return p ? { id: p.id, path: p.path, ...(p.host ? { host: p.host } : {}) } : undefined; },
+    // every project's id (the agent's MCP tools sync each at the attach), the remote ones too
+    ids: () => (projects.listAll?.() ?? projects.list()).map((p) => p.id),
     // (Stage 3.7j) the in-memory list: the projects the agent_writable_file warning reads (never projects.json; Stage 6.5k:
     // no guard compares them) and the ids the agent's MCP tools sync once the store is here (a run resumed after a restart)
     list: () => projects.list().map((p) => ({ id: p.id, path: p.path, name: p.name })),
@@ -168,9 +171,14 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const doc = store.doc(), projectPaths = [...projectMap().values()];
     return Object.fromEntries(RUNTIME_NAMES.map((n) => [n, resolveRuntime(n, { env, runtimes: doc.runtimes, projectPaths })])) as McpListResponse["runtimes"];
   };
-  const projectOf = (raw: unknown): string => {
-    if (typeof raw !== "string" || !PROJECT_ID.test(raw) || !projects.get(raw) || projects.get(raw)!.host) throw refuse("mcp_no_project", "no such project"); // (remote: none, Q6)
-    return raw;
+  /**
+   * A project id of a request. `remote` (wave 7.6, D391): an SSH remote project is one too (its view, a global server
+   * turned off there); a server of its own is not made yet, so create and import take local ones only.
+   */
+  const projectOf = (raw: unknown, remote = true): string => {
+    const p = typeof raw === "string" && PROJECT_ID.test(raw) ? projects.get(raw) : undefined;
+    if (!p || (p.host && !remote)) throw refuse("mcp_no_project", "no such project");
+    return p.id;
   };
 
   /** The UI's view of a server (McpView): no secret value, no resolved path, no URL path or query. */
@@ -347,7 +355,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         const b = await body();
         const scope = b.scope ?? "global";
         if (scope !== "global" && scope !== "project") throw refuse("bad_mcp", "scope is global or project", { field: "scope" });
-        const projectId = scope === "project" ? projectOf(b.projectId) : undefined;
+        const projectId = scope === "project" ? projectOf(b.projectId, false) : undefined;
         const cands = parseImport(b.text, scope);
         if (b.apply !== true) return ok(200, { ok: true, candidates: cands.map(previewOf) });
         if (!Array.isArray(b.pick) || b.pick.some((x: unknown) => typeof x !== "string")) throw refuse("bad_mcp", "pick: the names to create", { field: "pick" });

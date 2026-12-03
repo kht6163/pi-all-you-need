@@ -470,14 +470,15 @@ export const MCP_SECTION_LINES = [
   "Do not send secrets or project content to an MCP tool unless the task needs it.",
   "An interrupted MCP call may or may not have taken effect: never rerun one without asking.",
 ];
-export type SectionServer = { name: string; unavailable?: string; instructions?: string };
+/** `place` (wave 7.6, D391; a remote project's session only): where the server runs, at the end of its line. */
+export type SectionServer = { name: string; unavailable?: string; instructions?: string; place?: string };
 /** The `mcp` section's text (undefined: no server). */
 export function mcpSectionText(servers: readonly SectionServer[], o: { deferred: boolean; only: boolean }): string | undefined {
   if (!servers.length) return undefined;
   const lines = [...MCP_SECTION_LINES];
   if (o.deferred && !o.only) lines.push("Some MCP tools are not loaded yet: find them with tool_search.");
   lines.push("MCP servers:");
-  for (const s of servers) lines.push(`- ${s.name} (tools ${toolPrefix(s.name)}*)${s.unavailable ? ` (unavailable: ${s.unavailable})` : ""}`);
+  for (const s of servers) lines.push(`- ${s.name} (tools ${toolPrefix(s.name)}*)${s.unavailable ? ` (unavailable: ${s.unavailable})` : ""}${s.place ? ` (${s.place})` : ""}`);
   for (const s of servers) {
     if (!s.instructions) continue;
     lines.push(`<mcp-server-instructions server="${attribute(s.name)}">\n${unfence(maskClip(s.instructions, MCP_INSTRUCTIONS_CHARS, { ...CLIPPED, exec: true }), "mcp-server-instructions")}\n</mcp-server-instructions>`);
@@ -488,7 +489,11 @@ export function mcpSectionText(servers: readonly SectionServer[], o: { deferred:
 // ---- the agent side's runtime (§5.1, §5.4)
 
 /** A server the manager says a project gets (config.ts effectiveServers), with its config state (statusOf). */
-export type McpEffectiveServer = { server: McpServer; source: "global" | "project"; status: McpConfigStatus };
+export type McpEffectiveServer = {
+  server: McpServer; source: "global" | "project"; status: McpConfigStatus;
+  /** (wave 7.6, D391) Where it runs, for a remote project's prompt section ("this computer"); none for a local project. */
+  place?: string;
+};
 /** A server's cached tools/list (maskExecDeep'd definitions) and its initialize instructions (exec-masked). */
 export type McpCachedTools = { tools: unknown[]; at: number; instructions?: string };
 /**
@@ -512,7 +517,7 @@ type Entry = { serverId: string; serverName: string; original: string; scope: Mc
 type ProjectState = {
   ext?: any; sig: string; dirty: boolean; installs: number;
   index: Map<string, Entry>;
-  servers: { id: string; name: string; instructions: boolean; maskPatterns: boolean }[];
+  servers: { id: string; name: string; instructions: boolean; maskPatterns: boolean; place?: string }[];
   deferred: boolean;
 };
 /** Every string in a JSON value with the secret patterns masked (maskSecrets). */
@@ -672,7 +677,7 @@ export function createMcpTools(o: {
     const built: Built[] = [];
     const defer: DeferInput = [];
     let total = 0;
-    for (const { server } of eff) {
+    for (const { server, place } of eff) {
       const cached = source.cachedTools(server.id);
       const defs = (Array.isArray(cached?.tools) ? cached!.tools : []).slice(0, MCP_TOOLS_PER_SERVER) as any[];
       if (Array.isArray(cached?.tools) && cached!.tools.length > MCP_TOOLS_PER_SERVER) o.log(`mcp ${server.id} (${server.name}): ${cached!.tools.length} tools, the first ${MCP_TOOLS_PER_SERVER} offered`);
@@ -706,7 +711,7 @@ export function createMcpTools(o: {
       }
       if (mine.tools.length) {
         defer.push(mine);
-        st.servers.push({ id: server.id, name: server.name, instructions: server.instructions, maskPatterns: server.maskPatterns });
+        st.servers.push({ id: server.id, name: server.name, instructions: server.instructions, maskPatterns: server.maskPatterns, ...(place ? { place } : {}) });
       }
     }
     const plan = deferPlan(defer);
@@ -757,7 +762,7 @@ export function createMcpTools(o: {
         const bad = source.instancesOf(s.id).find((i) => i.state === "broken" || (i.state === "error" && !i.closed && !i.autoList));
         const cached = s.instructions ? source.cachedTools(s.id)?.instructions : undefined;
         const instructions = cached && s.maskPatterns ? maskSecrets(cached).text : cached; // (exec-masked in the cache)
-        return { name: s.name, ...(bad ? { unavailable: bad.state === "broken" ? "broken" : bad.error?.code ?? "error" } : {}), ...(instructions ? { instructions } : {}) };
+        return { name: s.name, ...(bad ? { unavailable: bad.state === "broken" ? "broken" : bad.error?.code ?? "error" } : {}), ...(instructions ? { instructions } : {}), ...(s.place ? { place: s.place } : {}) };
       }), { deferred: st.deferred, only: o2.only });
     },
     /** Code mode namespaces (§5.8): one per server with tools in any project. */
