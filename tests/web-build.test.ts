@@ -20,11 +20,15 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * build's entry with its modulepreload chunks) and the page itself (KB = 1024 bytes). Measured at Stage 8.1b: 507.4 KB
  * before the web build (app.js 241.5, lib.js 111.5, app.css 69.4, ko dictionary 64.7, page 17.3, i18n.js 2.6, theme.js
  * 0.3); the web build may add WEB_FIRST_KB (React with react-dom and zustand: 65.2 in this file's fixture). While the frontend moves to React the
- * total may not grow past this; the goal once it has moved (wave 8.8) is FIRST_SCREEN_GOAL_KB.
+ * total may not grow past this; the goal once it has moved (wave 8.8) is FIRST_SCREEN_GOAL_KB. Stage 8.3x (integrator):
+ * after wave 8.2 the total was 534.9 KB and the web build's first JS 91.7 KB. The parts on the first screen (chips,
+ * the sidebar, the transcript, the composer) move to React next, so the web build's first JS grows while app.js
+ * shrinks by more: WEB_FIRST_KB is now the goal's JS (200), and FIRST_SCREEN_KB comes down to 560 so the total keeps
+ * shrinking.
  */
-export const FIRST_SCREEN_KB = 620;
+export const FIRST_SCREEN_KB = 560;
 /** The web build's own first-screen JS (entry + its static chunks), gzip KB. */
-export const WEB_FIRST_KB = 100;
+export const WEB_FIRST_KB = 200;
 /** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 32, page) the first screen's goal, gzip KB. */
 export const FIRST_SCREEN_GOAL_KB = 280;
 
