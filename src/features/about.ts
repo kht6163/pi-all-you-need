@@ -31,9 +31,11 @@ export type AboutRouteDeps = {
   restart: () => void;
   /** /api/me's `cache` (Stage 4.3d, D206; src/device-cache.ts): the build, the owner, whether tabs may keep sessions on the device. */
   cache: () => DeviceCacheInfo;
+  /** (Stage 8.1b, D414) /api/me's `webBuild`: whether this server's web build is its sources' (src/web-build.ts), why not. */
+  webBuild: () => { ok: boolean; error?: string };
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, cache }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, cache, webBuild }: AboutRouteDeps): void {
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -60,6 +62,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
       },
       providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
       cache: cache(),
+      webBuild: webBuild(),
     }));
   });
   // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).

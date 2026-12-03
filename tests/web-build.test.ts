@@ -1,0 +1,274 @@
+// Stage 8.1b (D414): the web build (src/web-build.ts) and how src/static.ts serves it. The checkout's own build, a
+// fixture checkout (React, zustand, a lazy chunk, features, web/lib) for the chunks, the virtual module and the lib IIFE,
+// the cache (reuse, one build under the lock, a stale lock, a failed build served by the last good one, pruning), the
+// page's tags, the lints (no eval / new Function in the output; no HTML-parsing props or calls in web/; no inline script
+// or style on the page) and the first screen's size budget.
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import { loadStatic } from "../src/static.ts";
+import { vendorPackages } from "../src/vendor.ts";
+import { buildWeb, featureEntries, KEEP, webBundle, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { ROOT, tmpHome } from "./helpers/env.ts";
+import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
+
+/**
+ * The first screen's size budget, gzip (level 9) KB: every asset the page names (its scripts, stylesheet and the web
+ * build's entry with its modulepreload chunks) and the page itself (KB = 1024 bytes). Measured at Stage 8.1b: 507.4 KB
+ * before the web build (app.js 241.5, lib.js 111.5, app.css 69.4, ko dictionary 64.7, page 17.3, i18n.js 2.6, theme.js
+ * 0.3); the web build may add WEB_FIRST_KB (React with react-dom and zustand: 65.2 in this file's fixture). While the frontend moves to React the
+ * total may not grow past this; the goal once it has moved (wave 8.8) is FIRST_SCREEN_GOAL_KB.
+ */
+export const FIRST_SCREEN_KB = 620;
+/** The web build's own first-screen JS (entry + its static chunks), gzip KB. */
+export const WEB_FIRST_KB = 100;
+/** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 32, page) the first screen's goal, gzip KB. */
+export const FIRST_SCREEN_GOAL_KB = 280;
+
+const gz = (b: Uint8Array) => Bun.gzipSync(b, { level: 9 }).length;
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+const write = (root: string, rel: string, s: string) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), s); };
+
+/** A checkout with web/ only (node_modules linked to the real one's). */
+function fixture(root: string): string {
+  mkdirSync(root, { recursive: true });
+  symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"));
+  write(root, "web/main.tsx", `import "virtual:features";
+import { createRoot } from "react-dom/client";
+import { createStore } from "zustand/vanilla";
+const store = createStore(() => ({ n: 1 }));
+export function show(el: HTMLElement) { createRoot(el).render(<b>{store.getState().n}</b>); return import("./lazy.tsx"); }
+`);
+  write(root, "web/lazy.tsx", `import { useState } from "react";\nexport function Lazy() { const [n] = useState(0); return <i>{n}</i>; }\n`);
+  for (const n of ["b", "a9", "A", "a10"]) write(root, `web/features/${n}/index.ts`, `console.log("feat-${n}");\n`);
+  write(root, "web/features/.hidden/index.ts", `console.log("feat-hidden");\n`);
+  mkdirSync(join(root, "web/features/empty"), { recursive: true });
+  write(root, "web/lib/index.ts", `export const one = 1;\nexport function two(): number { return 2; }\n`);
+  return root;
+}
+
+describe("buildWeb", () => {
+  const base = tmpHome("piayn-web-build-");
+  const fx = fixture(join(base, "fx"));
+  let b: WebBundle;
+  test("the fixture: an ESM entry named by its hash, React in a chunk it preloads, the lazy chunk not preloaded; features in byte order", async () => {
+    b = await buildWeb(fx);
+    expect(b.hash).toBe(webSourceHash(fx));
+    expect(b.hash).toMatch(/^[0-9a-f]{24}$/);
+    expect(b.main).toMatch(/^main-[0-9a-z]+\.js$/);
+    const names = b.files.map((f) => f.name);
+    expect(names.every((n) => /^[\w-]+-[0-9a-z]+\.js$/.test(n))).toBe(true);
+    expect(b.preload.length).toBe(1); // react, shared by the entry and the lazy chunk
+    const files = new Map(b.files.map((f) => [f.name, text(f.body)]));
+    expect(files.get(b.preload[0]!)).toContain("useState");
+    expect(names.length).toBe(3); // entry, react's chunk, the lazy chunk
+    const main = files.get(b.main)!;
+    expect(featureEntries(fx).map((f) => f.split("/").at(-2))).toEqual(["A", "a10", "a9", "b"]);
+    const at = ["A", "a10", "a9", "b"].map((n) => main.indexOf(`feat-${n}`));
+    expect([at.every((i) => i >= 0), [...at].sort((x, y) => x - y)]).toEqual([true, at]);
+    expect(main.includes("feat-hidden")).toBe(false);
+    expect(b.css).toEqual([]);
+  });
+  test("web/lib/index.ts: a classic IIFE that makes window.PiaynLib", () => {
+    const ctx: any = {};
+    runInNewContext(text(b.lib!.body), ctx);
+    expect([b.lib!.name, ctx.PiaynLib.one, ctx.PiaynLib.two(), /^\s*import|export\s*\{/.test(text(b.lib!.body))]).toEqual(["lib.js", 1, 2, false]);
+  });
+  test("no eval or new Function in the output (React's production build with it); no web/lib: no lib.js", async () => {
+    const own = await buildWeb(ROOT);
+    for (const f of [...b.files, b.lib!, ...own.files]) expect([f.name, /\beval\s*\(|\bnew\s+Function\s*\(|\bFunction\s*\(\s*["'`]/.test(text(f.body))]).toEqual([f.name, false]);
+    expect(own.lib === undefined).toBe(!existsSync(join(ROOT, "web/lib/index.ts")));
+    expect(own.main).toMatch(/^main-[0-9a-z]+\.js$/);
+  });
+  test("the source hash: same sources same hash; any file under web/ or src/shared/ changes it, dot files do not", () => {
+    const h = webSourceHash(fx);
+    write(fx, "web/.swp", "x");
+    expect(webSourceHash(fx)).toBe(h);
+    write(fx, "src/shared/a.ts", "export type A = 1;\n");
+    const h2 = webSourceHash(fx);
+    expect(h2).not.toBe(h);
+    write(fx, "web/lazy.tsx", readFileSync(join(fx, "web/lazy.tsx"), "utf8") + "\n");
+    expect(webSourceHash(fx)).not.toBe(h2);
+  });
+  test("licenses: the bundled packages (react, react-dom with scheduler, zustand) are in /vendor/NOTICES.txt's list", () => {
+    const names = vendorPackages().map((p) => p.name);
+    expect(names).toEqual(expect.arrayContaining(["react", "react-dom", "scheduler", "zustand"]));
+  });
+});
+
+describe("webBundle: the cache", () => {
+  const base = tmpHome("piayn-web-cache-");
+  const fx = fixture(join(base, "fx"));
+  const cache = join(base, "cache");
+  test("built once, then read from the cache with its gzip and br written next to each file; the `last` file names it", async () => {
+    const lines: string[] = [];
+    const r1 = await webBundle({ root: fx, cacheRoot: cache, log: (l) => lines.push(l) });
+    expect([r1.ok, r1.from, lines.some((l) => l.startsWith(`web: built ${r1.bundle!.hash} in `))]).toEqual([true, "build", true]);
+    await r1.compressed;
+    const dir = join(cache, r1.bundle!.hash);
+    for (const f of [...r1.bundle!.files, r1.bundle!.lib!]) {
+      expect(new Uint8Array(gunzipSync(readFileSync(join(dir, `${f.name}.gz`))))).toEqual(f.body);
+      expect(existsSync(join(dir, `${f.name}.br`))).toBe(true);
+    }
+    expect(readFileSync(join(cache, "last"), "utf8")).toBe(r1.bundle!.hash);
+    const r2 = await webBundle({ root: fx, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
+    expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.lib!.br]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true]);
+    expect(readdirSync(cache).filter((n) => n.startsWith(".") || n.endsWith(".lock"))).toEqual([]);
+  });
+  test("two at once: one builds under the lock, the other waits and reads its folder; a lock whose process is gone is taken over", async () => {
+    write(fx, "web/features/c/index.ts", `console.log("feat-c");\n`);
+    let builds = 0;
+    const build = async (root: string, hash: string) => { builds++; await Bun.sleep(150); return buildWeb(root, hash); };
+    const [a, b] = await Promise.all([webBundle({ root: fx, cacheRoot: cache, build }), webBundle({ root: fx, cacheRoot: cache, build })]);
+    expect([builds, [a.from, b.from].sort(), a.bundle!.main === b.bundle!.main]).toEqual([1, ["build", "cache"], true]);
+    write(fx, "web/features/d/index.ts", `console.log("feat-d");\n`);
+    writeFileSync(join(cache, `${webSourceHash(fx)}.lock`), "999999999");
+    const c = await webBundle({ root: fx, cacheRoot: cache });
+    expect([c.from, existsSync(join(cache, `${c.bundle!.hash}.lock`))]).toEqual(["build", false]);
+  });
+  test("a failed build: logged, the last good bundle served (ok false, its error); with no good one, none", async () => {
+    const good = (await webBundle({ root: fx, cacheRoot: cache })).bundle!;
+    const was = readFileSync(join(fx, "web/lazy.tsx"), "utf8");
+    write(fx, "web/lazy.tsx", "export const = ;\n");
+    const lines: string[] = [];
+    const r = await webBundle({ root: fx, cacheRoot: cache, log: (l) => lines.push(l) });
+    expect([r.ok, r.from, r.bundle?.main, r.bundle?.hash, typeof r.error, r.error!.length > 0]).toEqual([false, "last", good.main, good.hash, "string", true]);
+    const web = lines.filter((l) => l.startsWith("web: "));
+    expect([web.length, web[0]!.startsWith("web: the build failed: "), web[1]]).toEqual([2, true, `web: serving the last good build (${good.hash})`]);
+    const none = await webBundle({ root: fx, cacheRoot: join(base, "cache2") });
+    expect([none.ok, none.from, none.bundle]).toEqual([false, "none", undefined]);
+    write(fx, "web/lazy.tsx", was);
+  });
+  test("the newest KEEP folders stay; older ones and stale temporary folders go", async () => {
+    const old = (h: number) => new Date(Date.now() - h * 3_600_000);
+    for (let i = 0; i < 4; i++) { const d = join(cache, `${String(i).repeat(24)}`); mkdirSync(d, { recursive: true }); utimesSync(d, old(10 + i), old(10 + i)); }
+    const tmp = join(cache, ".tmp-x"); mkdirSync(tmp); utimesSync(tmp, old(2), old(2));
+    write(fx, "web/features/e/index.ts", `console.log("feat-e");\n`);
+    const r = await webBundle({ root: fx, cacheRoot: cache });
+    const dirs = readdirSync(cache).filter((n) => statSync(join(cache, n)).isDirectory());
+    expect(dirs.length).toBe(KEEP);
+    expect(dirs).toContain(r.bundle!.hash);
+    expect(dirs.some((n) => n.startsWith("0000") || n.startsWith("3333") || n.startsWith("."))).toBe(false);
+  });
+  test("no web/main.tsx: no bundle, nothing to say", async () => {
+    const r = await webBundle({ root: join(base, "nothing"), cacheRoot: cache });
+    expect([r.ok, r.from, r.bundle]).toEqual([true, "none", undefined]);
+  });
+});
+
+describe("src/static.ts with a web build", () => {
+  const base = tmpHome("piayn-web-static-");
+  const fx = fixture(join(base, "fx"));
+  const req = (p: string, h: Record<string, string> = {}) => new Request(`http://x${p}`, { headers: h });
+  test("the page names the entry as a module after app.js, a modulepreload per static chunk; the files are immutable, their compressed forms the cache's; lib.js is web/lib's", async () => {
+    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    await r.compressed;
+    const b = r.bundle!;
+    const serve = loadStatic(join(ROOT, "public"), { web: b });
+    const page = await serve(req("/"), "/")!.text();
+    const tail = page.slice(page.indexOf('<script src="/assets/app.'));
+    expect(tail.split("\n").slice(1, 3)).toEqual([`<link rel="modulepreload" href="/assets/web/${b.preload[0]}">`, `<script type="module" src="/assets/web/${b.main}"></script>`]);
+    const m = serve(req(`/assets/web/${b.main}`, { "accept-encoding": "gzip" }), `/assets/web/${b.main}`)!;
+    expect([m.status, m.headers.get("cache-control"), m.headers.get("content-type"), m.headers.get("content-encoding")]).toEqual([200, "public, max-age=31536000, immutable", "text/javascript; charset=utf-8", "gzip"]);
+    expect(new Uint8Array(await m.arrayBuffer())).toEqual(b.files.find((f) => f.name === b.main)!.gz!);
+    const lib = /<script src="(\/assets\/lib\.[0-9a-f]{12}\.js)" defer>/.exec(page)![1]!;
+    expect(new Uint8Array(await serve(req(lib), lib)!.arrayBuffer())).toEqual(b.lib!.body);
+    expect(serve(req("/assets/web/nope.js"), "/assets/web/nope.js")).toBeUndefined();
+  });
+  test("without a build: the line is gone, no module script; a template without the line refuses a build", async () => {
+    const page = await loadStatic(join(ROOT, "public"))(req("/"), "/")!.text();
+    expect([page.includes("{{"), page.includes('type="module"'), page.includes("modulepreload")]).toEqual([false, false, false]);
+    const pub = join(base, "pub");
+    mkdirSync(pub);
+    for (const f of readdirSync(join(ROOT, "public"))) symlinkSync(join(ROOT, "public", f), join(pub, f));
+    const { unlinkSync } = await import("node:fs");
+    unlinkSync(join(pub, "index.html"));
+    writeFileSync(join(pub, "index.html"), readFileSync(join(ROOT, "public/index.html"), "utf8").replace("{{WEB_MODULES}}\n", ""));
+    const b: WebBundle = { hash: "x", files: [{ name: "main-a.js", body: new Uint8Array() }], main: "main-a.js", preload: [], css: [] };
+    expect(() => loadStatic(pub, { web: b })).toThrow("no {{WEB_MODULES}} line");
+  });
+});
+
+/** The HTML-parsing and code-from-text uses in a web/ source (TypeScript's AST: comments and strings are not code). */
+export function forbiddenIn(file: string, src: string): string[] {
+  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const out: string[] = [];
+  const HTML = new Set(["dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML", "createContextualFragment", "srcdoc"]);
+  const visit = (n: ts.Node) => {
+    if ((ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) && HTML.has(n.text)) out.push(n.text);
+    if (ts.isStringLiteral(n) && HTML.has(n.text) && n.parent && (ts.isElementAccessExpression(n.parent) || ts.isPropertyAssignment(n.parent))) out.push(n.text);
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "eval") out.push("eval");
+    if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && ts.isIdentifier(n.expression) && n.expression.text === "Function") out.push("Function");
+    if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n)) {
+      const tag = (ts.isJsxElement(n) ? n.openingElement : n).tagName.getText(sf);
+      if (tag === "script" || tag === "style") out.push(`<${tag}>`);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+describe("lints", () => {
+  test("web/: no HTML parsing (dangerouslySetInnerHTML, innerHTML, ...), no eval / Function, no <script> / <style> elements", () => {
+    expect(forbiddenIn("x.tsx", `const a = <div dangerouslySetInnerHTML={{ __html: s }} />; el.innerHTML = s; el["outerHTML"]; eval(s); new Function(s); const b = <style>{css}</style>;
+      // innerHTML in a comment
+      const ok = "innerHTML is a word";`)).toEqual(["dangerouslySetInnerHTML", "innerHTML", "outerHTML", "eval", "Function", "<style>"]);
+    const files: string[] = [];
+    const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(n)) files.push(p); } };
+    walk(join(ROOT, "web"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect([f, forbiddenIn(f, readFileSync(f, "utf8"))]).toEqual([f, []]);
+  });
+  test("the pages: every <script> loads a file (no inline script), no <style>, no style attribute", async () => {
+    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
+    for (const lang of ["ko", "en", "ja", "zh-CN"]) {
+      const page = await serve(new Request("http://x/", { headers: { cookie: `piayn-lang=${lang}` } }), "/")!.text();
+      const scripts = [...page.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
+      expect([lang, scripts.length > 0, scripts.every((s) => /\bsrc="\/assets\//.test(s)), [...page.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].every((m) => m[1] === "")]).toEqual([lang, true, true, true]);
+      expect([lang, /<style\b/i.test(page), /\sstyle="/i.test(page)]).toEqual([lang, false, false]);
+      if (r.bundle) expect(page).toContain(`<script type="module" src="/assets/web/${r.bundle.main}"></script>`);
+    }
+  });
+});
+
+describe("a server", () => {
+  const home = tmpHome("piayn-web-srv-");
+  test("serves the checkout's build (the test cache's), names it on the page; /api/me says webBuild ok", async () => {
+    const s = await startServer({ home });
+    try {
+      const page = await (await fetch(`${s.base}/`)).text();
+      const main = /<script type="module" src="(\/assets\/web\/main-[0-9a-z]+\.js)"><\/script>/.exec(page)?.[1];
+      expect(typeof main).toBe("string");
+      const r = await fetch(`${s.base}${main}`);
+      expect([r.status, r.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
+      await r.arrayBuffer();
+      expect((await (await fetch(`${s.base}/api/me`)).json()).webBuild).toEqual({ ok: true });
+    } finally {
+      await s.stop();
+    }
+  });
+});
+
+describe("the first screen's size budget (gzip)", () => {
+  const base = tmpHome("piayn-web-size-");
+  test(`the page and what it names: at most ${FIRST_SCREEN_KB} KB; the web build's own first JS at most ${WEB_FIRST_KB} KB, React's fixture too`, async () => {
+    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    expect(r.ok).toBe(true);
+    const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
+    const page = await serve(new Request("http://x/"), "/")!.text();
+    let total = gz(new TextEncoder().encode(page));
+    for (const [, url] of page.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) total += gz(new Uint8Array(await serve(new Request(`http://x${url}`), url!)!.arrayBuffer()));
+    const first = (b: WebBundle) => [b.main, ...b.preload].reduce((s, n) => s + gz(b.files.find((f) => f.name === n)!.body), 0);
+    const fx = await buildWeb(fixture(join(base, "fx")));
+    const kb = (n: number) => Math.round(n / 102.4) / 10;
+    console.log(`first screen ${kb(total)} KB gzip (budget ${FIRST_SCREEN_KB}, goal ${FIRST_SCREEN_GOAL_KB}); web first JS ${kb(r.bundle ? first(r.bundle) : 0)} KB, React fixture ${kb(first(fx))} KB (budget ${WEB_FIRST_KB})`);
+    expect(total).toBeLessThanOrEqual(FIRST_SCREEN_KB * 1024);
+    expect(r.bundle ? first(r.bundle) : 0).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
+    expect(first(fx)).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
+  });
+});

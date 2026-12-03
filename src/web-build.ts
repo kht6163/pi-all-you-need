@@ -1,0 +1,290 @@
+// The React frontend's build (Stage 8.1b, D414): the server bundles web/ in-process with Bun.build when it starts, and
+// serves what it built until it ends (pinned, like the SSH helper bundle, D172: a project at the piayn checkout that
+// edits web/ changes nothing on screen before a restart). Nothing built is committed.
+//   (1) web/main.tsx: ESM for the browser, split into chunks, minified, files named <name>-<hash>.js, NODE_ENV
+//       "production". The page loads it as a module after app.js (src/static.ts, index.html's {{WEB_MODULES}} line),
+//       with a modulepreload for each chunk it imports statically.
+//   (2) web/lib/index.ts, when there is one: a classic IIFE that makes window.PiaynLib (the module's default export, or
+//       a plain object of its named exports). src/static.ts serves it as lib.js in place of public/lib.js + lib.d/.
+//   The virtual module "virtual:features" imports every web/features/<name>/index.ts, names in byte order (as
+//   src/static.ts fragmentFiles orders fragments): a new feature adds its folder and edits no list.
+// The cache: <cache root>/<source hash>/ holds the built files, their .gz (9) and .br (11) and manifest.json; the cache
+// root is PIAYN_WEB_CACHE when set (the test runs: scripts/test-run.ts builds once, tests/helpers/server.ts serverEnv
+// names the folder), else $PIAYN_HOME/data/cache/web. The source hash covers web/**, src/shared/**, this file, bun.lock
+// and Bun's version: a restart with the same sources reads the folder (ms) and its compressed forms are already made
+// (no first-request wait after a restart). A folder is made once, under a lock file (a server that finds another
+// process making it waits for it), in a temporary folder renamed into place; the newest KEEP folders are kept.
+// A failed build is logged; the last good bundle of the cache (its `last` file) is served then, or none (the page
+// without its modules: the plain scripts still run). /api/me says which (`webBuild`).
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { brotliCompress, constants as zc, gzip } from "node:zlib";
+import type { BunPlugin } from "bun";
+import { errLine } from "./mask.ts";
+
+/** One built file: its name (hashed already: "main-h3zrq4e0.js"; "lib.js" for (2)), its bytes and compressed forms. */
+export type WebFile = { name: string; body: Uint8Array; gz?: Uint8Array; br?: Uint8Array };
+/** A bundle: the files, the entry, the chunks it imports statically (modulepreload), its stylesheets, (2) when built. */
+export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: string[]; lib?: WebFile };
+/** What the server serves: the bundle (absent when none could be built or read), whether this source built, why not. */
+export type WebBuild = { ok: boolean; error?: string; bundle?: WebBundle; from: "cache" | "build" | "last" | "none"; ms: number; compressed: Promise<void> };
+
+/** Changes when this file's output changes in a way the hash of its own bytes would not show (it is hashed too). */
+const BUILD_MARK = "web1";
+/** Cache folders kept (the newest by use). */
+export const KEEP = 3;
+/** How long a server waits for another process making the same folder, ms. */
+const LOCK_WAIT_MS = 120_000;
+
+/** Every file under `dir` (relative to `root`), dot files and node_modules left out, sorted by bytes. */
+function filesUnder(root: string, dir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    let names: string[];
+    try { names = readdirSync(d); } catch { return; }
+    for (const n of names) {
+      if (n.startsWith(".") || n === "node_modules") continue;
+      const p = join(d, n);
+      const st = statSync(p, { throwIfNoEntry: false });
+      if (st?.isDirectory()) walk(p);
+      else if (st?.isFile()) out.push(relative(root, p));
+    }
+  };
+  walk(join(root, dir));
+  return out.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+}
+
+/** The source hash (24 hex) of checkout `root`'s web build: web/**, src/shared/**, this file, bun.lock, Bun's version. */
+export function webSourceHash(root: string): string {
+  const h = createHash("sha256").update(`${BUILD_MARK}\0${Bun.version}\0`);
+  h.update(readFileSync(import.meta.path)).update("\0");
+  for (const f of ["bun.lock"]) if (existsSync(join(root, f))) h.update(f).update("\0").update(readFileSync(join(root, f))).update("\0");
+  for (const f of [...filesUnder(root, "web"), ...filesUnder(root, join("src", "shared"))]) {
+    const b = readFileSync(join(root, f));
+    h.update(`${f}\0${b.length}\0`).update(b);
+  }
+  return h.digest("hex").slice(0, 24);
+}
+
+/** The web/features/<name>/index.ts files of `root`, names in byte order (the "virtual:features" module's imports). */
+export function featureEntries(root: string): string[] {
+  const dir = join(root, "web", "features");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((n) => !n.startsWith(".") && existsSync(join(dir, n, "index.ts")))
+    .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((n) => join(dir, n, "index.ts"));
+}
+
+/** The Bun plugin of the virtual modules: "virtual:features" and (2)'s entry "piayn:lib-entry". Also for a test's Bun.plugin. */
+export function webPlugin(root: string): BunPlugin {
+  return {
+    name: "piayn-web",
+    setup(b) {
+      b.onResolve({ filter: /^virtual:features$/ }, () => ({ path: "features", namespace: "piayn-virtual" }));
+      b.onResolve({ filter: /^piayn:lib-entry$/ }, () => ({ path: "lib-entry", namespace: "piayn-virtual" }));
+      b.onLoad({ filter: /.*/, namespace: "piayn-virtual" }, (a) => ({
+        loader: "js",
+        contents: a.path === "features"
+          ? featureEntries(root).map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n"
+          : `import * as m from ${JSON.stringify(join(root, "web", "lib", "index.ts"))};\nglobalThis.PiaynLib = m.default ?? { ...m };\n`,
+      }));
+    },
+  };
+}
+
+/** A failed build's error, masked whole and cut (its first three messages: Bun.build throws an AggregateError). */
+const errText = (e: any) => errLine(Array.isArray(e?.errors) && e.errors.length ? e.errors.slice(0, 3).map(String).join("; ") : e, 600);
+
+/** The chunks `entry` imports statically, transitively (not itself, not the dynamic ones), in first-seen order. */
+function staticChunks(entry: string, text: Map<string, string>): string[] {
+  const scan = new Bun.Transpiler({ loader: "js" });
+  const seen = new Set<string>([entry]);
+  const out: string[] = [];
+  const visit = (name: string) => {
+    for (const i of scan.scanImports(text.get(name) ?? "")) {
+      if (i.kind !== "import-statement") continue;
+      const n = i.path.replace(/^\.\//, "");
+      if (seen.has(n) || !text.has(n)) continue;
+      seen.add(n);
+      out.push(n);
+      visit(n);
+    }
+  };
+  visit(entry);
+  return out;
+}
+
+/** Builds checkout `root`'s web/ in memory (no compressed forms). Throws when a build fails. */
+export async function buildWeb(root: string, hash = webSourceHash(root)): Promise<WebBundle> {
+  const plugins = [webPlugin(root)];
+  const define = { "process.env.NODE_ENV": '"production"' };
+  const built = await Bun.build({ entrypoints: [join(root, "web", "main.tsx")], splitting: true, format: "esm", target: "browser", minify: true, naming: "[name]-[hash].[ext]", define, plugins });
+  if (!built.success) throw new Error(built.logs.map(String).join("; ") || "the build failed");
+  const files: WebFile[] = [];
+  const text = new Map<string, string>();
+  let main = "";
+  for (const o of built.outputs) {
+    const name = o.path.replace(/^\.\//, "");
+    if (name.includes("/") || !/^[\w.-]+$/.test(name)) throw new Error(`unexpected output name ${o.path}`);
+    const body = new Uint8Array(await o.arrayBuffer());
+    files.push({ name, body });
+    if (name.endsWith(".js")) text.set(name, new TextDecoder().decode(body));
+    if (o.kind === "entry-point" && name.endsWith(".js")) main = name;
+  }
+  if (!main) throw new Error("no entry in the build's output");
+  const css = files.filter((f) => f.name.endsWith(".css")).map((f) => f.name);
+  let lib: WebFile | undefined;
+  if (existsSync(join(root, "web", "lib", "index.ts"))) {
+    const l = await Bun.build({ entrypoints: ["piayn:lib-entry"], format: "iife", target: "browser", minify: true, define, plugins });
+    if (!l.success) throw new Error(l.logs.map(String).join("; ") || "the lib build failed");
+    lib = { name: "lib.js", body: new Uint8Array(await l.outputs[0]!.arrayBuffer()) };
+  }
+  return { hash, files, main, preload: staticChunks(main, text), css, lib };
+}
+
+type Manifest = { v: 1; hash: string; main: string; preload: string[]; css: string[]; files: string[]; lib: boolean };
+
+/** Reads the cache folder `dir` (undefined when it is not a whole one). Its compressed forms as far as they are made. */
+function readCached(dir: string): WebBundle | undefined {
+  try {
+    const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
+    if (m.v !== 1) return undefined;
+    const read = (name: string): WebFile => {
+      const f: WebFile = { name, body: new Uint8Array(readFileSync(join(dir, name))) };
+      for (const z of ["gz", "br"] as const) if (existsSync(join(dir, `${name}.${z}`))) f[z] = new Uint8Array(readFileSync(join(dir, `${name}.${z}`)));
+      return f;
+    };
+    const now = new Date();
+    try { utimesSync(dir, now, now); } catch {} // (in use: pruned last)
+    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: m.css, lib: m.lib ? read("lib.js") : undefined };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Writes `b` as cache folder `dir` (a temporary folder renamed into place; a folder there already wins). */
+function writeCached(cacheRoot: string, dir: string, b: WebBundle): void {
+  const tmp = join(cacheRoot, `.tmp-${b.hash}-${process.pid}-${randomBytes(4).toString("hex")}`);
+  try {
+    mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    for (const f of [...b.files, ...(b.lib ? [b.lib] : [])]) writeFileSync(join(tmp, f.name), f.body);
+    const m: Manifest = { v: 1, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib };
+    writeFileSync(join(tmp, "manifest.json"), JSON.stringify(m));
+    try { renameSync(tmp, dir); } catch { /* another process put it there first */ }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** The bundle's files without a compressed form get them (zlib's thread pool), each written next to its file. */
+async function compressMissing(dir: string, b: WebBundle): Promise<void> {
+  const z = (f: (cb: (e: Error | null, out: Buffer) => void) => void) => new Promise<Uint8Array | undefined>((done) => f((e, out) => done(e ? undefined : new Uint8Array(out))));
+  const put = (name: string, bytes: Uint8Array) => {
+    const tmp = join(dir, `.${name}.${process.pid}.tmp`);
+    try { writeFileSync(tmp, bytes); renameSync(tmp, join(dir, name)); } catch { rmSync(tmp, { force: true }); }
+  };
+  for (const f of [...b.files, ...(b.lib ? [b.lib] : [])]) {
+    if (!f.gz) { const g = await z((cb) => gzip(f.body, { level: 9 }, cb)); if (g && !f.gz) { f.gz = g; put(`${f.name}.gz`, g); } }
+    if (!f.br) { const r = await z((cb) => brotliCompress(f.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }, cb)); if (r && !f.br) { f.br = r; put(`${f.name}.br`, r); } }
+  }
+}
+
+/** Keeps the newest KEEP cache folders (and `keep`); removes the others and temporary folders over an hour old. */
+function prune(cacheRoot: string, keep: string): void {
+  let names: string[];
+  try { names = readdirSync(cacheRoot); } catch { return; }
+  const hour = Date.now() - 3_600_000;
+  const dirs: { n: string; t: number }[] = [];
+  for (const n of names) {
+    const st = statSync(join(cacheRoot, n), { throwIfNoEntry: false });
+    if (!st?.isDirectory()) continue;
+    if (n.startsWith(".tmp-")) { if (st.mtimeMs < hour) rmSync(join(cacheRoot, n), { recursive: true, force: true }); continue; }
+    if (/^[0-9a-f]{24}$/.test(n)) dirs.push({ n, t: st.mtimeMs });
+  }
+  dirs.sort((a, b) => b.t - a.t);
+  for (const d of dirs.slice(KEEP)) if (d.n !== keep) rmSync(join(cacheRoot, d.n), { recursive: true, force: true });
+}
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; } };
+
+/**
+ * Takes the lock file `path` (its content: this pid): true; false when a live process holds it. A lock whose process
+ * is gone is taken over.
+ */
+function takeLock(path: string): boolean {
+  for (let i = 0; i < 3; i++) {
+    try { const fd = openSync(path, "wx", 0o600); writeFileSync(fd, String(process.pid)); closeSync(fd); return true; } catch (e: any) { if (e?.code !== "EEXIST") throw e; }
+    const pid = Number(readFileSync(path, "utf8").trim() || NaN);
+    if (Number.isInteger(pid) && pid > 0 && alive(pid)) return false;
+    try { unlinkSync(path); } catch {}
+  }
+  return false;
+}
+
+export type WebBundleOptions = {
+  /** The checkout (web/, src/shared/, bun.lock). */
+  root: string;
+  /** The cache root (PIAYN_WEB_CACHE, else $PIAYN_HOME/data/cache/web). */
+  cacheRoot: string;
+  log?: (line: string) => void;
+  /** (tests) The build in place of buildWeb. */
+  build?: (root: string, hash: string) => Promise<WebBundle>;
+};
+
+/**
+ * The server's bundle for `root` (see the file's head): the cache folder of its source hash, else a build written
+ * there (under its lock), else the last good one, else none. `compressed`: the compressed forms still to make, made
+ * after (never awaited by the server; the test run's build waits for it).
+ */
+export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
+  const t0 = performance.now();
+  const log = o.log ?? (() => {});
+  const done = (r: Omit<WebBuild, "ms" | "compressed">, dir?: string): WebBuild => {
+    const ms = Math.round(performance.now() - t0);
+    const compressed = r.bundle && dir ? compressMissing(dir, r.bundle).catch(() => {}) : Promise.resolve();
+    return { ...r, ms, compressed };
+  };
+  if (!existsSync(join(o.root, "web", "main.tsx"))) return done({ ok: true, from: "none" });
+  let hash: string;
+  try { hash = webSourceHash(o.root); } catch (e) { log(`web: cannot read the sources: ${errText(e)}`); return done({ ok: false, error: errText(e), from: "none" }); }
+  const dir = join(o.cacheRoot, hash);
+  mkdirSync(o.cacheRoot, { recursive: true, mode: 0o700 });
+  let cached = readCached(dir);
+  if (cached) return done({ ok: true, bundle: cached, from: "cache" }, dir);
+  const lock = `${dir}.lock`;
+  let mine = takeLock(lock);
+  if (!mine) {
+    const until = Date.now() + LOCK_WAIT_MS;
+    while (!(cached = readCached(dir)) && Date.now() < until && existsSync(lock)) await Bun.sleep(50);
+    if (cached) return done({ ok: true, bundle: cached, from: "cache" }, dir);
+    mine = takeLock(lock);
+  }
+  try {
+    if ((cached = readCached(dir))) return done({ ok: true, bundle: cached, from: "cache" }, dir);
+    let b: WebBundle;
+    try {
+      b = await (o.build ?? buildWeb)(o.root, hash);
+    } catch (e) {
+      const error = errText(e);
+      log(`web: the build failed: ${error}`);
+      let last: string | undefined;
+      try { last = readFileSync(join(o.cacheRoot, "last"), "utf8").trim(); } catch {}
+      const prev = last && /^[0-9a-f]{24}$/.test(last) ? readCached(join(o.cacheRoot, last)) : undefined;
+      if (prev) log(`web: serving the last good build (${last})`);
+      return done({ ok: false, error, bundle: prev, from: prev ? "last" : "none" }, prev ? join(o.cacheRoot, last!) : undefined);
+    }
+    writeCached(o.cacheRoot, dir, b);
+    const kept = readCached(dir) ?? b;
+    try { writeFileSync(join(o.cacheRoot, `.last.${process.pid}`), hash); renameSync(join(o.cacheRoot, `.last.${process.pid}`), join(o.cacheRoot, "last")); } catch {}
+    prune(o.cacheRoot, hash);
+    log(`web: built ${hash} in ${Math.round(performance.now() - t0)} ms (${kept.files.length} file(s)${kept.lib ? " and lib.js" : ""})`);
+    return done({ ok: true, bundle: kept, from: "build" }, existsSync(dir) ? dir : undefined);
+  } finally {
+    if (mine) try { unlinkSync(lock); } catch {}
+  }
+}
+
+/** The cache root of a server: PIAYN_WEB_CACHE when set, else <data>/cache/web. */
+export function webCacheRoot(data: string, env: Record<string, string | undefined> = process.env): string {
+  return env.PIAYN_WEB_CACHE ? env.PIAYN_WEB_CACHE : join(data, "cache", "web");
+}

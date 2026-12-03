@@ -34,12 +34,12 @@ describe("startupClock", () => {
 describe("a server's start", () => {
   let stop: (() => Promise<void>) | undefined;
   afterAll(async () => { await stop?.(); });
-  test("logs `startup: import …ms, setup …ms, gh wait …ms, agent …ms, routes …ms, listen …ms (cpu …s)` once, after piayn listening", async () => {
+  test("logs `startup: import …ms, setup …ms, gh wait …ms, agent …ms, web …ms, routes …ms, listen …ms (cpu …s)` once, after piayn listening", async () => {
     const s = await startServer({ home: join(tmp, "home"), seedProject: true });
     stop = s.stop;
     await waitLog(s, /startup: import [^\n]*\n/, 3000);
     const line = /[^\n]*startup: import[^\n]*/.exec(s.log())![0];
-    expect(line).toMatch(/\bstartup: import \d+ms, setup \d+ms, gh wait \d+ms, agent \d+ms, routes \d+ms, listen \d+ms \(cpu \d+\.\d\ds\)$/);
+    expect(line).toMatch(/\bstartup: import \d+ms, setup \d+ms, gh wait \d+ms, agent \d+ms, web \d+ms, routes \d+ms, listen \d+ms \(cpu \d+\.\d\ds\)$/);
     const out = s.log();
     expect(out.indexOf("piayn listening")).toBeLessThan(out.indexOf("startup: import"));
     expect(out.split("startup: import").length).toBe(2);

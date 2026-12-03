@@ -28,6 +28,11 @@ export const VENDOR_PUBLIC = ["render/frame.html", "render/frame.js"] as const;
 export const FRAME_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 /** The npm packages whose files are served (their dependency closure is what NOTICES.txt lists). */
 export const VENDOR_PACKAGES = ["katex", "mermaid"] as const;
+/**
+ * (Stage 8.1b, D414) The npm packages bundled into the web build (src/web-build.ts, served under /assets/web/): their
+ * closure (react-dom's scheduler) is in NOTICES.txt too.
+ */
+export const WEB_PACKAGES = ["react", "react-dom", "zustand"] as const;
 /** Chunk files of Mermaid that are never served (elkjs, EPL-2.0: not an MIT/BSD/Apache-style license). */
 export const VENDOR_EXCLUDED = /^elk-/;
 /** What is served in place of an excluded chunk. */
@@ -60,12 +65,12 @@ export function vendorPackages(root = join(import.meta.dir, "..")): { name: stri
       if (d) walk(d);
     }
   };
-  for (const p of VENDOR_PACKAGES) walk(pkgDir(p, root));
+  for (const p of [...VENDOR_PACKAGES, ...WEB_PACKAGES]) walk(pkgDir(p, root));
   return [...seen.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 function notices(root: string): string {
-  const parts = ["Third-party software served by piayn under /vendor/ (Stage 4.7p).", ""];
+  const parts = ["Third-party software served by piayn under /vendor/ (Stage 4.7p) and bundled into its web build under /assets/web/ (Stage 8.1b).", ""];
   for (const p of vendorPackages(root)) {
     parts.push(`== ${p.name} ${p.version} (${p.license})`);
     const file = readdirSync(p.dir).find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));

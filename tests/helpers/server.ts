@@ -222,13 +222,20 @@ export const NO_SESSION: Readonly<Record<(typeof SESSION_VARS)[number], undefine
 export const TEST_TRANSPILER_CACHE = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(ROOT, "node_modules", ".cache", "piayn-test-transpiler") } as const;
 
 /**
+ * (Stage 8.1b, D414) Every test server's web build cache unless the test gives its own (or the run named one): one folder
+ * of the checkout, shared by the run's servers (scripts/test-run.ts TEST_WEB_CACHE builds it once before the run; a file
+ * run alone has its first server build it under the folder's lock, src/web-build.ts) and outside the run's TMPDIR.
+ */
+export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || join(ROOT, "node_modules", ".cache", "piayn-web") } as const;
+
+/**
  * The environment of a test server (startServer, spawnServe): process.env, PIAYN_STUB=1, the stub's speed (STUB_FAST:
- * at once, Stage 7.8a), the NO_* defaults and the shared transpiler cache, then the test's `env` (undefined unsets a
+ * at once, Stage 7.8a), the NO_* defaults, the shared transpiler cache and web build cache, then the test's `env` (undefined unsets a
  * variable).
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 

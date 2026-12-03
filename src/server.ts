@@ -53,6 +53,7 @@ import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { startupClock } from "./startup-time.ts"; // the start's steps in one log line (Stage 7.9g)
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { loadVendor } from "./vendor.ts";
+import { webBundle, webCacheRoot, type WebBuild } from "./web-build.ts";
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { registerAboutRoutes } from "./features/about.ts";
@@ -240,6 +241,11 @@ export async function serve(opts: ServeOptions) {
   writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
   const lock = acquireLock(join(paths.data, "piayn.lock"));
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
+  // (Stage 8.1b, D414) the web build (src/web-build.ts): its cache folder, else built while the start goes on; pinned
+  const webBuilding = webBundle({ root: join(import.meta.dir, ".."), cacheRoot: webCacheRoot(paths.data), log }).catch((e): WebBuild => {
+    log(`web: ${errLine(e)}`);
+    return { ok: false, error: errLine(e), from: "none", ms: 0, compressed: Promise.resolve() };
+  });
   try { const tc = prepareTranspilerCache(paths.transpilerCache); if (tc.cleared) log(`transpiler cache past its cap: emptied (${Math.round(tc.bytes / 1048576)} MB)`); } catch (e: any) { log(`transpiler cache: ${e?.code ?? e?.message ?? e}`); } // (Stage 7.9h, D413: the host children's shared bun cache)
   try { checkPort(opts.host, opts.port); } catch (e) { lock.release(); throw e; }
 
@@ -496,6 +502,8 @@ export async function serve(opts: ServeOptions) {
   // (Stage 5.3f) data/legacy-scan.json: a scan that found none is not done again for the conversations it looked at
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l), mark: join(paths.data, LEGACY_SCAN_FILE) }); } finally { migrated(); }
   clock.mark("agent");
+  const web = await webBuilding;
+  clock.mark("web");
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
   // OpenAI-compatible endpoints (Stage 4.7q, D229, src/endpoints.ts): data/endpoints.json + endpoint-keys.json (600), set
@@ -615,7 +623,7 @@ export async function serve(opts: ServeOptions) {
   agent.activity.follow(await taskGraphState(agent.harness, context));
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
-  const serveStatic = loadStatic(paths.public, { log });
+  const serveStatic = loadStatic(paths.public, { log, web: web.bundle });
   const serveVendor = loadVendor(paths.public); // (Stage 4.7p, D228: KaTeX, Mermaid and the render frame, src/vendor.ts)
   // Host allowlist (every request; DNS-rebinding guard) and Origin allowlist (state-changing requests, and any request
   // that carries an Origin): the bound host:port; with a loopback bind also localhost / 127.0.0.1 / [::1] on that port;
@@ -1103,7 +1111,7 @@ export async function serve(opts: ServeOptions) {
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }) }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)

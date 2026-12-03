@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
-import { leftAtEnd, listing, steps } from "../scripts/test-run.ts";
+import { leftAtEnd, listing, steps, TEST_WEB_CACHE } from "../scripts/test-run.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -124,9 +124,11 @@ describe("scripts/test-run.ts (bun run test)", () => {
     const [par, ser] = steps("/b/bun", { PIAYN_TEST_PORT: "4100", HOME: "/h" }, "/tmp/pt-1", "/r");
     expect(par).toEqual({
       argv: ["/b/bun", "test", "--parallel=8", "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last.xml"],
-      env: { PIAYN_TEST_PORT: "", HOME: "/h", TMPDIR: "/tmp/pt-1" },
+      env: { PIAYN_TEST_PORT: "", HOME: "/h", TMPDIR: "/tmp/pt-1", PIAYN_WEB_CACHE: TEST_WEB_CACHE },
     });
-    expect(ser).toEqual({ argv: ["/b/bun", "test", ".serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last-serial.xml"], env: { PIAYN_TEST_PORT: "4100", HOME: "/h", TMPDIR: "/tmp/pt-1" } });
+    expect(ser).toEqual({ argv: ["/b/bun", "test", ".serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last-serial.xml"], env: { PIAYN_TEST_PORT: "4100", HOME: "/h", TMPDIR: "/tmp/pt-1", PIAYN_WEB_CACHE: TEST_WEB_CACHE } });
+    // (Stage 8.1b) the web build cache the run made (a caller's own PIAYN_WEB_CACHE wins)
+    expect(steps("bun", { PIAYN_WEB_CACHE: "/w" }, "/t", "/r").map((x) => x.env.PIAYN_WEB_CACHE)).toEqual(["/w", "/w"]);
     expect(steps("bun", { PIAYN_TEST_JOBS: "3" }, "/t", "/r")[0]!.argv[2]).toBe("--parallel=3");
     expect(steps("bun", { PIAYN_TEST_JOBS: "" }, "/t", "/r")[0]!.argv[2]).toBe("--parallel=8");
     // (the serial files exist: the second step runs some)

@@ -17,11 +17,17 @@
 // is served without its whitespace and comments (Stage 5.7t1, D308; minifyScript): names kept, the same program. Made
 // on its first request, off the request path (Bun.Transpiler's async transform, app.js about 30 ms), then kept, like the
 // compressed forms; a script it cannot make so is served as written.
+// (Stage 8.1b, D414) The web build (src/web-build.ts, given as `web`): its files under /assets/web/<name>-<hash>.<ext>
+// (immutable; their gzip and br made by the build's cache, else when first asked for, as above), named on index.html's
+// {{WEB_MODULES}} line (a modulepreload per chunk the entry imports statically, its stylesheets, the entry as a module
+// script; the line is empty without a build); and its lib.js (web/lib/index.ts as an IIFE) is the lib.js asset, in place
+// of public/lib.js and lib.d/ (served as built: already minified).
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import { errLine } from "./mask.ts";
+import type { WebBundle } from "./web-build.ts";
 
 type Asset = Gzipped & { zip?: boolean; br?: Uint8Array; brMaking?: boolean; etag: string; type: string; cache: string };
 /**
@@ -178,14 +184,34 @@ export function assetBody(publicDir: string, name: string): Buffer {
   return Buffer.concat(parts);
 }
 
-export function loadStatic(publicDir: string, o: { log?: (line: string) => void } = {}) {
+/** index.html's line for the web build's modules (Stage 8.1b): its tags, or nothing without a build. */
+export const WEB_MODULES = "{{WEB_MODULES}}";
+/** The URL of a web build file. */
+export const webUrl = (name: string) => `/assets/web/${name}`;
+
+export function loadStatic(publicDir: string, o: { log?: (line: string) => void; web?: WebBundle } = {}) {
   const assets = new Map<string, Asset>();
   const hashed: Record<string, string> = {};
   const JS = "text/javascript; charset=utf-8";
+  const IMMUTABLE = "public, max-age=31536000, immutable";
+  const web = o.web;
+  for (const f of web?.files ?? []) {
+    const type = f.name.endsWith(".css") ? "text/css; charset=utf-8" : f.name.endsWith(".js") ? JS : "application/octet-stream";
+    // (the build's file is the asset: a compressed form the cache makes later is seen here, one made here is kept there)
+    assets.set(webUrl(f.name), Object.assign(f, { zip: true, etag: `"${createHash("sha256").update(f.body).digest("hex").slice(0, 16)}"`, type, cache: IMMUTABLE }));
+  }
+  const webTags = web ? [...web.preload.map((n) => `<link rel="modulepreload" href="${webUrl(n)}">`), ...web.css.map((n) => `<link rel="stylesheet" href="${webUrl(n)}">`), `<script type="module" src="${webUrl(web.main)}"></script>`].join("\n") : "";
   // the UI's language dictionaries (public/i18n/<locale>.js, see public/i18n/ko.js) are served like the other scripts
   for (const name of STATIC_ASSETS) {
     const js = name.endsWith(".js");
     const type = js ? JS : "text/css; charset=utf-8";
+    if (name === "lib.js" && web?.lib) {
+      // (Stage 8.1b) web/lib's IIFE: built and minified already
+      const hash = assetHash(name, web.lib.body);
+      hashed[name] = `/assets/lib.${hash}.js`;
+      assets.set(hashed[name], Object.assign(web.lib, { zip: true, etag: `"${hash}"`, type, cache: IMMUTABLE }));
+      continue;
+    }
     const src = assetBody(publicDir, name);
     // (Stage 5.7t1, D308) a script's bytes are made on its first request: hashed by its source (and the printer), so
     // the page names it without making it at start (Stage 4.1k: nothing costly per server start)
@@ -199,7 +225,9 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void 
     });
     assets.set(url, { ...(js ? { bodyFrom } : { body: src }), zip: true, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
   }
-  const template = readFileSync(join(publicDir, "index.html"), "utf8");
+  const page = readFileSync(join(publicDir, "index.html"), "utf8");
+  if (web && !page.includes(WEB_MODULES)) throw new Error(`public/index.html: no ${WEB_MODULES} line`);
+  const template = page.replace(`${WEB_MODULES}\n`, webTags ? `${webTags}\n` : "").replaceAll(WEB_MODULES, webTags);
   // (Stage 5.7t3, D309) one page per language: the template's dictionary tags but that language's taken out (each
   // dictionary stays named on i18n.js's tag, data-<locale>, for a later pick); pageLocale picks one per request
   const pages = new Map<I18nLocale, Asset>();

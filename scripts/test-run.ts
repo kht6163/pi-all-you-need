@@ -7,14 +7,21 @@
 // tests/ssh-remote-leak.test.ts, which checked it for tests/ssh-remote.test.ts alone; tests/helpers/preload.ts checks
 // each file's own folders at its end). Each step leaves a junit report in node_modules/.cache/piayn-test/ (last.xml,
 // last-serial.xml): `bun run related --failed` reads the failed files' names there.
+// (Stage 8.1b, D414) Before the steps, the web build once (src/web-build.ts webBundle, its compressed forms too) into
+// TEST_WEB_CACHE, named to every test server by PIAYN_WEB_CACHE (tests/helpers/server.ts serverEnv): no test server
+// builds or compresses the bundle itself.
 // The bun is the one that runs this script: `bun run` runs it with its own binary (${npm_execpath:-bun}), not the first
 // one on PATH.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { webBundle } from "../src/web-build.ts";
 
 const ROOT = join(import.meta.dir, "..");
 /** Where the junit reports go (inside node_modules: never committed, never under tests/). */
 export const REPORTS = join(ROOT, "node_modules", ".cache", "piayn-test");
+
+/** The web build's cache of the test servers (tests/helpers/server.ts TEST_WEB_CACHE: the same folder). */
+export const TEST_WEB_CACHE = join(ROOT, "node_modules", ".cache", "piayn-web");
 
 export type Step = { argv: string[]; env: Record<string, string | undefined> };
 
@@ -25,9 +32,9 @@ export function steps(bun: string, env: Record<string, string | undefined>, tmp:
     {
       argv: [bun, "test", `--parallel=${jobs}`, "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts",
         "--reporter=junit", `--reporter-outfile=${join(reports, "last.xml")}`],
-      env: { ...env, PIAYN_TEST_PORT: "", TMPDIR: tmp },
+      env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, PIAYN_TEST_PORT: "", TMPDIR: tmp },
     },
-    { argv: [bun, "test", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { ...env, TMPDIR: tmp } },
+    { argv: [bun, "test", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, TMPDIR: tmp } },
   ];
 }
 
@@ -68,6 +75,9 @@ if (import.meta.main) {
   process.on("SIGTERM", () => stop("SIGTERM"));
   let code = 0;
   try {
+    const web = await webBundle({ root: ROOT, cacheRoot: process.env.PIAYN_WEB_CACHE || TEST_WEB_CACHE });
+    await web.compressed;
+    console.error(`web build: ${web.from}${web.ok ? "" : ` (failed: ${web.error})`}, ${web.ms} ms`);
     for (const s of steps(process.execPath, process.env, tmp)) {
       child = Bun.spawn(s.argv, { cwd: ROOT, env: s.env, stdio: ["inherit", "inherit", "inherit"] });
       code = await child.exited;
