@@ -3,7 +3,7 @@
 // run in order (each starts from where the previous left it): on a server with an empty home, the first project is
 // made in the folder picker and the app's shared flows run (a message, a "!" command, menus and overlays with Esc and
 // Back, the language ko -> en, settings, the files tile, the branch picker, a memory proposal, New before the lists
-// arrive); then on a second server that serves a copy of public/ with one fragment in each of app.d / lib.d / css.d
+// arrive); then on a second server that serves a copy of public/ with one fragment in each of app.d / css.d
 // (PIAYN_PUBLIC_DIR, the seeded test project) the fragment registries run (hooks, menu entries, stream handlers,
 // overlays and their occasions, the login form, slash commands); the last test fails on any console error.
 // Feature steps live in tests/e2e.d/<feature>.ts (Stage 3.3b, rules in tests/e2e.d/README.md, shared helpers in

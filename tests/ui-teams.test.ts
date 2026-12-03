@@ -45,8 +45,8 @@ describe("lib.d/teams.js", () => {
     // a member whose lead is gone: the team is over, no Continue
     expect(UI.teamPaused({ team: { ...MEMBER_STATE.team, lead: { id: "4", gone: true }, relay: { sent: 20, max: 20, paused: true } } })).toBeNull();
     expect([UI.teamStatusKey("working"), UI.teamStatusKey("deleted"), UI.teamStatusKey("x")]).toEqual(["team.status.working", "team.status.deleted", "team.status.idle"]);
-    // an IIFE in strict mode, exports through Object.assign (lib.d rules)
-    expect(libFrag).toContain('"use strict";');
+    // one install(root), exports through Object.assign (web/lib's rules, Stage 8.1g; an IIFE in strict mode before)
+    expect(libFrag).toContain("export function install(root: any): void {");
     expect(libFrag).toContain("Object.assign(api, { teamOf, teamMembers, teamParent, teamPaused, teamStatusKey });");
   });
 });

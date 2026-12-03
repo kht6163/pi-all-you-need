@@ -1,4 +1,4 @@
-// public/lib.js exports by section (Stage 3.0e): every section adds its own names with Object.assign(api, {…}) right
+// The lib's exports by section (Stage 3.0e; public/lib.js and lib.d then, web/lib/*.ts since Stage 8.1g): every section adds its own names with Object.assign(api, {…}) right
 // after its code instead of one shared export literal, and the append-only registries (COMMANDS, REQUEST_ERRORS,
 // SETTINGS_TABS, SHORTCUTS) take a feature's entries through registerCommand / registerErrors / registerSettingsTab /
 // registerShortcut next to its own code. Every name and registry entry of the Stage 3.0e snapshots
@@ -13,27 +13,25 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { runLibOn } from "./helpers/web-lib.ts";
 
 const UI = loadLib();
 const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
 
 /**
- * A fresh copy of lib.js (as served: its lib.d fragments too) run against its own root, with the closure's
+ * A fresh copy of the lib (web/lib's modules, their types removed, in install order) run against its own root, with core's
  * REQUEST_ERRORS (not an export) and the register functions handed out: the page's PiaynLib, and this file's, are never
  * changed by the tests below. (The register functions are exports too since Stage 3.0h, for the lib.d fragments.)
  * `locale` (Stage 5.8k): the i18n runtime and the four dictionaries in that root first, as the page has them (`I18N`,
  * `dicts`), started in that language (the root's browser language: no switch of a runtime); without it a text is its key.
  */
 function freshLib(locale = "") {
-  const anchor = "root.PiaynLib = api;";
-  const src = libSource();
-  expect(src.split(anchor).length).toBe(2);
   const root: any = locale ? { navigator: { languages: [locale] } } : {};
   if (locale) {
     for (const f of [...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js"]) new Function("window", publicSource(f))(root);
     expect(root.PiaynI18n.init()).toBe(locale);
   }
-  new Function("window", src.replace(anchor, `${anchor} root.inner = { REQUEST_ERRORS, UPLOAD_ERRORS, registerCommand, registerErrors, registerSettingsTab, registerShortcut };`))(root);
+  runLibOn(root, "root.inner = { REQUEST_ERRORS, UPLOAD_ERRORS, registerCommand, registerErrors, registerSettingsTab, registerShortcut };");
   return { lib: root.PiaynLib, I18N: root.PiaynI18n, dicts: root.PiaynLocales, ...root.inner };
 }
 
@@ -60,8 +58,8 @@ describe("lib.js exports by section", () => {
     const names = assignedNames(src);
     expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
     expect([...names].sort()).toEqual(Object.keys(UI).sort());
-    expect(src.match(/const api = \{[^}]/g)).toBeNull();
-    expect(src.match(/const api = \{\};/g)!.length).toBe(1);
+    expect(src.match(/const api(?:: any)? = \{[^}]/g)).toBeNull();
+    expect(src.match(/const api(?:: any)? = \{\};/g)!.length).toBe(1);
     // every call in the code (not a comment) is the plain form the names above were read from
     expect(src.match(/^ *Object\.assign\(api,/gm)!.length).toBe(src.match(/Object\.assign\(api, \{[^}]*\}\);/g)!.length);
   });
@@ -96,10 +94,10 @@ describe("lib.js registries (Stage 3.0e)", () => {
 
   test("REQUEST_ERRORS codes and COMMANDS names are unique: every code in the literal and in all registerErrors({…}) once (a merge of two branches registering one code would override silently)", () => {
     const src = libSource();
-    const head = "  const REQUEST_ERRORS = {";
-    const start = src.indexOf(head);
-    expect(start).toBeGreaterThan(0);
-    const keys = literalKeys(src.slice(start + head.length, src.indexOf("\n  };\n", start)));
+    const head = /\n  const REQUEST_ERRORS(?:: [^=]+)? = \{/.exec(src);
+    expect(head).not.toBeNull();
+    const start = head!.index;
+    const keys = literalKeys(src.slice(start + head![0].length, src.indexOf("\n  };\n", start)));
     const calls = [...src.matchAll(/registerErrors\(\{([^}]*)\}\);/g)];
     expect(calls.length).toBeGreaterThan(5);
     for (const m of calls) keys.push(...literalKeys(m[1]));

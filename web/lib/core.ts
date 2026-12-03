@@ -1,11 +1,11 @@
-// piayn UI helpers without page side effects (loaded before app.js; unit-tested under bun with a tiny fake DOM).
-// Exposes globalThis.PiaynLib. Nothing here ever parses HTML: every node is built with createElement/createTextNode.
+// piayn UI helpers without page side effects (served before app.js as web/lib's build; unit-tested under bun with a tiny
+// fake DOM). Makes globalThis.PiaynLib (web/lib/index.ts installs the other modules on it after this one). Nothing here ever parses HTML: every node is built with createElement/createTextNode.
 export function install(root: any): any {
   // The exports (globalThis.PiaynLib). Each section adds its own names with Object.assign(api, {…}) right after its code,
   // so a new feature adds a line next to its code instead of editing one shared export list (Stage 3.0e). A new
   // feature's section goes next to its nearest related section (below the registry declarations it calls), not at the
-  // end of the file: two branches that both append there conflict. Or it goes in a fragment of its own, public/lib.d/*.js
-  // (Stage 3.0h, appended after this file; see public/lib.d/README.md): the register* functions are exported for it.
+  // end of the file: two branches that both append there conflict. Or it goes in a module of its own, web/lib/<feature>.ts
+  // (Stage 3.0h as a lib.d fragment, 8.1g as a module; see web/lib/README.md): the register* functions are exported for it.
   const api: any = {};
   // UI texts come from the i18n runtime (public/i18n.js + public/i18n/*.js), looked up at call time so a language
   // switch applies to everything built afterwards. Without the runtime (never in the page) a key shows as itself.

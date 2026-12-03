@@ -1,8 +1,10 @@
 # public/app.d: app.js fragments
 
 `src/static.ts` serves `public/app.js` followed by every `*.js` file here (sorted by the bytes of the name, dot files
-left out) as one script, `/assets/app.<hash>.js` (`assetBody`, `fragmentFiles`). The same holds for `public/lib.d/`
-(after `lib.js`) and `public/css.d/` (`*.css`, after `app.css`). With no fragments the asset is the file as is.
+left out) as one script, `/assets/app.<hash>.js` (`assetBody`, `fragmentFiles`). The same holds for `public/css.d/`
+(`*.css`, after `app.css`). With no fragments the asset is the file as is. (Stage 8.1g) `lib.js` is `web/lib` built
+(`web/lib/index.ts`: `core.ts`, then one module per feature, each an `install(root)` adding to `PiaynLib`; it was
+`public/lib.js` and `public/lib.d/`).
 Between two script parts comes a newline (when the part lacks one) and a `;` line, so a fragment whose last statement
 has no semicolon never runs into the next one's leading `(`, `[` or `` ` ``. A directory or a dangling link named like a
 fragment is skipped.
@@ -12,7 +14,7 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
 
 - A fragment is part of app.js's script: it shares its top-level scope and `"use strict"`, and may call any app.js
   function and read its variables from inside functions.
-- No top-level name (function, `let`, `const`, `class`) declared twice across app.js, lib.js and their fragments. To
+- No top-level name (function, `let`, `const`, `class`) declared twice across app.js and its fragments. To
   use a `PiaynLib` export that app.js already destructures, use that name; destructure only names nobody has yet.
 - Load-time references across files only through function calls: top-level code of a fragment never reads another
   fragment's `let`/`const` (the order between fragments is by name; a read before the declaration throws).
@@ -92,14 +94,14 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   handle (`h.close()` when the panel closes). At most 2 per tab (a third throws `code: "aux_full"`); `gone` / `logout`
   / the login form end it (`closed(h, why)`); hidden a minute, parked and reopened on show. Notes: `docs/aux-streams.md`.
 - A settings tab of its own (Stage 3.1a): the name in lib's `SETTINGS_TABS` (`api.registerSettingsTab("<tab>")` in the
-  feature's lib.d fragment: before general), its tab button and empty panel in index.html (`#st-tab-<tab>` /
+  feature's web/lib module: before general), its tab button and empty panel in index.html (`#st-tab-<tab>` /
   `#st-<tab>`, before general's; `tests/ui-providers.test.ts` checks the markup of every tab), its name
   `t("settings.<tab>")`, and its loader from the app.d fragment: `App.settingsPane("<tab>", { load: loadX });` (one
   line at column 0). `selectTab` runs `load()` each time the tab is selected and `catchUp` when the browser tab comes
   back; the launcher lists the tab by itself. A tab registered twice or missing from SETTINGS_TABS / index.html throws
   at load. Example: `app.d/extensions.js`.
 - A slash command of its own (Stage 3.2b), two lines and no app.js edit:
-  `api.registerCommand({ name: "<name>", args: true, session: true });` in the feature's lib.d fragment (the popup's
+  `api.registerCommand({ name: "<name>", args: true, session: true });` in the feature's web/lib module (the popup's
   entry: its description `t("cmd.<name>")`, with `args` its hint `t("cmd.<name>.args")`) and
   `App.command("<name>", async (arg, sid) => { ... });` in its app.d fragment (what it does; the first line at column
   0, the body may go on). `run(arg, sid)` gets the argument (`""` for none) and the open session's id; it returns

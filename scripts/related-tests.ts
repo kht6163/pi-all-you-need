@@ -22,7 +22,7 @@ const ROOT = join(import.meta.dir, "..");
 /** Files whose change reaches most tests: the whole suite is the run to make. */
 export const HUBS: RegExp[] = [
   /^src\/(server|agent|session-base|transcript|static|config|paths)\.ts$/,
-  /^public\/(app|lib|i18n)\.js$/, /^public\/(index\.html|app\.css)$/,
+  /^public\/(app|i18n)\.js$/, /^public\/(index\.html|app\.css)$/, /^web\/lib\/(core|index)\.ts$/, // (Stage 8.1g: lib.js is web/lib)
   /^tests\/helpers\//, /^(package\.json|bun\.lock|bunfig\.toml|tsconfig\.json)$/,
 ];
 /** How many commits back the co-change looks. */

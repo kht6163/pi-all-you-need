@@ -1,5 +1,5 @@
 // Scripts served without whitespace and comments (Stage 5.7t1, D308; src/static.ts minifyScript): every script asset
-// (STATIC_ASSETS' .js, app.js and lib.js with their fragments) is printed by Bun's transpiler without whitespace or
+// (STATIC_ASSETS' .js, app.js with its fragments; not lib.js, web/lib built since Stage 8.1g) is printed by Bun's transpiler without whitespace or
 // comments on its first request, off the request path, then kept. Names stay, the program is the same: re-printing the
 // source and the served bytes gives the same text up to whitespace, and the same top-level names (TypeScript's parser).
 // The printer reads a module: "use strict" goes (back in front for a script strict as a whole), a top-level `this`
@@ -13,7 +13,7 @@ import { assetHash, FRAGMENT_DIRS, loadStatic, MINIFY_MARK, minifyScript, STATIC
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { publicSource } from "./helpers/source.ts";
 
-const SCRIPTS = STATIC_ASSETS.filter((n) => n.endsWith(".js"));
+const SCRIPTS = STATIC_ASSETS.filter((n) => n.endsWith(".js") && n !== "lib.js"); // (Stage 8.1g) lib.js: web/lib's build (tests/web-build.test.ts)
 const tmp = tmpHome("piayn-minify-");
 const req = (path: string, headers: Record<string, string> = {}, method = "GET") => new Request(`http://x${path}`, { method, headers });
 /** The served bytes of every script asset of one loadStatic of public/ (its page names them). */
@@ -47,7 +47,7 @@ function topLevelNames(src: string): string[] {
 }
 
 describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", () => {
-  test("every script asset: \"use strict\" first, smaller (app.js and lib.js by 30% or more), the same program and top-level names", async () => {
+  test("every script asset: \"use strict\" first, smaller (app.js by 30% or more), the same program and top-level names", async () => {
     const { out } = await servedScripts();
     for (const name of SCRIPTS) {
       const src = publicSource(name);
@@ -55,7 +55,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
       // the page's scripts are all strict as a whole (tests/fragments.test.ts: lib.d's too): the directive is back
       expect([name, got.startsWith('"use strict";')]).toEqual([name, true]);
       expect([name, got.length < src.length]).toEqual([name, true]);
-      if (name === "app.js" || name === "lib.js") expect([name, got.length <= src.length * 0.7]).toEqual([name, true]);
+      if (name === "app.js") expect([name, got.length <= src.length * 0.7]).toEqual([name, true]);
       expect([name, reprinted(got) === reprinted(src)]).toEqual([name, true]);
       expect([name, (got.match(/\bexports\b/g) ?? []).length]).toEqual([name, 0]);
       expect([name, got.includes("// ----")]).toEqual([name, false]); // the sections' comments are gone
@@ -65,7 +65,6 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
     expect(names).toEqual(topLevelNames(publicSource("app.js")));
     expect(names.length).toBeGreaterThan(1000);
     expect(names).toContain("openSession");
-    expect(topLevelNames(out.get("lib.js")!.text)).toEqual(topLevelNames(publicSource("lib.js")));
   }, 30000);
 
   test("minifyScript: the program kept (an if (false) block, literals printed the printer's way); refused: a top-level this, a \"use strict\" out of the prologue, a syntax error", async () => {
@@ -96,7 +95,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
     expect(out.get("app.js")!.text).toContain("// piayn web UI");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toStartWith("static: app.js served as written (not minified: ");
-    expect(out.get("lib.js")!.text.startsWith('"use strict";(function(root){')).toBe(true); // the others still are
+    expect(out.get("i18n.js")!.text.startsWith('"use strict";')).toBe(true); // the others still are
     expect(MINIFY_MARK).toBe(`min1 ${Bun.version}\0`);
     const b = Buffer.from("x");
     expect(assetHash("a.js", b)).not.toBe(assetHash("a.css", b));
@@ -105,7 +104,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
   test("the first request: its headers at once, its body when printed; requests meanwhile share the printing; a HEAD and a 304 wait for nothing", async () => {
     const serve = loadStatic(join(ROOT, "public"));
     const page = await serve(req("/"), "/")!.text();
-    const url = /\/assets\/lib\.[0-9a-f]{12}\.js/.exec(page)![0];
+    const url = /\/assets\/i18n\.[0-9a-f]{12}\.js/.exec(page)![0];
     const head = serve(req(url, {}, "HEAD"), url)!;
     expect([head.status, head.body]).toEqual([200, null]);
     const etag = head.headers.get("etag")!;
@@ -113,7 +112,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
     const a = serve(req(url), url)!, b = serve(req(url), url)!, gz = serve(req(url, { "accept-encoding": "gzip" }), url)!;
     for (const r of [a, b, gz]) expect([r.status, r.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
     const [ta, tb] = [await a.text(), await b.text()];
-    expect(ta).toBe(await minifyScript(publicSource("lib.js")));
+    expect(ta).toBe(await minifyScript(publicSource("i18n.js")));
     expect(tb).toBe(ta);
     expect(Bun.gunzipSync(new Uint8Array(await gz.arrayBuffer())).length).toBe(Buffer.byteLength(ta));
     // printed: a later answer carries it whole

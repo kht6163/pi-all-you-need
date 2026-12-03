@@ -17,7 +17,8 @@ const tmp = tmpHome("piayn-uisrc-");
 describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
   test("every JS / CSS / HTML file under public/ is served: an asset, a fragment of one, or index.html", () => {
     expect(unservedPublicFiles()).toEqual([]);
-    for (const n of STATIC_ASSETS) expect([n, readFileSync(join(PUBLIC, n)).length > 0]).toEqual([n, true]);
+    // (Stage 8.1g) lib.js is web/lib built, not a file here: its sources are there instead
+    for (const n of STATIC_ASSETS) expect([n, n === "lib.js" ? uiSources().find((u) => u.name === n)!.src.includes("export function install(") : readFileSync(join(PUBLIC, n)).length > 0]).toEqual([n, true]);
   });
 
   test("the dictionaries on disk (public/i18n/*.js) are exactly I18N_LOCALES", () => {
@@ -50,14 +51,13 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
     cpSync(PUBLIC, dir, { recursive: true });
     for (const d of Object.values(FRAGMENT_DIRS)) mkdirSync(join(dir, d), { recursive: true });
     writeFileSync(join(dir, "app.d", "zz-new.js"), "// MARK-APP\n");
-    writeFileSync(join(dir, "lib.d", "zz-new.js"), '"use strict";\n// MARK-LIB\n');
     writeFileSync(join(dir, "css.d", "zz-new.css"), "/* MARK-CSS */\n");
     writeFileSync(join(dir, "app.d", ".zz-swap.js"), "// MARK-DOT\n"); // an editor's file: neither served nor reported
     expect(unservedPublicFiles(dir)).toEqual([]);
     const src = (name: string) => uiSources(dir).find((s) => s.name === name)!.src;
-    expect([src("app.js").endsWith("// MARK-APP\n"), src("lib.js").includes("// MARK-LIB"), src("app.css").includes("/* MARK-CSS */")]).toEqual([true, true, true]);
+    expect([src("app.js").endsWith("// MARK-APP\n"), src("app.css").includes("/* MARK-CSS */")]).toEqual([true, true]);
     expect(uiCode(dir).some((s) => s.src.includes("MARK-APP"))).toBe(true);
-    expect(uiScripts(dir).filter((s) => s.src.includes("MARK-"))).toHaveLength(2);
+    expect(uiScripts(dir).filter((s) => s.src.includes("MARK-"))).toHaveLength(1);
     expect(uiSources(dir).some((s) => s.src.includes("MARK-DOT"))).toBe(false);
     expect(fragmentFiles(dir, "app.js")).toContain("app.d/zz-new.js");
     // what the server would never send (so no check would see it) is reported

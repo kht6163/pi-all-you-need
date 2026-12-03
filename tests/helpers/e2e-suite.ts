@@ -81,7 +81,7 @@ export const e2eModuleName = (m: unknown): string => String(typeof m === "string
  * The fragments the fragment server's copy of public/ gets, one in app.d and css.d (fragment rules: public/app.d/README.md;
  * the steps of tests/e2e.test.ts check them, and the modules see them: a composer text that starts with "!" is taken by
  * the submit handler). The app.d one wraps fetch at load: boot's first request (/api/me) goes through it only when boot
- * starts after the whole script has run. (Stage 8.1f) lib.js is web/lib built from the checkout, no lib.d: the app.d one
+ * starts after the whole script has run. (Stage 8.1f) lib.js is web/lib built from the checkout (8.1g: no lib.d): the app.d one
  * adds the lib's command entry itself, and names the page's PiaynLib (the web/lib bundle's: registerCommand a function).
  */
 export const E2E_FRAGMENTS: Record<string, string> = {

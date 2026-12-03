@@ -248,7 +248,7 @@ describe("app wiring (registries only)", () => {
   });
   test("no hub lines: app.js, lib.js, app.css and index.html do not name the tile; the CSS is the fragment's", () => {
     for (const f of ["app.js", "lib.js", "app.css", "index.html"]) {
-      const src = readFileSync(join(ROOT, "public", f), "utf8");
+      const src = readFileSync(f === "lib.js" ? join(ROOT, "web", "lib", "core.ts") : join(ROOT, "public", f), "utf8"); // (Stage 8.1g: lib.js's hub is web/lib/core.ts)
       expect([f, /openFiles|ft-tree|files-open|treeRows|filesShortcut/.test(src)]).toEqual([f, false]);
     }
     const css = cssSource();

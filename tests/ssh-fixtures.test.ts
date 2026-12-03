@@ -15,7 +15,7 @@
 // Run:
 //   bun test tests/ssh-fixtures.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as T from "../src/ssh/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -24,6 +24,7 @@ import { poll } from "./helpers/poll.ts";
 import { NO_SSH, waitLog } from "./helpers/server.ts";
 import { FAKE_SSH, fakeSsh, sshCallEnv, sshEnv, SSH_CONFIG_MARK, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, REAL_SSH, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
+import { webLibFiles } from "./helpers/web-lib.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-fixtures-");
@@ -101,13 +102,13 @@ describe("the contract (src/ssh/types.ts)", () => {
     expect(T.SSH_ERRORS.remote_unsupported.params).toEqual(["feature"]);
     expect([T.SSH_ERRORS.ssh_busy.status, T.SSH_ERRORS.resolve_rate.status, T.SSH_ERRORS.no_such_host.status]).toEqual([503, 429, 404]);
     expect([...T.SSH_REMOTE_OFF]).toEqual(["push"]); // (wave 7.6, D402: a remote project has MCP servers of its own)
-    // the front's request error codes are one map (public/lib.js registerErrors): an SSH code must not mean something
+    // the front's request error codes are one map (web/lib registerErrors): an SSH code must not mean something
     // else already (the shell's bad_shell is why the host's field is bad_host_shell). Since Stage 5.8l (D315) a code
     // whose text is its own err.<code> has no entry (one dictionary key per code: a second feature's same code fails the
     // dictionaries' duplicate-key check), so an entry here is a code read under another key: none may be an SSH code
     const taken = new Set<string>();
-    for (const f of ["public/lib.js", ...readdirSync(join(ROOT, "public/lib.d")).filter((n) => n.endsWith(".js")).map((n) => `public/lib.d/${n}`)]) {
-      const src = readFileSync(join(ROOT, f), "utf8");
+    for (const f of webLibFiles()) { // (Stage 8.1g: web/lib, public/lib.js and lib.d before)
+      const src = readFileSync(f, "utf8");
       for (const m of src.matchAll(/^\s*([a-z_]+): "[a-z.]+\.[a-zA-Z_]+",?/gm)) taken.add(m[1]!);
       for (const m of src.matchAll(/[{,]\s*([a-z_]+): "[a-z]+(?:\.[a-z]+)*\.[a-zA-Z_]+"/g)) taken.add(m[1]!);
     }

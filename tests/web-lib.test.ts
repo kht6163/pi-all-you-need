@@ -5,8 +5,8 @@
 // - index.ts lists every module of the folder, in that order (a new file is not left out silently).
 // - index.ts makes the object once per page: imported again where root.PiaynLib exists (the IIFE bundle ran first),
 //   it returns that object.
-// - Until the page gets the IIFE bundle (Stage 8.1g deletes public/lib.js and lib.d): each module minus its types is
-//   the served classic file's code (the IIFE's shell aside), so the tests that run web/lib test what the page runs.
+// (Stage 8.1g) The page gets index.ts built as a classic IIFE in lib.js's place (src/web-build.ts); public/lib.js and
+// lib.d are gone.
 // Run: bun test tests/web-lib.test.ts
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -49,20 +49,6 @@ describe("web/lib (Stage 8.1f)", () => {
     expect(imported.get("core")).toBe("core");
     expect(list).toEqual(want);
     expect(want.length).toBeGreaterThan(40);
-  });
-
-  test("each module minus its types is its public/lib.js or lib.d file (the shell aside)", () => {
-    const OPEN = "(function (root) {", CLOSE = '})(typeof window !== "undefined" ? window : globalThis);';
-    const shell = (src: string, ret: boolean) => src.split("\n").filter((l) => l !== '"use strict";')
-      .map((l) => (l === OPEN ? "export function install(root) {" : l === CLOSE ? (ret ? "  return api;\n}" : "}") : l)).join("\n");
-    const tr = new Bun.Transpiler({ loader: "ts" });
-    const pub = join(ROOT, "public");
-    const pairs: [string, string, boolean][] = [["lib.js", "core.ts", true],
-      ...readdirSync(join(pub, "lib.d")).filter((f) => f.endsWith(".js")).map((f): [string, string, boolean] => [`lib.d/${f}`, `${f.slice(0, -3)}.ts`, false])];
-    const differ = pairs.filter(([js, tsf, ret]) => tr.transformSync(shell(readFileSync(join(pub, js), "utf8"), ret)) !== tr.transformSync(readFileSync(join(LIB, tsf), "utf8")))
-      .map(([js, tsf]) => `${js} != web/lib/${tsf}`);
-    expect(differ).toEqual([]);
-    expect(pairs.length).toBe(readdirSync(LIB).filter((f) => f.endsWith(".ts") && f !== "index.ts").length);
   });
 
   test("one object per page: index.ts returns the root.PiaynLib that is there", async () => {

@@ -46,7 +46,7 @@ test("wfProgress: done, then at work and failed when there are; the card's head 
   });
   // (lib.d's functions are indented in its IIFE: the line after each one's head; Stage 5.8l: both through wfProgressText)
   const lib = publicSource("lib.d/workflows.js"), after = (head: string) => lib.slice(lib.indexOf(head)).split("\n").slice(0, 4).join("\n");
-  expect([after("  function wfHead(run) {").includes("wfProgressText("), after("  function runningWorkflowText(w) {").includes("wfProgressText(")]).toEqual([true, true]);
+  expect([after("  function wfHead(run").includes("wfProgressText("), after("  function runningWorkflowText(w").includes("wfProgressText(")]).toEqual([true, true]);
   expect([after("  function wfProgressText(").includes("wfProgress("), lib.split('tr("wf.wave"').length - 1]).toEqual([true, 1]);
   expect(lib.split('parts.push(tr("wf.running"').length - 1).toBe(1);
 });

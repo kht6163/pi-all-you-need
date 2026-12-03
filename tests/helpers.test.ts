@@ -24,7 +24,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
+import { I18N_LOCALES, LIB_UNBUILT, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
@@ -147,9 +147,11 @@ describe("source", () => {
       return await serve(new Request(`http://x${url}`), url!)!.text();
     };
     expect(await served("app.js")).toBe(await minifyScript(appSource()));
-    expect(await served("lib.js")).toBe(await minifyScript(libSource()));
+    // (Stage 8.1g) lib.js is web/lib built (tests/web-build.test.ts); with no build given, the stand-in
+    expect(await served("lib.js")).toBe(await minifyScript(LIB_UNBUILT));
+    expect(libSource()).toContain("export function install(root: any)");
     expect(await served("app.css")).toBe(cssSource());
-    for (const name of STATIC_ASSETS) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
+    for (const name of STATIC_ASSETS.filter((n) => n !== "lib.js")) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
     expect(htmlSource()).toContain("{{APP_JS}}");
     expect(page).not.toContain("{{");
   });
@@ -1232,7 +1234,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     const sums = shares.map((s) => s.reduce((t, f) => t + (E2E_WEIGHTS[e2eModuleName(f)] ?? E2E_WEIGHT_NEW), 0));
     expect(Math.max(...sums) - Math.min(...sums)).toBeLessThanOrEqual(Math.max(...Object.values(E2E_WEIGHTS)));
     expect(e2eWeights("tests/e2e-1.test.ts:\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: one [1.20s]\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: two [349.60ms]\n(fail) browser e2e modules (file 1 of 3, headless Chrome) > ask: x [9.00s]\n(pass) browser e2e (headless Chrome) > a step [5.00s]\n(pass) browser e2e modules (file 2 of 3, headless Chrome) > all-designs: x [10.00ms]\n")).toEqual({ "all-designs": 100, pip: 1500 });
-    expect(Object.keys(E2E_FRAGMENTS).sort()).toEqual(["app.d/zz-e2e.js", "css.d/zz-e2e.css"]); // (Stage 8.1f: lib.js is web/lib built, no lib.d read)
+    expect(Object.keys(E2E_FRAGMENTS).sort()).toEqual(["app.d/zz-e2e.js", "css.d/zz-e2e.css"]); // (Stage 8.1f: lib.js is web/lib built, no lib.d read; 8.1g: lib.d is gone)
   });
 
   test("loadE2ESteps: byte order, README and other names skipped, serverEnv merged; a bad module throws naming its file", () => {

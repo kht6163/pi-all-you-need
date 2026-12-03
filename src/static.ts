@@ -147,9 +147,14 @@ export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js",
  * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
  * branches that add features do not edit the same lines. Rules (public/app.d/README.md): a fragment shares the base
  * script's top-level scope (no top-level name declared twice: tests/fragments.test.ts); load-time references across
- * fragments only through function calls; a lib.d fragment declares no top-level names (one IIFE adding to PiaynLib).
+ * fragments only through function calls. (Stage 8.1g) lib.js has none: it is web/lib, built (src/web-build.ts).
  */
-export const FRAGMENT_DIRS: Readonly<Record<string, string>> = { "app.js": "app.d", "lib.js": "lib.d", "app.css": "css.d" };
+export const FRAGMENT_DIRS: Readonly<Record<string, string>> = { "app.js": "app.d", "app.css": "css.d" };
+/**
+ * The lib.js served when there is no web/lib build (Stage 8.1g: public/lib.js is gone; the build failed with no good one
+ * kept, or a caller gave none): a line in the browser's console instead of a 404, the server's log says why.
+ */
+export const LIB_UNBUILT = '"use strict";\nconsole.error("piayn: the page\'s helpers (web/lib) were not built; see the server log");\n';
 /**
  * The fragments of a public/ file, as paths relative to publicDir ("app.d/plan.js"): the regular files (or links to
  * one) in its fragment directory with its extension, dot files left out (an editor's lock or swap file), sorted by the
@@ -212,7 +217,7 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
       assets.set(hashed[name], Object.assign(web.lib, { zip: true, etag: `"${hash}"`, type, cache: IMMUTABLE }));
       continue;
     }
-    const src = assetBody(publicDir, name);
+    const src = name === "lib.js" && !existsSync(join(publicDir, name)) ? Buffer.from(LIB_UNBUILT) : assetBody(publicDir, name);
     // (Stage 5.7t1, D308) a script's bytes are made on its first request: hashed by its source (and the printer), so
     // the page names it without making it at start (Stage 4.1k: nothing costly per server start)
     const hash = assetHash(name, src);

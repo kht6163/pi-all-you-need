@@ -1133,8 +1133,9 @@ asset under the same `{{APP_JS}}`-style placeholder, hash, ETag and compression;
 as is. Every script asset is sent without its whitespace and comments (names kept, the same program; printed by Bun's
 transpiler on its first request, off the request path, then kept; a script it cannot print is sent as written). A
 feature can live in a fragment of its own, so branches that add features rarely touch the same lines. The rules
-(shared top-level scope, no name declared twice, `app.js`'s boot runs after every fragment, a `lib.d` fragment is one
-IIFE adding to `PiaynLib`) are in `public/app.d/README.md` and `public/lib.d/README.md`; `tests/fragments.test.ts`
+(shared top-level scope, no name declared twice, `app.js`'s boot runs after every fragment) are in
+`public/app.d/README.md`; `lib.js` is `web/lib` (TypeScript, one module per feature adding to `PiaynLib`, built by the
+server: `web/lib/README.md`); `tests/fragments.test.ts`
 checks them. `app.js`'s hub functions emit hooks instead of calling every feature (`App.on(name, fn, order)` /
 `App.emit`, `lib.js` `hookRegistry`): `render(state)` emits `"state"`, `openSession` `"sessionOpen"` (id), a language
 switch `"relocalize"`; each feature registers its part next to its own code (or in its fragment), and the handlers run by

@@ -3,10 +3,13 @@
 // (Stage 3.0h, assetBody: public/app.d, lib.d, css.d), every other file as is; index.html is the template, before its
 // {{NAME_EXT}} placeholders are filled. A script's as written: the server prints it without whitespace and comments
 // (Stage 5.7t1, src/static.ts minifyScript). tests/helpers.test.ts checks that the text is what the server serves.
+// (Stage 8.1g) lib.js is the exception: the server serves web/lib built (src/web-build.ts), so its source text is web/lib's
+// TypeScript (libText: core.ts, then the other modules in index.ts's order; "lib.d/<x>.js" names web/lib/<x>.ts).
 // loadLib() loads the page's helpers (web/lib, Stage 8.1f) for the tests that call PiaynLib.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetBody, fragmentFiles, placeholder, STATIC_ASSETS } from "../../src/static.ts";
+import { webLibFiles } from "./web-lib.ts";
 import { VENDOR_PUBLIC } from "../../src/vendor.ts";
 import { ROOT } from "./env.ts";
 
@@ -15,22 +18,20 @@ const cache = new Map<string, string>();
 /** A public/ file's text, as served ("app.js" with public/app.d/*.js, "i18n/ko.js", ...; a script before minifyScript); read once per test file. */
 export function publicSource(name: string): string {
   let s = cache.get(name);
-  if (s === undefined) cache.set(name, (s = assetBody(PUBLIC, name).toString("utf8")));
+  if (s === undefined) cache.set(name, (s = name === "lib.js" ? libText() : /^lib\.d\/[^/]+\.js$/.test(name) ? readFileSync(join(ROOT, "web", "lib", `${name.slice(6, -3)}.ts`), "utf8") : assetBody(PUBLIC, name).toString("utf8")));
   return s;
+}
+/** web/lib's source (Stage 8.1g, lib.js's place among the sources): its modules in install order, one after another. */
+export function libText(): string {
+  return webLibFiles().map((f) => readFileSync(f, "utf8")).join("\n");
 }
 /**
  * Loads web/lib/index.ts (Stage 8.1f: lib.js and its lib.d fragments as TypeScript, installed in the old order on
  * globalThis.PiaynLib) and returns globalThis.PiaynLib. Once per test file (require's cache): a second call returns the
  * same object. The i18n runtime is the caller's to load first when the texts matter (see tests/unit-ui-lib.test.ts).
- * `publicDir`: another copy of public/ whose lib.js and lib.d fragments are run as classic scripts (tests/fragments.test.ts).
  */
-export function loadLib(publicDir?: string): any {
-  if (publicDir === undefined) {
-    require(join(ROOT, "web", "lib", "index.ts"));
-    return (globalThis as any).PiaynLib;
-  }
-  require(join(publicDir, "lib.js"));
-  for (const f of fragmentFiles(publicDir, "lib.js")) require(join(publicDir, f));
+export function loadLib(): any {
+  require(join(ROOT, "web", "lib", "index.ts"));
   return (globalThis as any).PiaynLib;
 }
 let sourceDict: Record<string, unknown> | undefined;
@@ -78,7 +79,7 @@ export const htmlSource = () => publicSource("index.html");
  * (src/static.ts STATIC_ASSETS; app.js, lib.js and app.css with their fragments appended), then index.html (the template).
  */
 export function uiSources(publicDir = PUBLIC): { name: string; src: string }[] {
-  const read = (n: string) => (publicDir === PUBLIC ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
+  const read = (n: string) => (publicDir === PUBLIC || n === "lib.js" ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
   return [...STATIC_ASSETS, "index.html"].map((name) => ({ name, src: read(name) }));
 }
 /** A language dictionary (public/i18n/<locale>.js): the one place UI text is written. */

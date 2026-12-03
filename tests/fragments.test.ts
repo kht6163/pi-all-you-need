@@ -1,18 +1,18 @@
-// Fragment directories (Stage 3.0h, src/static.ts assetBody / fragmentFiles): app.js, lib.js and app.css are served
-// with public/app.d/*.js, lib.d/*.js and css.d/*.css appended in the byte order of their names; without fragments the
-// asset is the file's bytes. The guards on the real public/: every script parses, no top-level name is declared twice
-// across the page's scripts and their fragments (git merges two branches that each add one without a conflict), a
-// lib.d fragment declares no top-level names. Run:
+// Fragment directories (Stage 3.0h, src/static.ts assetBody / fragmentFiles): app.js and app.css are served with
+// public/app.d/*.js and css.d/*.css appended in the byte order of their names; without fragments the asset is the
+// file's bytes. (Stage 8.1g) lib.js and lib.d went: lib.js is web/lib built (tests/web-lib.test.ts, web-build.test.ts).
+// The guards on the real public/: every script parses, no top-level name is declared twice across the page's scripts and
+// their fragments (git merges two branches that each add one without a conflict). Run:
 //   bun test tests/fragments.test.ts
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
-import { assetBody, assetHash, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, loadStatic, minifyScript } from "../src/static.ts";
+import { assetBody, assetHash, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, LIB_UNBUILT, loadStatic, minifyScript } from "../src/static.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { loadTimeReads } from "./helpers/load-order.ts";
-import { appSource, libSource, loadLib, pageScripts, publicSource } from "./helpers/source.ts";
+import { appSource, pageScripts, publicSource } from "./helpers/source.ts";
 
 const PUBLIC = join(ROOT, "public");
 const tmp = tmpHome("piayn-frag-");
@@ -72,16 +72,14 @@ describe("serving (src/static.ts)", () => {
     mkdirSync(join(dir, "app.d", "x.js")); // a directory named like a fragment
     symlinkSync(join(dir, "no-such-file"), join(dir, "app.d", "y.js")); // a dangling link
     symlinkSync(join(dir, "app.d", "9-y.js"), join(dir, "app.d", "9-z.js")); // a link to a file: read
-    // a base file without a final newline gets one before its first fragment
-    const lib = readFileSync(join(dir, "lib.js"), "utf8").trimEnd();
-    w("lib.js", lib);
-    w("lib.d/x.js", "// x\n");
-    // app.css takes css.d/*.css, after its own rules
+    // a base file without a final newline gets one before its first fragment; app.css takes css.d/*.css, after its own rules
+    const css = readFileSync(join(dir, "app.css"), "utf8").trimEnd();
+    w("app.css", css);
     w("css.d/feature.css", ".feature{color:red}\n");
     w("css.d/feature.js", "// not css\n");
     expect(fragmentFiles(dir, "app.js")).toEqual(["app.d/10-x.js", "app.d/9-y.js", "app.d/9-z.js", "app.d/B.js", "app.d/a.js"]);
-    expect([fragmentFiles(dir, "lib.js"), fragmentFiles(dir, "app.css")]).toEqual([["lib.d/x.js"], ["css.d/feature.css"]]);
-    for (const name of ["theme.js", "i18n.js", "i18n/ko.js", "index.html"]) expect(fragmentFiles(dir, name)).toEqual([]); // no fragment directory
+    expect(fragmentFiles(dir, "app.css")).toEqual(["css.d/feature.css"]);
+    for (const name of ["lib.js", "theme.js", "i18n.js", "i18n/ko.js", "index.html"]) expect(fragmentFiles(dir, name)).toEqual([]); // no fragment directory
     const base = readFileSync(join(dir, "app.js"));
     const want = base.toString("utf8") + ";\n// 10-x, no newline at the end\n;\n// 9-y\n;\n// 9-y\n;\n// B (uppercase sorts first)\n;\n// a\n";
     expect(assetBody(dir, "app.js").toString("utf8")).toBe(want);
@@ -101,8 +99,8 @@ describe("serving (src/static.ts)", () => {
     expect([br.r.headers.get("content-encoding"), br.r.headers.get("etag")]).toEqual(["gzip", `"${hash}-gz"`]);
     for (const until = Date.now() + 10_000; br.r.headers.get("content-encoding") !== "br" && Date.now() < until; await Bun.sleep(15)) br = await served(serve, "app.js", "gzip, br");
     expect([br.r.headers.get("content-encoding"), brotliDecompressSync(br.bytes).toString("utf8")]).toEqual(["br", printed]);
-    expect((await served(serve, "lib.js")).bytes.toString("utf8")).toBe(await minifyScript(lib + "\n;\n// x\n"));
-    expect((await served(serve, "app.css")).bytes.toString("utf8")).toBe(readFileSync(join(dir, "app.css"), "utf8") + ".feature{color:red}\n");
+    expect((await served(serve, "lib.js")).bytes.toString("utf8")).toBe(await minifyScript(LIB_UNBUILT)); // (Stage 8.1g) no build given: the stand-in
+    expect((await served(serve, "app.css")).bytes.toString("utf8")).toBe(css + "\n.feature{color:red}\n");
   }, 20000);
 
   test("a fragment whose last statement has no semicolon does not run into the next one's leading \"(\" (the \";\" line)", () => {
@@ -118,22 +116,6 @@ describe("serving (src/static.ts)", () => {
     // joined with a newline only, featA's result would be called: the case the ";" line is for
     expect(() => new Function(`${body.replaceAll("\n;\n", "\n")}\nreturn order;`)()).toThrow("is not a function");
   });
-
-  test("loadLib: lib.js, then its lib.d fragments in order (each adds to PiaynLib)", () => {
-    const dir = publicCopy("lib");
-    mkdirSync(join(dir, "lib.d"));
-    const frag = (name: string) => `"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { fragOrder: (api.fragOrder || "") + "${name}" });\n})(typeof window !== "undefined" ? window : globalThis);\n`;
-    writeFileSync(join(dir, "lib.d", "b.js"), frag("b"));
-    writeFileSync(join(dir, "lib.d", "a.js"), frag("a"));
-    const prev = (globalThis as any).PiaynLib; // one process may run every test file: the real lib comes back after
-    try {
-      const lib = loadLib(dir);
-      expect(lib.fragOrder).toBe("ab");
-      expect(typeof lib.registerCommand).toBe("function"); // lib.js's own exports are there
-    } finally {
-      (globalThis as any).PiaynLib = prev;
-    }
-  });
 });
 
 // ---- the guards
@@ -144,7 +126,7 @@ type Unit = { name: string; src: string };
  * that it holds every script asset).
  */
 function pageUnits(dir = PUBLIC): Unit[] {
-  return pageScripts(dir).flatMap((base) => [base, ...fragmentFiles(dir, base)]).map((f) => ({ name: f, src: readFileSync(join(dir, f), "utf8") }));
+  return pageScripts(dir).filter((n) => n !== "lib.js").flatMap((base) => [base, ...fragmentFiles(dir, base)]).map((f) => ({ name: f, src: readFileSync(join(dir, f), "utf8") }));
 }
 const FUNCTION = /^(?:async\s+)?function\s*\*?\s*([\w$]+)/gm;
 const TOP_DECL = /^(?:(?:async\s+)?function\b|(?:const|let|var|class)\b)/m;
@@ -206,14 +188,13 @@ function problems(units: Unit[], parse: (src: string) => unknown = (src) => new 
 }
 
 describe("guards", () => {
-  test("public/: the page's scripts and their fragments parse, no top-level name twice, lib.d declares none", () => {
+  test("public/: the page's scripts and their fragments parse, no top-level name twice (lib.js: web/lib, Stage 8.1g)", () => {
     const units = pageUnits();
     expect(units.map((u) => u.name)).toEqual(["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js",
-      "lib.js", ...fragmentFiles(PUBLIC, "lib.js"), "app.js", ...fragmentFiles(PUBLIC, "app.js")]);
+      "app.js", ...fragmentFiles(PUBLIC, "app.js")]);
     expect(problems(units)).toEqual([]);
-    // the served (concatenated) app.js and lib.js parse on their own too
+    // the served (concatenated) app.js parses on its own too
     expect(() => new Function(appSource())).not.toThrow();
-    expect(() => new Function(libSource())).not.toThrow();
     expect(publicSource("app.css").length).toBeGreaterThan(0);
   });
 
