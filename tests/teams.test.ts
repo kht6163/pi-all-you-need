@@ -49,7 +49,7 @@ const STUB_SECRET = "team-stub-secret-value-0123456789abcdef";
 // (Stage 5.4b) the stub's answers here echo long team texts (a lead's report holds up to 6,000 characters): at the
 // default 400 tokens a second each took a second or two, about half the file's time; no test here needs a paced answer
 // (what must stay at work waits for a gate or a command)
-const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1500", PIAYN_STUB_TPS: "4000" };
+const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1000", PIAYN_STUB_TPS: "4000" };
 const home = join(tmp, "home");
 /** The project's folder (TEST_PROJECT): the gates' flags go there (until Stage 6.4 the folder a member's sandbox saw). */
 const WS = join(home, "workspace");
@@ -86,14 +86,14 @@ const plainMsgs = (st: any) => teamMsgs(st).filter((x: any) => !x.note);
 const notes = (st: any) => teamMsgs(st).filter((x: any) => x.note).map((x: any) => [x.from, x.note]);
 /** Waits until the lead got `n` end-of-run reports from `name` and is idle (Stage 5.0h: each run that took a lead's message). */
 const answered = (lead: string, name: string, n = 1) => until(lead, (s) => !s.busy && notes(s).filter(([f]: any) => f === name).length >= n && s);
-/** Waits until the lead is idle and got no new end-of-run report for a second. */
+/** Waits until the lead is idle and got no new end-of-run report for half a second (Stage 7.8c: was a second; reports gather for 50 ms). */
 async function quiet(lead: string) {
   let n = -1, since = Date.now();
   return poll("the lead going quiet", async () => {
     const st = await state(lead);
     const k = notes(st).length;
     if (k !== n || st.busy) { n = k; since = Date.now(); return undefined; }
-    return Date.now() - since >= 1000 && st;
+    return Date.now() - since >= 500 && st;
   }, { ms: 30_000, every: 50 });
 }
 /** The lead starts `name` with `message`; the member's id once the tool is done and (Stage 5.0h) its first answer came back. */
@@ -530,7 +530,7 @@ describe("over HTTP (stub server)", () => {
     const t0 = Date.now();
     let t = await call(lead, { action: "send", to: "gated", message: "while it runs" });
     expect([t.output, failed(t)]).toEqual(["A command runs in gated's session; send again once it is done.", true]);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(1400);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
     expect(teamMsgs(await state(m)).length).toBe(1);
     expect(await relay()).toBe(1); // (a person's message started the call: 0, then this attempt)
     expect(sent).toBeGreaterThanOrEqual(1);
@@ -539,7 +539,7 @@ describe("over HTTP (stub server)", () => {
     // a short command: the message waits for it and goes
     sh = await c.post(`/api/sessions/${m}/shell`, { command: `sleep 0.3${TAG}` });
     expect(sh.status).toBe(202);
-    // (Stage 4.7v) sent once it runs, as above: the command's start is not inside the 1.5 s gate (under load the start and
+    // (Stage 4.7v) sent once it runs, as above: the command's start is not inside the gate (1 s since Stage 7.8c) (under load the start and
     // the 0.3 s took more than the gate once, and the send failed)
     await until(m, (s) => s.shell?.running || s.items.some((x: any) => x.type === "shell" && String(x.command).startsWith("sleep 0.3")));
     t = await call(lead, { action: "send", to: "gated", message: "after it" });

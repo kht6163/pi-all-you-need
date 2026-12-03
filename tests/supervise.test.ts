@@ -271,7 +271,7 @@ if (process.env.PIAYN_SUPERVISED === "1" && !existsSync(${JSON.stringify(entered
   }) as typeof process.exit;
 }
 `);
-    const s = await serveProc(join(tmp, "home-hang"), ["--supervise"], { PIAYN_SUPERVISE_STOP_MS: "3000", PIAYN_SUPERVISE_BACKOFF_MS: "50", BUN_OPTIONS: `--preload ${preload}` });
+    const s = await serveProc(join(tmp, "home-hang"), ["--supervise"], { PIAYN_SUPERVISE_STOP_MS: "1000", PIAYN_SUPERVISE_BACKOFF_MS: "50", BUN_OPTIONS: `--preload ${preload}` });
     let pid1 = 0;
     try {
       await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
@@ -282,7 +282,7 @@ if (process.env.PIAYN_SUPERVISED === "1" && !existsSync(${JSON.stringify(entered
       await poll("the start after the kill", () => listening(s.out()).length === 2, { ms: 30_000, every: 50 });
       expect(alive(pid1)).toBe(false);
       expect(existsSync(expired)).toBe(false);
-      expect(s.out()).toContain("the server did not stop within 3 s after it said it was stopping (code 75): killed it");
+      expect(s.out()).toContain("the server did not stop within 1 s after it said it was stopping (code 75): killed it");
       expect(s.out()).toContain("restarting the server");
       expect(s.out()).not.toMatch(/starting it again in/); // the announced 75, not a crash's backoff
       await poll("the new process to answer", async () => !!(await me(s.base)), { ms: 30_000, every: 50 });

@@ -274,8 +274,9 @@ describe("Stage 2.2 provider", () => {
     try {
       // (Stage 4.8h) a lower bound, not a tight wall-clock one: with a deadline per request the rich request could only
       // be cut T after it started, i.e. no sooner than D + T after the call (timers never fire early) — so took < D + T
-      // proves one shared deadline, with D (1.5 s) of room for a loaded machine (was: < 950 ms of a 700 ms deadline)
-      const D = 1500, T = 2000;
+      // proves one shared deadline, with D (1 s) of room for a loaded machine (was: < 950 ms of a 700 ms deadline;
+      // Stage 7.8c: T 2 s -> 1.5 s, D 1.5 s -> 1 s; the plain list must come within T)
+      const D = 1000, T = 1500;
       a.mode = "rich-hang"; a.listDelayMs = D;
       const t0 = performance.now();
       const r = await fetchCatalog(a.url, DUMMY, { timeoutMs: T });

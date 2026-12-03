@@ -205,9 +205,9 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });
   writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
-  // (Stage 4.9k: a quiet-limit "minute" is 100 ms here; the setting is 0 (none) but in the quiet test)
+  // (Stage 4.9k: a quiet-limit "minute" is 50 ms here (Stage 7.8c: was 100); the setting is 0 (none) but in the quiet test)
   // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
-  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800", PIAYN_BG_QUIET_UNIT_MS: "100", PIAYN_STUB_TPS: "4000" };
+  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800", PIAYN_BG_QUIET_UNIT_MS: "50", PIAYN_STUB_TPS: "4000" };
   let s: Srv, c: Client, sid = "", pid = "";
   beforeAll(async () => {
     s = await startServer({ home, env: ENV, args: CODE_OFF });
@@ -368,9 +368,9 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     expect(st.items.filter((i: any) => i.type === "assistant" && String(i.text).startsWith(`stub reply: [background] Task ${q}`)).length).toBe(1);
     expect(await task(q, id)).toMatchObject({ status: "quiet", code: null });
     await waitLog(s, `background task ${q} stopped: no output for 3 min, its quiet limit`);
-    // printing every 50 ms keeps it (a 1 s limit), 0 is never, and a start without one gets the setting of the moment
-    const ticks = idOf(await call({ action: "start", command: "for i in $(seq 1 40); do echo t$i; sleep 0.05; done", quietMinutes: 10, notify: false }, id));
-    const never = idOf(await call({ action: "start", command: "sleep 1.5; echo woke", quietMinutes: 0, notify: false }, id));
+    // printing every 50 ms keeps it (a 0.5 s limit, printing for 1 s), 0 is never, and a start without one gets the setting of the moment
+    const ticks = idOf(await call({ action: "start", command: "for i in $(seq 1 20); do echo t$i; sleep 0.05; done", quietMinutes: 10, notify: false }, id));
+    const never = idOf(await call({ action: "start", command: "sleep 0.8; echo woke", quietMinutes: 0, notify: false }, id));
     expect((await c.post("/api/background", { quietMinutes: 3 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 3 });
     let set = "";
     try {

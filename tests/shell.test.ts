@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gate } from "./helpers/gate.ts";
 import * as A from "../src/agent.ts";
 import { summarize } from "../src/agent.ts";
 import { longestKnownSecret, registerSecret } from "../src/mask.ts";
@@ -188,7 +189,7 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
   const home = join(tmp, "home");
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });
-  const SERVER_ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_SHELL_TIMEOUT_MS: "4000" };
+  const SERVER_ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_SHELL_TIMEOUT_MS: "2500" };
   let s: Srv, c: Client, sid = "", pid = "";
   beforeAll(async () => {
     s = await startServer({ home, env: SERVER_ENV });
@@ -278,7 +279,7 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
   test("the timeout kills it; Stop kills it at once; the running state on /state and the stream", async () => {
     let it = await run("sleep 30");
     expect([it.status, it.code]).toEqual(["timeout", null]);
-    expect(it.ms).toBeGreaterThanOrEqual(3500);
+    expect(it.ms).toBeGreaterThanOrEqual(2000);
     expect(it.ms).toBeLessThan(15000);
     // an open stream sees the running command come and go
     const sse = await sseState(s.base, sid), seen = sse.states;
@@ -302,9 +303,12 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
   }, 60000);
 
   test("refused while the agent works (session_busy)", async () => {
-    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_BASH:touch busy-started; sleep 3" })).status).toBe(202);
+    // (Stage 7.8c) the agent's bash waits for a gate the test opens, not for 3 s
+    const busy = gate(P, "shell-busy");
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: `STUB_BASH:touch busy-started; ${busy.cmd}` })).status).toBe(202);
     await until("the agent's bash to run", () => existsSync(join(P, "busy-started")), Boolean);
     const r = await c.post(`/api/sessions/${sid}/shell`, { command: "ls" });
+    busy.open();
     expect([r.status, r.j.code]).toEqual([409, "session_busy"]);
     await until("the session to settle", state, (st: any) => !st.busy);
   }, 40000);

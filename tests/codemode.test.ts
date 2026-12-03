@@ -16,6 +16,7 @@ import { LSP_RENAME_TOOL, LSP_TOOL } from "../src/lsp/tool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
@@ -283,13 +284,15 @@ describe("code mode: agent", () => {
   test("a mode change waits for an idle session: a running script keeps its tool", async () => {
     let mode: any = "on";
     const o = await open("busy", { codeMode: () => mode });
+    const g = gate(tmp, "cm-busy"); // (Stage 7.8c: the script's bash waits for the test, not for 1.2 s)
     try {
       const c: any = await A.createSession(o.agent, o.dir);
-      await send(o.agent, c, `STUB_CODE:await tools.bash({command: "sleep 1.2"}); text("slept");`);
+      await send(o.agent, c, `STUB_CODE:await tools.bash({command: ${JSON.stringify(g.cmd)}}); text("slept");`);
       expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
       mode = "off";
       await send(o.agent, c, "STUB_TOOLS"); // steered into the running answer
       expect(A.currentCodeMode(await c.agent(ctx))).toBe("on");
+      g.open();
       await c.waitForIdle(ctx);
       const s = await state(c);
       expect(s.items.find((i: any) => i.type === "tool" && i.name === "codemode")).toMatchObject({ status: "done" });
@@ -303,6 +306,7 @@ describe("code mode: agent", () => {
   test("a pending mode change: the admission decides busy or idle (whenIdle reject, Stage 4.7m)", async () => {
     let mode: any = "on";
     const o = await open("when-idle", { codeMode: () => mode });
+    const g = gate(tmp, "cm-when-idle");
     try {
       const c: any = await A.createSession(o.agent, o.dir);
       const drafts: any[] = [];
@@ -317,11 +321,12 @@ describe("code mode: agent", () => {
       await run(o.agent, c, "STUB_TOOLS"); // (on: applied by the first send)
       configures = 0;
       // busy: the message joins the running work with whenIdle "reject"; nothing is configured
-      await send(o.agent, c, `STUB_CODE:await tools.bash({command: "sleep 1.2"}); text("slept");`);
+      await send(o.agent, c, `STUB_CODE:await tools.bash({command: ${JSON.stringify(g.cmd)}}); text("slept");`);
       expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
       mode = "off";
       drafts.length = 0;
       await send(o.agent, c, "STUB_TOOLS");
+      g.open();
       expect([drafts, configures]).toEqual([[["reject", "ok"]], 0]);
       await c.waitForIdle(ctx);
       // idle: refused with ConversationIdle (nothing written), configured, then admitted and run with the new tools
@@ -525,11 +530,13 @@ text(r.join("|"));`);
 
   test("worker cap: a second script while the only worker is busy fails at once", async () => {
     const o = await open("workers", { codemode: { maxWorkers: 1 } });
+    const g = gate(tmp, "cm-workers");
     try {
       const a: any = await A.createSession(o.agent, o.dir), b: any = await A.createSession(o.agent, o.dir);
-      await send(o.agent, a, `STUB_CODE:await tools.bash({command: "sleep 1.5"}); text("first done");`);
+      await send(o.agent, a, `STUB_CODE:await tools.bash({command: ${JSON.stringify(g.cmd)}}); text("first done");`);
       expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
       const sb = await run(o.agent, b, `STUB_CODE:text("second")`);
+      g.open();
       expect(lastTool(sb).status).toBe("error");
       expect(lastTool(sb).output).toContain("code mode is busy");
       await a.waitForIdle(ctx);
