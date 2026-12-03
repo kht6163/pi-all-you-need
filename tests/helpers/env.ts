@@ -1,6 +1,6 @@
 // Shared test environment (Stage 3.0a): one environment cleanup, temp roots and a unique marker for every test file.
 import { afterAll } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -67,6 +67,8 @@ export const TAG = `${process.pid}${String(Math.floor(Math.random() * 1e6)).padS
  * tests/helpers/preload.ts removes what is left once the test file's own hooks are done.
  */
 const left = new Set<string>();
+/** (Stage 7.8g) Every folder tmpHome made in this process: tests/helpers/preload.ts checks none is there again at the end. */
+const made: string[] = [];
 
 /**
  * A fresh temp directory under the OS temp dir ($TMPDIR), realpath-normalized, removed after the tests of the scope it
@@ -79,6 +81,7 @@ const left = new Set<string>();
 export function tmpHome(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   left.add(dir);
+  made.push(dir);
   afterAll(() => { rmSync(dir, { recursive: true, force: true }); left.delete(dir); });
   return dir;
 }
@@ -100,4 +103,16 @@ export function removedAtEnd(dir: string): string {
 export function removeLeftFolders(): void {
   for (const d of left) rmSync(d, { recursive: true, force: true });
   left.clear();
+}
+
+/**
+ * (Stage 7.8g, D410) The folders tmpHome made in this process that are there again after removeLeftFolders: something
+ * of the file (a server's teardown, a child it left) wrote into one after its afterAll had removed it (Stage 6.5n: the
+ * fake ssh run by a server's teardown made bun's transpiler cache recreate <tmp>/piayn-ssh-remote-*). They are removed
+ * here; tests/helpers/preload.ts fails the file with their names (tests/ssh-remote-leak.test.ts did it for one file).
+ */
+export function recreatedFolders(): string[] {
+  const back = made.filter((d) => existsSync(d));
+  for (const d of back) rmSync(d, { recursive: true, force: true });
+  return back;
 }

@@ -1,0 +1,152 @@
+// Stage 7.8g: scripts/related-tests.ts (`bun run related`) picks the tests a change touches, and scripts/test-run.ts
+// (`bun run test`) runs the suite with a TMPDIR of its own that must be empty at the end (D410: what
+// tests/ssh-remote-leak.test.ts checked for one file). Pure functions only: no git, no run of the suite.
+// Run: bun test tests/related-tests.test.ts
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
+import { leftAtEnd, listing, steps } from "../scripts/test-run.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-related-");
+
+describe("scripts/related-tests.ts", () => {
+  const graphOf = (files: Record<string, string>) => {
+    const have = new Set(Object.keys(files));
+    return new Map(Object.entries(files).map(([f, t]) => [f, importsOf(f, t, (p) => have.has(p))]));
+  };
+
+  test("importsOf: relative specifiers of from, import(), require and a bare import, resolved to the files that exist (.ts, .js, index.ts)", () => {
+    const have = new Set(["src/a.ts", "src/b.js", "src/c/index.ts", "tests/helpers/env.ts"]);
+    const text = `import { a } from "./a.ts";\nimport "./b";\nconst c = await import("./c");\nrequire('../tests/helpers/env.ts');\nimport x from "node:fs";\nimport y from "./gone.ts";`;
+    expect(importsOf("src/main.ts", text, (p) => have.has(p)).sort()).toEqual(["src/a.ts", "src/b.js", "src/c/index.ts", "tests/helpers/env.ts"]);
+  });
+
+  test("dependents: whoever reaches a target through imports, never past a file `through` refuses, `depth` steps at most", () => {
+    const g = new Map([["t1", ["mid"]], ["mid", ["leaf"]], ["t2", ["hub"]], ["hub", ["leaf"]], ["t3", ["t1"]]]);
+    expect([...dependents(g, ["leaf"])].sort()).toEqual(["hub", "leaf", "mid", "t1", "t2", "t3"]);
+    expect([...dependents(g, ["leaf"], (f) => f !== "hub")].sort()).toEqual(["hub", "leaf", "mid", "t1", "t3"]); // (hub itself, none behind it)
+    expect([...dependents(g, ["leaf"], () => true, 2)].sort()).toEqual(["hub", "leaf", "mid", "t1", "t2"]);
+  });
+
+  test("testKind and stem: a test file, an e2e module, anything else; the name a match uses", () => {
+    expect([testKind("tests/teams.test.ts"), testKind("tests/e2e.d/phone-keyboard.ts"), testKind("tests/helpers/env.ts"), testKind("src/a.ts")])
+      .toEqual([{ kind: "file", name: "tests/teams.test.ts" }, { kind: "e2e", name: "phone-keyboard" }, null, null]);
+    expect(["public/app.d/teams.js", "src/features/push-http.ts", "tests/ui-pip.test.ts", "tests/fixtures/fake-ssh"].map(stem)).toEqual(["teams", "push-http", "ui-pip", "fake-ssh"]);
+  });
+
+  const base = (over: Partial<Input>): Input => {
+    const tests = ["tests/teams.test.ts", "tests/ui-teams.test.ts", "tests/teams-models.test.ts", "tests/push.test.ts", "tests/mask.test.ts",
+      "tests/ui-sources.test.ts", "tests/src-modules.test.ts", "tests/ssh.test.ts", "tests/other.test.ts"];
+    const texts: Record<string, string> = {
+      "tests/ui-sources.test.ts": "for (const s of uiCode()) check(s);",
+      "tests/src-modules.test.ts": 'readdirSync(join(ROOT, "src"), { recursive: true })',
+      "tests/ssh.test.ts": 'const bin = join(ROOT, "tests", "fixtures", "fake-ssh");',
+    };
+    const graph = graphOf({
+      "tests/mask.test.ts": 'import { mask } from "../src/mask.ts";',
+      "tests/push.test.ts": 'import { startServer } from "./helpers/server.ts";',
+      "tests/helpers/server.ts": 'import { x } from "../../src/mask.ts";',
+      "tests/other.test.ts": 'import "../src/uses-mask.ts";',
+      "src/uses-mask.ts": 'import "./mask.ts";',
+      "src/mask.ts": "", "src/server.ts": 'import "./mask.ts";',
+    });
+    return { changed: [], tests, e2e: ["teams", "teams-drawer", "pip"], graph, commits: [], text: (t) => texts[t] ?? "", ...over };
+  };
+  const names = (p: ReturnType<typeof pick>) => [...p.files, ...p.e2e.map((m) => `e2e:${m}`)];
+
+  test("pick: a changed test is picked, a changed e2e module is its steps; a deleted one is not", () => {
+    const p = pick(base({ changed: ["tests/push.test.ts", "tests/e2e.d/pip.ts", "tests/gone.test.ts", "tests/e2e.d/gone.ts"] }));
+    expect([names(p), p.hubs, p.why.get("e2e:pip")]).toEqual([["tests/push.test.ts", "e2e:pip"], [], "changed"]);
+  });
+
+  test("pick: a file's name picks its tests and e2e modules (ui-<x>, <x>-*), the area's guards come too; imports never through a test helper", () => {
+    const p = pick(base({ changed: ["public/app.d/teams.js"] }));
+    expect(names(p)).toEqual(["tests/teams-models.test.ts", "tests/teams.test.ts", "tests/ui-sources.test.ts", "tests/ui-teams.test.ts", "e2e:teams", "e2e:teams-drawer"]);
+    const q = pick(base({ changed: ["src/mask.ts"] }));
+    // mask.test imports it, other.test through src/uses-mask.ts; push.test only through tests/helpers/server.ts (a hub): not
+    expect(names(q)).toEqual(["tests/mask.test.ts", "tests/other.test.ts", "tests/src-modules.test.ts"]);
+    expect(q.why.get("tests/other.test.ts")).toBe("imports");
+  });
+
+  test("pick: the tests changed with a file in the history (a commit of many tests says nothing; an often changed file needs them more often)", () => {
+    const many = ["src/x.ts", ...Array.from({ length: 11 }, (_, i) => `tests/t${i}.test.ts`)];
+    const p = pick(base({ changed: ["src/x.ts"], commits: [["src/x.ts", "tests/push.test.ts", "GUIDE.md"], many, ["src/y.ts", "tests/ssh.test.ts"]] }));
+    expect([names(p), p.why.get("tests/push.test.ts")]).toEqual([["tests/push.test.ts", "tests/src-modules.test.ts"], "changed with src/x.ts"]);
+    // changed 9 times, with push.test once: under its share (1 of 8 commits at least), so not picked; ssh.test twice: picked
+    const often = [...Array.from({ length: 7 }, (_, i) => ["src/x.ts", i < 2 ? "tests/ssh.test.ts" : `docs${i}`]), ["src/x.ts", "tests/push.test.ts"], ["src/x.ts"]];
+    expect(names(pick(base({ changed: ["src/x.ts"], commits: often })))).toEqual(["tests/src-modules.test.ts", "tests/ssh.test.ts"]);
+    // a test file that no longer exists is not picked
+    expect(names(pick(base({ changed: ["src/x.ts"], commits: [["src/x.ts", "tests/gone.test.ts"]] })))).toEqual(["tests/src-modules.test.ts"]);
+  });
+
+  test("pick: a fixture, script or vendored file picks the tests that name it", () => {
+    expect(names(pick(base({ changed: ["tests/fixtures/fake-ssh"] })))).toEqual(["tests/ssh.test.ts"]);
+  });
+
+  test("pick: a hub is said (the whole suite is the run), and nothing is picked through it; a pick past TOO_MANY is said as a hub", () => {
+    const p = pick(base({ changed: ["src/server.ts", "public/app.js", "tests/helpers/env.ts"] }));
+    expect(p.hubs).toEqual(["src/server.ts", "public/app.js", "tests/helpers/env.ts"]);
+    expect(names(p)).toEqual(["tests/src-modules.test.ts", "tests/ui-sources.test.ts"]); // (only the areas' guards)
+    const lots = Array.from({ length: 130 }, (_, i) => `tests/xyz-${i}.test.ts`);
+    expect(pick(base({ changed: ["src/xyz.ts"], tests: lots })).hubs).toEqual(["(130 files picked)"]);
+    expect(pick(base({ changed: ["src/xyz.ts"], tests: lots.slice(0, 100) })).hubs).toEqual([]);
+  });
+
+  test("failedFiles: the files a junit report names with failures (its top-level suites), from both steps' reports", () => {
+    const a = `<testsuites><testsuite name="tests/a.test.ts" file="tests/a.test.ts" tests="2" failures="1"><testsuite name="d" file="tests/a.test.ts" failures="1"></testsuite></testsuite>`
+      + `<testsuite name="tests/b.test.ts" file="tests/b.test.ts" tests="2" failures="0"></testsuite></testsuites>`;
+    const b = `<testsuites><testsuite name="tests/c.serial.test.ts" file="tests/c.serial.test.ts" tests="1" assertions="0" failures="2"></testsuite></testsuites>`;
+    expect(failedFiles(a, b)).toEqual(["tests/a.test.ts", "tests/c.serial.test.ts"]);
+  });
+
+  test("e2ePattern: a module's steps only, not those of a module whose name ends with it", () => {
+    const r = new RegExp(e2ePattern(["pip", "phone-keyboard"]));
+    expect(["browser e2e modules (file 1 of 3, headless Chrome) pip: a step", "x > phone-keyboard: b", "ui-pip: c", "pip-long: d", "pip:x"].map((s) => r.test(s)))
+      .toEqual([true, true, false, false, false]);
+  });
+
+  test("commitsOf: git log --name-only with a NUL before each commit", () => {
+    expect(commitsOf("\0abc Stage 1.2: x y\n\nsrc/a.ts\ntests/a.test.ts\n\0def Stage 1.3: z\n\nREADME.md\n"))
+      .toEqual([{ hash: "abc", subject: "Stage 1.2: x y", files: ["src/a.ts", "tests/a.test.ts"] }, { hash: "def", subject: "Stage 1.3: z", files: ["README.md"] }]);
+  });
+});
+
+describe("scripts/test-run.ts (bun run test)", () => {
+  test("package.json test runs it with the bun that ran `bun run`; related too", () => {
+    const s = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
+    expect([s.test, s.related]).toEqual(["${npm_execpath:-bun} scripts/test-run.ts", "${npm_execpath:-bun} scripts/related-tests.ts"]);
+  });
+
+  test("steps: --parallel (PIAYN_TEST_JOBS, 8 by default) with tests/timings.json, never rewritten, no pinned port, the *.serial.test.ts files left out; then those alone; both with the run's TMPDIR and a junit report", () => {
+    const [par, ser] = steps("/b/bun", { PIAYN_TEST_PORT: "4100", HOME: "/h" }, "/tmp/pt-1", "/r");
+    expect(par).toEqual({
+      argv: ["/b/bun", "test", "--parallel=8", "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last.xml"],
+      env: { PIAYN_TEST_PORT: "", HOME: "/h", TMPDIR: "/tmp/pt-1" },
+    });
+    expect(ser).toEqual({ argv: ["/b/bun", "test", ".serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last-serial.xml"], env: { PIAYN_TEST_PORT: "4100", HOME: "/h", TMPDIR: "/tmp/pt-1" } });
+    expect(steps("bun", { PIAYN_TEST_JOBS: "3" }, "/t", "/r")[0]!.argv[2]).toBe("--parallel=3");
+    expect(steps("bun", { PIAYN_TEST_JOBS: "" }, "/t", "/r")[0]!.argv[2]).toBe("--parallel=8");
+    // (the serial files exist: the second step runs some)
+    expect(require("node:fs").readdirSync(join(ROOT, "tests")).some((f: string) => f.endsWith(".serial.test.ts"))).toBe(true);
+    const t = JSON.parse(readFileSync(join(ROOT, "tests", "timings.json"), "utf8"));
+    expect(t.version).toBe(1);
+    for (const [f, ms] of Object.entries(t.files)) expect([f, f.startsWith("tests/") && f.endsWith(".test.ts"), typeof ms === "number" && ms >= 0]).toEqual([f, true, true]);
+  });
+
+  test("leftAtEnd: an empty folder that stays empty is []; one emptied while it waits is []; one written again late, or never emptied, says what is there", async () => {
+    const d = join(tmp, "run");
+    mkdirSync(d);
+    expect(await leftAtEnd(d, 300, 50)).toEqual([]);
+    writeFileSync(join(d, "going"), "");
+    setTimeout(() => rmSync(join(d, "going")), 100);
+    expect(await leftAtEnd(d, 2000, 50)).toEqual([]);
+    setTimeout(() => mkdirSync(join(d, "late", "a", "b", "c"), { recursive: true }), 20);
+    expect(await leftAtEnd(d, 300, 200)).toEqual(["late", "late/a", "late/a/b"]); // (three levels)
+    expect(await leftAtEnd(d, 100, 10)).toEqual(["late", "late/a", "late/a/b"]);
+    for (let i = 0; i < 30; i++) writeFileSync(join(d, `f${String(i).padStart(2, "0")}`), "");
+    expect(listing(d).length).toBe(20);
+  });
+});

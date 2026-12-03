@@ -25,7 +25,7 @@ cleanEnv();
 // were registered, and the server's teardown runs the fake ssh (a bun script: `-O exit` for the master) with the
 // server's HOME, <home>/test-host-home, whose transpiler cache (~/.bun/install/cache/@t@) it wrote again into the
 // folder tmpHome had just removed: one /tmp/piayn-ssh-remote-* left per run since Stage 6.3a gave test servers that
-// HOME (tests/ssh-remote-leak.test.ts)
+// HOME (checked since Stage 7.8g, D410, for every file: tests/helpers/preload.ts and scripts/test-run.ts's TMPDIR)
 afterAll(async () => { await srv?.stop(); rust?.close(); });
 const tmp = tmpHome("piayn-ssh-remote-");
 const home = join(tmp, "home");

@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "PIAYN_TEST_PORT= ${npm_execpath:-bun} test --parallel=${PIAYN_TEST_JOBS:-8} --timings=tests/timings.json --path-ignore-patterns='**/*.serial.test.ts' && ${npm_execpath:-bun} test .serial.test.ts",
+    "test": "${npm_execpath:-bun} scripts/test-run.ts",
     "serve": "bun bin/piayn.ts serve",
     "token": "bun bin/piayn.ts token",
     "smoke": "bun scripts/smoke.ts",
     "qa": "bash scripts/qa.sh",
-    "orders": "bun scripts/orders.ts"
+    "orders": "bun scripts/orders.ts",
+    "related": "${npm_execpath:-bun} scripts/related-tests.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "1.7.0",

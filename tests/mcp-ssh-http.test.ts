@@ -32,7 +32,7 @@ import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
-const tmp = tmpHome("piayn-mcp-ssh-http-");
+const tmp = tmpHome("piayn-msh-");
 const noSelf = (): SelfTargets => ({ ports: new Set(), hosts: new Set() });
 const code = (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof McpRefused ? e.code : `${e?.name}: ${e?.message}`));
 const ping = (id: number | string = 1) => JSON.stringify({ jsonrpc: "2.0", id, method: "ping" });

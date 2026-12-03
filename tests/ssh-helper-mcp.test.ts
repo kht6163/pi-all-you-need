@@ -45,7 +45,7 @@ import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, helperRuntime, sshEnv } from "./helpers/ssh.ts";
 
 cleanEnv();
-const tmp = tmpHome("piayn-ssh-helper-mcp-");
+const tmp = tmpHome("piayn-shm-");
 const BUN = "/usr/local/bin/bun";
 const NODE = Bun.which("node") ?? undefined;
 const NODE_OK = !!NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE);

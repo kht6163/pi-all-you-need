@@ -669,24 +669,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(bad).toEqual([]);
   });
 
-  test("package.json test: the bun that ran it, --parallel with tests/timings.json and no pinned port, then the *.serial.test.ts files on their own", () => {
-    const script: string = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts.test;
-    const [par, ser] = script.split(" && ");
-    // npm_execpath: `bun run` sets it to its own binary; a bare `bun` would be the first one on PATH (~/.bun/bin/bun in
-    // a shell with $BUN_INSTALL/bin first), whose execPath the bwrap sandbox (only /usr mounted) could not run until
-    // Stage 6.4.
-    // PIAYN_TEST_PORT= : a pinned port (qa.sh) shared by every worker would turn off the port retry and collide.
-    expect(par).toMatch(/^PIAYN_TEST_PORT= \$\{npm_execpath:-bun\} test --parallel=\$\{PIAYN_TEST_JOBS:-\d+\} /);
-    expect(par).toContain("--timings=tests/timings.json");
-    expect(par).not.toContain("--update-timings"); // the committed file is not rewritten by every run
-    expect(par).toContain("--path-ignore-patterns='**/*.serial.test.ts'");
-    expect(ser).toBe("${npm_execpath:-bun} test .serial.test.ts");
-    const serial = readdirSync(join(ROOT, "tests")).filter((f) => f.endsWith(".serial.test.ts"));
-    expect(serial.length).toBeGreaterThan(0);
-    const t = JSON.parse(readFileSync(join(ROOT, "tests", "timings.json"), "utf8"));
-    expect(t.version).toBe(1);
-    for (const [f, ms] of Object.entries(t.files)) expect([f, f.startsWith("tests/") && f.endsWith(".test.ts"), typeof ms === "number" && ms >= 0]).toEqual([f, true, true]);
-  });
+  // (Stage 7.8g) package.json test runs scripts/test-run.ts: its steps are checked in tests/related-tests.test.ts
 });
 
 describe("test projects and fake DOM (Stage 3.0b)", () => {
