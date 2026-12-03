@@ -47,6 +47,8 @@ export type Legacy = {
   loadProjects?: () => Promise<void>;
   /** (Stage 8.2e) app.d/extensions.js: an `event: extensions` body parsed once (null: not JSON); GET /api/extensions shared; Settings > Extensions at one switch. */
   extEventBody?: (ev: unknown) => any;
+  /** App.overlay of the vanilla hub: a layer's close and the occasions (with orders) that close it. */
+  overlay?: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => void;
   openExtension?: (id: string) => void;
   /** (Stage 8.2c) App.closeOverlays(occasion): a React listbox opening closes the other overlays ("open:overlay"). */
   closeOverlays?: (occasion: string) => void;

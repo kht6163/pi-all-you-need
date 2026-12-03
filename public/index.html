@@ -457,25 +457,9 @@
              (web/features/spend, Stage 8.2h; the gauge icon: app.d/spend.js) -->
         <section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden></section>
         <!-- SSH (Stage 3.9f, D166; the SSH remote projects design §9): the SSH hosts (GET / POST /api/ssh[/hosts[/<id>[/<verb>]]],
-             src/features/ssh.ts): the switch-off banner, the add card (#ssh-add: a destination, then the #confirm dialog
-             with what ssh -G resolved), one card per host (state, why it is blocked and how to fix it, its buttons). The
-             host-key check and the install-key offer go through #confirm; a login question is the ssh-auth dialog (built
-             by app.d/ssh.js over everything). Every string a server or a host sends is drawn as text. Built by app.d/ssh.js -->
-        <section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden>
-          <div class="pv-col ssh-col">
-            <div class="ssh-head">
-              <div class="ssh-head-text">
-                <h3 id="ssh-title" class="card-title ssh-title"></h3>
-                <p id="ssh-lede" class="field-hint ssh-lede"></p>
-              </div>
-              <button id="ssh-add-btn" type="button" class="btn btn-primary ssh-add-btn" aria-controls="ssh-add"><svg class="i"><use href="#i-plus"/></svg><span id="ssh-add-label"></span></button>
-            </div>
-            <p id="ssh-off" class="pv-banner" hidden></p>
-            <p id="ssh-msg" class="pv-meta" role="status" hidden></p>
-            <section id="ssh-add" class="card st-card ssh-add" hidden></section>
-            <div id="ssh-list" class="ssh-list"></div>
-          </div>
-        </section>
+             src/features/ssh.ts). Drawn by React (web/features/ssh, Stage 8.2f) the first time the tab shows; the login
+             question's dialog (#ssh-ask) and the header's #ssh-chip are made by web/features/ssh/index.ts -->
+        <section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden></section>
         <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE
              /api/webhooks[/<id>[/rotate]]). Drawn by React (web/features/webhooks, Stage 8.2d) the first time the tab shows -->
         <section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden></section>

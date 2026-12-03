@@ -168,7 +168,7 @@ describe("keepFocus (Stage 5.5q)", () => {
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
     // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx; mcp: 8.2c, tests/web-mcp.test.tsx)
-    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
+    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])']] /* (Stage 8.2f: ssh's is React's) */) {
       expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
     }
   });
@@ -269,7 +269,7 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
     ["running", "buildRunning", "rn-board", "openRunning", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "closeRunning"],
     // (Stage 5.8v, D321: the subagents list is the area's; a phone's sheet of it)
     ["subagents", "buildSubagents", "lp-sheet", "saSheetOpen", 'sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));', "saSheetClose"],
-    ["ssh", "sshAskBuild", "ssh-ask", "sshOpenAsk", 'sheetShow(d.box, "ssh-auth", () => closeSshAsk(false));', "closeSshAsk"],
+    // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx)
     ["push", "buildPush", "psh-dialog", "openPush", 'sheetShow($("psh-dialog"), "push", () => closePush(true));', "closePush"],
     ["spend", "buildSpendDialog", "spend-dialog", "openSpendDialog", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));', "closeSpendDialog"],
     ["pr-watch", "buildPrWatch", "prw-dialog", "openPrWatch", 'sheetShow($("prw-dialog"), "pr-watch", () => closePrWatch(true));', "closePrWatch"],

@@ -1,0 +1,368 @@
+// SSH as React (Stage 3.9f, D166; 4.8g, 5.1p, 6.6u; React since Stage 8.2f): web/features/ssh in happy-dom with a fake
+// api and a fake vanilla hub (App.on / onSse / overlay captured, confirmDanger answering, the projects, the picker).
+// Replaces tests/ui-ssh.test.ts's "registrations at their orders" test and its "app.d/ssh.js on a fake DOM" tests (9),
+// and the fnBody part of its Stage 6.6u test. tests/e2e.d/ssh.ts drives it in Chrome against the fake ssh.
+// Run: bun test tests/web-ssh.test.tsx
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { htmlSource, withLocale } from "./helpers/source.ts";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, render, waitFor, fireEvent } = W;
+const HID = "habcdefghij", HID2 = "hzzzzzzzzzz";
+const SECRET = "SENTINELsecret-82f-" + "q".repeat(20);
+const HASH = "0123456789ab" + "c".repeat(52);
+const EVIL = `<img src=x onerror=alert(1)>`;
+const host = (o: Record<string, any> = {}) => ({
+  id: HID, name: "devbox", dest: "devbox", state: "idle", since: 1, projects: 0,
+  platform: { os: "linux", arch: "x64", flavor: "posix", home: "/home/u", family: "posix", shell: "bash", runtime: { kind: "bun", path: "/usr/bin/bun", version: "1.2.3" } },
+  approved: HASH, createdAt: 1, addedBy: "100.1.2.3", ...o,
+});
+const list = (hosts: any[], o: Record<string, any> = {}) => ({ enabled: true, auth: "off", rev: 4, boot: "b1", hosts, ...o });
+const summary = (o: Record<string, any> = {}) => ({
+  hostname: "dev.example", user: "u", port: 2222, proxyJump: [], proxyCommand: false, knownHostsCommand: false, pkcs11: false, matchExec: false,
+  identityFiles: ["~/.ssh/id_ed25519"], userKnownHostsFiles: ["~/.ssh/known_hosts"], hash: HASH, ...o,
+});
+const coded = (code: string, params?: Record<string, unknown>) => Object.assign(new Error(code), { code, params });
+
+// the fake hub, before the feature registers
+const regs: string[] = [];
+const fns: Record<string, (...a: any[]) => any> = {};
+const ui: { confirms: any[]; answer: boolean; did: string[]; projects: any[]; current: string; pid: string; picker: boolean; overlay: any } = { confirms: [], answer: true, did: [], projects: [], current: "", pid: "", picker: false, overlay: null };
+const sched = document.createElement("button");
+sched.id = "sched-chip";
+document.body.append(sched);
+(globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+  on: (h: string, fn: any, o: number) => { regs.push(`on ${h} ${o}`); fns[`${h} ${o}`] = fn; },
+  onSse: (e: string, fn: any, o: { stream: string; order: number }) => { regs.push(`sse ${e} ${o.order} ${o.stream}`); fns[`sse ${e}`] = fn; },
+  overlay: (name: string, o: any) => { ui.overlay = { name, closeOn: o.closeOn }; fns.overlayClose = o.close; },
+  backStack: { open: (k: string) => ui.did.push(`layer+${k}`), close: async (k: string) => { ui.did.push(`layer-${k}`); }, has: () => false },
+  syncInert: () => {}, focusBack: () => {},
+  confirmDanger: async (o: any) => { ui.confirms.push({ title: o.title(), body: o.body(), ok: o.ok() }); return ui.answer; },
+  openSettings: (tab: string) => ui.did.push(`settings:${tab}`), openExtension: (id: string) => ui.did.push(`ext:${id}`),
+  projects: () => ui.projects, projectById: (id: string) => ui.projects.find((p) => p.id === id),
+  currentSession: () => ui.current, currentProjectId: () => ui.pid,
+  extEventBody: (ev: any) => JSON.parse(ev.data), extSwitches: async () => calls.push({ path: "/api/extensions", method: "GET", body: undefined }) && answer("/api/extensions"),
+  renderPlaces: () => ui.did.push("places"), pickerOpen: () => ui.picker, reloadProjects: () => ui.did.push("projects again"),
+  placeBtn: (label: string, path: string, icon: string, _p: unknown, h: any) => { const b = document.createElement("button"); b.className = "pk-place"; b.textContent = label; b.dataset.path = path; b.dataset.icon = icon; b.dataset.host = h ? h.id : ""; return b; },
+} };
+await import("../web/features/ssh/index.ts");
+const { default: SshPane } = await import("../web/features/ssh/SshPane.tsx");
+const M = await import("../web/features/ssh/model.ts");
+const { stores } = await import("../web/core/store.ts");
+const { setApi } = await import("../web/core/api.ts");
+const { unmountAll, mount } = await import("../web/core/bridge.ts");
+
+let calls: { path: string; method: string; body: any; field?: string }[] = [];
+let answer: (path: string, init?: RequestInit) => unknown = () => ({});
+afterEach(() => { act(() => unmountAll()); });
+beforeEach(() => {
+  calls = [];
+  Object.assign(ui, { confirms: [], answer: true, did: [], projects: [], current: "", pid: "", picker: false });
+  Object.assign(M.S, { data: null, busy: false, msg: null, loadFailed: false, loading: false, failedAt: 0, switchOn: null, switchAsked: false, add: null, edit: null, aliases: null, want: null, ask: null, focus: null });
+  for (const k of ["hostBusy", "autoKey", "prompts", "parked"] as const) M.S[k].clear();
+  setApi(async (path, init) => {
+    const field = (document.querySelector('#ssh-ask input[data-ui-key="ssh-ask"]') as HTMLInputElement | null)?.value;
+    calls.push({ path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined, field });
+    const a = await answer(path, init);
+    if (a instanceof Error) throw a;
+    return a;
+  });
+  // the dialog and the chip again (afterEach unmounted them)
+  mount(document.getElementById("ssh-ask")!, "ssh:ask", { box: document.getElementById("ssh-ask") });
+  mount(document.getElementById("ssh-chip")!, "ssh:chip", { el: document.getElementById("ssh-chip") });
+});
+const q = <E extends Element = HTMLElement>(s: string) => document.querySelector(s) as E | null;
+const qa = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+const posts = () => calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body]);
+const flush = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise((r) => setTimeout(r, 0))); };
+async function pane(): Promise<void> {
+  const sec = document.createElement("section");
+  sec.id = "st-ssh";
+  document.body.append(sec);
+  render(<SshPane />, { container: sec });
+  act(() => { stores().ui.setState((u) => ({ page: "settings", settingsTab: "ssh", tabShown: u.tabShown + 1 })); });
+  await waitFor(() => expect(!!q("#ssh-list .ssh-card, #ssh-list .ssh-empty, #ssh-list .field-hint")).toBe(true));
+  await flush();
+}
+const ev = (name: string, data: unknown) => act(() => { fns[`sse ${name}`]!({ data: JSON.stringify(data) }); });
+
+describe("Stage 8.2f: SSH (React)", () => {
+  test("the page and the hub: an empty panel, the dialog's box and the chip made by the feature; the registrations at ssh.js's orders", () => {
+    expect(htmlSource()).toContain('<section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden></section>');
+    expect(regs.sort()).toEqual(["on pickerPlaces 19", "on sessionOpen 199", "on settingsTab 19", "sse extensions 169 both", "sse open 179 both", "sse ssh 159 both", "sse ssh-auth 189 both"]);
+    expect(ui.overlay).toEqual({ name: "ssh-auth", closeOn: { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 } });
+    const box = q("#ssh-ask")!;
+    expect([box.className, box.hidden, box.parentElement === document.body]).toEqual(["confirm ssh-ask", true, true]);
+    const chip = q<HTMLButtonElement>("#ssh-chip")!;
+    expect([chip.className, chip.type, chip.nextElementSibling?.id, chip.hidden]).toEqual(["pill ssh-chip", "button", "sched-chip", true]);
+  });
+
+  test("the cards: a host's strings stay text, nothing the server must not send is drawn, each state's buttons and tone; the switch-off banner", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([
+      host({ name: EVIL, dest: "dev.example", user: "u", port: 2222, state: "latched", reason: "os_unsupported", params: { os: EVIL }, password: SECRET }),
+      host({ id: HID2, name: "b", dest: "b", state: "ready", login: "password", runtime: "/opt/bun", projects: 2 }),
+    ], { token: SECRET, publicKey: { type: "ssh-ed25519", sha256: "SHA256:pk", private: SECRET } }) : {});
+    await pane();
+    const html = q("#st-ssh")!.innerHTML;
+    expect([html.includes(SECRET), html.includes("&lt;img src=x onerror=alert(1)&gt;"), qa("#ssh-list img").length]).toEqual([false, true, 0]);
+    expect(qa("#ssh-list button").map((b) => b.dataset.uiKey)).toEqual([`retry:${HID}`, `edit:${HID}`, `remove:${HID}`, `disconnect:${HID2}`, `installKey:${HID2}`, `edit:${HID2}`, `remove:${HID2}`]);
+    const text = q("#ssh-list")!.textContent!;
+    for (const s of ["u@dev.example:2222", W.I18N.t("ssh.noSandbox"), W.I18N.t("ssh.projects", { count: 2 }), W.I18N.t("ssh.ik.hint")]) expect([s, text.includes(s)]).toEqual([s, true]);
+    expect(qa("#ssh-list [data-ssh-id]").map((x) => x.dataset.tone)).toEqual(["danger", "ok"]);
+    expect([q("#ssh-off")!.hidden, q<HTMLButtonElement>("#ssh-add-btn")!.disabled]).toEqual([true, false]);
+    // the switch off: the banner with its link to the Extensions card, Add off
+    answer = () => list([host()], { enabled: false });
+    await act(() => M.loadSsh());
+    expect([q("#ssh-off")!.hidden, q<HTMLButtonElement>("#ssh-add-btn")!.disabled]).toEqual([false, true]);
+    fireEvent.click(q("#ssh-off .link-btn")!);
+    expect(ui.did.at(-1)).toBe("ext:ssh");
+  });
+
+  test("add: the aliases offered, a bad destination sends nothing, then resolve, the summary in the confirm, saved with its hash (ssh_stale: once more); a field refusal; No sends nothing", async () => {
+    let stale = true;
+    answer = (p) => {
+      if (p === "/api/ssh") return list([]);
+      if (p === "/api/ssh/aliases") return { aliases: ["devbox", "dev2", "bad alias"] };
+      if (p === "/api/ssh/resolve") return summary();
+      if (p === "/api/ssh/hosts") { if (stale) { stale = false; return coded("ssh_stale"); } return { id: HID }; }
+      return {};
+    };
+    await pane();
+    fireEvent.click(q("#ssh-add-btn")!);
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-ui-key")).toBe("add-dest"));
+    expect([q("#ssh-add")!.hidden, q("#ssh-add-btn")!.getAttribute("aria-expanded")]).toEqual([false, "true"]);
+    fireEvent.change(q('[data-ui-key="add-dest"]')!, { target: { value: "de" } });
+    await waitFor(() => expect(qa("#ssh-aliases .ssh-alias").map((b) => b.textContent)).toEqual(["devbox", "dev2"]));
+    fireEvent.change(q('[data-ui-key="add-dest"]')!, { target: { value: "fe80::1" } });
+    const before = calls.length;
+    await act(() => M.addSubmit());
+    expect(calls.length).toBe(before);
+    expect([q("#ssh-add .ssh-hint-error")?.textContent, q('[data-ui-key="add-dest"]')!.getAttribute("aria-invalid")]).toEqual([W.I18N.t("err.bad_dest"), "true"]);
+    fireEvent.change(q('[data-ui-key="add-dest"]')!, { target: { value: " u@dev.example:2222 " } });
+    fireEvent.change(q('[data-ui-key="add-name"]')!, { target: { value: "dev" } });
+    fireEvent.click(q('[data-ui-key="add-check"]')!);
+    await waitFor(() => expect(M.S.add).toBe(null));
+    await flush();
+    const body = { dest: "dev.example", user: "u", port: 2222 };
+    expect(posts()).toEqual([["/api/ssh/resolve", body], ["/api/ssh/hosts", { ...body, name: "dev", expect: HASH }], ["/api/ssh/resolve", body], ["/api/ssh/hosts", { ...body, name: "dev", expect: HASH }]]);
+    const rows = ui.confirms[0].body.map((r: string[]) => r[1]);
+    expect([ui.confirms.length, rows.includes(W.I18N.t("ssh.cf.noSandbox")), rows.includes(W.I18N.t("ssh.cf.authOff")), rows.at(-1)]).toEqual([2, true, true, HASH.slice(0, 12)]);
+    expect([M.S.autoKey.has(HID), calls.at(-1)!.path, q("#ssh-msg")!.textContent, document.activeElement?.id]).toEqual([true, "/api/ssh", W.I18N.t("ssh.added", { name: "dev" }), "ssh-add-btn"]);
+    // a refusal for a field puts it there; No in the confirm sends nothing more
+    answer = (p) => (p === "/api/ssh" ? list([]) : p === "/api/ssh/resolve" ? coded("bad_user") : {});
+    act(() => M.addOpen());
+    M.S.add!.dest = "u@h";
+    await act(() => M.addSubmit());
+    expect(M.S.add!.err).toMatchObject({ error: "bad_user", field: "dest" });
+    answer = (p) => (p === "/api/ssh" ? list([]) : p === "/api/ssh/resolve" ? summary() : {});
+    ui.answer = false;
+    calls = [];
+    M.S.add!.dest = "h";
+    await act(() => M.addSubmit());
+    expect(posts().map((p) => p[0])).toEqual(["/api/ssh/resolve"]);
+  });
+
+  test("the login question: the host's text as text, a password box, the answer posted once and gone from the DOM at once; done, put aside, Answer, Cancel, expired, refused", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([host({ state: "auth" })]) : { ok: true });
+    await pane();
+    ev("ssh-auth", { id: "q1", hostId: HID, prompt: `${EVIL} Password:`, echo: false, expires: Date.now() + 60_000 });
+    const box = q("#ssh-ask")!;
+    await waitFor(() => expect(box.hidden).toBe(false));
+    expect([q("#ssh-ask .ssh-ask-prompt")!.textContent, qa("#ssh-ask img").length, ui.did.includes("layer+ssh-auth")]).toEqual([`${EVIL} Password:`, 0, true]);
+    const field = q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')!;
+    expect([field.type, field.autocomplete, document.activeElement === field]).toEqual(["password", "new-password", true]);
+    field.value = SECRET;
+    fireEvent.keyDown(field, { key: "Enter" });
+    await act(() => M.askSend(field)); // (a second press: the question is gone, nothing more is sent)
+    await waitFor(() => expect(box.hidden).toBe(true));
+    expect(posts()).toEqual([["/api/ssh/auth/q1", { answer: SECRET }]]);
+    expect(calls.find((c) => c.path === "/api/ssh/auth/q1")!.field).toBe(""); // emptied before the request went
+    expect([field.value, !!q("#ssh-ask input"), M.S.ask, M.S.prompts.size, box.innerHTML.includes(SECRET), ui.did.includes("layer-ssh-auth")]).toEqual(["", false, null, 0, false, true]);
+    // an echoing question: a plain box; another tab answered it: closed here with no request
+    ev("ssh-auth", { id: "q2", hostId: HID, prompt: "Code:", echo: true, expires: Date.now() + 60_000 });
+    await waitFor(() => expect(q<HTMLInputElement>("#ssh-ask input")?.type).toBe("text"));
+    ev("ssh-auth", { id: "q2", done: true });
+    await waitFor(() => expect([box.hidden, !!q("#ssh-ask input"), posts().length]).toEqual([true, false, 1]));
+    // put aside (Esc): its card offers [Answer], which opens it again; Cancel posts the cancel
+    ev("ssh-auth", { id: "q3", hostId: HID, prompt: "Password:", echo: false, expires: Date.now() + 60_000 });
+    await waitFor(() => expect(box.hidden).toBe(false));
+    fireEvent.keyDown(q("#ssh-ask input")!, { key: "Escape" });
+    await waitFor(() => expect(!!q(`[data-ui-key="answer:${HID}"]`)).toBe(true));
+    expect([box.hidden, M.S.prompts.has("q3")]).toEqual([true, true]);
+    fireEvent.click(q(`[data-ui-key="answer:${HID}"]`)!);
+    await waitFor(() => expect(M.S.ask?.q.id).toBe("q3"));
+    fireEvent.click(qa("#ssh-ask .cf-actions button")[0]!);
+    await flush();
+    expect([posts().at(-1)![0], M.S.ask, M.S.prompts.size]).toEqual(["/api/ssh/auth/q3/cancel", null, 0]);
+    // an expired question never opens; a refused answer (already answered elsewhere) closes with the reason
+    ev("ssh-auth", { id: "q4", hostId: HID, prompt: "x", echo: false, expires: Date.now() - 1 });
+    expect(M.S.ask).toBe(null);
+    answer = (p) => (p === "/api/ssh" ? list([host()]) : coded("no_such_prompt"));
+    ev("ssh-auth", { id: "q5", hostId: HID, prompt: "x", echo: false, expires: Date.now() + 60_000 });
+    await waitFor(() => expect(!!q("#ssh-ask input")).toBe(true));
+    q<HTMLInputElement>("#ssh-ask input")!.value = "pw";
+    fireEvent.click(qa("#ssh-ask .cf-actions button")[1]!);
+    await waitFor(() => expect([M.S.ask, M.S.msg?.kind]).toEqual([null, "warn"]));
+  });
+
+  test("(Stage 4.8g, D243; 5.1p) an event heard while GET /api/ssh is on its way is merged into its answer; a load overtaken ends with the newer answer, and Connect says connected", async () => {
+    let hold: (() => void)[] | null = null;
+    let state = "connecting";
+    answer = (p) => (p === "/api/ssh" ? (hold ? new Promise((go) => hold!.push(() => go(list([host({ state: "connecting" })])))) : list([host({ state })])) : {});
+    await act(() => M.loadSsh());
+    hold = [];
+    const p = M.fetchList();
+    await flush();
+    ev("ssh", { hosts: [{ id: HID, state: "ready", since: 5 }], rev: 4, boot: "b1" });
+    hold.shift()!();
+    await act(() => p);
+    expect(M.S.data!.hosts[0]!.state).toBe("ready");
+    ev("ssh", { hosts: [{ id: HID, state: "failed", reason: "unreachable", since: 6 }], rev: 4, boot: "b1" });
+    const p2 = M.fetchList();
+    await flush();
+    hold.shift()!();
+    await act(() => p2);
+    expect(M.S.data!.hosts[0]!.state).toBe("connecting");
+    // 5.1p: Connect's own load is overtaken by the one a newer revision started
+    const states = ["connecting", "ready"];
+    const held: (() => void)[] = [];
+    answer = (pp) => {
+      if (pp !== "/api/ssh") return { ok: true };
+      const [st, rev] = [states.shift()!, 5 - states.length];
+      return new Promise((go) => held.push(() => go(list([host({ state: st, since: 2 })], { rev }))));
+    };
+    const tested = M.test(M.S.data!.hosts[0]!);
+    await flush();
+    ui.picker = true; // (something shows the list: the event loads it again)
+    ev("ssh", { hosts: [{ id: HID, state: "ready", since: 2 }], rev: 5, boot: "b1" });
+    await flush();
+    expect(held.length).toBe(2);
+    held.shift()!();
+    await flush();
+    held.shift()!();
+    await act(() => tested);
+    expect([M.S.data!.hosts[0]!.state, M.S.msg && M.S.msg.fn()]).toEqual(["ready", W.I18N.t("ssh.connected", { name: "devbox" })]);
+    void state;
+  });
+
+  test("events: the same revision updates a card with no request, a newer one loads; the switch follows; a host this tab added opens its key check; an owner's changed key blocks; nothing loads while hidden", async () => {
+    let keys: any[] = [{ host: "devbox:22", type: "ssh-ed25519", sha256: "SHA256:k1", known: "no" }];
+    answer = (p) => (p === "/api/ssh" ? list([host()]) : p.endsWith("/scan") ? { keys } : { ok: true });
+    await pane();
+    const n = calls.length;
+    ev("ssh", { hosts: [{ id: HID, state: "connecting", since: 2 }], rev: 4, boot: "b1" });
+    await flush();
+    expect([calls.length, q("#ssh-list .ssh-status-text")!.textContent!.startsWith(W.I18N.t("ssh.st.connecting"))]).toEqual([n, true]);
+    ev("ssh", { hosts: [], rev: 5, boot: "b1" });
+    await flush();
+    expect(calls.length).toBe(n + 1);
+    ev("extensions", { extensions: [{ id: "ssh", on: false }] });
+    await flush();
+    expect(calls.length).toBe(n + 2);
+    M.S.autoKey.add(HID);
+    ev("ssh", { hosts: [{ id: HID, state: "latched", reason: "host_key_unknown", since: 3 }], rev: 4, boot: "b1" });
+    await flush();
+    expect(posts().map((p) => p[0])).toEqual([`/api/ssh/hosts/${HID}/scan`, `/api/ssh/hosts/${HID}/trust`, `/api/ssh/hosts/${HID}/test`]);
+    expect([posts()[1]![1], ui.confirms[0].title]).toEqual([{ keys: ["SHA256:k1"] }, W.I18N.t("ssh.key.title", { name: "devbox" })]);
+    keys = [{ host: "devbox:22", type: "ssh-ed25519", sha256: "SHA256:k2", known: "changed" }];
+    const c = ui.confirms.length;
+    await act(() => M.hostKey(M.S.data!.hosts[0]!));
+    expect([ui.confirms.length, M.S.msg!.kind]).toEqual([c, "error"]);
+    // another tab shows: a stream's open loads nothing, a newer revision forgets the list (the next use loads it)
+    act(() => { stores().ui.setState({ settingsTab: "mcp" }); });
+    calls = [];
+    act(() => { fns["sse open"]!(); });
+    ev("ssh", { hosts: [], rev: 9, boot: "b1" });
+    await flush();
+    expect([calls, M.S.data]).toEqual([[], null]);
+  });
+
+  test("approve, install the key, edit (checked first; only what changed), remove: what each sends", async () => {
+    answer = (p) => {
+      if (p === "/api/ssh") return list([host({ state: "latched", reason: "config_changed", user: "u", summary: summary() }), host({ id: HID2, name: "pw", dest: "pw", state: "ready", login: "password", projects: 1 })], { publicKey: { type: "ssh-ed25519", sha256: "SHA256:pub" } });
+      if (p === "/api/ssh/resolve") return summary({ port: 22, hash: "f".repeat(64) });
+      return { ok: true };
+    };
+    await pane();
+    const [a, b] = M.S.data!.hosts as any[];
+    fireEvent.click(q(`[data-ui-key="approve:${HID}"]`)!);
+    await waitFor(() => expect(posts().length).toBe(3));
+    expect(posts()).toEqual([["/api/ssh/resolve", { dest: "devbox", user: "u" }], [`/api/ssh/hosts/${HID}/approve`, { expect: "f".repeat(64) }], [`/api/ssh/hosts/${HID}/test`, {}]]);
+    expect(ui.confirms[0].body.filter((r: string[]) => r[0].includes("ssh-cf-changed")).map((r: string[]) => r[1])).toEqual([W.I18N.t("ssh.cf.port"), "22"]);
+    await act(() => M.installKey(b));
+    expect(posts().at(-1)).toEqual([`/api/ssh/hosts/${HID2}/install-key`, { expect: "SHA256:pub" }]);
+    expect(ui.confirms.at(-1).body.map((r: string[]) => r[1])).toEqual(expect.arrayContaining(["ssh-ed25519 SHA256:pub", "~/.ssh/authorized_keys"]));
+    fireEvent.click(q(`[data-ui-key="edit:${HID2}"]`)!);
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-ui-key")).toBe(`edit-name:${HID2}`));
+    fireEvent.change(q(`[data-ui-key="edit-name:${HID2}"]`)!, { target: { value: "renamed" } });
+    M.S.edit!.channels = "99";
+    fireEvent.click(q(`[data-ui-key="edit-save:${HID2}"]`)!);
+    await waitFor(() => expect(M.S.edit!.err).toMatchObject({ error: "bad_channels", field: "channels" }));
+    M.S.edit!.channels = "5";
+    await act(() => M.saveEdit(b));
+    expect(posts().at(-1)).toEqual([`/api/ssh/hosts/${HID2}`, { name: "renamed", channels: 5 }]);
+    await act(() => M.remove(b));
+    expect([posts().at(-1), ui.confirms.at(-1).body.map((r: string[]) => r[1])]).toEqual([[`/api/ssh/hosts/${HID2}/remove`, {}], [W.I18N.t("ssh.removeInUse", { count: 1 })]]);
+    void a;
+  });
+
+  test("elsewhere: the session's host chip (name, tone, opens the card), the picker's remote group, the projects tab's line; with the switch off no SSH request", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([host({ state: "ready", name: EVIL })]) : {});
+    ui.projects = [{ id: "p1", path: "/home/u/proj", display: "/home/u/proj", host: { id: HID, name: "devbox" } }];
+    ui.current = "s1"; ui.pid = "p1";
+    act(() => { fns["sessionOpen 199"]!(); });
+    const chip = q<HTMLButtonElement>("#ssh-chip")!;
+    await waitFor(() => expect([chip.hidden, chip.dataset.tone, q("#ssh-chip .ssh-chip-text")!.textContent]).toEqual([false, "ok", EVIL]));
+    expect([qa("#ssh-chip img").length, chip.getAttribute("aria-label")!.includes(EVIL)]).toEqual([0, true]);
+    fireEvent.click(chip);
+    expect(ui.did.at(-1)).toBe("settings:ssh");
+    expect(M.S.want).toBe(HID);
+    const groups: [string, HTMLElement[]][] = [];
+    fns["pickerPlaces 19"]!((title: string, btns: HTMLElement[]) => groups.push([title, btns]));
+    expect(groups.map(([t2, b]) => [t2, b.map((x) => [x.textContent, x.dataset.path, x.dataset.icon, x.dataset.host, x.querySelector(".ssh-dot")?.getAttribute("data-tone")])])).toEqual([[W.I18N.t("ssh.picker.group"), [[EVIL, "~", "remote", HID, "ok"]]]]);
+    // a local session: no chip
+    ui.projects = [{ id: "p2", path: "/w" }]; ui.pid = "p2";
+    act(() => { fns["sessionOpen 199"]!(); });
+    await waitFor(() => expect(chip.hidden).toBe(true));
+    // Settings > Projects: the line before the list, with its link
+    const parent = document.createElement("div"), sp = document.createElement("div");
+    sp.id = "sp-list";
+    parent.append(sp);
+    document.body.append(parent);
+    act(() => { fns["settingsTab 19"]!("projects"); });
+    const note = q("#ssh-proj-note")!;
+    await waitFor(() => expect([note.hidden, note.nextElementSibling === sp, note.textContent!.includes(W.I18N.t("ssh.projNoteGo"))]).toEqual([false, true, true]));
+    parent.remove();
+    // the switch off (or no "ssh" switch: an older server): the picker and the projects tab send no SSH request
+    for (const ext of [{ extensions: [{ id: "ssh", on: false }] }, { extensions: [{ id: "spend", on: true }] }]) {
+      Object.assign(M.S, { data: null, switchOn: null, switchAsked: false, failedAt: 0 });
+      ui.projects = [];
+      calls = [];
+      answer = (p) => (p === "/api/extensions" ? ext : list([host()]));
+      act(() => { fns["settingsTab 19"]!("projects"); fns["pickerPlaces 19"]!(() => {}); });
+      await flush();
+      act(() => { fns["pickerPlaces 19"]!(() => {}); });
+      await flush();
+      expect(calls.map((c) => c.path)).toEqual(["/api/extensions"]);
+    }
+  });
+
+  test("loadSsh sends nothing under an open edit or a change in flight; a failed list says so; (Stage 6.6u) a form's error line carries the ProxyJump fix", async () => {
+    answer = () => list([host()]);
+    await act(() => M.loadSsh());
+    M.startEdit(M.S.data!.hosts[0]!);
+    calls = [];
+    await act(() => M.loadSsh());
+    expect(calls.length).toBe(0);
+    M.cancelEdit();
+    M.S.data = null; // (a page whose first list failed)
+    answer = () => coded("not_found");
+    await pane();
+    expect(q("#ssh-list")!.textContent).toBe(W.I18N.t("ssh.loadFailed"));
+    withLocale("en", () => {
+      expect(M.errText("ssh_config_error", { jump: "form" })).toBe(`${(globalThis as any).PiaynLib.requestErrorText("ssh_config_error", "", { jump: "form" })} ${W.I18N.t("ssh.fix.jumpForm")}`);
+      expect(M.errText("ssh_dns")).toBe((globalThis as any).PiaynLib.requestErrorText("ssh_dns", "", undefined));
+    });
+  });
+});

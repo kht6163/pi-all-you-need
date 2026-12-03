@@ -33,6 +33,9 @@ window.PiaynBridge = (() => {
     // (Stage 8.2k) scheduled messages
     command: App.command, sessionName: (id) => sessionName(id), lastState: () => lastState,
     setLastSchedules: (items) => { if (!lastState) return; lastState = { ...lastState }; if (items.length) lastState.schedules = items; else delete lastState.schedules; },
+    // (Stage 8.2f) SSH: the folder picker (app.d/picker.js) and the sidebar's projects
+    renderPlaces: () => renderPlaces(), pickerOpen: () => !!pk, placeBtn: (label, path, iconName, p, host) => placeBtn(label, path, iconName, p, host),
+    reloadProjects: () => { loadProjects().then(renderSessions).catch(() => {}); },
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

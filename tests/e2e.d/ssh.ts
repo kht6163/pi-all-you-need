@@ -63,7 +63,7 @@ async function openSshTab(ctx: E2ECtx) {
   await page.eval(`document.getElementById("settings-btn").click()`);
   await page.until(`!document.getElementById("settings").hidden`, "settings open");
   await page.eval(`document.getElementById("st-tab-ssh").click()`);
-  await page.until(`location.hash === "#settings/ssh" && !document.getElementById("st-ssh").hidden && document.getElementById("ssh-off").hidden && !document.getElementById("ssh-add-btn").disabled`, "the SSH tab, the switch on");
+  await page.until(`location.hash === "#settings/ssh" && !document.getElementById("st-ssh").hidden && document.getElementById("ssh-off")?.hidden && document.getElementById("ssh-add-btn")?.disabled === false`, "the SSH tab, the switch on");
 }
 async function closeSettings(ctx: E2ECtx) {
   await ctx.page.eval(`document.getElementById("st-close").click()`);
