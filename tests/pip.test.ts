@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { ABOUT_MAX, aboutContext, ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { gate } from "./helpers/gate.ts";
+import { gate, HOLD_HEAD } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, sseEvents, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { poll, steady } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -28,6 +28,9 @@ cleanEnv();
 const tmp = tmpHome("piayn-pip-");
 const STUB_SECRET = "pip-stub-secret-value-0123456789abcdef";
 const ENV = { PIAYN_PIP_GATHER_MS: "300", PIAYN_STUB_SECRET: STUB_SECRET };
+/** (Stage 7.8b) How long "nothing more comes" is watched (holds): one and a half gather times (a report batch more would
+ * come within one); 600 ms until 7.8b. */
+const QUIET = 450;
 const home = join(tmp, "home");
 let srv: Srv, c: Client, pip: string;
 beforeAll(async () => {
@@ -410,7 +413,7 @@ describe("over HTTP (stub server)", () => {
     const n = tools(await state(pip)).length;
     await send(c, pip, `STUB_CALLS:${JSON.stringify([["session_send", { session: b, message: "one" }], ["session_send", { session: d, message: "two" }]])}`);
     const ps = await until(pip, (s) => !s.busy && tools(s).length >= n + 2 && reports(s).length > before && s, 20_000);
-    await holds(pip, (s) => reports(s).length, 600); // (a second batch would come within the gather time)
+    await holds(pip, (s) => reports(s).length, QUIET); // (a second batch would come within the gather time)
     const after = reports(await state(pip));
     expect(after.length).toBe(before + 1);
     expect(after.at(-1).reports.map((r: any) => r.sessionId).sort()).toEqual([b, d].sort());
@@ -447,26 +450,30 @@ describe("over HTTP (stub server)", () => {
 
   test("follow (busy: a report when the run ends; idle: the last answer now), stop, archive", async () => {
     await ensurePip();
+    // (Stage 7.8b) e's runs are held by gates (a title of its own: a hold's text is a path), the first until the follow is made
     const e = await newSession(c);
-    await send(c, e, "STUB_LONG:300@400");
+    expect((await c.post(`/api/sessions/${e}/rename`, { title: "busy e" })).status).toBe(200);
+    const [eg, eg2] = [gate(tmp, "follow-e"), gate(tmp, "follow-e-stop")];
+    await send(c, e, eg.hold);
     await until(e, (s) => s.busy && s);
     // follow needs a read; then a report when the run ends
     expect((await call("session_follow", { session: e })).output).toContain("first: read it with session_read");
     await call("session_read", { session: e });
     const before = reports(await state(pip)).length;
-    expect((await call("session_follow", { session: e })).output).toStartWith(`Following “STUB_LONG:300@400” (#${e}); a report comes back when its run ends.`);
+    expect((await call("session_follow", { session: e })).output).toStartWith(`Following “busy e” (#${e}); a report comes back when its run ends.`);
+    eg.open();
     const ps = await until(pip, (s) => !s.busy && reports(s).length > before && s, 20_000);
     expect(reports(ps).at(-1)).toMatchObject({ reports: [{ sessionId: e, status: "finished" }] });
-    expect(reports(ps).at(-1).text).toContain("finished its run:\n<session-output>\nw1 w2 w3");
+    expect(reports(ps).at(-1).text).toContain(`finished its run:\n<session-output>\n${HOLD_HEAD.slice(0, 20)}`);
     // idle: its last answer at once
-    expect((await call("session_follow", { session: e })).output).toStartWith(`“STUB_LONG:300@400” (#${e}) is idle. Its last answer:\n<session-output>\nw1 w2`);
+    expect((await call("session_follow", { session: e })).output).toStartWith(`“busy e” (#${e}) is idle. Its last answer:\n<session-output>\n${HOLD_HEAD.slice(0, 20)}`);
     // stop: a running session
-    await send(c, e, "STUB_LONG:3000@400");
+    await send(c, e, eg2.hold);
     await until(e, (s) => s.busy && s);
     // (Stage 5.0d, D263) what waits in its queue is held for the user, not withdrawn
     expect((await c.post(`/api/sessions/${e}/messages`, { text: "kept for later", whenBusy: "followUp" })).status).toBe(202);
     const stop = await call("session_stop", { session: e });
-    expect(stop.output).toStartWith(`Stopped “STUB_LONG:300@400” (#${e}).\n#${e} now: idle, 1 held for the user.`);
+    expect(stop.output).toStartWith(`Stopped “busy e” (#${e}).\n#${e} now: idle, 1 held for the user.`);
     expect([(await state(e)).busy, (await state(e)).held?.map((h: any) => h.text)]).toEqual([false, ["kept for later"]]);
     expect((await c.call(`/api/sessions/${e}/held/${(await state(e)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ dropped: true });
     // a target stopped by a person while PiP's message waited in its queue (Stage 5.3d: held, so it says so; the follow
@@ -496,18 +503,22 @@ describe("over HTTP (stub server)", () => {
   // before it as the last: a follow without a message of PiP's reported "finished" with that answer
   test("a run that fails with no answer of its own: the follow reports the failure, not the answer before; idle too", async () => {
     await ensurePip();
+    // (Stage 7.8b) z's run is held by a gate until the follow is made (a title of its own: a hold's text is a path)
     const z = await newSession(c);
-    await send(c, z, "STUB_LONG:300@400");
+    expect((await c.post(`/api/sessions/${z}/rename`, { title: "busy z" })).status).toBe(200);
+    const zg = gate(tmp, "fail-z");
+    await send(c, z, zg.hold);
     await until(z, (s) => s.busy && s);
     const fail = `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 86_400_000, status: 400, text: "400 invalid_request_error: the stub refuses" })}`;
     expect((await c.post(`/api/sessions/${z}/messages`, { text: fail, whenBusy: "followUp" })).status).toBe(202);
     await call("session_read", { session: z });
     expect((await call("session_follow", { session: z })).output).toStartWith("Following ");
+    zg.open();
     const r = await reportOn(z);
-    expect([r.status, r.text.includes(`(#${z}) failed: `), r.text.includes("the stub refuses"), r.text.includes("w1 w2")]).toEqual(["failed", true, true, false]);
+    expect([r.status, r.text.includes(`(#${z}) failed: `), r.text.includes("the stub refuses"), r.text.includes("h1 h2")]).toEqual(["failed", true, true, false]);
     const idle = (await call("session_follow", { session: z })).output;
-    expect(idle).toStartWith(`“STUB_LONG:300@400” (#${z}) is idle. Its last run failed: `);
-    expect([idle.includes("the stub refuses"), idle.includes("w1 w2")]).toEqual([true, false]);
+    expect(idle).toStartWith(`“busy z” (#${z}) is idle. Its last run failed: `);
+    expect([idle.includes("the stub refuses"), idle.includes("h1 h2")]).toEqual([true, false]);
   }, 40_000);
 
   test("session_schedule: add / list / cancel on a session (marked) and on itself", async () => {
@@ -549,7 +560,7 @@ describe("over HTTP (stub server)", () => {
     await until(pip, (s) => (s.items ?? []).filter((x: any) => x.queued).length === 1 && s, 20_000);
     expect((await c.post(`/api/sessions/${pip}/abort`, {})).status).toBe(200);
     await until(pip, (s) => !s.busy && !(s.items ?? []).some((x: any) => x.queued) && s);
-    await holds(pip, (s) => reports(s).length, 600);
+    await holds(pip, (s) => reports(s).length, QUIET);
     expect(reports(await state(pip)).length).toBe(before);
   }, 30_000);
 
@@ -589,14 +600,14 @@ describe("over HTTP (stub server)", () => {
       expect(card.output).toContain("PiP is turned off in Settings > Extensions; nothing was done.");
       expect((await state(h)).items.length).toBe(hItems);
       // no report while off (a held one would come within the gather time)
-      await holds(pip, (s) => reports(s).length, 600);
+      await holds(pip, (s) => reports(s).length, QUIET);
       expect(reports(await state(pip)).length).toBe(before);
       // other sessions are not gated
       await send(c, h, "still fine");
     } finally { expect((await c.post("/api/extensions", { id: "pip", on: null })).status).toBe(200); }
     const ps = await until(pip, (s) => !s.busy && reports(s).length > before && s, 15_000);
     expect(reports(ps).at(-1).reports[0]).toMatchObject({ sessionId: h, status: "finished" });
-    await holds(pip, (s) => reports(s).length, 600);
+    await holds(pip, (s) => reports(s).length, QUIET);
     expect(reports(await state(pip)).length).toBe(before + 1);
   }, 60_000);
 
@@ -747,8 +758,11 @@ describe("a second server: a restart, the caps", () => {
     s2 = await startServer({ home: h2, seedProject: true, env: CAPS });
     c2 = client(s2.base);
     p2 = String((await c2.post("/api/pip/open", {})).j.id);
+    // (Stage 7.8b) t works until the server stops: its run is held by a gate opened only then (its rerun on the next
+    // server passes at once)
     const t = await newSession(c2);
-    await send(c2, t, "STUB_LONG:400@400");
+    const tg = gate(tmp, "restart-t");
+    await send(c2, t, tg.hold);
     await until(t, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live), 15_000, c2);
     await call("session_read", { session: t }, c2, p2);
     expect((await call("session_follow", { session: t }, c2, p2)).output).toStartWith("Following ");
@@ -759,6 +773,7 @@ describe("a second server: a restart, the caps", () => {
     expect((await call("session_read", { session: u }, c2, p2)).status).not.toBe("error");
     expect((await c2.post("/api/extensions", { id: "pip", on: false })).status).toBe(200);
     await s2.stop();
+    tg.open();
     s2 = await startServer({ home: h2, env: LATER });
     c2 = client(s2.base);
     // the session's schedule fires (the switch gates PiP only): marked as PiP's, without either prefix
@@ -767,13 +782,13 @@ describe("a second server: a restart, the caps", () => {
     // PiP: nothing while off (its report and its own schedule wait for the switch)
     await until(t, (s) => !s.busy && s, 15_000, c2);
     const userOf = (s: any) => (s.items ?? []).filter((x: any) => x.type === "user" || x.type === "pip-report").length;
-    await holds(p2, userOf, 800, c2);
+    await holds(p2, userOf, QUIET + 150, c2);
     expect((await c2.post("/api/extensions", { id: "pip", on: null })).status).toBe(200);
     expect((await c2.post("/api/pip/open", {})).j.id).toBe(p2);
     const st = await until(p2, (s) => !s.busy && reports(s).length >= 1 && s.items.some((x: any) => x.type === "user" && x.scheduled) && s, 30_000, c2);
     expect(reports(st)[0].reports[0]).toMatchObject({ sessionId: t });
     expect(st.items.find((x: any) => x.type === "user" && x.scheduled)).toMatchObject({ text: "remind me", scheduled: true });
-    await holds(p2, (s) => reports(s).length, 600, c2);
+    await holds(p2, (s) => reports(s).length, QUIET, c2);
     expect(reports((await c2.get(`/api/sessions/${p2}/state`)).j).length).toBe(1);
     // the look check runs before the cap take (the follow and two schedules spent all 3 actions): "Check" means the look expired
     const late = await call("session_send", { session: u, message: "x", report: false }, c2, p2);
