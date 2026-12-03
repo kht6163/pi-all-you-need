@@ -798,21 +798,24 @@ let pipModelOpen = false; // the menu shows
 let pipModelSig = ""; // the stream's last "model|thinking": a change reads pipModelInfo again
 let pipModelGen = 0; // drops an answer a newer request overtook
 let pipModelMsg = null; // the menu's line: { fn, kind } or null
-let pipModelMeSig = null; // app.js's meSig (the default, the --model pin, the default's state) when PiP's model was last read (null: not yet: the stream's first state reads it)
+let pipModelMeSeq = null; // app.js's meSeq (the /api/me answers applied) when PiP's model was last read (null: not yet: the stream's first state reads it)
 let pipModelTick = 0; // while the panel shows: pipModelFollow every second
 /**
- * The default changed (applyMe's meSig: this tab's /api/me after a save, a sign-in, a focus's catch-up): a PiP that
- * follows the default runs on the new one, though its own stream state stays the same until it runs, so GET /model
- * again. Called on each render and every second while the panel shows (no hook of app.js runs after /api/me).
+ * The default may have changed (applyMe's meSeq: this tab's /api/me after a save, a sign-in, a focus's catch-up): a
+ * PiP that follows the default runs on the new one, though its own stream state stays the same until it runs, so GET
+ * /model again. After every answer, not only one whose meSig changed (Stage 7.9a): a read made for another reason
+ * (the stream's state, the menu) may have seen a default newer than meSig, and the default can go back before the
+ * next /api/me, which then looks unchanged. Called on each render and every second while the panel shows (no hook of
+ * app.js runs after /api/me).
  */
-function pipModelFollow() { if (pipShown && pipNow.id && pipModelMeSig !== null && meSig !== pipModelMeSig) pipModelLoad(); }
+function pipModelFollow() { if (pipShown && pipNow.id && pipModelMeSeq !== null && meSeq !== pipModelMeSeq) pipModelLoad(); }
 /** PiP's model as GET /model says it, for PiP as it is now (null: not read yet). */
 const pipModelNow = () => (pipModelInfo && pipModelInfo.id === pipNow.id ? pipModelInfo : null);
 /** Reads PiP's next model (GET /model) and the models' names (the shared 30 s cache); the chip and an open menu follow. */
 async function pipModelLoad() {
   const id = pipNow.id, gen = ++pipModelGen;
   if (!id) return;
-  pipModelMeSig = meSig; // (a default changed while this request runs: read again on the next check)
+  pipModelMeSeq = meSeq; // (an answer applied while this request runs: read again on the next check)
   loadModels().then(() => { pipModelChip(); if (pipModelOpen) pipModelFill(); }).catch(() => {}); // (the names only: the chip shows ids without them)
   let r;
   try { r = await api(`/api/sessions/${id}/model`); }

@@ -3456,6 +3456,7 @@ function clearPvLocalError() { if (pvLocalError) { pvLocalError = ""; showPvErro
 let lastMe = null;
 function applyMe(me) {
   me = me || {};
+  if (me !== lastMe) meSeq++; // (a new answer, not relocalize's lastMe again)
   lastMe = me;
   // configured: any provider (CLIProxyAPI or built-in); modelState: whether the default model can be sent with
   // (old servers without the field: configured means ready). The open session may use its own model (sessionInfo).
@@ -3771,6 +3772,9 @@ function modelTags(m, cls) {
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
+// /api/me answers applied so far (Stage 7.9a): PiP's chip reads its model again after each (public/app.d/pip.js
+// pipModelFollow) — a read of it may have seen a newer default than meSig, which the next answer can show unchanged
+let meSeq = 0;
 let provRows = null, provLoading = null, provMsg = null, provLegacyOpen = false;
 let flow = null; // the sign-in card: { provider, name, type, id, seq, events, pending, state, error, warnings, defaultSet, def, answered, answerErr, busy, el }
 // The open session's next model (GET /api/sessions/:id/model): its own (modelSet) or the default. sessionGen drops

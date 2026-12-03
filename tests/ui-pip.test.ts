@@ -448,10 +448,12 @@ describe("the page", () => {
     expect(fnBody(frag, "pipModelLoad")).toContain("await api(`/api/sessions/${id}/model`)");
     expect(fnBody(frag, "pipModelChoose")).toContain("await api(`/api/sessions/${id}/model`, { method: \"POST\", body: JSON.stringify(body) })");
     expect(fnBody(frag, "pipStreamState")).toContain("if (sig !== pipModelSig) { pipModelSig = sig; pipModelLoad(); }");
-    // a PiP that follows the default: the default changing (app.js meSig) reads PiP's /model again, though PiP's own
-    // stream state stays the same until it runs (on each draw and every second while the panel shows)
-    expect(fnBody(frag, "pipModelFollow")).toContain("if (pipShown && pipNow.id && pipModelMeSig !== null && meSig !== pipModelMeSig) pipModelLoad();");
-    expect(fnBody(frag, "pipModelLoad")).toContain("pipModelMeSig = meSig;");
+    // a PiP that follows the default: each new /api/me answer (app.js meSeq; Stage 7.9a: not only a changed meSig)
+    // reads PiP's /model again, though PiP's own stream state stays the same until it runs (on each draw and every
+    // second while the panel shows)
+    expect(fnBody(frag, "pipModelFollow")).toContain("if (pipShown && pipNow.id && pipModelMeSeq !== null && meSeq !== pipModelMeSeq) pipModelLoad();");
+    expect(fnBody(frag, "pipModelLoad")).toContain("pipModelMeSeq = meSeq;");
+    expect(fnBody(app, "applyMe")).toContain("if (me !== lastMe) meSeq++;");
     expect(fnBody(frag, "pipRender")).toContain("pipModelFollow();");
     expect(fnBody(frag, "openPip")).toContain("pipModelTick = App.tick(pipModelFollow);");
     expect(fnBody(frag, "closePip")).toContain("if (pipModelTick) pipModelTick();");

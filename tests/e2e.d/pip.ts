@@ -632,6 +632,15 @@ export default [
       await page.eval(`dispatchEvent(new Event("focus"))`);
       await page.until(`${lvNow} === ${JSON.stringify(lvBefore)}`, "PiP's chip: the default as it was");
       expect((await model()).thinkingLevel).toBe(before.thinkingLevel);
+      // (Stage 7.9a) a read of PiP's model that saw a newer default than this tab's last /api/me (here pipModelLoad by
+      // hand; under load, the stream's state after Follow the default came late, after the default changed): the
+      // default going back before the tab's next /api/me leaves its sig as it was, yet that /api/me reads PiP's again
+      await setDefault({ provider: before.model.provider, modelId: before.model.modelId, thinkingLevel: lv });
+      await page.eval(`pipModelLoad()`);
+      await page.until(`${lvNow} === ${JSON.stringify(levelText)} && !document.getElementById("pip-model").classList.contains("own")`, "PiP's chip: a read ahead of the tab's /api/me");
+      await setDefault({ model: null });
+      await page.eval(`dispatchEvent(new Event("focus"))`);
+      await page.until(`${lvNow} === ${JSON.stringify(lvBefore)}`, "PiP's chip: the default as it was, after a read ahead of /api/me");
       // Tab out of the menu through the chip (Shift+Tab from its first option, then on) closes it
       await page.eval(`document.getElementById("pip-model").click()`);
       await page.until(`!document.getElementById("pip-model-menu").hidden && document.querySelector("#pip-model-list .pip-model-opt")`, "the menu again");
