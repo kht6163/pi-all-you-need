@@ -167,7 +167,8 @@ describe("keepFocus (Stage 5.5q)", () => {
     expect(publicSource("app.d/pr-comment.js").includes("lineFocus(n);")).toBe(true); // (memory's card: React since Stage 8.2e, tests/web-memory.test.tsx)
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
-    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["schedules", 'keepFocus(node, "uiKey")'], ["agent-defs", 'keepFocus(col, "uiKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["mcp", 'keepFocus($("st-mcp"), "uiKey", true)'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
+    // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx)
+    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["schedules", 'keepFocus(node, "uiKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["mcp", 'keepFocus($("st-mcp"), "uiKey", true)'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
       expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
     }
   });

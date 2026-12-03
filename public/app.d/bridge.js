@@ -26,6 +26,8 @@ window.PiaynBridge = (() => {
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (projectsLoaded ? Promise.resolve() : loadProjects()),
     extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
+    // (Stage 8.2i) Settings > Agent definitions: app.d/mcp.js's listbox button for its pickers, its @ cache dropped on a save
+    mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

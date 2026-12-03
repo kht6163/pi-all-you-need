@@ -60,8 +60,8 @@ window.__piayn = Object.freeze({
   get syncHash() { return syncHash; },
   get syncHeader() { return syncHeader; },
   get syncRowStates() { return syncRowStates; },
-  // app.d/agent-defs.js
-  get agScope() { return agScope; },
+  // web/features/agent-defs (React since Stage 8.2i): PiaynBridge.provided
+  get agScope() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.agentDefs; return p && p.agScope; }, // (React since Stage 8.2i)
   // app.d/attachments.js
   get addFiles() { return addFiles; },
   get putInComposer() { return putInComposer; },

@@ -66,3 +66,5 @@
   .ag-actions .btn-primary, .ag-actions .btn-outline{ flex:1; justify-content:center; }
   .ag-actions .grow{ display:none; }
 }
+/* (Stage 8.2i) the host of a vanilla mcpSelect in the React tab: no box of its own */
+.ag-select-host{ display:contents; }

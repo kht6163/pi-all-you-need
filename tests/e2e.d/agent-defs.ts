@@ -1,4 +1,4 @@
-// Stage 3.9l (D174): agent definitions in Chrome (public/app.d/agent-defs.js). Settings > Agent definitions sits right
+// Stage 3.9l (D174): agent definitions in Chrome (web/features/agent-defs since Stage 8.2i; public/app.d/agent-defs.js). Settings > Agent definitions sits right
 // after Subagents & team and opens on the open session's project; New agent opens the editor (thinking lowest first,
 // the caller's level first), a save lists the card (its chips) and writes the project's file; the composer's @ lists
 // the definition above the files at the start of the text, a pick writes "@<name> ", and sending it starts the subagent
@@ -10,8 +10,9 @@ import { freshSession, setValueAt, submit, tr, viewport, type E2EStep } from "..
 
 const NAME = "e2e-rev";
 const col = `document.getElementById("sag-col")`;
-const card = `${col}.querySelector('.ag-card[data-agent="${NAME}"]')`;
-const key = (k: string) => `${col}.querySelector('[data-ui-key="${k}"]')`;
+// (null-safe: React draws #sag-col once the tab's chunk came, Stage 8.2i)
+const card = `${col}?.querySelector('.ag-card[data-agent="${NAME}"]')`;
+const key = (k: string) => `${col}?.querySelector('[data-ui-key="${k}"]')`;
 const typeIn = (sel: string, v: string) => setValueAt(sel, v, { focus: true });
 
 export default [
@@ -22,7 +23,7 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       await page.eval(`location.hash = "#settings/agent-defs"`);
-      await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-agent-defs").hidden && !!${key("ag-add")} && !!${col}.querySelector(".ag-where")`, "Settings > Agent definitions, loaded");
+      await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-agent-defs").hidden && !!${key("ag-add")} && !!${col}?.querySelector(".ag-where")`, "Settings > Agent definitions, loaded");
       expect(await page.eval(`(() => { const t = [...document.querySelectorAll("#st-tabs [role=tab]")].map((b) => b.dataset.tab); return t.slice(t.indexOf("agent-models"), t.indexOf("agent-models") + 2); })()`)).toEqual(["agent-models", "agent-defs"]);
       expect(await page.eval<string>(`${col}.querySelector(".ag-where code").textContent`)).toEndWith("/.piayn/agents"); // (the session's project)
       await page.eval(`${key("ag-add")}.click()`);
@@ -36,7 +37,8 @@ export default [
       await page.until(`${key("ag-toolset:read-only")}.getAttribute("aria-checked") === "true"`, "read-only chosen");
       await page.eval(`${key("ag-thinking:low")}.click()`);
       await page.eval(setValueAt(key("ag-instructions"), "Review. Say E2E-DEF."));
-      expect(await page.eval<string>(`${col}.querySelector(".ag-file-text").textContent`)).toBe(`---\nname: ${NAME}\ndescription: "an e2e reviewer"\nthinking: low\ntoolset: read-only\nuse: [subagent, team]\n---\nReview. Say E2E-DEF.\n`);
+      const file1 = `---\nname: ${NAME}\ndescription: "an e2e reviewer"\nthinking: low\ntoolset: read-only\nuse: [subagent, team]\n---\nReview. Say E2E-DEF.\n`;
+      await page.until(`${col}.querySelector(".ag-file-text").textContent === ${JSON.stringify(file1)}`, "the file as it will be written"); // (React: drawn on a later tick)
       await page.eval(`${key("ag-save")}.click()`);
       await page.until(`!!${card} && !${key("ag-name")}`, "the card in the list");
       expect(await page.eval<string>(`${card}.querySelector(".ag-desc").textContent`)).toBe("an e2e reviewer");
