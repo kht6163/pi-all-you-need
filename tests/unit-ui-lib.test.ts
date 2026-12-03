@@ -753,10 +753,14 @@ describe("i18n (web UI languages)", () => {
     for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
     // a dotted literal whose first segment is a dictionary namespace (derived from ko's keys: a new namespace is covered)
     const NAMESPACES = new Set(Object.keys(KO).map((k) => k.split(".")[0]));
-    const isKey = (x: string) => /^[a-z]\w*\.[\w.]+$/.test(x) && NAMESPACES.has(x.split(".")[0]);
+    // (Stage 7.8h) a segment may have a "-" (ext.pr-watch.title, cmd.design-open; 19 keys of ko): [\w.] missed them
+    const isKey = (x: string) => /^[a-z][\w-]*\.[\w.-]+$/.test(x) && NAMESPACES.has(x.split(".")[0]);
+    const literals = (src: string) => [...src.matchAll(/"([a-z][\w.-]*)"/g)].map((m) => m[1]).filter(isKey);
+    expect(literals('t("ext.pr-watch.title"); t("cmd.design-open.args"); x("a-b"); t("ext." + n)')).toEqual(["ext.pr-watch.title", "cmd.design-open.args"]);
+    expect(Object.keys(KO).filter((k) => k.includes("-")).every(isKey)).toBe(true);
     // every UI script but the dictionaries, as served (helpers/source.ts uiCode: a new asset or fragment is covered)
     for (const { name: f, src } of uiCode().filter((s) => s.name.endsWith(".js"))) {
-      const lits = [...src.matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter(isKey);
+      const lits = literals(src);
       if (f === "app.js" || f === "lib.js") expect([f, lits.length > 20]).toEqual([f, true]);
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }

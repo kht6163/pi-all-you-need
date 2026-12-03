@@ -4,8 +4,10 @@
 // phone (an Android user agent) gets a keyboard of its own: the test process hears each focus change of the page (a
 // Runtime binding) and, while a text field has the focus, shrinks the viewport to 320 px high, else back to 740, in four
 // steps over about 300 ms (viewport(), the width kept; each step waits for its resize, the next comes 85 ms later), while
-// the app goes on. Taps are touch events (Input.dispatchTouchEvent: the focus moves on the tap, as on a phone), each
-// once the keyboard is still.
+// the app goes on. (Stage 7.8h) In four steps where the steps are what is checked (7.1b, D378: a menu that stays open
+// through each resize of the height alone); in one elsewhere (7.1a, 7.3b: where the focus goes, the drawer's shape).
+// Taps are touch events (Input.dispatchTouchEvent: the focus moves on the tap, as on a phone), each once the keyboard is
+// still.
 // With the keyboard up from the composer, the menu button opens the drawer, which stays open once the keyboard went down
 // (the button took the focus); from the drawer's search field, the launcher's button opens the launcher, whose field
 // keeps the keyboard up; /model sent from the composer opens the model menu, whose option takes the focus (the keyboard
@@ -70,14 +72,14 @@ type Keyboard = {
 };
 
 /**
- * The page as a 360 x 740 Android phone with a keyboard (above). stop() undoes it all (the size, touch, the user agent,
- * the binding); the step's finally calls it.
+ * The page as a 360 x 740 Android phone with a keyboard (above) that moves in `steps` resizes. stop() undoes it all
+ * (the size, touch, the user agent, the binding); the step's finally calls it.
  */
-async function androidPhone(page: Page): Promise<Keyboard> {
+async function androidPhone(page: Page, steps: 1 | 4): Promise<Keyboard> {
   let height = TALL, want = TALL, gen = 0, stopped = false, moving: Promise<void> = Promise.resolve();
   const move = async (g: number) => {
-    // (a keyboard starts a moment after the tap; four steps, the last one at its full height)
-    const from = height, to = want, steps = 4;
+    // (a keyboard starts a moment after the tap; the last step at its full height)
+    const from = height, to = want;
     for (let i = 1; i <= steps; i++) {
       await Bun.sleep(i === 1 ? 40 : 85);
       if (g !== gen || stopped) return;
@@ -231,7 +233,7 @@ export default [
       // (a session with a message: an empty one shows no log, and no find bar)
       await submit(page, "hello phone keyboard");
       await page.until(`document.querySelector("#col .msg-assistant") && document.getElementById("stop").hidden`, "an answer");
-      const kb = await androidPhone(page);
+      const kb = await androidPhone(page, 1);
       try {
         // the composer's keyboard up (the low screen: the top bar is one row), then the menu button: the drawer opens and
         // stays open once the keyboard went down (the button took the focus)
@@ -296,7 +298,7 @@ export default [
     async run(ctx: E2ECtx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      const kb = await androidPhone(page);
+      const kb = await androidPhone(page, 4);
       const found: Record<string, string[]> = {};
       try {
         // a row's ⋯: the session menu; its (the e2e fragment's) item runs under a tap
@@ -342,7 +344,7 @@ export default [
       await submit(page, "hello phone keyboard fork");
       const fork = "#col .msg-assistant .ans-fork", resend = "#col .msg-user .msg-resend", shut = `document.getElementById("fork-menu").hidden`;
       await page.until(`document.querySelector(${JSON.stringify(fork)}) && document.querySelector(${JSON.stringify(resend)}) && document.getElementById("stop").hidden`, "a forkable answer, a message's Resend");
-      const kb = await androidPhone(page);
+      const kb = await androidPhone(page, 4);
       const found: Record<string, string[]> = {};
       try {
         for (const [what, btn] of [["Fork", fork], ["Resend", resend]] as const) {
@@ -401,7 +403,7 @@ export default [
       await poll("the five sessions titled and answered", titled, { ms: 15_000 });
       await freshSession(ctx);
       await page.until(`${JSON.stringify(ids)}.every((id, i) => { const r = document.querySelector('#sessions .s-row[data-id="' + id + '"]'); return r && r.textContent.includes("kbdrawer row " + (i + 1)); })`, "the five sessions listed with their titles");
-      const kb = await androidPhone(page);
+      const kb = await androidPhone(page, 1);
       const found: Record<string, unknown> = {};
       try {
         // the keyboard up from the drawer's search: the list's rows, the parts that wait
