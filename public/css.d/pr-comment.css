@@ -1,4 +1,4 @@
-/* PR comment (Stage 3.5b, public/app.d/pr-comment.js): the part of a pr_comment card under the call (the target, the
+/* PR comment (Stage 3.5b; React since Stage 8.3g, web/features/pr-comment): the part of a pr_comment card under the call (the target, the
    warnings, the body exactly as it would be posted — every line, wrapped, no inner scroll —, Post… / Reject, then what
    became of it) with the badge on the card's line; the confirm dialog's name / value rows. What is shown is what is
    posted: the repository, the title and the body are isolated (bidi). */
@@ -6,6 +6,7 @@
 .tool-body:has(> .prc-call[data-state="pending"]), .tool-body:has(> .prc-call[data-state="posting"]){ max-height:none; overflow:visible; }
 .prc-call{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
 .prc-call[data-state="pending"], .prc-call[data-state="posting"]{ border-left:3px solid var(--accent); }
+.prc-call[hidden]{ display:none; } /* (Stage 8.3g: until its part says what it shows) */
 .prc-head{ margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; font-size:13px; }
 .prc-repo{ font-weight:600; font-family:var(--font-mono); overflow-wrap:anywhere; unicode-bidi:isolate; }
 .prc-num{ color:var(--fg-muted); }

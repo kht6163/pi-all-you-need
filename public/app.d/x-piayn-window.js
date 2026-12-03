@@ -125,8 +125,8 @@ window.__piayn = Object.freeze({
   get pipSending() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.store.getState().sending; },
   get pipSetErr() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.setErr; },
   get pipShown() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.store.getState().shown; },
-  // app.d/push.js
-  get pushOn() { return pushOn; }, set pushOn(v) { pushOn = v; },
+  // web/features/push (React since Stage 8.3g): the switch as last seen
+  get pushOn() { return window.PiaynBridge.provided.push.on; }, set pushOn(v) { window.PiaynBridge.provided.push.on = v; },
   // app.d/render.js
   get renderTheme() { return renderTheme; },
   // web/features/schedules

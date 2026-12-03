@@ -1,14 +1,15 @@
 // Push in the UI, Stage 3.5e (D116): lib.d/push.js (a preview read safely at its target check or ready, a push's
 // result and its compare link only on github.com, the warnings grouped by kind, the typed confirmation, "/push"'s
-// argument, a refusal's params made flat, the error codes) and app.d/push.js (its registrations with design push.md
-// §9.2's orders, the dialog's overlay, "/push", the SSE switch handlers, server strings as text only, the shared form
-// controls with the busy flag, no native controls, no autofocus, no Enter that pushes), the i18n section in four
-// languages (the switch's --auth off warning, user decision 2), the sprite's upload icon and css.d. Browser-less;
-// tests/e2e.d/push.ts pushes through the dialog in Chrome.
+// argument, a refusal's params made flat, the error codes) and the i18n section in four languages (the switch's
+// --auth off warning, user decision 2). The dialog, its registrations and css.d (app.d/push.js until Stage 8.3g):
+// tests/web-push.test.tsx. Browser-less; tests/e2e.d/push.ts pushes through the dialog in Chrome.
 // Run: bun test tests/ui-push.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -94,184 +95,10 @@ describe("lib.d/push.js", () => {
     expect(keys.length).toBeGreaterThan(90);
     for (const l of I18N_LOCALES) expect([l, dicts[l]!["ext.push.desc"]!.includes("--auth off")]).toEqual([l, true]);
     expect(dicts.en!["ext.push.desc"]).toContain("anyone who can reach this server (tailnet peers, local processes on this machine, enabled host MCP servers) can push under your GitHub account");
-    // every key the fragment names exists
-    const frag = publicSource("app.d/push.js") + publicSource("lib.d/push.js");
+    // every key the feature (web/features/push, Stage 8.3g) names exists
+    const frag = readdirSync(join(ROOT, "web/features/push")).map((f) => readFileSync(join(ROOT, "web/features/push", f), "utf8")).join("\n") + publicSource("lib.d/push.js");
     for (const m of frag.matchAll(/"(push\.[\w.-]+)"/g)) expect([m[1], typeof dicts.en![m[1]!]]).toEqual([m[1], "string"]);
     for (const k of ["secret_like", "ci_config", "large_change"]) for (const p of ["push.warnLine.", "push.ack.", "push.warn."]) expect([p + k, typeof dicts.en![p + k]]).toEqual([p + k, "string"]);
     for (const r of ["non-fast-forward", "stale", "protected", "other"]) expect(typeof dicts.en![`push.rejected.${r}`]).toBe("string");
-  });
-});
-
-describe("app.d/push.js, css.d/push.css, the sprite", () => {
-  const app = appSource();
-  const frag = publicSource("app.d/push.js"), lib = publicSource("lib.d/push.js"), css = publicSource("css.d/push.css");
-  test("registrations (design §9.2): sessionMenu 68, launcher 68, sessionOpen 178, sessionClose 168, relocalize 278; the overlay; SSE extensions 108 and open 118; /push", () => {
-    for (const [hook, fn, order] of [["sessionOpen", "pushOpened", 178], ["sessionClose", "pushClosed", 168], ["relocalize", "pushRelocalized", 278]] as const) expect([hook, hooks(app, hook).filter((x) => x.fn === fn).map((x) => x.order)]).toEqual([hook, [order]]);
-    for (const hook of ["launcher", "sessionMenu"]) expect([hook, hooks(frag, hook).map((h) => h.order)]).toEqual([hook, [68]]);
-    for (const h of ["sessionOpen", "sessionClose", "relocalize", "launcher", "sessionMenu"]) { const o = hooks(app, h).map((x) => x.order); expect([h, o.length]).toEqual([h, new Set(o).size]); }
-    const entry = menuEntry(app, "sessionMenu", "push");
-    expect(entry).toContain('hidden: !pushMenuShown(s)');
-    expect(entry).toContain("askPushSwitch();"); // (Stage 3.7w: not known yet, asked when the menu opens, joining a GET under way)
-    expect(fnBody(app, "askPushSwitch")).toContain("if (pushOn === null && !pushSwitchLoading) void loadPushSwitch();");
-    expect(fnBody(app, "pushMenuShown")).toContain("return !!s && s.id === current && pushOn === true && !pushIsSub();");
-    expect(entry).toContain('icon: "upload", label: "push.menu"');
-    expect(hooks(frag, "launcher")[0]!.fn).toContain('if (current && pushOn === true && !pushIsSub())');
-    const ov = overlayRegs(app).find((o) => o.name === "push");
-    expect(ov?.closeOn).toEqual({ login: 68, hashchange: 28, "open:overlay": 18, "open:menu": 18, "open:launcher": 38, "open:settings": 48, settings: 38 });
-    const sse = sseRegs(app).filter((r) => r.fn === "onPushSwitch" || r.fn === "loadPushSwitch").map((r) => [r.event, r.fn, r.stream, r.order]);
-    expect(sse).toEqual([["extensions", "onPushSwitch", "both", 108], ["open", "loadPushSwitch", "both", 118]]);
-    expect(commandRunner(app, "push")).toContain("openPush(a.remote)");
-    expect(fnBody(app, "openPush")).toContain("pshDlg = { opener: sheetOpener(), ");
-    // (Stage 5.3k) a stream's open reads it with the GET the other switches and Settings > Extensions share (one request,
-    // tests/e2e.d/ext-switches.ts), also while that tab shows; the next session opened asks when it is still not known
-    expect(fnBody(app, "loadPushSwitch")).toContain("try { r = await extSwitches(); }");
-    expect(fnBody(app, "loadPushSwitch")).not.toContain('settingsTab === "extensions"');
-    expect(fnBody(app, "pushOpened")).toContain("askPushSwitch();");
-  });
-
-  test("server strings as text only; the shared form controls with the busy flag; no native controls, no autofocus, no Enter that pushes, no inline style", () => {
-    for (const src of [frag, lib]) {
-      for (const bad of ["innerHTML", "outerHTML", "insertAdjacentHTML", "fillMarkdown", "autofocus", ".style.", 'setAttribute("style"', "<select", '"select"', '"checkbox"', 'el("input"', "confirmDanger(", "mcpSeg(", "mcpCheck(", "mcpInput("]) {
-        expect([bad, src.includes(bad)]).toEqual([bad, false]);
-      }
-    }
-    // every shared control gets the busy flag (a request under way disables it)
-    const calls = [...frag.matchAll(/\bui(Seg|Check|Input)\(([^\n]*)/g)].map((m) => [m[1], m[2]!]);
-    expect(calls.length).toBeGreaterThanOrEqual(4);
-    for (const [k, args] of calls) expect([k, /busy\)|disabled: (?:busy|pshBusy\(d\))/.test(args!)]).toEqual([k, true]);
-    // Enter in a field never pushes or goes on; the first focus is never Push
-    expect(fnBody(app, "buildPush")).toContain('if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") { e.preventDefault(); return; }');
-    expect(fnBody(app, "pshFocus")).toContain(':not([data-psh-act="push"])');
-    // the compare link: a new tab, no opener; the push sends exactly the previewed commit with the acknowledged kinds
-    const render = fnBody(app, "renderPush");
-    expect(render).toContain('a.rel = "noopener noreferrer";');
-    expect(render).toContain("if (r.compareUrl) {");
-    expect(fnBody(app, "pshPush")).toContain('{ action: "push", token: p.token, sha: p.sha, acks: p.needs.acks, ...(p.needs.retype === "branch" ? { retype: d.typed.trim() } : {}) }');
-    expect(fnBody(app, "pshPush")).toContain("if (!d || pshBusy(d) || !pshReadyOk(d)) return;");
-    // closing: a check under way is aborted (the server stops its git), a shown preview cancelled on the server
-    expect(fnBody(app, "closePush")).toContain('if (d.phase === "checking" && d.ctl) d.ctl.abort();');
-    expect(fnBody(app, "closePush")).toContain("void pshCancel(d.sid, d.preview.token);");
-    expect(fnBody(app, "pshCancel")).toContain('JSON.stringify({ action: "cancel", token })');
-    // a preview let go of otherwise is cancelled too: another remote or Check again (awaited, before the new preview),
-    // an answer not read, the switch turned off (review fix)
-    expect(fnBody(app, "pshPreview")).toContain("if (old) { await pshCancel(d.sid, old); if (pshDlg !== d || d.ctl !== ctl) return; }");
-    expect(fnBody(app, "pshPreview")).toContain("if (tok) void pshCancel(d.sid, tok);");
-    expect(fnBody(app, "takePushOn")).toContain("if (d.preview) void pshCancel(d.sid, d.preview.token); d.phase = \"off\"; d.preview = null;");
-    // a ready preview opens at its top (Close focused without scrolling); a push refused after the dialog closed goes to
-    // the notice line; the opener redrawn meanwhile: the open session's ⋯ (review fixes)
-    expect(fnBody(app, "pshFocus")).toContain('if (pshDlg && pshDlg.phase === "ready") { $("psh-close").focus({ preventScroll: true }); b.closest(".psh-panel").scrollTop = 0; return; }');
-    expect(fnBody(app, "pshPush")).toContain('if (!r && e) notice(() => t("push.closedFailed", { repo: p.repo, error: pushErrorText(e.code, e.message, e.params) }));');
-    expect(fnBody(app, "pshPost")).toContain("if (pshDlg === d) d.phase = \"error\";");
-    expect(fnBody(app, "closePush")).toContain('document.querySelector("#sessions .s-row.active .s-more") || $("text")');
-    // up to date, behind, no commits: a neutral status line; the terminal hint says CI or LFS
-    expect(render).toContain('p.setAttribute("role", info ? "status" : "alert");');
-    expect(render).toContain('if (e.code === "push_ci_files" && e.params?.stale !== 1) kids.push(el("p", "field-hint", t("push.terminalHintCi")));');
-    expect(render).toContain('t("push.terminalHintLfs")');
-    expect(css).toContain(".psh-error[data-tone=info]{ color:var(--fg); }");
-    // the upload icon in index.html's sprite (not injected by the fragment)
-    expect(htmlSource()).toContain('<symbol id="i-upload" viewBox="0 0 24 24">');
-    expect(frag).not.toContain("createElementNS");
-    // CSS: server strings bidi-isolated, phone-width buttons, colours by data-*
-    for (const rule of [".psh-repo-name{", ".psh-subject{", ".psh-error{", ".psh-vis[data-vis=public]{", ".psh-kind[data-kind=new]{"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
-    expect(css).toContain("unicode-bidi:isolate");
-    expect(cssSource()).toContain(".psh-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; }");
-  });
-
-  test("Stage 3.7w: the open session menu's Push entry follows the switch as it becomes known or changes (shown, hidden, the menu placed again, a focused entry's focus to the first); Settings > Extensions' own list sets it", () => {
-    const btn = (act: string, hidden = false) => ({ act, hidden, focus() { active = this; } }) as any;
-    let active: any = null;
-    const run = new Function("menu", "doc", "placeMenu", `
-      let pushOn = null, pshDlg = null, current = "s1", lastState = null, pushSwitchSeq = 0;
-      const $ = () => menu, document = doc;
-      const menuItems = () => menu.items.filter((b) => !b.hidden);
-      const pushIsSub = () => !!(lastState && (lastState.prWatchRefused || lastState.subagentOf));
-      ${fnBody(app, "pushMenuShown")}
-}
-      ${fnBody(app, "pushMenuFollow")}
-}
-      ${fnBody(app, "takePushOn")}
-}
-      ${fnBody(app, "takePushSwitch")}
-}
-      ${fnBody(app, "pushFromExtList")}
-}
-      return { on: takePushOn, tab: pushFromExtList, sub: (v) => { lastState = v ? { subagentOf: "p" } : null; }, seq: () => pushSwitchSeq };`);
-    const placed: unknown[] = [];
-    const items = [btn("rename"), btn("find"), btn("push", true)];
-    const opener = { isConnected: true };
-    const menu: any = { hidden: false, __s: { id: "s1" }, __btn: opener, items, querySelector: (q: string) => items.find((b) => q === `button[data-act="${b.act}"]`) ?? null };
-    const doc = { get activeElement() { return active; } };
-    const h = run(menu, doc, (_m: unknown, b: unknown) => placed.push(b));
-    // the menu opened before the switch was known: on -> Push shows, the menu placed again
-    h.on(true);
-    expect([items[2].hidden, placed]).toEqual([false, [opener]]);
-    // the focused entry hides (off): the focus goes to the first entry
-    items[2].focus();
-    h.on(false);
-    expect([items[2].hidden, active === items[0], placed.length]).toEqual([true, true, 2]);
-    // Settings > Extensions' list (not an event) sets it too, and counts as the newest answer
-    h.tab({ extensions: [{ id: "push", on: true }] });
-    expect([items[2].hidden, h.seq()]).toEqual([false, 1]);
-    // another session's menu (a card's ⋯), a subagent's, a closed menu: no Push
-    menu.__s = { id: "s2" };
-    h.on(false); h.on(true);
-    expect(items[2].hidden).toBe(true);
-    menu.__s = { id: "s1" };
-    h.sub(true); h.on(false); h.on(true);
-    expect(items[2].hidden).toBe(true);
-    h.sub(false); menu.hidden = true; h.on(false); h.on(true);
-    expect(items[2].hidden).toBe(true);
-    // the hook in Settings > Extensions' takeExtensions, as spend's
-    expect(between(app, "extListTaken: (body) => {")).toContain('if (typeof pushFromExtList === "function") pushFromExtList(body);'); // (Stage 8.2b: the React tab's GET or save answer, app.d/extensions.js lends it)
-    expect(fnBody(app, "takePushOn")).toContain("pushOn = on;\n  pushMenuFollow();");
-    // the session menu's placement shared with openMenu
-    expect(fnBody(app, "openMenu")).toContain("placeMenu(m, btn);");
-  });
-
-  test("Stage 3.7w review: a menu opened while the switch is not known joins the GET under way (one request), and its late answer shows Push in the open menu; a failed GET is asked again at the next open", async () => {
-    const items = [{ act: "rename", hidden: false }, { act: "push", hidden: true }] as any[];
-    const menu: any = { hidden: false, __s: { id: "s1" }, __btn: { isConnected: true }, items, querySelector: (q: string) => items.find((b) => q === `button[data-act="${b.act}"]`) ?? null };
-    const calls: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
-    const api = (path: string) => { expect(path).toBe("/api/extensions"); return new Promise((resolve, reject) => calls.push({ resolve, reject })); };
-    const run = new Function("menu", "api", `
-      let pushOn = null, pshDlg = null, current = "s1", lastState = null, pushSwitchSeq = 0, pushSwitchLoading = 0, page = "chat", settingsTab = null;
-      const $ = () => menu, document = { activeElement: null };
-      const menuItems = () => menu.items.filter((b) => !b.hidden), placeMenu = () => {};
-      const pushIsSub = () => false;
-      ${fnBody(app, "pushMenuShown")}
-}
-      ${fnBody(app, "pushMenuFollow")}
-}
-      ${fnBody(app, "takePushOn")}
-}
-      ${fnBody(app, "takePushSwitch")}
-}
-      ${extSwitchSource(app)}
-      ${fnBody(app, "loadPushSwitch")}
-}
-      ${fnBody(app, "askPushSwitch")}
-}
-      const hook = () => askPushSwitch();
-      return { open: () => loadPushSwitch(), hook, on: () => pushOn };`);
-    const h = run(menu, api);
-    const tick = () => new Promise((r) => setTimeout(r, 0));
-    // the stream's open GET runs; the menu opened twice meanwhile sends nothing more
-    const first = h.open();
-    h.hook(); h.hook();
-    expect(calls.length).toBe(1);
-    calls[0]!.resolve({ extensions: [{ id: "push", on: true }] });
-    await first;
-    expect([h.on(), items[1].hidden]).toEqual([true, false]);
-    // a failed first GET: the next menu open asks once more
-    const h2 = run(menu, api);
-    items[1].hidden = true;
-    const f2 = h2.open();
-    calls[1]!.reject(new Error("net"));
-    await f2;
-    h2.hook(); h2.hook();
-    expect(calls.length).toBe(3);
-    calls[2]!.resolve({ extensions: [{ id: "push", on: true }] });
-    await tick();
-    expect([h2.on(), items[1].hidden]).toEqual([true, false]);
   });
 });

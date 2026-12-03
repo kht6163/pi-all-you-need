@@ -164,7 +164,7 @@ describe("keepFocus (Stage 5.5q)", () => {
     const h = helpers({ active: "body" });
     h.lineFocus({ isConnected: false, querySelector: () => ({ focus: () => h.log.push(["focus"]) }) }); // (a card gone)
     expect(h.log).toEqual([]);
-    expect(publicSource("app.d/pr-comment.js").includes("lineFocus(n);")).toBe(true); // (memory's card: React since Stage 8.2e, tests/web-memory.test.tsx)
+    // (its users are React's now, each with its own copy: memory's card 8.2e, tests/web-memory.test.tsx; PR comment's 8.3g, tests/web-pr-comment.test.tsx)
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
     // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx; mcp: 8.2c, tests/web-mcp.test.tsx)
@@ -269,8 +269,7 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
     ["running", "buildRunning", "rn-board", "openRunning", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "closeRunning"],
     // (Stage 5.8v, D321: the subagents list is the area's; a phone's sheet of it)
     ["subagents", "buildSubagents", "lp-sheet", "saSheetOpen", 'sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));', "saSheetClose"],
-    // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx)
-    ["push", "buildPush", "psh-dialog", "openPush", 'sheetShow($("psh-dialog"), "push", () => closePush(true));', "closePush"],
+    // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx; Stage 8.3g: push's, tests/web-push.test.tsx)
     ["spend", "buildSpendDialog", "spend-dialog", "openSpendDialog", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));', "closeSpendDialog"],
     ["pr-watch", "buildPrWatch", "prw-dialog", "openPrWatch", 'sheetShow($("prw-dialog"), "pr-watch", () => closePrWatch(true));', "closePrWatch"],
     ["branch", "buildBranchPicker", "branch-picker", "openBranchPicker", 'sheetShow($("branch-picker"), "branch", () => closeBranchPicker(true));', "closeBranchPicker"],

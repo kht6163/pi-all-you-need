@@ -1,12 +1,11 @@
 // PR comment in the UI, Stage 3.5b (D115): lib.d/pr-comment.js (a proposal read safely, the one a call's card shows —
-// its id AND nonce —, its size, the warnings, the confirm dialog's rows, the error codes) and app.d/pr-comment.js's part
-// under the call (its registrations, server strings as text only, no native form controls, no autofocus, the confirm
-// dialog's arguments all functions and no `plain`, the requests with the hash) and css.d. Browser-less; tests/e2e.d/
-// pr-comment.ts posts and rejects under the call in a real page.
+// its id AND nonce —, its size, the warnings, the confirm dialog's rows, the error codes) and the i18n section. The
+// part under the call and css.d (app.d/pr-comment.js until Stage 8.3g): tests/web-pr-comment.test.tsx. Browser-less;
+// tests/e2e.d/pr-comment.ts posts and rejects under the call in a real page.
 // Run: bun test tests/ui-pr-comment.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, hookFns, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -87,68 +86,5 @@ describe("lib.d/pr-comment.js", () => {
     expect(dicts.en!["ext.pr-comment.desc"]).toContain("tailnet peers, local processes on this machine, enabled host MCP servers");
     for (const s of ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background", "unknown"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.auto.${s}`]]).toEqual([l, s, "string"]);
     for (const s of ["pending", "posting", "posted", "rejected", "failed", "unknown", "missing"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.badge.${s}`]]).toEqual([l, s, "string"]);
-  });
-});
-
-describe("app.d/pr-comment.js and css.d", () => {
-  const app = appSource();
-  const frag = publicSource("app.d/pr-comment.js"), lib = publicSource("lib.d/pr-comment.js"), css = publicSource("css.d/pr-comment.css");
-  test("registrations: toolCard 58, state 198, sessionOpen 198, relocalize 288", () => {
-    expect(hooks(app, "toolCard").filter((h) => h.fn === "prcCallCard").map((h) => h.order)).toEqual([58]);
-    expect(hooks(app, "state").filter((h) => h.fn === "syncPrcState").map((h) => h.order)).toEqual([198]);
-    expect(hooks(app, "sessionOpen").filter((h) => h.fn.includes("prcCalls")).map((h) => h.order)).toEqual([198]);
-    expect(hooks(app, "relocalize").filter((h) => h.fn.includes("prcRender")).map((h) => h.order)).toEqual([288]);
-    expect(hookFns(app, "toolCard")).toEqual(expect.arrayContaining(["prcCallCard"])); // (memory's toolCard 53: React since Stage 8.2e)
-    for (const h of ["toolCard", "state", "sessionOpen", "relocalize"]) { const o = hooks(app, h).map((x) => x.order); expect([h, o.length]).toEqual([h, new Set(o).size]); }
-  });
-
-  test("the card: server strings as text only, no native form controls, no autofocus, no inline style; a card matches by id and nonce", () => {
-    for (const src of [frag, lib]) {
-      for (const bad of ["innerHTML", "outerHTML", "insertAdjacentHTML", "fillMarkdown", "autofocus", ".focus()", ".style.", 'setAttribute("style"', "<select", "\"select\"", "checkbox", "\"input\""]) {
-        // (the card's own line gets the focus back after a decision only: app.js lineFocus, its summary, never a button)
-        if (bad === ".focus()") { expect(src.split(".focus()").length - 1).toBe(0); continue; }
-        expect([bad, src.includes(bad)]).toEqual([bad, false]);
-      }
-    }
-    expect(frag.split("lineFocus(n);").length - 1).toBe(2);
-    expect(fnBody(app, "lineFocus").match(/\.focus\(\)/g)).toEqual([".focus()"]); // (sm's)
-    const card = fnBody(app, "prcCallCard");
-    expect(card).toContain('if (item.name !== "pr_comment" || !item.prComment || !current) return;');
-    expect(card).toContain("window.PiaynLib.prCommentFind(list, item.prComment)");
-    expect(card).toContain('parts.push(el("div", "prc-body", p.body));');
-    expect(card).toContain('el("span", "prc-repo", p.repo)');
-    expect(card).toContain("if (!n.dataset.user) n.open = true;");
-    expect(card).toContain("box.__sig === sig");
-    expect(card).toContain("postB.disabled = busy || p.masked || !p.hash;");
-    // (review of 3.5b) the auto hint is a line of its own (a badge does not wrap at 390px); the request's error line is
-    // left out when the stored outcome says it already (one reason, one alert); the redraw before a post keeps the focus
-    expect(card).toContain('parts.push(el("p", "prc-auto", t("prc.auto"');
-    expect(card).not.toContain('"badge prc-auto"');
-    expect(card).toContain('!(p && (st === "failed" || st === "unknown" || (m0.code && p.error === m0.code)))');
-    expect(card).toContain("prCommentReason(p.error, p.errorParams)");
-    const act = fnBody(app, "prcAct");
-    expect(act.indexOf("lineFocus(n);")).toBeGreaterThan(act.indexOf("prcRender();"));
-    expect(act.indexOf("lineFocus(n);")).toBeLessThan(act.indexOf("await api("));
-    expect(fnBody(app, "prcLink")).toContain('a.rel = "noopener noreferrer";');
-    // a failed load is not started again by the render it ends with
-    expect(fnBody(app, "prcList")).toContain("if (!prcCalls.list && !prcCalls.loading && !prcCalls.failed) void prcLoad(sid);");
-    expect(fnBody(app, "prcLoad").indexOf("prcCalls.failed = true;")).toBeGreaterThan(fnBody(app, "prcLoad").indexOf("catch (err)"));
-  });
-
-  test("Post…: the confirm dialog (all arguments functions, no plain: a red button), then the hash; Reject; CSS", () => {
-    const act = fnBody(app, "prcAct");
-    const m = /confirmDanger\(\{([^\n]*)\}\)/.exec(act);
-    expect(m).not.toBeNull();
-    const args = m![1]!.split(/, (?=\w+: )/).map((x) => x.trim());
-    expect(args.map((a) => a.split(":")[0])).toEqual(["title", "body", "ok", "cancel"]);
-    for (const a of args) expect([a, /^\w+: \(\) => /.test(a)]).toEqual([a, true]);
-    expect(m![1]).not.toContain("plain");
-    expect(act).toContain('{ action: "post", id: p.id, expect: p.hash }');
-    expect(act).toContain('{ action: "reject", id: p.id }');
-    for (const s of [".prc-body{", "white-space:pre-wrap", "unicode-bidi:isolate", ".cf-body:has(> .prc-cf-k){", ".prc-call-badge[data-state=\"pending\"]", ".tool-body:has(> .prc-call[data-state=\"pending\"])"]) expect([s, css.includes(s)]).toEqual([s, true]);
-    expect(/\.prc-body\{[^}]*(max-height|overflow:\s*(auto|scroll))/.test(css)).toBe(false); // (every line shows: no inner scroll)
-    expect(cssSource()).toContain(".prc-repo{");
-    expect(css).toContain("font-family:var(--font-mono)");
-    expect(css).not.toContain("var(--mono");
   });
 });

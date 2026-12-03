@@ -53,6 +53,10 @@ window.PiaynBridge = (() => {
     pipLogDraw: (log, state, sid) => pipLogDraw(log, state, sid), pipLogClick: (e, suggest) => pipLogClick(e, suggest),
     // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
     renderRich: (root) => renderRich(root),
+    // (Stage 8.3g) push: the session menu's entry follows the switch (placed again; a hidden focused entry hands the focus on)
+    placeMenu: (m, btn) => placeMenu(m, btn), menuItems: () => menuItems(),
+    // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
+    openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) showGroup(g, true); },
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

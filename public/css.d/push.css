@@ -1,4 +1,4 @@
-/* Push (Stage 3.5e, public/app.d/push.js): the dialog (the confirmation's panel with the branch picker's head): the
+/* Push (Stage 3.5e; React since Stage 8.3g, web/features/push): the dialog (the confirmation's panel with the branch picker's head): the
    target check, the preview (name / value rows, the commits, the warnings with their checks, the fixed lines), the
    waits, the result and the refusals. Server strings are bidi-isolated; long names wrap at phone width; the buttons
    wrap under the text and are 44px tall on a phone. */
