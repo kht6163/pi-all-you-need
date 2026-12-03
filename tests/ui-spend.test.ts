@@ -176,12 +176,9 @@ describe("token limits (Stage 3.4i)", () => {
     const sec = fnBody(app, "spendLimitSection");
     for (const x of ['"spend.limit.raise"', '"dlg-none"', "raiseLimit(own, v.limitUsed)", '"spend.limit.parent"', '"spend.limit.daily"', '"dlg-parent"', "openSpendDialog(ls.of)"]) expect([x, sec.includes(x)]).toEqual([x, true]);
     expect(fnBody(app, "setSessionLimit")).toContain("JSON.stringify({ limit: n })");
-    const card = fnBody(app, "spendLimitsCard");
-    for (const x of ['"ssp-daily"', '"daily-none"', '"cache"', "sspDailyDraft"]) expect([x, card.includes(x)]).toEqual([x, true]);
-    expect(fnBody(app, "postSpendSettings")).toContain("/api/spend/settings?days=");
+    expect(fnBody(app, "syncSpend")).toContain('bridgeCall("spendTabReload", false, true);'); // (Settings > Spend, React since Stage 8.2h: tests/web-spend.test.tsx)
     // a field being typed in: the loads on focus, on new usage and the dialog's reload do not redraw it
     expect(frag).toContain('\nconst spendEditing = () => { const a = document.activeElement; return !!a && (a.id === "spd-limit" || a.id === "ssp-daily"); };\n');
-    expect(fnBody(app, "syncSpend")).toContain("!spendEditing()");
     expect(fnBody(app, "spdLoad")).toContain("if (!spendEditing()) renderSpendDialog();");
     // the refusals' codes have their texts; the CSS of the levels
     const css = cssSource();
@@ -227,7 +224,7 @@ describe("the page", () => {
     const cmd = commandRunner(app, "spend")!;
     for (const s of ["if (!a) { openSpendDialog(sid); return; }", "if (!off && n === null) return () => t(\"spend.cmdUsage\");", "body: JSON.stringify({ limit: n })"]) expect([s, cmd.includes(s)]).toEqual([s, true]);
     expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["extensions", "onSpendSwitch", "both", 115], ["open", "loadSpendSwitch", "both", 125]]);
-    expect(frag).toContain('\nApp.settingsPane("spend", { load: () => { if (!spendEditing()) return loadSpend(true); } });');
+    expect(frag).not.toContain("App.settingsPane("); // (Settings > Spend is React since Stage 8.2h)
     // opening: the menus close, Back closes it, the page behind goes inert; closing undoes both; Esc and Tab
     const open = fnBody(app, "openSpendDialog");
     for (const s of ["spDlg = { opener: sheetOpener(), ", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));']) expect([s, open.includes(s)]).toEqual([s, true]);
@@ -240,13 +237,11 @@ describe("the page", () => {
     // Settings > Extensions' own list (a GET or a save's answer; not an event: those come to onSpendSwitch) reaches it (Stage 3.5n)
     expect(between(app, "extListTaken: (body) => {")).toContain('if (typeof spendFromExtList === "function") spendFromExtList(body);'); // (Stage 8.2b: the React tab's GET or save answer, app.d/extensions.js lends it)
     expect(fnBody(app, "spendOffNodes")).toContain('openExtension("spend")'); // (Stage 3.7w: its card in view, as MCP's)
-    // a refresh only while it can fetch (a 409 from the page would be a console error)
-    expect(fnBody(app, "spendPricesCard")).toContain("b.disabled = ssp.busy || !sv.canRefresh;");
   });
 
   test("the switch at each stream open (a reload): GET /api/extensions sets it; an event meanwhile wins; a change reloads what shows; on Settings > Extensions the same shared GET, and that tab's own list sets it (3.5n, 5.3k)", async () => {
     let where = ["session", "general"];
-    const run = (api: (p: string) => Promise<any>) => (...deps: unknown[]) => new Function("api", "spendTabShown", "loadSpend", "spdLoad", "spDlgOpen", "where", `
+    const run = (api: (p: string) => Promise<any>) => (...deps: unknown[]) => new Function("api", "bridgeCall", "spdLoad", "spDlgOpen", "where", `
       let spendOn = null, spDlg = spDlgOpen ? {} : null;
       const syncSpendChip = () => {};
       const [page, settingsTab] = where;
@@ -263,7 +258,7 @@ describe("the page", () => {
       return { load: loadSpendSwitch, ev: (b) => onSpendSwitch({ data: JSON.stringify(b) }), tab: spendFromExtList, on: () => spendOn };`)(api, ...deps, where);
     const list = (on: boolean) => ({ extensions: [{ id: "sample", on: true }, { id: "spend", on }], rev: 2 });
     const calls: string[] = [];
-    const deps = [() => true, () => calls.push("tab"), () => calls.push("dlg"), true] as const;
+    const deps = [(name: string, prices: boolean, quiet: boolean) => { if (name === "spendTabReload" && prices && !quiet) calls.push("tab"); }, () => calls.push("dlg"), true] as const;
     // a reload: unknown (null) -> off from the GET; nothing reloads (what shows loaded itself)
     let s = run(async (p) => { calls.push(p); return list(false); })(...deps);
     await s.load();
@@ -315,8 +310,7 @@ describe("the page", () => {
     expect(html).toContain('<button id="st-tab-spend" class="st-tab" type="button" role="tab" data-tab="spend" aria-controls="st-spend" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-gauge"/></svg><span data-i18n="settings.spend"></span></button>');
     expect(html.indexOf('id="st-tab-memory"')).toBeLessThan(html.indexOf('id="st-tab-spend"'));
     expect(html.indexOf('id="st-tab-spend"')).toBeLessThan(html.indexOf('id="st-tab-webhooks"'));
-    const pane = html.slice(html.indexOf('<section id="st-spend"'), html.indexOf("</section>", html.indexOf('<section id="st-spend"')));
-    for (const s of ['class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden', 'data-i18n="settings.spend.lede"', 'id="ssp-body"', 'id="ssp-msg" class="pv-meta" role="status" hidden']) expect([s, pane.includes(s)]).toEqual([s, true]);
+    expect(html).toContain('<section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden></section>'); // (React draws it since Stage 8.2h)
     expect(html).not.toContain('id="i-gauge"');
     expect(frag).toContain('sym.id = "i-gauge";');
     expect(`${frag}\n${libFrag}`).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
@@ -335,9 +329,10 @@ describe("a row on a fake DOM", () => {
   }
   const doc = { ...fakeDoc, createElement: (t: string) => new El(t.toUpperCase()) };
   const el = (tag: string, cls?: string, text?: string) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-  const build = (prices: unknown, name: string) => new Function("el", "t", "spendCount", "spendCost", "spendRowLabel", "priceSourceText", "ssp", "window", "fmtBilled",
-    `"use strict";\nconst fmtTok = (n) => window.PiaynLib.fmtTokens(n);\n${fnBody(app, "spendTokNode")}\n}\n${fnBody(app, "spendCostNode")}\n}\n${fnBody(app, "spendRowNode")}\n}\n${fnBody(app, "spendTeamsNode")}\n}\nreturn ${name};`)(
-    el, (k: string, p?: object) => I18N.t(k, p), UI.spendCount, UI.spendCost, UI.spendRowLabel, UI.priceSourceText, { prices }, { PiaynLib: UI }, UI.fmtBilled);
+  // (the Usage dialog's rows; the price list is Settings > Spend's, React since Stage 8.2h: bridgeCall("spendPrices"))
+  const build = (prices: unknown, name: string) => new Function("el", "t", "spendCount", "spendCost", "spendRowLabel", "priceSourceText", "bridgeCall", "window", "fmtBilled",
+    `"use strict";\nconst fmtTok = (n) => window.PiaynLib.fmtTokens(n);\n${fnBody(app, "spendTokNode")}\n}\n${fnBody(app, "spendCostNode")}\n}\n${fnBody(app, "spendRowNode")}\n}\nreturn ${name};`)(
+    el, (k: string, p?: object) => I18N.t(k, p), UI.spendCount, UI.spendCost, UI.spendRowLabel, UI.priceSourceText, (n: string) => (n === "spendPrices" ? prices : undefined), { PiaynLib: UI }, UI.fmtBilled);
   const make = (prices: unknown) => build(prices, "spendRowNode");
 
   test("a session row: its link, marks, tokens, \"—\" with its tooltip, the bar's bucket; a deleted one is no link", () => {
@@ -352,19 +347,6 @@ describe("a row on a fake DOM", () => {
       expect(((n.children[0] as El).children[3] as El).title).toBe(I18N.t("spend.priceNone"));
       const dead = row({ key: "13", title: "Old", tokens: 10, costMicro: 5_000_000, deleted: true, pct: 5 }, "session");
       expect(ser(dead)).toContain('<span class="ssp-name">Old</span><span class="ssp-mark">deleted</span><span class="ssp-tok">10</span><span class="ssp-cost">≈$5.00</span>');
-    });
-  });
-
-  test("(Stage 6.0q) the teams card: a team's total and member count, then its rows (the lead first, marked), the bars their share", () => {
-    withLocale("en", () => {
-      const v = UI.spendView({ by: "session", teams: [{ lead: "3", title: "Lead work", tokens: 1500, costMicro: 2_000_000, members: [{ key: "3", title: "Lead work", tokens: 1000, role: "lead" }, { key: "4", title: "mate", tokens: 500, role: "member", team: true }], more: 1 }] });
-      const s = ser(build(null, "spendTeamsNode")(v.teams));
-      expect(s).toContain('<h3 class="card-title">Team totals</h3>');
-      expect(s).toContain('<div class="ssp-row-head ssp-team-head"><span class="ssp-name">Team of Lead work</span><span class="ssp-mark">2 members</span><span class="ssp-tok">1.5k</span><span class="ssp-cost">≈$2.00</span></div>');
-      expect(s).toContain('<a class="ssp-name">Lead work</a><span class="ssp-mark">lead</span><span class="ssp-tok">1k</span>');
-      expect(s).toContain('<a class="ssp-name">mate</a><span class="ssp-tok">500</span>');
-      expect(s).toContain('<li class="field-hint ssp-empty">1 more</li>');
-      expect(v.teams[0].members.map((r: any) => r.pct)).toEqual([65, 35]);
     });
   });
 

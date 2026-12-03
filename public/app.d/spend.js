@@ -2,10 +2,9 @@
 // ---- Spend (Stage 3.4h; the ledger 3.4g, the prices 3.4f; docs/spend.md) ---------------------------------------------
 // Tokens are the measure; dollars are estimates at list prices (models.dev, "≈$", labelled "estimate"), shown only where
 // the cost is known ("—": the model's price is unknown). Here:
-// - Settings > Spend (#st-spend; GET /api/spend, GET /api/prices): the range (Today / 7 days / 30 days / All), the totals
-//   (tokens first, then the estimate and the tokens it leaves out), a column per day (7 and 30 days), the rows by Model /
-//   Session / Project (a session row links to the session), and the price list: its switch (POST /api/prices), its age or
-//   last failure, Refresh (POST /api/prices/refresh; only while it can fetch) and the models without a price (folded).
+// - Settings > Spend (#st-spend): React since Stage 8.2h (web/features/spend). This fragment reloads it when the open
+//   session's usage grows or the switch changes (bridgeCall("spendTabReload")), lends it the switch (legacy spendOn) and
+//   openExtension, and reads its price list (bridgeCall("spendPrices")) for the dialog's model rows.
 // - The Usage dialog (#spend-dialog; GET /api/sessions/<id>/spend): one session's lifetime usage, its subagents' folded
 //   in, per model, and its subagents. Opened by the session menu's "Usage", the launcher (the open session) and "/spend".
 //   It is an overlay (Esc, Back, the backdrop and Close close it; modal: #app inert, so it sits outside #app as
@@ -19,15 +18,16 @@
 // limit (Set; Raise, prefilled half again, once reached; No limit), the tab the daily limit and whether cache reads
 // count. "/spend 2m" sets the open session's limit, "/spend off" removes it. A field being typed in is never redrawn
 // under the cursor (the loads on focus and on new usage wait). Refused sends show the server's code (err.spend_*).
-const { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, fmtBilled, allBilled, spendCost, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText, parseTokenLimit, limitState, raiseLimit, spendLimitView } = window.PiaynLib;
+const { spendCount, fmtEst, fmtBilled, allBilled, spendCost, spendRowLabel, spendSessionView, priceSourceText, parseTokenLimit, limitState, raiseLimit, spendLimitView } = window.PiaynLib;
 let spendOn = null; // the "spend" switch as last seen (null: not known yet)
+// (Stage 8.2h) Settings > Spend (React) reads the switch and sets it from its answers; its off banner opens Extensions
+Object.defineProperty(window.PiaynBridge.legacy, "spendOn", { get: () => spendOn, set: (v) => { spendOn = v; }, enumerable: true });
+window.PiaynBridge.legacy.openExtension = (id) => openExtension(id);
 let spendSig = ""; // the open session's usage, as last seen (syncSpend)
 let spendTimer = 0;
-const ssp = { days: 1, by: "model", view: null, prices: null, status: null, loading: false, failed: false, seq: 0, pseq: 0, busy: false, msg: null, unmatched: false };
 let spDlg = null; // { opener, sid, view, loading, failed, seq, draft, busy, msg } while the Usage dialog shows
 let spendLimit = null; // the open session's limit as the chip shows it (spendLimitView of its state's `spend`), or null
 let spendLimitSig = ""; // the open session's state `spend`, as last seen
-let sspDailyDraft = null; // the daily limit as typed and not set yet (kept when the tab is drawn again)
 
 // the icon (Lucide's gauge), into the page's sprite once (the tab button in index.html uses it too)
 (() => {
@@ -45,7 +45,6 @@ let sspDailyDraft = null; // the daily limit as typed and not set yet (kept when
   sprite.appendChild(sym);
 })();
 
-const spendTabShown = () => page === "settings" && settingsTab === "spend";
 const fmtTok = (n) => window.PiaynLib.fmtTokens(n);
 /** A token count, compact ("1.2M"), with the full number as its tooltip. */
 function spendTokNode(cls, n) {
@@ -96,7 +95,8 @@ function spendRowNode(row, by) {
   head.append(name);
   for (const m of lab.marks) { const c = el("span", "ssp-mark", t(m)); c.dataset.mark = m.slice(6); head.append(c); }
   if (lab.folded) head.append(el("span", "ssp-mark", t("spend.folded", { count: lab.folded })));
-  const tip = by === "model" && !row.other && ssp.prices ? priceSourceText(row.key, ssp.prices.of, spendCost(row)) : "";
+  const prices = bridgeCall("spendPrices"); // (Settings > Spend's price list, React since Stage 8.2h; null before the tab loaded it)
+  const tip = by === "model" && !row.other && prices ? priceSourceText(row.key, prices.of, spendCost(row)) : "";
   head.append(spendTokNode("ssp-tok", row.tokens), spendCostNode(row, tip));
   const bar = el("div", "ssp-bar"), fill = el("span", "ssp-fill");
   fill.dataset.pct = String(row.pct || 0);
@@ -104,60 +104,6 @@ function spendRowNode(row, by) {
   bar.setAttribute("aria-hidden", "true");
   li.append(head, bar);
   return li;
-}
-/**
- * (Stage 6.0q, D336; after pi-pocket (MIT) 73fb61d2) By session, the teams (spendView's `teams`): a card with each team's
- * total (its lead and members, each counted once; no limit needed) and its rows, the lead first, each bar its share of
- * the team. Nothing without a team in the range.
- */
-function spendTeamsNode(teams) {
-  const card = el("section", "card st-card ssp-teams");
-  const h = el("h3", "card-title", t("spend.teams"));
-  h.id = "ssp-teams-h";
-  card.setAttribute("aria-labelledby", h.id);
-  card.append(h, el("p", "field-hint", t("spend.teamsHint")));
-  for (const team of teams) {
-    const box = el("div", "ssp-team");
-    box.dataset.key = team.lead;
-    const head = el("div", "ssp-row-head ssp-team-head");
-    const name = team.title || t("spend.untitled");
-    head.append(el("span", "ssp-name", t("spend.teamOf", { title: name })), el("span", "ssp-mark", t("spend.teamCount", { count: team.members.length - 1 + team.more })), spendTokNode("ssp-tok", team.tokens), spendCostNode(team));
-    const list = el("ul", "ssp-rows ssp-team-rows");
-    list.setAttribute("aria-label", t("spend.teamOf", { title: name }));
-    list.append(...team.members.map((r) => spendRowNode(r, "session")));
-    if (team.more) list.append(el("li", "field-hint ssp-empty", t("spend.otherRows", { count: team.more })));
-    box.append(head, list);
-    card.append(box);
-  }
-  return card;
-}
-/** A row of role="radio" buttons (`opts`: [value, i18n key]); pick(value) on a choice. */
-function spendSeg(label, opts, chosen, key, pick) {
-  const seg = el("div", "seg st-seg ssp-seg");
-  seg.setAttribute("role", "radiogroup");
-  seg.setAttribute("aria-label", t(label));
-  for (const [v, k] of opts) {
-    const b = el("button", "seg-btn");
-    b.type = "button";
-    b.setAttribute("role", "radio");
-    b.dataset.sspKey = `${key}-${v}`;
-    b.dataset.v = String(v);
-    b.append(el("span", "", t(k)));
-    setRadio(b, v === chosen);
-    b.disabled = ssp.busy && (key === "price" || key === "cache");
-    seg.append(b);
-  }
-  radioGroup(seg, (b) => pick(b.dataset.v));
-  return seg;
-}
-const RANGE_KEYS = { 1: "spend.range.today", 7: "spend.range.week", 30: "spend.range.month", 0: "spend.range.all" };
-const GROUP_KEYS = { model: "spend.by.model", session: "spend.by.session", project: "spend.by.project" };
-/** A local date "YYYY-MM-DD" as the language writes it (short). */
-function spendDate(ymd) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || "");
-  if (!m) return ymd || "";
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return window.PiaynI18n ? window.PiaynI18n.dateTime(d, { month: "short", day: "numeric" }) : ymd;
 }
 /** The off banner with its way to Settings > Extensions (the "spend" card). */
 function spendOffNodes(key, act) {
@@ -167,163 +113,6 @@ function spendOffNodes(key, act) {
   b.dataset.sspKey = act;
   b.onclick = () => { closeSpendDialog(false); openExtension("spend"); }; // (Stage 3.7w: the card scrolled into view, its switch focused)
   return [p, b];
-}
-function setSpendMsg(fn, kind) {
-  ssp.msg = fn ? { fn, kind } : null;
-  msgLine($("ssp-msg"), fn, kind);
-}
-function renderSpendTab() {
-  const body = $("ssp-body"), v = ssp.view;
-  const keep = keepFocus(body, "sspKey");
-  const kids = [];
-  if (!v) kids.push(el("p", "field-hint", t(ssp.failed ? "spend.loadFailed" : "spend.loading")));
-  else {
-    if (spendOn === false || !v.enabled) kids.push(...spendOffNodes("spend.off", "ext"));
-    kids.push(spendSeg("spend.range", SPEND_RANGES.map((d) => [String(d), RANGE_KEYS[d]]), String(ssp.days), "days", (d) => pickSpend({ days: Number(d) })));
-    // the totals
-    const card = el("section", "card st-card ssp-totals");
-    const range = v.days === 1 ? t("spend.today", { date: spendDate(v.to) }) : v.days ? t("spend.dates", { from: spendDate(v.from), to: spendDate(v.to) }) : t("spend.allSince", { date: spendDate(v.from) });
-    card.append(el("h3", "card-title", range), ...spendTotalsNodes(v.totals));
-    if (v.before) card.append(el("p", "field-hint ssp-before", t("spend.before", { date: v.before.since ? fullTime(v.before.since) : "", tokens: fmtTok(v.before.tokens) })));
-    if (!v.loaded) card.append(el("p", "field-hint", t("spend.counting")));
-    // a column per day (7 and 30 days): its tokens and estimate on hover and to screen readers
-    if ((v.days === 7 || v.days === 30) && v.series.length > 1) {
-      const days = el("ol", "ssp-days");
-      days.setAttribute("aria-label", t("spend.perDay"));
-      for (const d of v.series) {
-        const li = el("li", "ssp-day"), col = el("span", "ssp-col");
-        col.dataset.pct = String(d.pct || 0);
-        const est = allBilled(d) ? fmtBilled(d.costMicro) : fmtEst(d.costMicro);
-        li.title = t(est ? "spend.dayCost" : "spend.day", { date: spendDate(d.date), tokens: fmtTok(d.tokens), cost: est });
-        li.setAttribute("aria-label", li.title);
-        li.append(col);
-        days.append(li);
-      }
-      card.append(days);
-    }
-    kids.push(card, spendLimitsCard(v));
-    // the rows
-    kids.push(spendSeg("spend.by", SPEND_GROUPS.map((g) => [g, GROUP_KEYS[g]]), ssp.by, "by", (g) => pickSpend({ by: g })));
-    if (v.by === "session" && v.teams.length) kids.push(spendTeamsNode(v.teams)); // (Stage 6.0q)
-    const list = el("ul", "ssp-rows");
-    list.setAttribute("aria-label", t(GROUP_KEYS[v.by]));
-    if (v.rows.length) list.append(...v.rows.map((r) => spendRowNode(r, v.by)));
-    else list.append(el("li", "field-hint ssp-empty", t("spend.empty")));
-    kids.push(list);
-    kids.push(spendPricesCard());
-  }
-  body.replaceChildren(...kids);
-  setSpendMsg(ssp.msg && ssp.msg.fn, ssp.msg && ssp.msg.kind);
-  keep();
-}
-/** The price list: its switch, its age or last failure, Refresh, how many models it priced, the ones without a price. */
-function spendPricesCard() {
-  const card = el("section", "card st-card ssp-prices");
-  const h = el("h3", "card-title", t("spend.prices.title"));
-  h.id = "ssp-prices-h";
-  card.setAttribute("aria-labelledby", h.id);
-  card.append(h, el("p", "field-hint", t("spend.prices.lede")));
-  const st = ssp.status || (ssp.prices && ssp.prices.status) || (ssp.view && ssp.view.prices);
-  const sv = priceStatusView(st, (ms) => relTime(ms));
-  if (st) card.append(spendSeg("spend.prices.title", [["off", "spend.prices.switchOff"], ["on", "spend.prices.switchOn"]], sv.on ? "on" : "off", "price", (x) => setPricesOn(x === "on")));
-  for (const l of sv.lines) card.append(el("p", "field-hint ssp-pline", t(l.key, l.params)));
-  const row = el("div", "ssp-actions");
-  const b = el("button", "btn btn-sm btn-outline", t("spend.prices.refresh"));
-  b.type = "button";
-  b.dataset.sspKey = "refresh";
-  b.disabled = ssp.busy || !sv.canRefresh;
-  b.onclick = () => { void refreshPrices(); };
-  row.append(b);
-  card.append(row);
-  const pl = ssp.prices;
-  if (pl && pl.counts.cliproxy) card.append(el("p", "field-hint ssp-matched", t("spend.prices.matched", { priced: pl.counts.cliproxyPriced, total: pl.counts.cliproxy })));
-  if (pl && pl.unmatched.length) {
-    const det = el("details", "ssp-unmatched");
-    det.open = ssp.unmatched;
-    det.addEventListener("toggle", () => { ssp.unmatched = det.open; });
-    const sum = el("summary", "", t("spend.prices.unmatched", { count: pl.unmatched.length }));
-    sum.dataset.sspKey = "unmatched";
-    const ul = el("ul", "ssp-ids");
-    for (const id of pl.unmatched.slice(0, 300)) ul.append(el("li", "", id));
-    det.append(sum, ul);
-    card.append(det);
-  }
-  return card;
-}
-/** Another range or grouping: shown chosen at once, its numbers when they come. */
-function pickSpend(change) {
-  if (change.days !== undefined && SPEND_RANGES.includes(change.days)) ssp.days = change.days;
-  if (change.by !== undefined && SPEND_GROUPS.includes(change.by)) ssp.by = change.by;
-  if (ssp.view) ssp.view = { ...ssp.view, days: ssp.days, by: ssp.by };
-  renderSpendTab();
-  void loadSpend();
-}
-/** The tab's numbers (and the price list, `prices`: on the tab's first load and after a refresh). */
-async function loadSpend(prices = true) {
-  const seq = ++ssp.seq;
-  ssp.loading = true;
-  if (!ssp.view) renderSpendTab();
-  const pseq = prices ? ++ssp.pseq : 0;
-  try {
-    const [s, p] = await Promise.all([
-      api(`/api/spend?days=${ssp.days}&by=${encodeURIComponent(ssp.by)}`),
-      prices ? api("/api/prices").catch((e) => { if (e.message === "unauthorized") throw e; return null; }) : null,
-    ]);
-    if (p && pseq === ssp.pseq) { ssp.prices = priceList(p); ssp.status = ssp.prices.status; }
-    if (seq !== ssp.seq) return;
-    ssp.view = spendView(s);
-    // (the answer's own view: a later pick shows its choice until its answer comes)
-    ssp.days = ssp.view.days;
-    ssp.by = ssp.view.by;
-    spendOn = ssp.view.enabled;
-    if (!p && ssp.view.prices) ssp.status = ssp.view.prices;
-    ssp.failed = false;
-  } catch (err) { if (err.message === "unauthorized" || seq !== ssp.seq) return; ssp.failed = !ssp.view; }
-  ssp.loading = false;
-  if (spendTabShown()) renderSpendTab();
-}
-App.settingsPane("spend", { load: () => { if (!spendEditing()) return loadSpend(true); } }); // (focus too: not while a limit is typed)
-async function setPricesOn(on) {
-  if (ssp.busy) return;
-  ssp.busy = true;
-  setSpendMsg(null);
-  renderSpendTab();
-  try {
-    const r = await api("/api/prices", { method: "POST", body: JSON.stringify({ on }) });
-    if (r && r.status) ssp.status = r.status;
-    setSpendMsg(() => t(on ? "spend.prices.savedOn" : "spend.prices.savedOff"), "ok");
-  } catch (err) {
-    if (loggedOut(err)) return void (ssp.busy = false);
-    setSpendMsg(errLine(err, "spend.saveFailed"), "error");
-  }
-  ssp.busy = false;
-  if (spendTabShown()) renderSpendTab();
-  const b = $("ssp-body").querySelector('[data-ssp-key^="price-"][aria-checked="true"]');
-  if (b && spendTabShown()) b.focus();
-}
-async function refreshPrices() {
-  if (ssp.busy) return;
-  ssp.busy = true;
-  ssp.status = { ...(ssp.status || {}), refreshing: true };
-  setSpendMsg(null);
-  renderSpendTab();
-  let ok = false;
-  try {
-    const r = await api("/api/prices/refresh", { method: "POST" });
-    if (r && r.status) ssp.status = r.status;
-    ok = true;
-    setSpendMsg(() => t("spend.prices.refreshed", { count: (ssp.status && ssp.status.count) || 0 }), "ok");
-  } catch (err) {
-    if (loggedOut(err)) return void (ssp.busy = false);
-    const code = err.code;
-    setSpendMsg(() => (code && code.startsWith("prices_") ? requestErrorText(code, err.message, err.params) : t("spend.prices.refreshFailed", { reason: priceErrorText(code || "unreachable") })), "error");
-  }
-  ssp.busy = false;
-  if (ssp.status) ssp.status = { ...ssp.status, refreshing: false };
-  // the new list (its matches) and the status as the server has it now
-  if (spendTabShown()) { renderSpendTab(); $("ssp-body").querySelector('[data-ssp-key="refresh"]')?.focus(); }
-  void loadSpend(true);
-  return ok;
 }
 
 // ---- token limits (Stage 3.4i) ----
@@ -452,54 +241,6 @@ async function setSessionLimit(d, how) {
   ($("spd-limit") || $("spd-close")).focus();
 }
 
-// the tab's limits card: the daily limit and whether cache reads count
-function spendLimitsCard(v) {
-  const card = el("section", "card st-card ssp-limits");
-  const h = el("h3", "card-title", t("spend.daily.title"));
-  h.id = "ssp-limits-h";
-  card.setAttribute("aria-labelledby", h.id);
-  card.append(h, el("p", "field-hint", t("spend.daily.lede")));
-  const daily = v.limits.daily;
-  if (daily) card.append(...spendLimitNodes(v.limits.todayUsed, daily, "spend.daily.used", true));
-  else card.append(el("p", "field-hint ssp-lnone", t("spend.daily.none")));
-  const over = !!daily && v.limits.todayUsed >= daily;
-  const value = sspDailyDraft !== null ? sspDailyDraft : over ? fmtTok(raiseLimit(daily, v.limits.todayUsed)) : "";
-  card.append(...spendLimitField("ssp-daily", "spend.daily.field", value, (x) => { sspDailyDraft = x; }, () => void setDailyLimit("set"), ssp.busy));
-  const row = el("div", "ssp-actions");
-  row.append(spendButton("daily-set", over ? "spend.limit.raise" : "spend.limit.set", "btn-primary", () => void setDailyLimit("set"), ssp.busy));
-  if (daily) row.append(spendButton("daily-none", "spend.limit.remove", "btn-outline", () => void setDailyLimit("none"), ssp.busy));
-  card.append(row);
-  card.append(el("p", "field-label ssp-cache-label", t("spend.cacheReads")));
-  card.append(spendSeg("spend.cacheReads", [["count", "spend.cacheReads.count"], ["exclude", "spend.cacheReads.exclude"]], v.settings.cacheReads, "cache", (x) => void postSpendSettings({ cacheReads: x }, () => t("spend.cacheReads.saved"), "cache-" + x)));
-  card.append(el("p", "field-hint", t("spend.cacheReads.hint")));
-  return card;
-}
-function setDailyLimit(how) {
-  const typed = $("ssp-daily") ? $("ssp-daily").value : sspDailyDraft || "";
-  const n = how === "none" ? null : parseTokenLimit(typed);
-  if (how !== "none" && n === null) { setSpendMsg(() => t("spend.limit.bad"), "error"); $("ssp-daily")?.focus(); return; }
-  return postSpendSettings({ daily: n }, () => (n === null ? t("spend.daily.removed") : t("spend.daily.saved", { limit: n })), "ssp-daily", true);
-}
-/** POST /api/spend/settings: the answer is the tab's numbers (the chosen range and grouping); `focus`: what has it after. */
-async function postSpendSettings(body, okText, focus, clearDraft) {
-  if (ssp.busy) return;
-  ssp.busy = true;
-  setSpendMsg(null);
-  renderSpendTab();
-  try {
-    const r = await api(`/api/spend/settings?days=${ssp.days}&by=${encodeURIComponent(ssp.by)}`, { method: "POST", body: JSON.stringify(body) });
-    ssp.seq++; // (a load running meanwhile is older than this answer)
-    ssp.view = spendView(r);
-    spendOn = ssp.view.enabled;
-    if (clearDraft) sspDailyDraft = null;
-    setSpendMsg(okText, "ok");
-  } catch (err) {
-    if (loggedOut(err)) return void (ssp.busy = false);
-    setSpendMsg(errLine(err, "spend.saveFailed"), "error");
-  }
-  ssp.busy = false;
-  if (spendTabShown()) { renderSpendTab(); $("ssp-body").querySelector(`[data-ssp-key="${CSS.escape(focus)}"]`)?.focus(); }
-}
 
 // the Usage dialog
 function buildSpendDialog() {
@@ -651,7 +392,7 @@ function syncSpend(state) {
   if (!grew || spendTimer) return;
   spendTimer = setTimeout(() => {
     spendTimer = 0;
-    if (spendTabShown() && !ssp.busy && !spendEditing()) void loadSpend(false);
+    bridgeCall("spendTabReload", false, true); // (Settings > Spend, React: when it shows, not over a save or a field being typed in)
     if (spDlg && spDlg.sid === current) void spdLoad();
   }, 1000);
 }
@@ -660,7 +401,7 @@ App.on("state", syncSpend, 195);
 function spendForget() { spendSig = ""; spendLimitSig = ""; spendLimit = null; syncSpendChip(); }
 function spendOpened(id) { spendForget(); if (spDlg && spDlg.sid !== id) closeSpendDialog(false); }
 function spendClosed(id) { spendForget(); if (spDlg && spDlg.sid === id) closeSpendDialog(false); }
-function spendRelocalized() { labelSpendDialog(); renderSpendDialog(); if (spendTabShown()) renderSpendTab(); syncSpendChip(); }
+function spendRelocalized() { labelSpendDialog(); renderSpendDialog(); syncSpendChip(); }
 App.on("sessionOpen", spendOpened, 205);
 App.on("sessionClose", spendClosed, 165);
 App.on("relocalize", spendRelocalized, 285);
@@ -676,7 +417,7 @@ function takeSpendSwitch(body) {
   spendOn = x.on;
   syncSpendChip();
   if (was === null) return;
-  if (spendTabShown()) void loadSpend(true);
+  bridgeCall("spendTabReload", true, false); // (Settings > Spend, when it shows)
   if (spDlg) void spdLoad();
 }
 let spendSwitchSeq = 0; // (an event, a newer GET or the Extensions tab's list leaves out a GET's late answer)

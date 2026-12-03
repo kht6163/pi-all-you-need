@@ -487,15 +487,9 @@
           </div>
         </section>
         <!-- Spend (Stage 3.4h): tokens by day, model, session and project (GET /api/spend), estimated at list prices where
-             the price is known, and the price list (GET / POST /api/prices, /api/prices/refresh); built by app.d/spend.js
-             (the gauge icon too) -->
-        <section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="settings.spend.lede"></p>
-            <div id="ssp-body" class="ssp-body"></div>
-            <p id="ssp-msg" class="pv-meta" role="status" hidden></p>
-          </div>
-        </section>
+             the price is known, and the price list (GET / POST /api/prices, /api/prices/refresh); drawn by React
+             (web/features/spend, Stage 8.2h; the gauge icon: app.d/spend.js) -->
+        <section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden></section>
         <!-- SSH (Stage 3.9f, D166; the SSH remote projects design §9): the SSH hosts (GET / POST /api/ssh[/hosts[/<id>[/<verb>]]],
              src/features/ssh.ts): the switch-off banner, the add card (#ssh-add: a destination, then the #confirm dialog
              with what ssh -G resolved), one card per host (state, why it is blocked and how to fix it, its buttons). The
