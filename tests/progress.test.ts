@@ -107,8 +107,7 @@ describe("over HTTP (the stub's echo)", () => {
   };
   const logged = (line: string, ms = 10_000) => waitLog(s, line, ms);
   const count = (line: string) => s.log().split(line).length - 1;
-  // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
-  const start = async () => { s = await startServer({ home: HOME, seedProject: true, env: { PIAYN_STUB_TPS: "4000" } }); c = client(s.base); };
+  const start = async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); };
   beforeAll(async () => {
     await start();
     pid = (await c.get("/api/projects")).j.projects[0].id;
@@ -221,7 +220,7 @@ describe("the progress tool (Stage 5.2e)", () => {
   const state = (id: string) => stateOf(c, id);
   const call = async (id: string, args: unknown) => (await runTools(c, id, `STUB_TOOL:progress ${JSON.stringify(args)}`))[0];
   const progressIs = async (id: string, want: (p: any) => boolean, ms = 10_000) => (await pollState(c, id, (st) => !st.busy && want(st.progress) && st, { ms, what: "the progress" })).progress;
-  beforeAll(async () => { s = await startServer({ home: HOME, seedProject: true, env: { PIAYN_STUB_TPS: "4000" } }); c = client(s.base); }, 30_000); // (as above)
+  beforeAll(async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); }, 30_000);
   afterAll(() => s?.stop());
 
   test("off by default; on: its list wins over the answers', its card, refusals, set [] back to the answers'; scripts call it", async () => {

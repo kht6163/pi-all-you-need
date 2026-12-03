@@ -68,7 +68,7 @@ describe("a local project whose worktree waits at its checkout", () => {
   let srv: Srv, c: Client;
   const projectOf = async (root: string) => { const p = await c.post("/api/projects", { path: root }); expect(p.status).toBe(201); return String(p.j.id); };
   beforeAll(async () => {
-    srv = await startServer({ home, env: { PIAYN_STUB_TPS: "4000" } });
+    srv = await startServer({ home });
     c = client(srv.base);
   }, 30_000);
   afterAll(async () => { await srv?.stop(); });

@@ -22,8 +22,8 @@ import { startServer, type Srv } from "./helpers/server.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-old-home-tick-");
 const home = join(tmp, "home"), cfg = join(tmp, "gh-config"), fakeHome = join(tmp, "fake-home");
-/** How long before the repeat's time the server's clock starts. */
-const LEAD = 4_000;
+/** How long before the repeat's time the server's clock starts (4 s until Stage 7.9c; a server that starts later than this sends it at once, still after its time). */
+const LEAD = 2_500;
 /** How late a sleeping task may wake (a stalled sleep never ends). */
 const LATE = 8_000;
 const MIN = 60_000;
@@ -71,7 +71,7 @@ beforeAll(async () => {
   const wall = Date.now();
   dueWall = wall + LEAD;
   s = await startServer({ home, env: {
-    HOME: fakeHome, PIAYN_CLOCK_OFFSET_MS: String(fx.scheduleAt - LEAD - wall), PIAYN_STUB_TPS: "4000", PIAYN_STALL_LOOK_MS: "3600000",
+    HOME: fakeHome, PIAYN_CLOCK_OFFSET_MS: String(fx.scheduleAt - LEAD - wall), PIAYN_STALL_LOOK_MS: "3600000",
     PIAYN_GH: join(ROOT, "tests", "fixtures", "fake-gh"), GH_CONFIG_DIR: cfg, GH_TOKEN: undefined, GITHUB_TOKEN: undefined,
   } });
   c = client(s.base);

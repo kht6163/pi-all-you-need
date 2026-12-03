@@ -58,12 +58,7 @@ describe("in process: the stored tool result (exactly what the model reads)", ()
     mkdirSync(spill, { recursive: true, mode: 0o700 });
     expect(SECRET.length).toBeLessThanOrEqual(42);
     registerSecret(SECRET, "bash-truncation test value");
-    // (the stub's answers echo the result; read when the stub models are made, then put back)
-    const tps = process.env.PIAYN_STUB_TPS;
-    process.env.PIAYN_STUB_TPS = "4000";
-    try {
-      agent = await A.openAgent({ stub: true, dbPath: join(tmp, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (l) => { logs.push(l); }, codeMode: "off", spillDir: spill });
-    } finally { if (tps === undefined) delete process.env.PIAYN_STUB_TPS; else process.env.PIAYN_STUB_TPS = tps; }
+    agent = await A.openAgent({ stub: true, dbPath: join(tmp, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (l) => { logs.push(l); }, codeMode: "off", spillDir: spill });
     agent.harness.resume();
     conv = await A.createSession(agent, dir);
   });
@@ -277,7 +272,7 @@ describe("over HTTP: a local project, on this computer", () => {
   beforeAll(async () => {
     mkdirSync(join(leftover, ".."), { recursive: true, mode: 0o700 });
     writeFileSync(leftover, `left ${SECRET}\n`);
-    s = await startServer({ home, seedProject: true, env: { PIAYN_STUB_TPS: "4000" } });
+    s = await startServer({ home, seedProject: true });
     c = client(s.base);
     sid = String((await c.post("/api/sessions", { projectId: "ptestproj01" })).j.id);
   }, 40_000);

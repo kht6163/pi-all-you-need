@@ -23,7 +23,7 @@ mkdirSync(fakeHome, { recursive: true });
 
 let s: Srv, c: Client, fx: any;
 const ids = () => fx.sessions as Record<string, string>;
-const start = async () => { s = await startServer({ home, env: { HOME: fakeHome, PIAYN_STUB_TPS: "4000", PIAYN_STALL_LOOK_MS: "3600000" } }); c = client(s.base); };
+const start = async () => { s = await startServer({ home, env: { HOME: fakeHome, PIAYN_STALL_LOOK_MS: "3600000" } }); c = client(s.base); };
 /** The cards this checkout showed after the update (6.1d: kept as they are across a restart). */
 const shown: Record<string, any> = {};
 beforeAll(async () => {

@@ -31,7 +31,7 @@ beforeAll(async () => {
   const projects = JSON.parse(readFileSync(pf, "utf8"));
   projects.projects[0].path = realpathSync(join(home, "workspace"));
   writeFileSync(pf, JSON.stringify(projects), { mode: 0o600 });
-  s = await startServer({ home, env: { HOME: fakeHome, PIAYN_STUB_TPS: "4000", PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_PIP_GATHER_MS: "60" } });
+  s = await startServer({ home, env: { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_PIP_GATHER_MS: "60" } });
   c = client(s.base);
 }, 40_000);
 afterAll(async () => { await s?.stop(); });
@@ -62,8 +62,10 @@ describe("reporters that waited when an old home's server stopped", () => {
     expect(String(notes[1].text)).toContain("queued for mate");
     const pip = await until(ids().pip!, (st) => !st.busy && each(st, "pip-report").length >= 1 && st, 30_000);
     expect(each(pip, "pip-report").map((r: any) => [r.sessionId, r.status, r.text.includes("queued from pip")])).toEqual([[ids().target, "answered", true]]);
-    const wf = await until(ids().wf!, (st) => !st.busy && (st.workflows ?? []).find((r: any) => r.id === "wf1" && r.status === "completed") && st, 30_000);
-    expect(each(wf, "subagent-report").filter((r: any) => r.text.includes("[workflow wf1")).length).toBe(1);
+    // (Stage 7.9c: the run's completed status can land before its report at the stub's speed 0; wait for both, count after the sleep below)
+    const wfReports = (st: any) => each(st, "subagent-report").filter((r: any) => r.text.includes("[workflow wf1")).length;
+    const wf = await until(ids().wf!, (st) => !st.busy && (st.workflows ?? []).find((r: any) => r.id === "wf1" && r.status === "completed") && wfReports(st) >= 1 && st, 30_000);
+    expect(wfReports(wf)).toBe(1);
     // the held one: told before the stop that it waits; sent now, its answer comes once
     const held = await stateOf(c, ids().holder!);
     expect([held.busy, (held.held ?? []).map((h: any) => h.text)]).toEqual([false, ["held for holder"]]);
@@ -76,6 +78,7 @@ describe("reporters that waited when an old home's server stopped", () => {
     // nothing more comes, nothing could not run
     await Bun.sleep(500);
     for (const [id, type, n] of [[ids().sub, "subagent-report", 2], [ids().subHeld, "subagent-report", 3], [ids().pip, "pip-report", 1]] as const) expect([id, each(await stateOf(c, id!), type).length]).toEqual([id, n]);
+    expect(wfReports(await stateOf(c, ids().wf!))).toBe(1);
     expect(s.log()).not.toMatch(/task_too_old|migration_failed|definition_missing|has no phase|faulted/);
   }, 90_000);
 });

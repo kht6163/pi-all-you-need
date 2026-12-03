@@ -10,8 +10,8 @@
 // - What moved (from 5.7s2 on, a row per Stage): the new module exports each name, agent.ts (server.ts, from 5.7s8)
 //   declares none of them, and its export of a name it exported before is the same value (so every module importing it
 //   from there is as it was). The transcript's kinds stay in their order (the moves register them as agent.ts did, A1 -> A2 -> A3).
-// - (wave 6.3 track T2, Stage 6.3l on) what stays when the sandbox goes (D348), moved out of src/sandbox.ts and
-//   src/netproxy.ts: the same checks, its types too (exported again from the new module by name).
+// - (wave 6.3 track T2, Stage 6.3l on) the modules the sandbox's code went out of (D348) are gone (Stage 7.9c: the table
+//   of what moved out of them went with them).
 // Run: bun test tests/src-modules.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -137,33 +137,6 @@ const MOVED_FROM_SERVER: [string, string[], string[]][] = [
     "PortInUse"], []], // 5.7s8
   ["serve-settings.ts", ["parseAuthMode"], []], // 5.9h
 ];
-/**
- * What moved out of src/sandbox.ts and src/netproxy.ts (wave 6.3 track T2: what stays when the sandbox goes, D348), a
- * row per Stage: [the old module, the new one, the values the old module exports again (the same values), the types it
- * exports again, the names it only used (the new module declares them, the old one no more)].
- */
-const MOVED_FROM_SANDBOX: [string, string, string[], string[], string[]][] = [
-  ["netproxy.ts", "addresses.ts", ["addressClass", "DNS_TIMEOUT_MS", "isDeniedAddress", "isOwnAddress", "refreshOwnAddresses", "resolveChecked", "v6Words"],
-    ["AddressClass", "LookupFn", "Resolved"], ["ownAddresses", "V4_DENY", "v4Denied", "v4FromWords", "v4int", "V4_RANGES"]], // 6.3l: the address rules
-  ["sandbox.ts", "reap.ts", ["groupHasMembers", "processStartTime", "reapHostSessions", "reapProcessGroups"], [], ["procStat", "procTable"]], // 6.3m: the reapers
-  ["sandbox.ts", "host-shell.ts", ["hostPidDir", "hostShellScript", "pdeathPrefix", "TOOL_ENV_ALLOWLIST", "toolEnv"], [], ["ENTRY_HOST_SH", "q", "SETPRIV"]], // 6.3n: the commands' shell and environment
-  ["sandbox.ts", "fs-pool.ts", ["buildFsHelper", "FS_CALL_TIMEOUT_MS", "FS_HELPER_MAX", "HelperBudget", "HelperStartError", "ReaderLease"], ["HelperProc", "HelperSpawn", "PoolOptions"],
-    ["FS_HELPER_MAX_IDLE", "FS_HELPER_READY_MS", "FS_READER_IDLE_MS", "Helper", "startCode"]], // 6.3o: the file helper pool (its class: HelperPool, below)
-  ["sandbox.ts", "host-exec-env.ts", ["ownExecFailure", "spillFolderFailure"], [], ["errnoOf", "HostExecEnv", "logLine", "PRESERVE_FAILED", "SAFE_NAME_PART", "safeNamePart", "SPILL_UNUSABLE"]], // 6.3p: the spill (spill-env.ts, SpillEnv, spillFailure until 6.6p)
-  ["sandbox.ts", "confined-env.ts", ["builtinPath", "confinePath", "createConfinedEnv", "cwdInside", "withBuiltinReads", "workspaceConfiner"], [],
-    ["builtinRead", "checkInside", "decodeValue", "hostPathOf", "inside", "PATH_METHODS", "READ_METHODS", "toResult"]], // 6.3p: the tools' env
-  ["host-mode.ts", "host-shell.ts", ["HOST_ENV_PASS", "HOST_PATH", "hostToolEnv"], [], ["SAFE_VALUE"]], // 6.6o: the commands' environment (host-mode.ts is gone)
-];
-/** The names a file exports again from `to` (export { x, type T } from "./to" / export type { T } from "./to"). */
-function exportsFrom(file: string, to: string): Set<string> {
-  const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ESNext, false);
-  const out = new Set<string>();
-  for (const st of sf.statements) {
-    if (!ts.isExportDeclaration(st) || !st.moduleSpecifier || !ts.isStringLiteral(st.moduleSpecifier) || st.moduleSpecifier.text !== `./${to}`) continue;
-    if (st.exportClause && ts.isNamedExports(st.exportClause)) for (const e of st.exportClause.elements) out.add(e.name.text);
-  }
-  return out;
-}
 /** The kinds src/transcript.ts registers (entryViews.register's first argument as written), agent.ts none of them. */
 const KINDS_IN_TRANSCRIPT = [
   // 5.7s3: the features' kinds
@@ -201,25 +174,12 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
     expect([codemode.CODE_MODES === settings.CODE_MODES, topLevelNames(join(SRC, "codemode.ts")).has("CODE_MODES")]).toEqual([true, false]);
   });
 
-  test("(6.3l on) each name moved out of src/sandbox.ts and src/netproxy.ts: the new module declares it, the old one no more and exports it again; (6.4d on) an old module that is gone, nothing", async () => {
-    for (const [from, to, again, types, used] of MOVED_FROM_SANDBOX) {
-      if (!existsSync(join(SRC, from))) {
-        const newNames = topLevelNames(join(SRC, to));
-        for (const name of [...again, ...types, ...used]) expect([to, name, newNames.has(name)]).toEqual([to, name, true]);
-        continue;
-      }
-      const [old, mod] = [await import(join(SRC, from)), await import(join(SRC, to))];
-      const [oldNames, newNames, reexported] = [topLevelNames(join(SRC, from)), topLevelNames(join(SRC, to)), exportsFrom(join(SRC, from), to)];
-      for (const name of [...again, ...types, ...used]) expect([to, name, newNames.has(name), oldNames.has(name)]).toEqual([to, name, true, false]);
-      for (const name of again) expect([from, name, mod[name] !== undefined, old[name] === mod[name]]).toEqual([from, name, true, true]);
-      for (const name of types) expect([from, name, reexported.has(name)]).toEqual([from, name, true]);
-    }
-  });
-
   test("(6.4b) src/fs-pool.ts hostHelperPool is a HelperPool whose helpers start on this computer unless the pool's spawn says otherwise; SandboxFs is gone", async () => {
     const { HelperPool, hostHelperPool } = await import("../src/fs-pool.ts");
-    // (Stage 6.4e) src/sandbox.ts and src/netproxy.ts are gone altogether
-    expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), existsSync(join(SRC, "sandbox.ts")), existsSync(join(SRC, "netproxy.ts"))]).toEqual([false, false, false]);
+    // (Stage 6.4e) src/sandbox.ts and src/netproxy.ts are gone altogether; (6.6o) src/host-mode.ts too (Stage 7.9c: what
+    // they held lives in addresses.ts, reap.ts, host-shell.ts, fs-pool.ts, host-exec-env.ts and confined-env.ts, whose
+    // importers and the "Cannot find name" check above keep the names there; the table of the moved names went)
+    expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), ...["sandbox.ts", "netproxy.ts", "host-mode.ts"].map((f) => existsSync(join(SRC, f)))]).toEqual([false, false, false, false]);
     // a helper that cannot start (no such bundle): the call's answer
     const bare = hostHelperPool("/nowhere/fs-helper.js", { timeoutMs: 2000 });
     expect(bare).toBeInstanceOf(HelperPool);

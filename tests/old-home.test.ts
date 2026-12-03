@@ -39,7 +39,7 @@ beforeAll(async () => {
   const wall = Date.now();
   dueWall = wall + LEAD;
   s = await startServer({ home, env: {
-    HOME: fakeHome, PIAYN_CLOCK_OFFSET_MS: String(fx.scheduleAt - LEAD - wall), PIAYN_SCHEDULE_TICK_MS: "50", PIAYN_STUB_TPS: "4000",
+    HOME: fakeHome, PIAYN_CLOCK_OFFSET_MS: String(fx.scheduleAt - LEAD - wall), PIAYN_SCHEDULE_TICK_MS: "50",
     PIAYN_LIMIT_TUNING: JSON.stringify({ resetJitterMs: [0, 0], minWaitMs: 200, sliceMs: 300, followMs: [50, 100], refuseMs: 300 }),
     PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STALL_LOOK_MS: "3600000",
   } });

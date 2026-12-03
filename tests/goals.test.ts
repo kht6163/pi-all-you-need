@@ -283,10 +283,9 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 // (as tests/plan.test.ts) a stub server; the server knows SECRET as PIAYN_STUB_SECRET. Checks time out after 60 s, so a
 // slow command start under load is never taken for a timeout (the Stop and restart tests); only the timeout test, last
-// before the 404 one, restarts the server with a 3 s limit (3.0j)
-// (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
-const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "60000", PIAYN_STUB_TPS: "4000" };
-const SHORT_ENV = { ...SERVER_ENV, PIAYN_GOAL_TIMEOUT_MS: "3000" };
+// before the 404 one, restarts the server with a 2 s limit (3.0j; 3 s until Stage 7.9c)
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "60000" };
+const SHORT_ENV = { ...SERVER_ENV, PIAYN_GOAL_TIMEOUT_MS: "2000" };
 
 describe("goals over HTTP (the check in the project's folder, on this computer)", () => {
   const home = join(tmp, "home");
@@ -420,14 +419,14 @@ describe("goals over HTTP (the check in the project's folder, on this computer)"
   }, 90000);
 
   test("a check that does not finish is killed at the timeout and counts as failed", async () => {
-    // the server again, with checks timing out after 3 s
+    // the server again, with checks timing out after 2 s
     await s.stop();
     s = await startServer({ home, env: SHORT_ENV });
     expect((await post(`/api/sessions/${sid}/goal`, { command: "test -f slow || { touch slow; sleep 60; }" })).status).toBe(200);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "go" })).status).toBe(202);
     const ns = goalNotes(await idle()).slice(-2);
     expect(ns.map((n: any) => n.code)).toEqual(["goal_failed", "goal_met"]);
-    expect([ns[0].params.code, ns[0].output]).toEqual([-1, "It did not finish within 3 second(s)."]);
+    expect([ns[0].params.code, ns[0].output]).toEqual([-1, "It did not finish within 2 second(s)."]);
   }, 90000);
 
   test("a deleted session: 404", async () => {

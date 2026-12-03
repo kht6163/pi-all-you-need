@@ -75,7 +75,8 @@ describe("pi-durable's env conformance over the fake ssh", () => {
     assertions,
     withEnv: async (use) => { const { p, env } = fresh(); try { await use(env); } finally { remote.release(p.id); } },
   });
-  for (const k of cases) (SKIPPED.test(k.name) ? test.skip : test)(k.name, () => k.run(), k.timeoutMs ?? 30_000);
+  // (Stage 7.9c) the cases SKIPPED names are left out of the list, not listed as skipped (they never run here)
+  for (const k of cases) if (!SKIPPED.test(k.name)) test(k.name, () => k.run(), k.timeoutMs ?? 30_000);
 });
 
 describe("beyond the suite", () => {

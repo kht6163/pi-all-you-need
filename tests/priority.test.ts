@@ -170,7 +170,7 @@ describe("over HTTP", () => {
 describe("(5.6a) a parent's failed subagents from its records", () => {
   test("in its row until dismissed (the board's Dismiss); the failure and the dismissal hold over a restart", async () => {
     const home = join(tmp, "home-records");
-    const env = { PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_TPS: "4000" };
+    const env = { PIAYN_SUBAGENT_GATHER_MS: "60" };
     let s2 = await startServer({ home, seedProject: true, env });
     try {
       let c2 = client(s2.base);

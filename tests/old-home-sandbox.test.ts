@@ -33,7 +33,7 @@ beforeAll(async () => {
   const projects = JSON.parse(readFileSync(pf, "utf8"));
   for (const p of projects.projects) p.path = realpathSync(join(home, "projects", p.id === fx.projects.sandboxed ? "sandboxed" : "hostmode"));
   writeFileSync(pf, JSON.stringify(projects), { mode: 0o600 });
-  s = await startServer({ home, env: { HOME: join(tmp, "fake-home"), PIAYN_STUB_TPS: "4000" } });
+  s = await startServer({ home, env: { HOME: join(tmp, "fake-home") } });
   c = client(s.base);
 }, 40_000);
 afterAll(async () => { await s?.stop(); });

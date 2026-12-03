@@ -153,7 +153,8 @@ describe("Stage 2.2 provider", () => {
     expect([basic.metadata, (basic.json as any).providers.cliproxyapi.apiKey, (basic.json as any).providers.cliproxyapi.headers]).toEqual(["basic", "$K", { "X-Title": "piayn" }]);
   });
 
-  test.skipIf(!samples || !existsSync(join(samples, "models-pi.json")))("mapCatalog on the saved CLIProxyAPI samples: 109 models, small output, lib groups", async () => {
+  // (Stage 7.9c) listed only when the samples are there (not a skip in every other run)
+  if (samples && existsSync(join(samples, "models-pi.json"))) test("mapCatalog on the saved CLIProxyAPI samples: 109 models, small output, lib groups", async () => {
     const { mapCatalog } = await import("../src/provider.ts");
     const plain = JSON.parse(readFileSync(join(samples, "models-plain.json"), "utf8"));
     const rich = JSON.parse(readFileSync(join(samples, "models-pi.json"), "utf8"));

@@ -312,16 +312,16 @@ describe("Stage 1.5", () => {
   test("binary reader: reclaimed after idle time since LAST use (not since open), logged; closed reader says so", async () => {
     writeFileSync(join(ws, "idle.txt"), "y".repeat(100));
     const logs: string[] = [];
-    const pool = hostHelperPool(helperJs, { log: (l) => logs.push(l), timeoutMs: 5000, max: 2, maxIdle: 1, readerMs: 400 });
+    const pool = hostHelperPool(helperJs, { log: (l) => logs.push(l), timeoutMs: 5000, max: 2, maxIdle: 1, readerMs: 300 });
     const o = await pool.openReader(join(ws, "idle.txt"), null);
     expect(o.ok).toBe(true);
     if (!o.ok) return;
-    for (let i = 0; i < 5; i++) { await Bun.sleep(200); expect((await o.lease.call("r.read", [o.lease.handle, 0, 5])).ok).toBe(true); } // 1 s after open, still alive
-    await Bun.sleep(700);
+    for (let i = 0; i < 5; i++) { await Bun.sleep(150); expect((await o.lease.call("r.read", [o.lease.handle, 0, 5])).ok).toBe(true); } // 0.75 s after open, still alive
+    await Bun.sleep(500);
     const r = await o.lease.call("r.read", [o.lease.handle, 0, 5]);
     expect(r.ok).toBe(false);
-    expect(r.error.message).toBe("reader is closed (idle for 0.4s, reclaimed)");
-    expect(logs.some((l) => l === `fs binary reader ${o.lease.handle} idle for 0.4s, reclaimed`)).toBe(true);
+    expect(r.error.message).toBe("reader is closed (idle for 0.3s, reclaimed)");
+    expect(logs.some((l) => l === `fs binary reader ${o.lease.handle} idle for 0.3s, reclaimed`)).toBe(true);
     expect(pool.restarts).toBe(0); // a reclaim is not a helper failure (no backoff)
     const o2 = await pool.openReader(join(ws, "idle.txt"), null);
     if (o2.ok) { await o2.lease.close(); expect((await o2.lease.call("r.info", [o2.lease.handle])).error.message).toBe("reader is closed"); }
@@ -340,13 +340,13 @@ describe("Stage 1.5", () => {
     const dir = join(tmp, "tokrot");
     mkdirSync(dir, { recursive: true });
     const t1 = createToken(dir);
-    const auth = new Auth(dir);
+    const auth = new Auth(dir, 100); // (Stage 7.9c) the masking path's check interval: 100 ms here, 1 s in the server
     setTokenHashSource(() => auth.currentTokenHash());
     try {
       expect(maskExec(`a ${t1}`)).toBe("a [REDACTED]");
       await Bun.sleep(20);
       const t2 = createToken(dir); // like `piayn token` from another process; nothing else touches auth
-      await Bun.sleep(1100); // the masking path re-checks auth.json at most once per second (the server also fs.watches it)
+      await Bun.sleep(150); // the masking path re-checks auth.json at most once per interval (the server also fs.watches it)
       expect(maskExec(`b x${t2}y`)).toBe("b x[REDACTED]y");
       expect(maskExec(`c ${t1}`)).toBe("c [REDACTED]"); // an old token once seen stays masked (in memory only)
     } finally { setTokenHashSource(undefined); }

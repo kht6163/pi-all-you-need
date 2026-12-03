@@ -354,7 +354,7 @@ describe("over HTTP: a project's agent cats Pi's files", () => {
     mkdirSync(piDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(piDir, "auth.json"), JSON.stringify(auth, null, 2), { mode: 0o600 });
     writeFileSync(join(piDir, "cliproxyapi.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:9", apiKey: fake("H4") }), { mode: 0o600 });
-    s = await startServer({ home, seedProject: true, env: { PIAYN_STUB_TPS: "4000", PIAYN_GH: join(ROOT, "tests/fixtures/fake-gh"), GH_CONFIG_DIR: ghConfig } });
+    s = await startServer({ home, seedProject: true, env: { PIAYN_GH: join(ROOT, "tests/fixtures/fake-gh"), GH_CONFIG_DIR: ghConfig } });
     c = client(s.base);
     sid = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
   }, 40_000);
