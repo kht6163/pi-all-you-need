@@ -53,9 +53,14 @@ export function refreshOwnAddresses(): string[] {
 refreshOwnAddresses();
 
 export function isDeniedAddress(ip: string): boolean {
+  if (net.isIP(ip) === 0) return true;
+  if (ownAddresses.has(ip.split("%")[0].toLowerCase())) return true;
+  return deniedByRange(ip);
+}
+/** isDeniedAddress without this box's own addresses: the ranges alone. */
+function deniedByRange(ip: string): boolean {
   const fam = net.isIP(ip);
   if (fam === 0) return true;
-  if (ownAddresses.has(ip.split("%")[0].toLowerCase())) return true;
   if (fam === 4) return v4Denied(ip);
   const w = v6Words(ip);
   if (!w) return true;
@@ -94,10 +99,18 @@ export type AddressClass = "public" | "loopback" | "tailnet" | "private" | "neve
  * and 6to4 with a non-public IPv4 inside, Teredo, ORCHID, site-local, discard-only, and anything that is not an IP).
  */
 export function addressClass(ip: string): AddressClass {
-  if (!isDeniedAddress(ip)) return "public";
+  if (net.isIP(ip) !== 0 && isOwnAddress(ip)) return "loopback";
+  return rangeClass(ip);
+}
+/**
+ * (Stage 7.6e, D399) The class by the ranges alone: what an SSH host sees an address as (an MCP server reached through
+ * it, src/egress.ts classifyVia / pinVia). This box's own addresses are not loopback there: its LAN address is private,
+ * its tailnet address tailnet, a public one public; 127/8 and ::1 are the host's own loopback.
+ */
+export function rangeClass(ip: string): AddressClass {
+  if (!deniedByRange(ip)) return "public";
   const fam = net.isIP(ip);
   if (fam === 0) return "never";
-  if (isOwnAddress(ip)) return "loopback";
   if (fam === 4) {
     const n = v4int(ip);
     const inside = (base: string, bits: number) => n >= v4int(base) && n < v4int(base) + 2 ** (32 - bits);

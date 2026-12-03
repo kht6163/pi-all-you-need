@@ -11,10 +11,14 @@
  *   address to connect to (an IPv4 first); an IP literal must itself be in the class.
  * - isSelfTarget: piayn's own and the service targets (ports on loopback-class addresses, hosts on every port).
  * - egressHeaders / pinnedTarget / tlsName: the request to exactly the checked IP, Host and TLS serverName the name.
+ * - (Stage 7.6e, D399) classifyVia / pinVia / isSelfTargetVia: the same for a server reached through an SSH host (an MCP
+ *   server there: src/mcp/ssh-http.ts). The class is the host's view (rangeClass: this box's own addresses are not
+ *   loopback there), a name is resolved by the host (the caller's `resolve`: the helper), and the self targets are this
+ *   box's own addresses that are not loopback on the refused ports, and the service hosts on every port.
  * Imports only node:net and src/addresses.ts (which imports node's only: Stage 6.3l; src/netproxy.ts before, 6.2l).
  */
 import { isIP } from "node:net";
-import { type AddressClass, addressClass, type LookupFn, resolveChecked } from "./addresses.ts";
+import { type AddressClass, addressClass, isOwnAddress, type LookupFn, rangeClass, resolveChecked, v6Words } from "./addresses.ts";
 
 /** A class an address may be saved with (never is never saved). */
 export type SavedClass = Exclude<AddressClass, "never">;
@@ -111,3 +115,84 @@ export function egressHeaders(init: HeadersInit | undefined, url: URL, drop: rea
 export const pinnedTarget = (url: URL, ip: string, port: number) => `${url.protocol}//${isIP(ip) === 6 ? `[${ip}]` : ip}:${port}${url.pathname}${url.search}`;
 /** TLS serverName the name (the certificate is checked against it); nothing for an IP literal. */
 export const tlsName = (host: string): { tls?: { serverName: string } } => (isIP(host) ? {} : { tls: { serverName: host } });
+
+// ---- through an SSH host (Stage 7.6e, D399) -------------------------------------------------------------------------
+
+/** The most addresses a host's answer may hold (design §5.2); more is no answer. */
+export const VIA_ANSWER_MAX = 32;
+/**
+ * The host's answer for a name within `timeoutMs`: its strings (anything that is not an IP literal is "never" below);
+ * none, more than VIA_ANSWER_MAX, a failure or no answer in time: undefined.
+ */
+async function answerOf(resolve: () => Promise<readonly string[]>, timeoutMs: number): Promise<string[] | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((res) => { timer = setTimeout(() => res(undefined), timeoutMs); });
+  try {
+    const asked = Promise.resolve().then(resolve).then((a) => (Array.isArray(a) && a.length <= VIA_ANSWER_MAX ? a.map(String) : undefined), () => undefined);
+    const got = await Promise.race([asked, late]);
+    return got?.length ? got : undefined;
+  } finally { clearTimeout(timer); }
+}
+/** The class an SSH host sees an address as (rangeClass; not an IP, or one with a zone: never). */
+const viaClass = (ip: string): AddressClass => (isIP(ip) && !ip.includes("%") ? rangeClass(ip) : "never");
+/** The IPv4 address a NAT64 (64:ff9b::/96) or 6to4 (2002::/16) address carries (none: undefined). */
+function carriedV4(ip: string): string | undefined {
+  if (isIP(ip) !== 6) return undefined;
+  const w = v6Words(ip);
+  if (!w) return undefined;
+  const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  if (w[0] === 0x64 && w[1] === 0xff9b && w.slice(2, 6).every((x) => x === 0)) return v4(w[6]!, w[7]!);
+  if (w[0] === 0x2002) return v4(w[1]!, w[2]!);
+  return undefined;
+}
+
+/**
+ * The class of a host through an SSH host (a save): an IP literal as it is; a name by the host's answer (`resolve`, at
+ * most `timeoutMs`): every address in one class (mixed), none never; no answer: dns.
+ */
+export async function classifyVia(host: string, resolve: () => Promise<readonly string[]>, timeoutMs: number, refuse: (why: ClassifyRefusal) => Error): Promise<{ net: SavedClass; addresses: string[] }> {
+  const addresses = isIP(host) ? [host] : await answerOf(resolve, timeoutMs);
+  if (!addresses) throw refuse("dns");
+  const classes = new Set(addresses.map(viaClass));
+  if (classes.has("never")) throw refuse("never");
+  if (classes.size > 1) throw refuse("mixed");
+  return { net: [...classes][0] as SavedClass, addresses };
+}
+
+/**
+ * The address a connection through an SSH host goes to (pinAddress's rules, the host's view): an IP literal must be in
+ * the saved class itself; a name is resolved by the host again and every address must be (an IPv4 first). The caller
+ * connects the host to exactly this IP (an ssh forward or the helper's relay take an IP literal only).
+ */
+export async function pinVia(host: string, net: SavedClass, resolve: () => Promise<readonly string[]>, timeoutMs: number, refuse: (why: PinRefusal) => Error): Promise<string> {
+  if (isIP(host)) {
+    const c = viaClass(host);
+    if (c === "never") throw refuse("never");
+    if (c !== net) throw refuse("changed");
+    return host;
+  }
+  const addresses = await answerOf(resolve, timeoutMs);
+  if (!addresses) throw refuse("dns");
+  for (const a of addresses) {
+    const c = viaClass(a);
+    if (c === "never") throw refuse("name_never");
+    if (c !== net) throw refuse("name_changed");
+  }
+  return addresses.find((a) => isIP(a) === 4) ?? addresses[0]!;
+}
+
+/**
+ * The self targets through an SSH host: this box's own addresses that are not loopback (its LAN and tailnet addresses:
+ * the way back into this server) on the refused ports, and the service hosts on every port. The host's own loopback is
+ * not this box (a host that is this server is refused as an SSH host already: remote_is_server).
+ */
+export function isSelfTargetVia(ip: string, port: number, t: SelfTargets): boolean {
+  const n = normIp(ip);
+  // (an IPv4 address of this box's carried in a NAT64 or 6to4 address reaches it too: a host behind DNS64)
+  const v4 = carriedV4(n);
+  for (const a of v4 ? [n, v4] : [n]) {
+    if (t.hosts.has(a)) return true;
+    if (isIP(a) !== 0 && isOwnAddress(a) && rangeClass(a) !== "loopback" && t.ports.has(port)) return true;
+  }
+  return false;
+}

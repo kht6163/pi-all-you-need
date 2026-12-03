@@ -34,6 +34,8 @@ export type SshdOptions = {
   passphrase?: string;
   /** reach this sshd through another one (ProxyJump): the client config holds both hosts */
   via?: PrivateSshd;
+  /** (Stage 7.6e) more sshd_config lines, e.g. "AllowTcpForwarding no" (a host that refuses forwardings) */
+  extra?: string[];
 };
 
 export type PrivateSshd = {
@@ -110,7 +112,7 @@ export async function privateSshd(root: string, o: SshdOptions = {}): Promise<Pr
       `Port ${port}`, "ListenAddress 127.0.0.1", `HostKey ${join(keys, "host")}`, `AuthorizedKeysFile ${join(keys, "authorized_keys")}`,
       "PidFile none", "UsePAM no", "StrictModes no", "PasswordAuthentication no", "KbdInteractiveAuthentication no",
       "PubkeyAuthentication yes", `MaxSessions ${o.maxSessions ?? 10}`, "LogLevel VERBOSE", "PerSourcePenalties no",
-      "X11Forwarding no", "PermitUserEnvironment no", `ForceCommand ${force}`, "Subsystem sftp internal-sftp", "",
+      "X11Forwarding no", "PermitUserEnvironment no", ...(o.extra ?? []), `ForceCommand ${force}`, "Subsystem sftp internal-sftp", "",
     ].join("\n"));
     const p = Bun.spawn([SSHD, "-D", "-e", "-f", join(dir, "sshd_config")], { stdout: "ignore", stderr: "pipe", env: { PATH: "/usr/bin:/bin" } });
     (async () => { for await (const c of p.stderr as ReadableStream<Uint8Array>) logs.push(new TextDecoder().decode(c)); })();

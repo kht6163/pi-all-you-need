@@ -14,7 +14,12 @@
  *   make a connection of their own (ProxyCommand=/bin/false: ssh would silently connect when the master is gone).
  * - The destination always comes after `--` and passed SSH_DEST (no "-", "%", blank, quote, "$", backtick, "\", "!").
  * - The ProxyJump chain (§5.3) is rebuilt as explicit ProxyCommands: every hop gets the fixed options too.
+ * - (Stage 7.6e, D398) A forward (`-O forward|cancel -L <socket>:<ip>:<port>`) is a control command on the master's
+ *   socket: a local unix socket piayn made the name of, to an IP literal the server checked (never a name: the remote
+ *   resolver is asked once, by the helper, and the answer checked here). The master pins how ssh makes that socket
+ *   (StreamLocalBindMask=0177: 600; StreamLocalBindUnlink=no: ssh never removes a file there) over the owner's config.
  */
+import { isIP } from "node:net";
 import { SSH_DEST, SSH_DEST_MAX, SSH_USER } from "./types.ts";
 
 /** The fixed options of a config-reading call, in their order (§5.2). `session`: none for a master, default otherwise. */
@@ -77,7 +82,8 @@ export function masterArgs(m: MasterSpec): string[] {
     ...config(m.config), ...opts(fixedOptions("none", !!m.relay)),
     "-o", `UserKnownHostsFile=${knownHostsValue(m.knownHosts)}`, "-o", `ControlPath=${path(m.controlPath)}`,
     ...(m.proxy === undefined ? [] : ["-o", "ProxyJump=none", "-o", `ProxyCommand=${proxyOk(m.proxy)}`]),
-    ...login(m), "-M", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "--", dest(m.dest),
+    ...login(m), "-M", "-o", "ControlMaster=yes", "-o", "ControlPersist=no",
+    "-o", "StreamLocalBindMask=0177", "-o", "StreamLocalBindUnlink=no", "--", dest(m.dest),
   ];
 }
 
@@ -95,6 +101,27 @@ export function channelArgs(controlPath: string, command: string): string[] {
 export function controlArgs(controlPath: string, op: "check" | "exit"): string[] {
   if (op !== "check" && op !== "exit") bad("not a control command");
   return ["-F", "/dev/null", "-o", "BatchMode=yes", "-o", `ControlPath=${path(controlPath)}`, "-O", op, "--", MUX_DEST];
+}
+
+/**
+ * (Stage 7.6e) A forward's local socket: an absolute path of at most 100 bytes (a unix socket's sun_path), with nothing
+ * ssh would read otherwise in a -L value — no "%" or "$" (it expands tokens and ${VAR} there: a spike saw `%h` become
+ * the dummy destination), no ":" or brackets (it splits the value on them), no blank, quote or control character.
+ */
+export const forwardSockOk = (p: unknown): p is string =>
+  pathOk(p) && Buffer.byteLength(p) <= 100 && !/[%$:[\]\s]/.test(p) && !p.split("/").includes("..");
+/** An IP literal for a forward: what isIP takes, without a zone ("%"); IPv6 goes in brackets. */
+const forwardIp = (ip: string): string => (typeof ip === "string" && isIP(ip) && !ip.includes("%") ? (isIP(ip) === 6 ? `[${ip}]` : ip) : bad("not an IP address"));
+const forwardPort = (p: number): string => (Number.isInteger(p) && p >= 1 && p <= 65535 ? String(p) : bad("not a port"));
+/**
+ * (Stage 7.6e, D398) `-O forward` / `-O cancel` of a local forward on the master's socket (no config, the dummy
+ * destination): `-L <sock>:<ip>:<port>`, the socket checked (forwardSockOk), the target an IP literal and a port.
+ */
+export function forwardArgs(controlPath: string, op: "forward" | "cancel", sock: string, ip: string, port: number): string[] {
+  if (op !== "forward" && op !== "cancel") bad("not a forward command");
+  const cp = path(controlPath);
+  if (!forwardSockOk(sock)) bad("not a forward socket");
+  return ["-F", "/dev/null", "-o", "BatchMode=yes", "-o", `ControlPath=${cp}`, "-O", op, "-L", `${sock}:${forwardIp(ip)}:${forwardPort(port)}`, "--", MUX_DEST];
 }
 
 /** A word of a ProxyCommand string for /bin/sh: as it is when plain, else in single quotes. */
@@ -151,7 +178,7 @@ export function sftpArgs(controlPath: string): string[] {
 
 // ---- the recheck at spawn time --------------------------------------------------------------------------------------
 
-export type ArgvKind = "resolve" | "master" | "channel" | "control" | "scan" | "sftp";
+export type ArgvKind = "resolve" | "master" | "channel" | "control" | "scan" | "sftp" | "forward";
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const tryBuild = (f: () => string[]): string[] | undefined => { try { return f(); } catch { return undefined; } };
 /** The value of the last `-o Key=` in argv (undefined: none). */
@@ -186,5 +213,10 @@ export function allowedSshArgs(kind: ArgvKind, args: readonly string[]): boolean
     const proxy = optOf(args, "ProxyCommand");
     want = tryBuild(() => scanArgs({ ...t, tmpKnownHosts: String(optOf(args, "UserKnownHostsFile")), ...(proxy === undefined ? {} : { proxy }) }));
   } else if (kind === "sftp") want = tryBuild(() => sftpArgs(String(optOf(args, "ControlPath"))));
+  else if (kind === "forward") {
+    // -L <sock>:<ip>:<port> or <sock>:[<ipv6>]:<port> (the socket holds no ":")
+    const m = /^([^:]*):(?:\[([^\]]*)\]|([^:[\]]*)):(\d{1,5})$/.exec(String(args[args.indexOf("-L") + 1] ?? ""));
+    if (m) want = tryBuild(() => forwardArgs(String(optOf(args, "ControlPath")), args[args.indexOf("-O") + 1] as "forward", m[1]!, m[2] ?? m[3]!, Number(m[4])));
+  }
   return !!want && same(want, args);
 }

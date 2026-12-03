@@ -15,20 +15,20 @@
 // Run:
 //   bun test tests/ssh-transport.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { procStat } from "../src/mcp/procs.ts";
-import { resolveArgs, scanArgs } from "../src/ssh/argv.ts";
+import { allowedSshArgs, resolveArgs, scanArgs } from "../src/ssh/argv.ts";
 import { madeEnv } from "../src/ssh/binary.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
 import { pidFile, reapMasters } from "../src/ssh/master.ts";
 import { endGroup, runShort } from "../src/ssh/run.ts";
 import { backoffMs, HostStates } from "../src/ssh/state.ts";
-import { createSshTransport, sshEventText, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
+import { createSshTransport, FORWARDS_PER_HOST, sshEventText, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
 import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
-import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { waitLog } from "./helpers/server.ts";
 import { fakeSsh, SSH_CONFIG_MARK, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
@@ -206,6 +206,72 @@ describe("with the fake ssh", () => {
     await poll("the idle exit", () => b.t.state(hid)!.state === "idle", { ms: 5000 });
     expect(f.calls().filter((c) => c.mode === "control").map((c) => c.op)).toContain("exit");
     expect([existsSync(pidFile(b.run, hid)), b.logs.includes("[ssh devbox] idle: disconnected")]).toEqual([false, true]);
+  });
+
+  test("(Stage 7.6e, D398) a forward: -O forward on the master's socket to an IP literal, its socket 600 in fwd/<hostId>/ (700); close() cancels it and removes the socket; an open forward keeps an idle master up; the master's end removes the ones left; a master's start and a new transport clear the folder", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.10\n" });
+    const b = rig({}, { f, idleMs: () => 150 });
+    const hid = await b.add("devbox");
+    const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(`via ${req.headers.get("host")}`) });
+    try {
+      const dir = join(b.run, "fwd", hid);
+      const fw = await b.t.forward(hid, "127.0.0.1", http.port);
+      expect([fw.sock.startsWith(`${dir}/f-`), /\/f-[0-9a-f]{12}\.sock$/.test(fw.sock), fw.closed]).toEqual([true, true, false]);
+      expect([statSync(dir).mode & 0o777, statSync(join(b.run, "fwd")).mode & 0o777, statSync(fw.sock).mode & 0o777]).toEqual([0o700, 0o700, 0o600]);
+      expect(await (await fetch(`http://mcp.test:${http.port}/`, { unix: fw.sock } as any)).text()).toBe(`via mcp.test:${http.port}`);
+      const ctl = f.calls().filter((c) => c.mode === "control" && c.op === "forward");
+      expect(ctl.map((c) => [allowedSshArgs("forward", c.argv), c.forward])).toEqual([[true, `${fw.sock}:127.0.0.1:${http.port}`]]);
+      expect(b.t.state(hid)!.state).toBe("ready");
+      // no channel, but an open forward: the master stays past its idle time
+      await Bun.sleep(400);
+      expect(b.t.state(hid)!.state).toBe("ready");
+      await fw.close();
+      expect([fw.closed, existsSync(fw.sock), f.calls().filter((c) => c.mode === "control" && c.op === "cancel").length]).toEqual([true, false, 1]);
+      await fw.close(); // (twice: nothing more)
+      await poll("the idle stop once the forward closed", () => b.t.state(hid)!.state === "idle", { ms: 5000 });
+      // a master that drops: its forwards are closed and their sockets removed
+      const fw2 = await b.t.forward(hid, "::1", 9);
+      process.kill(JSON.parse(readFileSync(join(b.run, `${hid}.sock.fake`), "utf8")).pid, "SIGUSR1");
+      await poll("the drop", () => b.t.state(hid)!.state === "failed", { ms: 5000 });
+      await poll("the forward closed", () => fw2.closed && !existsSync(fw2.sock), { ms: 5000 });
+      // a refused target shape: nothing runs
+      const forwards = () => f.calls().filter((c) => c.mode === "control" && c.op === "forward").length;
+      const before = forwards();
+      for (const [ip, port] of [["localhost", 80], ["10.0.0.1", 0], ["fe80::1%eth0", 80]] as const) {
+        const got = await b.t.forward(hid, ip, port).then(() => "made", (e: Error) => e.message);
+        expect([ip, port, got]).toEqual([ip, port, "not a forward target"]);
+      }
+      expect(forwards()).toBe(before);
+      // leftovers: a master's start clears its host's folder, a new transport the whole fwd/ folder
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "f-000000000000.sock"), "");
+      expect((await b.t.connect(hid)).state).toBe("ready");
+      expect(existsSync(join(dir, "f-000000000000.sock"))).toBe(false);
+      await b.t.disconnect(hid);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "f-000000000001.sock"), "");
+      rig({}, { f, home: b.home });
+      expect(existsSync(join(b.run, "fwd"))).toBe(false);
+    } finally { http.stop(true); }
+  });
+
+  test("(Stage 7.6e) a forward on a host that is off or gone: the host's refusal, no -O forward; the switch off closes the open ones", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.11\n" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox");
+    expect(await refusedCode(b.t.forward("h0000000000", "127.0.0.1", 80))).toBe("no_such_host");
+    // at most FORWARDS_PER_HOST open on a host
+    const many = await Promise.all(Array.from({ length: FORWARDS_PER_HOST }, (_, i) => b.t.forward(hid, "127.0.0.1", 1000 + i)));
+    expect(await refusedCode(b.t.forward(hid, "127.0.0.1", 80))).toBe("ssh_busy");
+    await Promise.all(many.map((x) => x.close()));
+    const fw = await b.t.forward(hid, "127.0.0.1", 80);
+    b.on.v = false;
+    await b.t.setEnabled(false);
+    expect([fw.closed, existsSync(fw.sock)]).toEqual([true, false]);
+    expect(await refusedCode(b.t.forward(hid, "127.0.0.1", 80))).toBe("ssh_off");
+    expect(f.calls().filter((c) => c.mode === "control" && c.op === "forward").length).toBe(FORWARDS_PER_HOST + 1);
+    b.on.v = true;
+    await b.t.setEnabled(true);
   });
 
   test("the switch off: every master stopped, every state off, a request ssh_off; on again: idle, and it connects", async () => {
@@ -591,6 +657,58 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     await waitLog(hop, "Accepted publickey");
     await b.t.disconnect(hid);
     expect(b.t.state(hid)!.state).toBe("idle");
+  }, 30_000);
+
+  test("(Stage 7.6e, D398) a real forward on a master with the fixed options (ClearAllForwardings=yes takes no mux -O forward away): HTTP and HTTPS through the socket (TLS checked against the URL's name), the socket 600, IPv6, cancel", async () => {
+    const b = rig({}, { env: sshEnv(small) });
+    const hid = await b.add(small.alias);
+    const dir = join(ROOT, "tests", "fixtures", "mcp-tls");
+    const cert = readFileSync(join(dir, "cert.pem"), "utf8");
+    const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new Response(`plain ${req.headers.get("host")}`) });
+    const https = Bun.serve({ hostname: "127.0.0.1", port: 0, tls: { cert, key: readFileSync(join(dir, "key.pem"), "utf8") }, fetch: (req) => new Response(`tls ${req.headers.get("host")}`) });
+    try {
+      const fw = await b.t.forward(hid, "127.0.0.1", http.port);
+      expect(statSync(fw.sock).mode & 0o777).toBe(0o600);
+      expect(await (await fetch(`http://mcp.test:${http.port}/`, { unix: fw.sock } as any)).text()).toBe(`plain mcp.test:${http.port}`);
+      const fs = await b.t.forward(hid, "127.0.0.1", https.port);
+      expect(await (await fetch(`https://mcp.test:${https.port}/`, { unix: fs.sock, tls: { ca: cert } } as any)).text()).toBe(`tls mcp.test:${https.port}`);
+      expect(await fetch(`https://other.test:${https.port}/`, { unix: fs.sock, tls: { ca: cert } } as any).then(() => "ok", (e) => e.code)).toBe("ERR_TLS_CERT_ALTNAME_INVALID");
+      expect(await fetch(`https://mcp.test:${https.port}/`, { unix: fs.sock } as any).then(() => "ok", (e) => e.code)).toBe("DEPTH_ZERO_SELF_SIGNED_CERT");
+      let v6: ReturnType<typeof Bun.serve> | undefined;
+      try { v6 = Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response("six") }); } catch {}
+      if (v6) {
+        const f6 = await b.t.forward(hid, "::1", v6.port);
+        expect(await (await fetch(`http://mcp.test:${v6.port}/`, { unix: f6.sock } as any)).text()).toBe("six");
+        await f6.close();
+        v6.stop(true);
+      }
+      await fw.close();
+      expect([existsSync(fw.sock), await fetch(`http://mcp.test:${http.port}/`, { unix: fw.sock, keepalive: false } as any).then(() => "ok", (e) => e.code)]).toEqual([false, "ENOENT"]);
+      await fs.close();
+      await b.t.disconnect(hid);
+    } finally { http.stop(true); https.stop(true); }
+  }, 30_000);
+
+  test("(Stage 7.6e) an sshd that refuses forwardings (AllowTcpForwarding no): -O forward still succeeds and a connection is reset at once, as a closed port on the host is (what the host's helper tells apart, src/mcp/ssh-http.ts)", async () => {
+    const no = await privateSshd(tmp, { extra: ["AllowTcpForwarding no"] });
+    const http = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("never") });
+    try {
+      const b = rig({}, { env: sshEnv(no) });
+      const hid = await b.add(no.alias);
+      const fw = await b.t.forward(hid, "127.0.0.1", http.port);
+      expect(await fetch(`http://mcp.test:${http.port}/`, { unix: fw.sock } as any).then(() => "ok", (e) => e.code)).toBe("ECONNRESET");
+      await waitLog(no, "refused local port forward");
+      await fw.close();
+      const open = await privateSshd(tmp);
+      try {
+        const b2 = rig({}, { env: sshEnv(open) });
+        const h2 = await b2.add(open.alias);
+        const closed = await b2.t.forward(h2, "127.0.0.1", 9);
+        expect(await fetch("http://mcp.test:9/", { unix: closed.sock } as any).then(() => "ok", (e) => e.code)).toBe("ECONNRESET");
+        await b2.t.disconnect(h2);
+      } finally { await open.stop(); }
+      await b.t.disconnect(hid);
+    } finally { http.stop(true); await no.stop(); }
   }, 30_000);
 
   test("(Stage 6.6c, D358) the system ssh runs the owner's ProxyCommand and Match exec with shell syntax and programs outside /usr/bin:/bin (nothing checks them first): a real master and channel through them", async () => {

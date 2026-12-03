@@ -5,7 +5,7 @@
 // those went with the proxy and the network mode.
 // Run: bun test tests/unit-addresses.test.ts
 import { describe, expect, test } from "bun:test";
-import { addressClass, isDeniedAddress, isOwnAddress, refreshOwnAddresses, resolveChecked } from "../src/addresses.ts";
+import { addressClass, isDeniedAddress, isOwnAddress, rangeClass, refreshOwnAddresses, resolveChecked } from "../src/addresses.ts";
 import { cleanEnv } from "./helpers/env.ts";
 
 cleanEnv();
@@ -35,6 +35,13 @@ describe("addressClass (remote MCP)", () => {
     }
     expect(isOwnAddress(own)).toBe(true);
     expect(isOwnAddress("8.8.8.8")).toBe(false);
+  });
+  test("(Stage 7.6e) rangeClass: the class an SSH host sees (this box's own addresses are not loopback there): the table's answer for every other row, the ranges' for this box's own", () => {
+    for (const [ip, c] of table) if (ip !== own) expect([ip, rangeClass(ip)]).toEqual([ip, c]);
+    const byRange = (ip: string) => ip.startsWith("127.") ? "loopback" : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip) ? "private" : /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) ? "tailnet" : "public";
+    for (const a of refreshOwnAddresses().filter((x) => !x.includes(":"))) expect([a, rangeClass(a)]).toEqual([a, byRange(a)]);
+    // (the own IPv6 ones: ::1 stays loopback, the others are never loopback there)
+    for (const a of refreshOwnAddresses().filter((x) => x.includes(":"))) expect([a, rangeClass(a) === "loopback"]).toEqual([a, a === "::1"]);
   });
   test("resolveChecked: the default check is unchanged; an allow predicate replaces it", async () => {
     const lk = (addrs: string[]) => async () => addrs.map((a) => ({ address: a, family: a.includes(":") ? 6 : 4 }));

@@ -17,6 +17,11 @@
 //   closes. No live master: with ProxyCommand=/bin/false the "new connection" fails (exit 255, as ssh); without it the
 //   fake falls back to a direct connection (logged as fallback: piayn must never do this).
 // - `-O check|exit`: the master's socket.
+// - `-O forward|cancel -L <socket>:<ip>:<port>` (Stage 7.6e): the master listens on that unix socket and joins every
+//   connection to ip:port (on this machine: the "remote" is here) as sshd's direct-tcpip would; a cancel closes the
+//   listener and leaves the file (as ssh); a second forward on a bound path fails 255. A target that does not answer
+//   resets the connection, and so does every connection while the failure list says `noforward` (an sshd with
+//   AllowTcpForwarding no: -O forward itself still succeeds, as the real one).
 // - `-W host:port dest`: a hop (ProxyJump): connects to dest, prints `fake-ssh-forward host:port`, stays until stdin ends.
 // - anything else with a command: a direct connection (connect, authenticate, run the command): the scan connection.
 // Unknown flags and -o options are refused (exit 255): piayn's fixed argv is checked twice.
@@ -31,7 +36,8 @@
 //   refuse_after=N (the master refuses a channel when N are open: "Session open refused by peer"), delay=ms (connect
 //   takes that long), drop_after=ms (the master's connection drops after that long; SIGUSR1 to a master drops it at
 //   once), motd (a channel prints junk on
-//   stdout before the command, as a .bashrc may), rotate (the host's key is another one).
+//   stdout before the command, as a .bashrc may), rotate (the host's key is another one), noforward (Stage 7.6e: the
+//   host refuses forwardings: a forwarded connection is reset at once).
 // - FAKE_SSH_HOSTKEYS=check: check the host key against the UserKnownHostsFile list (as StrictHostKeyChecking says;
 //   accept-new appends to the first file). The key of host:port is a fixed ed25519 key derived from them.
 // - FAKE_SSH_AUTH: key (default) | password:<s> | kbd:<s> | passphrase:<s>: what the host takes; the last three ask
@@ -41,7 +47,7 @@
 //   cmd / powershell answer `echo ...` as those shells do — %VAR% / $PSVersionTable — and run anything else with /bin/sh).
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 
@@ -55,17 +61,17 @@ function die(msg, code = 255) { out(2, msg.endsWith("\n") ? msg : `${msg}\n`); p
 
 // ---- argv ---------------------------------------------------------------------------------------------------------
 const FLAGS = new Set(["M", "N", "T", "G", "V"]);
-const WITH_ARG = new Set(["F", "o", "l", "p", "O", "W"]);
+const WITH_ARG = new Set(["F", "o", "l", "p", "O", "W", "L"]);
 const OPTIONS = new Set([
   "batchmode", "stricthostkeychecking", "updatehostkeys", "forwardagent", "forwardx11", "clearallforwardings",
   "permitlocalcommand", "requesttty", "tunnel", "escapechar", "loglevel", "passwordauthentication",
   "kbdinteractiveauthentication", "connecttimeout", "serveraliveinterval", "serveralivecountmax", "forkafterauthentication",
   "remotecommand", "stdinnull", "sessiontype", "verifyhostkeydns", "userknownhostsfile", "globalknownhostsfile",
   "controlpath", "controlmaster", "controlpersist", "proxycommand", "proxyjump", "hashknownhosts", "pubkeyauthentication",
-  "gssapiauthentication", "hostbasedauthentication", "numberofpasswordprompts",
+  "gssapiauthentication", "hostbasedauthentication", "numberofpasswordprompts", "streamlocalbindmask", "streamlocalbindunlink",
 ]);
 const flags = new Set();
-const one = {}; // F l p O W
+const one = {}; // F l p O W L
 const cli = new Map(); // -o key -> value (first wins)
 const positional = [];
 let dashdash = false;
@@ -94,6 +100,8 @@ for (let i = 0; i < args.length; i++) {
     break;
   }
 }
+// (Stage 7.6e) -L only with -O forward / cancel (a forward piayn asks the master for); never on a connection
+if (one.L !== undefined && one.O !== "forward" && one.O !== "cancel") die("fake-ssh: option -L is not one piayn uses outside -O forward / cancel");
 const destArg = positional[0];
 const command = positional.slice(1).join(" ");
 
@@ -338,6 +346,33 @@ async function master() {
   const refuse = fails.find((f) => f.kind === "refuse_after");
   const drop = fails.find((f) => f.kind === "drop_after");
   let live = 0;
+  const forwards = new Map(); // socket path -> its listener (Stage 7.6e)
+  const forward = (c, line) => {
+    const m = /^forward (\S+) (?:\[([^\]]+)\]|([^:\s]+)):(\d+)$/.exec(line);
+    if (!m || forwards.has(m[1]) || existsSync(m[1])) { log("forward-failed", { line }); c.end("fail\n"); return; }
+    const [sockPath, host, port] = [m[1], m[2] ?? m[3], Number(m[4])];
+    const l = createServer((client) => {
+      client.on("error", () => {});
+      if (failFor([r.host, r.hostname]).some((f) => f.kind === "noforward")) { client.destroy(); return; }
+      const up = connect({ host, port });
+      up.on("error", () => client.destroy());
+      up.on("connect", () => { client.pipe(up); up.pipe(client); });
+      client.on("close", () => up.destroy());
+      up.on("close", () => client.destroy());
+    });
+    l.on("error", () => { forwards.delete(sockPath); });
+    l.listen(sockPath, () => { try { chmodSync(sockPath, 0o600); } catch {} forwards.set(sockPath, l); c.end("ok\n"); });
+  };
+  const cancel = (c, line) => {
+    const sockPath = line.slice("cancel ".length);
+    const l = forwards.get(sockPath);
+    if (!l) { c.end("fail\n"); return; }
+    forwards.delete(sockPath);
+    // (ssh closes the listener at once and leaves the file; the connections already joined stay; the runtime may
+    // unlink the path when the listener closes: a plain file stands in)
+    l.close();
+    setTimeout(() => { if (!existsSync(sockPath)) writeFileSync(sockPath, ""); c.end("ok\n"); }, 20);
+  };
   const cleanup = (code) => { try { rmSync(ctl, { force: true }); rmSync(`${ctl}.fake`, { force: true }); } catch {} try { proxy?.kill("SIGKILL"); } catch {} process.exit(code); };
   const server = createServer((c) => {
     let buf = "", said = false;
@@ -350,6 +385,8 @@ async function master() {
       const word = buf.slice(0, buf.indexOf("\n"));
       if (word === "check") { c.end(`pid ${process.pid}\n`); return; }
       if (word === "exit") { c.end("ok\n", () => cleanup(0)); return; }
+      if (word.startsWith("forward ")) { forward(c, word); return; }
+      if (word.startsWith("cancel ")) { cancel(c, word); return; }
       if (word === "chan") {
         if (refuse && live >= Number(refuse.value)) { c.end("refused\n"); return; }
         live++;
@@ -378,10 +415,19 @@ function mux(ctl, word) {
 }
 async function control() {
   const ctl = tilde(cli.get("controlpath") ?? "none");
-  log("control", { op: one.O });
-  if (one.O !== "check" && one.O !== "exit") die(`fake-ssh: -O ${one.O} is not one piayn uses`);
-  const m = ctl === "none" ? null : await mux(ctl, one.O);
+  log("control", { op: one.O, ...(one.L ? { forward: one.L } : {}) });
+  if (one.O !== "check" && one.O !== "exit" && one.O !== "forward" && one.O !== "cancel") die(`fake-ssh: -O ${one.O} is not one piayn uses`);
+  if ((one.O === "forward" || one.O === "cancel") && one.L === undefined) die("fake-ssh: -O forward / cancel without -L");
+  // -L <socket>:<ip>:<port> (an IPv6 address in brackets; the socket holds no ":")
+  const fw = one.L === undefined ? undefined : /^(\/[^:]+):(\[[^\]]+\]|[^:[\]]+):(\d+)$/.exec(one.L);
+  if (one.L !== undefined && !fw) die(`fake-ssh: a -L piayn would not make: ${one.L}`);
+  const word = one.O === "forward" ? `forward ${fw[1]} ${fw[2]}:${fw[3]}` : one.O === "cancel" ? `cancel ${fw[1]}` : one.O;
+  const m = ctl === "none" ? null : await mux(ctl, word);
   if (!m) die(`Control socket connect(${ctl}): No such file or directory`);
+  if (one.O === "forward" || one.O === "cancel") {
+    if (m.reply !== "ok") die(one.O === "forward" ? "mux_client_forward: forwarding request failed: Port forwarding failed\nmuxclient: master forward request failed" : "mux_client_forward: master cancel request failed");
+    process.exit(0);
+  }
   if (one.O === "check") { out(2, `Master running (${m.reply})\n`); process.exit(0); }
   out(2, "Exit request sent.\n");
   process.exit(0);

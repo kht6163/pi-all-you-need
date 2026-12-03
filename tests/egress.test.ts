@@ -9,7 +9,8 @@
 // describe is the shared helper's own (an IP literal pinned without yielding: createMcpFetch's concurrency cap counts
 // a burst exactly, tests/mcp-remote.test.ts "the 9th request at once").
 import { describe, expect, test } from "bun:test";
-import { pinAddress } from "../src/egress.ts";
+import { refreshOwnAddresses } from "../src/addresses.ts";
+import { classifyVia, isSelfTargetVia, pinAddress, pinVia } from "../src/egress.ts";
 import { classifyEndpoint, ENDPOINT_LIMITS, endpointFetch } from "../src/endpoints.ts";
 import { classifyTarget, createMcpFetch } from "../src/mcp/http.ts";
 
@@ -224,3 +225,70 @@ const PIN = {
   "ep public over http (before DNS)": { code: "ep_url_scheme", status: 400, message: "a public endpoint needs https://", sent: [] },
   "mcp public over http (before DNS)": { code: "mcp_url_scheme", status: 400, message: "a public MCP server needs https://", sent: [] },
 };
+
+// (Stage 7.6e, D399) An MCP server reached through an SSH host: the classes are the host's view (rangeClass: this box's
+// own addresses are not loopback there), the names are resolved by the host (the helper; here a stub), and the self
+// targets are this box's own non-loopback addresses on piayn's, the providers', DevTools' and docker's ports, and the
+// service hosts on every port (the host's own loopback is the thing such a server is for).
+describe("(Stage 7.6e) through an SSH host: classifyVia, pinVia, isSelfTargetVia", () => {
+  const ownLan = refreshOwnAddresses().find((a) => !a.includes(":") && !a.startsWith("127."));
+  const hex = (v4: string) => { const o = v4.split(".").map(Number); return [(o[0]! << 8) | o[1]!, (o[2]! << 8) | o[3]!].map((x) => x.toString(16)); };
+  const nat64 = (v4: string) => `64:ff9b::${hex(v4).join(":")}`;
+  const sixToFour = (v4: string) => `2002:${hex(v4).join(":")}::1`;
+  const ans = (addrs: string[]) => async () => addrs;
+  const reason = (e: unknown) => (e as Error).message;
+  const r = (why: string) => new Error(why);
+  test("classifyVia: an IP literal as it is (not resolved), a name by the host's answer; one class, none never; nothing, a failure or no answer in time: dns", async () => {
+    const out = async (host: string, resolve: () => Promise<string[]>) => classifyVia(host, resolve, DNS_MS, r).then((x) => x.net, reason);
+    let asked = 0;
+    expect(await out("127.0.0.1", async () => { asked++; return []; })).toBe("loopback");
+    expect(await out("::1", async () => { asked++; return []; })).toBe("loopback");
+    expect(asked).toBe(0);
+    expect(await out("mcp.lan", ans(["127.0.0.1", "::1"]))).toBe("loopback");
+    expect(await out("mcp.lan", ans(["10.0.0.1", "fd00::1"]))).toBe("private");
+    expect(await out("mcp.lan", ans(["100.64.0.9"]))).toBe("tailnet");
+    expect(await out("mcp.example", ans(["8.8.8.8"]))).toBe("public");
+    expect(await out("mcp.lan", ans(["8.8.8.8", "127.0.0.1"]))).toBe("mixed");
+    expect(await out("mcp.lan", ans(["169.254.169.254"]))).toBe("never");
+    expect(await out("mcp.lan", ans(["not-an-ip"]))).toBe("never");
+    expect(await out("169.254.169.254", ans([]))).toBe("never");
+    expect(await out("mcp.lan", ans([]))).toBe("dns");
+    expect(await out("mcp.lan", async () => { throw new Error("helper down"); })).toBe("dns");
+    expect(await out("mcp.lan", () => new Promise(() => {}))).toBe("dns");
+    expect(await out("mcp.lan", (() => { throw new Error("at once"); }) as any)).toBe("dns");
+    // more addresses than an answer may hold (32): no answer
+    expect(await out("mcp.lan", ans(Array.from({ length: 33 }, (_, i) => `10.0.0.${i + 1}`)))).toBe("dns");
+    expect(await out("mcp.lan", ans(Array.from({ length: 32 }, (_, i) => `10.0.0.${i + 1}`)))).toBe("private");
+    // a zone: never (a forward takes none)
+    expect(await out("mcp.lan", ans(["fd00::1%eth0"]))).toBe("never");
+    // this box's own LAN address, seen from the host: its range's class, not loopback
+    if (ownLan) expect(await out(ownLan, ans([]))).not.toBe("loopback");
+  });
+  test("pinVia: every address in the saved class, the one connected to (an IPv4 first); an IP literal checked itself", async () => {
+    const out = async (host: string, net: any, resolve: () => Promise<string[]>) => pinVia(host, net, resolve, DNS_MS, r).catch(reason);
+    expect(await out("127.0.0.1", "loopback", ans([]))).toBe("127.0.0.1");
+    expect(await out("[::1]".slice(1, -1), "loopback", ans([]))).toBe("::1");
+    expect(await out("10.0.0.1", "loopback", ans([]))).toBe("changed");
+    expect(await out("::ffff:127.0.0.1", "loopback", ans([]))).toBe("never");
+    expect(await out("mcp.lan", "loopback", ans(["::1", "127.0.0.1"]))).toBe("127.0.0.1");
+    expect(await out("mcp.lan", "loopback", ans(["::1"]))).toBe("::1");
+    expect(await out("mcp.lan", "loopback", ans(["127.0.0.1", "8.8.8.8"]))).toBe("name_changed");
+    expect(await out("mcp.lan", "loopback", ans(["127.0.0.1", "169.254.169.254"]))).toBe("name_never");
+    expect(await out("mcp.lan", "loopback", ans(["nope"]))).toBe("name_never");
+    expect(await out("mcp.lan", "loopback", ans([]))).toBe("dns");
+    expect(await out("mcp.lan", "loopback", () => new Promise(() => {}))).toBe("dns");
+    if (ownLan) expect(await out(ownLan, "loopback", ans([]))).toBe("changed");
+  });
+  test("isSelfTargetVia: the host's loopback is allowed on every port; this box's own other addresses on the refused ports are not; the service hosts on any port", () => {
+    const t = { ports: new Set([4321, 9222]), hosts: new Set(["100.100.100.100", "fd7a:115c:a1e0::53"]) };
+    const rows: [string, number, boolean][] = [
+      ["127.0.0.1", 4321, false], ["::1", 9222, false], ["10.9.9.9", 4321, false], ["8.8.8.8", 4321, false],
+      ["100.100.100.100", 53, true], ["fd7a:115c:a1e0:0:0:0:0:53", 1, true], ["FD7A:115C:A1E0::53", 1, true],
+      ...(ownLan ? [[ownLan, 4321, true], [ownLan, 9222, true], [ownLan, 4322, false]] as [string, number, boolean][] : []),
+      // this box's IPv4 carried in a NAT64 or 6to4 address (a host behind DNS64 reaches it so), the service hosts too
+      ...(ownLan ? [[nat64(ownLan), 4321, true], [sixToFour(ownLan), 4321, true], [nat64(ownLan), 4322, false]] as [string, number, boolean][] : []),
+      [nat64("100.100.100.100"), 53, true], [nat64("10.9.9.9"), 4321, false],
+    ];
+    for (const [ip, port, want] of rows) expect([ip, port, isSelfTargetVia(ip, port, t)]).toEqual([ip, port, want]);
+  });
+});

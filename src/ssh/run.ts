@@ -112,7 +112,7 @@ export function killSpawn(p: Subprocess, start: string): void {
 /**
  * A short ssh call: checked, spawned with the made env in the run folder, stdin closed (or `stdin`), killed after
  * `timeoutMs` with its process group; once ssh ended, what is left of its group goes (-G and the scan: the owner's
- * config ran; -O reads none). See the module comment.
+ * config ran; -O, forward's too, reads none). See the module comment.
  */
 export async function runShort(ctx: SshRunContext, kind: ArgvKind, argv: string[], o: { timeoutMs: number; outMax?: number; env?: Record<string, string> }): Promise<ShortResult> {
   spawnCheck(ctx, kind, argv);
@@ -124,7 +124,7 @@ export async function runShort(ctx: SshRunContext, kind: ArgvKind, argv: string[
   const kill = () => killSpawn(p, start);
   ctx.calls?.add(kill);
   const t = setTimeout(() => { timedOut = true; kill(); }, o.timeoutMs);
-  const exited = p.exited.then((c) => { if (kind !== "control") endGroup(p.pid, start, true); return c; });
+  const exited = p.exited.then((c) => { if (kind !== "control" && kind !== "forward") endGroup(p.pid, start, true); return c; });
   try {
     const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
     const [out, err, code] = await Promise.all([readCapped(p.stdout as ReadableStream<Uint8Array>, o.outMax ?? 65_536, cut), readCapped(p.stderr as ReadableStream<Uint8Array>, SSH_LIMITS.stderrBytes, cut), exited]);

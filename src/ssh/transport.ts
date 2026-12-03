@@ -31,14 +31,21 @@
  * login question goes to the UI on that connection; one that comes after the warm-up's quiet login was stopped waits
  * for its end and starts its own (6.9f), as on an idle host.
  * A ready master without channels for idleMin minutes is stopped (idle). A master that ends on its own is failed
- * (unreachable; retried after the backoff at the next request). The switch off stops every master (state off); the
+ * (unreachable; retried after the backoff at the next request).
+ * (Stage 7.6e, D398) A forward (forward()): `-O forward -L <socket>:<ip>:<port>` on a ready host's master, the socket in
+ * data/run/ssh/fwd/<hostId>/ (700; ssh makes it 600: the master pins StreamLocalBindMask) under a fresh random name. It
+ * takes no channel slot (a direct-tcpip channel per connection is not a session: sshd's MaxSessions and the budget do not
+ * count it), but an open one keeps the master from its idle stop. close() cancels it and removes the socket; a master
+ * that stops or ends closes its forwards (sockets removed); a master's start clears its host's folder, the transport's
+ * creation the whole fwd/ folder (a previous run's). The switch off stops every master (state off); the
  * teardown too (close; and the short calls in flight with their process groups, Stage 6.6e).
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { isIP } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { allowedSshArgs, hopProxyCommand, masterArgs, scanArgs, sftpArgs, type Hop, type Target } from "./argv.ts";
+import { allowedSshArgs, forwardArgs, forwardSockOk, hopProxyCommand, masterArgs, scanArgs, sftpArgs, type Hop, type Target } from "./argv.ts";
 import { AskpassRelay, type AuthAttempt } from "./askpass.ts";
 import { fingerprint, knownState, PiaynKnownHosts, scannedKeys, type ScannedKey } from "./hostkeys.ts";
 import { checkClient, madeEnv, setprivPath, stillPinned, type ClientState } from "./binary.ts";
@@ -81,6 +88,17 @@ export type SshReclaim = (hostId: string) => Promise<boolean>;
 export type SshKeyInstaller = (p: { hostId: string; host: SshHost; line: string; open: (req: SshChannelRequest) => Promise<SshChannel> }) => Promise<void>;
 /** The server user's public key the install offers: the first IdentityFile with a .pub next to it. */
 export type SshPublicKey = { type: string; sha256: string; file: string; line: string };
+/** (Stage 7.6e, D398) An open local forward (SshTransport.forward). */
+export type SshForward = {
+  /** the unix socket here a connection to the target goes through */
+  readonly sock: string;
+  /** set once it is gone (close(), or its master stopped or ended) */
+  readonly closed: boolean;
+  /** -O cancel (while its master runs) and the socket removed; again: nothing */
+  close(): Promise<void>;
+};
+/** (Stage 7.6e) forward() refuses a target that is not an IP literal and a port (nothing runs). */
+export class ForwardRefused extends Error {}
 
 export type SshTransportOptions = {
   /** $PIAYN_HOME */
@@ -170,6 +188,13 @@ export type SshTransport = {
   edited(hostId: string): void;
   /** The route's resolve (the client first; no connection). */
   resolve(t: Target): Promise<Resolved>;
+  /**
+   * (Stage 7.6e, D398) A local forward on the host's master to `ip`:`port` as the host sees it (an IP literal the caller
+   * checked; else ForwardRefused before anything runs): the host made ready first (`interactive` as a channel's
+   * request), then `-O forward`. Takes no channel slot; keeps the master from its idle stop while open. Throws the
+   * host's refusal, or an Error when ssh could not make it (its master gone meanwhile, a bind that failed).
+   */
+  forward(hostId: string, ip: string, port: number, o?: { interactive?: boolean }): Promise<SshForward>;
   /** The switch changed. */
   setEnabled(on: boolean): Promise<void>;
   setProbe(p: SshProbe | undefined): void;
@@ -210,9 +235,14 @@ type Conn = {
   quiet?: boolean;
   /** (Stage 6.8l) when a warm-up did not end ready (a login asked, a failure): no warm-up for WARM_QUIET_MS */
   warmFailed?: number;
+  /** (Stage 7.6e) the open forwards on the live master (each closes when it stops or ends) */
+  forwards: Set<Fwd>;
 };
+type Fwd = { sock: string; ip: string; port: number; master: MasterProc; closed: boolean };
 /** (Stage 6.8l, D366) How long a host whose warm-up did not end ready (a login asked, a failure) is not warmed again. */
 export const WARM_QUIET_MS = 10 * 60_000;
+/** (Stage 7.6e) The open forwards a host's master may hold at once (more: ssh_busy). */
+export const FORWARDS_PER_HOST = 16;
 
 export function createSshTransport(o: SshTransportOptions): SshTransport {
   const env = o.env ?? process.env;
@@ -243,6 +273,9 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   // the run folder (700): every ssh's cwd, the sockets, the pidfiles; made before the client check runs ssh -V there
   mkdirSync(run, { recursive: true, mode: 0o700 });
   chmodSync(run, 0o700);
+  // (Stage 7.6e) a previous run's forward sockets (their masters were reaped below)
+  const fwdRoot = join(run, "fwd");
+  try { rmSync(fwdRoot, { recursive: true, force: true }); } catch {}
   const reaped = reapMasters(run);
   // the auth relay (3.9c2, §5.8): the askpass program and its socket in the run folder
   const relay = new AskpassRelay({
@@ -271,7 +304,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     let c = conns.get(id);
     if (!c) {
       const h = o.hosts.get(id);
-      c = { id, gen: 0, budget: new ChannelBudget(h ? limitOf(h) : SSH_LIMITS.channels.default, (n) => counted(id, n)) };
+      c = { id, gen: 0, budget: new ChannelBudget(h ? limitOf(h) : SSH_LIMITS.channels.default, (n) => counted(id, n)), forwards: new Set() };
       conns.set(id, c);
     }
     return c;
@@ -284,19 +317,28 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const c = conns.get(id);
     if (!c) return;
     if (c.idle) { clearTimeout(c.idle); c.idle = undefined; }
-    if (n === 0 && c.master && stateOf(id).state === "ready") armIdle(c);
+    if (n === 0 && !c.forwards.size && c.master && stateOf(id).state === "ready") armIdle(c);
   };
   const armIdle = (c: Conn) => {
     if (c.idle) clearTimeout(c.idle);
     c.idle = setTimeout(() => {
       c.idle = undefined;
-      if (c.budget.count || !c.master || stateOf(c.id).state !== "ready") return;
+      if (c.budget.count || c.forwards.size || !c.master || stateOf(c.id).state !== "ready") return;
       say(c.id, "idle: disconnected");
       void stop(c, "idle");
     }, idleMs(c.id));
   };
 
   // ---- stop -------------------------------------------------------------------------------------------------------
+  /** (Stage 7.6e) The forwards of master `m` (all: undefined) closed: marked, their sockets removed (no -O cancel: it goes). */
+  const dropForwards = (c: Conn, m?: MasterProc) => {
+    for (const f of [...c.forwards]) {
+      if (m && f.master !== m) continue;
+      f.closed = true;
+      c.forwards.delete(f);
+      rmSync(f.sock, { force: true });
+    }
+  };
   /** Stops a host's master (if any); `then`: the state after (idle, off, or none to keep the current one). */
   const stop = async (c: Conn, then: "idle" | "off" | "keep", e?: Error) => {
     c.gen++;
@@ -304,6 +346,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (e) c.budget.failAll(e);
     const m = c.master;
     c.master = undefined;
+    dropForwards(c);
     const ctx = await ctxOf();
     if (m && ctx) await stopMaster(ctx, m, { hostId: c.id, sock: socketPath(run, c.id), graceMs: closed ? 500 : 2_000 }).catch(() => killMaster(m));
     else if (m) killMaster(m);
@@ -370,9 +413,12 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const att = relay.attempt(id, { quiet: !!c.quiet });
     c.attempt = att;
     let m: MasterProc;
+    // (Stage 7.6e) the host's forward sockets a master that is gone left (it was killed, or the server was)
+    try { rmSync(join(fwdRoot, id), { recursive: true, force: true }); } catch {}
     try { m = spawnMaster(ctx, { hostId: id, argv, setpriv, env: att.env }); } catch (e) { att.end(); return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
     c.master = m;
     void m.exited.then(() => {
+      dropForwards(c, m);
       if (c.master !== m) return; // stopped by piayn, or a newer one
       c.master = undefined;
       c.budget.failAll(reasonError("unreachable"));
@@ -496,6 +542,58 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     },
   };
 
+  // ---- forwards (Stage 7.6e, D398) ----------------------------------------------------------------------------------
+  const forward = async (hostId: string, ip: string, port: number, fo: { interactive?: boolean } = {}): Promise<SshForward> => {
+    if (typeof ip !== "string" || !isIP(ip) || ip.includes("%") || !Number.isInteger(port) || port < 1 || port > 65535) throw new ForwardRefused("not a forward target");
+    const c = await ensureReady(hostId, { interactive: fo.interactive });
+    const m = c.master;
+    if (!m || m.done()) throw reasonError("unreachable");
+    if (c.forwards.size >= FORWARDS_PER_HOST) throw new SshError("ssh_busy", "too many forwards on this host");
+    const dir = join(fwdRoot, hostId);
+    const sock = join(dir, `f-${randomBytes(6).toString("hex")}.sock`);
+    if (!forwardSockOk(sock)) throw reasonError("socket_path_long");
+    // counted from here, before any wait (the idle stop waits for it; the master's end closes it, its socket removed)
+    const f: Fwd = { sock, ip, port, master: m, closed: false };
+    c.forwards.add(f);
+    if (c.idle) { clearTimeout(c.idle); c.idle = undefined; }
+    const ctl = socketPath(run, hostId);
+    const failed = (why: string): never => {
+      f.closed = true;
+      c.forwards.delete(f);
+      rmSync(sock, { force: true });
+      say(hostId, `forward failed: ${why}`);
+      if (!c.budget.count && !c.forwards.size && c.master && stateOf(hostId).state === "ready") armIdle(c);
+      throw new Error("the ssh forward could not be made");
+    };
+    const ctx = await ctxOf();
+    if (!ctx) return failed("no ssh client");
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(fwdRoot, 0o700);
+      chmodSync(dir, 0o700);
+    } catch (e) { return failed(errLine(e, 200)); }
+    const r = await runShort(ctx, "forward", forwardArgs(ctl, "forward", sock, ip, port), { timeoutMs: 10_000 }).catch((e) => ({ code: null, err: String(e?.message ?? e), timedOut: false }));
+    const gone = f.closed || c.master !== m || m.done();
+    if (r.code !== 0 || gone) {
+      // (past its time the master may have made it all the same: cancelled, best effort)
+      if (r.timedOut && !gone) await runShort(ctx, "forward", forwardArgs(ctl, "cancel", sock, ip, port), { timeoutMs: 5_000 }).catch(() => undefined);
+      return failed(gone ? "the master ended" : stderrLine(r.err) || (r.timedOut ? "no answer in time" : `exit ${r.code}`));
+    }
+    return {
+      sock,
+      get closed() { return f.closed; },
+      close: async () => {
+        if (f.closed) return;
+        f.closed = true;
+        c.forwards.delete(f);
+        const cx = await ctxOf();
+        if (cx && c.master === m && !m.done()) await runShort(cx, "forward", forwardArgs(ctl, "cancel", sock, ip, port), { timeoutMs: 5_000 }).catch(() => undefined);
+        rmSync(sock, { force: true });
+        if (!c.budget.count && !c.forwards.size && c.master && stateOf(hostId).state === "ready") armIdle(c);
+      },
+    };
+  };
+
   const transport: SshTransport = {
     channels,
     ready: async (id, ro = {}) => { await ensureReady(id, ro); },
@@ -610,6 +708,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     host: (id) => o.hosts.get(id),
     hosts: o.hosts,
     take,
+    forward,
     connect: async (id, opts = {}) => {
       if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
       if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
