@@ -977,8 +977,15 @@ that means:
   host relays the connections over one SSH channel instead, and piayn remembers that for the host until the server
   restarts or the relay fails too. Redirects stay on the same origin; secrets stay bound to the origin as for any
   remote server.
-- **Operating systems**: stdio servers run on Linux and macOS hosts. A Windows host runs HTTP servers; a stdio server
-  there shows "cannot run on this host (windows)" for now.
+- **Operating systems**: stdio servers run on Linux, macOS and Windows hosts. On Windows the helper starts the program
+  itself, never through `cmd` or PowerShell, and only an `.exe` or `.com`: a `.bat` or `.cmd` is refused, except npm's
+  `npx.cmd`, which piayn runs as what it runs (`node.exe` with npm's `npx-cli.js` beside it; an npm upgraded globally
+  elsewhere is not followed), and a `.js` runs by `node.exe`. Before it starts the server the helper puts itself in a
+  Windows job object (a short PowerShell compiles it, a second or so), so the server and everything it starts are in it
+  and end with it; what another service starts for it (a scheduled task, WMI, a COM server, an elevation) is not. On a
+  host where PowerShell may not compile code (Constrained Language Mode) the helper ends the server as it ends a
+  command: what it saw below the server. npm itself runs a package's program through `cmd` on Windows, so an npm
+  server's arguments are read by `cmd` there: keep `% ! ^ & | < >` and line breaks out of them.
 
 ### File tools: read / write / edit
 

@@ -23,18 +23,20 @@
 //   later (a second `k`: at once); the server's own exit waits exitGraceMs for its output, then ends what it left. Killing is src/ssh/remote-tree.ts endTree: the group, the tree
 //   below the server, what the tracker saw and what carries the nonce. Then the `x` frame {code, signal}, the pidfile gone.
 // - which / pin / resolve / prep: one `r` frame (src/ssh/helper-client.ts mcpCall checks it again).
-// A Windows host is refused (remote_unsupported {os}) where mcpOsOf answers none: Stage 7.6h puts its spawn (no cmd or
-// PowerShell, npx.cmd and uvx resolved) and its process-tree end there.
+// (Stage 7.6h, D401) A Windows host: the server spawned directly, an .exe or .com only (never a batch file), in a job
+// object the helper joined before (src/ssh/remote-winjob.ts; mcpOsOf), the pin and the file checked again right before
+// the spawn; which by cmd.exe's rules (winWhichFile), pin's exec by the file's kind (WIN_EXEC).
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns";
 import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type BigIntStats } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { ownCommandEnv } from "../search-path.ts";
+import { absoluteWin32Path, absoluteWin32PathEntries, ownCommandEnv, winProgramName } from "../search-path.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import { hostFlavor, rootState } from "./remote-fs.ts";
-import type { OsAdapter } from "./remote-os.ts";
+import type { OsAdapter, TrackEvery, Tracking } from "./remote-os.ts";
+import { noWinJob, openWinJob, type WinJob, type WinJobOpen } from "./remote-winjob.ts";
 import { programFile, SERVER_ID, type RunIo } from "./remote-run.ts";
 import { endTree, trackTree, type TreeOs, type TreeTracking } from "./remote-tree.ts";
 import { SSH_FRAME, SSH_LIMITS, SSH_MCP_LIMITS } from "./types.ts";
@@ -61,8 +63,10 @@ export type McpCwdIn = { kind: "neutral"; id: string } | { kind: "project"; root
 export type McpPinIn = { path: string; real: string; sha256: string; identity: string };
 export type McpSpawnIn = { op: "spawn"; argv: string[]; cwd: McpCwdIn; env: Record<string, string>; pin: McpPinIn[]; nonce: string; serverId: string; termMs: number };
 
-const pinOk = (x: any, flavor: ConfineFlavor) => !!x && typeof x === "object" && isStr(x.path) && noNul(x.path) && flavor.path.isAbsolute(x.path) && isStr(x.real) && noNul(x.real)
-  && flavor.path.isAbsolute(x.real) && isStr(x.sha256) && HEX64.test(x.sha256) && isStr(x.identity) && x.identity.length <= 512;
+/** An absolute path of the host (Stage 7.6h: on Windows a drive's or a UNC one, not "\x", the folder's drive). */
+const hostAbs = (p: string, flavor: ConfineFlavor) => (flavor.name === "win32" ? absoluteWin32Path(p) : flavor.path.isAbsolute(p));
+const pinOk = (x: any, flavor: ConfineFlavor) => !!x && typeof x === "object" && isStr(x.path) && noNul(x.path) && hostAbs(x.path, flavor) && isStr(x.real) && noNul(x.real)
+  && hostAbs(x.real, flavor) && isStr(x.sha256) && HEX64.test(x.sha256) && isStr(x.identity) && x.identity.length <= 512;
 
 /** The spawn params as the helper checks them, or the reason they are refused. */
 export function checkMcpSpawn(p: any, flavor: ConfineFlavor = hostFlavor()): { ok: true; value: McpSpawnIn } | { ok: false; message: string } {
@@ -71,11 +75,13 @@ export function checkMcpSpawn(p: any, flavor: ConfineFlavor = hostFlavor()): { o
   const { argv, cwd, env, pin, nonce, serverId } = p;
   const termMs = p.termMs ?? SSH_MCP_LIMITS.termMs.default;
   if (!Array.isArray(argv) || argv.length === 0 || argv.length > 4096 || !argv.every((a) => isStr(a) && noNul(a)) || argv[0] === "" || argv[0].startsWith("-")) return bad("invalid argv");
-  // the program: an absolute path or a bare name (a relative one with a folder would be the folder it runs in)
+  // the program: an absolute path or a bare name (a relative one with a folder would be the folder it runs in;
+  // (Stage 7.6h) on Windows a drive's or a UNC path only: "\x" is the folder's drive, "C:x" that drive's folder)
   if (!flavor.path.isAbsolute(argv[0]) && /[\\/]/.test(argv[0])) return bad("invalid argv");
+  if (flavor.name === "win32" && /[\\/:]/.test(argv[0]) && !absoluteWin32Path(argv[0])) return bad("invalid argv");
   let c: McpCwdIn;
   if (cwd?.kind === "neutral" && isStr(cwd.id) && FOLDER_ID.test(cwd.id)) c = { kind: "neutral", id: cwd.id };
-  else if (cwd?.kind === "project" && isStr(cwd.root) && noNul(cwd.root) && flavor.path.isAbsolute(cwd.root)) c = { kind: "project", root: cwd.root };
+  else if (cwd?.kind === "project" && isStr(cwd.root) && noNul(cwd.root) && hostAbs(cwd.root, flavor)) c = { kind: "project", root: cwd.root };
   else return bad("invalid cwd");
   if (!env || typeof env !== "object" || Array.isArray(env)) return bad("invalid environment");
   for (const [k, v] of Object.entries(env)) if (!ENV_NAME.test(k) || !isStr(v) || !noNul(v)) return bad(`invalid environment variable: ${k}`);
@@ -169,8 +175,11 @@ export function mcpPinFiles(paths: unknown, flavor: ConfineFlavor = hostFlavor()
       if (optional && index > 0) return null;
       throw new McpOpError("too_large", `over ${SSH_MCP_LIMITS.pinBytes} bytes: ${path.slice(0, 300)}`, { index });
     }
-    let exec = flavor.name === "win32";
-    if (!exec) { try { accessSync(real, constants.X_OK); exec = true; } catch {} }
+    // (Stage 7.6h) Windows: a file something runs or loads by its kind (WIN_EXEC; any other file an argument names is
+    // data — a database the server writes would change the pin at every start — or a script pinnedOf keeps by name) —
+    // posix: x for this account
+    let exec = flavor.name === "win32" && WIN_EXEC.test(real);
+    if (flavor.name !== "win32") { try { accessSync(real, constants.X_OK); exec = true; } catch {} }
     return { path, real, sha256: fileSha(real), size: Number(st.size), identity: identityOf(st), exec };
   });
 }
@@ -205,8 +214,9 @@ export function mcpWhich(names: unknown, path: unknown, win: boolean, flavor: Co
   if (!isStr(path) || path.length > 65_536 || !noNul(path)) throw new McpOpError("invalid", "invalid PATH");
   return names.map((name: string) => {
     let file: string | undefined;
-    if (flavor.path.isAbsolute(name)) file = name;
-    else if (!/[\\/]/.test(name) && !(win && name.includes(":"))) file = programFile(name, { PATH: path }, { win });
+    if (win) file = winWhichFile(name, path);
+    else if (flavor.path.isAbsolute(name)) file = name;
+    else if (!/[\\/]/.test(name)) file = programFile(name, { PATH: path }, { win });
     if (file === undefined) return { name, path: null };
     try {
       const real = realpathSync(file);
@@ -215,6 +225,35 @@ export function mcpWhich(names: unknown, path: unknown, win: boolean, flavor: Co
       return { name, path: real };
     } catch { return { name, path: null }; }
   });
+}
+
+/** (Stage 7.6h) The extensions cmd.exe tries for a name (PATHEXT's default order, of those a program may be). */
+const WIN_EXTS = [".com", ".exe", ".bat", ".cmd"] as const;
+/**
+ * (Stage 7.6h, the review) A Windows file run or loaded by its kind: programs and batch files, PowerShell's and the
+ * Windows Script Host's, libraries and packages a runtime loads (python's .pyz .pyc .pyd, java's .jar, node's .node).
+ */
+const WIN_EXEC = /\.(?:exe|com|bat|cmd|ps1|psm1|psd1|vbs|vbe|jse|wsf|wsh|msc|dll|cpl|scr|jar|pyz|pyc|pyd|node)$/i;
+const regularFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
+/**
+ * (Stage 7.6h, D401) A name's file on a Windows host as cmd.exe finds it — what the owner means by `npx` there is
+ * npx.cmd: in each of PATH's absolute entries (D373: never the folder it runs in; absoluteWin32PathEntries) the name as
+ * it is when it ends in .com, .exe, .bat or .cmd; else the name as it is when it has another extension, then with .com,
+ * .exe, .bat, .cmd; an absolute name (a drive's, a UNC one) the same way in its own folder; a relative name with a
+ * folder or a drive ("C:x"): none. Which of them may run is the caller's (an .exe or .com only: winProgramName; the
+ * server resolves npm's npx.cmd).
+ */
+export function winWhichFile(name: string, path: string, isFile: (p: string) => boolean = regularFile): string | undefined {
+  const base = name.slice(Math.max(name.lastIndexOf("\\"), name.lastIndexOf("/")) + 1);
+  // (one of the four as it is only: node.exe is never node.exe.com — the review)
+  const tries = (n: string) => (/\.(?:com|exe|bat|cmd)$/i.test(base) ? [n] : [...(/\.[^.]+$/.test(base) ? [n] : []), ...WIN_EXTS.map((e) => `${n}${e}`)]);
+  if (absoluteWin32Path(name)) return tries(name).find((f) => isFile(f));
+  if (!base || base === "." || /[\\/:]/.test(name)) return undefined;
+  for (const dir of absoluteWin32PathEntries(path)) {
+    const hit = tries(`${/[\\/]$/.test(dir) ? dir : `${dir}\\`}${name}`).find((f) => isFile(f));
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 /** The resolve op (the remote HTTP's, 7.6e): the host's own answer for a name, IP literals only, within resolveMs. */
@@ -327,14 +366,24 @@ const NEWLINE = new Uint8Array([10]);
 
 /**
  * What the mcp mode needs of the host OS to run a server and end everything it started: posix (Linux, macOS) the
- * adapter's tree (src/ssh/remote-tree.ts). Windows: none yet — Stage 7.6h puts here its spawn (no cmd or PowerShell;
- * npx.cmd and uvx resolved to what they run) and its end (a Job Object or taskkill /T, chosen by measuring; the
- * adapter's track / killTree are the run mode's).
+ * adapter's tree (src/ssh/remote-tree.ts). (Stage 7.6h, D401) Windows: the server spawned directly (no cmd or
+ * PowerShell; an .exe or .com only: winProgramName; npx.cmd is resolved by the server to the node and npx-cli.js it runs),
+ * not detached (no process groups there; a detached console program would get a console of its own), in a job object
+ * the helper joined first (src/ssh/remote-winjob.ts: everything it starts is born in it, and ends with it); a host where
+ * no job can be made (a Constrained Language Mode, no PowerShell, nesting refused) ends it as the run mode does (D374:
+ * the adapter's track, on WIN_TRACK's schedule, and killTree by the PID with its start).
  */
-type McpOs = { tree: TreeOs; win: false };
-function mcpOsOf(os: OsAdapter): McpOs | undefined {
-  return os.name !== "windows" && os.tree ? { tree: os.tree, win: false } : undefined;
+type McpOs = { win: false; tree: TreeOs } | { win: true; job: WinJobOpen };
+function mcpOsOf(os: OsAdapter, o: McpRunOptions): McpOs | undefined {
+  // (the keeper only for the helper itself: a job's end takes the process that joined it — never a test runner's)
+  if (os.name === "windows") return { win: true, job: o.winJob ?? (o.helper ? (x) => openWinJob(x) : async () => noWinJob("in-process")) };
+  return os.tree ? { win: false, tree: os.tree } : undefined;
 }
+/**
+ * (Stage 7.6h) A Windows server's tracker without a job: every second for 10 s (what a server starts, it mostly starts
+ * then), then every 15 s (each look is a PowerShell of a few hundred ms: a server lives for hours).
+ */
+const WIN_TRACK: TrackEvery = { first: 1000, firstFor: 10_000, every: 15_000 };
 
 export type McpRunOptions = {
   /**
@@ -347,6 +396,8 @@ export type McpRunOptions = {
    * frameIo exits) and a SIGHUP, SIGINT or SIGTERM to it end the server first, so nothing waits for the next reap.
    */
   helper?: boolean;
+  /** (Stage 7.6h) a Windows host's job object (tests: a fake; default the keeper, src/ssh/remote-winjob.ts) */
+  winJob?: WinJobOpen;
 };
 /** The stdin a server that writes nothing through may hold for STDIN_STALL_MS (over stdinHeld), and at most at all (4x). */
 const STDIN_STALL_MS = 10_000;
@@ -354,8 +405,8 @@ const STDIN_STALL_MS = 10_000;
 /** Runs one server (the checked params) and reports it over io; resolves when the `x` frame is written. */
 export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: string, o: McpRunOptions = {}): Promise<void> {
   const refuse = (code: string, message: string, params?: Record<string, unknown>) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message, ...(params ? { params } : {}) } }));
-  const mos = mcpOsOf(os);
-  if (!mos) return refuse("remote_unsupported", "an MCP server on a Windows host is not supported yet", { os: os.name });
+  const mos = mcpOsOf(os, o);
+  if (!mos) return refuse("remote_unsupported", "an MCP server cannot run on this host's platform", { os: os.name });
   const flavor = o.flavor ?? hostFlavor();
   let cwd: string;
   try {
@@ -369,28 +420,43 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
     if (e instanceof McpOpError) return refuse(e.code, e.message);
     throw e;
   }
-  const pinned = checkPins(p.pin);
-  if (pinned === "pin_changed") return refuse("pin_changed", "a program file is not the one that was approved");
   // piayn's own command (D380-D390, as the run mode without `user`); the nonce first in the block (the Linux sweep reads
   // the first 256 KiB of an environment) and never overridden
   const nodeFlags = process.versions.bun === undefined ? process.allowedNodeEnvironmentFlags : undefined;
   const env: Record<string, string> = { [RUN_MARK]: p.nonce };
   for (const [k, v] of Object.entries(ownCommandEnv(p.env, { win: mos.win, nodeFlags }))) if (typeof v === "string" && k !== RUN_MARK) env[k] = v;
-  let file = programFile(p.argv[0]!, env, { win: mos.win });
-  if (file === undefined) return refuse("command_not_found", `not found: ${p.argv[0]!.slice(0, 200)}`);
-  // what runs is the pinned program itself, the pin's first file (its checked realpath: a link turned since, or a
-  // program found earlier in PATH, is not)
-  if (p.pin.length) {
-    let real = "";
-    try { real = realpathSync(file); } catch {}
-    if (real !== p.pin[0]!.real) return refuse("pin_changed", "the program that would run is not an approved file");
-    file = real;
-  }
+  /**
+   * The file to start and the pin's answer, or a refusal: the pin checked; what runs is the pinned program itself, the
+   * pin's first file (its checked realpath: a link turned since, or a program found earlier in PATH, is not); (Stage
+   * 7.6h) on Windows an .exe or .com only (a .bat or .cmd goes to cmd.exe, which reads its line by other rules; a name
+   * without an extension libuv extends: winProgramName). Windows asks it again right before the spawn: its job is made
+   * in between, which takes a PowerShell's start.
+   */
+  const pick = (): { file: string; moved: { path: string; identity: string }[] } | { code: string; message: string } => {
+    const pinned = checkPins(p.pin);
+    if (pinned === "pin_changed") return { code: "pin_changed", message: "a program file is not the one that was approved" };
+    let file = programFile(p.argv[0]!, env, { win: mos.win });
+    if (file === undefined) return { code: "command_not_found", message: `not found: ${p.argv[0]!.slice(0, 200)}` };
+    if (p.pin.length) {
+      let real = "";
+      try { real = realpathSync(file); } catch {}
+      if (real !== p.pin[0]!.real) return { code: "pin_changed", message: "the program that would run is not an approved file" };
+      file = real;
+    }
+    // (a helper run by bun: an .exe only — bun 1.1-1.2 looks the file up again by its own rules, which may add an
+    // extension to a .com; never to an .exe)
+    if (mos.win && (!winProgramName(file) || (process.versions.bun !== undefined && !/\.exe$/i.test(file)))) {
+      return { code: "spawn_failed", message: `${p.argv[0]!.slice(0, 200)} is not an .exe or .com: a Windows host starts no other file (a .bat or .cmd would go to cmd)` };
+    }
+    return { file, moved: pinned.moved };
+  };
+  let picked = pick();
+  if ("code" in picked) return refuse(picked.code, picked.message);
 
   // the pidfile before the spawn (pid null: a helper that dies now leaves the nonce to the reaper's sweep)
   const pidDir = join(home, ".cache", "piayn", p.serverId, "run");
   const pidFile = join(pidDir, `${p.nonce}.json`), pidTmp = join(pidDir, `.${p.nonce}.tmp`);
-  const boot = mos.tree.bootId?.() ?? null;
+  const boot = mos.win ? null : mos.tree.bootId?.() ?? null;
   const record = (r: Record<string, unknown>) => {
     try { writeFileSync(pidTmp, json({ ...r, mcp: true, boot }), { mode: 0o600 }); renameSync(pidTmp, pidFile); } catch { /* no record: the watchdog still ends it */ }
   };
@@ -398,39 +464,86 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
   record({ pid: null, pgid: null, start: null, desc: [] });
   const dropRecord = () => { for (const f of [pidFile, pidTmp]) { try { rmSync(f, { force: true }); } catch {} } };
 
+  // (Stage 7.6h) Windows: the job before the spawn — the helper is in it then, and the server is born in it
+  let job: WinJob | undefined, keeper: WinJob | undefined;
+  if (mos.win) {
+    keeper = await mos.job({ helperPid: process.pid });
+    job = keeper.job ? keeper : undefined;
+  }
+  /**
+   * (the helper's own exit ends the keeper, after its last frame: a close now would end the job — the helper too; at the
+   * exit, whatever made it — the `x` frame written, a protocol fault, the channel's stdout gone — the keeper is killed
+   * (drop, the last exit listener: after onExit's below): its job handle closes, and what is still in the job ends with
+   * this process)
+   */
+  const closeJob = () => { if (!o.helper) job?.close(); };
+  if (keeper && !keeper.job) keeper.close();
+  if (mos.win) {
+    // (the file again, right before the spawn: the job took a while)
+    picked = pick();
+    if ("code" in picked) { dropRecord(); closeJob(); if (o.helper && keeper) { const k = keeper; process.once("exit", () => k.drop()); } return refuse(picked.code, picked.message); }
+  }
+  const file = picked.file;
+
   let child: ChildProcess;
   const notStarted = (e: any) => {
     dropRecord();
+    closeJob();
+    if (o.helper && keeper) { const k = keeper; process.once("exit", () => k.drop()); }
     if (e?.code === "ENOENT") return refuse("command_not_found", `not found: ${p.argv[0]!.slice(0, 200)}`);
     return refuse("spawn_failed", `cannot start ${p.argv[0]!.slice(0, 200)}: ${typeof e?.code === "string" ? e.code : "error"}`);
   };
   try {
-    // detached: its own process group (and session); argv0: the name it was given, as its argv[0]
-    child = spawn(file, p.argv.slice(1), { argv0: p.argv[0], cwd, env, detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    // detached (posix): its own process group (and session); argv0: the name it was given, as its argv[0]
+    child = spawn(file, p.argv.slice(1), { argv0: p.argv[0], cwd, env, detached: !mos.win, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   } catch (e) { return notStarted(e); }
   if (child.pid === undefined) {
     const e = await new Promise<any>((r) => { child.once("error", r); child.once("spawn", () => r(undefined)); });
     if (e !== undefined) return notStarted(e);
   }
   const pid = child.pid!;
-  const start = os.startTime(pid);
-  const rec = (desc: ReadonlyMap<number, string>) => record({ pid, pgid: pid, start: start ?? null, desc: [...desc] });
-  rec(new Map());
-  io.send(SSH_FRAME.ready, json({ ok: true, value: { moved: pinned.moved } }));
-
-  const tracking: TreeTracking | undefined = start === undefined ? undefined
-    : trackTree(mos.tree, { pid, start }, { ...SSH_MCP_LIMITS.track, ...(o.track ?? {}), max: SSH_MCP_LIMITS.track.max, onChange: rec });
   let exited = false, ending = false, cleaned = false;
-  /** Everything it started: the group (while it is the server's), the tree, what was seen, what carries the nonce. */
-  const endAll = () => endTree(mos.tree, {
-    pgid: pid, ...(start !== undefined ? (exited ? { groupStart: start } : { leader: { pid, start } }) : {}), ...(tracking ? { seen: tracking.seen } : {}), nonce: p.nonce,
+  // (listened for now: the Windows start time below is awaited, and the server may end meanwhile)
+  const exitP = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
+    child.on("exit", (c, s) => { exited = true; resolve({ code: c, signal: s }); });
+    child.on("error", () => {});
   });
+  let start = job ? await job.start(pid) : os.startTime(pid);
+  // (a server that ended meanwhile: node let its handle go, its PID may be another process's — whose start the keeper may
+  // have read: none recorded, so no reaper kills by it)
+  if (job && exited) start = undefined;
+  const rec = (desc: ReadonlyMap<number, string>) => record({ pid, pgid: pid, start: start ?? null, desc: [...desc], ...(mos.win ? { job: !!job } : {}) });
+  rec(new Map());
+  io.send(SSH_FRAME.ready, json({ ok: true, value: { moved: picked.moved } }));
+
+  const tracking: TreeTracking | undefined = mos.win || start === undefined ? undefined
+    : trackTree(mos.tree, { pid, start }, { ...SSH_MCP_LIMITS.track, ...(o.track ?? {}), max: SSH_MCP_LIMITS.track.max, onChange: rec });
+  // (Stage 7.6h) Windows without a job: the run mode's tracker (D374), on its own schedule
+  const winTracked: Tracking | undefined = mos.win && !job ? os.track(pid, () => start, WIN_TRACK) : undefined;
+  /**
+   * Everything it started: posix the group (while it is the server's), the tree, what was seen, what carries the nonce;
+   * Windows the job's processes but the helper, then the server by node's own handle if it is still there (the job's
+   * end answered nothing, or missed it: no new process is needed — none may start in the job by then; the rest ends with
+   * the keeper at the helper's exit); no job: the run mode's kill by the PID with its start, and what the tracker saw.
+   */
+  const endAll = (): void | Promise<void> => {
+    try {
+      if (!mos.win) {
+        endTree(mos.tree, {
+          pgid: pid, ...(start !== undefined ? (exited ? { groupStart: start } : { leader: { pid, start } }) : {}), ...(tracking ? { seen: tracking.seen } : {}), nonce: p.nonce,
+        });
+      } else if (!job) os.killTree(pid, { exited, ...(start !== undefined ? { start } : {}), ...(winTracked ? { tracked: winTracked } : {}) });
+      else return job.end().then(() => { if (!exited) { try { child.kill("SIGKILL"); } catch {} } });
+    } catch { /* (a look that failed: the watchdog, the job's close or the reaper next) */ }
+  };
   /** Ends the server and everything it started; once while it runs. */
-  const kill = () => { if (!ending && !exited) { ending = true; endAll(); } };
-  const onExit = () => { if (!cleaned) { if (!exited) kill(); else endAll(); dropRecord(); } };
+  const kill = () => { if (!ending && !exited) { ending = true; void endAll(); } };
+  // (the helper's exit: posix ends what is left now; Windows with a job, its keeper's end does, when this process is gone)
+  const onExit = () => { if (!cleaned) { if (!job) { if (!exited) kill(); else void endAll(); } dropRecord(); } };
   const onSignal = () => kill();
   const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
   if (o.helper) { process.on("exit", onExit); for (const s of SIGNALS) process.on(s, onSignal); }
+  if (o.helper && keeper) { const k = keeper; process.once("exit", () => k.drop()); }
 
   // ---- output ----------------------------------------------------------------------------------------------------
   let paused = false;
@@ -485,32 +598,38 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
     } else if (type === SSH_FRAME.stdinEnd) child.stdin?.end();
     else if (type === SSH_FRAME.kill) {
       if (term === undefined && !exited) {
-        try { process.kill(-pid, "SIGTERM"); } catch {}
+        // posix: SIGTERM to its group; Windows has no polite signal for a program without a console of its own: with a
+        // job the server itself ended (TerminateProcess, node's SIGTERM there), the rest of the job at its exit or
+        // termMs later; without one everything at once (the run mode's kill walks below it while its handle is held:
+        // after its exit, only what the tracker saw is known)
+        if (mos.win && !job) return kill();
+        if (mos.win) { try { child.kill("SIGTERM"); } catch {} } else { try { process.kill(-pid, "SIGTERM"); } catch {} }
         term = setTimeout(kill, p.termMs);
       } else kill();
     } else if (type !== SSH_FRAME.heartbeat) kill(); // a second params frame: a confused peer
   }, kill); // the channel's stdin ended: the server is gone
 
   // ---- the end ---------------------------------------------------------------------------------------------------
-  const { code, signal } = await new Promise<{ code: number | null; signal: string | null }>((resolve) => {
-    child.on("exit", (c, s) => { exited = true; resolve({ code: c, signal: s }); });
-    child.on("error", () => {});
-  });
+  const { code, signal } = await exitP;
   const grace = (ms: number) => new Promise<void>((r) => {
     if (ended >= 2) return r();
     const t = setTimeout(r, ms);
     onEnded = () => { clearTimeout(t); r(); };
   });
   await grace(SSH_LIMITS.exitGraceMs);
-  // whatever it left: its group (its members keep the group's id), what the tracker saw, what carries the nonce
-  endAll();
+  // whatever it left: its group (its members keep the group's id), what the tracker saw, what carries the nonce;
+  // (Windows) the job's processes
+  await endAll();
   await grace(SSH_LIMITS.exitGraceMs);
   child.stdout?.destroy(); child.stderr?.destroy();
   clearTimeout(idle); clearTimeout(term); clearTimeout(told);
   tracking?.stop();
+  winTracked?.stop();
   cleaned = true;
   if (o.helper) { process.off("exit", onExit); for (const s of SIGNALS) process.off(s, onSignal); }
   sendGate(gate.flush());
   dropRecord();
-  io.finish(SSH_FRAME.exit, json({ code, signal }));
+  closeJob();
+  // (Windows: a server this helper ended reads as killed, as on posix — TerminateProcess leaves an exit code, no signal)
+  io.finish(SSH_FRAME.exit, json(mos.win && ending ? { code: null, signal: "SIGKILL" } : { code, signal }));
 }

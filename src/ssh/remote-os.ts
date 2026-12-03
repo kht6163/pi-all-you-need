@@ -34,9 +34,10 @@ export type OsAdapter = {
   killTree(pid: number, o?: { exited?: boolean; start?: string; tracked?: Tracking }): void;
   /**
    * Windows: collects the command's descendants (each with its start time) every second until stop(); `start`
-   * answers the command's own start time (the pidfile's). posix: nothing to do.
+   * answers the command's own start time (the pidfile's); (Stage 7.6h) `every`: another schedule (the mcp mode without
+   * a job object, src/ssh/remote-mcp.ts: a server lives for hours, a look is a PowerShell). posix: nothing to do.
    */
-  track(pid: number, start?: () => string | undefined): Tracking;
+  track(pid: number, start?: () => string | undefined, every?: TrackEvery): Tracking;
   /** login: the login shell's environment (env-dump); process: the helper's own (Windows: sshd gives the user's). */
   readonly envSource: "login" | "process";
   /** Windows: the account is in Administrators (sshd then reads administrators_authorized_keys). */
@@ -44,7 +45,8 @@ export type OsAdapter = {
   /**
    * (Stage 7.6c, D394) posix: the process table, the tree below a command, the nonce in an environment
    * (src/ssh/remote-tree.ts) — what the mcp mode and the reaper of its pidfiles end a server with, everything that left
-   * its group included. Windows: none yet (Stage 7.6h: the mcp mode refuses a Windows host until then).
+   * its group included. Windows: none (Stage 7.6h, D401: the mcp mode puts a server there in a job object,
+   * src/ssh/remote-winjob.ts, and without one ends it as the run mode does: track and killTree).
    */
   readonly tree?: TreeOs;
 };
@@ -60,6 +62,8 @@ const none = (): Tracking => ({ stop: () => {} });
 
 /** What track() gives back: stop() ends its looks; killTree takes it for what they saw (Windows: PID -> start time). */
 export type Tracking = { stop(): void; readonly seen?: ReadonlyMap<number, string> };
+/** (Stage 7.6h) A tracker's schedule: a look every `first` ms for the first `firstFor` ms, then every `every` ms. */
+export type TrackEvery = { first: number; firstFor: number; every: number };
 
 export const LINUX: OsAdapter = {
   name: "linux",
@@ -175,15 +179,22 @@ export function windowsAdapter(run: OsRun = realRun, root = process.env.SystemRo
       if (own) taskkill(pid);
       for (const [d, s] of targets) if (d !== pid && same(now.get(d)?.start, s)) taskkill(d);
     },
-    track: (pid, start = () => undefined) => {
+    track: (pid, start = () => undefined, every = { first: trackMs, firstFor: 0, every: trackMs }) => {
       const seen = new Map<number, string>();
-      const t = setInterval(() => {
+      const t0 = Date.now();
+      let t: ReturnType<typeof setTimeout> | undefined, stopped = false;
+      const look = () => {
+        if (stopped) return;
         const s = start();
         const now = s === undefined ? undefined : processes();
         if (now) below(pid, s!, now, seen);
-      }, trackMs);
+        if (stopped) return;
+        t = setTimeout(look, Date.now() - t0 < every.firstFor ? every.first : every.every);
+        (t as any).unref?.();
+      };
+      t = setTimeout(look, every.first);
       (t as any).unref?.();
-      return { stop: () => clearInterval(t), seen };
+      return { stop: () => { stopped = true; clearTimeout(t); }, seen };
     },
     envSource: "process",
     // the well-known SID of BUILTIN\Administrators in the account's token

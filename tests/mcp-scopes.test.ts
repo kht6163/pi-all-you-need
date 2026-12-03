@@ -196,7 +196,7 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     expect([web.http.net, web.approval.state]).toEqual(["public", "needed"]);
   });
 
-  test("states: no pin is needs_install; ssh off is ssh_off (and stops them); another platform is remote_unsupported; a host's server starts on the ssh kind only", async () => {
+  test("states: no pin is needs_install (a Windows host's too); ssh off is ssh_off (and stops them); a host's server starts on the ssh kind only", async () => {
     const r = rig("states", { hosts: [{ id: HOST, name: "devbox", dest: "u@devbox", platform: { os: "linux" } }, { id: HOST2, name: "win", dest: "win", platform: { os: "windows" } }] });
     const h = (await r.create({ name: "fs", scope: "host", hostId: HOST })).id;
     await r.approve(h);
@@ -227,11 +227,12 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     expect([g.j.ssh, g.j.hosts]).toEqual([false, undefined]);
     r.setSwitch("ssh", true);
     expect((await r.call("GET", "/api/mcp")).j.hosts.map((x: any) => [x.id, x.name, x.os, x.state])).toEqual([[HOST, "devbox", "linux", "ready"], [HOST2, "win", "windows", "ready"]]);
-    // a stdio server of a Windows host: remote_unsupported {what: "windows"} (Stage 7.6h); http is fine there
+    // a stdio server of a Windows host runs there too since Stage 7.6h (D401): no pin yet is needs_install, as on Linux
+    // (remote_unsupported is a platform no host's stdio server runs on)
     const w = (await r.create({ name: "fs", scope: "host", hostId: HOST2 })).id;
     await r.approve(w);
     await r.call("POST", `/api/mcp/${w}/enable`, { on: true });
-    expect(r.m.statusOf(r.store.get(w)!)).toEqual({ config: "remote_unsupported", params: { what: "windows" } });
+    expect(r.m.statusOf(r.store.get(w)!)).toEqual({ config: "needs_install" });
     // a package server on a host: no install job; its view shows the version
     const npm = await r.create({ name: "pkg", scope: "host", hostId: HOST, stdio: { launch: { kind: "npm", package: "@x/mcp", version: "1.2.3", args: [] } } });
     expect([npm.install.state, npm.install.version]).toEqual(["none", "1.2.3"]);

@@ -98,8 +98,11 @@ export class SshStdioTransport implements Transport {
     let info: Awaited<ReturnType<McpHost["info"]>>, prep: Awaited<ReturnType<McpHost["prep"]>>;
     try { info = await mh.info(); stopped(); prep = await mh.prep(server.id); } catch (e) { throw sshRefusal(e, runtimeOf(server)); }
     stopped();
-    const env = remoteMcpEnv({ server, secrets: s.secrets, login: info.env, nonce: s.nonce, prep, project: s.project });
-    const argv = remoteLaunch(server, s.project);
+    // (Stage 7.6h) a Windows host's environment by its rules (any spelling, PATH by ";", what its runtimes need), npm's
+    // npx-cli.js run by node
+    const win = info.platform?.os === "windows";
+    const env = remoteMcpEnv({ server, secrets: s.secrets, login: info.env, nonce: s.nonce, prep, project: s.project, win });
+    const argv = remoteLaunch(server, s.project, win);
     // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
     const at = argv.slice(1).findIndex((a) => containsKnownSecret(a));
     if (at >= 0) throw refuse("mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { index: at });

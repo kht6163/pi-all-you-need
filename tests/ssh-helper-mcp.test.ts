@@ -12,22 +12,29 @@
 // - macOS through the darwin adapter with this machine's procps ps (it takes the same -A -o keywords; -E is turned into
 //   procps' `e`): the tree from ps, the nonce from ps -E, the same cleanup; the pure parts (the ps table, treeOf, the
 //   freeze-and-kill order) over fake tables;
-// - a Windows host refused (remote_unsupported {os}): Stage 7.6h puts the Windows spawn there;
+// - (Stage 7.6h, D401) a Windows host, in process through a Windows adapter on this machine: the server spawned
+//   directly (no cmd or PowerShell, in the helper's own group: not detached), after the helper joined a job object (a
+//   job here: the server's tree by its parent PIDs), piayn's own environment by Windows' rules; a batch file never
+//   started; its end (`k`: the server alone first; the channel, the heartbeat, its own exit: the job's end); without a
+//   job the run mode's D374 tracker and kill; which (cmd's order, .com .exe .bat .cmd) and pin (exec: .exe .com) by
+//   Windows' rules;
 // - the client: a hostile helper's frames end the run as closed (never trusted).
 // Run: bun test tests/ssh-helper-mcp.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encodeFrame, jsonFrame, syncLine } from "../src/ssh/frames.ts";
 import {
   buildRemoteHelper, ensureHelper, helperCommand, HelperError, mcpCall, mcpPin, mcpPrep, mcpResolve, mcpSpawn, mcpSpawnParams, mcpStart, mcpWhich, newNonce,
   plainIp, reapRemote, type HelperBundle, type HelperHost, type HelperOpen, type McpEnd, type McpProc,
 } from "../src/ssh/helper-client.ts";
-import { checkMcpSpawn, runMcp } from "../src/ssh/remote-mcp.ts";
+import { checkMcpSpawn, mcpPinFiles, runMcp, winWhichFile } from "../src/ssh/remote-mcp.ts";
+import { hostFlavor } from "../src/ssh/remote-fs.ts";
+import type { WinJobOpen } from "../src/ssh/remote-winjob.ts";
 import { darwinAdapter, LINUX, windowsAdapter, type OsAdapter, type OsRun } from "../src/ssh/remote-os.ts";
 import type { RunIo } from "../src/ssh/remote-run.ts";
-import { endTree, parsePsMarked, parsePsTable, treeOf, type ProcTable, type TreeOs } from "../src/ssh/remote-tree.ts";
+import { endTree, linuxTree, parsePsMarked, parsePsTable, trackTree, treeOf, type ProcTable, type TreeOs, type TreeTracking } from "../src/ssh/remote-tree.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
@@ -437,7 +444,8 @@ function memIo() {
     frames: (f, end) => { sub = f; onEnd = end; },
   };
   const json = (type: string) => sent.filter((f) => f.type === type).map((f) => JSON.parse(dec(f.payload)));
-  return { io, sent, finished, json, push: (type: string) => sub?.(type, new Uint8Array(0)), end: () => onEnd?.() };
+  const text = (type: string) => sent.filter((f) => f.type === type).map((f) => dec(f.payload)).join("");
+  return { io, sent, finished, json, text, push: (type: string, payload: Uint8Array = new Uint8Array(0)) => sub?.(type, payload), end: () => onEnd?.() };
 }
 const spawnIn = (argv: string[], home: string, extra: Record<string, unknown> = {}) => {
   const v = checkMcpSpawn({ op: "spawn", argv, cwd: { kind: "neutral", id: ID }, env: { PATH, HOME: home }, pin: [], nonce: newNonce(), serverId: SRV, ...extra });
@@ -532,17 +540,215 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
   });
 });
 
-describe("a Windows host (Stage 7.6h: the Windows spawn and its cleanup go here)", () => {
-  test("spawn refused: remote_unsupported {os: windows}, nothing started", async () => {
-    const home = join(tmp, "win");
-    mkdirSync(home, { recursive: true });
-    const win = windowsAdapter(() => ({ status: 1, stdout: "" }));
+describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in a job object, by a Windows adapter on this machine", () => {
+  const statOf = (pid: number) => { try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" "); } catch { return undefined; } };
+  /**
+   * A Windows host's adapter here: the run mode's D374 parts (startTime, track, killTree) recorded in `calls` and done
+   * the Linux way (the fallback without a job), no posix tree (the mcp mode must not use one).
+   */
+  const winOs = (calls: string[]): OsAdapter => ({
+    ...LINUX, name: "windows", tree: undefined, envSource: "process",
+    groupOf: (pid) => pid,
+    startTime: (pid) => { calls.push("startTime"); return LINUX.startTime(pid); },
+    track: (_pid, start, every) => { calls.push(`track ${typeof start?.()} ${JSON.stringify(every)}`); return { stop: () => { calls.push("untrack"); }, seen: new Map() }; },
+    killTree: (pid, o) => {
+      calls.push(`killTree exited=${o?.exited} start=${typeof o?.start} tracked=${!!o?.tracked}`);
+      // (the run mode's walk below it while its handle is held)
+      const start = o?.exited !== true ? LINUX.startTime(pid) : undefined;
+      if (start) endTree(linuxTree, { leader: { pid, start } });
+    },
+  });
+  /**
+   * A job object as this machine can have one: from the server's start, its tree by the parent PIDs (a tracker every
+   * 50 ms remembers what was below it) and what carries its `nonce` (everything born in the job, here: they inherit the
+   * environment), ended at end(); every call recorded. `job: false` (why): none could be made.
+   */
+  const fakeJob = (calls: string[], o: { job?: boolean; why?: string; endFails?: boolean; nonce?: string; onOpen?: () => void; startMs?: number } = {}): WinJobOpen => async ({ helperPid }) => {
+    calls.push(`open ${helperPid === process.pid}`);
+    o.onOpen?.();
+    let leader: { pid: number; start: string } | undefined, tracking: TreeTracking | undefined;
+    return {
+      job: o.job ?? true, ...(o.why ? { why: o.why } : {}),
+      start: async (pid) => {
+        calls.push("start");
+        if (o.startMs) await Bun.sleep(o.startMs);
+        const start = LINUX.startTime(pid);
+        if (start) { leader = { pid, start }; tracking = trackTree(linuxTree, leader, { first: 50, every: 50, firstFor: 0, max: 64 }); }
+        return start;
+      },
+      end: async () => {
+        calls.push("end");
+        if (o.endFails) return undefined;
+        return endTree(linuxTree, { ...(leader ? { leader } : {}), ...(tracking ? { seen: tracking.seen } : {}), ...(o.nonce ? { nonce: o.nonce } : {}) }).killed;
+      },
+      close: () => { calls.push("close"); tracking?.stop(); },
+      drop: () => { calls.push("drop"); tracking?.stop(); },
+    };
+  };
+  const winHome = (name: string) => { const home = join(tmp, name); mkdirSync(home, { recursive: true }); return home; };
+  const sleeps = (n: string) => pidsOf(`/usr/bin/sleep 8${n}[0-9]\\.${TAG}`);
+  /** /bin/sh by an .exe's name: what a Windows host starts (winProgramName) */
+  let shExe = "";
+  const SH = () => {
+    if (!shExe) { const d = winHome("win-bin"); shExe = join(d, "sh.exe"); if (!existsSync(shExe)) symlinkSync("/bin/sh", shExe); }
+    return shExe;
+  };
+
+  test("spawned directly in the helper's own group after it joined the job: stdin and stdout both ways, piayn's own environment by Windows' rules, the pidfile {mcp, job}; its own exit: the job ends what is left", async () => {
+    const calls: string[] = [];
+    const home = winHome("win-run");
     const m = memIo();
-    await runMcp(spawnIn(["/bin/true"], home), m.io, win, home, {});
-    expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: false, error: { code: "remote_unsupported", message: "an MCP server on a Windows host is not supported yet", params: { os: "windows" } } }]);
-    expect(existsSync(join(home, ".cache", "piayn", SRV, "run"))).toBe(false);
+    const p = spawnIn([SH(), "-c", `/usr/bin/sleep 870.${TAG} & echo "pgid $(/usr/bin/cut -d' ' -f5 /proc/$$/stat)"; /usr/bin/env; read line; echo "got $line"`], home, { env: { Path: "C:\\Windows\\system32;.", PATH: "/usr/bin", NODE_PATH: "rel", SystemRoot: "C:\\Windows" } });
+    const run = runMcp(p, m.io, winOs(calls), home, { winJob: fakeJob(calls, { nonce: p.nonce }) });
+    await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
+    expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
+    const rec = JSON.parse(readFileSync(join(runDir(home), `${p.nonce}.json`), "utf8"));
+    expect([rec.mcp, rec.job, rec.pgid, typeof rec.start, rec.start === LINUX.startTime(rec.pid)]).toEqual([true, true, rec.pid, "string", true]);
+    await poll("its output", () => m.text(SSH_FRAME.stdout).includes("PIAYN_MCP_RUN="), { ms: 5000 });
+    // not detached: the helper's own process group (Windows has none; a new console would be another window)
+    expect(m.text(SSH_FRAME.stdout)).toContain(`pgid ${statOf(process.pid)![2]}\n`);
+    const env = m.text(SSH_FRAME.stdout).split("\n").filter((l) => /^[A-Za-z_]+=/.test(l));
+    // D389's rules: one PATH (its first spelling's, absolute entries), NoDefaultCurrentDirectoryInExePath, NODE_PATH's relative entry gone
+    expect(env.filter((l) => /^(path|PATH|Path)=/.test(l))).toEqual(["PATH="]);
+    expect([env.includes("NoDefaultCurrentDirectoryInExePath=1"), env.includes(`PIAYN_MCP_RUN=${p.nonce}`), env.some((l) => l.startsWith("NODE_PATH=")), env.includes("SystemRoot=C:\\Windows")]).toEqual([true, true, false, true]);
+    m.push(SSH_FRAME.stdin, enc("over stdin\n"));
+    await run;
+    expect(m.text(SSH_FRAME.stdout)).toContain("got over stdin\n");
+    expect(m.json(SSH_FRAME.exit)).toEqual([{ code: 0, signal: null }]);
+    // the job was there before the server, its start the server's; its own exit: the job's end took what it left
+    expect(calls).toEqual(["open true", "start", "end", "close"]);
+    await poll("what it left", () => sleeps("7").length === 0, { ms: 5000 });
+    expect(existsSync(join(runDir(home), `${p.nonce}.json`))).toBe(false);
   });
 
+  test("an .exe or .com only: a batch file Windows hands to cmd.exe (any case, a trailing dot or blank), a stream name, a name libuv would extend, a script — never started, and no job made for it", async () => {
+    const home = winHome("win-batch");
+    for (const name of ["srv.cmd", "SRV.BAT", "srv.cmd.", "srv.bat ", "srv.Cmd. .", "srv.exe:x", "srv.exe.", "srv", "srv.js"]) {
+      const f = join(home, name);
+      writeFileSync(f, "#!/bin/sh\necho ran\n");
+      chmodSync(f, 0o755);
+      const calls: string[] = [];
+      const m = memIo();
+      await runMcp(spawnIn([f], home), m.io, winOs(calls), home, { winJob: fakeJob(calls) });
+      expect([name, m.json(SSH_FRAME.ready)[0]?.error?.code, m.text(SSH_FRAME.stdout), calls]).toEqual([name, "spawn_failed", "", []]);
+    }
+    // the same file by its pin: what would run is checked, not only the name given
+    const real = join(home, "real.cmd"), link = join(home, "server");
+    writeFileSync(real, "#!/bin/sh\necho ran\n");
+    chmodSync(real, 0o755);
+    symlinkSync(real, link);
+    const [pin] = await mcpPin(h, [link]);
+    const m = memIo();
+    await runMcp(spawnIn([link], home, { pin: [pin] }), m.io, winOs([]), home, { winJob: fakeJob([]) });
+    expect(m.json(SSH_FRAME.ready)[0]?.error?.code).toBe("spawn_failed");
+  });
+
+  test("the end: `k` ends the server alone first (SIGTERM here, TerminateProcess there), the job the rest; the channel gone or the heartbeat lost: the job at once, read as SIGKILL", async () => {
+    const home = winHome("win-end");
+    const term = { calls: [] as string[], m: memIo() };
+    const tp = spawnIn([SH(), "-c", `/usr/bin/sleep 871.${TAG} & exec /usr/bin/sleep 600`], home);
+    const tRun = runMcp(tp, term.m.io, winOs(term.calls), home, { winJob: fakeJob(term.calls, { nonce: tp.nonce }) });
+    await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
+    term.m.push(SSH_FRAME.kill);
+    await tRun;
+    expect(term.m.json(SSH_FRAME.exit)).toEqual([{ code: null, signal: "SIGTERM" }]);
+    expect(term.calls).toEqual(["open true", "start", "end", "close"]);
+    await poll("its child", () => sleeps("7").length === 0, { ms: 5000 });
+    for (const [what, act, hooks] of [["the channel gone", (m: ReturnType<typeof memIo>) => m.end(), {}], ["the heartbeat lost", () => {}, { idleMs: 300 }]] as const) {
+      const calls: string[] = [];
+      const m = memIo();
+      const sp = spawnIn([SH(), "-c", `/usr/bin/sleep 872.${TAG} & exec /usr/bin/sleep 600`], home);
+      const r = runMcp(sp, m.io, winOs(calls), home, { winJob: fakeJob(calls, { nonce: sp.nonce }), ...hooks });
+      await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
+      act(m);
+      await r;
+      expect([what, m.json(SSH_FRAME.exit), calls[0], calls.filter((c) => c === "end").length > 0, calls.at(-1), sleeps("7")]).toEqual([what, [{ code: null, signal: "SIGKILL" }], "open true", true, "close", []]);
+    }
+  });
+
+  test("no job (a Constrained Language Mode, no PowerShell): the run mode's D374 end — its start from the process list, a tracker every second then every 15 s, killTree by the PID with its start; `k` at once (its tree walked while its handle is held)", async () => {
+    const home = winHome("win-nojob");
+    const track = `track string ${JSON.stringify({ first: 1000, firstFor: 10_000, every: 15_000 })}`;
+    for (const [what, act] of [["the channel gone", (m: ReturnType<typeof memIo>) => m.end()], ["`k`", (m: ReturnType<typeof memIo>) => m.push(SSH_FRAME.kill)]] as const) {
+      const calls: string[] = [];
+      const m = memIo();
+      const run = runMcp(spawnIn([SH(), "-c", `/usr/bin/sleep 873.${TAG} & exec /usr/bin/sleep 600`], home), m.io, winOs(calls), home, { winJob: fakeJob(calls, { job: false, why: "compile" }) });
+      await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
+      act(m);
+      await run;
+      expect([what, m.json(SSH_FRAME.exit), calls]).toEqual([what, [{ code: null, signal: "SIGKILL" }], [
+        "open true", "close", "startTime", track, "killTree exited=false start=string tracked=true", "killTree exited=true start=string tracked=true", "untrack",
+      ]]);
+      await poll("its child", () => sleeps("7").length === 0, { ms: 5000 });
+    }
+    // a job whose end answered nothing (its keeper silent): the server by node's handle (no new process: none may start
+    // in the job by then), the rest when the keeper goes at the helper's exit
+    const bad: string[] = [];
+    const mb = memIo();
+    const rb = runMcp(spawnIn([SH(), "-c", `exec /usr/bin/sleep 874.${TAG}`], home), mb.io, winOs(bad), home, { winJob: fakeJob(bad, { endFails: true }) });
+    await poll("ready", () => mb.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
+    mb.end();
+    await rb;
+    expect([mb.json(SSH_FRAME.exit), bad, sleeps("7")]).toEqual([[{ code: null, signal: "SIGKILL" }], ["open true", "start", "end", "end", "close"], []]);
+  });
+
+  test("the pin and the file again right before the spawn (the job took a while): a file changed meanwhile is refused, its job closed; a server that ended while its start time was asked records none (its PID may be another's)", async () => {
+    const home = winHome("win-recheck");
+    const srv = join(home, "srv.exe");
+    writeFileSync(srv, readFileSync("/bin/sh"));
+    chmodSync(srv, 0o755);
+    const [pin] = await mcpPin(h, [srv]);
+    const calls: string[] = [];
+    const m = memIo();
+    await runMcp(spawnIn([srv, "-c", `exec /usr/bin/sleep 876.${TAG}`], home, { pin: [pin] }), m.io, winOs(calls), home, { winJob: fakeJob(calls, { onOpen: () => appendFileSync(srv, "\n") }) });
+    expect([m.json(SSH_FRAME.ready)[0]?.error?.code, calls, sleeps("7")]).toEqual(["pin_changed", ["open true", "close"], []]);
+    const race = memIo();
+    let recorded: any;
+    const io: RunIo = { ...race.io, send: (type, payload) => { if (type === SSH_FRAME.ready) recorded = JSON.parse(readFileSync(join(runDir(home), readdirSync(runDir(home)).find((f) => f.endsWith(".json"))!), "utf8")); return race.io.send(type, payload); } };
+    await runMcp(spawnIn([SH(), "-c", "exit 0"], home), io, winOs([]), home, { winJob: fakeJob([], { startMs: 300 }) });
+    expect([race.json(SSH_FRAME.exit), recorded?.start, typeof recorded?.pid]).toEqual([[{ code: 0, signal: null }], null, "number"]);
+  });
+
+  test("the helper itself: the keeper never closed while it runs; at the exit, after the helper's own listener, it is dropped (its handle closes: what is left in the job ends)", async () => {
+    const home = winHome("win-helper");
+    const before = process.listeners("exit").length;
+    const calls: string[] = [];
+    const m = memIo();
+    await runMcp(spawnIn([SH(), "-c", "exit 0"], home), m.io, winOs(calls), home, { winJob: fakeJob(calls), helper: true });
+    expect([m.json(SSH_FRAME.exit), calls]).toEqual([[{ code: 0, signal: null }], ["open true", "start", "end"]]);
+    const added = process.listeners("exit").slice(before);
+    expect(added.length).toBe(1); // (the run's own onExit is gone: only drop is left, for the process's exit)
+    process.removeListener("exit", added[0]!);
+    (added[0] as () => void)();
+    expect(calls.at(-1)).toBe("drop");
+  });
+
+  test("which by cmd's order (each PATH entry's name as it is when it has an extension, then .com .exe .bat .cmd; absolute entries only); pin's exec by the file's kind there", async () => {
+    const files = new Set(["C:\\a\\npx.cmd", "C:\\b\\npx.exe", "C:\\a\\node.exe", "C:\\a\\node.com", "C:\\a\\tool.bat", "C:\\c\\x.y.cmd", "C:\\d\\srv", "C:\\d\\srv.exe", "C:\\e\\x.y"]);
+    const asked: string[] = [];
+    const at = (name: string, path: string) => { asked.length = 0; return winWhichFile(name, path, (f) => { asked.push(f); return files.has(f); }); };
+    expect([at("npx", "C:\\a;C:\\b"), at("npx", "C:\\b;C:\\a"), at("node", "C:\\a"), at("tool", "C:\\a"), at("x.y", "C:\\c;C:\\e")]).toEqual(["C:\\a\\npx.cmd", "C:\\b\\npx.exe", "C:\\a\\node.com", "C:\\a\\tool.bat", "C:\\c\\x.y.cmd"]);
+    expect([at("npx", ".;rel;\\x;C:rel"), asked]).toEqual([undefined, []]); // (no relative entry, no drive-relative one)
+    at("x.y", "C:\\e");
+    expect(asked).toEqual(["C:\\e\\x.y"]); // (found as it is first)
+    at("srv", "C:\\z");
+    expect(asked).toEqual(["C:\\z\\srv.com", "C:\\z\\srv.exe", "C:\\z\\srv.bat", "C:\\z\\srv.cmd"]);
+    at("node.exe", "C:\\z");
+    expect(asked).toEqual(["C:\\z\\node.exe"]); // (one of the four as it is only: never node.exe.com)
+    // an absolute name the same way in its own folder (one without an extension is never run as it is: libuv's rule)
+    expect([at("C:\\d\\srv", ""), at("C:\\d\\srv.exe", ""), at("C:\\d\\nope", ""), at("sub\\x", "C:\\a"), at("C:x", "C:\\a")]).toEqual(["C:\\d\\srv.exe", "C:\\d\\srv.exe", undefined, undefined, undefined]);
+    // the program in the params: a drive's or a UNC path, or a bare name — never "\x" (the folder's drive) or "C:x" (that drive's folder)
+    const spawnOf = (argv0: string) => checkMcpSpawn({ op: "spawn", argv: [argv0], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV }, hostFlavor("win32")).ok;
+    expect(["C:\\x\\srv.exe", "\\\\fs\\share\\srv.exe", "srv", "\\x\\srv.exe", "C:srv.exe", "/x/srv", "sub\\srv.exe"].map(spawnOf)).toEqual([true, true, true, false, false, false, false]);
+    const d = winHome("win-pin");
+    const kinds = ["srv.exe", "data.json", "run.CMD", "old.COM", "s.ps1", "lib.dll", "state.db", "a.jar"];
+    for (const n of kinds) writeFileSync(join(d, n), "x");
+    // (what runs or is loaded by its kind; data — a database the server writes — is not pinned)
+    expect(mcpPinFiles(kinds.map((n) => join(d, n)), hostFlavor("win32")).map((x) => x!.exec)).toEqual([true, false, true, true, true, true, false, true]);
+  });
+});
+
+describe("the spawn params", () => {
   test("the params as the helper checks them", () => {
     const ok = { op: "spawn", argv: ["/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV };
     expect(checkMcpSpawn(ok)).toMatchObject({ ok: true, value: { termMs: SSH_MCP_LIMITS.termMs.default } });

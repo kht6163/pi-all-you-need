@@ -22,7 +22,7 @@
 //   survives: the documented remaining risk.
 import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { absolutePathEntries, absoluteWin32PathEntries, ownCommandEnv } from "../search-path.ts";
+import { absolutePathEntries, absoluteWin32PathEntries, envPath, ownCommandEnv } from "../search-path.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import { SSH_FRAME, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
 import { hostFlavor, rootState } from "./remote-fs.ts";
@@ -129,11 +129,7 @@ const win32File = (p: string) => {
   try { return !statSync(p).isDirectory(); } catch { return true; }
 };
 /** The environment's PATH (Windows: any spelling, the first of them in sort order — node keeps that one for the child). */
-function pathOf(env: Record<string, string | undefined>, win: boolean): string | undefined {
-  if (!win) return typeof env.PATH === "string" ? env.PATH : undefined;
-  const k = Object.keys(env).filter((x) => x.toUpperCase() === "PATH").sort()[0];
-  return k === undefined ? undefined : env[k];
-}
+export const pathOf = envPath;
 
 /**
  * (Stage 6.9r, D373) The file a run starts for argv[0], or undefined: none. A name with a folder in it (posix "/";

@@ -241,7 +241,9 @@ function envDump() {
  * everything it started too (src/ssh/remote-tree.ts endTree: its group while the leader is itself, what the tracker saw
  * and recorded in `desc` that is still itself, and what carries its nonce) — counted when anything of it was there;
  * one of another boot (its start times count from that boot: they may name other processes now) only removed; one the
- * process table could not be read for kept for the next reap.
+ * process table could not be read for kept for the next reap. (Stage 7.6h, D401) A Windows host's ({mcp: true, job}):
+ * its job ended with its helper (the keeper's job handle closed: src/ssh/remote-winjob.ts); what a server without a job
+ * left goes as a run's (killTree by its PID with its start, D374).
  */
 export function reapDir(dir: string, os: OsAdapter, prefix = ""): { killed: number; removed: number } {
   let killed = 0, removed = 0;

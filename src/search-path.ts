@@ -54,6 +54,36 @@ export function absoluteWin32Path(d: string): boolean {
 }
 
 /**
+ * An environment's PATH (Windows: any spelling, the first of them in sort order — node keeps that one for the child; a
+ * Windows host's login environment spells it Path); none: `none`.
+ */
+export function envPath(env: Readonly<Record<string, string | undefined>>, win: boolean, none?: string): string | undefined {
+  if (!win) return typeof env.PATH === "string" ? env.PATH : none;
+  const k = Object.keys(env).filter((x) => x.toUpperCase() === "PATH").sort()[0];
+  return k === undefined ? none : env[k];
+}
+
+/**
+ * (Stage 7.6h, D401) A program file Windows does not start as it is: a .bat or .cmd (CreateProcess hands one that is no
+ * executable image to cmd.exe, which reads its command line by its own rules — BatBadBut, CVE-2024-27980: node refuses
+ * to spawn one without a shell), compared as Windows opens a name (any case, trailing dots and blanks dropped; an 8.3
+ * short name keeps its first three letters: NPX~1.CMD), or a name with a stream (":" past the drive). Any separator.
+ */
+export function winBatchFile(path: string): boolean {
+  const name = path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1).replace(/[. ]+$/, "");
+  return name.includes(":") || /\.(?:bat|cmd)$/i.test(name);
+}
+/**
+ * (Stage 7.6h, D401; the review's allowlist) A file a Windows host starts as it is: its name ends in .exe or .com —
+ * nothing cmd.exe reads (winBatchFile), no name libuv extends (one without an extension: it tries name.com and
+ * name.exe, never the name itself), no trailing dot or blank, no stream.
+ */
+export function winProgramName(path: string): boolean {
+  const name = path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1);
+  return /^[^:]*\.(?:exe|com)$/i.test(name);
+}
+
+/**
  * (Stage 7.1m, D380) A posix PATH when the environment has none or none of its entries is absolute: node's default.
  * Never an empty PATH (one empty entry: the folder a command runs in) nor none at all (bash's built-in default ends in
  * "."; dash's and the others' differ).

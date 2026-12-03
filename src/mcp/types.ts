@@ -53,9 +53,10 @@ export const MCP_SCOPES = ["global", "host", "project"] as const satisfies reado
 export type McpRemote = { hostId: string; dest: string };
 /**
  * (wave 7.6, D401 as the user turned it, 2026-12-03) The host platforms a remote stdio server runs on; another one is
- * the config state remote_unsupported {what: <os>}. Stage 7.6h adds "windows" here when its spawn lands.
+ * the config state remote_unsupported {what: <os>}. (Stage 7.6h) Windows too: the helper spawns it directly in a job
+ * object (src/ssh/remote-mcp.ts, src/ssh/remote-winjob.ts).
  */
-export const MCP_REMOTE_STDIO_OS: readonly string[] = ["linux", "darwin"];
+export const MCP_REMOTE_STDIO_OS: readonly string[] = ["linux", "darwin", "windows"];
 export type McpTransport = "stdio" | "http";
 /** The address class an http server's origin resolved to, fixed when it is saved or approved (§4.2). */
 export type McpNet = "public" | "loopback" | "tailnet" | "private";

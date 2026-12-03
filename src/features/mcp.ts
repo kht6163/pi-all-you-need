@@ -40,7 +40,7 @@ import {
 } from "../mcp/config.ts";
 import { mcpPaths, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
-import { pinnedOf, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, writeRemotePin } from "../mcp/remote-env.ts";
+import { pinnedOf, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
 import { MCP_ERRORS, MCP_ID, MCP_LIMITS, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
@@ -250,7 +250,13 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const mh = mcpHostOf(hostId, { interactive: true });
     if (typeof mh?.which !== "function") return undefined; // (no MCP side with the stdio ops: in-process tests' fakes)
     let found: Record<string, string | null>;
-    try { found = await mh.which(names); } catch (e) { throw sshRefusal(e); } // (a host's code: 409)
+    let win = false;
+    try {
+      found = await mh.which(names);
+      win = typeof mh.info === "function" && (await mh.info()).platform?.os === "windows";
+    } catch (e) { throw sshRefusal(e); } // (a host's code: 409)
+    // (Stage 7.6h, D401) a Windows host: no batch file is started there; npm's npx.cmd is what it runs (node, npx-cli.js)
+    if (win) { try { return await windowsResolved(l as LaunchSpec, found, (n) => mh.which(n)); } catch (e) { throw sshRefusal(e); } }
     if (l.kind === "command") {
       const c = found[names[0]!];
       if (!c) throw refuse("mcp_bad_command", `${String(l.command).slice(0, 200)} is not a program on the SSH host's PATH`);
@@ -277,10 +283,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     let files: ReturnType<typeof pinnedOf>;
     try {
       const prep = await mh.prep(s.id);
+      // (Stage 7.6h) a Windows host's paths and its node-run scripts by its platform
+      const win = typeof mh.info === "function" && (await mh.info()).platform?.os === "windows";
       const cwd = s.stdio!.cwd === "project" && project ? project : prep.cwd!;
-      const paths = remotePinPaths(s, project, cwd);
+      const paths = remotePinPaths(s, project, cwd, win);
       if (!paths.length) throw refuse("mcp_runtime_missing", "the program's path on the SSH host is not known", { runtime: runtimeOf(s) });
-      files = pinnedOf(s, await mh.pin(paths, { optional: true }));
+      files = pinnedOf(s, await mh.pin(paths, { optional: true }), win);
     } catch (e) { throw sshRefusal(e, runtimeOf(s)); }
     writeRemotePin(mp, s, hash, files); // (this computer's own write: its error is not the host's)
   };

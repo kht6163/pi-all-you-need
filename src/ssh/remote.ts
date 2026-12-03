@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV } from "../git-safe.ts";
 import { pathsOf } from "../path-flavor.ts";
+import { envPath } from "../search-path.ts";
 import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
 import { ProjectError, type Project } from "../projects.ts";
 import type { LongProc, RunOptions, RunResult } from "../project-runner.ts";
@@ -660,7 +661,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const at = () => helperHost(hostId, mo.interactive === true);
       return {
         info: async () => (await at()).i,
-        which: async (names) => { const { h, i } = await at(); return mcpWhich(h, names, i.env.PATH ?? ""); },
+        // (Stage 7.6h) a Windows host's login environment spells it Path (any spelling: node's first in sort order)
+        which: async (names) => { const { h, i } = await at(); return mcpWhich(h, names, envPath(i.env, i.family !== "posix", "")!); },
         pin: (async (paths: readonly string[], po?: { optional: true }) => (po?.optional ? mcpPin((await at()).h, paths, po) : mcpPin((await at()).h, paths))) as McpHost["pin"],
         resolve: async (name) => mcpResolve((await at()).h, name),
         prep: async (id) => {
