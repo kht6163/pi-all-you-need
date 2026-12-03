@@ -4,7 +4,7 @@
 // have them ("/model provider/id"). The step sets the model catalogue and the session's model in the page (the e2e
 // server's stub has no reasoning models) and sends nothing; the composer is emptied and the catalogue reloaded after.
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValue, type E2EStep } from "../helpers/e2e.ts";
 
 const ROWS = [
   { provider: "alpha", providerName: "Alpha", id: "deep", name: "Alpha Deep", reasoning: true, thinkingLevels: ["off", "low", "medium", "high"] },
@@ -30,7 +30,7 @@ export default [
         modelRows = ${JSON.stringify(ROWS)}; modelsAt = Date.now();
         sessionInfo = { ...sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: false };
       })()`);
-      const type = async (s: string) => { await page.eval(`(() => { const t = document.getElementById("text"); t.value = ""; t.focus(); })()`); await page.send("Input.insertText", { text: s }); };
+      const type = async (s: string) => { await page.eval(setValue("#text", "", { focus: true })); await page.send("Input.insertText", { text: s }); };
       try {
         await use(`{ provider: "alpha", modelId: "deep" }`, "high");
         await type("/thinking ");
@@ -62,7 +62,7 @@ export default [
         await page.key("Tab", "Tab", 9);
         await page.until(`document.getElementById("text").value === "/model alpha/deep"`, "Tab filled /model");
       } finally {
-        await page.eval(`(() => { const t = document.getElementById("text"); t.value = ""; closeCommands(); modelsAt = 0; refreshSessionModel(); })()`);
+        await page.eval(`(() => { ${setValue("#text", "")}; closeCommands(); modelsAt = 0; refreshSessionModel(); })()`);
       }
       expect(page.errors).toEqual([]);
     },

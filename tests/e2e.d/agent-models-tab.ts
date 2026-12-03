@@ -9,7 +9,7 @@
 // 44 x 44; at 760 px every tab name is whole (the bar scrolls). The server's list is empty again at the end (later
 // modules see none). No refused request from the page.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, setValue, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const STUB = "piayn-stub/stub";
 const ROW = `document.querySelector('#sml-list input[name="sml-model"][value="${STUB}"]')`;
@@ -37,7 +37,7 @@ export default [
       expect(await page.eval(`[document.querySelector("#st-tab-agent-models span").textContent, document.getElementById("sml-badge").hidden, document.getElementById("sml-count").textContent, document.getElementById("sml-empty").hidden, document.getElementById("sml-chips").hidden, document.getElementById("sml-list").hidden, document.getElementById("sml-pin").hidden]`))
         .toEqual([await tr(page, "settings.agent-models"), true, "0 / 50", false, true, true, true]);
       // search: the rows show; check the stub model: a chip at once, saved, the badge counts it, the row says Allowed
-      await page.eval(`(() => { const q = document.getElementById("sml-q"); q.focus(); q.value = "stub"; q.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#sml-q", "stub", { focus: true }));
       await page.until(`!document.getElementById("sml-list").hidden && !!${ROW}`, "the matching rows");
       await page.eval(`${ROW}.click()`);
       await page.until(`JSON.stringify(${chips}) === ${JSON.stringify(JSON.stringify([STUB]))}`, "the chip at once");
@@ -46,7 +46,7 @@ export default [
       expect(await page.eval(`[document.getElementById("sml-badge").hidden, document.getElementById("sml-badge").textContent, document.getElementById("sml-badge-sr").textContent, document.getElementById("st-tab-agent-models").getAttribute("aria-describedby"), document.getElementById("sml-count").textContent, document.getElementById("sml-empty").hidden, document.querySelector("#sml-chips .sml-chip-sub").textContent === ${ROW}.closest(".pv-group").querySelector(".pv-group-h").textContent]`))
         .toEqual([false, "1", await tr(page, "sml.badge", { count: 1 }), "sml-badge-sr", "1 / 50", true, true]); // (the chip's second line: its provider's name)
       // the search cleared: the rows go; "Show all models" brings every one
-      await page.eval(`(() => { const q = document.getElementById("sml-q"); q.value = ""; q.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#sml-q", ""));
       await page.until(`document.getElementById("sml-list").hidden`, "no rows without a search");
       await page.eval(`document.getElementById("sml-all").click()`);
       await page.until(`!document.getElementById("sml-list").hidden && document.getElementById("sml-all").getAttribute("aria-expanded") === "true" && document.querySelectorAll("#sml-list input").length > 1`, "every row shown");
@@ -131,7 +131,7 @@ export default [
         expect(await page.eval(`(() => { const b = document.getElementById("sml-badge"); return [getComputedStyle(b).fontSize, b.getBoundingClientRect().width > 8]; })()`)).toEqual(["11px", true]); // (the chosen tab shows its name and the number)
         await page.eval(`smlState = { ...smlState, list: [...smlState.list, "piayn-stub/" + "x".repeat(200)] }; smlRender()`);
         await page.until(`document.querySelectorAll("#sml-chips .sml-chip.gone").length === 1`, "the long gone chip drawn");
-        await page.eval(`(() => { const q = document.getElementById("sml-q"); q.value = "stub"; q.dispatchEvent(new Event("input")); })()`);
+        await page.eval(setValue("#sml-q", "stub"));
         await page.until(`!document.getElementById("sml-list").hidden && !!${ROW}`, "the rows");
         expect(await page.eval(fits("#st-agent-models .pv-col"))).toEqual([true, true, true, true, true]);
         // touch: the x 44 x 44
@@ -148,7 +148,7 @@ export default [
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
-        await page.eval(`(() => { const q = document.getElementById("sml-q"); q.value = ""; smlState = { ...smlState, list: smlState.list.filter((k) => !k.includes("xxxx")) }; smlRender(); })()`);
+        await page.eval(`(() => { ${setValue("#sml-q", "")}; smlState = { ...smlState, list: smlState.list.filter((k) => !k.includes("xxxx")) }; smlRender(); })()`);
         expect(await postFromPage(page, "/api/settings/subagent-models", { model: STUB, on: false })).toBe(200); // (none allowed again)
       }
       await page.until(`innerWidth > 899`, "the desktop width again");

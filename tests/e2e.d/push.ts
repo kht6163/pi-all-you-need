@@ -14,7 +14,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, shown, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValue, shown, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "../helpers/git-remote.ts";
 
 /** The loopback remote's port, chosen at load outside the kernel's ephemeral range (the server starts after the load). */
@@ -25,7 +25,7 @@ export const serverEnv = { PIAYN_GH: join(import.meta.dir, "..", "fixtures", "fa
 const visible = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 const act = (a: string) => `document.querySelector('#psh-body [data-psh-act="${a}"]')`;
 /** Types into the dialog's field as a person would (its input event). */
-const type = (v: string) => `(() => { const x = document.querySelector('#psh-body [data-ui-key="psh-retype"]'); x.focus(); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); })()`;
+const type = (v: string) => setValue('#psh-body [data-ui-key="psh-retype"]', v, { focus: true });
 let made: { sid: string; pid: string } | undefined;
 
 export default [

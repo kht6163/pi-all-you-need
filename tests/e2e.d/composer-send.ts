@@ -10,7 +10,7 @@
 // welcome). That PiP keeps the few messages the step sent it; the panel is closed at the end.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValue, type E2EStep } from "../helpers/e2e.ts";
 
 /**
  * Wraps the page's fetch for POST …/messages: each body's requestId goes to __e2eIds; with __e2eHold the request waits
@@ -28,7 +28,7 @@ const WRAP = `(() => {
   };
 })()`;
 const UNWRAP = `if (window.__e2eFetch) { window.fetch = window.__e2eFetch; for (const k of ["__e2eFetch", "__e2eIds", "__e2eDone", "__e2eGo", "__e2eHold", "__e2eLose"]) delete window[k]; }`;
-const type = (box: string, words: string) => `(() => { const x = document.getElementById(${JSON.stringify(box)}); x.value = ${JSON.stringify(words)}; x.dispatchEvent(new Event("input")); })()`;
+const type = (box: string, words: string) => setValue(`#${box}`, words);
 const send = (form: string) => `document.getElementById(${JSON.stringify(form)}).requestSubmit()`;
 const free = `!document.getElementById("form").hasAttribute("data-sending") && !sending`;
 /** Session `sid`'s user messages (the server's own transcript) with exactly `words`. */

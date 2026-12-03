@@ -20,7 +20,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { freshSession, leave, postFromPage, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, postFromPage, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { client } from "../helpers/http.ts";
 import { FAKE_MCP, fakeMcpHttp, MCP_TEST_BUN } from "../helpers/mcp.ts";
 import { poll } from "../helpers/poll.ts";
@@ -34,7 +34,7 @@ const made: { home?: string; hostId?: string; pid?: string; sid?: string; stdio?
 
 const q = (sel: string) => `document.querySelector(${JSON.stringify(sel)})`;
 const cardOf = (id: string) => `document.querySelector('#smc-list [data-mcp-id="${id}"]')`;
-const type = (sel: string, v: string) => `(() => { const n = ${q(sel)}; n.focus(); n.value = ${JSON.stringify(v)}; n.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+const type = (sel: string, v: string) => setValueAt(q(sel), v, { focus: true });
 /** The fake ssh's calls (its log: one JSON line each). */
 const fakeCalls = (): any[] => (existsSync(join(FAKE_DIR, "log")) ? readFileSync(join(FAKE_DIR, "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 const need = (v: string | undefined, what: string): string => { if (!v) throw new Error(`no ${what} (an earlier step failed)`); return v; };

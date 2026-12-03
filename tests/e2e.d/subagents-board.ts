@@ -6,7 +6,7 @@
 // subagent's session (the board closes), and so does Enter on a square. At 390 px it is one column filling the screen, nothing wider than it.
 // Stage 5.6b (D291): it is Running now's second tab (#rn-board, data-tab subagents): the tabs, their counts, one layer.
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValueAt, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const altB = async (ctx: E2ECtx) => {
   for (const type of ["keyDown", "keyUp"]) await ctx.page.send("Input.dispatchKeyEvent", { type, key: "b", code: "KeyB", modifiers: 1, windowsVirtualKeyCode: 66, nativeVirtualKeyCode: 66 });
@@ -53,7 +53,7 @@ export default [
       await page.until(`document.querySelector('#sb-summary .sb-filter[data-filter="all"]').getAttribute("aria-pressed") === "true" && !${cell(done)}.dataset.dim`, "all again");
       // the search: by what it was asked / does now
       const q = `document.querySelector('#sb-board [data-ui-key="sb-q"]')`;
-      await page.eval(`(() => { const q = ${q}; q.value = "sleep"; q.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValueAt(q, "sleep"));
       await page.until(`${cell(done)}.dataset.dim === "1" && !${cell(sleeper)}.dataset.dim`, "the search found the sleeping one");
       await page.eval(`(() => { const q = ${q}; q.focus(); })()`);
       await page.key("Escape", "Escape", 27); // (in the search with words: clears them, the board stays)

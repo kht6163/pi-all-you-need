@@ -4,13 +4,13 @@
 // row (the key's state, never the key, which is gone from the input), the models reach /api/models, the built-in list
 // has no row for it; Edit opens the form with the saved key kept; Remove (confirmed) empties the card.
 import { expect } from "bun:test";
-import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValueAt, tr, type E2EStep } from "../helpers/e2e.ts";
 import { fakeOpenAI } from "../helpers/fake-openai.ts";
 
 const KEY = "sk-e2e-endpoint-key-0123456789abcdef";
 const CARD = `document.getElementById("ep-card")`;
 const input = (key: string) => `${CARD}.querySelector('input[data-ui-key="${key}"]')`;
-const type = (key: string, v: string) => `(() => { const n = ${input(key)}; n.value = ${JSON.stringify(v)}; n.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+const type = (key: string, v: string) => setValueAt(input(key), v);
 
 export default [
   {

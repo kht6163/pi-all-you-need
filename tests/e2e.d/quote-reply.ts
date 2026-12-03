@@ -8,7 +8,7 @@
 // order and its card shows two; while it is on its way (the POST held) the x and "Remove all" are disabled.
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, leave, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, postFromPage, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const OFFER = `document.querySelector(".qr-offer")`;
 const STRIP = `document.querySelector(".qr-strips")`; // (Stage 5.0t: the strips' box, hidden with none)
@@ -139,7 +139,7 @@ export default [
       // on its way (the POST held): the x and "Remove all" disabled; once taken, both leave and the card shows two blocks
       const hold = await holdRequests(page, `*/api/sessions/${sid}/messages*`);
       try {
-        await page.eval(`(() => { const x = document.getElementById("text"); x.value = "both?"; x.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("form").requestSubmit(); })()`);
+        await page.eval(`(() => { ${setValue("#text", "both?")}; document.getElementById("form").requestSubmit(); })()`);
         await hold.paused();
         await page.until(`${STRIPS}.length === 2 && ${STRIPS}.every((s) => s.querySelector(".qr-remove").disabled) && document.querySelector(".qr-clear").disabled`, "disabled while it goes");
         await page.eval(`${STRIPS}[0].querySelector(".qr-remove").click()`);

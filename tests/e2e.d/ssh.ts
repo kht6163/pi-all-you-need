@@ -22,7 +22,7 @@ import { expect } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { removedAtEnd } from "../helpers/env.ts";
 import { fakeSsh, sshEnv } from "../helpers/ssh.ts";
 
@@ -54,7 +54,7 @@ const q = (sel: string) => `document.querySelector(${JSON.stringify(sel)})`;
 const visible = (sel: string) => `(() => { const n = ${q(sel)}; return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 const card = (id: string) => `document.querySelector('#ssh-list [data-ssh-id="${id}"]')`;
 const statusText = (id: string) => `((${card(id)} || document).querySelector(".ssh-status-text") || {}).textContent`;
-const type = (sel: string, v: string) => `(() => { const n = ${q(sel)}; n.focus(); n.value = ${JSON.stringify(v)}; n.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+const type = (sel: string, v: string) => setValueAt(q(sel), v, { focus: true });
 async function hostsOf(ctx: E2ECtx): Promise<any[]> {
   return ((await (await fetch(`${ctx.fragSrv.base}/api/ssh`)).json()) as any).hosts ?? [];
 }

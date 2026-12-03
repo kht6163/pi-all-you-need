@@ -8,14 +8,14 @@
 // the cards count down (the value moves); with every schedule paused the chip says so and counts nothing. (Stage 5.5p,
 // D289) Tab stays in the sheet, as in the other sheets over the app.
 import { expect } from "bun:test";
-import { freshSession, layers, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("sched-sheet").hidden`;
 const card = (id: string) => `document.querySelector('#sch-list .sch-card[data-id="${id}"]')`;
 const editor = `document.querySelector("#sch-list .sch-editing")`;
 let sid = "";
 /** Type into a field of the sheet (its value, then the input event its handler reads). */
-const type = (sel: string, value: string) => `(() => { const n = document.querySelector(${JSON.stringify(sel)}); n.value = ${JSON.stringify(value)}; n.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`;
+const type = (sel: string, value: string) => setValue(sel, value);
 const schedules = async (base: string) => ((await (await fetch(`${base}/api/sessions/${sid}/state`)).json()) as { schedules?: any[] }).schedules ?? [];
 
 export default [

@@ -20,7 +20,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, leave, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { designNodes, kiwiFile } from "../helpers/fig.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
@@ -188,7 +188,7 @@ export default [
         await page.eval(`document.querySelector('#dss [data-ui-key="dss-mode:dark"]').click()`);
         await page.until(`${view}.dataset.mode === "dark" && ${field("dark|color.brand")}.value === "#ff0000"`, "dark shows the edited default");
         // (the native color input: its text field follows it)
-        await page.eval(`(() => { const p = document.querySelector('#dss [data-token="color.brand"] input[type=color]'); p.value = "#00ff00"; p.dispatchEvent(new Event("input", { bubbles: true })); p.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+        await page.eval(setValue('#dss [data-token="color.brand"] input[type=color]', "#00ff00", { events: ["input", "change"] }));
         await page.until(`${swatch("color.brand")} === "rgb(0, 255, 0)" && ${field("dark|color.brand")}.value === "#00ff00"`, "dark's own value");
         // 390 px: the bar and the fields fit
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -248,7 +248,7 @@ export default [
         await page.until(`document.getElementById("text").value === ${JSON.stringify(prompt)} && document.activeElement === document.getElementById("text")`, "the request in the composer");
         expect(prompt).toContain('design({action: "scan"})');
         expect(await page.eval(shown)).toBe(true); // (the canvas stays; the request waits in the box: not sent)
-        await page.eval(`(() => { const x = document.getElementById("text"); x.value = ""; x.dispatchEvent(new Event("input")); })()`);
+        await page.eval(setValue("#text", ""));
         // a system: Edit, Add token with a dark value of its own
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(TOKENS, null, 2)}\n`);

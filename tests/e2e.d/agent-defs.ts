@@ -6,13 +6,13 @@
 // editor does not scroll sideways and its bar stays in sight. The definition is deleted at the end (later modules see
 // none). No refused request from the page.
 import { expect } from "bun:test";
-import { freshSession, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValueAt, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const NAME = "e2e-rev";
 const col = `document.getElementById("sag-col")`;
 const card = `${col}.querySelector('.ag-card[data-agent="${NAME}"]')`;
 const key = (k: string) => `${col}.querySelector('[data-ui-key="${k}"]')`;
-const typeIn = (sel: string, v: string) => `(() => { const x = ${sel}; x.focus(); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); })()`;
+const typeIn = (sel: string, v: string) => setValueAt(sel, v, { focus: true });
 
 export default [
   {
@@ -35,7 +35,7 @@ export default [
       await page.eval(`${key("ag-toolset:read-only")}.click()`);
       await page.until(`${key("ag-toolset:read-only")}.getAttribute("aria-checked") === "true"`, "read-only chosen");
       await page.eval(`${key("ag-thinking:low")}.click()`);
-      await page.eval(`(() => { const x = ${key("ag-instructions")}; x.value = "Review. Say E2E-DEF."; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValueAt(key("ag-instructions"), "Review. Say E2E-DEF."));
       expect(await page.eval<string>(`${col}.querySelector(".ag-file-text").textContent`)).toBe(`---\nname: ${NAME}\ndescription: "an e2e reviewer"\nthinking: low\ntoolset: read-only\nuse: [subagent, team]\n---\nReview. Say E2E-DEF.\n`);
       await page.eval(`${key("ag-save")}.click()`);
       await page.until(`!!${card} && !${key("ag-name")}`, "the card in the list");

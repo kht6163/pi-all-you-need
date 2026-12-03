@@ -11,7 +11,7 @@
 import { expect } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValueAt, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<{ id: string; path: string }> {
   const base = ctx.fragSrv.base;
@@ -72,7 +72,7 @@ export default [
       expect(m.sub.length).toBeGreaterThan(0);
       // the search: only the matching design's card; Esc clears it (the list stays); ArrowDown from the search: the first stop
       const q = `document.querySelector('#all-designs [data-ui-key="ad-q"]')`;
-      await p.eval(`(() => { const q = ${q}; q.value = "ad-e2e-beta"; q.dispatchEvent(new Event("input")); })()`);
+      await p.eval(setValueAt(q, "ad-e2e-beta"));
       await p.until(`${group(second)} && !${group(first)}`, "the search kept the beta design");
       await p.key("Escape", "Escape", 27);
       await p.until(`${listShown} && ${q}.value === "" && ${group(first)} && ${group(second)}`, "Esc cleared the search");

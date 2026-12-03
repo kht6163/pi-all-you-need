@@ -6,7 +6,7 @@
 // submit while the message before is still on its way is not sent and says so (the POST held with holdRequests).
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const BTN = (mode: string) => `document.querySelector('#queue-bar [data-mode="${mode}"]')`;
 // a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types
@@ -100,7 +100,7 @@ export default [
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "fix the title", whenBusy: "followUp", requestId: `e2e-${sid}-edit`, attachments: [{ name: "shot.png", display: "shot.png" }] })).toBe(202);
       const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title")`;
       await page.until(Q, "queued");
-      await page.eval(`(() => { const x = document.getElementById("text"); x.value = "typed meanwhile"; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#text", "typed meanwhile"));
       await page.eval(`${Q}.querySelector(".q-more").click()`);
       await page.until(`${Q}.querySelector(".q-actions .q-edit")`, "the row with Edit");
       expect(await page.eval<string>(`${Q}.querySelector(".q-actions").firstElementChild.textContent`)).toBe(await tr(page, "queue.edit")); // first
@@ -128,7 +128,7 @@ export default [
       await page.until(WORKING, "working");
       await page.eval(`${BTN("steer")}.click()`);
       const key = async (text: string, modifiers: number) => {
-        await page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(text)}; x.dispatchEvent(new Event("input")); x.focus(); })()`);
+        await page.eval(`(() => { ${setValue("#text", text)}; document.getElementById("text").focus(); })()`);
         await press(page, modifiers);
       };
       const Q = (text: string) => `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === ${JSON.stringify(text)})`;
@@ -178,7 +178,7 @@ export default [
       const bubble = (text: string) => `[...document.querySelectorAll("#col .msg-user .bubble")].some((n) => n.textContent === ${JSON.stringify(text)})`;
       const answered = (text: string) => `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(text)}))`;
       const type = (text: string) => page.send("Input.insertText", { text });
-      await page.eval(`(() => { const x = document.getElementById("text"); x.value = ""; x.dispatchEvent(new Event("input")); x.focus(); })()`);
+      await page.eval(`(() => { ${setValue("#text", "")}; document.getElementById("text").focus(); })()`);
       await type("line one");
       await press(page, 0, "\r"); // a real Enter: the textarea's own new line
       await press(page, SHIFT, "\r");

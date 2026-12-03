@@ -58,8 +58,23 @@ export async function headMenu(p: Page): Promise<void> {
   await p.eval(`document.querySelector("#sessions .proj-more").click()`);
   await p.until(`!document.getElementById("project-head-menu").hidden && ${layers(1)}`, "the project header menu");
 }
+/** What setValue does besides the value: focus the field first; the event(s) it fires after (default "input"). */
+export type SetValueOpts = { focus?: boolean; events?: readonly ("input" | "change")[] };
+/**
+ * (Stage 8.1i, D416) A page expression that puts `value` in the field `el` (a page expression giving the input,
+ * textarea or select) as typing or picking does, whatever runtime draws it: the native `value` setter of the element's
+ * prototype chain (React's controlled input wraps the element's own `value`, so `el.value = v` never reaches its
+ * onChange), then the events, bubbling (React listens at its root). Evaluates to true; throws naming `el` when it gives
+ * nothing. A step never assigns `.value` itself (tests/lint-e2e-internals.test.ts).
+ */
+export function setValueAt(el: string, value: string, o: SetValueOpts = {}): string {
+  const events = o.events ?? ["input"];
+  return `((n, v) => { if (!n) throw new Error(${JSON.stringify(`setValue: no element at ${el}`)}); ${o.focus ? "n.focus(); " : ""}let p = Object.getPrototypeOf(n), d; while (p && !(d = Object.getOwnPropertyDescriptor(p, "value"))) p = Object.getPrototypeOf(p); d.set.call(n, v); for (const e of ${JSON.stringify(events)}) n.dispatchEvent(new Event(e, { bubbles: true })); return true; })(${el}, ${JSON.stringify(value)})`;
+}
+/** setValueAt for the first element matching the CSS selector `sel`. */
+export const setValue = (sel: string, value: string, o: SetValueOpts = {}) => setValueAt(`document.querySelector(${JSON.stringify(sel)})`, value, o);
 /** The composer: set the text, fire input, submit the form. */
-export const submit = (p: Page, v: string) => p.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+export const submit = (p: Page, v: string) => p.eval(`(() => { ${setValue("#text", v)}; document.getElementById("form").requestSubmit(); })()`);
 /** PiaynI18n.t in the page (the page's language). */
 export const tr = (p: Page, key: string, params?: object) => p.eval<string>(`PiaynI18n.t(${JSON.stringify(key)}${params ? `, ${JSON.stringify(params)}` : ""})`);
 /**

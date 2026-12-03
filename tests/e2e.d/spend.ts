@@ -18,7 +18,7 @@
 // the switch from that tab's list, so the session menu's Usage entry stays hidden after Settings closes. A step that
 // turns the switch off puts it back in a finally that keeps the step's own failure the one reported, then checks it.
 import { expect } from "bun:test";
-import { freshSession, layers, leave, menuActs, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, menuActs, setValue, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const visible = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 let sid = "";
@@ -194,7 +194,7 @@ export default [
         // the dialog: Set a tiny limit -> the chip is "over", the button is Raise with a value prefilled
         await submit(page, "/spend");
         await page.until(`${visible("spend-dialog")} && !!document.getElementById("spd-limit")`, "the dialog's limit field");
-        await page.eval(`(() => { const i = document.getElementById("spd-limit"); i.focus(); i.value = "1"; i.dispatchEvent(new Event("input")); })()`);
+        await page.eval(setValue("#spd-limit", "1", { focus: true }));
         await page.eval(`document.querySelector('#spd-body [data-ssp-key="dlg-set"]').click()`);
         await page.until(`${chip} === "session:over" && document.querySelector('#spd-body [data-ssp-key="dlg-set"]').textContent === PiaynI18n.t("spend.limit.raise") && document.getElementById("spd-limit").value !== "" && !!document.querySelector('#spd-body [data-ssp-key="dlg-none"]')`, "over: the chip, Raise prefilled");
         expect(await page.eval(`document.querySelector("#spd-body .spd-lmsg").textContent`)).toBe(await page.eval(`PiaynI18n.t("spend.limit.saved", { limit: 1 })`));
@@ -225,7 +225,7 @@ export default [
         await page.until(`!document.getElementById("settings").hidden`, "settings open");
         await page.eval(`document.getElementById("st-tab-spend").click()`);
         await page.until(`!!document.getElementById("ssp-daily") && !!document.querySelector('#ssp-body [data-ssp-key="daily-set"]')`, "the daily limit field");
-        await page.eval(`(() => { const i = document.getElementById("ssp-daily"); i.focus(); i.value = "1"; i.dispatchEvent(new Event("input")); })()`);
+        await page.eval(setValue("#ssp-daily", "1", { focus: true }));
         await page.eval(`document.querySelector('#ssp-body [data-ssp-key="daily-set"]').click()`);
         await page.until(`document.querySelector("#ssp-body .ssp-limits .ssp-lline") && document.querySelector("#ssp-body .ssp-limits .ssp-lline").dataset.level === "over" && document.getElementById("ssp-msg").textContent === PiaynI18n.t("spend.daily.saved", { limit: 1 }) && document.activeElement === document.getElementById("ssp-daily")`, "the daily limit set, over");
         await page.eval(`document.querySelector('#ssp-body [data-ssp-key="cache-exclude"]').click()`);

@@ -4,7 +4,7 @@
 // question and the call's card lists the answers. A second card at 390 px fits the screen and is declined. A third one
 // is left by writing in the chat instead.
 import { expect } from "bun:test";
-import { freshSession, leave, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, setValueAt, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const QUESTIONS = [
   { header: "Database", question: "Which database should the service use for its records?", options: [{ label: "Postgres", description: "One server" }, { label: "SQLite", description: "A file" }] },
@@ -41,7 +41,7 @@ export default [
       expect(await page.eval<boolean>(`${send}.disabled`)).toBe(true); // the second question has no answer yet
       // several: two picks and own words
       await page.eval(`${OPT(1, "UI")}.click(); ${OPT(1, "API")}.click()`);
-      await page.eval(`(() => { const i = ${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input'); i.focus(); i.value = "and docs"; i.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValueAt(`${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input')`, "and docs", { focus: true }));
       expect(await page.eval<boolean>(`${send}.disabled`)).toBe(false);
       await page.eval(`${send}.click()`);
       await page.until(`!${CARD}`, "the card leaves", 15_000);
@@ -96,7 +96,7 @@ export default [
       await submit(page, ASK);
       await page.until(`${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 2`, "the card shows", 15_000);
       await page.eval(`${OPT(0, "Postgres")}.click(); ${OPT(1, "CLI")}.click()`);
-      await page.eval(`(() => { const i = ${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input'); i.focus(); i.value = "and the tests"; i.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValueAt(`${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input')`, "and the tests", { focus: true }));
       const kept = await page.eval<any>(KEPT);
       expect([kept?.v, Object.values(kept?.cards ?? {}).map((c: any) => [c.picked, c.other])]).toEqual([1, [[[["Postgres"], ["CLI"]], ["", "and the tests"]]]]);
       await page.eval(`window.__e2eAskReload = true`);

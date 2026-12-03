@@ -7,7 +7,7 @@
 // the top bar is one row and the composer's chip line waits too, so the log has 120 px or more at 360 x 320 (76 before);
 // at 390 x 844 both are as before.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
 
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
@@ -49,7 +49,7 @@ export default [
       await page.until(`busy && !sending`, "at work");
       for (const t of ["q1", "q2"]) expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: t, whenBusy: "followUp", requestId: `e2e-${sid}-${t}` })).toBe(202);
       await page.until(`document.querySelectorAll("#col .msg-user.queued").length === 2 && !document.getElementById("queue-row").hidden`, "two queued, the bar");
-      await page.eval(`(() => { const x = document.getElementById("text"); x.focus(); x.value = ${JSON.stringify(DRAFT)}; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#text", DRAFT, { focus: true }));
       try {
         await page.send("Emulation.setUserAgentOverride", { userAgent: UA });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -83,7 +83,7 @@ export default [
       expect([desk.field >= 190, desk.wrapped, desk.spread <= 4]).toEqual([true, [], true]);
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!busy`, "stopped");
-      await page.eval(`(() => { const x = document.getElementById("text"); x.value = ""; x.dispatchEvent(new Event("input")); x.blur(); })()`);
+      await page.eval(`(() => { ${setValue("#text", "")}; document.getElementById("text").blur(); })()`);
     },
   },
 ] satisfies E2EStep[];

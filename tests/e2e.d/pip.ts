@@ -39,7 +39,7 @@ import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { freshSession, layers, leave, postFromPage, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, setValue, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const pipOpen = `!document.getElementById("pip").hidden`;
 const pipClosed = `document.getElementById("pip").hidden`;
@@ -159,7 +159,7 @@ export default [
       // a suggestion fills the box; the send button sends what is typed
       await page.eval(`document.querySelector("#pip-log .pip-suggest").click()`);
       expect(await page.eval(`document.getElementById("pip-text").value`)).toBe(await tr(page, "pip.suggest.status"));
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "hello pip #${a} [Sess A](#${a})"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", `hello pip #${a} [Sess A](#${a})`)}; document.getElementById("pip-send").click(); })()`);
       await page.until(`[...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello pip")) && document.getElementById("pip-text").value === ""`, "PiP's answer in the window");
       // "[its title](#id)" (the form PiP's prompt and tools use) reads as the title, linked; a bare #id as itself
       expect(await page.eval(`[...document.querySelectorAll('#pip-log .pip-answer a.pip-ref[data-sid="${a}"]')].map((n) => n.textContent)`)).toEqual([`#${a}`, "Sess A"]);
@@ -218,7 +218,7 @@ export default [
       await page.until(`${pipOpen} && [...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello command")) && document.getElementById("text").value === ""`, "/pip opened the window and sent its text");
       // an answer's long code block: its fold and copy buttons work in the window (not only in the main log)
       const fence = ["code:", "```js", ...Array.from({ length: 60 }, (_, i) => `line ${i}`), "```"].join("\n");
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = ${JSON.stringify(fence)}; x.dispatchEvent(new Event("input")); document.getElementById("pip-form").requestSubmit(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", fence)}; document.getElementById("pip-form").requestSubmit(); })()`);
       await page.until(`document.querySelector("#pip-log .pip-answer .codeblock[data-fold=closed] .cb-fold") && document.getElementById("pip-stop").hidden`, "a folded code block in PiP's answer");
       await page.eval(`document.querySelector("#pip-log .codeblock .cb-fold").click()`);
       await page.until(`document.querySelector("#pip-log .codeblock").dataset.fold === "open"`, "unfolded by its button");
@@ -226,7 +226,7 @@ export default [
       const copied = [await tr(page, "code.copied"), await tr(page, "code.copyFailed")];
       await page.until(`${JSON.stringify(copied)}.includes(document.querySelector("#pip-log .codeblock .cb-copy span").textContent)`, "its copy button answered");
       // Stop: a long answer in PiP stops (long enough to be still streaming when Stop is pressed, on an idle machine too)
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "STUB_LONG:3000@400"; x.dispatchEvent(new Event("input")); document.getElementById("pip-form").requestSubmit(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", "STUB_LONG:3000@400")}; document.getElementById("pip-form").requestSubmit(); })()`);
       await page.until(`!document.getElementById("pip-stop").hidden && document.querySelector("#pip-log .pip-working")`, "PiP works: Stop and the working row");
       await page.eval(`document.getElementById("pip-stop").click()`);
       await page.until(`document.getElementById("pip-stop").hidden && !document.querySelector("#pip-log .pip-working")`, "PiP stopped");
@@ -241,7 +241,7 @@ export default [
       await page.eval(`document.getElementById("cf-ok").click()`);
       await page.until(`document.getElementById("confirm").hidden && ${resetNotes} === 1 && ${pipOpen}`, "a new context");
       // a session's ⋯ → Ask PiP about this: its #id in PiP's box, the focus there
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = ""; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#pip-text", ""));
       await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
       await page.until(`!document.getElementById("session-menu").hidden && document.querySelector('#session-menu [data-act="pip"]') && !document.querySelector('#session-menu [data-act="pip"]').hidden`, "the session menu's PiP entry");
       await page.eval(`document.querySelector('#session-menu [data-act="pip"]').click()`);
@@ -687,7 +687,7 @@ export default [
       const model = async () => await (await fetch(`${base}/api/sessions/${pip}/model`)).json() as any;
       const q = `document.getElementById("pip-model-q")`, menuShown = `!document.getElementById("pip-model-menu").hidden`;
       const opts = `[...document.querySelectorAll("#pip-model-list .pip-model-opt")]`;
-      const typeIn = async (text: string) => { await page.eval(`${q}.value = ""`); await page.send("Input.insertText", { text }); };
+      const typeIn = async (text: string) => { await page.eval(setValueAt(q, "")); await page.send("Input.insertText", { text }); };
       // the app's model list loaded once (the menu reads it); then 9 more rows of their own provider, kept fresh in the
       // page's cache (app.js modelRows / modelsAt) so that no reload replaces them: more than 8 models show the search
       await page.until(`!document.getElementById("pip-model").hidden`, "PiP's model chip (its stream's first state)");
@@ -762,7 +762,7 @@ export default [
       await page.eval(`document.getElementById("pip-btn").click()`);
       await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.querySelector("#pip-log .pip-welcome, #pip-log .pip-msg")`, "the window");
       // PiP answers once: its meter shows how full its context is (stub window 200k: a small percentage)
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "hello meter"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", "hello meter")}; document.getElementById("pip-send").click(); })()`);
       await page.until(`[...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello meter")) && !document.getElementById("pip-meter").hidden`, "PiP's answer and its meter");
       expect(await page.eval(`/^(<1|\\d+)%$/.test(document.querySelector("#pip-meter .pip-meter-pct").textContent)`)).toBe(true);
       const meterAt = await page.eval<number[]>(`(() => { const m = document.getElementById("pip-meter").getBoundingClientRect(), c = document.getElementById("pip-model").getBoundingClientRect(), p = document.getElementById("pip").getBoundingClientRect(), f = document.getElementById("pip-form").getBoundingClientRect(); return [m.left >= c.right, m.right <= p.right, m.top >= f.bottom, m.bottom <= p.bottom].map(Number); })()`);
@@ -778,7 +778,7 @@ export default [
       await page.until(`!document.getElementById("ctx-dialog").hidden && document.getElementById("app").inert && ${layers(1)}`, "the context dialog over the panel");
       expect(await page.eval(`[document.getElementById("cx-title").textContent, document.getElementById("cx-text").value, document.activeElement === document.getElementById("cx-text")]`)).toEqual([await tr(page, "pip.compactTitle"), "", true]);
       expect(await page.eval(`(() => { const p = document.getElementById("pip").getBoundingClientRect(), n = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2); return !!n && !n.closest("#pip"); })()`)).toBe(true); // (covered by the dialog's backdrop)
-      await page.eval(`(() => { const x = document.getElementById("cx-text"); x.value = "keep the plan"; x.dispatchEvent(new Event("input")); document.getElementById("cx-ok").click(); })()`);
+      await page.eval(`(() => { ${setValue("#cx-text", "keep the plan")}; document.getElementById("cx-ok").click(); })()`);
       const nothing = await tr(page, "ctx.nothing");
       await page.until(`document.getElementById("ctx-dialog").hidden && !document.getElementById("app").inert && ${layers(0)} && !document.getElementById("pip-err").hidden && document.getElementById("pip-err").dataset.kind === "info" && document.getElementById("pip-err").textContent === ${JSON.stringify(nothing)}`, "PiP's outcome line, the dialog closed");
       expect(await page.eval(`[document.activeElement === document.getElementById("pip-meter"), document.getElementById("pip-err").getAttribute("role"), ${pipOpen}]`)).toEqual([true, "status", true]);
@@ -788,7 +788,7 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("ctx-dialog").hidden && ${layers(0)} && ${pipOpen} && document.activeElement === document.getElementById("pip-meter")`, "Esc closed the dialog only");
       // "/compact <focus>" in PiP's box: no dialog, the same line, the box emptied, nothing sent to PiP
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "/compact keep this"; x.dispatchEvent(new Event("input")); document.getElementById("pip-err").hidden = true; document.getElementById("pip-form").requestSubmit(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", "/compact keep this")}; document.getElementById("pip-err").hidden = true; document.getElementById("pip-form").requestSubmit(); })()`);
       await page.until(`document.getElementById("pip-text").value === "" && !document.getElementById("pip-err").hidden && document.getElementById("pip-err").textContent === ${JSON.stringify(nothing)}`, "/compact in PiP's box compacted PiP");
       expect(await page.eval(`document.getElementById("ctx-dialog").hidden`)).toBe(true);
       // "/pip /compact" from the session's composer: PiP's context too, not the open session's
@@ -828,7 +828,7 @@ export default [
       await altA(ctx);
       await page.until(`${pipOpen} && document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.getElementById("pip-text")`, "Alt+A closed the menu and opened PiP");
       // a message and its answer: both show their time; the finished answer its Copy
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "copy me **3.4q**"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", "copy me **3.4q**")}; document.getElementById("pip-send").click(); })()`);
       const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => n.textContent.includes("stub reply: copy me"))`;
       await page.until(`(${answer}) && (${answer}).querySelector(".pip-acts .pip-copy") && document.getElementById("pip-stop").hidden`, "PiP's answer with its Copy");
       const times = await page.eval<string[]>(`[[...document.querySelectorAll("#pip-log .pip-user")].at(-1).querySelector(":scope > time.msg-time"), (${answer}).querySelector(".pip-acts time.msg-time")].map((n) => n ? n.dateTime : "")`);
@@ -898,7 +898,7 @@ export default [
       await page.until(`${chip} && ${loaded(`${chip}.querySelector("img.att-thumb")`)}`, "the dropped image's chip and its thumbnail");
       expect(await page.eval(`[document.getElementById("pip").classList.contains("pip-drop"), document.getElementById("attachments").children.length, document.getElementById("form").classList.contains("dragover"), ${chip}.querySelector(".att-name").textContent, document.getElementById("pip-send").disabled]`)).toEqual([false, 0, false, "pip-3.5f-shot.png", false]);
       // sent with a text: the chips go, PiP's bubble shows the image, the stub's answer echoes the note (no path)
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "what is in it 3.5f"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", "what is in it 3.5f")}; document.getElementById("pip-send").click(); })()`);
       const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => n.textContent.includes("stub reply: what is in it 3.5f"))`;
       await page.until(`(${answer}) && document.getElementById("pip-stop").hidden`, "PiP's answer");
       const said = await page.eval<string>(`(${answer}).__text`);
@@ -943,7 +943,7 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
-      const draft = (lines: number) => `(() => { const x = document.getElementById("text"); x.value = Array.from({ length: ${lines} }, (_, i) => "draft line " + (i + 1)).join("\\n"); x.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+      const draft = (lines: number) => setValue("#text", Array.from({ length: lines }, (_, i) => "draft line " + (i + 1)).join("\n"));
       // the window ends above the composer's form (its textarea and Send reachable)
       const clear = `(() => { const p = document.getElementById("pip").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return p.bottom <= f.top; })()`;
       const bottom = async () => { const [, t, , h] = await rectOf(ctx, "pip"); return t! + h!; };
@@ -1011,7 +1011,7 @@ export default [
         .toEqual([[await tr(page, "pip.quoteFrom", { id: sid, title })], [one, passage]]);
       expect(await page.eval(`JSON.parse(localStorage.getItem("piayn.pip.quotes")).map((q) => [q.sid, q.text])`)).toEqual([[sid, one], [sid, passage]]);
       // sent: the quotes first in order, PiP's model got where they come from (the stub echoes every part), the bubble shows the words
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "why 5.0u?"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      await page.eval(`(() => { ${setValue("#pip-text", "why 5.0u?")}; document.getElementById("pip-send").click(); })()`);
       const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => (n.__text || "").includes("why 5.0u?"))`;
       await page.until(`(${answer}) && document.getElementById("pip-stop").hidden && ${QUOTE}.hidden`, "PiP's answer, the strips gone");
       const said = await page.eval<string>(`(${answer}).__text`);

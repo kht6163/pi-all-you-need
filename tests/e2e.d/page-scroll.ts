@@ -9,7 +9,7 @@
 // the focus and a (stand-in) visual viewport is shorter (iOS's keyboard), and goes back when it grows again or the
 // focus leaves. The emulation, the stand-in and the tall element are taken away in any case.
 import { expect } from "bun:test";
-import { freshSession, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
 
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
@@ -61,7 +61,7 @@ export default [
           }
           await page.until(`!busy && (() => { const l = document.getElementById("log"); return l.scrollHeight > 2 * l.clientHeight; })()`, "all answered, a log taller than two screens", 15000);
           await flat(page, `${w}x${h} long session`);
-          await page.eval(`(() => { const x = document.getElementById("text"); x.focus(); x.value = ${JSON.stringify("typing\n".repeat(14))}; x.dispatchEvent(new Event("input")); })()`);
+          await page.eval(setValue("#text", "typing\n".repeat(14), { focus: true }));
           await flat(page, `${w}x${h} long session, many lines typed`);
           for (const kb of [260, 320]) {
             await phone(page, w, h - kb);
@@ -70,7 +70,7 @@ export default [
             expect([w, h - kb, await page.eval(`(() => { const c = document.querySelector(".composer").getBoundingClientRect(), l = document.getElementById("log").getBoundingClientRect(); return c.bottom <= innerHeight && l.height >= 40; })()`)]).toEqual([w, h - kb, true]);
           }
           await phone(page, w, h);
-          await page.eval(`(() => { const x = document.getElementById("text"); x.value = ""; x.dispatchEvent(new Event("input")); x.blur(); })()`);
+          await page.eval(`(() => { ${setValue("#text", "")}; document.getElementById("text").blur(); })()`);
           // the drawer, the model menu, the launcher, Settings
           await page.eval(`document.getElementById("menu").click()`);
           await page.until(`document.body.classList.contains("drawer-open")`, "the drawer");

@@ -14,7 +14,7 @@
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, leave, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 export const serverEnv = { PIAYN_ARCHIFY_CHROME: "" };
 
@@ -186,12 +186,12 @@ export default [
         await page.until(`document.getElementById("dsn-new-text")`, "the new comment's form");
         expect(await page.eval(`[window.__dsnPage, document.querySelector("#design .cm-new .cm-h").textContent, dsn.draft.target.kind, dsn.draft.target.id, dsn.draft.target.text]`))
           .toEqual([1, await tr(page, "design.newComment", { target: "h1 [hero-title]" }), "pid", "hero-title", "Pick me"]);
-        await page.eval(`(() => { document.getElementById("dsn-new-text").value = "Shorter title, one line"; document.querySelector('#design [data-act="pin"]').click(); })()`);
+        await page.eval(`(() => { ${setValue("#dsn-new-text", "Shorter title, one line")}; document.querySelector('#design [data-act="pin"]').click(); })()`);
         await page.until(`document.querySelectorAll("#design .cm-list .cm").length === 1 && !document.getElementById("dsn-new-text")`, "the pinned comment listed");
         const list = await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design/h-pins/comments`)).json() as any;
         expect(list.comments.map((c: any) => [c.version, c.target.kind, c.target.id, c.text, !!c.sentAt])).toEqual([[1, "pid", "hero-title", "Shorter title, one line", false]]);
         // Send to Pi: the composer gets the text (after what it held), sent by the person; then the comment is marked sent
-        await page.eval(`(() => { const x = document.getElementById("text"); x.value = "draft first"; x.dispatchEvent(new Event("input")); document.querySelector('#design [data-act="send"]').click(); })()`);
+        await page.eval(`(() => { ${setValue("#text", "draft first")}; document.querySelector('#design [data-act="send"]').click(); })()`);
         const want = (await tr(page, "design.send.head", { name: "pins", n: 1, count: 1 })) + '\n1. [hero-title] "Shorter title, one line"';
         await page.until(`document.getElementById("text").value.startsWith(${JSON.stringify(`draft first\n\n${want}`)})`, "the composer holds the comments");
         await page.eval(`document.getElementById("form").requestSubmit()`);

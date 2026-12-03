@@ -16,7 +16,7 @@
 // issues.opened, the ignored count kept). A generic hook's edit form has no events field.
 import { expect } from "bun:test";
 import { createHmac } from "node:crypto";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValue, type E2EStep } from "../helpers/e2e.ts";
 
 export default [
   {
@@ -30,7 +30,7 @@ export default [
       await page.eval(`document.getElementById("st-tab-webhooks").click()`);
       await page.until(`location.hash === "#settings/webhooks" && !document.getElementById("st-webhooks").hidden && document.getElementById("swh-session").value === ${JSON.stringify(wsid)} && !!document.querySelector("#swh-list .swh-empty")`, "the Webhooks tab, the open session chosen");
       expect(await page.eval(`document.getElementById("swh-off").hidden`)).toBe(true);
-      await page.eval(`(() => { document.getElementById("swh-name").value = "e2e hook"; document.getElementById("swh-kind").value = "generic"; document.getElementById("swh-instr").value = "E2E webhook instructions"; document.getElementById("swh-add-ok").click(); })()`);
+      await page.eval(`(() => { ${setValue("#swh-name", "e2e hook")}; ${setValue("#swh-kind", "generic", { events: ["change"] })}; ${setValue("#swh-instr", "E2E webhook instructions")}; document.getElementById("swh-add-ok").click(); })()`);
       const url = `document.getElementById("swh-copy-copy-url")`;
       await page.until(`!document.getElementById("swh-made").hidden && !!${url} && !!document.querySelector("#swh-list .swh-hook")`, "the new address, once");
       const first = await page.eval(`${url}.value`) as string;
@@ -49,7 +49,7 @@ export default [
       // edit (Stage 3.4x): Cancel leaves the hook as it was
       const editBtn = `document.querySelector('#swh-list .swh-hook [data-wh-act="edit"]')`;
       const addr = await page.eval(`document.querySelector("#swh-list .swh-addr").textContent`);
-      const type = (id: string, v: string) => page.eval(`(() => { const n = document.getElementById(${JSON.stringify(id)}); n.value = ${JSON.stringify(v)}; n.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const type = (id: string, v: string) => page.eval(setValue(`#${id}`, v));
       await page.eval(`${editBtn}.click()`);
       await page.until(`!!document.getElementById("swh-edit") && document.activeElement === document.getElementById("swh-e-name") && document.getElementById("swh-e-name").value === "e2e hook" && document.getElementById("swh-e-session").value === ${JSON.stringify(wsid)}`, "the edit form, its name focused");
       expect(await page.eval(`!document.getElementById("swh-e-events")`)).toBe(true); // a generic hook takes no events
@@ -91,7 +91,7 @@ export default [
       // the picker: the open session under its project's group, named as the cards name it (never the raw "(untitled)")
       expect(await page.eval(`(() => { const o = document.querySelector("#swh-session option[value=" + JSON.stringify(${JSON.stringify(wsid)}) + "]"); return [o.parentElement.tagName, o.textContent.includes("(untitled)"), !!o.textContent]; })()`)).toEqual(["OPTGROUP", false, true]);
       // the events field (Stage 3.4y): shown only while the kind is GitHub
-      const kind = (k: string) => page.eval(`(() => { const s = document.getElementById("swh-kind"); s.value = ${JSON.stringify(k)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      const kind = (k: string) => page.eval(setValue("#swh-kind", k, { events: ["change"] }));
       const eventsShown = `[document.getElementById("swh-events-field").hidden, document.getElementById("swh-events-hint").hidden]`;
       await kind("generic");
       expect(await page.eval(eventsShown)).toEqual([true, true]);
@@ -99,7 +99,7 @@ export default [
       expect(await page.eval(eventsShown)).toEqual([false, false]);
       // a GitHub hook (taking push only): its made card has the secret with its own Copy button (clicked: copied or "could
       // not copy", no error)
-      await page.eval(`(() => { document.getElementById("swh-name").value = "e2e github"; document.getElementById("swh-events").value = " Push "; document.getElementById("swh-add-ok").click(); })()`);
+      await page.eval(`(() => { ${setValue("#swh-name", "e2e github")}; ${setValue("#swh-events", " Push ")}; document.getElementById("swh-add-ok").click(); })()`);
       await page.until(`!document.getElementById("swh-made").hidden && !!document.querySelector('#swh-made [data-wh-act="copy-secret"]')`, "the GitHub hook's secret, once");
       const [ghUrl, ghSecret] = await page.eval(`[document.getElementById("swh-copy-copy-url").value, document.getElementById("swh-copy-copy-secret").value]`) as [string, string];
       await page.eval(`document.querySelector('#swh-made [data-wh-act="copy-secret"]').click()`);

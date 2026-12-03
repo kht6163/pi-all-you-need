@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate, HOLD_HEAD, HOLD_TEXT } from "../helpers/gate.ts";
-import { freshSession, layers, leave, postFromPage, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 // the courier brings a child's answer to an idle parent after 50 ms (src/subagents.ts gatherMs; the subagents module's too)
 export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50" };
@@ -63,7 +63,7 @@ export default [
         const g = gate(tmp, "peek-live");
         await page.eval(`${open}.click()`);
         await page.until(`${SHOWN} && ${layers(1)} && ${LOG}.includes("stub reply: hello peek")`, "the preview a third time");
-        await page.eval(`(() => { const x = document.getElementById("peek-text"); x.value = ${JSON.stringify(g.hold)}; x.dispatchEvent(new Event("input")); document.getElementById("peek-form").requestSubmit(); })()`);
+        await page.eval(`(() => { ${setValue("#peek-text", g.hold)}; document.getElementById("peek-form").requestSubmit(); })()`);
         // (a live answer shows the start of its head: the stream's masker holds its last words back until more come)
         await page.until(`([...document.querySelectorAll("#peek-log .pip-answer")].at(-1)?.textContent || "").startsWith(${JSON.stringify(HOLD_HEAD.slice(0, 14))}) && document.querySelector("#peek-log .pip-working") && document.getElementById("peek-state").dataset.busy === "1" && !document.getElementById("peek-state").hidden && document.getElementById("peek-text").value === ""`, "the held answer live, working, the box emptied");
         expect(await page.eval(`document.getElementById("peek-text").placeholder`)).toBe(await tr(page, "peek.placeholderBusy", { name: "e2e-peek", mode: await tr(page, "queue.steer") }));

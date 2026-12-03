@@ -3,7 +3,7 @@
 // leaves the stored list; while a message is on its way the box dims and holds still (read-only, its files dimmed and
 // their ✕ off) and a file added meanwhile stays for the next message.
 import { expect } from "bun:test";
-import { freshSession, leave, postFromPage, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, postFromPage, setValue, type E2EStep } from "../helpers/e2e.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const CHIPS = `[...document.querySelectorAll("#attachments .att-chip")].map((li) => li.dataset.status + ":" + li.querySelector(".att-name").textContent + (li.hasAttribute("data-going") ? ":going" : ""))`;
@@ -52,7 +52,7 @@ export default [
       // the message's POST waits until the test lets it go
       await page.eval(`(() => { window.__e2eFetch = window.fetch; window.fetch = (u, o) => String(u).endsWith("/messages") && o && o.method === "POST" ? new Promise((r) => { window.__e2eGo = () => r(window.__e2eFetch(u, o)); }) : window.__e2eFetch(u, o); })()`);
       try {
-        await page.eval(`(() => { const x = document.getElementById("text"); x.value = "look at this"; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+        await page.eval(`(() => { ${setValue("#text", "look at this")}; document.getElementById("form").requestSubmit(); })()`);
         await page.until(`typeof window.__e2eGo === "function"`, "the message on its way");
         expect(await page.eval<unknown[]>(`[document.getElementById("form").hasAttribute("data-sending"), document.getElementById("form").getAttribute("aria-busy"), document.getElementById("text").readOnly]`)).toEqual([true, "true", true]);
         expect(await page.eval<string[]>(CHIPS)).toEqual(["done:shot.png:going"]);

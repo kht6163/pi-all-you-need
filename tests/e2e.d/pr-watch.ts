@@ -10,7 +10,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, shown, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValue, shown, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The fragment server's gh: the fake (absolute path), a config folder that does not exist (a real gh would be signed out), short waits. */
 export const serverEnv = { PIAYN_GH: join(import.meta.dir, "..", "fixtures", "fake-gh"), PIAYN_PRWATCH_MS: "200", GH_CONFIG_DIR: "/nonexistent/piayn-e2e-gh" };
@@ -66,10 +66,10 @@ export default [
       await page.eval(`document.querySelector('#prw-body [data-prw-act="stop-yes"]').click()`);
       await page.until(`document.getElementById("prw-chip").hidden && !!document.getElementById("prw-pr") && !document.getElementById("prw-msg").hidden`, "stopped; the field");
       // the field: "7" and Watch
-      await page.eval(`(() => { document.getElementById("prw-pr").value = "7"; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
+      await page.eval(`(() => { ${setValue("#prw-pr", "7")}; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
       await page.until(`${visible("prw-chip")} && !!document.querySelector("#prw-body .prw-link")`, "watching again");
       // Stage 3.4k: another PR from the same field: two rows, the pill "PR #7 +1", the field empty again
-      await page.eval(`(() => { document.getElementById("prw-pr").value = "8"; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
+      await page.eval(`(() => { ${setValue("#prw-pr", "8")}; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
       await page.until(`document.querySelectorAll("#prw-body .prw-row").length === 2 && document.getElementById("prw-chip").textContent.includes("PR #7 +1") && document.getElementById("prw-pr").value === ""`, "two watches");
       const ids = await page.eval<string[]>(`[...document.querySelectorAll("#prw-body .prw-row")].map((r) => r.dataset.prwId + ":" + r.querySelector(".prw-link").textContent)`);
       expect(ids.map((x) => x.split(":")[1]!.startsWith("PR #"))).toEqual([true, true]);

@@ -17,7 +17,7 @@
 // The module turns the "teams" switch on (POST /api/extensions) and leaves it on: the other modules use no team tool,
 // and no step pins the offered tools (harmless, README rule 3).
 import { expect } from "bun:test";
-import { freshSession, layers, leave, postFromPage, shown, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, setValue, setValueAt, shown, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The stub providers and key for the 3.5w step's second allowed model (rule 4; the same values as subagents.ts'). */
 export const serverEnv = { PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000" };
@@ -134,7 +134,7 @@ export default [
       const row = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
       const toggle = `(${row(lead)} && ${row(lead)}.querySelector(".st-toggle"))`; // (null while the lead's row is not drawn)
       const stored = `JSON.parse(localStorage.getItem("${KEY}") || "[]")`;
-      const search = (q: string) => page.eval(`(() => { const s = document.getElementById("search"); s.value = ${JSON.stringify(q)}; s.dispatchEvent(new Event("input")); })()`);
+      const search = (q: string) => page.eval(setValue("#search", q));
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
         const start = (name: string) => ["team", { action: "start", name, message: "hi" }];
@@ -207,7 +207,7 @@ export default [
         } finally { await viewport(page, null); }
         expect(page.errors).toEqual([]);
       } finally {
-        await page.eval(`(() => { try { localStorage.removeItem("${KEY}"); } catch {} const s = document.getElementById("search"); if (s && s.value) { s.value = ""; s.dispatchEvent(new Event("input")); } })()`);
+        await page.eval(`(() => { try { localStorage.removeItem("${KEY}"); } catch {} const s = document.getElementById("search"); if (s && s.value) ${setValueAt("s", "")}; })()`);
       }
     },
   },

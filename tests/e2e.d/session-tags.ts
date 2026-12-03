@@ -9,7 +9,7 @@
 // one drawn (asked before b was made) is left out - b's row and its open ⋯ menu stay; the search and launcher checks on
 // b do not depend on the temp folder's random name (the project's path is searched too).
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValue, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const row = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
 const chips = (id: string) => `[...(${row(id)}?.querySelectorAll(".s-tags .s-tag") || [])].map((n) => n.textContent).join(",")`;
@@ -45,7 +45,7 @@ async function openEditor(ctx: any, id: string) {
 }
 /** Types `v` into the editor's field and saves; the dialog closes. */
 async function saveTags(page: any, v: string) {
-  await page.eval(`(() => { const x = document.getElementById("cx-text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("cx-form").requestSubmit(); })()`);
+  await page.eval(`(() => { ${setValue("#cx-text", v)}; document.getElementById("cx-form").requestSubmit(); })()`);
   await page.until(`document.getElementById("ctx-dialog").hidden`, "the editor closed after Save");
 }
 
@@ -70,7 +70,7 @@ export default [
       expect(await page.eval<string>(`document.getElementById("cx-title").textContent`)).toBe(await page.eval<string>(`PiaynI18n.t("tags.title", { title: sessionName(${JSON.stringify(a)}) })`));
       expect(await page.eval<string>(`document.getElementById("cx-ok").textContent`)).toBe(await tr(page, "tags.save"));
       // a bad tag is said in the dialog (the browser's rule), nothing sent
-      await page.eval(`(() => { const x = document.getElementById("cx-text"); x.value = "-nope"; x.dispatchEvent(new Event("input")); document.getElementById("cx-form").requestSubmit(); })()`);
+      await page.eval(`(() => { ${setValue("#cx-text", "-nope")}; document.getElementById("cx-form").requestSubmit(); })()`);
       await page.until(`document.getElementById("cx-msg").textContent.includes("-nope")`, "the bad tag said");
       await saveTags(page, "Bug, ui");
       await page.until(`${chips(a)} === "bug,ui"`, "the chips on the row");
@@ -127,15 +127,15 @@ export default [
       // (Stage 4.8a: the project's path is searched too, and a temp folder's random name can hold "bug")
       expect(await page.eval<string[]>(`PiaynLib.sessionWords(knownSessions().find((s) => s.id === ${JSON.stringify(a)})).split("\\n")`)).toContain("bug");
       const bOwn = await page.eval<boolean>(ownMatch(b, "bug"));
-      await page.eval(`(() => { const x = document.getElementById("search"); x.value = "bug"; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#search", "bug"));
       await page.until(`${listedIds}.includes(${JSON.stringify(a)}) && ${listedIds}.includes(${JSON.stringify(b)}) === ${bOwn}`, "the search by tag");
-      await page.eval(`(() => { const x = document.getElementById("search"); x.value = ""; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#search", ""));
       // the launcher: a session found by its tag, and the open session's editor
       await page.eval(`openSession(${JSON.stringify(a)}, "")`);
       await page.until(`(document.querySelector("#sessions .s-row.active") || { dataset: {} }).dataset.id === ${JSON.stringify(a)}`, "session a open");
       await page.eval(`document.getElementById("launch-btn").click()`);
       await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");
-      await page.eval(`(() => { const x = document.getElementById("ln-q"); x.value = "@bug"; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#ln-q", "@bug"));
       // (seen once under load, 4.7m, not again in the 4.7u stress runs: on a timeout the launcher's state says why — its
       // rows come from a snapshot of the lists taken when it opened, so session a's row then, with or without its tag)
       const why = `JSON.stringify({ ln: !!ln, q: document.getElementById("ln-q").value, a: ln && ln.items.filter((x) => x.kind === "session" && x.detail.endsWith("#${a}")).map((x) => x.keywords), rows: ln && ln.rows.map((r) => r.item.detail), aNow: knownSessions().filter((s) => s.id === ${JSON.stringify(a)}).map((s) => s.tags), layers: history.state && history.state.piaynLayers, current })`;
@@ -147,7 +147,7 @@ export default [
       expect(await page.eval<boolean[]>(`["${a}", "${b}"].map((id) => ln.items.find((x) => x.kind === "session" && x.detail.endsWith("#" + id)).keywords.split("\\n").includes("bug"))`)).toEqual([true, false]);
       expect(await page.eval<boolean>(`ln.rows.some((r) => r.item.detail.endsWith("#${b}")) && !PiaynLib.rankLauncher(ln.items.filter((x) => x.kind === "session" && x.detail.endsWith("#${b}")), "@bug").length`)).toBe(false);
       const label = await tr(page, "tags.launcher");
-      await page.eval(`(() => { const x = document.getElementById("ln-q"); x.value = ${JSON.stringify(`>${label}`)}; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(setValue("#ln-q", `>${label}`));
       await page.until(`ln && ln.rows.length > 0 && ln.rows[0].item.label === ${JSON.stringify(label)}`, "the launcher's Edit this session's tags");
       await page.key("Enter", "Enter", 13);
       await page.until(`document.getElementById("launcher").hidden && !document.getElementById("ctx-dialog").hidden`, "the editor from the launcher");

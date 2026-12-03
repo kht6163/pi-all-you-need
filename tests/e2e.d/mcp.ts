@@ -23,7 +23,7 @@
 // turns the switch off again, also when it fails (cleanup).
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { freshSession, headMenu, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, postFromPage, setValueAt, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { client } from "../helpers/http.ts";
 import { approveForTest, MCP_TEST_BUN } from "../helpers/mcp.ts";
 import type { E2ECtx } from "../helpers/e2e.ts";
@@ -94,7 +94,7 @@ export default [
       const fixture = join(import.meta.dir, "..", "fixtures", "fake-mcp.ts");
       const secret = `e2e-mcp-secret-${"k".repeat(17)}`; // 32 characters
       const q = (sel: string) => `document.querySelector(${JSON.stringify(sel)})`;
-      const type = (sel: string, v: string) => page.eval(`(() => { const n = ${q(sel)}; n.value = ${JSON.stringify(v)}; n.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const type = (sel: string, v: string) => page.eval(setValueAt(q(sel), v));
       const get = async (path: string) => (await (await fetch(`${ctx.fragSrv.base}${path}`)).json()) as any;
       await page.eval(`document.getElementById("settings-btn").click()`);
       await page.until(`!document.getElementById("settings").hidden`, "settings open");

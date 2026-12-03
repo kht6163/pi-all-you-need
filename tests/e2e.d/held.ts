@@ -3,7 +3,7 @@
 // two are held; View lists them (who from, the mode; × says Cancel sending, as a queued message's); Edit puts one back
 // into the composer (and out of the list); Send all sends the other, which is answered; the group and the bar go.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, setValue, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const BAR = `document.getElementById("held-group")`;
 const QUEUE_BAR = `document.getElementById("queue-bar")`;
@@ -39,7 +39,7 @@ export default [
       // Edit: back into the composer, out of the list
       await page.eval(`${ITEM("held one")}.querySelector(".held-edit").click()`);
       await page.until(`document.getElementById("text").value.includes("held one") && !${ITEM("held one")}`, "edited back into the composer");
-      await page.eval(`document.getElementById("text").value = ""; document.getElementById("text").dispatchEvent(new Event("input"))`);
+      await page.eval(setValue("#text", ""));
       // Send all: the other one goes and is answered; the bar goes
       await page.eval(`document.getElementById("held-send-all").click()`);
       await page.until(`${BAR}.hidden && !busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held two"))`, "sent and answered, the bar gone");
