@@ -15,6 +15,7 @@ import { blockedInPlanMode, blockedReadOnly, READ_ONLY, readOnlyCall } from "../
 import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { createTeams } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -22,8 +23,7 @@ cleanEnv();
 const tmp = tmpHome("piayn-sa-toolset-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
-// (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_TPS: "4000" };
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60" };
 const home = join(tmp, "home");
 const ws = join(home, "workspace");
 let srv: Srv, c: Client;
@@ -206,9 +206,10 @@ describe("plan mode (Stage 3.9x, D182)", () => {
 describe("message {followUp}", () => {
   test("waits for the child's current work: the second job runs after the first answer; both come back, in order, none withdrawn", async () => {
     const parent = await newSession(c);
-    // a first job long enough that the follow-up surely arrives while it runs (asserted below: else the test would pass
-    // without a follow-up, the second message starting a run of its own either way)
-    const first = `STUB_BASH:sleep 3.${TAG}; echo first-done`;
+    // a first job that runs until the follow-up arrived (asserted below: else the test would pass without a follow-up,
+    // the second message starting a run of its own either way; Stage 7.9e: a gate the test opens, not 3 s)
+    const job = gate(ws, "first-job");
+    const first = `STUB_BASH:${job.cmd} && echo first-done`;
     let t = await call(parent, { action: "spawn", name: "worker", message: first });
     const child = spawned(t);
     await until(child, (s) => s.busy);
@@ -216,6 +217,7 @@ describe("message {followUp}", () => {
     // (Stage 4.9i: the parent is told it waits)
     expect(t.output).toBe("Queued for worker: it is at work and takes the message only when its current work ends; until then it works on what it had. list shows what waits. Its answer comes back to you as a message; do not poll.");
     expect((await state(child)).busy).toBe(true);
+    job.open();
     const st = await until(parent, (s) => !s.busy && reports(s).flatMap((r: any) => r.reports).length >= 2 && s);
     const sent = reports(st).flatMap((r: any) => r.reports);
     expect(sent.map((x: any) => [x.name, x.status])).toEqual([["worker", "answered"], ["worker", "answered"]]);

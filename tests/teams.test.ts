@@ -49,7 +49,7 @@ const STUB_SECRET = "team-stub-secret-value-0123456789abcdef";
 // (Stage 5.4b) the stub's answers here echo long team texts (a lead's report holds up to 6,000 characters): at the
 // default 400 tokens a second each took a second or two, about half the file's time; no test here needs a paced answer
 // (what must stay at work waits for a gate or a command)
-const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1000", PIAYN_STUB_TPS: "4000" };
+const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1000" };
 const home = join(tmp, "home");
 /** The project's folder (TEST_PROJECT): the gates' flags go there (until Stage 6.4 the folder a member's sandbox saw). */
 const WS = join(home, "workspace");

@@ -20,7 +20,7 @@ cleanEnv();
 const tmp = tmpHome("piayn-sa-writes-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_TPS: "4000" };
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60" };
 const home = join(tmp, "home");
 const ws = join(home, "workspace");
 let srv: Srv, c: Client;

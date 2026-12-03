@@ -109,8 +109,7 @@ describe("over HTTP (stub server)", () => {
   const fakeHome = join(tmp, "fake-home");
   mkdirSync(fakeHome, { recursive: true });
   // a child at work counts as stalled after 1 s (Stage 7.8c: was 1.5 s); the watch looks every 100 ms
-  // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
-  const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_SUBAGENT_STALLED_MS: "1000", PIAYN_STALL_LOOK_MS: "100", PIAYN_STUB_TPS: "4000" };
+  const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_SUBAGENT_STALLED_MS: "1000", PIAYN_STALL_LOOK_MS: "100" };
   let srv: Srv, c: Client;
   beforeAll(async () => {
     srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: ENV });

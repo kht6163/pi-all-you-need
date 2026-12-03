@@ -523,34 +523,36 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
 
   test("(Stage 6.6e, D359) a short ssh call ends with its whole process group: past its time (a Match exec -G waits on, a ProxyCommand the scan waits on) and when ssh ends by itself (what they started in the background)", async () => {
     // (until 6.6e only ssh was killed, past its time; nothing at its own end: the shells and sleeps below stayed)
-    const mark = `300.${TAG}1`, pids = join(tmp, `short-pids-${TAG}`);
-    const proxy = (name: string, answer: boolean) => {
+    // (Stage 7.9e: the four calls run at once, each with its own pid file; was one after another, two of them 1.5 s)
+    const mark = `300.${TAG}1`, pidFile = (name: string) => join(tmp, `short-pids-${name}-${TAG}`);
+    const proxy = (name: string, answer: boolean, pids: string) => {
       const file = join(tmp, `short-${name}-${TAG}`);
       writeFileSync(file, `#!/bin/sh\necho $$ >> '${pids}'\nsleep ${mark} &\necho $! >> '${pids}'\n${answer ? 'echo "fake-ssh-forward $1:$2"\n' : ""}exec cat >/dev/null\n`, { mode: 0o755 });
       return file;
     };
+    const pm = pidFile("matchWaits"), pl = pidFile("matchLeaves"), pw = pidFile("proxyWaits"), pa = pidFile("proxyLeaves");
     const fakes = {
-      matchWaits: fakeSsh(tmp, { config: `Match exec "echo $$ >> ${pids}; sleep ${mark} & echo $! >> ${pids}; wait"\n  User late\n` }),
-      matchLeaves: fakeSsh(tmp, { config: `Match exec "echo $$ >> ${pids}; sleep ${mark} & echo $! >> ${pids}"\n  User early\n` }),
-      proxyWaits: fakeSsh(tmp, { config: `Host slow\n  HostName 192.0.2.64\n  ProxyCommand ${proxy("never", false)} %h %p\n` }),
-      proxyLeaves: fakeSsh(tmp, { config: `Host slow\n  HostName 192.0.2.66\n  ProxyCommand ${proxy("answers", true)} %h %p\n` }),
+      matchWaits: fakeSsh(tmp, { config: `Match exec "echo $$ >> ${pm}; sleep ${mark} & echo $! >> ${pm}; wait"\n  User late\n` }),
+      matchLeaves: fakeSsh(tmp, { config: `Match exec "echo $$ >> ${pl}; sleep ${mark} & echo $! >> ${pl}"\n  User early\n` }),
+      proxyWaits: fakeSsh(tmp, { config: `Host slow\n  HostName 192.0.2.64\n  ProxyCommand ${proxy("never", false, pw)} %h %p\n` }),
+      proxyLeaves: fakeSsh(tmp, { config: `Host slow\n  HostName 192.0.2.66\n  ProxyCommand ${proxy("answers", true, pa)} %h %p\n` }),
     };
+    const all = () => [pm, pl, pw, pa].flatMap((p) => pidsIn(p));
     try {
-      for (const [name, kind, timesOut] of [["matchWaits", "resolve", true], ["proxyWaits", "scan", true], ["matchLeaves", "resolve", false], ["proxyLeaves", "scan", false]] as const) {
-        const f = fakes[name];
+      await Promise.all(([["matchWaits", "resolve", true], ["proxyWaits", "scan", true], ["matchLeaves", "resolve", false], ["proxyLeaves", "scan", false]] as const).map(async ([name, kind, timesOut]) => {
+        const f = fakes[name], pids = pidFile(name);
         const b = rig({}, { f });
         const ctx = (await b.t.context())!;
-        const argv = kind === "resolve" ? resolveArgs({ config: f.config, dest: "anyhost" }) : scanArgs({ config: f.config, dest: "slow", tmpKnownHosts: join(b.run, `scan-${TAG}`) });
-        const before = pidsIn(pids).length;
-        const mine = () => pidsIn(pids).slice(before);
+        const argv = kind === "resolve" ? resolveArgs({ config: f.config, dest: "anyhost" }) : scanArgs({ config: f.config, dest: "slow", tmpKnownHosts: join(b.run, `scan-${name}-${TAG}`) });
+        const mine = () => pidsIn(pids);
         const call = runShort(ctx, kind, argv, { timeoutMs: timesOut ? 1_500 : 10_000 }); // (Stage 7.8e: 1.5 s, was 3 s)
         // (both were there: the shell and its sleep, while ssh still waited or until it ended)
         if (timesOut) await poll(`${name}: its processes up`, () => mine().length === 2 && mine().every(running), { ms: 1500 });
         const r = await call;
         expect([name, r.timedOut, r.code === null, mine().length]).toEqual([name, timesOut, timesOut, 2]);
         await poll(`${name}: the group's end`, () => mine().every((p) => !running(p)), { ms: 5000 });
-      }
-    } finally { killLeft(pidsIn(pids)); }
+      }));
+    } finally { killLeft(all()); }
   }, 30_000);
 
   test("(Stage 6.6e, D359) a master's ProxyCommand children end with it: stopped (disconnect), dropped on its own, and at the next start when the master is gone but they are not (the pidfile's group)", async () => {
@@ -761,14 +763,26 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
 
   test("(Stage 6.6e, D359) the system ssh: a -G past its time ends with the Match exec it waits on and that one's child; a stopped master's ProxyCommand leaves no child", async () => {
     // (until 6.6e both stayed: only ssh was killed, and the master's group only while the master itself was there)
-    const mark = `300.${TAG}3`, pids = join(tmp, `sshd-group-pids-${TAG}`), relay = join(tmp, `sshd-group-relay-${TAG}`);
+    // (Stage 7.9e: the -G and the master run at once, a pid file each; was one after the other)
+    const mark = `300.${TAG}3`, pids = join(tmp, `sshd-group-pids-${TAG}`), relayPids = join(tmp, `sshd-group-relay-pids-${TAG}`), relay = join(tmp, `sshd-group-relay-${TAG}`);
     writeFileSync(relay, [
-      "#!/bin/bash", `echo $$ >> '${pids}'`, `sleep ${mark} &`, `echo $! >> '${pids}'`, 'exec 3<>"/dev/tcp/$1/$2" || exit 1', "cat <&3 &", "cat >&3", "",
+      "#!/bin/bash", `echo $$ >> '${relayPids}'`, `sleep ${mark} &`, `echo $! >> '${relayPids}'`, 'exec 3<>"/dev/tcp/$1/$2" || exit 1', "cat <&3 &", "cat >&3", "",
     ].join("\n"), { mode: 0o755 });
     const matchConfig = join(hop.dir, `group-match-${TAG}`), proxyConfig = join(hop.dir, `group-proxy-${TAG}`);
     writeFileSync(matchConfig, [SSH_CONFIG_MARK, `Match exec "echo $$ >> ${pids}; sleep ${mark} & echo $! >> ${pids}; wait"`, "  User late", hop.hostBlock.trimEnd(), ""].join("\n"), { mode: 0o600 });
     writeFileSync(proxyConfig, [SSH_CONFIG_MARK, hop.hostBlock.trimEnd(), `  ProxyCommand ${relay} %h %p`, "  ConnectionAttempts 1", ""].join("\n"), { mode: 0o600 });
+    const master = async () => {
+      const b = rig({}, { env: sshEnv({ kind: "sshd", bin: hop.bin, config: proxyConfig }) });
+      const hid = await b.add(hop.alias);
+      expect((await b.t.connect(hid)).state).toBe("ready");
+      const masterOnes = pidsIn(relayPids);
+      expect(masterOnes.length).toBe(2);
+      await b.t.disconnect(hid);
+      await poll("the stopped master's group", () => masterOnes.every((p) => !running(p)), { ms: 5000 });
+    };
     try {
+      const m = master();
+      m.catch(() => {}); // (awaited below)
       const g = rig({}, { env: sshEnv({ kind: "sshd", bin: hop.bin, config: matchConfig }) });
       const call = runShort((await g.t.context())!, "resolve", resolveArgs({ config: matchConfig, dest: hop.alias }), { timeoutMs: 1_500 }); // (Stage 7.8e: 1.5 s, was 3 s)
       await poll("the Match exec up", () => pidsIn(pids).length === 2 && pidsIn(pids).every(running), { ms: 1500 });
@@ -776,14 +790,8 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
       const shortOnes = pidsIn(pids);
       expect([r.timedOut, r.code, shortOnes.length]).toEqual([true, null, 2]);
       await poll("the -G's group", () => shortOnes.every((p) => !running(p)), { ms: 5000 });
-      const b = rig({}, { env: sshEnv({ kind: "sshd", bin: hop.bin, config: proxyConfig }) });
-      const hid = await b.add(hop.alias);
-      expect((await b.t.connect(hid)).state).toBe("ready");
-      const masterOnes = pidsIn(pids).slice(2);
-      expect(masterOnes.length).toBe(2);
-      await b.t.disconnect(hid);
-      await poll("the stopped master's group", () => masterOnes.every((p) => !running(p)), { ms: 5000 });
-    } finally { killLeft(pidsIn(pids)); }
+      await m;
+    } finally { killLeft([...pidsIn(pids), ...pidsIn(relayPids)]); }
   }, 30_000);
 
   test("sftp over the master (3.9d's install: sftpArgs, the batch on stdin, a short slot); no master: null", async () => {

@@ -206,8 +206,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
   mkdirSync(P, { recursive: true });
   writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
   // (Stage 4.9k: a quiet-limit "minute" is 50 ms here (Stage 7.8c: was 100); the setting is 0 (none) but in the quiet test)
-  // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
-  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800", PIAYN_BG_QUIET_UNIT_MS: "50", PIAYN_STUB_TPS: "4000" };
+  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "500", PIAYN_BG_QUIET_UNIT_MS: "50" };
   let s: Srv, c: Client, sid = "", pid = "";
   beforeAll(async () => {
     s = await startServer({ home, env: ENV, args: CODE_OFF });
@@ -260,7 +259,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     const ac = new AbortController();
     await sseEvents(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal, each: (e) => { if (e.event && e.data) events.push({ ev: e.event, data: JSON.parse(e.data) }); } });
     try {
-      const started = await call({ action: "start", command: "for i in 1 2 3 4 5 6; do echo tick$i; sleep 0.25; done; cat secret.txt; sleep 30" }, id);
+      const started = await call({ action: "start", command: "for i in 1 2 3 4 5 6; do echo tick$i; sleep 0.1; done; cat secret.txt; sleep 30" }, id);
       const tid = idOf(started);
       // the stream carries the output while it prints (display-masked), in order, from byte 0 on
       const live = await until("live output", () => events.filter((e) => e.ev === "bg-output" && e.data.task === tid), (l) => l.map((e) => e.data.text).join("").includes("[REDACTED]"));
@@ -300,7 +299,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     const id = await newSession(c, { projectId: pid });
     const wait = (f: string) => `until [ -e ${f} ]; do sleep 0.05; done`;
     const a = idOf(await call({ action: "start", command: `${wait("go-batch")}; echo one` }, id));
-    const b = idOf(await call({ action: "start", command: `${wait("go-batch")}; sleep 0.3; echo two; exit 2` }, id));
+    const b = idOf(await call({ action: "start", command: `${wait("go-batch")}; sleep 0.1; echo two; exit 2` }, id));
     const stopped = idOf(await call({ action: "start", command: "sleep 30" }, id));
     await call({ action: "stop", id: stopped }, id);
     await idle(id);
@@ -326,7 +325,10 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     await idle(id);
     try {
       // the bash call ends the task, then runs on: the message waits for the call's end, not for the answer's
-      expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_BASH:touch go-steer; sleep 2; echo slept" })).status).toBe(202);
+      // (Stage 7.9e: the call runs on until the message waits in the run's queue, a flag the test makes; not for 2 s)
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_BASH:touch go-steer; until [ -e go-slept ]; do sleep 0.05; done; echo slept" })).status).toBe(202);
+      await until("the message queued", () => state(id), (st: any) => (st.items ?? []).some((i: any) => i.queued && String(i.text ?? "").includes(tid)));
+      writeFileSync(join(P, "go-slept"), "");
       const st = await until("the card", () => state(id), (st: any) => (st.items ?? []).some((i: any) => i.type === "background" && i.task === tid) && !st.busy);
       const items = st.items.filter((i: any) => !i.queued), at = items.findIndex((i: any) => i.type === "background");
       const bash = items.findLastIndex((i: any, n: number) => n < at && i.type === "tool" && i.name === "bash");
@@ -334,7 +336,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
       expect(String(items[bash].output)).toContain("slept");
       // no answer between the call and the message: it was placed at the call's boundary
       expect(items.slice(bash + 1, at).filter((i: any) => i.type === "assistant")).toEqual([]);
-    } finally { rmSync(join(P, "go-steer"), { force: true }); }
+    } finally { rmSync(join(P, "go-steer"), { force: true }); rmSync(join(P, "go-slept"), { force: true }); }
   }, 40000);
 
   test("the session's limit (the setting); a person's stop; bad requests", async () => {

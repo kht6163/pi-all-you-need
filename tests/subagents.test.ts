@@ -33,9 +33,9 @@ const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
 // (Stage 5.0g: the stall watch, which would report a child at work with no progress to its parent, looks at the start
 // and then only once an hour here; Stage 5.6a: list's stalled mark is the watch's — tests/stall-watch.test.ts tests both)
 // (Stage 5.2b: the linked sessions' progress is loaded again every 200 ms here, PROGRESS_MS 3 s)
-// (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer
-// but the restart's, whose server streams at the default pace: its child must still be answering when the server stops)
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200", PIAYN_STUB_TPS: "4000" };
+// (Stage 7.9e) the stub answers at once (the tests' PIAYN_STUB_TPS 0); the restart's child streams its own answer at 400
+// tokens a second ("STUB_LONG:400@400"): it must still be answering when the server stops
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -219,8 +219,14 @@ describe("over HTTP (stub server)", () => {
 
   test("children that answer together reach the parent as ONE message; list, message and stop actions", async () => {
     const parent = await newSession(c);
-    // two spawns and a bash call in one answer: both children answer while the parent's tool round still runs
-    await send(c, parent, `STUB_CALLS:${JSON.stringify([["subagent", spawnArgs("one", "first job")], ["subagent", spawnArgs("two", "second job")], ["bash", { command: `sleep 1.${TAG}`, timeout: 30 }]])}`);
+    // two spawns and a bash call in one answer: both children answer while the parent's tool round still runs (Stage
+    // 7.9e: its bash waits for a gate the test opens once both answered, not for a second)
+    const round = gate(join(home, "workspace"), "together");
+    await send(c, parent, `STUB_CALLS:${JSON.stringify([["subagent", spawnArgs("one", "first job")], ["subagent", spawnArgs("two", "second job")], ["bash", { command: round.cmd, timeout: 30 }]])}`);
+    const kids: string[] = await until(parent, (s) => s.subagents?.length === 2 && s.subagents.map((x: any) => x.id));
+    await Promise.all(kids.map((k) => until(k, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant" && !x.live))));
+    expect((await state(parent)).busy).toBe(true);
+    round.open();
     const st = await until(parent, (s) => !s.busy && reports(s).length >= 1 && s);
     await Bun.sleep(300);
     const after = await state(parent);
@@ -432,11 +438,13 @@ describe("over HTTP (stub server)", () => {
 
   test("the parent's Stop leaves its children working; deleting the parent deletes them; a running child's delete reports it stopped", async () => {
     const parent = await newSession(c);
-    const child = await spawn(parent, "worker", `STUB_BASH:sleep 1.5${TAG}; echo worked`);
+    const work = gate(join(home, "workspace"), "worker");
+    const child = await spawn(parent, "worker", `STUB_BASH:${work.cmd} && echo worked`);
     await until(child, (s) => s.busy);
     expect((await c.post(`/api/sessions/${parent}/abort`, {})).status).toBe(200);
     await Bun.sleep(200);
     expect((await state(child)).busy).toBe(true);
+    work.open();
     await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.text.includes("worked")), 20_000);
     // a running child deleted: its parent hears it stopped
     const other = await spawn(parent, "doomed", `STUB_BASH:sleep 30.${TAG}`);
@@ -454,10 +462,18 @@ describe("over HTTP (stub server)", () => {
   test("a \"!\" command in the parent holds a report back until it ends (the send gate, not a retry)", async () => {
     const parent = await newSession(c);
     // the child answers while the parent's command runs: the courier's send waits for the gate (agent.ts sendInto)
-    const child = await spawn(parent, "gated", `STUB_BASH:sleep 0.6${TAG}; echo gated-done`);
-    const sh = await c.post(`/api/sessions/${parent}/shell`, { command: `sleep 1.5${TAG}` });
+    // (Stage 7.9e: the child's command and the parent's wait for gates the test opens, the child's once the parent's
+    // runs, the parent's once the child answered; not for 0.6 s and 1.5 s)
+    const kid = gate(join(home, "workspace"), "child-cmd"), cmd = gate(join(home, "workspace"), "parent-shell");
+    const child = await spawn(parent, "gated", `STUB_BASH:${kid.cmd} && echo gated-done`);
+    const sh = await c.post(`/api/sessions/${parent}/shell`, { command: cmd.cmd });
     expect(sh.status).toBe(202);
+    await until(parent, (s) => s.shell?.running || s.items.some((x: any) => x.type === "shell" && x.status === "running"));
+    kid.open();
     await until(child, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant" && !x.live));
+    await Bun.sleep(200);
+    expect(reports(await state(parent)).length).toBe(0);
+    cmd.open();
     const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s, 20_000);
     const at = (type: string) => st.items.findIndex((x: any) => x.type === type);
     expect(at("shell")).toBeGreaterThan(-1);
@@ -574,17 +590,16 @@ describe("over HTTP (stub server)", () => {
 describe("a restart while a child works", () => {
   test("the report arrives once, after the restart", async () => {
     const h2 = join(tmp, "home-restart");
-    const paced = { ...ENV, PIAYN_STUB_TPS: "400" };
-    let s2 = await startServer({ home: h2, seedProject: true, env: paced });
+    let s2 = await startServer({ home: h2, seedProject: true, env: ENV });
     try {
       let c2 = client(s2.base);
       const parent = String((await c2.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(spawnArgs("slow", "STUB_LONG:400")) });
+      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(spawnArgs("slow", "STUB_LONG:400@400")) });
       const wait = (cl: Client, id: string, pick: (s: any) => any, ms = 20_000) => pollState(cl, id, pick, { ms });
       const child = await wait(c2, parent, (s) => (s.subagents ?? [])[0]?.id);
       await wait(c2, child, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live));
       await s2.stop();
-      s2 = await startServer({ home: h2, env: paced });
+      s2 = await startServer({ home: h2, env: ENV });
       c2 = client(s2.base);
       const st = await wait(c2, parent, (s) => !s.busy && reports(s).length >= 1 && s, 30_000);
       await Bun.sleep(500);
