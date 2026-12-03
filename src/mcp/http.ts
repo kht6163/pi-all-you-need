@@ -42,7 +42,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
-import { classifyHost, egressHeaders, isSelfTarget, normIp, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "../egress.ts";
+import { classifyHost, egressHeaders, isSelfTarget, isSelfTargetVia, normIp, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "../egress.ts";
 import { maskClip } from "../mask.ts";
 import { expand } from "../home.ts";
 import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "../addresses.ts";
@@ -175,7 +175,8 @@ function providerBases(o: { root: string; data: string; env: Record<string, stri
  * and running --remote-debugging-port, docker 2375/2376 — and hosts refused on every port (SERVICE_HOSTS).
  */
 export function selfTargets(o: { root: string; data: string; env?: Record<string, string | undefined> }): SelfTargets {
-  const ports = new Set<number>(serviceTargets().ports);
+  const own = serviceTargets().ports;
+  const ports = new Set<number>(own);
   for (const b of providerBases({ ...o, env: o.env ?? process.env })) {
     try {
       const u = new URL(b);
@@ -184,7 +185,8 @@ export function selfTargets(o: { root: string; data: string; env?: Record<string
       ports.add(urlPort(u));
     } catch {}
   }
-  return { ports, hosts: new Set(SERVICE_HOSTS.map(normIp)) };
+  // (Stage 7.6e) own: this box's own services, refused on an SSH host's loopback too (src/egress.ts isSelfTargetVia)
+  return { ports, hosts: new Set(SERVICE_HOSTS.map(normIp)), own };
 }
 /**
  * selfTargets without the provider ports: piayn's listening ports, DevTools, docker, and the service hosts. The
@@ -231,6 +233,25 @@ export type McpFetchOptions = {
   onStreamError?: (ids: (string | number)[], err: McpRefused) => void;
   /** The address of the last connection (the log line for public servers). */
   onConnect?: (ip: string) => void;
+  /**
+   * (Stage 7.6e, D398) A server reached through an SSH host (src/mcp/ssh-http.ts): every request asks `route` for the
+   * checked IP (the host's view, fixed for the instance) and the unix socket here that reaches it (the master's forward
+   * or the helper's relay) instead of resolving and pinning here; isSelfTargetVia instead of isSelfTarget (for a public
+   * address too); no http -> https upgrade (another port is another forward). A request that failed to connect asks
+   * `failed`: "retry" (nothing reached the server: once more on a new route) or the refusal; an answer calls `ok`.
+   */
+  via?: McpVia;
+};
+/**
+ * (Stage 7.6e) A route through an SSH host (createMcpFetch's `via`). route() answers at once while its way is open (no
+ * promise: a burst meets the concurrency cap exactly, as an IP literal's pin). `shared`: the host shares this box's
+ * network (its loopback is this box's: the local self targets hold too).
+ */
+export type McpVia = {
+  route(): { ip: string; sock: string } | Promise<{ ip: string; sock: string }>;
+  failed(err: unknown): Promise<"retry" | McpRefused>;
+  ok(): void;
+  readonly shared?: boolean;
 };
 export type McpFetch = ((input: string | URL | Request, init?: RequestInit) => Promise<Response>) & { inFlight: () => number };
 
@@ -273,8 +294,9 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
 
   const mcpFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-    // 1. the server's origin (the SDK's same-host http -> https upgrade on default ports is the one other)
-    const upgraded = url.origin !== base.origin && base.protocol === "http:" && url.protocol === "https:" && url.hostname === base.hostname && !base.port && !url.port;
+    // 1. the server's origin (the SDK's same-host http -> https upgrade on default ports is the one other; not through
+    //    an SSH host, Stage 7.6e: another port is another forward)
+    const upgraded = !o.via && url.origin !== base.origin && base.protocol === "http:" && url.protocol === "https:" && url.hostname === base.hostname && !base.port && !url.port;
     if ((url.origin !== base.origin && !upgraded) || url.username || url.password) throw refuse("mcp_cross_origin", "a request to another origin than the MCP server's");
     // 2. method and body
     const method = (init.method ?? "GET").toUpperCase();
@@ -311,15 +333,21 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     if (only !== undefined && only !== "" && !(only === "loopback" && o.net === "loopback")) throw refuse("mcp_address_denied", "this server connects to loopback MCP servers only (PIAYN_MCP_NET)");
     if (pub && url.protocol !== "https:") throw refuse("mcp_url_scheme", "a public MCP server needs https://");
     const host = urlHost(url);
-    const pinned = pinAddress(host, o.net, lookupFn, L.dnsMs, (why) =>
-      why === "never" ? refuse("mcp_address_denied", "the address is never allowed")
-      : why === "changed" ? refuse("mcp_address_class_changed", `the address is not ${o.net} any more: approve the server again`)
-      : why === "name_never" ? refuse("mcp_address_denied", "the name resolves to an address that is never allowed")
-      : why === "name_changed" ? refuse("mcp_address_class_changed", `the name no longer resolves to ${o.net} addresses only: approve the server again`)
-      : refuse("mcp_dns_failed", "the server's name did not resolve"));
-    const ip = typeof pinned === "string" ? pinned : await pinned;
     const port = urlPort(url);
-    if (!pub && isSelfTarget(ip, port, self())) throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
+    // (Stage 7.6e) through an SSH host: the route's IP (pinned by the host at the instance's start) and its socket
+    let ip: string, sock: string | undefined;
+    if (o.via) { const r = o.via.route(); ({ ip, sock } = r instanceof Promise ? await r : r); }
+    else {
+      const pinned = pinAddress(host, o.net, lookupFn, L.dnsMs, (why) =>
+        why === "never" ? refuse("mcp_address_denied", "the address is never allowed")
+        : why === "changed" ? refuse("mcp_address_class_changed", `the address is not ${o.net} any more: approve the server again`)
+        : why === "name_never" ? refuse("mcp_address_denied", "the name resolves to an address that is never allowed")
+        : why === "name_changed" ? refuse("mcp_address_class_changed", `the name no longer resolves to ${o.net} addresses only: approve the server again`)
+        : refuse("mcp_dns_failed", "the server's name did not resolve"));
+      ip = typeof pinned === "string" ? pinned : await pinned;
+    }
+    const selfVia = () => { const st = self(); return isSelfTargetVia(ip, port, st) || (!!o.via!.shared && isSelfTarget(ip, port, st)); };
+    if (o.via ? selfVia() : !pub && isSelfTarget(ip, port, self())) throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
     o.onConnect?.(ip);
     // 5. the request, to the checked IP
     // one controller: the caller's signal and the transport's closer abort it (with their reasons), so do piayn's
@@ -353,15 +381,34 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     if (headerTimer) timers.push(headerTimer);
     if (isCall) timers.push(setTimeout(() => ctl.abort(refuse("mcp_timeout", "the MCP call ran past its longest allowed time")), o.callMaxMs));
     let res: Response;
-    try {
-      res = await baseFetch(target, {
-        method, headers, body, redirect: "manual", proxy: false, credentials: "omit", signal,
-        ...tlsName(host),
-      });
-    } catch (e: any) {
-      release();
-      if (ctl.signal.aborted) throw ctl.signal.reason ?? e; // piayn's deadline (McpRefused), or the caller's abort (the SDK knows it)
-      throw refuse(TLS_CODE.test(String(e?.code ?? "")) ? "mcp_tls" : "mcp_unreachable", TLS_CODE.test(String(e?.code ?? "")) ? "the MCP server's TLS certificate did not verify" : "the MCP server could not be reached");
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await baseFetch(sock === undefined ? target : pinnedTarget(url, ip, port), {
+          method, headers, body, redirect: "manual", proxy: false, credentials: "omit", signal,
+          ...tlsName(host), ...(sock === undefined ? {} : { unix: sock }),
+        });
+        o.via?.ok();
+        break;
+      } catch (e: any) {
+        const tls = TLS_CODE.test(String(e?.code ?? ""));
+        if (o.via && !ctl.signal.aborted && !tls) {
+          // (Stage 7.6e) the socket or the way through the host failed: the route says whether nothing reached the
+          // server (once more, on a new route) or why not
+          let next: "retry" | McpRefused;
+          try { next = await o.via.failed(e); } catch (x) { next = x instanceof McpRefused ? x : refuse("mcp_unreachable", "the MCP server could not be reached"); }
+          if (next === "retry" && attempt === 0 && !ctl.signal.aborted) {
+            try { const r = o.via.route(); ({ ip, sock } = r instanceof Promise ? await r : r); } catch (x) { release(); throw x; }
+            if (selfVia()) { release(); throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address"); }
+            continue;
+          }
+          release();
+          if (next !== "retry") throw next;
+          throw refuse("mcp_unreachable", "the MCP server could not be reached");
+        }
+        release();
+        if (ctl.signal.aborted) throw ctl.signal.reason ?? e; // piayn's deadline (McpRefused), or the caller's abort (the SDK knows it)
+        throw refuse(tls ? "mcp_tls" : "mcp_unreachable", tls ? "the MCP server's TLS certificate did not verify" : "the MCP server could not be reached");
+      }
     }
     if (headerTimer) clearTimeout(headerTimer);
     const st = res.status;
@@ -373,7 +420,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       let to: URL | undefined;
       try { const loc = res.headers.get("location"); to = loc ? new URL(loc, url) : undefined; } catch {}
       const keeps = method === "GET" || st === 307 || st === 308;
-      const within = !!to && (to.origin === url.origin || (url.protocol === "http:" && to.protocol === "https:" && to.hostname === url.hostname && !url.port && !to.port));
+      const within = !!to && (to.origin === url.origin || (!o.via && url.protocol === "http:" && to.protocol === "https:" && to.hostname === url.hostname && !url.port && !to.port));
       if (!to || !keeps || !within || to.username || to.password) {
         const shown = to ? `${to.origin}${to.pathname}` : "";
         throw refuse("mcp_redirect", `the MCP server redirected elsewhere (HTTP ${st}); piayn follows same-origin redirects only${detail(shown)}`);
@@ -561,7 +608,7 @@ export type HttpTransportOptions = {
   headers?: Record<string, string>;
   callMaxMs: number;
   log?: (l: string) => void;
-} & Pick<McpFetchOptions, "env" | "lookup" | "baseFetch" | "self" | "home" | "limits">;
+} & Pick<McpFetchOptions, "env" | "lookup" | "baseFetch" | "self" | "home" | "limits" | "via">;
 
 /** A piayn code for whatever the SDK or the fetch threw (the runtime's message is dropped). */
 export function mcpHttpError(e: unknown): McpRefused {
@@ -594,7 +641,7 @@ export async function createHttpTransport(o: HttpTransportOptions): Promise<Tran
   let t!: HttpTransport;
   const mcpFetch = createMcpFetch({
     origin: o.origin, net: o.net, headers: o.headers, callMaxMs: o.callMaxMs, env: o.env, lookup: o.lookup, baseFetch: o.baseFetch,
-    self: o.self, home: o.home, limits: o.limits, closer: closer.signal,
+    self: o.self, home: o.home, limits: o.limits, closer: closer.signal, ...(o.via ? { via: o.via } : {}),
     onStreamError: (ids, err) => t.abandon(ids, err),
     onConnect: (ip) => { lastIp = ip; },
   });

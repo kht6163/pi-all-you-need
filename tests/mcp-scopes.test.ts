@@ -59,6 +59,8 @@ function rig(name: string, o: { hosts?: Host[]; ssh?: boolean; skipped?: string[
       hosts: { list: () => hosts.map((h) => ({ ...h })), get: (id: string) => hosts.find((h) => h.id === id), knownIds: () => [...hosts.map((h) => h.id), ...(o.skipped ?? [])], unreadable: false },
       transport: { state: (id: string) => ({ id, state: "ready", since: 1 }) },
       onHostRemoved: (fn: (id: string) => void) => { removedFns.push(fn); },
+      // (Stage 7.6e) the host resolves an http server's name at a save: here a public answer for example.com
+      remote: { mcpHost: () => ({ resolve: async (name: string) => (name === "example.com" ? ["93.184.216.34"] : []) }) },
     }) as any,
   });
   const starts: string[] = [];

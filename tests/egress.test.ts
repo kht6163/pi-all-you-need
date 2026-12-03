@@ -290,5 +290,11 @@ describe("(Stage 7.6e) through an SSH host: classifyVia, pinVia, isSelfTargetVia
       [nat64("100.100.100.100"), 53, true], [nat64("10.9.9.9"), 4321, false],
     ];
     for (const [ip, port, want] of rows) expect([ip, port, isSelfTargetVia(ip, port, t)]).toEqual([ip, port, want]);
+    // this box's own service ports (piayn's, DevTools, docker: `own`) are refused on the host's loopback too (a host whose
+    // loopback reaches this box); the provider ports there are not
+    const withOwn = { ...t, own: new Set([9222]) };
+    for (const [ip, port, want] of [["127.0.0.1", 9222, true], ["::1", 9222, true], ["127.0.0.1", 4321, false], ["10.9.9.9", 9222, false]] as const) {
+      expect([ip, port, isSelfTargetVia(ip, port, withOwn)]).toEqual([ip, port, want]);
+    }
   });
 });

@@ -22,8 +22,13 @@ import { type AddressClass, addressClass, isOwnAddress, type LookupFn, rangeClas
 
 /** A class an address may be saved with (never is never saved). */
 export type SavedClass = Exclude<AddressClass, "never">;
-/** Refused targets: these ports on loopback-class addresses (this box's own included), these hosts on every port. */
-export type SelfTargets = { ports: ReadonlySet<number>; hosts: ReadonlySet<string> };
+/**
+ * Refused targets: these ports on loopback-class addresses (this box's own included), these hosts on every port.
+ * `own` (Stage 7.6e): the ports that are this box's own services whatever the providers (piayn's listening ports,
+ * DevTools, docker): refused on an SSH host's loopback too (a host whose loopback reaches this box: a container's docker
+ * host publishing piayn's port on 127.0.0.1, WSL2's localhost forwarding), where the provider ports are not.
+ */
+export type SelfTargets = { ports: ReadonlySet<number>; hosts: ReadonlySet<string>; own?: ReadonlySet<number> };
 
 /** A URL's host without IPv6 brackets or a trailing dot (what is resolved and checked). */
 export const urlHost = (u: URL) => u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -183,8 +188,9 @@ export async function pinVia(host: string, net: SavedClass, resolve: () => Promi
 
 /**
  * The self targets through an SSH host: this box's own addresses that are not loopback (its LAN and tailnet addresses:
- * the way back into this server) on the refused ports, and the service hosts on every port. The host's own loopback is
- * not this box (a host that is this server is refused as an SSH host already: remote_is_server).
+ * the way back into this server) on the refused ports, the host's loopback on this box's own service ports (`own`: a
+ * host whose loopback reaches this box), and the service hosts on every port. Otherwise the host's own loopback is not
+ * this box (a host that is this server is refused as an SSH host already: remote_is_server).
  */
 export function isSelfTargetVia(ip: string, port: number, t: SelfTargets): boolean {
   const n = normIp(ip);
@@ -192,7 +198,10 @@ export function isSelfTargetVia(ip: string, port: number, t: SelfTargets): boole
   const v4 = carriedV4(n);
   for (const a of v4 ? [n, v4] : [n]) {
     if (t.hosts.has(a)) return true;
-    if (isIP(a) !== 0 && isOwnAddress(a) && rangeClass(a) !== "loopback" && t.ports.has(port)) return true;
+    if (isIP(a) === 0) continue;
+    const loop = rangeClass(a) === "loopback";
+    if (loop && t.own?.has(port)) return true;
+    if (!loop && isOwnAddress(a) && t.ports.has(port)) return true;
   }
   return false;
 }

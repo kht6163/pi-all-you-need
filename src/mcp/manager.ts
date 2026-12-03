@@ -107,6 +107,16 @@ export type TransportContext = {
   signal?: AbortSignal;
   /** Stage 3.7c: the host side of one instance (the stdio kind). */
   host?: HostContext;
+  /**
+   * (wave 7.6) A server of an SSH host: its host's side for this instance (Attached.hosts.side, bound to the host and to
+   * whether a person started it); none: the SSH side is not there (the ssh switch off).
+   */
+  ssh?: McpSshSide;
+};
+/** (wave 7.6) What a transport of a server of an SSH host gets of its host (src/features/mcp.ts makes it). */
+export type McpSshSide = {
+  /** (Stage 7.6e) the ssh-http kind's: the host's resolve and reach, the master's forward */
+  http?: () => import("./ssh-http.ts").SshHttpDeps;
 };
 /** Makes the SDK transport of one instance (Stage 3.7c: HostStdioTransport; 3.7e: StreamableHTTPClientTransport + fetch). */
 export type TransportFactory = (ctx: TransportContext) => Promise<Transport>;
@@ -241,7 +251,12 @@ export type Attached = {
    * (wave 7.6) The SSH side, for the servers of SSH hosts: the ssh switch, and a host by id (its name, and the os its
    * last probe found). Without it every such server is ssh_off.
    */
-  hosts?: { sshOn(): boolean; get(hostId: string): { name: string; os?: string } | undefined };
+  hosts?: {
+    sshOn(): boolean;
+    get(hostId: string): { name: string; os?: string } | undefined;
+    /** (wave 7.6) A server's host side for one instance start (`person`: a person started it); TransportContext.ssh. */
+    side?(hostId: string, person: boolean): McpSshSide | undefined;
+  };
 };
 
 type Inst = {
@@ -1072,7 +1087,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     inst.starting = (async () => {
       try {
         const { Client: ClientCtor } = await import("@modelcontextprotocol/client");
-        const transport = await factory({ server, project, secrets: store.secretValues(id), paths: o.paths, log: o.log, host });
+        const ssh = server.remote ? a?.hosts?.side?.(server.remote.hostId, person) : undefined;
+        const transport = await factory({ server, project, secrets: store.secretValues(id), paths: o.paths, log: o.log, host, ...(ssh ? { ssh } : {}) });
         inst.transport = transport;
         spawned = true;
         if (inst.stopped) throw stoppedMeanwhile();

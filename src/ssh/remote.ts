@@ -38,6 +38,8 @@ import {
   type McpProc, type McpSpawnInput, type McpSpawnOptions,
 } from "./helper-client.ts";
 import type { SshHosts } from "./hosts.ts";
+import { mcpReach } from "./reach-client.ts";
+import type { ReachCode } from "./remote-reach.ts";
 import type { SshTransport } from "./transport.ts";
 import {
   SSH_ENV, SSH_LIMITS, SSH_REASONS, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, type SshChannelRequest, type SshPlatform, type SshReason, type SshShellFamily,
@@ -93,6 +95,8 @@ export type McpHost = {
   spawn(input: McpSpawnInput, o?: McpSpawnOptions): Promise<McpProc>;
   /** what a run whose helper died left (its pidfile by its nonce: the reaper of src/ssh/remote-helper.ts) */
   reap(nonce: string): Promise<{ killed: number; removed: number }>;
+  /** (Stage 7.6e, D398) one connection to ip:port from the host (a short channel), and the host's interface addresses */
+  reach(ip: string, port: number): Promise<{ reached: boolean; code?: ReachCode; addresses: string[] }>;
 };
 /** What agent.ts needs of a remote project for the system prompt (Stage 3.9e2). */
 export type RemotePromptSide = {
@@ -663,6 +667,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
           return r;
         },
         spawn: async (input, so) => mcpStart((await at()).h, input, so),
+        reach: async (ip, port) => mcpReach((await at()).h, ip, port),
         reap: async (nonce) => {
           if (!/^[0-9a-f]{32}$/.test(nonce)) throw new Error("invalid nonce");
           return reapRemote((await at()).h, nonce);

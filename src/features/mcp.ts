@@ -42,8 +42,9 @@ import { mcpPaths, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
-import { MCP_ID, MCP_LIMITS, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView } from "../mcp/types.ts";
+import { MCP_ERRORS, MCP_ID, MCP_LIMITS, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView } from "../mcp/types.ts";
 import type { SshFeature } from "./ssh.ts";
+import { sshHttpDeps, type SshHttpFeature } from "../mcp/ssh-http-deps.ts";
 import type { LookupFn } from "../addresses.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -70,7 +71,12 @@ export type McpRouteDeps = {
    * (wave 7.6) The SSH feature (src/server.ts registers it after these routes: a getter, read from the next microtask
    * on); absent (tests): no SSH host, and every server of one is ssh_off or no_host.
    */
-  ssh?: () => { hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">; transport: Pick<SshFeature["transport"], "state">; onHostRemoved: SshFeature["onHostRemoved"] } | undefined;
+  ssh?: () => {
+    hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">; transport: Pick<SshFeature["transport"], "state"> & Partial<SshHttpFeature["transport"]>;
+    onHostRemoved: SshFeature["onHostRemoved"];
+    /** (Stage 7.6e) the host's MCP side (src/ssh/remote.ts mcpHost): the ssh-http kind's resolve and reach, a save's class */
+    remote?: SshHttpFeature["remote"];
+  } | undefined;
 };
 /** The ssh switch's id (src/features/ssh.ts SSH_EXTENSION; not imported: that module loads the whole SSH side). */
 const SSH_SWITCH = "ssh";
@@ -123,6 +129,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   manager.attach({ store, enabled, hosts: {
     sshOn,
     get: (id) => { const h = hostOf(id); return h ? { name: h.name, ...(h.platform?.os ? { os: h.platform.os } : {}) } : undefined; },
+    side: (hostId, person) => {
+      const f = sshFeature();
+      if (!f || !sshOn() || typeof f.remote?.mcpHost !== "function" || !f.transport.forward) return undefined;
+      const full = f as typeof f & SshHttpFeature;
+      return { http: () => sshHttpDeps(full, hostId, person) };
+    },
   }, projects: {
     // (wave 7.6, D391) a remote project too, with its host: its sessions get this computer's global servers (Stage
     // 3.9b3's Q6 left it out, and with it the global servers)
@@ -228,8 +240,18 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const classify = async (b: Record<string, any>, remote?: McpRemote): Promise<McpNet | undefined> => {
     if (!isObj(b.http) || b.http.url === undefined) return undefined;
     // (wave 7.6, D399) a server of an SSH host: its class is the host's view of the name, never this computer's lookup
-    // (Stage 7.6e asks the host; until then the save's provisional class: a name is public)
-    if (remote) return undefined;
+    // (Stage 7.6e: the host's helper resolves it; a person saves, so a login question may go to the UI)
+    if (remote) {
+      const r = sshOn() ? sshFeature()?.remote : undefined;
+      const mh = typeof r?.mcpHost === "function" ? r.mcpHost(remote.hostId, { interactive: true }) : undefined;
+      if (!mh) throw refuse("mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { reason: "ssh_off" }, 409);
+      const { classifyViaHost } = await import("../mcp/ssh-http.ts");
+      try { return await classifyViaHost(b.http.url, (name) => mh.resolve(name)); } catch (e) {
+        // (the host's refusals are 409 as the route's other SSH answers; the class's 400 as this computer's)
+        if (e instanceof McpRefused) throw refuse(e.code, e.message, e.params, MCP_ERRORS[e.code]?.group === "ssh" ? 409 : 400);
+        throw e;
+      }
+    }
     // (the http kind's module on demand: like the manager's first start, nothing of it loads at boot)
     const { classifyTarget } = await import("../mcp/http.ts");
     try { return (await classifyTarget(b.http.url, lookup)).net; } catch (e) {
