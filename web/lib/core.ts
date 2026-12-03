@@ -1868,19 +1868,6 @@ export function install(root: any): any {
     if (added === undefined || removed === undefined) return "";
     return added || removed ? t("pv.changes", { added, removed }) : t("pv.noChanges");
   }
-  /**
-   * Settings > General > About rows from GET /api/version: [text key, value, muted]. A missing commit shows
-   * about.noCommit (muted); values are short strings (anything else is dropped).
-   */
-  function aboutRows(v: any) {
-    const s = (x: any) => (typeof x === "string" && x && x.length <= 80 ? x : "");
-    if (!v || !s(v.version)) return [];
-    return [
-      ["about.version", s(v.version), false],
-      ["about.commit", s(v.commit) || t("about.noCommit"), !s(v.commit)],
-      ...(s(v.bun) ? [["about.bun", s(v.bun), false]] : []),
-    ];
-  }
   /** Context window for a tag: 1000000 -> "1M", 1500000 -> "1.5M", 272000 -> "272K"; nothing for 0 / missing. */
   function fmtContext(n: any) {
     const v = Number(n) || 0;
@@ -2016,7 +2003,7 @@ export function install(root: any): any {
     }
     return frag;
   }
-  Object.assign(api, { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, aboutRows, fmtContext, modelTags, hasCodeTag,
+  Object.assign(api, { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, fmtContext, modelTags, hasCodeTag,
     CODE_MODES, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom });
 
   // ---- providers page (built-in providers, sign-in flows) and the composer's model picker ------------------------------

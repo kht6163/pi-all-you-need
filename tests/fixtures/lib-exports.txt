@@ -27,7 +27,6 @@ SUBAGENT_RUN_FOLD
 TITLE_MAX
 TOOL
 TYPE_AHEAD_MS
-aboutRows
 activityCounts
 adoptNodes
 appearanceChoice
