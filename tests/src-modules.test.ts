@@ -49,9 +49,15 @@ function valueImports(file: string): string[] {
 
 describe("src/ modules (Stage 5.7s1)", () => {
   test("every name src/ uses is declared or imported in its file (the compiler's Cannot find name: none)", () => {
-    const prog = ts.createProgram(files, {
+    // (node's types are given as files: with noResolve their own references are not followed)
+    const NODE_TYPES = join(ROOT, "node_modules/@types/node");
+    const nodeTypes = (readdirSync(NODE_TYPES, { recursive: true }) as string[]).filter((f) => f.endsWith(".d.ts") && !/^ts\d/.test(f)).map((f) => join(NODE_TYPES, f));
+    const prog = ts.createProgram([...files, ...nodeTypes], {
       noEmit: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
       allowImportingTsExtensions: true, skipLibCheck: true, types: ["node"], typeRoots: [join(ROOT, "node_modules/@types")], lib: ["lib.esnext.d.ts", "lib.dom.d.ts"],
+      // (Stage 7.8e) src/'s files only, not the packages they import: a name an import brings is declared by the import
+      // itself, so "Cannot find name" is the same without the packages' types, and the check costs a fraction
+      noResolve: true,
     });
     const missing: string[] = [];
     let checked = 0;

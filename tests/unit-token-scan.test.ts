@@ -100,6 +100,9 @@ describe("Stage 1.6 (token scan fails closed)", () => {
         const e = maskExec(text);
         expect(e).not.toContain(t.slice(0, 10));
         expect(e).toBe(sep ? `${M.UNSCANNED}${sep}${M.UNSCANNED}` : M.UNSCANNED);
+        // (Stage 7.8e: each of these spends the whole budget again, about 0.35 s; the separator changes only the scan's
+        // and maskExec's output above, so the other ways are asked once, with the space)
+        if (sep !== " ") continue;
         const d = maskAll(text);
         expect(d).not.toContain(t.slice(0, 10));
         expect(d.length).toBeLessThan(200); // the 1 MiB display cut lands at the start of the padding run

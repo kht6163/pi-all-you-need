@@ -468,12 +468,15 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     ]) {
       plant();
       commit(sc, `f${Math.random()}`, "x\n");
-      const pv = await ready(sc);
-      await pushIt(sc, pv);
-      expect(remoteHead(sc, "feat")).toBe(pv.sha);
+      // (Stage 7.8e: a preview is the host step that makes the mirror again; one push after all six, not one each)
+      await ready(sc);
       expect(readdirSync(outside)).toEqual([]);
       expect(readFileSync(join(mirror, "config"), "utf8")).toBe(MIRROR_CONFIG);
     }
+    const last = await ready(sc);
+    await pushIt(sc, last);
+    expect(remoteHead(sc, "feat")).toBe(last.sha);
+    expect(readdirSync(outside)).toEqual([]);
     expect(logs.filter((l) => l.startsWith(`push: mirror of project ${sc.pid} made again`)).length).toBe(6);
     // a worktree session (review B11a): that worktree's branch, not the project root's HEAD
     const wt = join(sc.dir, ".wt", "w1");

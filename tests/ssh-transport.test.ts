@@ -543,9 +543,9 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
         const argv = kind === "resolve" ? resolveArgs({ config: f.config, dest: "anyhost" }) : scanArgs({ config: f.config, dest: "slow", tmpKnownHosts: join(b.run, `scan-${TAG}`) });
         const before = pidsIn(pids).length;
         const mine = () => pidsIn(pids).slice(before);
-        const call = runShort(ctx, kind, argv, { timeoutMs: timesOut ? 3_000 : 10_000 });
+        const call = runShort(ctx, kind, argv, { timeoutMs: timesOut ? 1_500 : 10_000 }); // (Stage 7.8e: 1.5 s, was 3 s)
         // (both were there: the shell and its sleep, while ssh still waited or until it ended)
-        if (timesOut) await poll(`${name}: its processes up`, () => mine().length === 2 && mine().every(running), { ms: 2500 });
+        if (timesOut) await poll(`${name}: its processes up`, () => mine().length === 2 && mine().every(running), { ms: 1500 });
         const r = await call;
         expect([name, r.timedOut, r.code === null, mine().length]).toEqual([name, timesOut, timesOut, 2]);
         await poll(`${name}: the group's end`, () => mine().every((p) => !running(p)), { ms: 5000 });
@@ -770,8 +770,8 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     writeFileSync(proxyConfig, [SSH_CONFIG_MARK, hop.hostBlock.trimEnd(), `  ProxyCommand ${relay} %h %p`, "  ConnectionAttempts 1", ""].join("\n"), { mode: 0o600 });
     try {
       const g = rig({}, { env: sshEnv({ kind: "sshd", bin: hop.bin, config: matchConfig }) });
-      const call = runShort((await g.t.context())!, "resolve", resolveArgs({ config: matchConfig, dest: hop.alias }), { timeoutMs: 3_000 });
-      await poll("the Match exec up", () => pidsIn(pids).length === 2 && pidsIn(pids).every(running), { ms: 2500 });
+      const call = runShort((await g.t.context())!, "resolve", resolveArgs({ config: matchConfig, dest: hop.alias }), { timeoutMs: 1_500 }); // (Stage 7.8e: 1.5 s, was 3 s)
+      await poll("the Match exec up", () => pidsIn(pids).length === 2 && pidsIn(pids).every(running), { ms: 1500 });
       const r = await call;
       const shortOnes = pidsIn(pids);
       expect([r.timedOut, r.code, shortOnes.length]).toEqual([true, null, 2]);
