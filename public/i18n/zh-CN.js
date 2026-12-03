@@ -1846,7 +1846,6 @@
     "err.mcp_ssh_unavailable": "无法连接到 SSH 主机({reason})。",
     "err.mcp_ssh_busy": "SSH 主机的连接都在使用中,请稍后再试。",
     "err.mcp_ssh_closed": "SSH 连接已断开,下次使用时会重新连接。",
-    "err.mcp_forward_refused": "SSH 主机拒绝了连接转发(端口转发)。",
     "err.mcp_relay_failed": "经由 SSH 主机的中继失败({reason})。",
 
     // ---- memory

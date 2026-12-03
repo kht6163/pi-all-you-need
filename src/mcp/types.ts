@@ -513,12 +513,12 @@ export const MCP_ERRORS = {
   mcp_reconnect_budget: rem(),
   // (wave 7.6) ssh: the host cannot be reached ({reason}: ssh_<reason> of the transport, ssh_off, ssh_auth_needed) at a
   // save, an approval or a start; the host's channels or its remote stdio servers (3 a host) are all in use; the SSH
-  // connection under a running server closed (not a crash: the next use starts it again, D397); the host's sshd refused
-  // the port forward and no relay could be used (D398); the helper's TCP relay failed ({reason}, D405)
+  // connection under a running server closed (not a crash: the next use starts it again, D397); the helper's TCP relay
+  // failed ({reason}, D405: it stands in when the host's sshd refuses the port forward, D398 — Stage 7.6j removed
+  // mcp_forward_refused, which nothing made since)
   mcp_ssh_unavailable: ssh("reason"),
   mcp_ssh_busy: ssh(),
   mcp_ssh_closed: ssh(),
-  mcp_forward_refused: ssh(),
   mcp_relay_failed: ssh("reason"),
 } as const satisfies Record<string, E>;
 export type McpErrorCode = keyof typeof MCP_ERRORS;

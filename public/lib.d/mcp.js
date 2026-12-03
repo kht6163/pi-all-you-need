@@ -40,7 +40,7 @@
     "mcp_unreachable", "mcp_too_large", "mcp_event_too_large", "mcp_stream_flood", "mcp_request_too_large",
     "mcp_unauthorized", "mcp_http_error", "mcp_bad_content_type", "mcp_bad_session_id", "mcp_session_expired",
     "mcp_reconnect_budget", "mcp_no_host", "mcp_not_here", "mcp_remote_unsupported", "mcp_ssh_unavailable", "mcp_ssh_busy",
-    "mcp_ssh_closed", "mcp_forward_refused", "mcp_relay_failed",
+    "mcp_ssh_closed", "mcp_relay_failed",
   ]);
   const ID = /^m[a-z0-9]{10}$/;
   const PID = /^p[a-z0-9]{10}$/;

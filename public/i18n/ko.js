@@ -1868,7 +1868,6 @@
     "err.mcp_ssh_unavailable": "SSH 호스트에 닿지 못했어요({reason}).",
     "err.mcp_ssh_busy": "SSH 호스트의 연결을 모두 쓰고 있어요. 잠시 뒤 다시 해 주세요.",
     "err.mcp_ssh_closed": "SSH 연결이 끊겼어요. 다음에 쓸 때 다시 연결해요.",
-    "err.mcp_forward_refused": "SSH 호스트가 연결 전달(포워딩)을 거절했어요.",
     "err.mcp_relay_failed": "SSH 호스트를 거친 중계가 실패했어요({reason}).",
 
     // ---- memory

@@ -613,7 +613,8 @@ export function createMcpTools(o: {
     try { client = await source.acquire(s.id, { project: pid, signal, origin: gate?.source ?? "person" }); } catch (err: any) {
       if (isAbort(err, signal)) throw err;
       const code = typeof err?.code === "string" ? err.code : "error";
-      if (code === "mcp_not_installed") return fail(`MCP server ${s.name} is not installed: install it in Settings > MCP`, base);
+      // (Stage 7.6j, the owner's approved text) a server of an SSH host has nothing to install: no pin there is an approval
+      if (code === "mcp_not_installed") return fail(s.remote ? `MCP server ${s.name} is not approved on its SSH host: approve it again in Settings > MCP` : `MCP server ${s.name} is not installed: install it in Settings > MCP`, base);
       return fail(`MCP server ${s.name} could not start (${oneLine(code, 60)}):${data(serverText(err, 300))}`, base);
     }
     // progress shows numbers only: what streams into the call's output becomes its result when the call is stopped or a

@@ -14,7 +14,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
-import { launchHash } from "../src/mcp/config.ts";
+import { launchHash, refuse } from "../src/mcp/config.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createMcpTools, MCP_SECTION_LINES, mcpExtensionName } from "../src/mcp/tools.ts";
 import { fakeMcpServer } from "./fixtures/fake-mcp.ts";
@@ -272,6 +272,25 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     // (Stage 7.6f) a tool card names the SSH host its server runs on (details only: never the model's text)
     expect([r.agent.cardOf(REMOTE, "mcp__fs__echo")?.mcp, r.agent.cardOf(REMOTE, "mcp__web__echo")?.mcp.host, r.agent.cardOf(LOCAL, "mcp__fs__echo")?.mcp.host])
       .toEqual([{ server: "fs", transport: "stdio", scope: "project", tool: "echo", host: "devbox" }, undefined, undefined]);
+  });
+
+  test("(Stage 7.6j) no pin at the start: the model reads that a server of an SSH host is not approved there; a local server's text keeps its bytes", async () => {
+    const r = rig("unpinned");
+    const g = (await r.create({ name: "loc", scope: "global" })).id;
+    const h = (await r.create({ name: "rem", scope: "host", hostId: HOST })).id;
+    for (const id of [g, h]) await r.ready(id);
+    // the start refuses mcp_not_installed (the ssh-stdio transport's pin gone between the state and the start; a local
+    // package server not installed): the agent's tools over the same manager, its acquire refusing
+    const exts: any[] = [];
+    const tools = createMcpTools({
+      source: { ...r.m, acquire: async () => { throw refuse("mcp_not_installed", "the program on the SSH host is not pinned: approve the server again"); } },
+      registry: { install(e: any) { exts.push(e); }, uninstall() {} }, log: () => {}, syncMs: 5,
+    });
+    tools.sync(REMOTE);
+    const ext = exts.findLast((e) => e.name === mcpExtensionName(REMOTE));
+    const run = async (name: string) => (await ext.tools.find((x: any) => x.name === name).execute({ text: "x" }, { conversationId: 5 }, {})).output[0].text;
+    expect(await run("mcp__rem__echo")).toBe("MCP server rem is not approved on its SSH host: approve it again in Settings > MCP");
+    expect(await run("mcp__loc__echo")).toBe("MCP server loc is not installed: install it in Settings > MCP");
   });
 
   test("a removed host takes its servers and their off marks (D403); at startup those of a host removed meanwhile", async () => {

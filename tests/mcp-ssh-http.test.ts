@@ -130,8 +130,8 @@ describe("createMcpFetch's via route (Stage 7.6e)", () => {
     const dead = via(async () => ({ ip: "127.0.0.1", sock: join(tmp, "nothing-here.sock") }));
     expect(await code(mcpFetch({ origin: "http://mcp.lan", net: "loopback", via: dead.v })("http://mcp.lan/mcp", post()))).toBe("mcp_unreachable");
     expect(dead.calls.map((c) => c.split(" ")[0])).toEqual(["route", "failed", "route", "failed"]);
-    const refusing = via(async () => ({ ip: "127.0.0.1", sock: join(tmp, "nothing-here.sock") }), async () => new McpRefused("refused", "mcp_forward_refused" as any, 409));
-    expect(await code(mcpFetch({ origin: "http://mcp.lan", net: "loopback", via: refusing.v })("http://mcp.lan/mcp", post()))).toBe("mcp_forward_refused");
+    const refusing = via(async () => ({ ip: "127.0.0.1", sock: join(tmp, "nothing-here.sock") }), async () => new McpRefused("refused", "mcp_relay_failed" as any, 409, { reason: "relay_closed" }));
+    expect(await code(mcpFetch({ origin: "http://mcp.lan", net: "loopback", via: refusing.v })("http://mcp.lan/mcp", post()))).toBe("mcp_relay_failed");
     // a route that refuses (the host unavailable): that refusal, nothing fetched
     const down = via(async () => { throw new McpRefused("down", "mcp_ssh_unavailable" as any, 409); });
     expect(await code(mcpFetch({ origin: "http://mcp.lan", net: "loopback", via: down.v })("http://mcp.lan/mcp", post()))).toBe("mcp_ssh_unavailable");

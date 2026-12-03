@@ -1845,7 +1845,6 @@
     "err.mcp_ssh_unavailable": "SSH ホストに接続できません({reason})。",
     "err.mcp_ssh_busy": "SSH ホストの接続がすべて使用中です。少し後でもう一度試してください。",
     "err.mcp_ssh_closed": "SSH 接続が切れました。次に使うときに再接続します。",
-    "err.mcp_forward_refused": "SSH ホストが接続の転送(ポートフォワード)を拒否しました。",
     "err.mcp_relay_failed": "SSH ホスト経由の中継に失敗しました({reason})。",
 
     // ---- memory

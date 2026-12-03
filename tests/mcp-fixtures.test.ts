@@ -156,9 +156,10 @@ describe("the dependency and the contract (src/mcp/types.ts)", () => {
       expect([c, /^(?:mcp_[a-z_]+|bad_mcp|no_such_mcp|too_large)$/.test(c)]).toEqual([c, true]);
     }
     const n = (g: string) => codes.filter(([, e]) => e.group === g).length;
-    expect([n("config"), n("not_found"), n("conflict"), n("size"), n("runtime"), n("remote"), n("ssh")]).toEqual([28, 2, 18, 1, 12, 19, 5]); // (Stage 6.6q: mcp_unsafe_project went; wave 7.6: SSH hosts' 3 config and 5 ssh)
+    expect([n("config"), n("not_found"), n("conflict"), n("size"), n("runtime"), n("remote"), n("ssh")]).toEqual([28, 2, 18, 1, 12, 19, 4]); // (Stage 6.6q: mcp_unsafe_project went; wave 7.6: SSH hosts' 3 config and 4 ssh)
     expect(codes.some(([, e]) => (e.status as number | null) === 403)).toBe(false);
-    for (const gone of ["mcp_approve_cli", "mcp_ack_cli"]) expect(gone in T.MCP_ERRORS).toBe(false);
+    // (Stage 7.6j) mcp_forward_refused: made by nothing since the helper relays a refusing sshd's connections (D405)
+    for (const gone of ["mcp_approve_cli", "mcp_ack_cli", "mcp_forward_refused"]) expect(gone in T.MCP_ERRORS).toBe(false);
     expect([T.MCP_ERRORS.mcp_changed.params, T.MCP_ERRORS.mcp_pin_changed.status]).toEqual([[], 409]);
     expect(T.MCP_ERRORS.mcp_bad_limits.params).toEqual(["field", "min", "max"]);
     expect("mcp_unsafe_project" in T.MCP_ERRORS).toBe(false); // (Stage 6.6q: made by nothing since 6.5k, D354)

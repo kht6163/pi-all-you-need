@@ -1846,7 +1846,6 @@
     "err.mcp_ssh_unavailable": "Cannot reach the SSH host ({reason}).",
     "err.mcp_ssh_busy": "The SSH host's connections are all in use; try again soon.",
     "err.mcp_ssh_closed": "The SSH connection closed; it connects again on the next use.",
-    "err.mcp_forward_refused": "The SSH host refused to forward the connection.",
     "err.mcp_relay_failed": "The relay through the SSH host failed ({reason}).",
 
     // ---- memory
