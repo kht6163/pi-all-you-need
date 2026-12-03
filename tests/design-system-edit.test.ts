@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { applySystemEdits, applySystemOps, hasToken, jsonInline, memoryFs, newErrors, readSystemState, sameBase, sha256Text, SystemEditError, systemEditsOf, tokensReferring } from "../src/design/system-edit.ts";
 import { loadSystem } from "../src/design/system.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -461,7 +462,10 @@ describe("PUT /api/sessions/<id>/design/system", () => {
     await ext(true);
     write({ "tokens.json": BASE_TEXT });
     const st = await get();
-    expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_LONG:300" })).status).toBe(202);
+    // (Stage 7.8d) an answer held until Stop, not STUB_LONG:300 (the stub answers at once since Stage 7.8a: it could end
+    // before the edit, a 200)
+    const held = gate(join(tmp, "holds"), "busy");
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: held.hold })).status).toBe(202);
     const until = Date.now() + 10_000;
     while (!(await c.get(`/api/sessions/${id}/state`)).j.busy && Date.now() < until) await Bun.sleep(20);
     const r = await edit(st.base, { mode: "default", path: "color.gray.100", value: "#eeeeee" });
