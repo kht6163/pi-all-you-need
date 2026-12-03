@@ -13,6 +13,10 @@ import { ROOT } from "./env.ts";
 type Answer = unknown | Error | (() => unknown);
 
 export async function webEnv() {
+  // The locale the process had before (a serial `bun test` shares the i18n runtime between files): when this file is
+  // the first to load the runtime, it starts under happy-dom, whose navigator says en-US, so the locale would stay "en"
+  // for every later file (Stage 8.1k: tests/unit-ui-lib.test.ts's Korean texts became English). afterAll puts it back.
+  const before: string = (globalThis as any).PiaynI18n?.locale?.() ?? "ko";
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
@@ -28,7 +32,10 @@ export async function webEnv() {
     setStores(null);
     calls.length = 0;
   });
-  afterAll(async () => { await GlobalRegistrator.unregister(); });
+  afterAll(async () => {
+    await GlobalRegistrator.unregister();
+    (globalThis as any).PiaynI18n.setLocale(before, { persist: false });
+  });
   return {
     ...rtl,
     I18N: (globalThis as any).PiaynI18n,
