@@ -41,6 +41,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   webhooks: 400, workflow: 2100, "worktree-later": 500,
   "phone-keyboard": 19700,
   "find-empty": 300,
+  "mcp-remote": 2300,
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

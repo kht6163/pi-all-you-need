@@ -43,6 +43,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Projects: what the agent can reach](#projects-what-the-agent-can-reach)
   - [The bash tool](#the-bash-tool)
   - [Network](#network)
+  - [MCP servers on SSH hosts](#mcp-servers-on-ssh-hosts)
   - [File tools: read / write / edit](#file-tools-read--write--edit)
   - [Crash safety for processes](#crash-safety-for-processes)
   - [Single instance](#single-instance)
@@ -931,6 +932,54 @@ allowlist. Until Stage 6.4 the sandbox had a network of its own, reached through
 they are, unused. The **server's own** requests (the price list, saved endpoints, remote MCP servers, package
 registries, GitHub) keep their checks, described with each feature.
 
+### MCP servers on SSH hosts
+
+Since Stage 7.6 an MCP server can run on an SSH host instead of this computer (Settings > MCP: a host's view, or a
+remote project's own servers; both the `mcp` and the `ssh` switch must be on, and turning `ssh` off stops them). What
+that means:
+
+- **It runs there as the account you connect with**, with that account's rights and that machine's network, and no
+  sandbox, as the remote project's own tools do. A server of a host serves every remote project on that host; a
+  remote project's own server only that project. A remote project's sessions also get this computer's global servers,
+  which keep running **here**: in such a session the `mcp` part of the prompt ends each server's line with
+  `(this computer)` or `(host <name>)`, so the model knows which machine a tool touches (a local project's session
+  reads as before). A project's server hides a host's of the same name, a host's hides a global one, and each host or
+  global server can be turned off in one remote project. Nothing is read from the host's own MCP configuration files.
+- **Always approved**, also a public HTTP address, and the approval names the host (its name and destination); the
+  same server on another host is another approval. Removing the host deletes its servers with their secrets.
+- **stdio**: when you save, the host looks the program up on the account's login `PATH` and its real path is what the
+  approval shows; when you approve, piayn records the SHA-256 of the program and of the script files among its
+  arguments (for a package: `npx` and `node`, or `uvx` and `uv`) **on the host**, and every start checks them there
+  and starts that very file. A file changed since then
+  stops it ("installed files changed") until you trust the current file and approve again. piayn's helper on the host
+  starts it in an empty folder of its own (`~/.cache/piayn/<server id>/mcp/cwd/<id>`, 700) unless you approve the
+  project's folder, with an environment built on the account's login environment, not this computer's: a few of its
+  variables (`HOME`, `USER`, the locale, the time zone, proxies and CA certificates), a `PATH` of the recorded `node`'s
+  and `uv`'s folders and the absolute entries of the login `PATH`, npm's and uv's settings and caches in piayn's
+  folders there (the account's `~/.npmrc` registry and token are not used), package install scripts and builds off
+  unless you approve them, git hooks off, and the variables you pass. Stop ends the server and everything it started,
+  also what left its process group: on Linux and macOS the helper watches the process tree and ends it frozen, deepest
+  first. A limit remains: a child that leaves between two
+  looks and whose environment the system hides (macOS hides it for hardened programs) can be missed. Up to three stdio
+  servers (with the HTTP relays below) run on one host at a time; a fourth waits up to 30 s, then reports the host busy.
+  When the SSH connection drops the server shows "connection closed · reconnects on next use", not a crash.
+- **npm and PyPI packages have no lock there**: the host runs `npx --yes <package>@<version>` or
+  `uvx --from <package>==<version>` with the exact version you approved, but their dependencies are fetched on the
+  host, from its registry, when it first runs (the approval dialog says so). There is no install job and no Docker
+  server on a host.
+- **HTTP**: the host resolves the address, and the address class is as the host sees it (its `localhost` is the host
+  itself, its LAN is its own); link-local and metadata addresses are refused. On the host's loopback piayn's own ports,
+  Chrome DevTools (9222–9229) and Docker (2375/2376) are refused; on this computer's own LAN and tailnet addresses
+  those ports and the local providers' ports; the cloud and tailnet service addresses on any port; and, when the host
+  shares this computer's network, everything this computer's own checks refuse. piayn connects through the SSH
+  connection: ssh forwards a socket of piayn's (in `data/run/ssh/fwd/<host id>/`, 700; the socket 600) to the one
+  address that was checked. When the host's sshd refuses forwarding (`AllowTcpForwarding no`), piayn's helper on the
+  host relays the connections over one SSH channel instead, and piayn remembers that for the host until the server
+  restarts or the relay fails too. Redirects stay on the same origin; secrets stay bound to the origin as for any
+  remote server.
+- **Operating systems**: stdio servers run on Linux and macOS hosts. A Windows host runs HTTP servers; a stdio server
+  there shows "cannot run on this host (windows)" for now.
+
 ### File tools: read / write / edit
 
 **read / write / edit** take any path the server user can reach: a relative one is resolved against the session's
@@ -1595,7 +1644,7 @@ with its own default and warning).
 | `pip` | on | PiP, one assistant session per server that can look after every session |
 | `spend` | on | token use per day, model, session and project, estimated cost, token limits |
 | `cache-keeper` | on | while a run waits on a tool call, refreshes the model's prompt cache just before it expires when that costs less than writing it again (each refresh counts in usage and spend; none past a token limit); `PIAYN_CACHE_KEEPER=off` on the server turns it off whatever the switch says |
-| `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project |
+| `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project, and with `ssh` on also on an SSH host (see [MCP servers on SSH hosts](#mcp-servers-on-ssh-hosts)) |
 | `archify` | on | the built-in Archify skill, only when a request starts with `/skill:archify`: checked, explorable HTML diagrams and one-page explainers, kept and checked on the server (Chrome without network) |
 | `ssh` | off | projects on a host you reach over SSH (Settings > SSH): their tools, `!` commands and git run there as that account. ssh reads your `~/.ssh/config` with its `ProxyCommand`, `Match exec` and the like (since Stage 6.6c piayn no longer refuses a config it cannot check; piayn's own options come first), but the programs it starts get a small environment (`HOME`, `USER`, `LOGNAME`, `LANG=C`, `SSH_AUTH_SOCK`, and the server's `PATH`, with `/usr/bin` and `/bin`, since Stage 6.6d; no other variable): a program the server's `PATH` does not reach needs its full path (`$HOME/bin/...` works); what such a program leaves running in the background ends with the ssh that started it (since Stage 6.6e: a helper meant to stay must detach itself, as a daemon does). Since Stage 6.8l the connection to a host opens ahead when you are about to use it (the project menu lists one of its projects, a session of one opens), quietly: never with a login question (a host that asks for a password connects at the first request, as before) and a failure waits for that request |
 | `lsp` | on | the `lsp` tool: agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols; an edit gets the errors it added (Settings > LSP shows the servers) |
@@ -1861,6 +1910,11 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   `loopback`), refusing link-local/metadata addresses and piayn's own ports, local provider ports, Chrome DevTools
   (9222–9229) and Docker (2375/2376). Secrets (full URL, bearer token, headers) are write-only in `data/mcp-secrets.json`
   and bound to the server's origin.
+- **SSH hosts** (since Stage 7.6, with `ssh` on): a host's view adds servers that run on that host for its remote
+  projects, and a remote project can have its own; they run there as the account you connect with, always after
+  approval (see [MCP servers on SSH hosts](#mcp-servers-on-ssh-hosts)). A remote project's sessions get this
+  computer's global servers too (they run here); a project's server hides a host's of the same name, a host's hides a
+  global one, and the remote project's view turns a host's or a global server off there.
 - **Tools and unattended gate**: turning the `mcp` switch on, turning an approved server on (globally or in a project),
   approving an enabled server, or finishing an install starts it once to cache `tools/list` (`autoList`) before the idle
   timer stops it. Sessions receive tools as `mcp__<server>__<tool>` (or through `tool_search` when a project has more
