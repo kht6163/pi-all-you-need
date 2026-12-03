@@ -139,7 +139,10 @@ export default [
       await type('[data-ui-key="e:line"]', `${fixture} --name e2e-two`);
       expect(await page.eval(`document.getElementById("smc-reapprove").hidden`)).toBe(false);
       await page.eval(`${q('[data-ui-key="e:save"]')}.click()`);
-      await page.until(`!document.querySelector(".smc-editing") && ${card}.querySelector(".smc-ap").dataset.state === "needed" && ${card}.textContent.includes(PiaynI18n.t("mcp.ap.again"))`, "changed: approve again");
+      // (Stage 8.3y) the save's end: the list fetched again and the focus back on the card's edit button. The card shows
+      // "approve again" from the change's own reload before that fetch ends; opening the view listbox in that gap let
+      // the save's late focus take the focus from the listbox (e2e mcp under load, twice in wave 8.3)
+      await page.until(`!document.querySelector(".smc-editing") && ${card}.querySelector(".smc-ap").dataset.state === "needed" && ${card}.textContent.includes(PiaynI18n.t("mcp.ap.again")) && document.activeElement === ${q(`[data-ui-key="edit:${id}"]`)}`, "changed: approve again, the focus back on edit");
       // the project view (the listbox by keyboard): off in this project, then on again
       const pid = await page.eval<string>(`__piayn.projects[0].id`);
       await page.eval(`${q('[data-ui-key="scope"]')}.click()`);
