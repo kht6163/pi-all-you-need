@@ -26,7 +26,13 @@ const BAD = `<!doctype html><html><head><title>Bad</title><style>body{margin:0}.
 
 describe("the design tool over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "", sid = "";
-  const folderOf = (id: string) => join(HOME, "data", "design", id);
+  // (Stage 7.9e) a second server without Chrome (PIAYN_ARCHIFY_CHROME "": every check skipped at once), same project
+  // folder, design on and its session opened: the steps that assert no check's outcome (plan mode's check, the design
+  // system's save, a save from a file) run there, not through a Chrome check of about 1.5 s each
+  let s2: Srv, c2: ReturnType<typeof client>, sid2 = "";
+  const HOME2 = join(tmp, "home-nochrome");
+  const folderOf = (id: string, home = HOME) => join(home, "data", "design", id);
+  const call2 = async (args: unknown) => (await runTools(c2, sid2, `STUB_TOOL:design ${JSON.stringify(args)}`, 120_000))[0];
   const ext = (on: boolean | null) => c.post("/api/extensions", { id: "design", on });
   const tools = async (id: string) => { await c.post(`/api/sessions/${id}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, id, "tools=")).text).names; };
   const ask = async (id: string, text: string, want: string) => { await c.post(`/api/sessions/${id}/messages`, { text }); return (await waitReply(c, id, want)).text; };
@@ -34,13 +40,23 @@ describe("the design tool over HTTP", () => {
   beforeAll(async () => {
     mkdirSync(join(P, "pages"), { recursive: true });
     writeFileSync(join(P, "pages", "good.html"), GOOD);
-    s = await startServer({ home: HOME, env: { HOME: join(tmp, "fake-home") } });
+    [s, s2] = await Promise.all([
+      startServer({ home: HOME, env: { HOME: join(tmp, "fake-home") } }),
+      startServer({ home: HOME2, env: { HOME: join(tmp, "fake-home2"), PIAYN_ARCHIFY_CHROME: "" } }),
+    ]);
     c = client(s.base);
+    c2 = client(s2.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
     sid = await newSession(c, { projectId: pid });
-  });
-  afterAll(() => s?.stop());
+    const p2 = await c2.post("/api/projects", { path: P });
+    sid2 = await newSession(c2, { projectId: p2.j.project?.id ?? p2.j.id });
+    expect((await c2.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
+    expect((await c2.post(`/api/sessions/${sid2}/design/open`, {})).status).toBe(200);
+    const v1 = await call2({ action: "save", name: "plans", html: GOOD });
+    expect([v1.status, v1.design?.check?.status]).toEqual(["done", "skipped"]);
+  }, 60_000);
+  afterAll(async () => { await Promise.all([s?.stop(), s2?.stop()]); });
 
   test("offered while the switch is on, in every session, with the same system prompt; /skill:design listed only then", async () => {
     expect(await tools(sid)).not.toContain("design");
@@ -92,8 +108,9 @@ describe("the design tool over HTTP", () => {
     const again = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["tablet"] });
     expect([again.status, again.output.split("\n")[0], again.design?.action]).toEqual(["done", `Design "plans" v1:`, "check"]);
     if (CHROME) expect(again.output).toContain("Check (tablet 820x1180): pass.");
-    const fromFile = await call(sid, { action: "save", name: "from-file", htmlPath: "pages/good.html", viewports: ["phone"] }); // (one viewport: what is asserted is the file read)
+    const fromFile = await call2({ action: "save", name: "from-file", htmlPath: "pages/good.html" }); // (Chrome off: what is asserted is the file read)
     expect([fromFile.status, fromFile.design?.version]).toEqual(["done", 1]);
+    expect(readFileSync(join(folderOf(sid2, HOME2), "html", "from-file", "v1.html"), "utf8")).toBe(GOOD);
     const bad = await call(sid, { action: "save", name: "plans", html: BAD });
     expect([bad.status, bad.design?.version, bad.design?.added]).toEqual(["done", 2, true]);
     expect(bad.output).toContain("Outside addresses: 1 blocked in the canvas (https://example.com/x.png).");
@@ -132,16 +149,19 @@ describe("the design tool over HTTP", () => {
   }, 120000);
 
   test("plan mode: save is blocked, check runs", async () => {
-    expect((await c.post(`/api/sessions/${sid}/plan`, { on: true })).status).toBe(200);
-    const blocked = await call(sid, { action: "save", name: "planned", html: GOOD });
+    // (Stage 7.9e: on the server without Chrome: the check's outcome is not this test's)
+    expect((await c2.post(`/api/sessions/${sid2}/plan`, { on: true })).status).toBe(200);
+    const blocked = await call2({ action: "save", name: "planned", html: GOOD });
     expect([blocked.status, String(blocked.output)]).toEqual(["error", expect.stringContaining("Plan mode is on: The design tool can change things")]);
-    expect(existsSync(join(folderOf(sid), "html", "planned"))).toBe(false);
-    const checked = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["phone"] }); // (one viewport: the check's outcome is not this test's)
-    expect([checked.status, checked.design?.action]).toEqual(["done", "check"]);
-    expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
+    expect(existsSync(join(folderOf(sid2, HOME2), "html", "planned"))).toBe(false);
+    const checked = await call2({ action: "check", name: "plans", version: 1 });
+    expect([checked.status, checked.design?.action, checked.design?.check?.status]).toEqual(["done", "check", "skipped"]);
+    expect((await c2.post(`/api/sessions/${sid2}/plan`, { on: false })).status).toBe(200);
   }, 120000);
 
   test("the design system (Stage 4.2b, D200): action system reads .pi/design/ of the session's folder; a page linking ds/tokens.css gets its CSS when saved", async () => {
+    // (Stage 7.9e: on the server without Chrome, the same project folder: the save's check is not this test's)
+    const call = (_: string, args: unknown) => call2(args), sid = sid2, c = c2, folderOf = (id: string) => join(HOME2, "data", "design", id);
     const none = await call(sid, { action: "system" });
     expect([none.status, String(none.output)]).toEqual(["done", expect.stringContaining("No design system: .pi/design/tokens.json is not in this session's folder.")]);
     const linked = GOOD.replace("<style>", '<link rel="stylesheet" href="ds/tokens.css"><style>').replace("color:#111", "color:var(--color-text)");
@@ -154,7 +174,7 @@ describe("the design tool over HTTP", () => {
     expect(String(sys.output)).toStartWith("Design system (.pi/design/): 1 tokens; modes: default, dark.");
     expect(String(sys.output)).toContain("- tokens.json color.bg: a color is");
     expect(String(sys.output)).toContain("- --color-text (color) #111111 [dark: #eeeeee]");
-    const saved = await call(sid, { action: "save", name: "themed", html: linked, viewports: ["phone"] }); // (one viewport, as above)
+    const saved = await call(sid, { action: "save", name: "themed", html: linked });
     expect([saved.status, String(saved.output).split("\n")[0]]).toEqual(["done", expect.stringContaining("ds/tokens.css: the design system's 1 tokens put in (1 errors in the system: call action system).")]);
     const html = readFileSync(join(folderOf(sid), "html", "themed", "v1.html"), "utf8");
     expect(html).toContain('<style data-ds="tokens">\n/* piayn design system: .pi/design/ (generated) */\n\n:root {\n  --color-text: #111111;\n}\n\n[data-theme="dark"] {\n  --color-text: #eeeeee;\n}');

@@ -1121,9 +1121,10 @@ describe("e2e step recovery (Stage 4.8b)", () => {
       const quiet = console.error;
       console.error = () => {};
       try {
-        await expect(runStep(ctx, "x: a slow step", async (cx) => { await Bun.sleep(1500); try { await cx.page.eval("late"); late = "ran"; } catch (e: any) { late = e.message; } }, 1000)).rejects.toThrow("the step did not finish in 1000 ms");
+        // (Stage 7.9e: a 300 ms step limit and a 600 ms step; were 1000 and 1500)
+        await expect(runStep(ctx, "x: a slow step", async (cx) => { await Bun.sleep(600); try { await cx.page.eval("late"); late = "ran"; } catch (e: any) { late = e.message; } }, 300)).rejects.toThrow("the step did not finish in 300 ms");
       } finally { console.error = quiet; }
-      expect(Date.now() - t0).toBeLessThan(1000 + E2E_RECOVER_MS);
+      expect(Date.now() - t0).toBeLessThan(300 + E2E_RECOVER_MS);
       for (const end = Date.now() + 3000; late === undefined && Date.now() < end;) await Bun.sleep(20);
       expect(String(late)).toContain("a late page call refused");
       await runStep(ctx, "x: a quick step", async (cx) => { expect(await cx.page.eval("y")).toBe(1); }, 1000);

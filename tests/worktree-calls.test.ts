@@ -10,6 +10,7 @@
 // stash create failing (folder and branch removed).
 // Run:
 //   bun test tests/worktree-calls.test.ts
+//   PIAYN_BENCH=1 bun test tests/worktree-calls.test.ts -t 'times'   (the host 2 x 25 ms away, Stage 7.9e)
 import { afterAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -148,10 +149,11 @@ describe("a local project", async () => {
   }, 30_000);
 });
 
-/** One way of the relay's delay: a host 50 ms away. */
-const LAG_MS = 25;
+/** One way of the relay's delay: a host 50 ms away with PIAYN_BENCH=1 (the times printed for a wave's log); else 2 x 5 ms
+ * (Stage 7.9e: the calls and answers asserted are the same at any delay; times are never asserted). */
+const LAG_MS = process.env.PIAYN_BENCH === "1" ? 25 : 5;
 
-(sshdAvailable ? describe : describe.skip)("an SSH remote project 2 x 25 ms away (the private sshd behind a lag relay)", () => {
+(sshdAvailable ? describe : describe.skip)("an SSH remote project behind a lag relay (the private sshd; 2 x 25 ms with PIAYN_BENCH=1)", () => {
   let d: PrivateSshd, relay: LagRelay, t: SshTransport, r: SshRemote;
   const list: Project[] = [];
   afterAll(async () => { r?.stop(); await t?.close(); await relay?.close(); await d?.stop(); });
