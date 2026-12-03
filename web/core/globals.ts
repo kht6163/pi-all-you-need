@@ -16,6 +16,10 @@ export type Legacy = {
   backStack?: { open(key: string, close: () => void): void; close(key: string): Promise<void>; has(key: string): boolean };
   /** App.on of the vanilla hub (a hook's handler at an order). */
   on?: (hook: string, fn: (...a: any[]) => unknown, order: number) => void;
+  /** (Stage 8.2a) app.js's project list (GET /api/projects), as it is now. */
+  projects?: () => { id: string; path: string; name?: string; [k: string]: unknown }[];
+  /** (Stage 8.2a) app.js notice(): the line above the composer (kind "error" by default, "info"). */
+  notice?: (msg: string | (() => string), kind?: string) => void;
   [k: string]: unknown;
 };
 
@@ -27,8 +31,13 @@ export type BridgeShell = {
   [k: string]: unknown;
 };
 
-const w = () => globalThis as unknown as { PiaynI18n?: I18nApi; PiaynBridge?: BridgeShell };
+const w = () => globalThis as unknown as { PiaynI18n?: I18nApi; PiaynBridge?: BridgeShell; PiaynLib?: Record<string, any> };
 
 export const i18nApi = (): I18nApi | undefined => w().PiaynI18n;
 export const bridgeShell = (): BridgeShell | undefined => w().PiaynBridge;
 export const legacy = (): Legacy => bridgeShell()?.legacy ?? {};
+/**
+ * (Stage 8.2a, D417) The page's lib (web/lib, loaded as the classic lib.js before any module): a React part calls its
+ * helpers through this instead of importing web/lib (which would put a second copy of the whole lib in the bundle).
+ */
+export const pageLib = (): Record<string, any> => w().PiaynLib ?? {};

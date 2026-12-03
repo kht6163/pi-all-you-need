@@ -470,14 +470,8 @@
              change to accept, an unusable file), the runtimes, the add card (#smc-add: paste and parse, or one command
              line / URL) and one card per server; approval and acceptance go through the #confirm dialog. Every string a
              server sends is drawn as text. Built by app.d/mcp.js -->
-        <!-- Settings > LSP (Stage 3.9p, D176): the projects' language servers, built by app.d/lsp.js -->
-        <section id="st-lsp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-lsp" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="settings.lsp.lede"></p>
-            <p id="slsp-off" class="pv-banner" data-i18n="lsp.off" hidden></p>
-            <div id="slsp-list" class="slsp-list"></div>
-          </div>
-        </section>
+        <!-- Settings > LSP (Stage 3.9p, D176): the projects' language servers, drawn by React (web/features/lsp, Stage 8.2a) -->
+        <section id="st-lsp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-lsp" tabindex="-1" hidden></section>
         <section id="st-mcp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-mcp" tabindex="-1" hidden>
           <div class="pv-col smc-col">
             <div class="smc-head">

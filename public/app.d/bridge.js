@@ -9,7 +9,8 @@ window.PiaynBridge = (() => {
   let resolve;
   const ready = new Promise((r) => { resolve = r; });
   document.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
-  return { ready, resolve: () => resolve(), legacy: { api, backStack, on: App.on } };
+  // (Stage 8.2a) projects: the list as it is when called; notice: the line above the composer
+  return { ready, resolve: () => resolve(), legacy: { api, backStack, on: App.on, projects: () => projects, notice } };
 })();
 /** Writes to a React store once the bundle has made them (before that, and without the bundle: nothing). */
 function bridgeSet(store, patch) {

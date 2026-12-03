@@ -3361,7 +3361,8 @@ function selectTab(tab, focus) {
   else if (tab === "models") loadSettingsModels();
   else if (tab === "projects") loadSettingsProjects();
   else if (settingsPanes.has(tab)) settingsPanes.get(tab)();
-  else syncSettingsGeneral(); // (Stage 8.1d) the about card is React's (web/features/about): it loads on bridgeTab
+  else if (tab === "general") syncSettingsGeneral(); // (Stage 8.1d) the about card is React's (web/features/about): it loads on bridgeTab
+  // (Stage 8.2a, D417) a React tab (web/core/settings.tsx settingsPane) loads on bridgeTab below
   bridgeTab(tab); // (Stage 8.1d) the React parts' ui store
   App.emit("settingsTab", tab); // (Stage 3.4b) what features add to a built-in tab
   syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
@@ -3509,6 +3510,7 @@ function catchUp() {
   else if (settingsTab === "projects") loadSettingsProjects();
   else if (settingsPanes.has(settingsTab)) settingsPanes.get(settingsTab)();
   else refreshMe().catch(() => {});
+  if (page === "settings") bridgeTab(settingsTab); // (Stage 8.2a, D417) a React tab loads again, as a registered pane
   if (page === "settings") App.emit("settingsTab", settingsTab); // (Stage 3.4b) as selectTab
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUp(); });

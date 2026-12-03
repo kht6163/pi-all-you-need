@@ -147,7 +147,7 @@ describe("settingsTab", () => {
     const env = {
       App, $: () => node(), stTabs: () => [], mobile: { matches: false }, pvBusy: false, pvModelBusy: false, flowActive: () => false, page: "settings",
       loadProvider: () => calls.push("providers"), loadSettingsModels: () => calls.push("models"), loadSettingsProjects: () => calls.push("projects"),
-      settingsPanes: new Map([["sample", () => calls.push("sample-pane")]]), syncSettingsGeneral: () => calls.push("general"), bridgeTab: () => {},
+      settingsPanes: new Map([["sample", () => calls.push("sample-pane")]]), syncSettingsGeneral: () => calls.push("general"), bridgeTab: (tab: string) => calls.push(`bridge:${tab}`),
       syncHash: () => calls.push("hash"), refreshMe: () => { calls.push("me"); return Promise.resolve(); },
       ...over,
     };
@@ -155,19 +155,23 @@ describe("settingsTab", () => {
     return { calls, ...fns };
   }
 
-  test("selectTab: emits (tab) once after the tab's own load, before the URL names it; every tab, built-in or a feature's", () => {
+  test("selectTab: emits (tab) once after the tab's own load and the React stores' showing, before the URL names it; every tab, built-in or a feature's", () => {
     for (const [tab, load] of [["models", "models"], ["providers", "providers"], ["projects", "projects"], ["sample", "sample-pane"], ["general", "general"]]) {
       const { calls, selectTab } = setup();
       selectTab(tab, false);
-      expect(calls).toEqual([load, `hook:${tab}`, "hash"]);
+      expect(calls).toEqual([load, `bridge:${tab}`, `hook:${tab}`, "hash"]);
     }
+    // (Stage 8.2a, D417) a React tab (web/core/settings.tsx) has no vanilla load: only the showing
+    const { calls, selectTab } = setup();
+    selectTab("lsp", false);
+    expect(calls).toEqual(["bridge:lsp", "hook:lsp", "hash"]);
   });
 
   test("catchUp: emits (the open tab) after its reload only while settings is open; never under a running sign-in", () => {
     const open = setup();
     open.tab("models");
     open.catchUp();
-    expect(open.calls).toEqual(["models", "hook:models"]);
+    expect(open.calls).toEqual(["models", "bridge:models", "hook:models"]); // (Stage 8.2a) a React tab loads again on its showing
     const chat = setup({ page: "chat" });
     chat.tab("models");
     chat.catchUp();

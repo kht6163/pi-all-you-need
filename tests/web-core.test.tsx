@@ -157,11 +157,13 @@ describe("Stage 8.1d: the bridge", () => {
     const win: any = {}, listeners: Record<string, () => void> = {};
     const doc = { addEventListener: (ev: string, f: () => void) => { listeners[ev] = f; } };
     const api = () => {}, backStack = {}, App = { on: (...a: unknown[]) => on.push(a) };
-    const run = new Function("window", "document", "api", "backStack", "App", `${src}\nreturn { bridgeMe, bridgeTab, bridgePage };`);
-    const fns = run(win, doc, api, backStack, App);
+    const projects = [{ id: "p1" }], notice = () => {};
+    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", `${src}\nreturn { bridgeMe, bridgeTab, bridgePage };`);
+    const fns = run(win, doc, api, backStack, App, projects, notice);
     const shell = win.PiaynBridge;
     expect(shell.legacy.api).toBe(api);
     expect(shell.legacy.backStack).toBe(backStack);
+    expect([shell.legacy.projects(), shell.legacy.notice]).toEqual([projects, notice]); // (Stage 8.2a)
     shell.legacy.on("settingsTab", api, 18);
     expect(on).toEqual([["settingsTab", api, 18]]);
     fns.bridgeMe({ model: "m" }); // no stores yet: nothing (and no throw)

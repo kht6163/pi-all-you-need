@@ -21,6 +21,9 @@ export async function webEnv() {
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
   require(join(ROOT, "public", "i18n.js"));
+  // (Stage 8.2a, D417) the page's lib (window.PiaynLib, read by web/core/globals.ts pageLib), as lib.js gives the page
+  const lib = (await import("../../web/lib/index.ts")).PiaynLib;
+  (globalThis as any).PiaynLib = lib;
   // Testing Library reads document when it loads: after register
   const rtl = await import("@testing-library/react");
   const { setStores } = await import("../../web/core/store.ts");
@@ -34,6 +37,7 @@ export async function webEnv() {
   });
   afterAll(async () => {
     await GlobalRegistrator.unregister();
+    delete (globalThis as any).PiaynLib;
     (globalThis as any).PiaynI18n.setLocale(before, { persist: false });
   });
   return {
