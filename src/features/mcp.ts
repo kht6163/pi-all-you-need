@@ -40,9 +40,10 @@ import {
 } from "../mcp/config.ts";
 import { mcpPaths, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
+import { pinnedOf, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, writeRemotePin } from "../mcp/remote-env.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
-import { MCP_ERRORS, MCP_ID, MCP_LIMITS, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView } from "../mcp/types.ts";
+import { MCP_ERRORS, MCP_ID, MCP_LIMITS, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
 import type { SshFeature } from "./ssh.ts";
 import { sshHttpDeps, type SshHttpFeature } from "../mcp/ssh-http-deps.ts";
 import type { LookupFn } from "../addresses.ts";
@@ -74,8 +75,11 @@ export type McpRouteDeps = {
   ssh?: () => {
     hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">; transport: Pick<SshFeature["transport"], "state"> & Partial<SshHttpFeature["transport"]>;
     onHostRemoved: SshFeature["onHostRemoved"];
-    /** (Stage 7.6e) the host's MCP side (src/ssh/remote.ts mcpHost): the ssh-http kind's resolve, reach and (7.6i) relay, a save's class */
-    remote?: SshHttpFeature["remote"];
+    /**
+     * (Stage 7.6e, 7.6d) the host's MCP side (src/ssh/remote.ts mcpHost): the ssh-http kind's resolve, reach and (7.6i)
+     * relay, a save's class; the ssh-stdio kind's runs, `which` at a save and the pin at an approval
+     */
+    remote?: Pick<SshFeature["remote"], "mcpHost">;
   } | undefined;
 };
 /** The ssh switch's id (src/features/ssh.ts SSH_EXTENSION; not imported: that module loads the whole SSH side). */
@@ -126,14 +130,20 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const st = sshF!.transport.state(h.id);
     return { id: h.id, name: h.name, dest: h.dest, os: h.platform?.os ?? null, state: st?.state ?? "off", ...(st?.reason ? { reason: st.reason } : {}) };
   });
+  /** (Stage 7.6d) A host's MCP side (a person waits for it: `interactive`); undefined without the SSH feature. */
+  const mcpHostOf = (hid: string, o: { interactive: boolean }) => sshFeature()?.remote?.mcpHost(hid, o);
   manager.attach({ store, enabled, hosts: {
     sshOn,
     get: (id) => { const h = hostOf(id); return h ? { name: h.name, ...(h.platform?.os ? { os: h.platform.os } : {}) } : undefined; },
     side: (hostId, person) => {
       const f = sshFeature();
-      if (!f || !sshOn() || typeof f.remote?.mcpHost !== "function" || !f.transport.forward || !f.transport.socketFor) return undefined;
+      if (!f || !sshOn() || typeof f.remote?.mcpHost !== "function") return undefined;
       const full = f as typeof f & SshHttpFeature;
-      return { http: () => sshHttpDeps(full, hostId, person) };
+      return {
+        // (Stage 7.6d) the ssh-stdio kind's: the host's mcp mode (a person's start may answer a login question)
+        stdio: () => f.remote!.mcpHost(hostId, { interactive: person }),
+        ...(f.transport.forward && f.transport.socketFor ? { http: () => sshHttpDeps(full, hostId, person) } : {}),
+      };
     },
   }, projects: {
     // (wave 7.6, D391) a remote project too, with its host: its sessions get this computer's global servers (Stage
@@ -223,10 +233,57 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     warningsOf(s, projects.list().map((p) => p.path), { project: s.scope === "project" && s.projectId ? projects.get(s.projectId)?.path ?? null : null, env, mp });
   const remoteProjects = () => new Map((projects.listAll?.() ?? []).flatMap((p) => (p.host ? [[p.id, { hostId: p.host, path: p.path }] as const] : [])));
   const hostMap = () => new Map((sshFeature()?.hosts.list() ?? []).map((h) => [h.id, { dest: h.dest }] as const));
-  const vctx = (net?: McpNet): ValidateCtx => ({
+  const vctx = (net?: McpNet, remoteResolved?: ResolvedPaths): ValidateCtx => ({
     doc: store.doc(), secrets: store.secretsDoc(), projects: projectMap(), home: paths.root, env, now: Date.now(), ...(net ? { net } : {}),
-    hosts: hostMap(), remoteProjects: remoteProjects(),
+    hosts: hostMap(), remoteProjects: remoteProjects(), ...(remoteResolved ? { remoteResolved } : {}),
   });
+  /**
+   * (Stage 7.6d, D396) A remote stdio launch's realpaths on its host (the request's own launch: its `which` by the
+   * account's login PATH, a person waiting): the command's, npx and node's, uvx and uv's. None found: mcp_bad_command;
+   * the host cannot be used: mcp_ssh_unavailable {reason} (409). Without the SSH feature's MCP side (in-process tests):
+   * none asked (buildServer then takes an absolute command as given and resolves nothing).
+   */
+  const resolveOnHost = async (hostId: string, l: unknown): Promise<ResolvedPaths | undefined> => {
+    if (!isObj(l) || (l.kind !== "command" && l.kind !== "npm" && l.kind !== "pypi")) return undefined;
+    if (l.kind === "command" && (typeof l.command !== "string" || !l.command || l.command.length > MCP_LIMITS.commandChars || l.command.includes("\0"))) return undefined;
+    const names = remoteRuntimeNames(l as LaunchSpec);
+    const mh = mcpHostOf(hostId, { interactive: true });
+    if (typeof mh?.which !== "function") return undefined; // (no MCP side with the stdio ops: in-process tests' fakes)
+    let found: Record<string, string | null>;
+    try { found = await mh.which(names); } catch (e) { throw sshRefusal(e); } // (a host's code: 409)
+    if (l.kind === "command") {
+      const c = found[names[0]!];
+      if (!c) throw refuse("mcp_bad_command", `${String(l.command).slice(0, 200)} is not a program on the SSH host's PATH`);
+      return { command: c };
+    }
+    if (l.kind === "npm") {
+      if (!found.npx || !found.node) throw refuse("mcp_bad_command", "npx and node are not both on the SSH host's PATH");
+      return { npx: found.npx, node: found.node };
+    }
+    if (!found.uvx) throw refuse("mcp_bad_command", "uvx is not on the SSH host's PATH");
+    return { uvx: found.uvx, ...(found.uv ? { uv: found.uv } : {}) };
+  };
+  /**
+   * (Stage 7.6d, D396) A stdio server of an SSH host's pin, taken on the host as it is approved (a person waits): the
+   * program and what it runs (src/mcp/remote-env.ts remotePinPaths / pinnedOf), each file's realpath, sha256 and identity
+   * into mcp/pkgs/<id>/install.json {remote: true} for this install seq and `hash`. The host cannot be used: the approval
+   * is not recorded (409 mcp_ssh_unavailable). Without the SSH feature's MCP side (in-process tests): no pin (the
+   * server stays needs_install).
+   */
+  const pinOnHost = async (s: McpServer, hash: string): Promise<void> => {
+    const mh = mcpHostOf(s.remote!.hostId, { interactive: true });
+    if (typeof mh?.pin !== "function" || typeof mh.prep !== "function") return; // (as resolveOnHost)
+    const project = s.scope === "project" && s.projectId ? projects.get(s.projectId)?.path ?? null : null;
+    let files: ReturnType<typeof pinnedOf>;
+    try {
+      const prep = await mh.prep(s.id);
+      const cwd = s.stdio!.cwd === "project" && project ? project : prep.cwd!;
+      const paths = remotePinPaths(s, project, cwd);
+      if (!paths.length) throw refuse("mcp_runtime_missing", "the program's path on the SSH host is not known", { runtime: runtimeOf(s) });
+      files = pinnedOf(s, await mh.pin(paths, { optional: true }));
+    } catch (e) { throw sshRefusal(e, runtimeOf(s)); }
+    writeRemotePin(mp, s, hash, files); // (this computer's own write: its error is not the host's)
+  };
   /** (wave 7.6) Where a create request's server would run: its SSH host (scope host, or a remote project's), else none. */
   const remoteOfBody = (b: Record<string, any>): McpRemote | undefined => {
     const hid = b.scope === "host" && typeof b.hostId === "string" ? b.hostId : b.scope === "project" && typeof b.projectId === "string" ? projects.get(b.projectId)?.host : undefined;
@@ -410,7 +467,10 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       if (!net) cls = await classify(body, remoteOfBody(body));
       else { const r = await net; if (r.err) throw r.err; cls = r.net; }
     }
-    const ctx = vctx(cls);
+    // (Stage 7.6d) a stdio server of an SSH host: its programs' realpaths there
+    const remote = body.transport === "stdio" ? remoteOfBody(body) : undefined;
+    const rr = remote && isObj(body.stdio) ? await resolveOnHost(remote.hostId, body.stdio.launch) : undefined;
+    const ctx = vctx(cls, rr);
     const { server, patch } = buildServer(body, ctx);
     const row = applySecrets(server, patch, ctx, undefined);
     store.create(server, row);
@@ -544,6 +604,11 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       // (Stage 3.7j) an edit's new URL is classified before the row is read too (the lookup is another await)
       // (a body whose rev is already stale is refused below without a lookup)
       const net = !verb && m === "POST" && first.transport === "http" && (b.rev === undefined || b.rev === first.rev) ? await classify(b, first.remote) : undefined;
+      // (Stage 7.6d) an edit's new launch of a stdio server of an SSH host: its realpaths there, before the row is read
+      // too (a line becomes its launch first: the scope it reads is immutable)
+      if (!verb && m === "POST" && first.remote && first.transport === "stdio" && (b.rev === undefined || b.rev === first.rev)) lineToLaunch(b, first.scope);
+      const rr = !verb && m === "POST" && first.remote && first.transport === "stdio" && isObj(b.stdio) && (b.rev === undefined || b.rev === first.rev)
+        ? await resolveOnHost(first.remote.hostId, b.stdio.launch) : undefined;
       const s = getServer(id);
       if (!verb) {
         if (m === "DELETE") {
@@ -556,7 +621,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (b.rev !== undefined && b.rev !== s.rev) throw refuse("mcp_changed", "the server changed since you opened it");
         lineToLaunch(b, s.scope);
         notInstaller(b);
-        const ctx = vctx(net);
+        const ctx = vctx(net, rr);
         const { server, patch, changed } = buildServer(b, ctx, s);
         const row = applySecrets(server, patch, ctx, store.secretValues(id), s);
         store.replace(server, row);
@@ -582,6 +647,13 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (!approvalNeeded(s)) return ok(200, answer(s, { needed: false }));
         if (store.configChanged) throw refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
         if (b.hash !== launchHash(s)) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
+        // (Stage 7.6d, D396) a stdio server of an SSH host: its program pinned on the host first (no host: no approval),
+        // and the server as it is after that wait still the one the dialog showed
+        if (s.remote && s.stdio) {
+          await pinOnHost(s, b.hash);
+          store.check();
+          if (b.hash !== launchHash(getServer(id))) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
+        }
         store.setApproval(id, b.hash);
         if (s.remote) manager.notePin(id, false); // (wave 7.6, D396: a new approval takes a new pin)
         log(`mcp ${id} (${s.name}): approved ${b.hash.slice(0, 12)}`);

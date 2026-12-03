@@ -1,0 +1,14 @@
+#!/bin/sh
+# A fake uvx for the SSH-host MCP tests (Stage 7.6d, D400; tests/mcp-ssh.test.ts): never uv. It appends its arguments
+# (one line, tab-separated) to $FAKE_UVX_LOG, then runs the fake MCP server ($FAKE_MCP, run by the `node` in the PATH)
+# with what follows the command: `uvx --from <pkg>==<version> [--with <x>]... [--python <p>] <command> <args>`. The
+# test copies this file into the host's PATH as `uvx`.
+if [ -n "$FAKE_UVX_LOG" ]; then (IFS='	'; printf '%s\n' "$*") >> "$FAKE_UVX_LOG"; fi
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --from|--with|--python) shift 2 ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] && shift
+exec node "$FAKE_MCP" "$@"

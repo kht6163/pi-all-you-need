@@ -45,6 +45,7 @@
  * only reads it. Nothing here imports src/server.ts or src/agent.ts.
  */
 import type { Client, Transport } from "@modelcontextprotocol/client";
+import type { McpHost } from "../ssh/remote.ts";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { registerExtension } from "../features/extensions.ts";
@@ -96,6 +97,8 @@ export type HostContext = {
   grace(): { stdinMs: number; termMs: number };
   /** Logs a line once per key. */
   once(key: string, line: string): void;
+  /** (wave 7.6, D396) A server of an SSH host: its last start found the pinned program (false) or another one (true). */
+  notePin?(changed: boolean): void;
 };
 /** What a transport factory gets: the server as saved, its project (project servers), its secret values, where to keep files. */
 export type TransportContext = {
@@ -117,6 +120,11 @@ export type TransportContext = {
 export type McpSshSide = {
   /** (Stage 7.6e) the ssh-http kind's: the host's resolve and reach, the master's forward, (7.6i) the helper's relay */
   http?: () => import("./ssh-http.ts").SshHttpDeps;
+  /**
+   * (Stage 7.6d) the ssh-stdio kind's: the host's MCP side (src/ssh/remote.ts McpHost), interactive when a person
+   * started it (Start, Test, Restart: a login question goes to the UI; a tool call or an auto-list does not ask)
+   */
+  stdio?: () => McpHost;
 };
 /** Makes the SDK transport of one instance (Stage 3.7c: HostStdioTransport; 3.7e: StreamableHTTPClientTransport + fetch). */
 export type TransportFactory = (ctx: TransportContext) => Promise<Transport>;
@@ -1082,6 +1090,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       exited: (e) => onExit(inst, e),
       grace: () => (closingAll ? teardown : grace),
       once,
+      notePin: (isChanged) => self.notePin(id, isChanged),
     };
     let spawned = false;
     inst.starting = (async () => {
@@ -1104,6 +1113,9 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         inst.client = client; // before connect: a stop meanwhile closes it (the connect then fails)
         await withTimeout(client.connect(transport), server.limits.startSec * 1000, "mcp_start_timeout");
         if (inst.crashed) throw exitedError(inst.crashed); // it ended right after initialize (onExit left it to this path)
+        // (Stage 7.6d, D397) the connection closed right after initialize (an SSH channel): the transport says so
+        const closedMeanwhile = (transport as { failure?(): McpRefused | undefined }).failure?.();
+        if (closedMeanwhile) throw closedMeanwhile;
         if (inst.stopped || insts.get(id) !== inst) throw stoppedMeanwhile();
         const info: any = client.getServerVersion?.() ?? null;
         // (Stage 3.7r) the protocol version initialize settled on (a date, YYYY-MM-DD; anything else is left out)
@@ -1115,13 +1127,17 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         inst.since = inst.readyAt = Date.now();
         scheduleIdle(inst);
         void listInst(inst); // the tools into the cache (Stage 3.7f; a call does not wait for it)
-      } catch (e: any) {
+      } catch (e0: any) {
         // (Stage 4.7v) a process that ended before initialize can fail the connect (EPIPE, a closed connection) before
         // its exit lands: wait for that exit (bounded; only when the transport sees it ending) so the failure is
         // mcp_exited with its code, not mcp_spawn_failed from the first symptom
         if (spawned && !inst.stopped && !inst.crashed) {
           try { await (inst.transport as { exitedWithin?(ms: number): Promise<boolean> } | undefined)?.exitedWithin?.(EXIT_SETTLE_MS); } catch {}
         }
+        // (Stage 7.6d, D397) the transport's own account of a connect that failed under it (an SSH connection that closed
+        // before initialize: mcp_ssh_closed, a refusal, not a crash)
+        const byTransport = spawned && !inst.stopped && !inst.crashed && !(e0 instanceof McpRefused) ? (inst.transport as { failure?(): McpRefused | undefined } | undefined)?.failure?.() : undefined;
+        const e: any = byTransport ?? e0;
         const err: McpRefused = inst.stopped ? stoppedMeanwhile() : inst.crashed ? exitedError(inst.crashed) : e instanceof McpRefused ? e : refuse("mcp_spawn_failed", String(e?.message ?? e));
         inst.state = "error";
         inst.error = errorOf(err);

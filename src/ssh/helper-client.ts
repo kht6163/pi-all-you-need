@@ -691,7 +691,7 @@ export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string)
 /** Where the server runs: its neutral folder ~/.cache/piayn/<serverId>/mcp/cwd/<id>, or a remote project's root. */
 export type McpCwd = { kind: "neutral"; id: string } | { kind: "project"; root: string };
 /** A program file as the pin op answers it (the approval records it; spawn checks it again right before the start). */
-export type McpPinned = { path: string; real: string; sha256: string; size: number; identity: string };
+export type McpPinned = { path: string; real: string; sha256: string; size: number; identity: string; exec: boolean };
 /** What prep made on the host: MCP's folders and the managed npmrc files (absolute paths there). */
 export type McpPrep = { home: string; dir: string; cwd?: string; npmrc: string; npmrcGlobal: string; npmCache: string; uvCache: string; python: string };
 /** The spawn's params frame (src/ssh/remote-mcp.ts checkMcpSpawn checks it again). */
@@ -796,11 +796,12 @@ export function mcpSpawnParams(o: McpSpawnInput & { serverId: string }): McpSpaw
 }
 
 const isAbs = (flavor: "posix" | "win32") => (p: unknown): p is string => str(p) && !hasNul(p) && p.length <= 4096 && (flavor === "posix" ? posix : win32).isAbsolute(p);
-export type McpOpParams = { op: "which"; names: string[]; path: string } | { op: "pin"; paths: string[] } | { op: "resolve"; name: string } | { op: "prep"; id?: string };
+export type McpOpParams = { op: "which"; names: string[]; path: string } | { op: "pin"; paths: string[]; optional?: true } | { op: "resolve"; name: string } | { op: "prep"; id?: string };
 /**
  * One mcp op on an open mcp-mode channel (frameCall), its answer checked for its shape (a violation: ssh_helper_failed;
  * a refusal: HelperError with the helper's code — invalid, not_found {index}, dns_failed, unsafe_folder...): which ->
- * name -> realpath | null; pin -> McpPinned[] (in order); resolve -> IP literals; prep -> McpPrep.
+ * name -> realpath | null; pin -> McpPinned[] (in order; `optional`: null for a path that is no file); resolve -> IP
+ * literals; prep -> McpPrep.
  */
 export async function mcpCall(ch: SshChannel, params: McpOpParams & { nonce: string; serverId: string }, ms = 30_000, flavor: "posix" | "win32" = "posix"): Promise<unknown> {
   let v: any;
@@ -813,9 +814,10 @@ export async function mcpCall(ch: SshChannel, params: McpOpParams & { nonce: str
   }
   if (params.op === "pin") {
     const files = v?.files;
-    if (!Array.isArray(files) || files.length !== params.paths.length || !files.every((x: any, i: number) => x?.path === params.paths[i] && abs(x.real) && str(x.sha256) && HEX64.test(x.sha256)
-      && isCount(x.size) && str(x.identity) && x.identity.length <= 512)) throw broken("a pin answer of the wrong shape");
-    return files.map((x: any) => ({ path: x.path, real: x.real, sha256: x.sha256, size: x.size, identity: x.identity }) satisfies McpPinned);
+    const one = (x: any, i: number) => (x === null ? params.optional === true : x?.path === params.paths[i] && abs(x.real) && str(x.sha256) && HEX64.test(x.sha256)
+      && isCount(x.size) && str(x.identity) && x.identity.length <= 512 && typeof x.exec === "boolean");
+    if (!Array.isArray(files) || files.length !== params.paths.length || !files.every(one)) throw broken("a pin answer of the wrong shape");
+    return files.map((x: any) => (x === null ? null : { path: x.path, real: x.real, sha256: x.sha256, size: x.size, identity: x.identity, exec: x.exec } satisfies McpPinned));
   }
   if (params.op === "resolve") {
     const a = v?.addresses;
@@ -1077,7 +1079,12 @@ async function mcpOpOn(h: HelperHost, params: McpOpParams, ms?: number): Promise
 /** Each name's program by `path` (the account's login PATH): its realpath, or null. */
 export const mcpWhich = (h: HelperHost, names: readonly string[], path: string): Promise<Record<string, string | null>> => mcpOpOn(h, { op: "which", names: [...names], path });
 /** Each file's realpath, sha256, size and identity (in order; a missing one: HelperError not_found {params: {index}}). */
-export const mcpPin = (h: HelperHost, paths: readonly string[]): Promise<McpPinned[]> => mcpOpOn(h, { op: "pin", paths: [...paths] }, 120_000);
+export function mcpPin(h: HelperHost, paths: readonly string[]): Promise<McpPinned[]>;
+/** `optional` (Stage 7.6d): null for a path that is no file (a command's arguments that may name its scripts). */
+export function mcpPin(h: HelperHost, paths: readonly string[], o: { optional: true }): Promise<(McpPinned | null)[]>;
+export function mcpPin(h: HelperHost, paths: readonly string[], o: { optional?: boolean } = {}): Promise<(McpPinned | null)[]> {
+  return mcpOpOn(h, { op: "pin", paths: [...paths], ...(o.optional ? { optional: true as const } : {}) }, 120_000);
+}
 /**
  * The host's own answer for a name (its resolver; plainIp literals, no two the same; dns_failed). An IP literal is
  * answered here (plainIp: one with a zone is invalid), with no channel.

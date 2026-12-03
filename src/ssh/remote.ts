@@ -86,8 +86,9 @@ export type McpHost = {
   info(): Promise<HostInfo>;
   /** each name's program as the account's login PATH finds it (absolute entries only): its realpath, or null */
   which(names: readonly string[]): Promise<Record<string, string | null>>;
-  /** the files' realpath, sha256, size and identity (the approval's pin) */
+  /** the files' realpath, sha256, size, identity and exec (the approval's pin; `optional`: null for one that is no file) */
   pin(paths: readonly string[]): Promise<McpPinned[]>;
+  pin(paths: readonly string[], o: { optional: true }): Promise<(McpPinned | null)[]>;
   /** the host's own answer for a name: IP literals (dns_failed when none) */
   resolve(name: string): Promise<string[]>;
   /** MCP's folders and managed npmrc files on the host; with `id`, that server's neutral folder */
@@ -660,7 +661,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       return {
         info: async () => (await at()).i,
         which: async (names) => { const { h, i } = await at(); return mcpWhich(h, names, i.env.PATH ?? ""); },
-        pin: async (paths) => mcpPin((await at()).h, paths),
+        pin: (async (paths: readonly string[], po?: { optional: true }) => (po?.optional ? mcpPin((await at()).h, paths, po) : mcpPin((await at()).h, paths))) as McpHost["pin"],
         resolve: async (name) => mcpResolve((await at()).h, name),
         prep: async (id) => {
           const { h, i } = await at();

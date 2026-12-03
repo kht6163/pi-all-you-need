@@ -149,16 +149,29 @@ function fileSha(path: string): string {
     return h.digest("hex");
   } finally { closeSync(fd); }
 }
-export type McpPinned = { path: string; real: string; sha256: string; size: number; identity: string };
-/** The pin op: each path's realpath, sha256, size and identity (a missing one, not a file, too large: refused by its index). */
-export function mcpPinFiles(paths: unknown, flavor: ConfineFlavor = hostFlavor()): McpPinned[] {
+/** A pinned file: its realpath, sha256, size, identity, and (Stage 7.6d) whether this account may run it (posix x). */
+export type McpPinned = { path: string; real: string; sha256: string; size: number; identity: string; exec: boolean };
+/**
+ * The pin op: each path's realpath, sha256, size, identity and exec (a missing one, not a file, too large: refused by
+ * its index; `optional` (Stage 7.6d: a command's arguments that may name its scripts): null for one that is no file).
+ */
+export function mcpPinFiles(paths: unknown, flavor: ConfineFlavor = hostFlavor(), optional = false): (McpPinned | null)[] {
   if (!Array.isArray(paths) || paths.length === 0 || paths.length > SSH_MCP_LIMITS.names || !paths.every((p) => isStr(p) && noNul(p) && p.length <= 4096 && flavor.path.isAbsolute(p))) throw new McpOpError("invalid", "invalid paths");
   return paths.map((path: string, index) => {
     let real: string, st: BigIntStats;
-    try { real = realpathSync(path); st = statSync(real, { bigint: true }); } catch { throw new McpOpError("not_found", `not found: ${path.slice(0, 300)}`, { index }); }
-    if (!st.isFile()) throw new McpOpError("not_a_file", `not a file: ${path.slice(0, 300)}`, { index });
-    if (st.size > BigInt(SSH_MCP_LIMITS.pinBytes)) throw new McpOpError("too_large", `over ${SSH_MCP_LIMITS.pinBytes} bytes: ${path.slice(0, 300)}`, { index });
-    return { path, real, sha256: fileSha(real), size: Number(st.size), identity: identityOf(st) };
+    try { real = realpathSync(path); st = statSync(real, { bigint: true }); } catch {
+      if (optional) return null;
+      throw new McpOpError("not_found", `not found: ${path.slice(0, 300)}`, { index });
+    }
+    if (!st.isFile()) { if (optional) return null; throw new McpOpError("not_a_file", `not a file: ${path.slice(0, 300)}`, { index }); }
+    if (st.size > BigInt(SSH_MCP_LIMITS.pinBytes)) {
+      // (optional: an argument naming a large data file is no program to pin; the program itself, index 0, is refused)
+      if (optional && index > 0) return null;
+      throw new McpOpError("too_large", `over ${SSH_MCP_LIMITS.pinBytes} bytes: ${path.slice(0, 300)}`, { index });
+    }
+    let exec = flavor.name === "win32";
+    if (!exec) { try { accessSync(real, constants.X_OK); exec = true; } catch {} }
+    return { path, real, sha256: fileSha(real), size: Number(st.size), identity: identityOf(st), exec };
   });
 }
 /**
@@ -225,7 +238,7 @@ export async function mcpOp(p: any, os: OsAdapter, home: string): Promise<unknow
   const flavor = hostFlavor(win ? "win32" : "posix");
   if (!p || typeof p !== "object") throw new McpOpError("invalid", "bad parameters");
   if (p.op === "which") return { found: mcpWhich(p.names, p.path, win, flavor) };
-  if (p.op === "pin") return { files: mcpPinFiles(p.paths, flavor) };
+  if (p.op === "pin") return { files: mcpPinFiles(p.paths, flavor, p.optional === true) };
   if (p.op === "resolve") return { addresses: await mcpResolve(p.name) };
   if (p.op === "prep") {
     if (!isStr(p.serverId) || !SERVER_ID.test(p.serverId)) throw new McpOpError("invalid", "invalid serverId");
@@ -365,11 +378,12 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
   for (const [k, v] of Object.entries(ownCommandEnv(p.env, { win: mos.win, nodeFlags }))) if (typeof v === "string" && k !== RUN_MARK) env[k] = v;
   let file = programFile(p.argv[0]!, env, { win: mos.win });
   if (file === undefined) return refuse("command_not_found", `not found: ${p.argv[0]!.slice(0, 200)}`);
-  // what runs is a pinned file itself (its checked realpath: a link turned since, or a program found earlier in PATH, is not)
+  // what runs is the pinned program itself, the pin's first file (its checked realpath: a link turned since, or a
+  // program found earlier in PATH, is not)
   if (p.pin.length) {
     let real = "";
     try { real = realpathSync(file); } catch {}
-    if (!p.pin.some((x) => x.real === real)) return refuse("pin_changed", "the program that would run is not an approved file");
+    if (real !== p.pin[0]!.real) return refuse("pin_changed", "the program that would run is not an approved file");
     file = real;
   }
 

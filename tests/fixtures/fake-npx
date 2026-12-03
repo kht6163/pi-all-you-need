@@ -1,0 +1,11 @@
+#!/bin/sh
+# A fake npx for the SSH-host MCP tests (Stage 7.6d, D400; tests/mcp-ssh.test.ts): never npm. It appends its arguments
+# (one line, tab-separated) to $FAKE_NPX_LOG, then runs the fake MCP server ($FAKE_MCP, run by the bun next to it in
+# the PATH, as `node`) with what follows the package: `npx --yes -- <pkg>@<version> <args>` or
+# `npx --yes --package=<pkg>@<version> -- <bin> <args>`. The server's environment carries both variables (its env
+# entries); the test copies this file into the host's PATH as `npx`.
+if [ -n "$FAKE_NPX_LOG" ]; then (IFS='	'; printf '%s\n' "$*") >> "$FAKE_NPX_LOG"; fi
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
+[ "$1" = "--" ] && shift
+[ $# -gt 0 ] && shift
+exec node "$FAKE_MCP" "$@"

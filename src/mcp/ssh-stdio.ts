@@ -1,0 +1,280 @@
+/**
+ * The SSH-host stdio transport (Stage 7.6d, D394-D397, D400; the wave 7.6 design §4.1-§4.4): piayn's own SDK
+ * Transport for a stdio MCP server of an SSH host (scope host, or a remote project's own), run there by the host's
+ * helper (its mcp mode, src/ssh/remote-mcp.ts) over one long channel of the session piayn-mcp (three a host: then
+ * mcp_ssh_busy). Registered as the "ssh-stdio" kind (src/mcp/manager.ts kindOf) at this module's top level;
+ * src/mcp/transports.ts imports it with the others on the manager's first start.
+ *
+ * - open() (the factory awaits it, before the SDK's connect: the host's waits are not the server's startSec, and never
+ *   its crash): the config gate (recheck); the host ready (src/ssh/remote.ts McpHost: a person's start may answer a
+ *   login question, a tool call's never asks) and MCP's folders there (prep); the environment built on the host's login
+ *   environment (src/mcp/remote-env.ts remoteMcpEnv) and the argv (remoteLaunch: the recorded realpath, npx / uvx with
+ *   the exact version); the gate again; the spawn with the approval's pin (mcp/pkgs/<id>/install.json {remote: true}):
+ *   the helper starts the pinned program itself or refuses pin_changed (HostContext.notePin: config state pin_changed
+ *   until a new approval); a file whose identity moved with the same bytes gets its new identity recorded. A stop
+ *   meanwhile: the manager closes the transport the factory returns (a close() on it cuts a spawn on its way).
+ * - start() (the SDK's connect): the readers.
+ * - stdout: newline-delimited JSON-RPC as stdio.ts reads it (LineSplitter, the message cap, non-JSON lines dropped and
+ *   counted, 50 lines in a row that are not JSON-RPC kill it); stderr: lines masked then cut, to the ring and the log
+ *   (the helper already cut them by line and second: what it dropped is one line here).
+ * - The end: the server's own exit (the `x` frame) is a crash as on this computer (HostContext.exited: backoff, broken);
+ *   the channel's end without one (the master dropped, the helper died) is not (D397): onerror mcp_ssh_closed, onclose,
+ *   the row's `closed` and the next use starts it again (what that run left: the helper's watchdog, else the next
+ *   connection's reap). A connect that failed because the channel closed says so (failure(): no crash recorded).
+ * - close(): stdin's end and a grace, `k` (SIGTERM to the server's group on the host, killed termMs later) and a grace,
+ *   a second `k`, then the channel cut (the helper's watchdog kills everything at once); onclose once.
+ * Nothing here imports src/server.ts or src/agent.ts; the SSH side comes in TransportContext.ssh.stdio (types only here).
+ */
+import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
+import { containsKnownSecret, maskClip } from "../mask.ts";
+import type { McpEnd, McpProc } from "../ssh/helper-client.ts";
+import type { McpHost } from "../ssh/remote.ts";
+import { McpRefused, refuse, type SecretRow } from "./config.ts";
+import { installFile, readInstall } from "./host.ts";
+import { writeFileAtomic } from "../home.ts";
+import { registerTransport, type HostContext } from "./manager.ts";
+import { newNonce } from "./procs.ts";
+import { remoteLaunch, remoteMcpEnv, runtimeOf, sshRefusal } from "./remote-env.ts";
+import { LineSplitter, LineTooLong, SEND_MAX, stderrLine } from "./stdio.ts";
+import type { McpServer } from "./types.ts";
+
+const sdk = await import("@modelcontextprotocol/client");
+
+/** Non-JSON stdout lines shown in the ring, and JSON lines in a row that are not JSON-RPC before the server is killed (stdio.ts's). */
+const JUNK_SHOWN = 20, PROTOCOL_KILL = 50, JUNK_MASKED = 65_536, STDERR_LINE_RAW = 8192;
+const enc = new TextEncoder();
+
+export type SshStdioSpawn = {
+  server: McpServer;
+  secrets: SecretRow | undefined;
+  /** the remote project's folder (a project server) */
+  project: string | null;
+  nonce: string;
+};
+const closedError = () => refuse("mcp_ssh_closed", "the SSH connection to the MCP server closed");
+
+/** The SDK Transport over one server on an SSH host (see the module comment). */
+export class SshStdioTransport implements Transport {
+  onclose?: () => void;
+  onerror?: (error: Error) => void;
+  onmessage?: (message: JSONRPCMessage, extra?: any) => void;
+  private proc?: McpProc;
+  private end?: McpEnd;
+  private closing?: Promise<void>;
+  private why: "mcp_message_too_large" | "mcp_protocol" | undefined;
+  private junk = 0;
+  private notRpc = 0;
+  private stdinOpen = true;
+  private started = false;
+  /** aborted by close(): a spawn still on its way is cut (its channel: the helper ends what it started) */
+  private ac = new AbortController();
+  constructor(private s: SshStdioSpawn, private h: HostContext, private mh: McpHost, private messageMax: number) {}
+
+  get junkLines(): number { return this.junk; }
+  get nonce(): string { return this.s.nonce; }
+
+  /** (manager.ts startInst) The run ended with an exit within `ms` (a server that exited before initialize). */
+  async exitedWithin(ms: number): Promise<boolean> {
+    const p = this.proc;
+    if (!p) return false;
+    if (this.end) return "exit" in this.end;
+    return Promise.race([p.ended.then((e) => "exit" in e), Bun.sleep(ms).then(() => false)]);
+  }
+  /** (manager.ts startInst, D397) A connect that failed because the SSH channel closed: mcp_ssh_closed, not a crash. */
+  failure(): McpRefused | undefined {
+    return this.end && !("exit" in this.end) ? closedError() : undefined;
+  }
+
+  /**
+   * The host's part, before the SDK's connect (the factory awaits it, so the host's waits — a login question, the
+   * channel budget, the helper's spawn answer — are not the server's startSec and never count as its crash): the host
+   * ready, its folders, the environment and argv, the pin, the spawn. A close() meanwhile cuts the spawn and refuses.
+   */
+  async open(): Promise<void> {
+    const { s, h, mh } = this;
+    const server = s.server, st = server.stdio!;
+    const stopped = () => { if (this.closing) throw refuse("mcp_spawn_failed", "the MCP server was stopped while it started"); };
+    h.recheck();
+    let info: Awaited<ReturnType<McpHost["info"]>>, prep: Awaited<ReturnType<McpHost["prep"]>>;
+    try { info = await mh.info(); stopped(); prep = await mh.prep(server.id); } catch (e) { throw sshRefusal(e, runtimeOf(server)); }
+    stopped();
+    const env = remoteMcpEnv({ server, secrets: s.secrets, login: info.env, nonce: s.nonce, prep, project: s.project });
+    const argv = remoteLaunch(server, s.project);
+    // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
+    const at = argv.slice(1).findIndex((a) => containsKnownSecret(a));
+    if (at >= 0) throw refuse("mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { index: at });
+    h.recheck(); // the gate once more, right before the spawn (the host's answers took a while)
+    const rec = readInstall(h.mp, server.id);
+    const files: any[] = rec?.remote === true && rec.seq === server.install.seq && rec.approval === server.approval?.hash && Array.isArray(rec.files) ? rec.files : [];
+    if (!files.length) throw refuse("mcp_not_installed", "the program on the SSH host is not pinned: approve the server again");
+    const pin = files.map((f) => ({ path: String(f.path), real: String(f.real), sha256: String(f.sha256), identity: String(f.identity) }));
+    let proc: McpProc;
+    try {
+      proc = await mh.spawn({
+        argv, env, pin, nonce: s.nonce, termMs: Math.min(30_000, h.grace().termMs),
+        cwd: st.cwd === "project" && s.project ? { kind: "project", root: s.project } : { kind: "neutral", id: server.id },
+      }, { signal: this.ac.signal, onSkipped: (x) => h.stderr(`piayn: the SSH host dropped ${x.bytes} bytes of stderr (${x.lines} lines cut or left out)`) });
+    } catch (e) {
+      stopped();
+      const r = sshRefusal(e, runtimeOf(server));
+      if (r.code === "mcp_pin_changed") h.notePin?.(true);
+      throw r;
+    }
+    this.proc = proc;
+    if (this.closing) { proc.kill(); stopped(); } // (closed while the spawn answered: the channel cut ends it)
+    h.notePin?.(false);
+    if (proc.moved.length) {
+      // the same bytes under a new identity (a copy, a touch): recorded, so the next start does not hash them again —
+      // only into the record this start read (an approval meanwhile wrote a newer one: it stays)
+      const now = readInstall(h.mp, server.id);
+      if (now?.remote === true && now.seq === rec!.seq && now.approval === rec!.approval && Array.isArray(now.files)) {
+        for (const m of proc.moved) for (const f of now.files) if (f?.path === m.path) f.identity = m.identity;
+        try { writeFileAtomic(installFile(h.mp, server.id), `${JSON.stringify(now, null, 2)}\n`); } catch {}
+      }
+    }
+    // (its end before the SDK's start, a server that exited at once: start() reads what it wrote and reports it)
+  }
+
+  async start(): Promise<void> {
+    if (this.started) throw new Error("already started");
+    this.started = true;
+    const proc = this.proc;
+    if (!proc) throw refuse("mcp_spawn_failed", "the MCP server was not started on the SSH host");
+    void this.readOut();
+    void this.readErr();
+    void proc.ended.then((end) => this.ended(end));
+  }
+
+  private ended(end: McpEnd): void {
+    this.end = end;
+    if (this.closing) return; // a stop: its shutdown reports the close
+    try {
+      if ("exit" in end) this.h.exited({ code: end.exit.code, signal: end.exit.signal, ...(this.why ? { reason: this.why } : {}) });
+      else {
+        // (what that run left on the host: its helper's watchdog ends it, or the next connection's reap)
+        if (end.error) this.h.stderr(`piayn: the SSH host's helper broke the protocol: ${maskClip(end.error, 200)}`);
+        this.onerror?.(closedError());
+      }
+    } finally { void this.close(); }
+  }
+
+  /** Stops the server for a protocol fault: the reason goes with its exit (the helper kills at once at a second `k`). */
+  private kill(reason: "mcp_message_too_large" | "mcp_protocol", text: string): void {
+    if (!this.why) this.why = reason;
+    this.h.stderr(`piayn: ${text}`);
+    this.onerror?.(refuse(reason, text));
+    this.proc?.terminate();
+    this.proc?.terminate();
+  }
+
+  private async readOut(): Promise<void> {
+    const split = new LineSplitter(this.messageMax);
+    try {
+      for await (const chunk of this.proc!.stdout as any as AsyncIterable<Uint8Array>) {
+        let lines: string[];
+        try { lines = split.push(chunk); } catch (e) {
+          if (e instanceof LineTooLong) { this.kill("mcp_message_too_large", `a message over ${this.messageMax} bytes: the server was stopped`); return; }
+          throw e;
+        }
+        for (const line of lines) this.line(line);
+      }
+    } catch {}
+  }
+  private line(line: string): void {
+    if (!line.trim()) return;
+    let value: unknown;
+    try { value = JSON.parse(line); } catch {
+      this.junk++;
+      if (this.junk <= JUNK_SHOWN) this.h.stderr(`stdout(non-JSON): ${maskClip(line.slice(0, JUNK_MASKED), 200, line.length > JUNK_MASKED ? { cut: "end" } : {})}`);
+      return;
+    }
+    let msg: JSONRPCMessage;
+    try { msg = sdk.parseJSONRPCMessage(value) as JSONRPCMessage; } catch {
+      this.notRpc++;
+      this.onerror?.(refuse("mcp_protocol", "the server wrote JSON that is not JSON-RPC"));
+      if (this.notRpc >= PROTOCOL_KILL) this.kill("mcp_protocol", `${PROTOCOL_KILL} lines in a row that are not JSON-RPC: the server was stopped`);
+      return;
+    }
+    this.notRpc = 0;
+    try { this.onmessage?.(msg); } catch (e: any) { this.onerror?.(e instanceof Error ? e : new Error(String(e))); }
+  }
+  private async readErr(): Promise<void> {
+    const dec = new TextDecoder();
+    let pending = "", skipping = false;
+    try {
+      for await (const chunk of this.proc!.stderr as any as AsyncIterable<Uint8Array>) {
+        pending += dec.decode(chunk, { stream: true });
+        let nl: number;
+        while ((nl = pending.indexOf("\n")) >= 0) {
+          const raw = pending.slice(0, nl).replace(/\r$/, "");
+          pending = pending.slice(nl + 1);
+          if (skipping) { skipping = false; continue; }
+          this.h.stderr(stderrLine(raw));
+        }
+        if (pending.length > STDERR_LINE_RAW) {
+          if (!skipping) this.h.stderr(stderrLine(pending, true));
+          skipping = true;
+          pending = "";
+        }
+      }
+      if (pending && !skipping) this.h.stderr(stderrLine(pending));
+    } catch {}
+  }
+
+  async send(message: JSONRPCMessage): Promise<void> {
+    const text = sdk.serializeMessage(message);
+    const bytes = enc.encode(text);
+    if (bytes.length > SEND_MAX) throw refuse("mcp_message_too_large", `a message over ${SEND_MAX} bytes was not sent`);
+    const p = this.proc;
+    const gone = (end: McpEnd | undefined) => (end && !("exit" in end) ? closedError() : refuse("mcp_exited", "the MCP server is not running"));
+    if (!p || !this.stdinOpen || this.end) throw gone(this.end);
+    try { await p.write(bytes); } catch {
+      // the run's end names it: an exit (the server ended) or the channel's end without one
+      throw gone(this.end ?? (await Promise.race([p.ended, Bun.sleep(200).then(() => undefined)])) ?? { closed: true });
+    }
+  }
+
+  /** Stops the server (see the module comment); once: later calls share the first. */
+  close(): Promise<void> {
+    return (this.closing ??= this.shutdown());
+  }
+  private async shutdown(): Promise<void> {
+    this.ac.abort(); // (a spawn still on its way: cut)
+    const p = this.proc;
+    const grace = this.h.grace();
+    const over = async (ms: number) => { if (!p || this.end) return true; return Promise.race([p.ended.then(() => true), Bun.sleep(ms).then(() => !!this.end)]); };
+    try {
+      if (p && !this.end) {
+        this.stdinOpen = false;
+        p.end();
+        if (!(await over(grace.stdinMs))) {
+          p.terminate(); // SIGTERM to its group there; the helper kills it termMs later
+          if (!(await over(grace.termMs + 1000))) {
+            p.terminate(); // at once
+            if (!(await over(2000))) { p.kill(); await over(2000); }
+          }
+        }
+      }
+    } finally {
+      const f = this.onclose;
+      this.onclose = undefined;
+      try { f?.(); } catch {}
+    }
+  }
+}
+
+registerTransport("ssh-stdio", async (ctx) => {
+  const h = ctx.host;
+  if (!h) throw refuse("mcp_spawn_failed", "the ssh-stdio transport needs the manager's host context");
+  const server = ctx.server;
+  if (!server.stdio || !server.remote) throw refuse("bad_mcp", "not a stdio server of an SSH host", { field: "transport" });
+  // (the host's side, bound to its host and to whether a person started it: src/features/mcp.ts Attached.hosts.side)
+  const mh = ctx.ssh?.stdio?.();
+  if (!mh) throw refuse("mcp_ssh_unavailable", "SSH is not available", { reason: "ssh_off" });
+  const project = server.scope === "project" ? ctx.project?.path ?? null : null;
+  if (server.scope === "project" && !project) throw refuse("mcp_spawn_failed", "the remote project of this server is gone");
+  if (ctx.signal?.aborted) throw refuse("mcp_spawn_failed", "the start was cancelled");
+  const t = new SshStdioTransport({ server, secrets: ctx.secrets, project, nonce: newNonce() }, h, mh, h.messageMax);
+  await t.open();
+  return t;
+});

@@ -90,8 +90,8 @@ export function substitute(s: string, project: string | null): string {
 
 // ---- the environment (§3.3)
 
-/** Taken from the server's environment by name (docker's three only for the docker kind). */
-const PASSED = ["HOME", "USER", "LOGNAME", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"];
+/** Taken from the server's environment by name (docker's three only for the docker kind; wave 7.6: an SSH host's from its login environment, src/mcp/remote-env.ts). */
+export const PASSED = ["HOME", "USER", "LOGNAME", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"];
 const DOCKER_PASSED: readonly string[] = DOCKER_FIXED_ENV;
 /** (Stage 3.7d) Never a docker server's own entry or passEnv: piayn's values only (see mcpEnv; refused at save, 3.7j). */
 const DOCKER_FIXED: ReadonlySet<string> = new Set(DOCKER_PASSED);
