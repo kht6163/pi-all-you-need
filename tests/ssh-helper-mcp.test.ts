@@ -326,6 +326,16 @@ const spread = async (n: string) => {
   await poll("its three children", () => left(n).length === 3, { ms: 5000 });
   await poll("the orphan", () => { const [pid] = pidsOf(`/usr/bin/sleep 8${n}2\\.${TAG}`); return pid !== undefined && !cmdlineOf(parentOf(pid)).includes("0.6"); }, { ms: 5000 });
 };
+/**
+ * (Stage 7.8i) The tracker has the orphan in its record (the server's pidfile under `home`): what a cut must end besides
+ * the group and the nonce. (Was a fixed 300 ms: two looks of the tracker after the orphan's parent ended.)
+ */
+const tracked = async (n: string, home: string, p: McpProc) => {
+  const [orphan] = pidsOf(`/usr/bin/sleep 8${n}2\\.${TAG}`);
+  await poll("the orphan in the tracker's record", () => {
+    try { return (JSON.parse(readFileSync(pidfile(home, p), "utf8")).desc as [number, string][]).some(([pid]) => pid === orphan); } catch { return false; }
+  }, { ms: 5000, every: 20 });
+};
 
 describe("the end: the watchdog, `k`, its own exit, and what it started", () => {
   test("the channel gone or the heartbeat lost kills it; heartbeats keep it", async () => {
@@ -366,7 +376,7 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     await poll("everything it started", () => left("6").length === 0, { ms: 5000 });
     const cut = await start(["/bin/sh", "-c", leaver("7", "exec /usr/bin/sleep 600")], { hooks: { __trackMs: 100 } });
     await spread("7");
-    await Bun.sleep(300); // (two looks of the tracker after the orphan's parent ended)
+    await tracked("7", main.home, cut);
     cut.kill();
     await poll("everything it started", () => left("7").length === 0, { ms: 5000 });
   }, helpers(2) + 5_000);
@@ -400,7 +410,7 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     for (const [n, sig] of [["1", "SIGTERM"], ["2", "SIGHUP"]] as const) {
       const q = await start(["/bin/sh", "-c", leaver(n, "exec /usr/bin/sleep 600")], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
       await spread(n);
-      await Bun.sleep(300);
+      await tracked(n, reaper.home, q);
       const qrec = JSON.parse(readFileSync(pidfile(reaper.home, q), "utf8"));
       process.kill(parentOf(qrec.pid), sig);
       expect([sig, await q.ended]).toEqual([sig, { exit: { code: null, signal: "SIGKILL" } }]);
@@ -423,7 +433,7 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     expect(await capped.ended).toEqual({ exit: { code: null, signal: "SIGKILL" } });
     const cut = await start(["/bin/sh", "-c", leaver("5", "exec /usr/bin/sleep 600")], { rt: NODE, hooks: { __trackMs: 100 } });
     await spread("5");
-    await Bun.sleep(300);
+    await tracked("5", main.home, cut);
     cut.kill();
     await poll("everything it started", () => left("5").length === 0, { ms: 5000 });
   }, helpers(3) + 5_000);
