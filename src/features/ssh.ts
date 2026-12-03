@@ -83,8 +83,17 @@ export type SshRouteDeps = {
   /** tests (in-process): the transport's options */
   transport?: { readyMs?: number; idleMs?: (h: SshHost) => number; channelWaitMs?: number; authMs?: number; setpriv?: string | null; now?: () => number };
 };
-/** onHostRemoved (wave 7.6, D403): fn(id) after a host was removed (the MCP routes drop its servers). */
-export type SshFeature = { transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void>; onHostRemoved(fn: (id: string) => void): void };
+/**
+ * onHostRemoved (wave 7.6, D403): fn(id) after a host was removed (the MCP routes drop its servers). onHostRemoving
+ * (Stage 7.7c, D406): fn(id) awaited before a connected host with no remote project is removed, at most REMOVING_MS (the
+ * MCP routes stop its servers and remove MCP's folder there while it can still be reached).
+ */
+export type SshFeature = {
+  transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void>; onHostRemoved(fn: (id: string) => void): void;
+  onHostRemoving(fn: (id: string) => Promise<void>): void;
+};
+/** (Stage 7.7c) How long a host's removal waits for its onHostRemoving listeners. */
+export const REMOVING_MS = 20_000;
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 
@@ -98,6 +107,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   remoteHelperBundle().catch((e) => log(`ssh: cannot bundle the remote helper (SSH installs fail until a restart): ${e instanceof Error ? e.message : String(e)}`));
   const enabled = () => extensions.isEnabled(SSH_EXTENSION);
   const removedFns: ((id: string) => void)[] = [];
+  const removingFns: ((id: string) => Promise<void>)[] = [];
   const hosts = new SshHosts({ file: join(d.home, SSH_PATHS.hosts), log: (l) => log(l) });
   hosts.load();
   const transport = createSshTransport({
@@ -269,6 +279,14 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         return json(200, { ok: true });
       }
       if (verb === "remove") {
+        // (Stage 7.7c, D406) a connected host that can go: what lives there for it goes first, while it can be reached
+        // (a host not connected keeps it: it is never connected for this)
+        if (removingFns.length && hosts.get(id) && remoteCount(id) === 0 && transport.state(id)?.state === "ready") {
+          let t: ReturnType<typeof setTimeout> | undefined;
+          const late = new Promise<void>((r) => { t = setTimeout(() => { log(`ssh: host ${id}: its removal stopped waiting for what lives there (${REMOVING_MS / 1000} s)`); r(); }, REMOVING_MS); });
+          await Promise.race([Promise.allSettled(removingFns.map(async (fn) => fn(id))), late]);
+          clearTimeout(t);
+        }
         const h = await hosts.remove(id, () => remoteCount(id));
         // (wave 7.6, D403) the host's MCP servers go first: their instances stop before its connection is forgotten
         for (const fn of removedFns) { try { fn(id); } catch (e) { log(`ssh: host ${id}: a removal listener failed (${e instanceof Error ? e.message : String(e)})`); } }
@@ -285,5 +303,8 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
     }
   });
 
-  return { transport, hosts, remote, close: async () => { remote.stop(); await transport.close(); }, onHostRemoved: (fn) => { removedFns.push(fn); } };
+  return {
+    transport, hosts, remote, close: async () => { remote.stop(); await transport.close(); }, onHostRemoved: (fn) => { removedFns.push(fn); },
+    onHostRemoving: (fn) => { removingFns.push(fn); },
+  };
 }

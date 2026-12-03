@@ -246,4 +246,21 @@ describe("the server's side (src/mcp/remote-tidy.ts)", () => {
     t.forget("h2");
     expect(t.marked()).toEqual([]);
   });
+
+  test("(Stage 7.7c) hostGoing: the host's servers stopped first, then nothing kept, asked again while busy; nothing with the config not usable", async () => {
+    const seen: string[] = [];
+    let busy = 1, usable = true;
+    const t = createRemoteTidy({
+      servers: () => [], connected: () => true, log: () => {}, usable: () => usable,
+      stopHost: async (hid) => { seen.push(`stop ${hid}`); },
+      tidy: async (hid, p) => { seen.push(`tidy ${hid} ${JSON.stringify(p)}`); return { removed: [], npx: 0, caches: [], all: busy <= 0, busy: busy-- > 0 }; },
+    });
+    await t.hostGoing("h1");
+    const all = `tidy h1 ${JSON.stringify({ keep: [], npm: [], uv: false })}`;
+    expect(seen).toEqual(["stop h1", all, all]);
+    usable = false;
+    seen.length = 0;
+    await t.hostGoing("h1");
+    expect(seen).toEqual(["stop h1"]);
+  });
 });

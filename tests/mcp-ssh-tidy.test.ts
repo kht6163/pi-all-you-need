@@ -7,7 +7,8 @@
 //   nothing of the host left, MCP's whole folder);
 // - npm's cache: with only npm servers left, the _npx folders of packages no server uses go (the one in use and npm's
 //   shared store stay), uv's cache too (no PyPI or command server);
-// - a remote project's own server (cwd project) deleted: the project folder and what the server wrote there stay.
+// - a remote project's own server (cwd project) deleted: the project folder and what the server wrote there stay;
+// - (Stage 7.7c) the host removed while connected: its servers stopped and MCP's whole folder there removed first.
 // Run: bun test tests/mcp-ssh-tidy.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
@@ -30,6 +31,7 @@ const BUN = "/usr/local/bin/bun";
 let srv: Srv, c: Client, f: FakeSsh;
 let hostId = "", pid = "", rhome = "", root = "", rbin = "", mcpDir = "";
 
+const alive = (p: number) => { try { const s = readFileSync(`/proc/${p}/stat`, "utf8"); return s[s.lastIndexOf(")") + 2] !== "Z"; } catch { return false; } };
 const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-f", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number).filter((p) => p !== process.pid);
 const create = async (body: Record<string, unknown>) => {
   const r = await c.post("/api/mcp", { transport: "stdio", ...body });
@@ -128,5 +130,20 @@ describe("a deleted stdio MCP server of an SSH host leaves nothing there", () =>
     await del(s);
     await poll("the tidy after the delete", () => !existsSync(stray), { ms: 15_000 });
     expect([existsSync(root), existsSync(pm), readFileSync(join(root, "own.txt"), "utf8"), readdirSync(root).sort()]).toEqual([true, true, "the owner's file", ["m.json", "own.txt"]]);
+  }, 60_000);
+
+  test("(Stage 7.7c) the host removed while connected: its servers stopped and MCP's folder there gone before the host is", async () => {
+    const mark = join(tmp, `h-${TAG}.json`);
+    const s = await create({ name: "thost", scope: "host", hostId, stdio: { launch: { kind: "command", command: BUN, args: [FAKE_MCP, "--marker", mark] } } });
+    await run(s);
+    const running = JSON.parse(readFileSync(mark, "utf8")).pid as number;
+    mkdirSync(join(mcpDir, "cache", "npm", "_cacache"), { recursive: true });
+    expect([existsSync(cwdOf(s)), await stateOf()]).toEqual([true, "ready"]);
+    expect((await c.post(`/api/projects/${pid}/remove`, { sessions: "delete" })).status).toBe(200);
+    const rm = await c.post(`/api/ssh/hosts/${hostId}/remove`, {});
+    expect(rm.status).toBe(200);
+    // (the removal waited for it: no poll)
+    expect([existsSync(mcpDir), existsSync(root), alive(running)]).toEqual([false, true, false]);
+    expect((await c.get("/api/mcp")).j.servers.map((x: any) => x.id)).toEqual([]);
   }, 60_000);
 });

@@ -946,7 +946,9 @@ that means:
   reads as before). A project's server hides a host's of the same name, a host's hides a global one, and each host or
   global server can be turned off in one remote project. Nothing is read from the host's own MCP configuration files.
 - **Always approved**, also a public HTTP address, and the approval names the host (its name and destination); the
-  same server on another host is another approval. Removing the host deletes its servers with their secrets.
+  same server on another host is another approval. Removing the host deletes its servers with their secrets and, when
+  the host is connected then, stops them and removes piayn's MCP folder there first (`~/.cache/piayn/<server id>/mcp`:
+  their folders and npm's and uv's caches); a host not connected keeps that folder (remove it there by hand).
 - **stdio**: when you save, the host looks the program up on the account's login `PATH` and its real path is what the
   approval shows; when you approve, piayn records the SHA-256 of the program and of the script files among its
   arguments (for a package: `npx` and `node`, or `uvx` and `uv`) **on the host**, and every start checks them there

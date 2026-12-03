@@ -77,6 +77,8 @@ export type McpRouteDeps = {
     hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">;
     transport: Pick<SshFeature["transport"], "state"> & Partial<SshHttpFeature["transport"]> & Partial<Pick<SshFeature["transport"], "onState">>;
     onHostRemoved: SshFeature["onHostRemoved"];
+    /** (Stage 7.7c) before a connected host is removed (absent in tests' fakes) */
+    onHostRemoving?: SshFeature["onHostRemoving"];
     /**
      * (Stage 7.6e, 7.6d) the host's MCP side (src/ssh/remote.ts mcpHost): the ssh-http kind's resolve, reach and (7.6i)
      * relay, a save's class; the ssh-stdio kind's runs, `which` at a save and the pin at an approval
@@ -115,6 +117,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       connected: (hid) => enabled() && sshOn() && f.transport.state(hid)?.state === "ready",
       usable: () => !store.problem && !store.configChanged,
       stale: (hid) => manager.status().some((i) => i.stale && store.get(i.id)?.remote?.hostId === hid),
+      stopHost: async (hid) => { await Promise.allSettled(store.list().filter((s) => s.remote?.hostId === hid).map((s) => manager.stop(s.id))); },
       tidy: async (hid, p) => {
         const mh = f.remote?.mcpHost(hid, { interactive: false });
         return typeof mh?.tidy === "function" ? mh.tidy(p) : undefined;
@@ -125,6 +128,10 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     store.onChange(() => tidy?.retry()); // (the config usable again: what it held back)
     // every host once (what was deleted while this server was down, or by an older piayn): at its first connection
     if (!f.hosts.unreadable) for (const hid of f.hosts.knownIds()) tidy.mark(hid);
+    // (Stage 7.7c, D406) a connected host being removed: its servers stopped, then MCP's whole folder there (its servers
+    // go with the host right after, D403); a host not connected keeps it (never connected for this), and so does one
+    // whose MCP config cannot be trusted now (its servers stay then too: removeHost refuses the write)
+    f.onHostRemoving?.((hid) => tidy!.hostGoing(hid));
     sshF.onHostRemoved((hid) => {
       tidy?.forget(hid);
       try {

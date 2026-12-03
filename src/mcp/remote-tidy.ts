@@ -15,8 +15,13 @@
  *   then at the next connection). Never while the MCP config cannot be trusted (unreadable, newer, changed outside
  *   piayn): the host stays marked, and retry() (the config written or accepted, the MCP switch on) runs the marked
  *   hosts that are connected.
+ * - hostGoing (Stage 7.7c): a connected host about to be removed (src/features/ssh.ts onHostRemoving): its servers
+ *   stopped, then MCP's whole folder there (keep nothing), asked again while a run still ending keeps it busy.
+ * This module is the one place for what deleting a server or a host removes on the host: what else a deletion leaves
+ * there (a docker server's containers and images, D407) goes here too, on the same two paths (mark/runOnce, hostGoing).
  * Nothing here imports the SSH side (types only).
  */
+import { errLine } from "../mask.ts";
 import type { McpTidyParams, McpTidyResult } from "../ssh/helper-client.ts";
 import type { McpServer } from "./types.ts";
 
@@ -46,6 +51,8 @@ export type RemoteTidyDeps = {
   log: (line: string) => void;
   /** a busy host's next try (tests); default 3 s, BUSY_TRIES of them */
   retryMs?: number;
+  /** (Stage 7.7c) stops every instance of the host's servers (hostGoing waits for it) */
+  stopHost?: (hostId: string) => Promise<void>;
 };
 export type RemoteTidy = {
   /** a server of the host was deleted: tidy it now if connected, else at its next connection */
@@ -54,13 +61,19 @@ export type RemoteTidy = {
   connected(hostId: string): void;
   /** the MCP config may be usable again, the MCP switch on: the marked hosts that are connected, now */
   retry(): void;
+  /**
+   * (Stage 7.7c) a connected host about to be removed: its servers stopped, MCP's whole folder there removed (nothing
+   * when the MCP config cannot be trusted: its servers stay then too); never throws
+   */
+  hostGoing(hostId: string): Promise<void>;
   /** the host is gone */
   forget(hostId: string): void;
   /** the marked hosts (tests) */
   marked(): string[];
 };
 const BUSY_TRIES = 5;
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 200);
+/** hostGoing's tries while a run still ending there keeps it busy (a Test's, an auto-list's, a stop's last grace), apart */
+const GOING_TRIES = 10, GOING_MS = 500;
 
 export function createRemoteTidy(d: RemoteTidyDeps): RemoteTidy {
   const marked = new Set<string>();
@@ -73,7 +86,7 @@ export function createRemoteTidy(d: RemoteTidyDeps): RemoteTidy {
   const runOnce = async (hostId: string): Promise<void> => {
     let r: McpTidyResult | undefined;
     try { r = await d.tidy(hostId, tidyParams(d.servers(), hostId, { stale: d.stale?.(hostId) === true })); } catch (e) {
-      d.log(`mcp: SSH host ${hostId}: what deleted MCP servers left there could not be removed now (${errText(e)}); again at its next connection`);
+      d.log(`mcp: SSH host ${hostId}: what deleted MCP servers left there could not be removed now (${errLine(e, 200)}); again at its next connection`);
       return;
     }
     if (!r) return; // (not connected: its next connection)
@@ -111,13 +124,26 @@ export function createRemoteTidy(d: RemoteTidyDeps): RemoteTidy {
       });
       running.set(hostId, p);
     } catch (e) {
-      d.log(`mcp: SSH host ${hostId}: its tidy could not start (${errText(e)})`);
+      d.log(`mcp: SSH host ${hostId}: its tidy could not start (${errLine(e, 200)})`);
     }
   }
   return {
     mark: (hostId) => { marked.add(hostId); tries.delete(hostId); kick(hostId); },
     connected: (hostId) => { tries.delete(hostId); kick(hostId); },
     retry: () => { for (const h of [...marked]) kick(h); },
+    hostGoing: async (hostId) => {
+      try {
+        await d.stopHost?.(hostId);
+        if (d.usable?.() === false) return;
+        const all: McpTidyParams = { keep: [], npm: [], uv: false };
+        let r = await d.tidy(hostId, all);
+        for (let n = 0; r?.busy && n < GOING_TRIES; n++) { await Bun.sleep(GOING_MS); r = await d.tidy(hostId, all); }
+        if (r?.all) d.log(`mcp: SSH host ${hostId}: MCP's folder there removed with the host`);
+        else if (r) d.log(`mcp: SSH host ${hostId}: MCP's folder there could not all be removed with the host (something still in use)`);
+      } catch (e) {
+        d.log(`mcp: SSH host ${hostId}: MCP's folder there could not be removed with the host (${errLine(e, 200)})`);
+      }
+    },
     forget: (hostId) => {
       marked.delete(hostId);
       tries.delete(hostId);
