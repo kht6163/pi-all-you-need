@@ -210,7 +210,7 @@ describe("spawn", () => {
     const cwd = join(main.home, ".cache", "piayn", SRV, "mcp", "cwd", ID);
     expect([m.cwd, m.pgid, statSync(cwd).mode & 0o777]).toEqual([cwd, m.pid, 0o700]);
     const rec = JSON.parse(readFileSync(pidfile(main.home, p), "utf8"));
-    expect([rec.pid, rec.pgid, rec.mcp, Array.isArray(rec.desc), typeof rec.start, statSync(pidfile(main.home, p)).mode & 0o777]).toEqual([m.pid, m.pid, true, true, "string", 0o600]);
+    expect([rec.pid, rec.pgid, rec.mcp, Array.isArray(rec.desc), typeof rec.start, statSync(pidfile(main.home, p)).mode & 0o777, rec.id]).toEqual([m.pid, m.pid, true, true, "string", 0o600, ID]); // (Stage 7.7b: its server's id)
     p.end();
     expect(await p.ended).toEqual({ exit: { code: 0, signal: null } });
     expect(existsSync(pidfile(main.home, p))).toBe(false);

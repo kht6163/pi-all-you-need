@@ -34,9 +34,9 @@ import type { CommandSet } from "../prompts.ts";
 import { reasonError, SshError } from "./errors.ts";
 import {
   authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, mcpPin, mcpPrep, mcpResolve,
-  mcpStart, mcpWhich, newNonce, parseFamily, parseProbe, platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool,
+  mcpStart, mcpTidy, mcpWhich, newNonce, parseFamily, parseProbe, platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool,
   remoteHelperBundle, runKind, runParams, runRemote, runStream, windowsShellArgv, type HelperBundle, type HelperHost, type McpPinned, type McpPrep,
-  type McpProc, type McpSpawnInput, type McpSpawnOptions,
+  type McpProc, type McpSpawnInput, type McpSpawnOptions, type McpTidyParams, type McpTidyResult,
 } from "./helper-client.ts";
 import type { SshHosts } from "./hosts.ts";
 import { mcpReach } from "./reach-client.ts";
@@ -98,6 +98,11 @@ export type McpHost = {
   spawn(input: McpSpawnInput, o?: McpSpawnOptions): Promise<McpProc>;
   /** what a run whose helper died left (its pidfile by its nonce: the reaper of src/ssh/remote-helper.ts) */
   reap(nonce: string): Promise<{ killed: number; removed: number }>;
+  /**
+   * (Stage 7.7b, D406) what servers that are gone left in MCP's folder on the host, removed (src/ssh/remote-mcp.ts
+   * mcpTidy) — only while the host is connected (ready): undefined, and no connection made, when it is not
+   */
+  tidy(p: McpTidyParams): Promise<McpTidyResult | undefined>;
   /** (Stage 7.6e, D398) one connection to ip:port from the host (a short channel), and the host's interface addresses */
   reach(ip: string, port: number): Promise<{ reached: boolean; code?: ReachCode; addresses: string[] }>;
   /** (Stage 7.6i, D405) the helper's relay to ip:port (a long channel of the session piayn-mcp), listening here on `sock` */
@@ -678,6 +683,10 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         reap: async (nonce) => {
           if (!/^[0-9a-f]{32}$/.test(nonce)) throw new Error("invalid nonce");
           return reapRemote((await at()).h, nonce);
+        },
+        tidy: async (p) => {
+          if (t.state(hostId)?.state !== "ready" || !infos.has(hostId)) return undefined;
+          return mcpTidy((await at()).h, p);
         },
       };
     },

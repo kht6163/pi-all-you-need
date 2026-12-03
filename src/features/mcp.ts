@@ -41,6 +41,7 @@ import {
 import { mcpPaths, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
 import { pinnedOf, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
+import { createRemoteTidy, type RemoteTidy } from "../mcp/remote-tidy.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
 import { MCP_ERRORS, MCP_ID, MCP_LIMITS, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
@@ -73,7 +74,8 @@ export type McpRouteDeps = {
    * on); absent (tests): no SSH host, and every server of one is ssh_off or no_host.
    */
   ssh?: () => {
-    hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">; transport: Pick<SshFeature["transport"], "state"> & Partial<SshHttpFeature["transport"]>;
+    hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">;
+    transport: Pick<SshFeature["transport"], "state"> & Partial<SshHttpFeature["transport"]> & Partial<Pick<SshFeature["transport"], "onState">>;
     onHostRemoved: SshFeature["onHostRemoved"];
     /**
      * (Stage 7.6e, 7.6d) the host's MCP side (src/ssh/remote.ts mcpHost): the ssh-http kind's resolve, reach and (7.6i)
@@ -100,11 +102,31 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   // list is unreadable)
   const sshOn = () => extensions.isEnabled(SSH_SWITCH);
   let sshF: ReturnType<NonNullable<McpRouteDeps["ssh"]>>;
+  /** (Stage 7.7b, D406) what deleted servers of a host left there (src/mcp/remote-tidy.ts) */
+  let tidy: RemoteTidy | undefined;
   const sshFeature = () => {
     if (sshF || !ssh) return sshF;
     try { sshF = ssh(); } catch { return undefined; } // (still being registered)
     if (!sshF) return undefined;
+    const f = sshF;
+    tidy = createRemoteTidy({
+      servers: () => store.list(),
+      // (both switches on: a host that never had an MCP server gets no mcp channel while MCP is off)
+      connected: (hid) => enabled() && sshOn() && f.transport.state(hid)?.state === "ready",
+      usable: () => !store.problem && !store.configChanged,
+      stale: (hid) => manager.status().some((i) => i.stale && store.get(i.id)?.remote?.hostId === hid),
+      tidy: async (hid, p) => {
+        const mh = f.remote?.mcpHost(hid, { interactive: false });
+        return typeof mh?.tidy === "function" ? mh.tidy(p) : undefined;
+      },
+      log: (l) => log(l),
+    });
+    f.transport.onState?.((st) => { if (st.state === "ready") tidy!.connected(st.id); });
+    store.onChange(() => tidy?.retry()); // (the config usable again: what it held back)
+    // every host once (what was deleted while this server was down, or by an older piayn): at its first connection
+    if (!f.hosts.unreadable) for (const hid of f.hosts.knownIds()) tidy.mark(hid);
     sshF.onHostRemoved((hid) => {
+      tidy?.forget(hid);
       try {
         const ids = store.removeHost(hid);
         dropServers(ids);
@@ -204,14 +226,22 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   function dropServers(ids: string[]) { for (const id of ids) void manager.forget(id).catch(() => {}); }
   // (wave 7.6) the ssh switch off: the servers of SSH hosts stop (their config state is ssh_off from now)
   extensions.onChange?.((v) => {
+    // (Stage 7.7b) the MCP switch on: the marked hosts connected now are tidied (one connected meanwhile was not)
+    if (v.id === MCP_EXTENSION && v.on) tidy?.retry();
     if (v.id !== SSH_SWITCH || v.on) return;
     for (const i of manager.status()) if (store.get(i.id)?.remote) void manager.stop(i.id).catch(() => {});
   });
+  /** (Stage 7.7b, D406) the SSH hosts of the stdio servers `pick` takes (read before they go), and their tidy */
+  const stdioHosts = (pick: (s: McpServer) => boolean) => [...new Set(store.list().filter((s) => pick(s) && s.transport === "stdio" && s.remote).map((s) => s.remote!.hostId))];
+  const tidyHosts = (hids: readonly string[]) => { if (hids.length && sshFeature()) for (const h of hids) tidy?.mark(h); };
   projects.onRemoved((pid) => {
     void manager.stopProject(pid).catch(() => {}); // stopping needs no config write: also when the write below is refused
     try {
+      const hosts = stdioHosts((s) => s.projectId === pid);
       const ids = store.removeProject(pid);
-      dropServers(ids);
+      const stopped = Promise.allSettled(ids.map((id) => manager.forget(id))); // (dropServers' own, awaited here)
+      // (a remote project's own servers: what they left on its host, once they stopped)
+      if (hosts.length) void stopped.then(() => tidyHosts(hosts));
       if (ids.length) log(`project ${pid}: its MCP servers were removed (${ids.join(", ")})`);
     } catch (e) {
       if (e instanceof McpRefused) log(`project ${pid}: its MCP servers stay until the MCP config can be written (${e.code})`);
@@ -623,6 +653,8 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           store.remove(id);
           await manager.forget(id).catch(() => {});
           log(`mcp ${id} (${s.name}, ${s.scope}): deleted`);
+          // (Stage 7.7b, D406) a stdio server of an SSH host: what it left there (now, or at the host's next connection)
+          if (s.remote && s.transport === "stdio") tidyHosts([s.remote.hostId]);
           return ok(200, { ok: true, rev: store.rev() });
         }
         if (m !== "POST") return json(405, { error: "method not allowed" });

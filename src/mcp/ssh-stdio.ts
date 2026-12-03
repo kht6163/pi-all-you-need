@@ -114,7 +114,7 @@ export class SshStdioTransport implements Transport {
     let proc: McpProc;
     try {
       proc = await mh.spawn({
-        argv, env, pin, nonce: s.nonce, termMs: Math.min(30_000, h.grace().termMs),
+        argv, env, pin, nonce: s.nonce, termMs: Math.min(30_000, h.grace().termMs), id: server.id, // (Stage 7.7b: its pidfile names it for tidy)
         cwd: st.cwd === "project" && s.project ? { kind: "project", root: s.project } : { kind: "neutral", id: server.id },
       }, { signal: this.ac.signal, onSkipped: (x) => h.stderr(`piayn: the SSH host dropped ${x.bytes} bytes of stderr (${x.lines} lines cut or left out)`) });
     } catch (e) {

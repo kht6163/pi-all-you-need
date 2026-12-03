@@ -22,14 +22,19 @@
 //   SIGHUP / SIGINT / SIGTERM to it kill at once; the first `k` sends SIGTERM to the server's group and kills termMs
 //   later (a second `k`: at once); the server's own exit waits exitGraceMs for its output, then ends what it left. Killing is src/ssh/remote-tree.ts endTree: the group, the tree
 //   below the server, what the tracker saw and what carries the nonce. Then the `x` frame {code, signal}, the pidfile gone.
-// - which / pin / resolve / prep: one `r` frame (src/ssh/helper-client.ts mcpCall checks it again).
+// - which / pin / resolve / prep / tidy: one `r` frame (src/ssh/helper-client.ts mcpCall checks it again). (Stage 7.7b, D406)
+//   tidy: what deleted servers left in MCP's folder (mcpTidy).
+// (Stage 7.7b) The spawn names its server (`id`), and the pidfile records it: tidy keeps what a live run uses.
 // (Stage 7.6h, D401) A Windows host: the server spawned directly, an .exe or .com only (never a batch file), in a job
 // object the helper joined before (src/ssh/remote-winjob.ts; mcpOsOf), the pin and the file checked again right before
 // the spawn; which by cmd.exe's rules (winWhichFile), pin's exec by the file's kind (WIN_EXEC).
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns";
-import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type BigIntStats } from "node:fs";
+import {
+  accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync,
+  writeFileSync, type BigIntStats,
+} from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { absoluteWin32Path, absoluteWin32PathEntries, ownCommandEnv, winProgramName } from "../search-path.ts";
@@ -61,7 +66,7 @@ export class McpOpError extends Error {
 
 export type McpCwdIn = { kind: "neutral"; id: string } | { kind: "project"; root: string };
 export type McpPinIn = { path: string; real: string; sha256: string; identity: string };
-export type McpSpawnIn = { op: "spawn"; argv: string[]; cwd: McpCwdIn; env: Record<string, string>; pin: McpPinIn[]; nonce: string; serverId: string; termMs: number };
+export type McpSpawnIn = { op: "spawn"; argv: string[]; cwd: McpCwdIn; env: Record<string, string>; pin: McpPinIn[]; nonce: string; serverId: string; termMs: number; id?: string };
 
 /** An absolute path of the host (Stage 7.6h: on Windows a drive's or a UNC one, not "\x", the folder's drive). */
 const hostAbs = (p: string, flavor: ConfineFlavor) => (flavor.name === "win32" ? absoluteWin32Path(p) : flavor.path.isAbsolute(p));
@@ -89,11 +94,13 @@ export function checkMcpSpawn(p: any, flavor: ConfineFlavor = hostFlavor()): { o
   if (!isStr(nonce) || !NONCE32.test(nonce)) return bad("invalid nonce");
   if (!isStr(serverId) || !SERVER_ID.test(serverId)) return bad("invalid serverId");
   if (!Number.isInteger(termMs) || termMs < 0 || termMs > SSH_MCP_LIMITS.termMs.max) return bad("invalid termMs");
+  // (Stage 7.7b) the MCP server's id (its pidfile records it for tidy); a neutral folder is that server's own
+  if (p.id !== undefined && (!isStr(p.id) || !FOLDER_ID.test(p.id) || (c.kind === "neutral" && c.id !== p.id))) return bad("invalid id");
   return {
     ok: true,
     value: {
       op: "spawn", argv: [...argv], cwd: c, env: { ...env }, pin: pin.map((x: McpPinIn) => ({ path: x.path, real: x.real, sha256: x.sha256, identity: x.identity })),
-      nonce, serverId, termMs,
+      nonce, serverId, termMs, ...(p.id !== undefined ? { id: p.id } : {}),
     },
   };
 }
@@ -141,6 +148,171 @@ export function mcpPrep(home: string, serverId: string, id?: string): McpPrep {
     if (!st.isFile()) throw new McpOpError("unsafe_folder", `not a file of piayn's own (a link?): ${f}`);
   }
   return { home, dir: dir!, ...(cwd ? { cwd } : {}), npmrc: files[0]!, npmrcGlobal: files[1]!, npmCache: npmCache!, uvCache: uvCache!, python: python! };
+}
+
+// ---- tidy (Stage 7.7b, D406) -----------------------------------------------------------------------------------------
+
+/** What tidy is asked to keep: the host's servers' ids, npm's cache (`true`: whole; else the packages in use), uv's. */
+export type McpTidyIn = { keep: string[]; npm: true | string[]; uv: boolean };
+/**
+ * What tidy did: the neutral folders removed (ids, sorted), the _npx folders pruned, the caches removed whole, MCP's
+ * whole folder removed; `busy`: a live run of a server not kept (made since the caller looked), or something that could
+ * not be removed (a file in use) — the caller asks again later.
+ */
+export type McpTidyOut = { removed: string[]; npx: number; caches: ("npm" | "uv")[]; all: boolean; busy: boolean };
+/** An npm package spec as the server writes one (src/mcp/remote-env.ts remoteLaunch: <package>@<version>). */
+const SPEC = /^[^\0]{1,512}$/;
+/** An _npx folder's name: npm's hash of the packages (16 hex today). */
+const NPX_HASH = /^[0-9a-f]{8,64}$/;
+const TIDY_MAX = 4096;
+
+function checkTidy(p: any): McpTidyIn {
+  const bad = () => new McpOpError("invalid", "invalid tidy parameters");
+  if (!p || typeof p !== "object") throw bad();
+  const { keep, npm, uv } = p;
+  if (!Array.isArray(keep) || keep.length > TIDY_MAX || !keep.every((x) => isStr(x) && FOLDER_ID.test(x))) throw bad();
+  if (npm !== true && !(Array.isArray(npm) && npm.length <= TIDY_MAX && npm.every((x) => isStr(x) && SPEC.test(x)))) throw bad();
+  if (typeof uv !== "boolean") throw bad();
+  return { keep: [...keep], npm: npm === true ? true : [...npm], uv };
+}
+/** A folder of piayn's own: "ok" (a real folder), "none" (not there), "link" (a link, or no folder). */
+function folderState(p: string): "ok" | "none" | "link" {
+  let st;
+  try { st = lstatSync(p); } catch (e: any) { return e?.code === "ENOENT" ? "none" : "link"; }
+  return st.isDirectory() ? "ok" : "link";
+}
+/**
+ * The live MCP runs of this server's helpers: their pidfiles ({mcp: true}; one a helper that died left is gone at the next
+ * connection's reap, before anything asks for tidy): the ids they record, and whether one records none (an older
+ * helper's) or could not be read.
+ */
+function liveRuns(runDir: string): { ids: Set<string>; unknown: boolean } {
+  const ids = new Set<string>();
+  let unknown = false;
+  let names: string[] = [];
+  try { names = readdirSync(runDir); } catch {}
+  for (const name of names) {
+    if (!/^[0-9a-f]{16,64}\.json$/.test(name)) continue;
+    let r: any;
+    try {
+      const f = join(runDir, name);
+      if (!lstatSync(f).isFile() || statSync(f).size > 1024 * 1024) { unknown = true; continue; }
+      r = JSON.parse(readFileSync(f, "utf8"));
+    } catch (e: any) {
+      // (gone meanwhile: its run ended; unreadable: unknown until the next connection's reap removes it — a run's own
+      // record is written whole and renamed over)
+      if (e?.code !== "ENOENT") unknown = true;
+      continue;
+    }
+    if (r?.mcp !== true) continue;
+    if (isStr(r.id) && FOLDER_ID.test(r.id)) ids.add(r.id); else unknown = true;
+  }
+  return { ids, unknown };
+}
+/**
+ * Removes `root` and everything below it without following a link: each entry is lstat'ed, a real folder is emptied and
+ * removed, anything else (a file, a link, a Windows junction — libuv's lstat, bun's and node's on Windows, reads one as a
+ * link, and its unlink removes the junction itself) is unlinked. Not left to rmSync: what it does with a junction below
+ * differs between runtimes and versions. false: something could not be removed (in use, no right).
+ */
+export function removeTree(root: string): boolean {
+  const todo = [root], dirs: string[] = [];
+  const gone = (e: any) => e?.code === "ENOENT";
+  while (todo.length) {
+    const p = todo.pop()!;
+    let st;
+    try { st = lstatSync(p); } catch (e) { if (gone(e)) continue; return false; }
+    if (st.isDirectory() && !st.isSymbolicLink()) {
+      dirs.push(p);
+      try { for (const n of readdirSync(p)) todo.push(join(p, n)); } catch (e) { if (!gone(e)) return false; }
+      continue;
+    }
+    try { unlinkSync(p); } catch (e: any) {
+      if (gone(e)) continue;
+      // (Windows: a read-only file; or a directory link whose unlink a runtime refuses: rmdir removes the link itself)
+      try { if (e?.code === "EPERM" || e?.code === "EACCES") { if (st.isSymbolicLink()) rmdirSync(p); else { chmodSync(p, 0o666); unlinkSync(p); } } else return false; }
+      catch { return false; }
+    }
+  }
+  // (a folder is pushed after the one it is in: the reverse order empties the deepest first)
+  for (let i = dirs.length - 1; i >= 0; i--) { try { rmdirSync(dirs[i]!); } catch (e) { if (!gone(e)) return false; } }
+  return true;
+}
+
+/** The packages an _npx folder holds, as npm records them in its package.json (`_npx.packages`); undefined: unknown. */
+function npxPackages(dir: string): string[] | undefined {
+  try {
+    const f = join(dir, "package.json");
+    const st = lstatSync(f);
+    if (!st.isFile() || st.size > 256 * 1024) return undefined;
+    const v = JSON.parse(readFileSync(f, "utf8"))?._npx?.packages;
+    return Array.isArray(v) && v.length > 0 && v.every(isStr) ? v : undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * The tidy op (Stage 7.7b, D406): what servers that are gone left in MCP's folder ~/.cache/piayn/<serverId>/mcp, and
+ * nothing outside it. <serverId>, mcp, cwd, cache, cache/npm and its _npx must each be a real folder or not there (a
+ * link: unsafe_folder, nothing removed); every path is that folder joined with fixed names or a name checked here (a
+ * server id, an npm hash), and removeTree never follows a link below what it removes (a link goes as a link). Another
+ * process of the account that turns a checked folder into a link between the check and the removal is not stopped: it
+ * has the account's rights anyway.
+ * - cwd/<id>: the neutral folder of each id not in `keep` and of no live run (its pidfile's id);
+ * - with no live run of a server not kept (else `busy`, every cache left as it is): npm `true` keeps npm's cache, `[]`
+ *   removes it whole (the shared store too), a list removes the _npx folders whose recorded packages are none of
+ *   them (one with no readable record is kept: npx may be writing it); uv false removes uv's cache and its pythons;
+ * - nothing kept at all (no id, no package, no uv, no live run): MCP's whole folder (its npmrc files too; prep makes it
+ *   again). The pidfiles (../run) are not MCP's folder.
+ * A folder that could not be removed (a file in use) makes it `busy`.
+ */
+export function mcpTidy(home: string, serverId: string, params: unknown): McpTidyOut {
+  const p = checkTidy(params);
+  if (!SERVER_ID.test(serverId)) throw new McpOpError("invalid", "invalid serverId");
+  const base = join(home, ".cache", "piayn", serverId);
+  const dir = join(base, "mcp"), cwdDir = join(dir, "cwd"), cacheDir = join(dir, "cache");
+  const npmDir = join(cacheDir, "npm"), npxDir = join(npmDir, "_npx");
+  const out: McpTidyOut = { removed: [], npx: 0, caches: [], all: false, busy: false };
+  const states = [base, dir, cwdDir, cacheDir, npmDir, npxDir].map(folderState);
+  if (states.includes("link")) throw new McpOpError("unsafe_folder", "a folder of MCP's on this host is a link or no folder");
+  if (states[0] === "none" || states[1] === "none") return out;
+  const rm = (path: string): boolean => {
+    if (removeTree(path)) return true;
+    out.busy = true;
+    return false;
+  };
+  /** a folder's names (one that cannot be read: none, and busy) */
+  const names = (d: string): string[] => { try { return readdirSync(d).sort(); } catch { out.busy = true; return []; } };
+  const live = liveRuns(join(base, "run"));
+  const keep = new Set(p.keep);
+  const other = live.unknown || [...live.ids].some((id) => !keep.has(id));
+  if (other) out.busy = true;
+  if (states[2] === "ok") {
+    for (const name of names(cwdDir)) {
+      if (!FOLDER_ID.test(name) || keep.has(name) || live.ids.has(name)) continue;
+      if (rm(join(cwdDir, name))) out.removed.push(name);
+    }
+  }
+  if (other) return out;
+  if (p.npm !== true && states[4] === "ok") {
+    if (p.npm.length === 0) { if (rm(npmDir)) out.caches.push("npm"); }
+    else if (states[5] === "ok") {
+      const used = new Set(p.npm);
+      for (const name of names(npxDir)) {
+        if (!NPX_HASH.test(name)) continue;
+        const d = join(npxDir, name);
+        if (folderState(d) !== "ok") continue;
+        const pkgs = npxPackages(d);
+        if (!pkgs || pkgs.some((x) => used.has(x))) continue;
+        if (rm(d)) out.npx++;
+      }
+    }
+  }
+  if (!p.uv) {
+    const had = [join(cacheDir, "uv"), join(dir, "python")].filter((x) => folderState(x) !== "none");
+    if (had.length && had.every(rm)) out.caches.push("uv");
+  }
+  if (!keep.size && Array.isArray(p.npm) && !p.npm.length && !p.uv && !live.ids.size && !out.busy) out.all = rm(dir);
+  return out;
 }
 
 /** A file's identity (device, inode, size, change times): the same string while nothing touched it. */
@@ -283,6 +455,10 @@ export async function mcpOp(p: any, os: OsAdapter, home: string): Promise<unknow
     if (!isStr(p.serverId) || !SERVER_ID.test(p.serverId)) throw new McpOpError("invalid", "invalid serverId");
     return mcpPrep(home, p.serverId, p.id ?? undefined);
   }
+  if (p.op === "tidy") {
+    if (!isStr(p.serverId) || !SERVER_ID.test(p.serverId)) throw new McpOpError("invalid", "invalid serverId");
+    return mcpTidy(home, p.serverId, p);
+  }
   throw new McpOpError("invalid", "unknown mcp op");
 }
 
@@ -408,16 +584,33 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
   const mos = mcpOsOf(os, o);
   if (!mos) return refuse("remote_unsupported", "an MCP server cannot run on this host's platform", { os: os.name });
   const flavor = o.flavor ?? hostFlavor();
+
+  // the pidfile before anything (pid null: a helper that dies now leaves the nonce to the reaper's sweep); (Stage 7.7b,
+  // D406) with the server's id, before its folder is made: tidy keeps what a live run uses
+  const pidDir = join(home, ".cache", "piayn", p.serverId, "run");
+  const pidFile = join(pidDir, `${p.nonce}.json`), pidTmp = join(pidDir, `.${p.nonce}.tmp`);
+  const boot = mos.win ? null : mos.tree.bootId?.() ?? null;
+  const runId = p.id ?? (p.cwd.kind === "neutral" ? p.cwd.id : undefined);
+  const record = (r: Record<string, unknown>) => {
+    try { writeFileSync(pidTmp, json({ ...r, mcp: true, boot, ...(runId ? { id: runId } : {}) }), { mode: 0o600 }); renameSync(pidTmp, pidFile); } catch { /* no record: the watchdog still ends it */ }
+  };
+  try { mkdirSync(pidDir, { recursive: true, mode: 0o700 }); } catch {}
+  record({ pid: null, pgid: null, start: null, desc: [] });
+  const dropRecord = () => { for (const f of [pidFile, pidTmp]) { try { rmSync(f, { force: true }); } catch {} } };
+  /** a refusal before the spawn: no run, no record */
+  const refuseEarly = (code: string, message: string) => { dropRecord(); return refuse(code, message); };
+
   let cwd: string;
   try {
     if (p.cwd.kind === "neutral") cwd = ownDirs(home, p.serverId, [["mcp", "cwd", p.cwd.id]])[0]!;
     else {
       const state = rootState(p.cwd.root, flavor);
-      if (state !== "ok") return refuse(state, `the project folder is ${state === "project_missing" ? "gone" : "not the one that was added"}`);
+      if (state !== "ok") return refuseEarly(state, `the project folder is ${state === "project_missing" ? "gone" : "not the one that was added"}`);
       cwd = p.cwd.root;
     }
   } catch (e: any) {
-    if (e instanceof McpOpError) return refuse(e.code, e.message);
+    if (e instanceof McpOpError) return refuseEarly(e.code, e.message);
+    dropRecord();
     throw e;
   }
   // piayn's own command (D380-D390, as the run mode without `user`); the nonce first in the block (the Linux sweep reads
@@ -451,18 +644,7 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
     return { file, moved: pinned.moved };
   };
   let picked = pick();
-  if ("code" in picked) return refuse(picked.code, picked.message);
-
-  // the pidfile before the spawn (pid null: a helper that dies now leaves the nonce to the reaper's sweep)
-  const pidDir = join(home, ".cache", "piayn", p.serverId, "run");
-  const pidFile = join(pidDir, `${p.nonce}.json`), pidTmp = join(pidDir, `.${p.nonce}.tmp`);
-  const boot = mos.win ? null : mos.tree.bootId?.() ?? null;
-  const record = (r: Record<string, unknown>) => {
-    try { writeFileSync(pidTmp, json({ ...r, mcp: true, boot }), { mode: 0o600 }); renameSync(pidTmp, pidFile); } catch { /* no record: the watchdog still ends it */ }
-  };
-  try { mkdirSync(pidDir, { recursive: true, mode: 0o700 }); } catch {}
-  record({ pid: null, pgid: null, start: null, desc: [] });
-  const dropRecord = () => { for (const f of [pidFile, pidTmp]) { try { rmSync(f, { force: true }); } catch {} } };
+  if ("code" in picked) return refuseEarly(picked.code, picked.message);
 
   // (Stage 7.6h) Windows: the job before the spawn — the helper is in it then, and the server is born in it
   let job: WinJob | undefined, keeper: WinJob | undefined;

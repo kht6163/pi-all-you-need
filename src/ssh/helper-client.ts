@@ -697,14 +697,18 @@ export type McpPrep = { home: string; dir: string; cwd?: string; npmrc: string; 
 /** The spawn's params frame (src/ssh/remote-mcp.ts checkMcpSpawn checks it again). */
 export type McpSpawnParams = {
   op: "spawn"; argv: string[]; cwd: McpCwd; env: Record<string, string>; pin: Pick<McpPinned, "path" | "real" | "sha256" | "identity">[];
-  nonce: string; serverId: string; termMs: number;
+  nonce: string; serverId: string; termMs: number; id?: string;
 };
+/** (Stage 7.7b, D406) What tidy keeps (src/ssh/remote-mcp.ts mcpTidy) and what it did. */
+export type McpTidyParams = { keep: string[]; npm: true | string[]; uv: boolean };
+export type McpTidyResult = { removed: string[]; npx: number; caches: ("npm" | "uv")[]; all: boolean; busy: boolean };
 /**
  * A spawn as its caller gives it: `env` the whole environment the server gets (the helper puts ownCommandEnv over it and
  * PIAYN_MCP_RUN=<nonce> last), `pin` the approved program files, `nonce` (32 hex; default a new one), `termMs` the time
- * between the first `k`'s SIGTERM and the kill.
+ * between the first `k`'s SIGTERM and the kill, `id` (Stage 7.7b) the MCP server's id (its pidfile records it: tidy keeps
+ * what a live run uses).
  */
-export type McpSpawnInput = { argv: readonly string[]; cwd: McpCwd; env: Record<string, string>; pin?: readonly Pick<McpPinned, "path" | "real" | "sha256" | "identity">[]; nonce?: string; termMs?: number };
+export type McpSpawnInput = { argv: readonly string[]; cwd: McpCwd; env: Record<string, string>; pin?: readonly Pick<McpPinned, "path" | "real" | "sha256" | "identity">[]; nonce?: string; termMs?: number; id?: string };
 export type McpExit = { code: number | null; signal: string | null };
 /** How a server's run ended: its exit (the `x` frame), or the channel's end without one (the master or the helper gone; `error`: a protocol violation, the channel killed). */
 export type McpEnd = { exit: McpExit } | { closed: true; error?: string };
@@ -792,16 +796,21 @@ export function mcpSpawnParams(o: McpSpawnInput & { serverId: string }): McpSpaw
   if (!Number.isInteger(termMs) || termMs < 0 || termMs > SSH_MCP_LIMITS.termMs.max) throw new Error("invalid termMs");
   const pin = (o.pin ?? []).map((x) => ({ path: x.path, real: x.real, sha256: x.sha256, identity: x.identity }));
   if (pin.length > SSH_MCP_LIMITS.names) throw new Error("invalid pin");
-  return { op: "spawn", argv, cwd: c.kind === "neutral" ? { kind: "neutral", id: c.id } : { kind: "project", root: c.root }, env: { ...o.env }, pin, nonce, serverId: o.serverId, termMs };
+  if (o.id !== undefined && (!MCP_FOLDER.test(o.id) || (c.kind === "neutral" && c.id !== o.id))) throw new Error("invalid id");
+  return {
+    op: "spawn", argv, cwd: c.kind === "neutral" ? { kind: "neutral", id: c.id } : { kind: "project", root: c.root }, env: { ...o.env }, pin, nonce, serverId: o.serverId, termMs,
+    ...(o.id !== undefined ? { id: o.id } : {}),
+  };
 }
 
 const isAbs = (flavor: "posix" | "win32") => (p: unknown): p is string => str(p) && !hasNul(p) && p.length <= 4096 && (flavor === "posix" ? posix : win32).isAbsolute(p);
-export type McpOpParams = { op: "which"; names: string[]; path: string } | { op: "pin"; paths: string[]; optional?: true } | { op: "resolve"; name: string } | { op: "prep"; id?: string };
+export type McpOpParams = { op: "which"; names: string[]; path: string } | { op: "pin"; paths: string[]; optional?: true } | { op: "resolve"; name: string } | { op: "prep"; id?: string }
+  | ({ op: "tidy" } & McpTidyParams);
 /**
  * One mcp op on an open mcp-mode channel (frameCall), its answer checked for its shape (a violation: ssh_helper_failed;
  * a refusal: HelperError with the helper's code — invalid, not_found {index}, dns_failed, unsafe_folder...): which ->
  * name -> realpath | null; pin -> McpPinned[] (in order; `optional`: null for a path that is no file); resolve -> IP
- * literals; prep -> McpPrep.
+ * literals; prep -> McpPrep; (Stage 7.7b) tidy -> McpTidyResult (removed: ids of the folders asked about only).
  */
 export async function mcpCall(ch: SshChannel, params: McpOpParams & { nonce: string; serverId: string }, ms = 30_000, flavor: "posix" | "win32" = "posix"): Promise<unknown> {
   let v: any;
@@ -818,6 +827,14 @@ export async function mcpCall(ch: SshChannel, params: McpOpParams & { nonce: str
       && isCount(x.size) && str(x.identity) && x.identity.length <= 512 && typeof x.exec === "boolean");
     if (!Array.isArray(files) || files.length !== params.paths.length || !files.every(one)) throw broken("a pin answer of the wrong shape");
     return files.map((x: any) => (x === null ? null : { path: x.path, real: x.real, sha256: x.sha256, size: x.size, identity: x.identity, exec: x.exec } satisfies McpPinned));
+  }
+  if (params.op === "tidy") {
+    const keep = new Set(params.keep);
+    const ok = plainObj(v) && Object.keys(v).length === 5 && Array.isArray(v.removed) && v.removed.length <= 4096
+      && v.removed.every((x: unknown) => str(x) && MCP_FOLDER.test(x) && !keep.has(x)) && isCount(v.npx) && Array.isArray(v.caches)
+      && v.caches.every((x: unknown) => x === "npm" || x === "uv") && new Set(v.caches).size === v.caches.length && typeof v.all === "boolean" && typeof v.busy === "boolean";
+    if (!ok) throw broken("a tidy answer of the wrong shape");
+    return { removed: [...v.removed], npx: v.npx, caches: [...v.caches], all: v.all, busy: v.busy } satisfies McpTidyResult;
   }
   if (params.op === "resolve") {
     const a = v?.addresses;
@@ -1099,6 +1116,13 @@ export async function mcpResolve(h: HelperHost, name: string): Promise<string[]>
 }
 /** MCP's folders and managed npmrc files on the host; with `id`, that server's neutral folder too. */
 export const mcpPrep = (h: HelperHost, id?: string): Promise<McpPrep> => mcpOpOn(h, { op: "prep", ...(id !== undefined ? { id } : {}) });
+/** (Stage 7.7b, D406) What servers that are gone left in MCP's folder on the host, removed (src/ssh/remote-mcp.ts mcpTidy). */
+export function mcpTidy(h: HelperHost, p: McpTidyParams): Promise<McpTidyResult> {
+  if (!Array.isArray(p.keep) || !p.keep.every((x) => MCP_FOLDER.test(x)) || (p.npm !== true && !(Array.isArray(p.npm) && p.npm.every((x) => str(x) && !hasNul(x) && x.length > 0 && x.length <= 512)))) {
+    return Promise.reject(new Error("invalid tidy parameters"));
+  }
+  return mcpOpOn(h, { op: "tidy", keep: [...p.keep], npm: p.npm === true ? true : [...p.npm], uv: p.uv === true }, 60_000);
+}
 /** One server on the host: a long channel of the session MCP_SSH_SESSION (SSH_LIMITS.longRunsPerSession a host), mcpSpawn. */
 export async function mcpStart(h: HelperHost, input: McpSpawnInput, o: McpSpawnOptions = {}): Promise<McpProc> {
   const params = mcpSpawnParams({ ...input, serverId: h.serverId });

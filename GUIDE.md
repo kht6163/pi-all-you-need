@@ -963,6 +963,13 @@ that means:
   looks and whose environment the system hides (macOS hides it for hardened programs) can be missed. Up to three stdio
   servers (with the HTTP relays below) run on one host at a time; a fourth waits up to 30 s, then reports the host busy.
   When the SSH connection drops the server shows "connection closed · reconnects on next use", not a crash.
+- **Deleting a server tidies the host**: its empty folder there goes, and npm's and uv's caches in piayn's folders as
+  far as no server left on the host can use them (npm: the packages of the npm servers left are kept, the rest of
+  `npx`'s folders go, the whole cache when none is left; uv: the whole cache and its pythons when no PyPI server is
+  left; a command server left keeps both whole, since it may run `npx` or `uvx` itself), and piayn's whole MCP folder
+  there when no server of the host is left. This happens at once when the host is connected, else at its next
+  connection (piayn never connects for it). A remote project's own server that ran in the project's folder leaves that
+  folder as it is.
 - **npm and PyPI packages have no lock there**: the host runs `npx --yes <package>@<version>` or
   `uvx --from <package>==<version>` with the exact version you approved, but their dependencies are fetched on the
   host, from its registry, when it first runs (the approval dialog says so). There is no install job and no Docker
