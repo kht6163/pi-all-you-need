@@ -1,0 +1,296 @@
+// The session preview and the rows it shares with PiP (Stage 5.8s, D320; React since Stage 8.4a): web/features/peek and
+// web/ui/pip-rows.tsx in happy-dom with a fake api and a fake vanilla side (the hub's overlay and aux registries, the
+// back stack, the sheet helpers, every answer's renderer). Replaces tests/ui-peek.test.ts's source checks of app.d/peek.js
+// (the click delegate, the sheet and its layer over another sheet, the registrations, a send that is the composer's) and
+// tests/ui-pip.test.ts's fake-DOM runs of app.d/pip-rows.js (the rows, a bubble's images, an answer's Copy).
+// Chrome: tests/e2e.d/peek.ts. Run: bun test tests/web-peek.test.tsx
+import { afterAll, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, render, waitFor, fireEvent } = W;
+const g = globalThis as any;
+const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+const app = document.createElement("div");
+app.id = "app";
+document.body.append(app);
+
+const rec = {
+  overlays: [] as [string, () => void, Record<string, number>][], aux: [] as [string, any][], opened: [] as string[], closedAux: [] as string[],
+  stack: [] as string[], occasions: [] as string[], focused: [] as unknown[], md: [] as [string, unknown][], copied: [] as string[], full: false, h: null as any,
+};
+const V: Record<string, any> = {
+  on: () => {},
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => rec.overlays.push([name, o.close, o.closeOn]),
+  auxStream: (kind: string, h: any) => rec.aux.push([kind, h]),
+  openAux: (kind: string, id: string) => {
+    if (rec.full) throw Object.assign(new Error("full"), { code: "aux_full" });
+    rec.opened.push(`${kind}:${id}`);
+    return (rec.h = { kind, id, close: () => rec.closedAux.push(id) });
+  },
+  backStack: { open: (k: string) => { rec.stack.push(k); }, close: async (k: string) => { rec.stack = rec.stack.filter((x) => x !== k); }, has: (k: string) => rec.stack.includes(k) },
+  sheetOpener: () => { rec.occasions.push("open:overlay"); const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { rec.focused.push(n); n?.focus(); return !!n; },
+  syncInert: () => {}, closeOverlays: (o: string) => rec.occasions.push(o),
+  currentSession: () => "5", knownSessions: () => [{ id: "21", title: "listed one" }],
+  busyMode: "steer", uuid: () => "u-1", desktop: () => true,
+  fillMarkdown: (n: Element, text: string, sid: unknown) => { rec.md.push([text, sid]); n.textContent = text; },
+  copyText: async (s: string) => { rec.copied.push(s); return !s.includes("FAIL"); },
+};
+g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
+afterAll(() => { delete g.PiaynBridge; });
+await act(async () => { await import("../web/features/peek/index.ts"); });
+const S = await import("../web/features/peek/store.ts");
+const Body = await import("../web/features/peek/Body.tsx");
+const R = await import("../web/ui/pip-rows.tsx");
+const B = await import("../web/core/bridge.ts");
+const { setApi } = await import("../web/core/api.ts");
+
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+const flush = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
+/** The Copy label's 1.5 s timers a step makes are held (run by hand); any other timer as before. */
+function holdTimers() {
+  const held: (() => void)[] = [], real = g.setTimeout;
+  g.setTimeout = (fn: () => void, ms?: number, ...a: unknown[]) => { if (ms !== 1500) return real(fn, ms, ...a); held.push(fn); return held.length; };
+  return { held, done: () => { g.setTimeout = real; } };
+}
+function api(post: (path: string, body: any) => unknown = () => ({})) {
+  const posts: [string, any][] = [];
+  setApi(async (path, init) => { const body = init?.body ? JSON.parse(String(init.body)) : null; posts.push([path, body]); const a = await post(path, body); if (a instanceof Error) throw a; return a; });
+  return posts;
+}
+async function fresh() {
+  await act(async () => { S.peekClose(false); S.resetPeek(); });
+  Object.assign(rec, { opened: [], closedAux: [], stack: [], occasions: [], focused: [], md: [], copied: [], full: false });
+  V.busyMode = "steer";
+  V.desktop = () => true;
+  localStorage.clear();
+}
+/** A link to session `id` in the page (its plain click opens the preview). */
+function link(id: string, more: Record<string, string> = {}) {
+  const a = document.createElement("a");
+  a.href = `#${id}`;
+  a.dataset.peek = id;
+  Object.assign(a.dataset, more);
+  a.textContent = "Open";
+  document.body.append(a);
+  return a;
+}
+const handlers = () => rec.aux[0]![1];
+/** The handle openAux gave the preview last (its stream's callbacks name it). */
+const handle = () => rec.h;
+
+describe("the rows (web/ui/pip-rows.tsx)", () => {
+  const draw = (row: any, sid?: string) => render(<div>{[row].map((r) => <R.PipRow key={R.rowKey(r)} row={r} sid={sid} />)}</div>).container.firstElementChild!.firstElementChild as HTMLElement;
+  const strip = (n: Element) => n.outerHTML.replace(/ (title|datetime|aria-hidden)="[^"]*"/g, "").replace(/<use href="#i-(\w+)"><\/use>/g, "$1");
+
+  test("a user bubble (scheduled, queued: its mode; its time), a steps line, an answer (markdown, no folder, #12 linked; Copy and its time once finished), a report with its links, a note, working, the welcome, loading", () => {
+    expect(strip(draw({ kind: "user", key: "u", text: "hi", queued: true, mode: "steer", scheduled: true, attachments: 0 })))
+      .toBe(`<div class="pip-msg pip-user queued" data-kind="user"><div class="pip-mark">${T("sched.mark")}</div><div class="pip-bubble">hi</div><div class="pip-mark">${T("queue.metaSteer")}</div></div>`);
+    const timed = draw({ kind: "user", key: "u2", text: "", attachments: 2, at: 5000 });
+    expect([timed.querySelector(".pip-bubble")!.textContent, timed.querySelector("time.msg-time")!.getAttribute("datetime")]).toEqual([T("pip.attachments", { count: 2 }), new Date(5000).toISOString()]);
+    expect(strip(draw({ kind: "steps", key: "s", count: 3, name: "session_read", running: true, failed: 1 })))
+      .toBe(`<div class="pip-steps running" data-kind="steps"><svg class="i">loader</svg><span>${T("pip.steps", { count: 3 })} · ${T("pip.tool.session_read")} · ${T("pip.stepsFailed", { count: 1 })}</span></div>`);
+    expect(draw({ kind: "steps", key: "s2", count: 4, name: "other_tool", running: false, failed: 0 }).textContent).toBe(`${T("pip.steps", { count: 4 })} · other_tool`);
+    // an answer: through the page's renderer with no folder, then its #12 linked; Copy (and its time) once it is finished
+    rec.md = [];
+    const ans = draw({ kind: "answer", key: "a", text: "see #12 now", live: false, at: 7000 });
+    expect(rec.md).toEqual([["see #12 now", undefined]]);
+    const ref = ans.querySelector(".pip-md a.pip-ref") as HTMLAnchorElement;
+    expect([ref.getAttribute("href"), ref.dataset.sid, ref.textContent, ans.querySelector(".pip-acts .pip-copy")!.getAttribute("aria-label"), !!ans.querySelector(".pip-acts time")]).toEqual(["#12", "12", "#12", T("answer.copy"), true]);
+    const rep = draw({ kind: "report", key: "r", reports: [{ sessionId: "12", title: "Fix", status: "answered" }, { sessionId: "13", title: "", status: "failed" }], text: "[report] x #12" });
+    expect([rep.tagName, rep.querySelector("summary")!.textContent, [...rep.querySelectorAll(".pip-report-list a.pip-ref")].map((a) => [a.textContent, a.getAttribute("href")]), [...rep.querySelectorAll(".pip-status")].map((s) => s.className), rep.querySelectorAll(".pip-report-text a.pip-ref").length])
+      .toEqual(["DETAILS", T("pip.reports", { count: 2 }), [["Fix (#12)", "#12"], ["#13", "#13"]], ["pip-status answered", "pip-status failed"], 1]);
+    expect([draw({ kind: "note", key: "n", text: "Stopped", code: "aborted", params: {} }).textContent, draw({ kind: "note", key: "n2", text: "plain", code: "", params: {} }).textContent]).toEqual([T("note.aborted"), "plain"]);
+    expect(draw({ kind: "working", key: "w", compacting: true }).textContent).toBe(T("live.compacting"));
+    const hello = draw({ kind: "welcome", key: "welcome" });
+    expect([...hello.querySelectorAll("button.pip-suggest")].map((b) => (b as HTMLElement).dataset.text)).toEqual([T("pip.suggest.status"), T("pip.suggest.start"), T("pip.suggest.follow")]);
+    expect(draw({ kind: "loading", key: "loading" }).textContent).toBe(T("pip.loading"));
+  });
+
+  test("a streaming answer has no Copy row; finished, it gets one, the markdown node staying in place; a row whose kind changed is drawn anew", () => {
+    const rows = (r: any[]) => <div>{r.map((x) => <R.PipRow key={R.rowKey(x)} row={x} />)}</div>;
+    const v = render(rows([{ kind: "answer", key: "a", text: "part", live: true, at: 6 }]));
+    const md = v.container.querySelector(".pip-md");
+    expect(v.container.querySelector(".pip-acts")).toBeNull();
+    v.rerender(rows([{ kind: "answer", key: "a", text: "part done", live: false, at: 7 }]));
+    expect([v.container.querySelector(".pip-md") === md, md!.textContent, v.container.querySelectorAll(".pip-acts").length]).toEqual([true, "part done", 1]);
+    v.rerender(rows([{ kind: "user", key: "a", text: "now a bubble", attachments: 0 }]));
+    expect([v.container.querySelector(".pip-md"), v.container.firstElementChild!.children.length, v.container.querySelector(".pip-bubble")!.textContent]).toEqual([null, 1, "now a bubble"]);
+  });
+
+  test("a bubble's images (Stage 3.5f): thumbnails from PiP's folder after the bubble; one that fails to load becomes an icon; none without a folder", () => {
+    const n = draw({ kind: "user", key: "u", text: "", attachments: 3, images: [{ name: "a.png", display: "화면.png" }, { name: "b.png", display: "b.png" }], at: 5 }, "77");
+    const imgs = [...n.querySelectorAll(".pip-thumbs img.pip-thumb")] as HTMLImageElement[];
+    expect(imgs.map((i) => [i.getAttribute("src"), i.alt, i.title, i.getAttribute("loading")])).toEqual([["/api/sessions/77/uploads/a.png", "화면.png", "화면.png", "lazy"], ["/api/sessions/77/uploads/b.png", "b.png", "b.png", "lazy"]]);
+    expect([...n.children].map((c) => c.className)).toEqual(["pip-bubble", "pip-thumbs", "msg-time"]);
+    fireEvent.error(imgs[0]!);
+    const gone = n.querySelector(".pip-thumbs")!.firstElementChild as HTMLElement;
+    expect([gone.tagName, gone.className, gone.getAttribute("role"), gone.getAttribute("aria-label"), gone.title, n.querySelectorAll("img").length]).toEqual(["SPAN", "pip-thumb gone", "img", "화면.png", "화면.png", 1]);
+    expect(draw({ kind: "user", key: "u", text: "hi", attachments: 1, images: [{ name: "a.png", display: "a" }] }).querySelector(".pip-thumbs")).toBeNull();
+  });
+
+  test("an answer's Copy (Stage 3.4q): its markdown copied, the label says so (or that it failed), then Copy again", async () => {
+    const v = render(<R.PipRow row={{ kind: "answer", key: "a", text: "**the** answer", live: false }} />);
+    const b = v.container.querySelector(".pip-copy") as HTMLButtonElement;
+    expect([b.type, b.textContent, b.querySelector("use")!.getAttribute("href")]).toEqual(["button", T("code.copy"), "#i-copy"]);
+    const tm = holdTimers();
+    try {
+      await act(async () => { b.click(); await Promise.resolve(); });
+      await waitFor(() => expect(b.textContent).toBe(T("code.copied")));
+      expect([rec.copied.at(-1), b.querySelector("use")!.getAttribute("href")]).toEqual(["**the** answer", "#i-check"]);
+      await act(async () => { tm.held.at(-1)!(); });
+      expect(b.textContent).toBe(T("code.copy"));
+    } finally { tm.done(); }
+    const f = render(<R.PipRow row={{ kind: "answer", key: "f", text: "FAIL", live: false }} />).container.querySelector(".pip-copy") as HTMLButtonElement;
+    await act(async () => { f.click(); });
+    await waitFor(() => expect([f.textContent, f.querySelector("use")!.getAttribute("href")]).toEqual([T("code.copyFailed"), "#i-alert"]));
+  });
+
+  test("rowsClick: a suggestion's text, a code block's fold and Copy (its source); anything else is not taken", async () => {
+    const wrap = document.createElement("div");
+    wrap.className = "codeblock";
+    wrap.dataset.fold = "closed";
+    (wrap as any).__code = "let a = 1;";
+    const foldLabel = document.createElement("span");
+    (wrap as any).__fold = { button: document.createElement("button"), label: foldLabel, lines: 9 }; // (lib codeBlock's)
+    const fold = document.createElement("button"), copy = document.createElement("button"), label = document.createElement("span"), sug = document.createElement("button"), other = document.createElement("p");
+    fold.className = "cb-fold";
+    copy.className = "cb-copy";
+    copy.append(label);
+    sug.className = "pip-suggest";
+    sug.dataset.text = "status?";
+    wrap.append(fold, copy);
+    document.body.append(wrap, sug, other);
+    const said: string[] = [];
+    const at = (n: Element) => R.rowsClick({ target: n } as unknown as Event, (s) => said.push(s));
+    expect([at(sug), said]).toEqual([true, ["status?"]]);
+    expect([at(fold), wrap.dataset.fold, (wrap as any).__fold.user, foldLabel.textContent]).toEqual([true, "open", true, T("code.fold")]);
+    expect([at(copy), at(other)]).toEqual([true, false]);
+    await waitFor(() => expect(label.textContent).toBe(T("code.copied")));
+    expect(rec.copied.at(-1)).toBe("let a = 1;");
+    wrap.remove(); sug.remove(); other.remove();
+  });
+});
+
+describe("the preview (web/features/peek)", () => {
+  test("registered: the frame in the body (hidden, its backdrop's id), the overlay's occasions (orders ending in 9), the aux kind, peekOpen provided", () => {
+    expect([$("peek").parentElement === document.body, $("peek").hidden, $("peek").className, $("peek-backdrop").className]).toEqual([true, true, "confirm peek", "cf-backdrop"]);
+    const [name, , closeOn] = rec.overlays[0]!;
+    expect([name, closeOn]).toEqual(["peek", { login: 49, hashchange: 49, "open:overlay": 49, "open:launcher": 49, "open:settings": 49, settings: 59 }]);
+    expect(rec.aux.map(([k]) => k)).toEqual(["peek"]);
+    expect(typeof (B.install().provided as any).peekOpen).toBe("function");
+  });
+
+  test("a link's plain click opens it (never a modified click, nor the open session's): its stream, its name and icon, the state's rows; Esc closes it, the focus back on the link, the stream closed", async () => {
+    await fresh();
+    const a = link("16", { peekName: "helper", peekKind: "team" });
+    a.focus();
+    // a Ctrl+click is the browser's; the open session's own link opens nothing
+    fireEvent.click(a, { ctrlKey: true });
+    const own = link("5");
+    fireEvent.click(own);
+    expect([S.peekStore.getState().open, rec.opened]).toEqual([false, []]);
+    await act(async () => { fireEvent.click(a); });
+    await waitFor(() => expect($("peek-log")).not.toBeNull());
+    expect([$("peek").hidden, rec.opened, rec.stack, app.inert, document.activeElement === $("peek-text"), $("peek").nextElementSibling]).toEqual([false, ["peek:16"], ["peek"], true, true, null]);
+    expect([document.querySelector("#peek-title .peek-name")!.textContent, document.querySelector("#peek-title use")!.getAttribute("href"), $("peek-go").getAttribute("href"), $("peek-log").textContent, $("peek-state").hidden])
+      .toEqual(["helper", "#i-users", "#16", T("peek.loading"), true]);
+    // its state: the parent's brief (who sent it, Markdown in the child's folder), an answer, working
+    rec.md = [];
+    await act(async () => { handlers().state({ busy: true, items: [{ type: "subagent-message", fromId: "4", text: "do a", at: 10 }, { type: "assistant", text: "done", at: 20 }] }, handle()); });
+    expect([[...$("peek-log").children].map((n) => n.className), document.querySelector("#peek-log .tm-from")!.textContent, rec.md]).toEqual([["tm-msg peek-from", "pip-msg pip-answer", "pip-working"], T("sa.fromParent"), [["do a", "16"], ["done", "16"]]]);
+    expect([$("peek-state").hidden, $("peek-state").textContent, $("peek-state").dataset.busy, ($("peek-text") as HTMLTextAreaElement).placeholder]).toEqual([false, T("status.working"), "1", T("peek.placeholderBusy", { name: "helper", mode: T("queue.steer") })]);
+    // another handle's state is not this one's; the stream down: Reconnecting
+    await act(async () => { handlers().state({ busy: false, items: [] }, { id: "16", close() {} }); handlers().down(); });
+    expect([$("peek-log").children.length, $("peek-state").textContent]).toEqual([3, T("status.reconnecting")]);
+    // Esc (stopped at the sheet): closed, the focus back on the link, its stream closed
+    let reached = 0;
+    const onWin = () => { reached++; };
+    addEventListener("keydown", onWin);
+    await act(async () => { fireEvent.keyDown($("peek-text"), { key: "Escape" }); });
+    removeEventListener("keydown", onWin);
+    expect([$("peek").hidden, reached, document.activeElement === a, rec.closedAux, rec.stack, app.inert, $("peek-log")]).toEqual([true, 0, true, ["16"], [], false, null]);
+    a.remove(); own.remove();
+  });
+
+  test("a third aux stream is refused: the line says so, no loading row; a deleted session says so and takes nothing, the focus moved off its box to Close", async () => {
+    await fresh();
+    rec.full = true;
+    await act(async () => { S.peekOpen("16"); });
+    await waitFor(() => expect($("peek-line")).not.toBeNull());
+    expect([$("peek-line").hidden, $("peek-line").textContent, $("peek-log").children.length, document.querySelector("#peek-title .peek-name")!.textContent]).toEqual([false, T("pip.full"), 0, "#16"]);
+    await act(async () => { S.peekClose(false); });
+    // listed: its title; deleted (the stream's "gone")
+    rec.full = false;
+    await act(async () => { S.peekOpen("21"); });
+    await waitFor(() => expect($("peek-text")).not.toBeNull());
+    expect(document.querySelector("#peek-title .peek-name")!.textContent).toBe("listed one");
+    $("peek-text").focus();
+    await act(async () => { handlers().closed(handle(), "gone"); });
+    expect([$("peek-log").textContent, ($("peek-text") as HTMLTextAreaElement).disabled, ($("peek-send") as HTMLButtonElement).disabled, document.activeElement === $("peek-close")]).toEqual([T("peek.gone"), true, true, true]);
+  });
+
+  test("a send is the composer's: the busy mode (the other with Shift), one request id per message, dropped once taken; the box emptied; a failure's line; the box holds still meanwhile", async () => {
+    await fresh();
+    let hold: (v: unknown) => void = () => {};
+    const posts = api((_p, body) => (body.text === "bad" ? Object.assign(new Error("nope"), { code: "" }) : new Promise((r) => { hold = r; })));
+    await act(async () => { S.peekOpen("16", { label: "c" }); });
+    await waitFor(() => expect($("peek-text")).not.toBeNull());
+    const ta = $("peek-text") as HTMLTextAreaElement;
+    expect(($("peek-send") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { fireEvent.change(ta, { target: { value: "hello" } }); });
+    expect([($("peek-send") as HTMLButtonElement).disabled, S.drafts.get("16")]).toEqual([false, "hello"]);
+    // ⌘/Ctrl+Shift+Enter: the other mode
+    await act(async () => { const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent); fireEvent.keyDown(ta, { key: "Enter", ctrlKey: !mac, metaKey: mac, shiftKey: true }); });
+    await waitFor(() => expect(posts.length).toBe(1));
+    expect([ta.readOnly, $("peek-form").hasAttribute("data-sending"), ($("peek-send") as HTMLButtonElement).disabled]).toEqual([true, true, true]);
+    expect(posts[0]).toEqual(["/api/sessions/16/messages", { text: "hello", whenBusy: "followUp", requestId: "u-1" }]);
+    await act(async () => { hold({}); });
+    await waitFor(() => expect(ta.value).toBe(""));
+    expect([ta.readOnly, S.drafts.has("16"), JSON.parse(localStorage.getItem("piayn.sendIds") || "{}")["16"]]).toEqual([false, false, undefined]);
+    // a failure: its line, the words kept
+    await act(async () => { fireEvent.change(ta, { target: { value: "bad" } }); });
+    await act(async () => { fireEvent.submit($("peek-form")); });
+    await waitFor(() => expect($("peek-line").hidden).toBe(false));
+    expect([$("peek-line").textContent, ta.value, posts.at(-1)![1].whenBusy]).toEqual([T("send.failed", { error: "nope" }), "bad", "steer"]);
+  });
+
+  test("over another sheet (a board): that one stays, inert behind it, the preview after it; closed, #app stays inert while it shows; Go to session closes the layer first, then the route", async () => {
+    await fresh();
+    const board = document.createElement("div");
+    board.className = "confirm rn-board";
+    board.id = "rn-board";
+    document.body.append(board);
+    app.inert = true;
+    const open = document.createElement("button");
+    board.append(open);
+    open.focus();
+    await act(async () => { S.peekOpen("16", { opener: open }); });
+    await waitFor(() => expect($("peek-text")).not.toBeNull());
+    expect([board.inert, board.compareDocumentPosition($("peek")) & Node.DOCUMENT_POSITION_FOLLOWING, rec.occasions]).toEqual([true, Node.DOCUMENT_POSITION_FOLLOWING, []]); // (no sheetOpener: the board stays)
+    await act(async () => { fireEvent.click($("peek-backdrop")); });
+    expect([$("peek").hidden, board.inert, app.inert, document.activeElement === open]).toEqual([true, false, true, true]);
+    // Go to session: the layer's close, then the overlays of a route change, then the route once Back landed
+    await act(async () => { S.peekOpen("16"); });
+    await waitFor(() => expect($("peek-go")).not.toBeNull());
+    rec.occasions = [];
+    await act(async () => { fireEvent.click($("peek-go")); });
+    await flush();
+    expect([rec.occasions, location.hash]).toEqual([["hashchange"], "#16"]);
+    board.remove();
+    app.inert = false;
+    location.hash = "";
+  });
+
+  test("a phone: the focus on Close (its keyboard comes up only when asked for); a link inside it shows that session in its place", async () => {
+    await fresh();
+    V.desktop = () => false;
+    await act(async () => { S.peekOpen("16", { label: "one" }); });
+    await waitFor(() => expect($("peek-close")).not.toBeNull());
+    expect(document.activeElement === $("peek-close")).toBe(true);
+    await act(async () => { S.peekOpen("17", { label: "two", kind: "workflow" }); });
+    expect([rec.opened, rec.closedAux, document.querySelector("#peek-title .peek-name")!.textContent, document.querySelector("#peek-title use")!.getAttribute("href"), rec.stack]).toEqual([["peek:16", "peek:17"], ["16"], "two", "#i-activity", ["peek"]]);
+    void Body;
+  });
+});

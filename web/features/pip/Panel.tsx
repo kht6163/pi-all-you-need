@@ -1,17 +1,18 @@
 // The PiP panel's drawing (Stage 3.3i, D99; 3.4o–3.4q, 3.5f, 3.6b, 5.0u, 5.6n; React since Stage 8.3a, D419): a lazy
 // chunk, fetched the first time the panel opens (Host.tsx), drawn hidden after it closed. Inside #app (a modal's
-// #app.inert covers it), its scrim beside it for the sheet form. Its log is a DOM island: app.d/pip-rows.js pipLogDraw
-// reconciles lib.d pipRows' rows into it (the builders the session preview shares; answers through fillMarkdown, which
-// streams in place). The images' chips (app.d/attachments.js attachmentChip, the composer's) and the quotes' strips
+// #app.inert covers it), its scrim beside it for the sheet form. Its log draws lib.d pipRows' rows by key
+// (web/ui/pip-rows.tsx, Stage 8.4a: the rows the session preview shares; answers through fillMarkdown, which streams in
+// place). The images' chips (app.d/attachments.js attachmentChip, the composer's) and the quotes' strips
 // (app.d/quote-reply.js qrStrips) are DOM islands too. The line under the log is written by an effect: a step may hide
 // it by hand, and the next line must show again even when it says the same. Esc closes it (never the main view's
 // Esc-Esc stop), or only its model menu while that shows, or only calls off a drag of the window; drops and pastes
 // inside it stay in it; the sheet keeps Tab inside it.
-import { useLayoutEffect, useRef, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { PipRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
 import * as A from "./actions.ts";
 import * as geo from "./geo.ts";
 import { ModelChip, ModelMenu } from "./ModelMenu.tsx";
@@ -26,16 +27,20 @@ const EDGES = ["n", "s", "e", "w", "ne", "se", "sw"];
 const KEYS = "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown Home";
 const NO_QUOTES: Quote[] = [];
 
-/** The log: PiP's last state drawn by app.d/pip-rows.js (no state yet: loading; none: the welcome). */
+/** The log: PiP's last state's rows (web/ui/pip-rows.tsx; no state yet: loading; none: the welcome). */
 function Log() {
   const ref = useRef<HTMLDivElement>(null);
   const last = useStore(pipStore, (s) => s.last);
-  const id = useStore(pipStore, (s) => s.now.id);
-  const shown = useStore(pipStore, (s) => s.shown);
+  const id = useStore(pipStore, (s) => s.now.id) ?? undefined;
   const locale = useLocale();
-  useLayoutEffect(() => { if (shown) V().pipLogDraw(ref.current, last, id); }, [last, id, shown, locale]);
+  const rows: Row[] = useMemo(() => {
+    const r: Row[] = !last ? [{ kind: "loading", key: "loading" }] : L().pipRows(last);
+    if (last && !r.length) r.push({ kind: "welcome", key: "welcome" });
+    return r;
+  }, [last]);
+  useStick(ref, [rows, locale]);
   const click = (e: MouseEvent) => {
-    if (V().pipLogClick(e.nativeEvent, A.suggest)) return;
+    if (rowsClick(e.nativeEvent, A.suggest)) return;
     const a = (e.target as Element).closest("a.pip-ref") as HTMLElement | null;
     const s = pipStore.getState().shown;
     if (!a || !s || !s.sheet) return; // (the window stays: the link opens the session beside it)
@@ -43,7 +48,7 @@ function Log() {
     const sid = a.dataset.sid;
     void A.closePip(false).then(() => { location.hash = `#${sid}`; }); // (after the sheet's Back has landed)
   };
-  return <div className="pip-log" id="pip-log" role="log" ref={ref} onClick={click} />;
+  return <div className="pip-log" id="pip-log" role="log" ref={ref} onClick={click}>{rows.map((r) => <PipRow key={rowKey(r)} row={r} sid={id} />)}</div>;
 }
 
 /** The line under the log: an error (an alert), or a compaction's outcome / a hint (kind "info": a status). */

@@ -42,7 +42,7 @@ window.PiaynBridge = (() => {
     renderPlaces: () => renderPlaces(), pickerOpen: () => !!pk, placeBtn: (label, path, iconName, p, host) => placeBtn(label, path, iconName, p, host),
     reloadProjects: () => { loadProjects().then(renderSessions).catch(() => {}); },
     // (Stage 8.3a, D419) the PiP panel: its aux stream, the hub's occasions and commands, the page's route, the shared
-    // upload queue and chips, the context dialog, the composer's quotes, the model list and the default, PiP's log rows
+    // upload queue and chips, the context dialog, the composer's quotes, the model list and the default
     auxStream: (kind, h) => App.auxStream(kind, h), openAux: (kind, id) => App.openAux(kind, id), closeOverlays: (o) => App.closeOverlays(o),
     emit: (name, ...a) => App.emit(name, ...a), syncHash: () => syncHash(), setDrawer: (open) => setDrawer(open),
     unknownBusy: (id) => unknownBusy.add(id), get lastActivity() { return lastActivity; }, get listEvents() { return listOrder.events; },
@@ -52,13 +52,14 @@ window.PiaynBridge = (() => {
     qrStrips: (list, o) => qrStrips(list, o), qrLetGo: () => qrLetGo(), qrGet: (sid) => qrGet(sid), qrSet: (sid, list) => qrSet(sid, list), qrGoing: () => qrGoing(),
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
     onViewportResize: (fn) => onViewportResize(fn), uuid: () => uuid(),
-    pipLogDraw: (log, state, sid) => pipLogDraw(log, state, sid), pipLogClick: (e, suggest) => pipLogClick(e, suggest),
     // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
     renderRich: (root) => renderRich(root),
     // (Stage 8.3g) push: the session menu's entry follows the switch (placed again; a hidden focused entry hands the focus on)
     placeMenu: (m, btn) => placeMenu(m, btn), menuItems: () => menuItems(),
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
     openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) showGroup(g, true); },
+    // (Stage 8.4a) PiP's and the session preview's rows (web/ui/pip-rows.tsx): every answer's renderer; the preview's focus on open
+    fillMarkdown: (n, text, sid) => fillMarkdown(n, text, sid), desktop: () => desktop(),
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

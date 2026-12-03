@@ -51,6 +51,10 @@ export type SheetProps = {
   tag?: "div" | "section";
   /** The id of the element that names the dialog (aria-labelledby). */
   title: string;
+  /** (Stage 8.4a) The backdrop's id (none: no id). */
+  backdrop?: string;
+  /** (Stage 8.4a) Closed: whether #app stays inert (a sheet that opened over another one that still shows). */
+  keepInert?: () => boolean;
   /** The back-stack layer's name (app.js's: "cleanup", "schedules", ...). */
   layer: string;
   state: SheetState;
@@ -74,13 +78,15 @@ export function Sheet(p: SheetProps) {
   const was = useRef(false);
   const latest = useRef(p.state);
   latest.current = p.state;
+  const keep = useRef(p.keepInert);
+  keep.current = p.keepInert;
   useLayer(open, p.layer, p.onBack);
   useLayoutEffect(() => {
     const app = document.getElementById("app");
     if (open) { if (app) app.inert = true; was.current = true; return; }
     if (!was.current) return;
     was.current = false;
-    if (app) app.inert = false;
+    if (app) app.inert = !!keep.current?.();
     lent().syncInert?.();
     const { refocus, opener } = latest.current;
     if (refocus) {
@@ -111,7 +117,7 @@ export function Sheet(p: SheetProps) {
   // in the body, as the vanilla sheets (app.d/peek.js finds the open ones under it as `body > .confirm`)
   return createPortal(
     <div className={`confirm ${p.box}`} id={p.id} hidden={!open} onKeyDown={key}>
-      <div className="cf-backdrop" onClick={() => { if (open) p.onBackdrop?.(); }} />
+      <div className="cf-backdrop" id={p.backdrop} onClick={() => { if (open) p.onBackdrop?.(); }} />
       <Tag ref={panel as never} className={`cf-panel ${p.panel}`} role="dialog" aria-modal="true" aria-labelledby={p.title} tabIndex={-1}>
         {open ? p.children : null}
       </Tag>

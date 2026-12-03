@@ -115,8 +115,8 @@ window.__piayn = Object.freeze({
   get launcherItems() { return launcherItems; },
   get ln() { return ln; },
   get openLauncher() { return openLauncher; },
-  // app.d/peek.js
-  get peekOpen() { return peekOpen; },
+  // web/features/peek (React since Stage 8.4a): PiaynBridge.provided.peek
+  get peekOpen() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.peek; return p && p.open; },
   // web/features/pip (React since Stage 8.3a, D419): PiaynBridge.provided.pip (its store and the actions a step calls)
   get openPip() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.openPip; },
   get pipModelFill() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.modelFill; },

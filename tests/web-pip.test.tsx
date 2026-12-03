@@ -62,7 +62,8 @@ const V: Record<string, any> = {
   qrLetGo: () => { rec.qrLetGo++; }, qrGet: () => rec.qr, qrSet: (_sid: string, l: string[]) => { rec.qr = l; }, qrGoing: () => false,
   modelRows: [] as any[], favoritesState: [], meDefault: null, meSeq: 1, modelsLoading: null, loadModels: () => Promise.resolve(),
   onViewportResize: (f: () => void) => rec.resize.push(f), pickerOpen: () => false,
-  pipLogDraw: (log: Element, state: unknown, sid: unknown) => rec.logDraws.push([log, state, sid]), pipLogClick: () => false,
+  // (Stage 8.4a) every answer's renderer: the rows themselves are web/ui/pip-rows.tsx (tests/web-peek.test.tsx)
+  fillMarkdown: (n: Element, text: string, sid: unknown) => { rec.logDraws.push([n, text, sid]); n.textContent = text; },
 };
 (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
 const topbar = document.createElement("header"), pill = document.createElement("span"), app = document.createElement("div"), form = document.createElement("form"), title = document.createElement("h1");
@@ -176,10 +177,12 @@ describe("the panel", () => {
     await open();
     expect([$("pip").dataset.form, $("pip").getAttribute("aria-modal"), $("pip-scrim").hidden, rec.stack, rec.occasions]).toEqual(["window", "false", true, [], ["open:overlay"]]);
     expect([rec.opened, document.body.classList.contains("pip-window"), sessionStorage.getItem("piayn.pip.open"), document.activeElement === $("pip-text")]).toEqual([["pip:17"], true, "1", true]);
-    // the stream's state: the log island draws it (with PiP's id), the state line and Stop follow; PiP's model is read
+    // the stream's state: the log draws its rows (an answer through the page's renderer, no folder), the state line and
+    // Stop follow; PiP's model is read
     const [, handlers] = rec.aux[0]!;
-    await act(async () => { handlers.state({ busy: true, items: [], model: "p/m", thinking: "off" }, { id: "17" }); });
-    expect(rec.logDraws.at(-1)!.slice(0, 3)).toEqual([$("pip-log"), { busy: true, items: [], model: "p/m", thinking: "off" }, "17"]);
+    expect($("pip-log").textContent).toBe(T("pip.loading"));
+    await act(async () => { handlers.state({ busy: true, items: [{ type: "assistant", text: "**hi**", at: 5 }], model: "p/m", thinking: "off" }, { id: "17" }); });
+    expect([[...$("pip-log").children].map((n) => n.className), rec.logDraws.at(-1)!.slice(1)]).toEqual([["pip-msg pip-answer", "pip-working"], ["**hi**", undefined]]);
     expect([$("pip-state").textContent, $("pip-stop").hidden, gets]).toEqual([T("status.working"), false, ["/api/sessions/17/model"]]);
     await act(async () => { handlers.state({ busy: false, items: [] }, { id: "99" }); }); // (another id's: not PiP's now)
     expect($("pip-stop").hidden).toBe(false);

@@ -1,13 +1,13 @@
 // The PiP panel in the UI (Stage 3.3i, D99): lib.d/pip.js (pipRows folding PiP's state into the panel's rows, pipRefs,
 // pipUnread, pipInfo, pipSwitch, Alt+A, the shortcut / error / command entries; PiP's model, Stage 3.4o, D110:
 // pipModelLabel, pipModelOptions; PiP's context, Stage 3.4p: pipCompactCmd, pipCompactFailure, pipCompactNews), the pip.*
-// texts in every language, the userCard hook in fillUser (Stage 3.3i: its one emit), CSS, and the log's rows and an
-// answer's Copy rendered on a fake DOM (app.d/pip-rows.js, kept vanilla in Stage 8.3a: the session preview shares them).
+// texts in every language, the userCard hook in fillUser (Stage 3.3i: its one emit), CSS. The log's rows and an answer's
+// Copy (web/ui/pip-rows.tsx, React since Stage 8.4a: the session preview shares them): tests/web-peek.test.tsx.
 // The panel itself is React since Stage 8.3a (D419): tests/web-pip.test.tsx; the window's geometry:
 // tests/ui-pip-window.test.ts; tests/e2e.d/pip.ts drives the panel in Chrome.
 // Run: bun test tests/ui-pip.test.ts
 import { describe, expect, test } from "bun:test";
-import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
+import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -17,9 +17,8 @@ for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
 const app = appSource();
-const frag = publicSource("app.d/pip-rows.js");
-/** The panel's own code (Stage 8.3a): web/features/pip and the rows it shares. */
-const panel = [frag, ...readdirSync(join(ROOT, "web", "features", "pip")).map((f) => readFileSync(join(ROOT, "web", "features", "pip", f), "utf8"))].join("\n");
+/** The panel's own code (Stage 8.3a): web/features/pip and the rows it shares (web/ui/pip-rows.tsx, Stage 8.4a). */
+const panel = [readFileSync(join(ROOT, "web", "ui", "pip-rows.tsx"), "utf8"), ...readdirSync(join(ROOT, "web", "features", "pip")).map((f) => readFileSync(join(ROOT, "web", "features", "pip", f), "utf8"))].join("\n");
 const css = cssSource();
 
 describe("lib.d/pip.js", () => {
@@ -297,128 +296,4 @@ describe("the page", () => {
     expect(pcss).toContain(".pip[data-form=sheet] .pip-model-menu{ bottom:calc(34px + env(safe-area-inset-bottom)); }");
     expect(pcss).toContain(".pip-model[hidden], .pip-model-lv[hidden], .pip-model-menu[hidden], .pip-model-note[hidden], .pip-model-search[hidden]{ display:none; }");
   });
-});
-
-describe("rendered on a fake DOM", () => {
-  class El extends FakeEl {
-    replaceWith(n: El) { this.parentNode!.insertBefore(n, this); this.remove(); }
-    open = false;
-    title = "";
-    href = "";
-    type = "";
-    get firstElementChild() { return (this.children[0] as El) ?? null; }
-    querySelector(sel: string): El | null {
-      for (const part of sel.split(",").map((s) => s.trim().replace(/^:scope > /, ""))) {
-        const c = (this.children as El[]).find((x) => (x.className || "").split(" ").includes(part.slice(1)));
-        if (c) return c;
-      }
-      return null;
-    }
-  }
-  const doc = { ...fakeDoc, createElement: (t: string) => new El(t.toUpperCase()) };
-  const el = (tag: string, cls?: string, text?: string) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-  const texts: Record<string, string> = { "pip.steps": "{count} steps", "pip.stepsFailed": "{count} failed", "pip.tool.session_read": "read a session", "pip.reports": "Report · {count}", "pip.status.answered": "answered", "pip.status.failed": "failed", "pip.via": "via PiP", "pip.working": "Working…", "live.compacting": "Compacting…", "sched.mark": "Scheduled", "queue.metaSteer": "Waiting to steer", "pip.welcome": "Hello", "pip.suggest.status": "S1", "pip.suggest.start": "S2", "pip.suggest.follow": "S3", "note.aborted": "Stopped here", "pip.attachments": "{count} files" };
-  const t = (k: string, p: any = {}) => (texts[k] ?? k).replace(/\{(\w+)\}/g, (_m, n) => String(p[n]));
-  const icon = (name: string) => el("svg", `i ${name}`);
-  const md: string[] = [];
-  // app.js timeNode's stand-in: a <time> with the number as its text (none without one)
-  const timeNode = (at: unknown) => (typeof at === "number" ? el("time", "msg-time", `@${at}`) : null);
-  const f = new Function("el", "icon", "t", "I18N", "pipToolKey", "fillMarkdown", "pipLinkify", "timeNode", "uploadUrl", "pipNow",
-    `"use strict";\n${["pipRef", "pipAnswerBar", "pipThumbs", "pipFillRow"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipFillRow: (n, row) => pipFillRow(n, row, pipNow.id) };`)(
-    el, icon, t, { has: (k: string) => k in texts }, UI.pipToolKey, (n: El, text: string, sid: unknown) => { md.push(`${text}|${sid}`); n.textContent = text; }, () => {}, timeNode, UI.uploadUrl, { id: "77" });
-
-  test("rows: a user bubble (queued: its mode), a steps line, an answer as markdown with no folder, a report with its links, a note, working, the welcome", () => {
-    const user = el("div");
-    f.pipFillRow(user, { kind: "user", text: "hi", queued: true, mode: "steer", scheduled: true, via: false, attachments: 0 });
-    expect(ser(user)).toBe('<div class="pip-msg pip-user queued"><div class="pip-mark">Scheduled</div><div class="pip-bubble">hi</div><div class="pip-mark">Waiting to steer</div></div>');
-    const steps = el("div");
-    f.pipFillRow(steps, { kind: "steps", count: 3, name: "session_read", running: true, failed: 1 });
-    expect(ser(steps)).toBe('<div class="pip-steps running"><svg class="i loader"></svg><span>3 steps · read a session · 1 failed</span></div>');
-    f.pipFillRow(steps, { kind: "steps", count: 4, name: "other_tool", running: false, failed: 0 });
-    expect(ser(steps)).toBe('<div class="pip-steps"><svg class="i wrench"></svg><span>4 steps · other_tool</span></div>');
-    const ans = el("div");
-    f.pipFillRow(ans, { kind: "answer", text: "**ok** #4", live: false });
-    expect(md).toEqual(["**ok** #4|undefined"]);
-    const bar = '<div class="pip-acts"><button aria-label="answer.copy" class="pip-copy"><svg class="i copy"></svg><span>code.copy</span></button></div>';
-    expect(ser(ans)).toBe(`<div class="pip-msg pip-answer"><div class="pip-md">**ok** #4</div>${bar}</div>`);
-    expect([(ans as El).__text, (ans.children[1]!.children[0] as El).type, (ans.children[1]!.children[0] as El).title]).toEqual(["**ok** #4", "button", "answer.copy"]);
-    const rep = el("details");
-    f.pipFillRow(rep, { kind: "report", reports: [{ sessionId: "12", title: "Fix", status: "answered" }, { sessionId: "13", title: "", status: "failed" }], text: "[report] x" });
-    expect(ser(rep)).toBe('<details class="pip-report"><summary>Report · 2</summary><ul class="pip-report-list"><li><a class="pip-ref">Fix (#12)</a><span class="pip-status answered">answered</span></li><li><a class="pip-ref">#13</a><span class="pip-status failed">failed</span></li></ul><div class="pip-report-text">[report] x</div></details>');
-    expect((rep.children[1]!.children[0]!.children[0] as El).href).toBe("#12");
-    expect((rep.children[1]!.children[0]!.children[0] as El).dataset.sid).toBe("12");
-    const note = el("div");
-    f.pipFillRow(note, { kind: "note", text: "Stopped", code: "aborted", params: {} });
-    expect(ser(note)).toBe('<div class="pip-note">Stopped here</div>');
-    f.pipFillRow(note, { kind: "note", text: "plain", code: "", params: {} });
-    expect(ser(note)).toBe('<div class="pip-note">plain</div>');
-    const work = el("div");
-    f.pipFillRow(work, { kind: "working", compacting: true });
-    expect(ser(work)).toBe('<div class="pip-working"><svg class="i loader"></svg><span>Compacting…</span></div>');
-    const hello = el("div");
-    f.pipFillRow(hello, { kind: "welcome" });
-    expect(ser(hello)).toBe('<div class="pip-welcome"><p>Hello</p><button class="pip-suggest">S1</button><button class="pip-suggest">S2</button><button class="pip-suggest">S3</button></div>');
-    expect((hello.children[1] as El).dataset.text).toBe("S1");
-    // Stage 3.4q: the times; a streaming answer has no Copy row (it comes once it is finished, with its time), the markdown node stays
-    const timedUser = el("div");
-    f.pipFillRow(timedUser, { kind: "user", text: "hi", queued: false, scheduled: false, via: false, attachments: 0, at: 5 });
-    expect(ser(timedUser)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">hi</div><time class="msg-time">@5</time></div>');
-    const live = el("div");
-    f.pipFillRow(live, { kind: "answer", text: "part", live: true, at: 6 });
-    const mdNode = live.children[0];
-    expect(ser(live)).toBe('<div class="pip-msg pip-answer"><div class="pip-md">part</div></div>');
-    f.pipFillRow(live, { kind: "answer", text: "part done", live: false, at: 7 });
-    expect(live.children[0]).toBe(mdNode);
-    expect(ser(live)).toBe(`<div class="pip-msg pip-answer"><div class="pip-md">part done</div>${bar.replace("</div>", '<time class="msg-time">@7</time></div>')}</div>`);
-    f.pipFillRow(live, { kind: "answer", text: "part done", live: false, at: 7 });
-    expect(live.children.length).toBe(2); // (a refill: one row, not two)
-    // a row whose kind changed is emptied first
-    f.pipFillRow(hello, { kind: "user", text: "", attachments: 2 });
-    expect(ser(hello)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">2 files</div></div>');
-  });
-
-  test("a bubble's images (Stage 3.5f): thumbnails from PiP's folder after the bubble; one that fails to load becomes an icon", () => {
-    const n = el("div");
-    f.pipFillRow(n, { kind: "user", text: "", queued: false, scheduled: false, via: false, attachments: 3, images: [{ name: "a.png", display: "화면.png" }, { name: "b.png", display: "b.png" }], at: 5 });
-    expect(ser(n)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">3 files</div><div class="pip-thumbs"><img class="pip-thumb"></img><img class="pip-thumb"></img></div><time class="msg-time">@5</time></div>');
-    const [a, b] = n.children[1]!.children as El[];
-    expect([a!.src, a!.alt, a!.title, a!.loading, b!.src]).toEqual(["/api/sessions/77/uploads/a.png", "화면.png", "화면.png", "lazy", "/api/sessions/77/uploads/b.png"]);
-    a!.onerror();
-    expect(ser(n.children[1]!)).toBe('<div class="pip-thumbs"><span role="img" aria-label="화면.png" class="pip-thumb gone"><svg class="i image"></svg></span><img class="pip-thumb"></img></div>');
-    expect((n.children[1]!.children[0] as El).title).toBe("화면.png");
-    // none (or none with a stored name): no row of thumbnails
-    const m = el("div");
-    f.pipFillRow(m, { kind: "user", text: "hi", queued: false, scheduled: false, via: false, attachments: 1, images: [] });
-    expect(ser(m)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">hi</div></div>');
-  });
-
-
-  test("an answer's Copy (Stage 3.4q): the answer's text copied, the label says so (or that it failed), then Copy again (the images-only line: tests/web-pip.test.tsx)", async () => {
-    const copied: string[] = [];
-    let ok = true;
-    const timers: (() => void)[] = [];
-    const g = new Function("el", "icon", "t", "copyText", "setTimeout", "clearTimeout", "timeNode",
-      `"use strict";\n${["pipAnswerBar", "pipCopyAnswer", "pipCopied"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipAnswerBar, pipCopyAnswer };`)(
-      el, icon, t, async (x: string) => { copied.push(x); return ok; }, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, () => null);
-    const row = el("div") as El;
-    row.__text = "**the** answer";
-    const bar = g.pipAnswerBar(undefined);
-    row.append(bar);
-    const b = bar.children[0] as El;
-    b.closest = (sel: string) => (sel === ".pip-answer" ? row : null);
-    b.querySelector = (sel: string) => (sel === "span" ? (b.children.find((c) => c.nodeName === "SPAN") as El) : null);
-    expect(ser(bar)).toBe('<div class="pip-acts"><button aria-label="answer.copy" class="pip-copy"><svg class="i copy"></svg><span>code.copy</span></button></div>'); // (no time: none shown)
-    await g.pipCopyAnswer(b);
-    expect(copied).toEqual(["**the** answer"]);
-    expect(ser(b)).toBe('<button aria-label="answer.copy" class="pip-copy"><svg class="i check"></svg><span>code.copied</span></button>');
-    timers.shift()!();
-    expect(ser(b)).toBe('<button aria-label="answer.copy" class="pip-copy"><svg class="i copy"></svg><span>code.copy</span></button>');
-    ok = false;
-    await g.pipCopyAnswer(b);
-    expect(ser(b)).toContain('<svg class="i alert"></svg><span>code.copyFailed</span>');
-  });
-
-
-
-
 });

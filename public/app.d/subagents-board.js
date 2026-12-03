@@ -377,7 +377,7 @@ function sbGo(id) {
   if (id === current) { closeRunning(false); return; }
   let a = null;
   for (const r of sb && sb.view ? boardRows(sb.view) : []) a = a || r.agents.find((x) => x.id === id) || null;
-  peekOpen(id, { label: a ? a.name : "", kind: a && a.workflow ? "workflow" : "subagent", opener: document.activeElement });
+  bridgeCall("peekOpen", id, { label: a ? a.name : "", kind: a && a.workflow ? "workflow" : "subagent", opener: document.activeElement }); // (web/features/peek since Stage 8.4a)
 }
 function sbClick(e) {
   if (!sb) return;
