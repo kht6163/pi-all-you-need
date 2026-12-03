@@ -172,6 +172,14 @@ export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 20
  */
 export const SSE_PING_MS = 15_000;
 const SSE_PING = `event: ping\ndata: {"every":${SSE_PING_MS}}\n\n`;
+/**
+ * (Stage 7.9i) The browser's reconnection time for these two streams, named in their first block (before the first
+ * ping): without it EventSource waits its own default, 3 s in Chrome, after a stream drops and between tries while the
+ * server is away — after a restart (the server down about 0.3 s) the open tab said "reconnecting" for about 3 s. Now the
+ * next try comes at most this long after the server is back; a try against a server that is away is one refused connection.
+ */
+export const SSE_RETRY_MS = 1000;
+const SSE_FIRST = `retry: ${SSE_RETRY_MS}\n${SSE_PING}`;
 
 /**
  * Reads a request body as text, stopping at max bytes (undefined: over the cap; "" when there is no body). Bun's
@@ -1266,9 +1274,9 @@ export async function serve(opts: ServeOptions) {
         streams.add(entry);
         // (Stage 6.0f) the ping at once and every period from here on: a stream that dies before its first period, or
         // whose first state takes long to build, is watched too
-        const pingNow = () => { try { controller.enqueue(enc.encode(SSE_PING)); } catch { close(); } };
-        pingNow();
-        if (!closed) ping = setInterval(pingNow, SSE_PING_MS);
+        const pingNow = (first = false) => { try { controller.enqueue(enc.encode(first ? SSE_FIRST : SSE_PING)); } catch { close(); } };
+        pingNow(true); // (Stage 7.9i: with the reconnection time)
+        if (!closed) ping = setInterval(() => pingNow(), SSE_PING_MS);
         if (goneIds.has(id)) { close("gone"); return; }
         const d = await attach(id, conv, send, have, deltas, grows);
         if (closed) { d(); return; } // the client went away while the view was opening
@@ -1537,10 +1545,10 @@ export async function serve(opts: ServeOptions) {
             cleanup = close;
             req.signal.addEventListener("abort", () => close(), { once: true });
             streams.add(entry);
-            const pingNow = () => { try { controller.enqueue(enc.encode(SSE_PING)); } catch { close(); } };
-            pingNow(); // (Stage 6.0f) at once, then every period: the page sees it (public/lib.d/stream-watch.js)
+            const pingNow = (first = false) => { try { controller.enqueue(enc.encode(first ? SSE_FIRST : SSE_PING)); } catch { close(); } };
+            pingNow(true); // (Stage 6.0f) at once, then every period: the page sees it (public/lib.d/stream-watch.js); (7.9i) the first with the reconnection time
             entry.notify!(JSON.stringify(agent.activity.snapshot()));
-            if (!closed) ping = setInterval(pingNow, SSE_PING_MS);
+            if (!closed) ping = setInterval(() => pingNow(), SSE_PING_MS);
             if (req.signal.aborted) close();
           },
           cancel() { cleanup?.(); },

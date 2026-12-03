@@ -54,7 +54,10 @@ describe("the server pings every stream with a named event, at once (Stage 6.0f)
   beforeAll(async () => { s = await startServer({ home: join(tmp, "home"), seedProject: true }); }, 30_000);
   afterAll(async () => { await s?.stop(); });
 
-  test("a session's stream and the list's feed: `event: ping` {every: 15000} as they open, no `: ping` comment", async () => {
+  // (Stage 7.9i) and `retry: 1000` before that first ping: the browser's EventSource makes a dropped stream again after
+  // its own reconnection time, 3 s in Chrome, when the server names none — after a server restart (down 0.3 s) the open
+  // tab said "reconnecting" for about 3 s; with 1000 its next try comes at most 1 s after the server is back
+  test("a session's stream and the list's feed: `retry: 1000`, then `event: ping` {every: 15000} as they open, no `: ping` comment", async () => {
     const c = client(s.base);
     const id = await newSession(c);
     for (const url of [`${s.base}/api/sessions/${id}/events`, `${s.base}/api/sessions/events`]) {
@@ -62,7 +65,8 @@ describe("the server pings every stream with a named event, at once (Stage 6.0f)
       try {
         const got = await sse.until(`the first ping on ${url}`, (ev) => ev.find((e) => e.event === "ping"), 3000);
         expect([url, JSON.parse(got.data)]).toEqual([url, { every: 15000 }]);
-        expect([url, sse.text.startsWith("event: ping\n"), /^: ping$/m.test(sse.text)]).toEqual([url, true, false]); // (first, before any state)
+        expect([url, sse.text.startsWith("retry: 1000\nevent: ping\n"), /^: ping$/m.test(sse.text)]).toEqual([url, true, false]); // (first, before any state)
+        expect([url, sse.text.split("retry:").length]).toEqual([url, 2]); // (once: the later pings name none)
       } finally { sse.close(); }
     }
   });
