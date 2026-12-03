@@ -96,7 +96,7 @@ export function writeRequestFile(dir: string, name: string, file: string, text: 
   }
 }
 
-export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir: string; pgids: string; projects: ProjectStore; runners: ProjectRunners; log: Log }) {
+export function archifyFolders(deps: { dataDir: string; homesDir: string; transpilerCache: string; runDir: string; pgids: string; projects: ProjectStore; runners: ProjectRunners; log: Log }) {
   const top = join(deps.dataDir, ARCHIFY_DATA);
   const folderOf = (conversationId: string) => join(top, String(Number(conversationId)));
 
@@ -132,7 +132,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
       const chrome = await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l), ...(o.signal ? { signal: o.signal } : {}) });
       return await hostRun({
         // (Stage 7.4g, D386: no .env of the session's folder, which could fill ARCHIFY_CHROME_NO_SANDBOX)
-        argv: [process.execPath, NO_ENV_FILE, join(pkg, "bin", "archify.mjs"), ...args], env: archifyRunEnv(home, tmp, typeof chrome === "object" ? chrome : undefined), cwd: dir,
+        argv: [process.execPath, NO_ENV_FILE, join(pkg, "bin", "archify.mjs"), ...args], env: archifyRunEnv(home, tmp, typeof chrome === "object" ? chrome : undefined, deps.transpilerCache), cwd: dir,
         pgids: deps.pgids, tag: "archify", timeoutMs: o.timeoutMs ?? 60_000, maxBytes: o.maxBytes ?? 1024 * 1024, ...(o.signal ? { signal: o.signal } : {}),
       });
     } finally { dropChromeTmp(tmp); }

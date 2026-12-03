@@ -12,7 +12,7 @@
 // server has none, so its finalizes skip the browser check, about 3.5 s each: they deliver, their status "skipped",
 // the item an error).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { archifyCall, finalizeOutput } from "../src/archify-tool.ts";
 import { CHROME_WRAPPER } from "../src/host-chrome.ts";
@@ -133,6 +133,10 @@ describe("the archify tool over HTTP", () => {
     }
     expect(existsSync(join(tmp, "fake-home")) ? readdirSync(join(tmp, "fake-home")).filter((n) => n !== ".bun") : []).toEqual([]);
     expect(readdirSync(join(tmp, "home-chrome", "homes", `archify-${csid}`)).some((n) => n.startsWith("."))).toBe(true);
+    // (Stage 7.9h, D413) its bun's transpiler cache is the server's one shared folder (700, made at start), not the
+    // session's HOME: a later session's first finalize starts warm
+    const cache = join(tmp, "home-chrome", "data", "cache", "bun-transpiler");
+    expect([(statSync(cache).mode & 0o777).toString(8), readdirSync(cache).length > 0, existsSync(join(tmp, "home-chrome", "homes", `archify-${csid}`, ".bun"))]).toEqual(["700", true, false]);
     const folder = join(tmp, "home-chrome", "data", "archify", csid);
     const inFolder = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readlinkSync(`/proc/${p}/cwd`).startsWith(folder); } catch { return false; } });
     expect(inFolder()).toEqual([]);
@@ -147,8 +151,11 @@ describe("the archify tool over HTTP", () => {
     expect(t.output).toContain('Repair: call again with name "fix-me" and the corrected complete candidate.');
     const fixed = await call({ type: "workflow", name: "fix-me", candidate: readFileSync(EXAMPLE, "utf8") });
     expect([fixed.archify?.status, fixed.archify?.gates, fixed.archify?.artifact]).toEqual(["skipped", DELIVERED, join(folder, "fix-me", "fix-me.html")]);
+    // (Stage 7.9h, D413) the shared transpiler cache: the same finalize again writes no new file there, none in the HOME
+    const cache = join(tmp, "home", "data", "cache", "bun-transpiler"), cached = readdirSync(cache).length;
     const again = await call({ type: "workflow", name: "fix-me" }); // (the stored candidate)
     expect([again.archify?.status, again.archify?.gates]).toEqual(["skipped", DELIVERED]);
+    expect([cached > 0, readdirSync(cache).length, existsSync(join(tmp, "home", "homes", `archify-${sid}`, ".bun"))]).toEqual([true, cached, false]);
     // (Stage 7.8e: the files read by candidatePath hold a broken candidate — what is asserted is the file read and
     // stored as candidate.json, and a broken one finalizes faster than one that delivers)
     const BROKEN = '{"meta":{"from":"a file"}}';

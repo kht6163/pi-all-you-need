@@ -57,10 +57,13 @@ export function archifySkills(isEnabled: (id: string) => boolean): BuiltinSkill[
  * one of its own otherwise: then the check is skipped); ARCHIFY_CHROME_NO_SANDBOX only when Chrome's own sandbox did
  * not start here. ARCHIFY_GIT_ENV for the git Archify runs in a --repo-root repository (explainer/sources.mjs sets
  * none of its own): the repository's config is the agent's to write, and in the sandbox that git had no network.
+ * (Stage 7.9h, D413) BUN_RUNTIME_TRANSPILER_CACHE_PATH `cache`, the server's one shared folder (absolute;
+ * home.ts prepareTranspilerCache), so that a session's first finalize does not transpile Archify again in a new HOME.
  */
-export function archifyRunEnv(home: string, tmp: string, chrome: { path: string; sandbox: boolean } | undefined): Record<string, string> {
+export function archifyRunEnv(home: string, tmp: string, chrome: { path: string; sandbox: boolean } | undefined, cache: string): Record<string, string> {
   return {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: home, LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: tmp,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: cache,
     ARCHIFY_UPDATE_CHECK_DISABLED: "1", ARCHIFY_CHROME: chrome?.path ?? "",
     ...(chrome && !chrome.sandbox ? { ARCHIFY_CHROME_NO_SANDBOX: "1" } : {}),
     ...ARCHIFY_GIT_ENV,

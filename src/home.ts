@@ -12,11 +12,13 @@
 //   $PIAYN_HOME/homes/<id>/   the HOME of an Archify or design check run (archify-<session>, design-<session>: 700, made on
 //                             first use); until Stage 6.4 also each project's sandbox HOME (homes/<project id>: nothing
 //                             makes or reads it now; Settings' clean-up of those went in Stage 7.0d, D377)
+//   $PIAYN_HOME/data/cache/bun-transpiler/  bun's transpiler cache of those runs, shared by every session (Stage 7.9h,
+//                             D413; 700, made and capped at each server start: prepareTranspilerCache)
 // There is no default project and no workspace folder: projects are any readable host folder the user adds
 // (projects.ts: no deny list). An existing $PIAYN_HOME/workspace (the default project of earlier versions) is left
 // alone; legacy.ts turns it into a normal project at startup when sessions still belong to it.
 // There is no fallback to any other config directory.
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -50,6 +52,8 @@ export function resolvePaths(home = piaynHome()) {
   return {
     root, data, logs: join(root, "logs"), homes: join(root, "homes"), projectsFile: join(data, "projects.json"), run: join(data, "run"), pgids: join(data, "run", "pgids"),
     spill: join(data, "run", "spill"),
+    /** bun's transpiler cache of the server's Archify finalize and design check runs (Stage 7.9h, D413; prepareTranspilerCache). */
+    transpilerCache: join(data, "cache", "bun-transpiler"),
     /** The old default project's folder (legacy.ts reads it; nothing creates it any more). */
     legacyWorkspace: join(root, "workspace"),
     /** The UI files (index.html, app.js, ...). PIAYN_PUBLIC_DIR (tests only: tests/e2e.test.ts serves a copy with fragments) replaces it. */
@@ -101,6 +105,34 @@ export function writeFileAtomic(path: string, text: string, mode = 0o600): void 
     throw e;
   }
 }
+/**
+ * The cap of the shared transpiler cache (Stage 7.9h, D413). Bun finds an entry by the file's content, so the cache
+ * grows only when Archify or the design runner changes (one finalize writes about 31 files, 3.6 MB: room for many
+ * vendor updates).
+ */
+export const TRANSPILER_CACHE_MAX = 64 * 1024 * 1024;
+/**
+ * (Stage 7.9h, D413; the server at its start) Makes the shared transpiler cache 700 and empties it when its files hold
+ * more than `max` bytes (the folder stays). Bun writes it again on the next run: emptying costs one cold run.
+ */
+export function prepareTranspilerCache(dir: string, max = TRANSPILER_CACHE_MAX): { bytes: number; cleared: boolean } {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  let bytes = 0, entries = 0;
+  const walk = (d: string) => {
+    for (const n of readdirSync(d)) {
+      if (++entries > 100_000) { bytes = Infinity; return; } // (a guard: past it, emptied)
+      const s = lstatSync(join(d, n));
+      if (s.isDirectory()) walk(join(d, n)); else bytes += s.size;
+      if (bytes > max) return;
+    }
+  };
+  walk(dir);
+  if (bytes <= max) return { bytes, cleared: false };
+  for (const n of readdirSync(dir)) rmSync(join(dir, n), { recursive: true, force: true });
+  return { bytes, cleared: true };
+}
+
 export function ensureDirs(p: Paths) {
   process.umask(0o077);
   mkdirSync(p.root, { recursive: true, mode: 0o700 }); // PIAYN_HOME itself: mode set at creation only (see initHome)

@@ -28,11 +28,13 @@ export function designSkills(isEnabled: (id: string) => boolean): BuiltinSkill[]
 /**
  * The whole environment of the server's check (Stage 6.3h, D349: on the host, src/design/check.ts): the tool
  * environment with `home` as HOME and `tmp` as TMPDIR, the Chrome it drives (src/host-chrome.ts's wrapper: no network),
- * DESIGN_CHROME_NO_SANDBOX only when Chrome's own sandbox did not start here.
+ * DESIGN_CHROME_NO_SANDBOX only when Chrome's own sandbox did not start here; (Stage 7.9h, D413) bun's transpiler cache
+ * `cache`, the server's one shared folder (absolute; home.ts prepareTranspilerCache), as Archify's runs.
  */
-export function designRunEnv(home: string, tmp: string, chrome: { path: string; sandbox: boolean }): Record<string, string> {
+export function designRunEnv(home: string, tmp: string, chrome: { path: string; sandbox: boolean }, cache: string): Record<string, string> {
   return {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: home, LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: tmp,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: cache,
     DESIGN_CHROME: chrome.path, ...(chrome.sandbox ? {} : { DESIGN_CHROME_NO_SANDBOX: "1" }),
   };
 }

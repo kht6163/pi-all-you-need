@@ -231,7 +231,7 @@ describe("an Archify request's file, written by the server (Stage 6.3g, src/feat
     for (const [k, v] of [["core.repositoryformatversion", "1"], ["extensions.partialClone", "origin"], ["remote.origin.url", a], ["remote.origin.promisor", "true"], ["remote.origin.uploadpack", pack]]) gitIn(b, ["config", k!, v!]);
     const ask = (env: Record<string, string>) => Bun.spawnSync(["git", "--no-replace-objects", "-C", b, "rev-parse", "--verify", `${sha}^{commit}`], { env: { PATH: "/usr/bin:/bin", HOME: tmp, ...env } });
     expect([ask(ARCHIFY_GIT_ENV).exitCode !== 0, existsSync(marker)]).toEqual([true, false]);
-    expect(archifyRunEnv("/h", "/t", undefined)).toMatchObject(ARCHIFY_GIT_ENV);
+    expect(archifyRunEnv("/h", "/t", undefined, "/c")).toMatchObject({ ...ARCHIFY_GIT_ENV, HOME: "/h", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "/c" }); // (Stage 7.9h, D413: the shared cache)
     expect([ask({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }).exitCode, existsSync(marker)]).toEqual([0, true]);
   });
 });

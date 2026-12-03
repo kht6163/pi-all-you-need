@@ -98,7 +98,7 @@ export function readRunnerOutput(stdout: string, sizes: readonly string[], runDi
   return { status: bad ? "fail" : "pass", viewports };
 }
 
-export type DesignCheckerDeps = { store: DesignStore; homesDir: string; runDir: string; pgids: string; log: (...a: unknown[]) => void };
+export type DesignCheckerDeps = { store: DesignStore; homesDir: string; transpilerCache: string; runDir: string; pgids: string; log: (...a: unknown[]) => void };
 
 export function designChecker(deps: DesignCheckerDeps) {
   const chains = new Map<string, Promise<unknown>>();
@@ -130,7 +130,7 @@ export function designChecker(deps: DesignCheckerDeps) {
       tmp = chromeTmp("design");
       // (Stage 7.4g, D386: no .env of the folder, which could fill DESIGN_CHROME_NO_SANDBOX)
       const argv = [process.execPath, NO_ENV_FILE, join(runner, "check-runner.mjs"), "--page", "run/page.html", "--out", "run/out", "--viewports", sizes.join(",")];
-      const r = await hostRun({ argv, env: designRunEnv(home, tmp, chrome), cwd: run.work, pgids: deps.pgids, tag: "design", timeoutMs: CHECK_TIMEOUT_MS, maxBytes: OUTPUT_MAX, ...(signal ? { signal } : {}) });
+      const r = await hostRun({ argv, env: designRunEnv(home, tmp, chrome, deps.transpilerCache), cwd: run.work, pgids: deps.pgids, tag: "design", timeoutMs: CHECK_TIMEOUT_MS, maxBytes: OUTPUT_MAX, ...(signal ? { signal } : {}) });
       if (r.timedOut) return { result: { status: "skipped", reason: `the check did not finish in ${CHECK_TIMEOUT_MS / 1000} s`, viewports: [] }, shots: [] };
       if (r.code === null) return { result: { status: "skipped", reason: "stopped", viewports: [] }, shots: [] };
       const result = readRunnerOutput(r.stdout, sizes, run.dir, tmp);

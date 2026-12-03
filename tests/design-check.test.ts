@@ -75,10 +75,11 @@ describe("the check's pieces", () => {
     // (Stage 4.2a) start from what exists; a screen of the project is redesigned from itself, v1 as it is today
     const skill = readFileSync(join(designSkills(() => true)[0]!.dir, "SKILL.md"), "utf8");
     for (const s of ["2. Start from what exists", "## A screen that exists", "**Version 1 is the screen as it is today**", "save it under a new `name`"]) expect(skill).toContain(s);
-    // (Stage 6.3h) the check's whole environment on the host: the wrapper, --no-sandbox only when Chrome's own does not start
-    const base = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: "/h", LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: "/t", DESIGN_CHROME: "/run/chrome-host" };
-    expect(designRunEnv("/h", "/t", { path: "/run/chrome-host", sandbox: true })).toEqual(base);
-    expect(designRunEnv("/h", "/t", { path: "/run/chrome-host", sandbox: false })).toEqual({ ...base, DESIGN_CHROME_NO_SANDBOX: "1" });
+    // (Stage 6.3h) the check's whole environment on the host: the wrapper, --no-sandbox only when Chrome's own does not start;
+    // (Stage 7.9h, D413) bun's transpiler cache the server's one shared folder, not the session's HOME
+    const base = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: "/h", LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: "/t", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "/c", DESIGN_CHROME: "/run/chrome-host" };
+    expect(designRunEnv("/h", "/t", { path: "/run/chrome-host", sandbox: true }, "/c")).toEqual(base);
+    expect(designRunEnv("/h", "/t", { path: "/run/chrome-host", sandbox: false }, "/c")).toEqual({ ...base, DESIGN_CHROME_NO_SANDBOX: "1" });
     // (Stage 6.3h) the skill's references are read from the host copy at the mount (a host-mode or SSH project has none there)
     const skillDir = designSkills(() => true)[0]!.dir;
     expect(builtinPath(`${DESIGN_SKILL_MOUNT}/references/design-system.md`, "/")).toEqual({ host: join(skillDir, "references", "design-system.md"), pkg: skillDir, mount: DESIGN_SKILL_MOUNT });
@@ -180,7 +181,7 @@ describe("the runner", () => {
       // (Stage 7.8e: the time limit is the moment a Chrome runs on the page, not a fixed 4 s: the run is killed as a
       // time limit kills it, its group — an abort, tests/host-launch.test.ts "a time limit and an abort kill the whole group")
       const ac = new AbortController();
-      const run = hostRun({ argv: [process.execPath, RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844"], env: designRunEnv(join(dir, "home"), t, { path: wrapper, sandbox: true }), cwd: dir, pgids: join(tmp, "pgids"), tag: "design", timeoutMs: 20_000, maxBytes: 65536, signal: ac.signal });
+      const run = hostRun({ argv: [process.execPath, RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844"], env: designRunEnv(join(dir, "home"), t, { path: wrapper, sandbox: true }, join(dir, "cache")), cwd: dir, pgids: join(tmp, "pgids"), tag: "design", timeoutMs: 20_000, maxBytes: 65536, signal: ac.signal });
       await poll("a Chrome on the page", () => named().length > 1, { ms: 15_000 });
       ac.abort();
       const r = await run;

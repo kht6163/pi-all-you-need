@@ -6,7 +6,7 @@
 // Run: bun test tests/unit-tool-env.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and project).
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createConfinedEnv } from "../src/confined-env.ts";
@@ -86,5 +86,23 @@ describe("workspace safety", () => {
     ensureDirs(p);
     expect((statSync(join(ph, "workspace")).mode & 0o777).toString(8)).toBe("755");
     expect(p.legacyWorkspace).toBe(join(ph, "workspace"));
+  });
+
+  test("the shared bun transpiler cache of the host children (Stage 7.9h, D413): made 700; emptied at start past its cap", async () => {
+    const { prepareTranspilerCache, resolvePaths, TRANSPILER_CACHE_MAX } = await import("../src/home.ts");
+    const ph = join(tmp, "tchome"), dir = resolvePaths(ph).transpilerCache;
+    expect([dir, TRANSPILER_CACHE_MAX]).toEqual([join(ph, "data", "cache", "bun-transpiler"), 64 * 1024 * 1024]);
+    expect(prepareTranspilerCache(dir, 100)).toEqual({ bytes: 0, cleared: false });
+    expect((statSync(dir).mode & 0o777).toString(8)).toBe("700");
+    // under the cap (and at it): left; past it: emptied, the folder itself kept (700 again)
+    writeFileSync(join(dir, "a"), "x".repeat(60));
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(join(dir, "sub", "b"), "x".repeat(40));
+    chmodSync(dir, 0o755);
+    expect(prepareTranspilerCache(dir, 100)).toEqual({ bytes: 100, cleared: false });
+    expect([readdirSync(dir).sort(), (statSync(dir).mode & 0o777).toString(8)]).toEqual([["a", "sub"], "700"]);
+    writeFileSync(join(dir, "c"), "x");
+    expect(prepareTranspilerCache(dir, 100)).toEqual({ bytes: 101, cleared: true });
+    expect([readdirSync(dir), (statSync(dir).mode & 0o777).toString(8)]).toEqual([[], "700"]);
   });
 });
