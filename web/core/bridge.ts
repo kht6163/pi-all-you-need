@@ -22,8 +22,26 @@ export function mount<P extends object>(el: Element, name: string, props?: P): v
   const C = islands.get(name);
   if (!C) throw new Error(`unknown island: ${name}`);
   let root = roots.get(el);
-  if (!root) { root = createRoot(el); roots.set(el, root); }
+  if (!root) {
+    root = createRoot(el);
+    roots.set(el, root);
+    sweepSoon();
+  }
   root.render(createElement(C, props ?? {}));
+}
+
+let sweeping = false;
+/**
+ * (Stage 8.2j, D418) Islands in nodes the vanilla page dropped (a log row's card gone with its session) end: after the
+ * task that mounted a new one (the vanilla code that made its node has put it in the page by then).
+ */
+function sweepSoon(): void {
+  if (sweeping) return;
+  sweeping = true;
+  queueMicrotask(() => {
+    sweeping = false;
+    for (const old of [...roots.keys()]) if (!old.isConnected) unmount(old);
+  });
 }
 
 /** Mounts island `name` into the element with id `id` when the page has it (a page without it: nothing). */
@@ -54,6 +72,16 @@ export function sse(event: string, fn: (ev: { data: unknown }) => unknown, order
   const on = legacy().onSse;
   if (!on) throw new Error(`no vanilla hub for SSE ${event}`);
   on(event, fn, { stream, order });
+}
+
+/**
+ * (Stage 8.2j, D418) A React layer in the vanilla overlay registry (App.overlay): `close` runs when the page closes the
+ * overlays of an occasion in `closeOn` ("login", "hashchange", "open:overlay", ...), at that occasion's order.
+ */
+export function overlay(name: string, close: () => void, closeOn: Record<string, number>): void {
+  const reg = legacy().overlay as ((n: string, o: { close: () => void; closeOn: Record<string, number> }) => void) | undefined; // (app.js App.overlay)
+  if (!reg) throw new Error(`no vanilla hub for overlay ${name}`);
+  reg(name, { close, closeOn });
 }
 
 const provided: Record<string, unknown> = {};

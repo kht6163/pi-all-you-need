@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { appSource, htmlSource, missingKeys, withLocale, between } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();

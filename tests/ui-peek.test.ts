@@ -4,6 +4,9 @@
 // sheet, the overlay and aux stream registrations, a send that is the composer's) and its texts and CSS. In Chrome:
 // tests/e2e.d/peek.ts. Run: bun test tests/ui-peek.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { appSource, cssSource, fnBody, hooks, loadLib, missingKeys, overlayRegs, publicSource } from "./helpers/source.ts";
 
 const UI = loadLib();
@@ -59,7 +62,7 @@ describe("app.d/peek.js", () => {
 
   // (Stage 5.8u) the boards' opens and a workflow node's: the same preview, over the board one layer more
   test("(5.8u) the subagents board's, Running now's and a workflow node's opens carry the preview; a square's second click and Enter open it", () => {
-    const board = publicSource("app.d/subagents-board.js"), running = publicSource("app.d/running.js"), wf = publicSource("app.d/workflows.js");
+    const board = publicSource("app.d/subagents-board.js"), running = publicSource("app.d/running.js"), wf = readFileSync(join(ROOT, "web/features/workflows/WorkflowCard.tsx"), "utf8"); // (React since Stage 8.2j)
     const main = fnBody(board, "renderBoardMain"), detail = fnBody(board, "renderBoardDetail");
     expect(main).toContain('sbPeekLink(link, r.id, title, "session");');
     expect(detail).toContain('sbPeekLink(session, a.sid, sessionTitle(row ? row.title : ""), "session");');
@@ -71,8 +74,7 @@ describe("app.d/peek.js", () => {
     expect(go).not.toContain("location.hash");
     const matrix = fnBody(running, "renderRunningMatrix");
     for (const s of ["link.dataset.peek = r.id;", "link.dataset.peekName = title;", 'link.dataset.peekKind = "session";']) expect([s, matrix.includes(s)]).toEqual([s, true]);
-    const row = fnBody(wf, "wfNodeRow");
-    for (const s of ["a.dataset.peek = node.sessionId;", 'a.dataset.peekKind = "workflow";']) expect([s, row.includes(s)]).toEqual([s, true]);
+    for (const s of ["data-peek={node.sessionId}", 'data-peek-kind="workflow"']) expect([s, wf.includes(s)]).toEqual([s, true]);
     // the boards' own handlers leave another session's link to the preview's delegate (the open session's: the board closes)
     expect(fnBody(board, "sbClick")).toContain("if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; }");
     expect(fnBody(running, "rnClick")).toContain("if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; }");

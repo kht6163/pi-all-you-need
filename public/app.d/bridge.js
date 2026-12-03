@@ -18,6 +18,11 @@ window.PiaynBridge = (() => {
     afterProviderChange: () => afterProviderChange(),
     // (Stage 8.2g) app.js's model list (GET /api/models) for Settings > Subagents & team: getters, read when asked
     loadModels: (force) => loadModels(force), get modelRows() { return modelRows; }, get modelsLoading() { return modelsLoading; },
+    // (Stage 8.2j, D418) the sheets moved to React
+    overlay: App.overlay, itemType: App.itemType,
+    sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings: () => leaveSettings(),
+    renderConfirm: () => renderConfirm(), forgetSession: (id, render) => forgetSession(id, render), renderSessions: () => renderSessions(),
+    refreshSessions: () => refreshSessions(), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

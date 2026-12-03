@@ -88,5 +88,5 @@ test("no part of the page keeps a one-second setInterval of its own (Stage 5.5s)
   expect(found).toEqual([]);
   // the parts that tick each second ask the page's clock
   const src = appSource();
-  for (const ask of ["liveTimer = App.tick(", "limTimer = App.tick(limPaint)", "schTimer = App.tick(schTick)", "shellClock = App.tick(tick)", "saTicker = App.tick(saTick)", "wfTicker = App.tick(wfTick)", "pipModelTick = App.tick(pipModelFollow)", "tick: App.tick(() => renderBg())", "tick: App.tick(tickBoard)", "timer: App.tick(sshAskTick)"]) expect([ask, src.includes(ask)]).toEqual([ask, true]);
+  for (const ask of ["liveTimer = App.tick(", "limTimer = App.tick(limPaint)", "schTimer = App.tick(schTick)", "shellClock = App.tick(tick)", "saTicker = App.tick(saTick)", "pipModelTick = App.tick(pipModelFollow)", "tick: App.tick(() => renderBg())", "tick: App.tick(tickBoard)", "timer: App.tick(sshAskTick)"]) expect([ask, src.includes(ask)]).toEqual([ask, true]);
 });

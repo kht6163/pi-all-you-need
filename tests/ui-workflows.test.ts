@@ -1,8 +1,8 @@
-// Workflows in the UI (Stage 5.2k, D276): lib.d/workflows.js (the state's runs read safely, the head line, the node rows'
-// order and cap, each row's line, the retry mark), the wf.* texts in every language, and app.d/workflows.js' item type
-// and hooks. The card in Chrome: tests/e2e.d/workflow.ts. Run: bun test tests/ui-workflows.test.ts
+// Workflows in the UI (Stage 5.2k, D276): web/lib/workflows.ts (the state's runs read safely, the head line, the node
+// rows' order and cap, each row's line, the retry mark). The card (React since Stage 8.2j): tests/web-workflows.test.tsx;
+// in Chrome: tests/e2e.d/workflow.ts. Run: bun test tests/ui-workflows.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, hooks, itemTypeRegs, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -52,21 +52,6 @@ describe("lib.d/workflows.js", () => {
       expect([UI.wfAttempt(r.nodes.find((n: any) => n.id === "f")), UI.wfAttempt(r.nodes[0])]).toEqual(["x2", ""]);
       expect([UI.wfEnded({ status: "failed" }), UI.wfEnded({ status: "paused" })]).toEqual([true, false]);
     });
-  });
-});
-
-describe("app.d/workflows.js", () => {
-  test("the item type, the hooks at their orders, the texts in every language", () => {
-    const app = appSource();
-    expect(itemTypeRegs(app).find((r) => r.type === "workflow")?.fill).toBe("wfFillCard");
-    expect(hooks(app, "state")).toEqual(expect.arrayContaining([{ fn: "wfState", order: 183 }]));
-    expect(hooks(app, "toolCard")).toEqual(expect.arrayContaining([{ fn: "wfToolCard", order: 63 }]));
-    for (const [hook, order] of [["sessionOpen", 173], ["sessionClose", 183], ["relocalize", 253]] as const) expect(hooks(app, hook).filter((h) => h.order === order && h.fn.includes("wf")).length).toBe(1);
-    const src = publicSource("app.d/workflows.js");
-    // the card puts what the server sent as text only
-    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|\.style\./);
-    const dicts = (globalThis as any).PiaynLocales;
-    for (const l of ["ko", "en", "ja", "zh-CN"]) for (const k of ["wf.card", "wf.guideCard", "wf.cancelBody", "wf.state.skipped", "err.no_such_workflow"]) expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
   });
 });
 

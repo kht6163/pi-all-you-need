@@ -13,7 +13,6 @@ import { install as ask } from "./ask";
 import { install as auxStreams } from "./aux-streams";
 import { install as background } from "./background";
 import { install as branch } from "./branch";
-import { install as cleanup } from "./cleanup";
 import { install as contextPanel } from "./context-panel";
 import { install as designSystem } from "./design-system";
 import { install as design } from "./design";
@@ -63,7 +62,6 @@ const FEATURES: ((root: any) => void)[] = [
   auxStreams,
   background,
   branch,
-  cleanup,
   contextPanel,
   designSystem,
   design,

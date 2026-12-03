@@ -1,0 +1,195 @@
+// The archived sessions' cleanup sheet's inside (Stage 6.0l, D334; after pi-pocket (MIT) 0.30.0 #367 8b5f6197 ·
+// 87252bef; React since Stage 8.2j, D418 — this file is its lazy chunk): the archived sessions not used for 7, 30 or 90
+// days or any (GET /api/cleanup?days=: the oldest first, at most 500, each worktree's look and size), their worktrees
+// only or the sessions too (POST /api/cleanup {ids, mode}, CLEANUP_BATCH at a time: the progress between them). The
+// question is asked in the sheet (confirmDanger would close it): how many, how many worktrees and their size, and what
+// goes with them (the delete's lines, D333); the plan is asked again after. Server strings go in as text only.
+import { useEffect, useLayoutEffect } from "react";
+import { api } from "../../core/api.ts";
+import { legacy } from "../../core/globals.ts";
+import { useT } from "../../core/i18n.ts";
+import { useStore } from "../../core/store.ts";
+import { Icon, UiSeg } from "../../ui/controls.tsx";
+import { CLEANUP_AGES, cleanupBatches, cleanupPlanView, cleanupRowMarks, cleanupTotalLines, type PlanSession, type PlanView } from "./plan.ts";
+import { cleanup, closeCleanup, cuStep, focus, type CleanupState, type Mode, type Result } from "./store.ts";
+
+type ApiError = Error & { code?: string; params?: Record<string, unknown> };
+const lib = (): any => (globalThis as any).PiaynLib ?? {};
+const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
+const errText = (err: ApiError | null | undefined) => lib().requestErrorText(err?.code, err?.message, err?.params);
+const L = () => legacy() as {
+  projectById?: (id: string) => any;
+  currentSession?: () => string;
+  setDeleting?: (id: string | null) => void;
+  deletingNow?: () => string | null;
+  forgetSession?: (id: string, render: boolean) => void;
+  renderSessions?: () => void;
+  refreshSessions?: () => Promise<unknown>;
+};
+const set = (p: Partial<CleanupState>) => cleanup.setState(p);
+const panelSel = "#cu-sheet .cu-pnl";
+
+/** The plan for the opening `run`'s age (an answer for another age, or a closed or newer opening's, is dropped). */
+export async function cuLoad(run: number): Promise<void> {
+  const days = cleanup.getState().days;
+  set({ plan: undefined, err: null });
+  const mine = () => { const s = cleanup.getState(); return s.open && s.run === run && s.days === days; };
+  try {
+    const r = await api(`/api/cleanup?days=${days}`);
+    if (!mine()) return;
+    set({ plan: r });
+  } catch (err) {
+    if (!mine() || loggedOut(err)) return;
+    set({ plan: null, err: err as ApiError });
+  }
+}
+/** The run: the plan's sessions (Remove worktrees: those with one), CLEANUP_BATCH a request; then the lists and the plan again. */
+async function cuRun(mode: Mode): Promise<void> {
+  const me = cleanup.getState();
+  if (!me.open || !me.plan || me.step === "run") return;
+  const run = me.run, mine = () => { const s = cleanup.getState(); return s.open && s.run === run; };
+  const v = cleanupPlanView(me.plan), ids = mode === "worktrees" ? v.worktreeIds : v.ids;
+  const result: Result = { mode, done: [], stayed: [], err: null };
+  set({ step: "run", result: null, progress: { done: 0, total: ids.length } });
+  let done = 0;
+  for (const batch of cleanupBatches(ids)) {
+    // (the open session among them: its own `gone` shows no notice, as a delete from its menu)
+    const cur = L().currentSession?.() || "";
+    const open = mode === "sessions" && cur && batch.includes(cur) ? cur : null;
+    if (open) L().setDeleting?.(open);
+    try {
+      const r = (await api("/api/cleanup", { method: "POST", body: JSON.stringify({ ids: batch, mode }) })) as { done?: unknown[]; stayed?: unknown[] };
+      result.done.push(...(Array.isArray(r.done) ? r.done.map(String) : []));
+      result.stayed.push(...(Array.isArray(r.stayed) ? r.stayed : []));
+    } catch (err) {
+      if (loggedOut(err)) return;
+      result.err = err as ApiError;
+      break;
+    } finally { if (open && L().deletingNow?.() === open) L().setDeleting?.(null); }
+    done += batch.length;
+    if (mine()) set({ progress: { done, total: ids.length } });
+  }
+  if (mode === "sessions") { for (const id of result.done) L().forgetSession?.(id, false); L().renderSessions?.(); }
+  L().refreshSessions?.()?.catch(() => {});
+  if (!mine()) return;
+  set({ step: "list", progress: null, result });
+  await cuLoad(run);
+  if (mine()) focus.next = "#cu-body .cu-acts button:not([disabled])";
+  set({}); // (a draw for the focus)
+}
+
+const Note = ({ cls, text }: { cls?: string; text: string }) => <p className={`cu-note${cls ? ` ${cls}` : ""}`}>{text}</p>;
+
+/** One session's row: its title, project and last use, its worktree's branch and size and what it holds. */
+function Row({ s }: { s: PlanSession }) {
+  const t = useT();
+  const p = s.projectId ? L().projectById?.(s.projectId) : null;
+  return (
+    <li className="cu-row" data-id={s.id}>
+      <span className="cu-name">{lib().sessionTitle(s.title)}</span>
+      <span className="cu-meta">{[p ? lib().projectLabel(p) : "", lib().relTime(s.updatedAt)].filter(Boolean).join(" · ")}</span>
+      {s.worktree ? (
+        <span className="cu-wt">
+          <Icon name="git-branch" />
+          <span className="cu-branch">{s.worktree.branch}</span>
+          <span className="cu-size">{s.worktree.bytes === null || s.worktree.bytes === undefined ? t("cleanup.sizeNA") : lib().formatBytes(s.worktree.bytes)}</span>
+          {cleanupRowMarks(s).map(([cls, key, params]) => <span key={key} className={`cu-badge ${cls}`}>{t(key, params)}</span>)}
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+/** The two ways, or the question about one (asked here: confirmDanger would close the sheet), or nothing while one runs. */
+function Acts({ v, s }: { v: PlanView; s: CleanupState }) {
+  const t = useT();
+  if (s.step === "run") return <div className="cu-acts" />;
+  if (s.step === "ask") {
+    const wts = s.mode === "worktrees";
+    return (
+      <div className="cu-acts">
+        <div className="cu-ask" role="group" aria-label={t("cleanup.title")}>
+          <Note cls="cf-warn" text={wts ? t("cleanup.askWorktrees", { count: v.worktreeIds.length, size: lib().formatBytes(v.bytes) }) : t("cleanup.askSessions", { count: v.ids.length })} />
+          {cleanupTotalLines(v.totals).map(([cls, key, params]) => <Note key={key} cls={cls} text={t(key, params)} />)}
+          <div className="cu-ask-acts">
+            <button id="cu-no" className="btn btn-outline" type="button" onClick={() => cuStep("list")}>{t("cleanup.cancel")}</button>
+            <button className="btn sp-danger" type="button" data-cu="yes" onClick={() => void cuRun(s.mode!)}>{t(wts ? "cleanup.yesWorktrees" : "cleanup.yesSessions")}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="cu-acts">
+      <button className="btn btn-outline" type="button" data-cu="worktrees" disabled={!v.worktreeIds.length} onClick={() => cuStep("ask", "worktrees")}>{t("cleanup.removeWorktrees", { count: v.worktreeIds.length })}</button>
+      <button className="btn sp-danger" type="button" data-cu="sessions" onClick={() => cuStep("ask", "sessions")}>{t("cleanup.deleteSessions", { count: v.ids.length })}</button>
+    </div>
+  );
+}
+
+function Body() {
+  const t = useT();
+  const s = useStore(cleanup, (x) => x);
+  const busy = s.step === "run";
+  // the focus a step asked for, once the step is drawn (none there: the panel)
+  useLayoutEffect(() => {
+    if (focus.next === null) return;
+    const sel = focus.next;
+    focus.next = null;
+    ((document.querySelector(sel) ?? document.querySelector(panelSel)) as HTMLElement | null)?.focus();
+  });
+  const out = [];
+  if (s.result) {
+    const r = s.result;
+    out.push(<Note key="done" cls="cu-done" text={t(r.mode === "worktrees" ? "cleanup.doneWorktrees" : "cleanup.doneSessions", { count: r.done.length })} />);
+    if (r.stayed.length) out.push(<Note key="stayed" cls="cf-warn" text={t("cleanup.stayed", { count: r.stayed.length })} />);
+    if (r.err) out.push(<Note key="runerr" cls="cu-error" text={t("cleanup.runFailed", { error: errText(r.err) })} />);
+  }
+  if (s.plan === undefined && !busy) out.push(<Note key="loading" text={t("cleanup.loading")} />);
+  else if (s.plan === null) out.push(<Note key="failed" cls="cu-error" text={t("cleanup.loadFailed", { error: errText(s.err) })} />);
+  else if (s.plan) {
+    const v = cleanupPlanView(s.plan);
+    if (!v.sessions.length) out.push(<Note key="none" text={t("cleanup.none")} />);
+    else {
+      out.push(<Note key="sum" cls="cu-sum" text={t("cleanup.summary", { count: v.sessions.length })} />);
+      if (v.worktreeIds.length) out.push(<Note key="wts" text={t("cleanup.worktrees", { count: v.worktreeIds.length, size: lib().formatBytes(v.bytes) })} />);
+      for (const [cls, key, params] of cleanupTotalLines(v.totals).filter((l) => l[0] === "cf-warn")) out.push(<Note key={`w:${key}`} cls={cls} text={t(key, params)} />);
+      if (v.bytesUnknown) out.push(<Note key="unk" text={t("cleanup.sizeUnknown", { count: v.bytesUnknown })} />);
+      if (v.more) out.push(<Note key="more" text={t("cleanup.more", { count: v.sessions.length })} />);
+      out.push(<ul key="list" className="cu-list" aria-label={t("cleanup.title")}>{v.sessions.map((x) => <Row key={x.id} s={x} />)}</ul>);
+      out.push(<Acts key="acts" v={v} s={s} />);
+    }
+  }
+  if (busy && s.progress) out.push(<Note key="prog" cls="cu-progress" text={t("cleanup.running", { done: s.progress.done, total: s.progress.total })} />);
+  return (
+    <div id="cu-body" className="cu-body">
+      <div className="cu-age">
+        <span className="cu-age-label">{t("cleanup.age")}</span>
+        <UiSeg uiKey="cu-days" label={t("cleanup.age")} choices={CLEANUP_AGES.map((d) => [String(d), d ? t("cleanup.days", { count: d }) : t("cleanup.any")] as [string, string])}
+          value={String(s.days)} disabled={busy || s.step === "ask"}
+          onPick={(d) => { set({ days: Number(d), step: "list", result: null }); void cuLoad(s.run); }} />
+      </div>
+      {out}
+    </div>
+  );
+}
+
+/** The sheet's inside: its head, lead and body; the plan asked for when it shows. */
+export default function CleanupBody() {
+  const t = useT();
+  const run = useStore(cleanup, (x) => x.run);
+  useEffect(() => {
+    (document.querySelector(panelSel) as HTMLElement | null)?.focus();
+    void cuLoad(run);
+  }, [run]);
+  return (
+    <>
+      <div className="cu-head">
+        <h2 id="cu-title" className="cf-title cu-title"><Icon name="archive" /><span className="cu-title-text">{t("cleanup.title")}</span></h2>
+        <button id="cu-close" className="icon-btn cu-close" type="button" aria-label={t("cleanup.close")} title={t("cleanup.close")} onClick={() => closeCleanup(true)}><Icon name="x" /></button>
+      </div>
+      <p id="cu-lead" className="cu-lead">{t("cleanup.lead")}</p>
+      <Body />
+    </>
+  );
+}

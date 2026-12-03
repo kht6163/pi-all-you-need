@@ -604,7 +604,7 @@ lpRoomy.addEventListener("change", () => saSyncArea()); // (folded or not by the
 function renderSubagents() {
   // only when what it shows changed (states stream while a session works): the focused row stays where it is
   const relay = saTeamRelay();
-  const wfg = typeof wfListGroups === "function" ? wfListGroups(saChildren) : []; // (Stage 5.2l: a workflow's nodes, grouped by run; app.d/workflows.js)
+  const wfg = bridgeCall("wfListGroups", saChildren) || []; // (Stage 5.2l: a workflow's nodes, grouped by run; web/features/workflows since Stage 8.2j)
   const sig = I18N.locale() + JSON.stringify([saChildren, relay, wfg.map((g) => [g.head, g.ids]), saProgress]);
   if (saArea === sig) return;
   saArea = sig;

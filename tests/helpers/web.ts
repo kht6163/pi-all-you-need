@@ -36,6 +36,12 @@ export async function webEnv() {
     calls.length = 0;
   });
   afterAll(async () => {
+    // (Stage 8.2j) the islands a feature mounted itself (a sheet's frame in the body) end before the page goes
+    const { resetBridge } = await import("../../web/core/bridge.ts");
+    await rtl.act(async () => { resetBridge(); });
+    // React's scheduler may still hold a task of a last render outside act (an answer that came late): it runs now,
+    // while the page's globals are still there
+    await new Promise((r) => setTimeout(r, 30));
     await GlobalRegistrator.unregister();
     delete (globalThis as any).PiaynLib;
     (globalThis as any).PiaynI18n.setLocale(before, { persist: false });

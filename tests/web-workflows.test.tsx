@@ -1,0 +1,176 @@
+// A workflow run's card in the chat (Stage 5.2k, D276; React since Stage 8.2j): web/features/workflows in happy-dom
+// with a fake api and a fake vanilla page (its hub, item types, notice, confirmDanger). Replaces tests/ui-workflows.test.ts's
+// "app.d/workflows.js" test (the item type and the hooks by source, the texts). Chrome: tests/e2e.d/workflow.ts.
+// Run: bun test tests/web-workflows.test.tsx
+import { afterAll, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, waitFor } = W;
+const g = globalThis as any;
+g.PiaynLib ??= loadLib();
+
+const page = {
+  hooks: [] as [string, number][],
+  fns: new Map<string, (...a: any[]) => any>(),
+  types: new Map<string, { fill: (n: HTMLElement, item: any) => void }>(),
+  notices: [] as string[],
+  confirm: null as null | { o: any; answer: (yes: boolean) => void },
+  current: "5",
+};
+g.PiaynBridge = {
+  ready: Promise.resolve(), resolve() {},
+  legacy: {
+    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
+    itemType: (type: string, spec: any) => page.types.set(type, spec),
+    currentSession: () => page.current,
+    notice: (msg: () => string) => page.notices.push(msg()),
+    confirmDanger: (o: any) => new Promise<boolean>((r) => { page.confirm = { o, answer: r }; }),
+  },
+};
+afterAll(() => { delete g.PiaynBridge; });
+await act(async () => { await import("../web/features/workflows/index.ts"); });
+const { wf } = await import("../web/features/workflows/store.ts");
+const B = await import("../web/core/bridge.ts");
+
+const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, state, wave: 1, dependsOn: [], attempt: 1, ...extra });
+const stateOf = (nodes: unknown[], extra: Record<string, unknown> = {}) => ({ workflows: [{ id: "wf1", name: "auth", status: "running", waves: { total: 2, current: 1 }, nodes, ...extra }] });
+const push = (state: unknown) => act(() => { page.fns.get("state")!(state); });
+/** A log row as the vanilla page makes it, filled through the item type. */
+async function card(item = { type: "workflow", run: "wf1", name: "auth" }) {
+  const n = document.createElement("div");
+  document.body.append(n);
+  await act(async () => { page.types.get("workflow")!.fill(n, item); });
+  return n;
+}
+const rows = (n: HTMLElement) => [...n.querySelectorAll(".wf-node")].map((r) => (r as HTMLElement).dataset.node);
+
+describe("the workflow card (React)", () => {
+  test("registered: item type workflow, hooks toolCard 63, state 183, sessionOpen 173, sessionClose 183; nothing for relocalize", () => {
+    expect(page.types.has("workflow")).toBe(true);
+    expect(page.hooks).toEqual([["toolCard", 63], ["state", 183], ["sessionOpen", 173], ["sessionClose", 183]]);
+  });
+
+  test("the head (title, status badge, counts) and the rows (at work first, then waiting, failed); a row's symbol, its word for screen readers, its line, Open, Retry", async () => {
+    push(stateOf([node("c", "failed", { error: "the check broke", retryable: true, toolset: "read-only" }), node("b", "pending", { dependsOn: ["a"] }), node("a", "running", { startedAt: Date.now() - 61_000, sessionId: "12" })]));
+    const n = await card();
+    expect([n.className, n.dataset.run, n.dataset.status]).toEqual(["wf-card", "wf1", "running"]);
+    expect([n.querySelector(".wf-title")!.textContent, n.querySelector(".wf-badge")!.textContent, (n.querySelector(".wf-badge") as HTMLElement).dataset.status]).toEqual([tt("wf.card", { name: "auth" }), tt("wf.status.running"), "running"]);
+    expect(n.querySelector(".wf-sum")!.textContent).toBe(`${tt("wf.wave", { current: 1, total: 2 })} · ${tt("wf.done", { done: 0, total: 3 })}, ${tt("wf.running", { count: 1 })}, ${tt("wf.failed", { count: 1 })}`);
+    expect(rows(n)).toEqual(["a", "b", "c"]);
+    const c = n.querySelector('.wf-node[data-node="c"]')!;
+    expect([c.querySelector(".wf-sym")!.textContent, c.querySelector(".wf-sym")!.getAttribute("aria-hidden"), c.querySelector(".wf-sr")!.textContent, c.querySelector(".wf-line-why")!.textContent, !!c.querySelector(".sa-ro"), !!c.querySelector(".wf-retry")]).toEqual(["✕", "true", tt("wf.state.failed"), "the check broke", true, true]);
+    expect(n.querySelector('.wf-node[data-node="b"] .wf-line')!.textContent).toBe(tt("wf.needs", { ids: "a" }));
+    const open = n.querySelector('.wf-node[data-node="a"] .wf-open') as HTMLAnchorElement;
+    expect([open.getAttribute("href"), open.dataset.peek, open.dataset.peekName, open.dataset.peekKind, open.textContent]).toEqual(["#12", "12", "auth · a", "workflow", tt("sa.open")]);
+    const time = n.querySelector('.wf-node[data-node="a"] [data-since]') as HTMLElement;
+    expect(time.textContent).toBe(g.PiaynLib.fmtElapsed(Date.now() - Number(time.dataset.since)));
+    expect([...n.querySelectorAll(".wf-foot button")].map((b) => b.className)).toEqual(["chip-btn wf-retry-all", "chip-btn wf-cancel"]);
+    n.remove();
+  });
+
+  test("Retry posts the node, its button waits while it goes; a failure says so in the notice line", async () => {
+    push(stateOf([node("c", "failed", { retryable: true })]));
+    const n = await card();
+    let done!: (v: unknown) => void;
+    W.fakeApi({ "/api/sessions/5/workflows/wf1/retry": () => new Promise((r) => { done = r; }) });
+    await act(async () => { (n.querySelector(".wf-retry") as HTMLElement).click(); });
+    expect([W.calls, (n.querySelector(".wf-retry") as HTMLButtonElement).disabled, (n.querySelector(".wf-cancel") as HTMLButtonElement).disabled]).toEqual([["/api/sessions/5/workflows/wf1/retry"], true, true]);
+    await act(async () => { done({}); });
+    expect((n.querySelector(".wf-retry") as HTMLButtonElement).disabled).toBe(false);
+    W.fakeApi({ "/api/sessions/5/workflows/wf1/retry": Object.assign(new Error("gone"), { code: "no_such_workflow" }) });
+    await act(async () => { (n.querySelector(".wf-retry-all") as HTMLElement).click(); });
+    await waitFor(() => expect(page.notices.length).toBe(1));
+    expect(page.notices[0]).toBe(tt("wf.retryFailedMsg", { error: g.PiaynLib.requestErrorText("no_such_workflow", "gone") }));
+    n.remove();
+  });
+
+  test("Cancel run asks first (how many at work); no keeps it, yes posts cancel", async () => {
+    push(stateOf([node("a", "running", { startedAt: 1 }), node("b", "held")]));
+    const n = await card();
+    W.fakeApi({ "/api/sessions/5/workflows/wf1/cancel": {} });
+    await act(async () => { (n.querySelector(".wf-cancel") as HTMLElement).click(); });
+    expect([page.confirm!.o.title(), page.confirm!.o.body(), page.confirm!.o.ok()]).toEqual([tt("wf.cancelTitle", { name: "auth" }), [["", tt("wf.cancelBody", { count: 2 })]], tt("wf.cancelOk")]);
+    await act(async () => { page.confirm!.answer(false); });
+    expect(W.calls).toEqual([]);
+    await act(async () => { (n.querySelector(".wf-cancel") as HTMLElement).click(); });
+    await act(async () => { page.confirm!.answer(true); });
+    await waitFor(() => expect(W.calls).toEqual(["/api/sessions/5/workflows/wf1/cancel"]));
+    n.remove();
+  });
+
+  test("an ended run folds to its failed rows; Show all brings the rest, Show less folds again; the status leaves the row with the run", async () => {
+    push(stateOf([node("a", "cancelled"), node("c", "failed")], { status: "cancelled" }));
+    const n = await card();
+    expect([rows(n), n.dataset.status, n.querySelector(".wf-more")!.textContent, n.querySelector(".wf-more")!.getAttribute("aria-expanded")]).toEqual([["c"], "cancelled", tt("wf.showAll", { count: 1 }), "false"]);
+    expect(n.querySelector(".wf-cancel")).toBeNull();
+    await act(async () => { (n.querySelector(".wf-more") as HTMLElement).click(); });
+    expect([rows(n).sort(), n.querySelector(".wf-more")!.textContent]).toEqual([["a", "c"], tt("wf.less")]);
+    await act(async () => { (n.querySelector(".wf-more") as HTMLElement).click(); });
+    expect(rows(n)).toEqual(["c"]);
+    await act(async () => { page.fns.get("sessionOpen")!("6"); });
+    expect([n.dataset.status, n.querySelector(".wf-nodes"), n.querySelector(".wf-title")!.textContent]).toEqual([undefined, null, tt("wf.card", { name: "auth" })]);
+    n.remove();
+  });
+
+  test("a language switch redraws the card's words (no relocalize handler); server strings are text, never markup", async () => {
+    const prev = W.I18N.locale();
+    try {
+      act(() => { W.I18N.setLocale("en", { persist: false }); });
+      push(stateOf([node("c", "failed", { error: "<b>x</b>" })], { status: "cancelled", name: "<i>r</i>" }));
+      const n = await card({ type: "workflow", run: "wf1", name: "" });
+      expect([n.querySelector(".wf-badge")!.textContent, n.querySelector(".wf-title")!.textContent, n.querySelector(".wf-line-why")!.textContent, n.querySelector("b, i")]).toEqual(["Cancelled", "Workflow <i>r</i>", "<b>x</b>", null]);
+      act(() => { W.I18N.setLocale("ko", { persist: false }); });
+      expect(n.querySelector(".wf-badge")!.textContent).toBe(withLocale("ko", () => tt("wf.status.cancelled")));
+      n.remove();
+    } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
+  });
+
+  test("a card whose row the page dropped ends (its island unmounted after the next mount)", async () => {
+    push(stateOf([node("a", "running", { startedAt: 1 })]));
+    const n = await card();
+    n.remove();
+    const m = await card();
+    await act(async () => {});
+    expect(B.install().islands()).toContain("workflowCard");
+    expect([n.childNodes.length > 0, m.childNodes.length > 0]).toEqual([false, true]); // (n emptied by its unmount)
+    m.remove();
+  });
+
+  test("the guide call's tool card says what it is and hides its arguments; other calls are left alone", () => {
+    const tool = () => {
+      const n = document.createElement("details"), s = document.createElement("summary"), tg = document.createElement("span"), body = document.createElement("div"), args = document.createElement("pre");
+      tg.className = "target"; tg.textContent = "{…}"; s.append(tg); args.className = "args"; body.append(args); n.append(s, body);
+      return { n, tg, body, args };
+    };
+    const a = tool();
+    page.fns.get("toolCard")!(a.n, { name: "subagent", workflow: { op: "guide" } }, a.body);
+    expect([a.n.dataset.wfGuide, a.tg.textContent, a.args.hidden]).toEqual(["1", tt("wf.guideCard"), true]);
+    const b = tool();
+    page.fns.get("toolCard")!(b.n, { name: "subagent", workflow: { op: "start" } }, b.body);
+    expect([b.n.dataset.wfGuide, b.tg.textContent, b.args.hidden]).toEqual([undefined, "{…}", false]);
+  });
+
+  test("the subagents list's run groups (bridgeCall wfListGroups): the runs with a node among the children, their head and ids", () => {
+    push(stateOf([node("a", "running", { sessionId: "12" }), node("b", "completed", { sessionId: "13" }), node("c", "pending")]));
+    const P = B.install().provided as Record<string, (...a: any[]) => any>;
+    expect(P.wfListGroups!([{ id: "13" }, { id: "12" }, { id: "99" }])).toEqual([{ head: `${tt("wf.card", { name: "auth" })} · ${g.PiaynLib.wfHead(wf.getState().runs[0])}`, ids: ["12", "13"] }]);
+    expect(P.wfListGroups!([{ id: "99" }])).toEqual([]);
+    act(() => { page.fns.get("sessionClose")!("5"); });
+    expect(P.wfListGroups!([{ id: "12" }])).toEqual([]);
+  });
+
+  test("no vanilla fragment left; the texts in every language", () => {
+    expect(() => publicSource("app.d/workflows.js")).toThrow();
+    const src = readdirSync(join(ROOT, "web/features/workflows")).map((f) => readFileSync(join(ROOT, "web/features/workflows", f), "utf8")).join("\n");
+    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|\.style\./);
+    const keys = [...src.matchAll(/"(wf\.[\w.]+)"/g)].map((m) => m[1]!).filter((k) => !k.endsWith("."));
+    expect(keys.length).toBeGreaterThan(10);
+    expect(missingKeys([...keys, "wf.state.skipped", "wf.status.cancelled", "err.no_such_workflow"])).toEqual([]);
+  });
+});
