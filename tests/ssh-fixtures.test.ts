@@ -80,7 +80,7 @@ describe("the contract (src/ssh/types.ts)", () => {
     const codes = Object.keys(T.SSH_ERRORS);
     expect(codes.slice(0, T.SSH_REASONS.length)).toEqual(T.SSH_REASONS.map((r) => `ssh_${r}`));
     expect(codes.filter((c) => (T.SSH_ERRORS as any)[c].group === "row")).toEqual([...T.SSH_ROW_REASONS]);
-    expect(T.SSH_HELPER_MODES).toEqual(["fs", "run", "browse", "env", "env-dump", "reap", "hash"]);
+    expect(T.SSH_HELPER_MODES).toEqual(["fs", "run", "browse", "env", "env-dump", "reap", "hash", "mcp"]);
     expect(new Set(Object.values(T.SSH_FRAME)).size).toBe(Object.keys(T.SSH_FRAME).length);
     for (const v of Object.values(T.SSH_FRAME)) expect([v, v.length]).toEqual([v, 1]);
     expect([...T.SSH_SHELL_CHOICES]).toEqual(["auto", "bash", "pwsh", "powershell"]);

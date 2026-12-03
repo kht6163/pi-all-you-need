@@ -5,11 +5,15 @@
 // their OS programs through an injected runner, so tests on Linux drive the macOS and Windows adapters with fakes.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { darwinTree, linuxTree, PS_ENV, type TreeOs } from "./remote-tree.ts";
 
-/** Runs a program (no shell), answers its exit status and stdout. */
-export type OsRun = (file: string, args: string[]) => { status: number | null; stdout: string };
-const realRun: OsRun = (file, args) => {
-  const r = spawnSync(file, args, { encoding: "utf8", timeout: 5000, windowsHide: true });
+/**
+ * Runs a program (no shell), answers its exit status and stdout (at most `maxBuffer` of it: more fails it; default 1
+ * MiB); `env`: variables set over the helper's own.
+ */
+export type OsRun = (file: string, args: string[], o?: { maxBuffer?: number; env?: Readonly<Record<string, string>> }) => { status: number | null; stdout: string };
+const realRun: OsRun = (file, args, o) => {
+  const r = spawnSync(file, args, { encoding: "utf8", timeout: 5000, windowsHide: true, ...(o?.maxBuffer ? { maxBuffer: o.maxBuffer } : {}), ...(o?.env ? { env: { ...process.env, ...o.env } } : {}) });
   return { status: r.status, stdout: r.stdout ?? "" };
 };
 
@@ -37,6 +41,12 @@ export type OsAdapter = {
   readonly envSource: "login" | "process";
   /** Windows: the account is in Administrators (sshd then reads administrators_authorized_keys). */
   isAdmin(): boolean;
+  /**
+   * (Stage 7.6c, D394) posix: the process table, the tree below a command, the nonce in an environment
+   * (src/ssh/remote-tree.ts) — what the mcp mode and the reaper of its pidfiles end a server with, everything that left
+   * its group included. Windows: none yet (Stage 7.6h: the mcp mode refuses a Windows host until then).
+   */
+  readonly tree?: TreeOs;
 };
 
 function procStat(pid: number): string[] | undefined {
@@ -60,11 +70,16 @@ export const LINUX: OsAdapter = {
   track: none,
   envSource: "login",
   isAdmin: () => false,
+  tree: linuxTree,
 };
 
-/** macOS has no /proc: ps(1) answers (lstart: the start time to the second, which with the PID is unique enough). */
+/**
+ * macOS has no /proc: ps(1) answers (lstart: the start time to the second, which with the PID is unique enough; Stage
+ * 7.6c: in the C locale and UTC, PS_ENV, as the process table of the mcp mode's tree reads it — a time zone change on
+ * the host moves no start time).
+ */
 export function darwinAdapter(run: OsRun = realRun): OsAdapter {
-  const ps = (field: string, pid: number) => { const r = run("/bin/ps", ["-o", `${field}=`, "-p", String(pid)]); return r.status === 0 ? r.stdout.trim() : ""; };
+  const ps = (field: string, pid: number) => { const r = run("/bin/ps", ["-o", `${field}=`, "-p", String(pid)], { env: PS_ENV }); return r.status === 0 ? r.stdout.trim() : ""; };
   return {
     name: "darwin",
     startTime: (pid) => ps("lstart", pid) || undefined,
@@ -73,6 +88,7 @@ export function darwinAdapter(run: OsRun = realRun): OsAdapter {
     track: none,
     envSource: "login",
     isAdmin: () => false,
+    tree: darwinTree(run),
   };
 }
 

@@ -16,6 +16,8 @@
 // - reap: kills the command groups of pidfiles whose helper died (§6.6); with a prefix (Stage 6.9a, D368) only those whose
 //   nonce starts with it (the steps of one worktree make, its claim's: their helper died while the others still run).
 // - hash: the bundle's own sha256 (the install check).
+// - mcp (Stage 7.6c, D394): an MCP stdio server on the host for its whole life, binary frames, or one of its ops (which,
+//   pin, resolve, prep) answered in an `r` frame (src/ssh/remote-mcp.ts).
 // It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
 // root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
 import { createHash } from "node:crypto";
@@ -29,7 +31,9 @@ import { encodeFrame, FrameDecoder, frameJson, NONCE, SyncStripper, syncLine, TO
 import { fsMode, type FsTools } from "./remote-fs.ts";
 import { authorizeKey, KeyError } from "./remote-keys.ts";
 import { hostAdapter, type OsAdapter } from "./remote-os.ts";
+import { checkMcpSpawn, McpOpError, mcpOp, runMcp } from "./remote-mcp.ts";
 import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
+import { endTree } from "./remote-tree.ts";
 import { endSteps, stopSteps, worktreeMethods } from "./remote-worktree.ts";
 import { SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_RUNTIME_POSIX } from "./types.ts";
 
@@ -102,6 +106,29 @@ async function run(os: OsAdapter) {
   const v = checkRunParams(p);
   if (!v.ok) return refuse(io, "invalid", v.message);
   await runCommand(v.value, io, os, home(), { idleMs: testBuild && Number.isFinite(p.__idleMs) ? Number(p.__idleMs) : undefined });
+}
+
+/**
+ * (Stage 7.6c, D394) The mcp mode: a spawn runs the server (the test build takes __idleMs, __trackMs, __stdinHeld and
+ * __stdinStallMs);
+ * any other op answers once.
+ */
+async function mcp(os: OsAdapter) {
+  const { p, io } = await boot();
+  if (p?.op === "spawn") {
+    const v = checkMcpSpawn(p);
+    if (!v.ok) return refuse(io, "invalid", v.message);
+    const hook = (k: string) => (testBuild && Number.isFinite(p[k]) ? Number(p[k]) : undefined);
+    const track = hook("__trackMs");
+    return runMcp(v.value, io, os, home(), {
+      helper: true, idleMs: hook("__idleMs"), stdinHeld: hook("__stdinHeld"), stdinStallMs: hook("__stdinStallMs"),
+      ...(track !== undefined ? { track: { first: track, every: track, firstFor: 0 } } : {}),
+    });
+  }
+  try { return answer(io, await mcpOp(p, os, home())); } catch (e: any) {
+    if (e instanceof McpOpError) return refuse(io, e.code, e.message, e.params ? { params: e.params } : {});
+    return refuse(io, "unknown", String(e?.message ?? e));
+  }
 }
 
 async function browse() {
@@ -199,7 +226,11 @@ function envDump() {
 
 /**
  * pidfiles of runs whose helper is gone: the group is killed when its leader is the recorded process (same start).
- * `prefix` (Stage 6.9a): only the pidfiles whose nonce starts with it.
+ * `prefix` (Stage 6.9a): only the pidfiles whose nonce starts with it. (Stage 7.6c, D394) An MCP server's ({mcp: true}):
+ * everything it started too (src/ssh/remote-tree.ts endTree: its group while the leader is itself, what the tracker saw
+ * and recorded in `desc` that is still itself, and what carries its nonce) — counted when anything of it was there;
+ * one of another boot (its start times count from that boot: they may name other processes now) only removed; one the
+ * process table could not be read for kept for the next reap.
  */
 export function reapDir(dir: string, os: OsAdapter, prefix = ""): { killed: number; removed: number } {
   let killed = 0, removed = 0;
@@ -211,7 +242,19 @@ export function reapDir(dir: string, os: OsAdapter, prefix = ""): { killed: numb
     try {
       const r = JSON.parse(readFileSync(file, "utf8"));
       const pid = Number(r?.pid);
-      if (Number.isInteger(pid) && pid > 1 && r.pgid === pid && typeof r.start === "string" && os.startTime(pid) === r.start && os.groupOf(pid) === pid) {
+      const own = Number.isInteger(pid) && pid > 1 && r.pgid === pid && typeof r.start === "string" && os.startTime(pid) === r.start && os.groupOf(pid) === pid;
+      if (r?.mcp === true && os.tree) {
+        const boot = os.tree.bootId?.();
+        if (typeof r.boot !== "string" || boot === undefined || r.boot === boot) {
+          const seen = new Map<number, string>();
+          for (const d of Array.isArray(r.desc) ? r.desc.slice(0, 4096) : []) {
+            if (Array.isArray(d) && Number.isInteger(d[0]) && d[0] > 1 && typeof d[1] === "string" && d[1].length <= 128) seen.set(d[0], d[1]);
+          }
+          const end = endTree(os.tree, { ...(own ? { pgid: pid, leader: { pid, start: r.start } } : {}), seen, nonce: name.slice(0, -5) });
+          if (own || end.killed > 0) killed++;
+          if (!end.looked) continue; // (kept: the next reap looks again)
+        }
+      } else if (own) {
         os.killTree(pid, { start: r.start }); // (Stage 6.9s: Windows kills it by its PID only while the list shows that start)
         killed++;
       }
@@ -258,4 +301,5 @@ export async function main() {
   if (mode === "run") return run(os);
   if (mode === "env") return env(os);
   if (mode === "reap") return reap(os);
+  if (mode === "mcp") return mcp(os);
 }

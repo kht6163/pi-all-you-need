@@ -32,9 +32,10 @@ import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-fi
 import type { CommandSet } from "../prompts.ts";
 import { reasonError, SshError } from "./errors.ts";
 import {
-  authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily,
-  parseProbe, platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote,
-  runStream, windowsShellArgv, type HelperBundle, type HelperHost,
+  authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, mcpPin, mcpPrep, mcpResolve,
+  mcpStart, mcpWhich, newNonce, parseFamily, parseProbe, platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool,
+  remoteHelperBundle, runKind, runParams, runRemote, runStream, windowsShellArgv, type HelperBundle, type HelperHost, type McpPinned, type McpPrep,
+  type McpProc, type McpSpawnInput, type McpSpawnOptions,
 } from "./helper-client.ts";
 import type { SshHosts } from "./hosts.ts";
 import type { SshTransport } from "./transport.ts";
@@ -71,6 +72,28 @@ export type SshRemoteOptions = {
 };
 
 export type RemoteBackend = ProjectBackend & { kind: "ssh"; remote: { hostId: string; name: string } };
+/**
+ * (Stage 7.6c, D394) A host's MCP side (the helper's mcp mode): what the SSH-host MCP transports use — the stdio one
+ * (7.6d) all of it, the HTTP one (7.6e) resolve. Every call first makes the host ready (interactive: a person waits, a
+ * login question goes to the UI); a host that cannot be reached throws its SshError (ssh_<reason>, ssh_busy, ssh_off,
+ * no_such_host), a helper's refusal a HelperError with its code (src/ssh/helper-client.ts mcpSpawn / mcpCall).
+ */
+export type McpHost = {
+  /** what the host's probe found: its login environment (the server's environment is built on it), platform, home */
+  info(): Promise<HostInfo>;
+  /** each name's program as the account's login PATH finds it (absolute entries only): its realpath, or null */
+  which(names: readonly string[]): Promise<Record<string, string | null>>;
+  /** the files' realpath, sha256, size and identity (the approval's pin) */
+  pin(paths: readonly string[]): Promise<McpPinned[]>;
+  /** the host's own answer for a name: IP literals (dns_failed when none) */
+  resolve(name: string): Promise<string[]>;
+  /** MCP's folders and managed npmrc files on the host; with `id`, that server's neutral folder */
+  prep(id?: string): Promise<McpPrep>;
+  /** one server on the host (a long channel of the session piayn-mcp: three a host) */
+  spawn(input: McpSpawnInput, o?: McpSpawnOptions): Promise<McpProc>;
+  /** what a run whose helper died left (its pidfile by its nonce: the reaper of src/ssh/remote-helper.ts) */
+  reap(nonce: string): Promise<{ killed: number; removed: number }>;
+};
 /** What agent.ts needs of a remote project for the system prompt (Stage 3.9e2). */
 export type RemotePromptSide = {
   hostId: string;
@@ -95,6 +118,8 @@ export type SshRemote = RemoteBackends & {
   forgetHost(hostId: string): void;
   /** What the last probe of a host found (tests, the ssh_host section). */
   info(hostId: string): HostInfo | undefined;
+  /** (Stage 7.6c, D394) A host's MCP side; `interactive` (default false): a person waits for it. */
+  mcpHost(hostId: string, o?: { interactive?: boolean }): McpHost;
   /**
    * A remote project's prompt side (agent.ts AgentOptions.projectRemote, Stage 3.9e2): the ssh_host section, the
    * project_context and skills sections and the slash commands, read on the host (src/ssh/remote-files.ts).
@@ -623,6 +648,27 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       for (const [k, v] of [...backends]) if (v.at.startsWith(`${hostId}\0`)) backends.delete(k);
     },
     info: (hostId) => infos.get(hostId),
+    mcpHost: (hostId, mo = {}) => {
+      const at = () => helperHost(hostId, mo.interactive === true);
+      return {
+        info: async () => (await at()).i,
+        which: async (names) => { const { h, i } = await at(); return mcpWhich(h, names, i.env.PATH ?? ""); },
+        pin: async (paths) => mcpPin((await at()).h, paths),
+        resolve: async (name) => mcpResolve((await at()).h, name),
+        prep: async (id) => {
+          const { h, i } = await at();
+          const r = await mcpPrep(h, id);
+          // (its folders are below the home it names: on posix that is the home the probe found)
+          if (i.family === "posix" && r.home !== i.platform.home) throw new HelperError("ssh_helper_failed", "remote helper: a prep answer of another home");
+          return r;
+        },
+        spawn: async (input, so) => mcpStart((await at()).h, input, so),
+        reap: async (nonce) => {
+          if (!/^[0-9a-f]{32}$/.test(nonce)) throw new Error("invalid nonce");
+          return reapRemote((await at()).h, nonce);
+        },
+      };
+    },
     prompt: (p) => {
       const hostId = p.host!;
       const f = hostFiles(hostId);

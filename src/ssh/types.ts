@@ -206,9 +206,26 @@ export const SSH_MIN_VERSIONS = { openssh: [8, 7], bun: [1, 2], node: [20, 0] } 
 
 // ---- the remote helper (§6)
 
-/** The helper's modes (the last word of its command). env-dump is the login shell's own run of the helper (§6.8). */
-export const SSH_HELPER_MODES = ["fs", "run", "browse", "env", "env-dump", "reap", "hash"] as const;
+/**
+ * The helper's modes (the last word of its command). env-dump is the login shell's own run of the helper (§6.8); mcp
+ * (Stage 7.6c, D394) an MCP stdio server on the host and its ops (src/ssh/remote-mcp.ts).
+ */
+export const SSH_HELPER_MODES = ["fs", "run", "browse", "env", "env-dump", "reap", "hash", "mcp"] as const;
 export type SshHelperMode = (typeof SSH_HELPER_MODES)[number];
+/**
+ * (Stage 7.6c, D394) The helper's mcp mode (src/ssh/remote-mcp.ts; the wave 7.6 design §4.1): a stderr line sent at
+ * most (bytes; the rest of a longer line dropped) and the stderr bytes of a second, both counted in `s` frames; the
+ * child's stdin the helper holds unwritten before it gives up on that server (killed: a server that reads nothing); the
+ * first `k`'s SIGTERM before the kill (default, most); the tracker's looks (every `first` ms for `firstFor`, then every
+ * `every`; at most `max` processes remembered); the names of a which, the files of a pin (and the largest), the
+ * addresses a resolve answers and its time.
+ */
+export const SSH_MCP_LIMITS = {
+  stderrLine: 8192, stderrPerSec: 65_536, stdinHeld: 32 * 1024 * 1024, termMs: { default: 2000, max: 30_000 },
+  track: { first: 1000, firstFor: 10_000, every: 5000, max: 1024 }, names: 16, pinBytes: 512 * 1024 * 1024, addresses: 32, resolveMs: 5000,
+} as const;
+/** (Stage 7.6c) The session the mcp mode's long channels count against (SSH_LIMITS.longRunsPerSession: 3 servers a host). */
+export const MCP_SSH_SESSION = "piayn-mcp";
 /**
  * The steps of the fs mode's worktreeAdd (Stage 6.8d, src/ssh/remote-worktree.ts): the one an answer names when it
  * failed — the order src/worktrees.ts createWorktree takes them in. (Stage 6.9a, D368) claim: the file that names the
