@@ -74,7 +74,7 @@ export type McpRouteDeps = {
   ssh?: () => {
     hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">; transport: Pick<SshFeature["transport"], "state"> & Partial<SshHttpFeature["transport"]>;
     onHostRemoved: SshFeature["onHostRemoved"];
-    /** (Stage 7.6e) the host's MCP side (src/ssh/remote.ts mcpHost): the ssh-http kind's resolve and reach, a save's class */
+    /** (Stage 7.6e) the host's MCP side (src/ssh/remote.ts mcpHost): the ssh-http kind's resolve, reach and (7.6i) relay, a save's class */
     remote?: SshHttpFeature["remote"];
   } | undefined;
 };
@@ -131,7 +131,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     get: (id) => { const h = hostOf(id); return h ? { name: h.name, ...(h.platform?.os ? { os: h.platform.os } : {}) } : undefined; },
     side: (hostId, person) => {
       const f = sshFeature();
-      if (!f || !sshOn() || typeof f.remote?.mcpHost !== "function" || !f.transport.forward) return undefined;
+      if (!f || !sshOn() || typeof f.remote?.mcpHost !== "function" || !f.transport.forward || !f.transport.socketFor) return undefined;
       const full = f as typeof f & SshHttpFeature;
       return { http: () => sshHttpDeps(full, hostId, person) };
     },

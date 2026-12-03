@@ -1,5 +1,5 @@
 /**
- * The "ssh-http" transport kind (Stage 7.6e, D398, D399; the wave 7.6 design §5): an HTTP MCP server
+ * The "ssh-http" transport kind (Stage 7.6e, D398, D399; Stage 7.6i, D405; the wave 7.6 design §5): an HTTP MCP server
  * that only one SSH host reaches (its own localhost, its LAN, its tailnet), a server of that host (McpServer.remote).
  * The protocol, the caps, the deadlines, the session and the redirects are the "http" kind's (src/mcp/http.ts, D139):
  * only where a connection goes changes (createMcpFetch's `via`).
@@ -14,13 +14,16 @@
  * - The way there (D398): the master's `-O forward` to that IP (SshTransport.forward: a unix socket here). An sshd that
  *   refuses forwardings resets every connection at once, as a closed port would (measured, 7.6e): the instance's first
  *   request that fails that way, with the target reachable (reach) and an empty connection to the forward reset at once
- *   too (a working forward keeps it open: the target waits for a request), means the host refuses forwardings:
- *   mcp_forward_refused. Once a request went through, a failure is never taken for a refusal.
- * - The master that ends (a drop, the idle stop, the switch): a request that found no socket goes once more on a new
- *   forward (nothing was sent); one the forward ended under is mcp_ssh_closed (never sent twice: a call may have run); a
+ *   too (a working forward keeps it open: the target waits for a request), means the host refuses forwardings — then
+ *   (Stage 7.6i, D405) the helper's relay (src/ssh/relay-client.ts: one helper channel for every connection of the
+ *   instance) takes over, that request sent again (it was initialize, and nothing reached the server), and the host is
+ *   remembered as one that refuses (its next instances start on the relay; a relay that fails as well unmarks it). Once
+ *   a request went through, a failure is never taken for a refusal.
+ * - The master or the relay that ends (a drop, the idle stop, the switch): a request that found no socket goes once more
+ *   on a new one (nothing was sent); one the way ended under is mcp_ssh_closed (never sent twice: a call may have run); a
  *   host that is not ready is mcp_ssh_unavailable {reason} (a request without a person never asks for a login).
  * Nothing here runs ssh itself: the deps (src/features/mcp.ts's glue) are the transport's forward and the helper's
- * resolve and reach.
+ * resolve, reach and relay.
  */
 import type { Transport } from "@modelcontextprotocol/client";
 import { isIP } from "node:net";
@@ -39,11 +42,12 @@ import type { SshHttpDeps, SshWay } from "./ssh-http-deps.ts";
 const RESOLVE_MS = 8000;
 
 /** An SSH-side error as the MCP code a call or a start shows (McpRefused as it is). */
-export function sshRefusal(e: unknown, what: "forward" | "helper" = "helper"): McpRefused {
+export function sshRefusal(e: unknown, what: "forward" | "relay" | "helper" = "helper"): McpRefused {
   if (e instanceof McpRefused) return e;
   const code = typeof (e as any)?.code === "string" ? String((e as any).code) : "";
   if (code === "ssh_busy") return refuse("mcp_ssh_busy", "the SSH host's connections are all in use");
   if (code.startsWith("ssh_") || code === "no_such_host") return refuse("mcp_ssh_unavailable", "the SSH host cannot be used now", { reason: code });
+  if (what === "relay") return refuse("mcp_relay_failed", "the relay through the SSH host failed", { reason: /^[a-z_]{1,40}$/.test(code) ? code : "failed" });
   if (what === "forward") return refuse("mcp_ssh_closed", "the SSH connection closed; the next use connects again");
   return refuse("mcp_ssh_unavailable", "the SSH host cannot be used now", { reason: "helper_failed" });
 }
@@ -75,19 +79,25 @@ export function closesAtOnce(sock: string, ms = PROBE_MS): Promise<boolean> {
   });
 }
 
-/** The route of one instance (createMcpFetch's via): the master's forward. */
+/** The route of one instance (createMcpFetch's via): the forward, or the relay once the host refused forwardings. */
 export class SshRoute implements McpVia {
   private way?: SshWay;
   private opening?: Promise<SshWay>;
+  private mode: "forward" | "relay";
   private worked = false;
   private ended = false;
+  /** this instance found the host refusing forwardings (its first request went again on the relay) */
+  private switched = false;
   readonly shared: boolean;
+  private log: (l: string) => void;
   private probeMs: number;
   constructor(readonly ip: string, readonly port: number, private d: SshHttpDeps, o: { log?: (l: string) => void; shared?: boolean; probeMs?: number } = {}) {
+    this.mode = d.refusesForwards() ? "relay" : "forward";
+    this.log = o.log ?? (() => {});
     this.shared = !!o.shared;
     this.probeMs = o.probeMs ?? PROBE_MS;
   }
-  get via(): "forward" { return "forward"; }
+  get via(): "forward" | "relay" { return this.mode; }
 
   route(): { ip: string; sock: string } | Promise<{ ip: string; sock: string }> {
     if (this.ended) throw refuse("mcp_unreachable", "the connection to the MCP server is closed");
@@ -97,8 +107,8 @@ export class SshRoute implements McpVia {
   }
   private async open(): Promise<{ ip: string; sock: string }> {
     // (one opening at a time: the SDK's first requests come together)
-    this.opening ??= (async () => this.d.forward(this.ip, this.port))()
-      .catch((e) => { throw sshRefusal(e, "forward"); }).finally(() => { this.opening = undefined; });
+    this.opening ??= (async () => (this.mode === "forward" ? this.d.forward(this.ip, this.port) : this.d.relay(this.ip, this.port)))()
+      .catch((e) => { throw sshRefusal(e, this.mode); }).finally(() => { this.opening = undefined; });
     const w = await this.opening;
     if (this.ended) { await w.close().catch(() => {}); throw refuse("mcp_unreachable", "the connection to the MCP server is closed"); }
     if (w !== this.way) { const old = this.way; this.way = w; if (old && !old.closed) void old.close().catch(() => {}); }
@@ -113,7 +123,7 @@ export class SshRoute implements McpVia {
   async failed(e: unknown): Promise<"retry" | McpRefused> {
     if (this.ended) return refuse("mcp_unreachable", "the connection to the MCP server is closed");
     const way = this.way;
-    // no socket to connect to (its master ended): nothing was sent; a new way, once
+    // no socket to connect to (its master or relay ended): nothing was sent; a new way, once
     if (noSocket(e)) {
       if (way && !way.closed) await way.close().catch(() => {});
       if (this.way === way) this.way = undefined;
@@ -125,16 +135,24 @@ export class SshRoute implements McpVia {
       if (this.way === way) this.way = undefined;
       return refuse("mcp_ssh_closed", "the SSH connection closed; the next use connects again");
     }
-    if (!this.worked && way) {
+    if (this.mode === "forward" && !this.worked && way) {
       // reset before any answer, on the instance's first requests (initialize): the host refuses forwardings, or the
       // target reset it. Refused: the helper reaches the target, and an empty connection to the forward is reset at once
       // (a working forward keeps it open: the target waits for a request)
       const r = await this.d.reach(this.ip, this.port).catch(() => undefined);
       if (r?.reached && !way.closed && (await closesAtOnce(way.sock, this.probeMs))) {
-        return refuse("mcp_forward_refused", "the SSH host refuses port forwarding (its sshd's AllowTcpForwarding)");
+        this.d.noteRefusesForwards(true);
+        this.mode = "relay";
+        this.switched = true;
+        this.log("the SSH host refuses forwardings: the helper relays this server's connections");
+        await way.close().catch(() => {});
+        if (this.way === way) this.way = undefined;
+        return "retry";
       }
       return refuse("mcp_unreachable", "the MCP server could not be reached from the SSH host");
     }
+    // (the relay this instance switched to failed as well: it was not the forwardings; the host is not marked)
+    if (this.switched && !this.worked) this.d.noteRefusesForwards(false);
     return refuse("mcp_unreachable", "the MCP server could not be reached");
   }
 
@@ -199,7 +217,7 @@ export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDe
   const shared = sharesNetwork(reached.addresses);
   if (shared && isSelfTarget(ip, port, st)) throw selfRefusal();
   if (!reached.reached) throw refuse("mcp_unreachable", "the MCP server could not be reached from the SSH host");
-  const route = new SshRoute(ip, port, d, { shared, ...(o.probeMs !== undefined ? { probeMs: o.probeMs } : {}) });
+  const route = new SshRoute(ip, port, d, { log: ctx.log, shared, ...(o.probeMs !== undefined ? { probeMs: o.probeMs } : {}) });
   const headers: Record<string, string> = {};
   for (const { name } of h.headers) { const v = ctx.secrets.headers?.[name]; if (typeof v === "string") headers[name] = v; }
   const t = await createHttpTransport({

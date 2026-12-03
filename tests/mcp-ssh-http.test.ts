@@ -1,9 +1,10 @@
-// An HTTP MCP server only an SSH host reaches (Stage 7.6e, D398, D399): src/mcp/http.ts's `via` route (the connection
-// through a unix socket here, the host's checks), src/mcp/ssh-http.ts (the "ssh-http" kind: the host's resolve, the class
-// and self target through it, the helper's reach, the master's forward) and its glue (src/mcp/ssh-http-deps.ts, the
-// routes' save classified by the host, the manager's host side). Nothing here reaches the network: the MCP servers are
-// loopback fakes, the host is the fake ssh (tests/fixtures/fake-ssh: its "remote" is this machine, which runs the real
-// helper bundle) or the private sshd (skipped without one). Run:
+// An HTTP MCP server only an SSH host reaches (Stage 7.6e, D398, D399; Stage 7.6i, D405): src/mcp/http.ts's `via` route
+// (the connection through a unix socket here, the host's checks), src/mcp/ssh-http.ts (the "ssh-http" kind: the host's
+// resolve, the class and self target through it, the helper's reach, the master's forward, and the helper's relay when
+// the host's sshd refuses forwardings) and its glue (src/mcp/ssh-http-deps.ts, the routes' save classified by the host,
+// the manager's host side). Nothing here reaches the network: the MCP servers are loopback fakes, the host is the fake
+// ssh (tests/fixtures/fake-ssh: its "remote" is this machine, which runs the real helper bundle) or the private sshd
+// (skipped without one). Run:
 //   bun test tests/mcp-ssh-http.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
@@ -18,6 +19,7 @@ import { createSshHttpTransport, SshRoute, type SshHttpDeps } from "../src/mcp/s
 import { sshHttpDeps } from "../src/mcp/ssh-http-deps.ts";
 import { SshError } from "../src/ssh/errors.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
+import { openRelay } from "../src/ssh/relay-client.ts";
 import { checkHostTarget, reachTarget } from "../src/ssh/remote-reach.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
@@ -25,6 +27,7 @@ import { SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { fakeMcpHttp } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
+import { relayPair } from "./helpers/relay-pair.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
@@ -49,7 +52,7 @@ async function otherProcessPort(to: number): Promise<number> {
   return Number(text.trim());
 }
 
-/** A JSON-RPC answerer on a unix socket (what a forward's socket reaches). */
+/** A JSON-RPC answerer on a unix socket (what a forward or a relay socket reaches). */
 function onSocket(answer: (req: Request) => Response | Promise<Response> = () => Response.json({ jsonrpc: "2.0", id: 1, result: {} })) {
   const sock = join(tmp, `s-${++n}.sock`);
   const seen: { url: string; host: string | null }[] = [];
@@ -185,8 +188,8 @@ describe("createMcpFetch's via route (Stage 7.6e)", () => {
   });
 });
 
-// ---- the ssh-http kind over the fake ssh (the forward is the transport's; the helper's resolve and reach are stand-ins
-// here: src/ssh/remote-reach.ts in this process, the fake's "remote" being this machine)
+// ---- the ssh-http kind over the fake ssh (the forward is the transport's; the helper's resolve, reach and relay are
+// stand-ins here: src/ssh/remote-relay.ts in this process, the fake's "remote" being this machine)
 
 type Rig = { f: FakeSsh; t: SshTransport; hostId: string; deps: (o?: Partial<SshHttpDeps>) => SshHttpDeps & { counts: Record<string, number> }; logs: string[] };
 const rigs: SshTransport[] = [];
@@ -201,12 +204,16 @@ async function rig(fail = ""): Promise<Rig> {
   rigs.push(t);
   const r = await t.resolve({ dest: "devbox" });
   const hostId = (await hosts.add({ dest: "devbox" }, { approved: r.hash, addedBy: "test" })).id;
+  let refuses = false;
   const deps = (o: Partial<SshHttpDeps> = {}) => {
-    const counts: Record<string, number> = { resolve: 0, reach: 0, forward: 0 };
+    const counts: Record<string, number> = { resolve: 0, reach: 0, forward: 0, relay: 0 };
     const d: SshHttpDeps = {
       resolve: async (name) => { counts.resolve!++; return name === "mcp.lan" ? ["127.0.0.1"] : []; },
       reach: async (ip, port) => { counts.reach!++; return reachTarget({ ip, port }, 2000); },
       forward: async (ip, port) => { counts.forward!++; return t.forward(hostId, ip, port); },
+      relay: async (ip, port) => { counts.relay!++; const p = relayPair(); return openRelay(p.ch, { nonce: (++n).toString(16).padStart(32, "0"), ip, port }, join(home, `relay-${n}.sock`)); },
+      refusesForwards: () => refuses,
+      noteRefusesForwards: (on) => { refuses = on; },
       ...o,
     };
     return Object.assign(d, { counts });
@@ -228,7 +235,7 @@ async function connectVia(ctx: any, d: SshHttpDeps, o: { self?: () => SelfTarget
   return { t, c };
 }
 
-describe("the ssh-http kind", () => {
+describe("the ssh-http kind (Stage 7.6e; the relay: 7.6i)", () => {
   test("a server on the host's loopback: the host resolves the name, the helper reaches it once, the master forwards to the checked IP; tools work; close() cancels the forward", async () => {
     const r = await rig();
     const m = fakeMcpHttp();
@@ -237,7 +244,7 @@ describe("the ssh-http kind", () => {
     const d = r.deps();
     const { t, c } = await connectVia(ctxOf(serverOf(r.hostId, `http://mcp.lan:${port}`), `http://mcp.lan:${port}/mcp`), d);
     expect((await c.listTools()).tools.map((x) => x.name)).toContain("echo");
-    expect([d.counts, t.route.via]).toEqual([{ resolve: 1, reach: 1, forward: 1 }, "forward"]);
+    expect([d.counts, t.route.via]).toEqual([{ resolve: 1, reach: 1, forward: 1, relay: 0 }, "forward"]);
     expect(m.requests.every((q) => q.headers?.host === undefined || q.headers.host === `mcp.lan:${port}`)).toBe(true);
     const fw = r.f.calls().filter((x) => x.mode === "control" && x.op === "forward").map((x) => x.forward!.split(":").slice(1).join(":"));
     expect(fw).toEqual([`127.0.0.1:${port}`]);
@@ -245,14 +252,23 @@ describe("the ssh-http kind", () => {
     expect(r.f.calls().filter((x) => x.mode === "control" && x.op === "cancel").length).toBe(1);
   });
 
-  test("a host that refuses forwardings: the first request is reset, the helper reaches the target and an empty connection to the forward is reset at once too: mcp_forward_refused", async () => {
+  test("(Stage 7.6i) a host that refuses forwardings: the first request is reset, the helper reaches the target, so the relay takes over (that request sent again); the host is remembered: the next instance starts on the relay", async () => {
     const r = await rig("noforward");
     const m = fakeMcpHttp();
     stops.push(() => m.stop());
     const port = Number(new URL(m.origin).port);
     const d = r.deps();
-    expect(await code(connectVia(ctxOf(serverOf(r.hostId, `http://mcp.lan:${port}`), `http://mcp.lan:${port}/mcp`), d))).toBe("mcp_forward_refused");
-    expect([d.counts.forward, d.counts.reach, m.requests.length]).toEqual([1, 2, 0]);
+    const logs: string[] = [];
+    const { t, c } = await connectVia(ctxOf(serverOf(r.hostId, `http://mcp.lan:${port}`), `http://mcp.lan:${port}/mcp`, logs), d);
+    expect((await c.listTools()).tools.map((x) => x.name)).toContain("echo");
+    expect([t.route.via, d.counts.forward, d.counts.relay, d.counts.reach, d.refusesForwards()]).toEqual(["relay", 1, 1, 2, true]);
+    expect(logs).toContain("the SSH host refuses forwardings: the helper relays this server's connections");
+    await c.close();
+    const d2 = r.deps({ refusesForwards: () => true });
+    const again = await connectVia(ctxOf(serverOf(r.hostId, `http://mcp.lan:${port}`), `http://mcp.lan:${port}/mcp`), d2);
+    expect((await again.c.listTools()).tools.length).toBeGreaterThan(0);
+    expect([d2.counts.forward, d2.counts.relay]).toEqual([0, 1]);
+    await again.c.close();
   });
 
   test("refusals at the start: the target not answering on the host (unreachable, nothing forwarded), the host's answer of another class or never, a name with no answer, the host unavailable, a self target through the host, the test-only limit", async () => {
@@ -306,6 +322,7 @@ describe("the ssh-http kind", () => {
     const helper = {
       resolve: async (name: string) => { if (down) throw new SshError("ssh_unreachable", "down"); return answers[name] ?? []; },
       reach: async (ip: string, p: number) => ({ ...(await reachTarget({ ip, port: p }, 2000)), addresses: ["127.0.0.1"] }), // (another machine's)
+      relay: async () => { throw new Error("no relay in this test"); },
     };
     let handler!: (c: any) => Promise<Response>;
     registerMcpRoutes({
@@ -315,7 +332,7 @@ describe("the ssh-http kind", () => {
       auth: "off", manager: mgr, env: {},
       ssh: () => ({
         hosts: { list: () => [{ id: r.hostId, name: "devbox", dest: "devbox", platform: { os: "darwin" } }], get: (id: string) => (id === r.hostId ? { id, name: "devbox", dest: "devbox", platform: { os: "darwin" } } : undefined), knownIds: () => [r.hostId], unreadable: false },
-        transport: { state: (id: string) => r.t.state(id), forward: r.t.forward },
+        transport: { state: (id: string) => r.t.state(id), forward: r.t.forward, socketFor: r.t.socketFor },
         onHostRemoved: () => {},
         remote: { mcpHost: () => helper },
       }) as any,
@@ -369,7 +386,10 @@ describe("the ssh-http kind", () => {
       ways.push(way);
       return way;
     };
-    const d: SshHttpDeps = { resolve: async () => [], reach: async () => ({ reached: true, addresses: [] }), forward: open };
+    const d: SshHttpDeps = {
+      resolve: async () => [], reach: async () => ({ reached: true, addresses: [] }), forward: open, relay: open,
+      refusesForwards: () => false, noteRefusesForwards: () => {},
+    };
     const route = new SshRoute("127.0.0.1", 80, d);
     route.ok(); // (initialize went through)
     const f = mcpFetch({ origin: "http://mcp.lan", net: "loopback", via: route });
@@ -382,7 +402,7 @@ describe("the ssh-http kind", () => {
     expect(ways.every((w) => w.closed)).toBe(true);
   });
 
-  test("a forward that works but whose target reset the first request (an empty connection stays open): not a refusal, mcp_unreachable", async () => {
+  test("a forward that works but whose target reset the first request (an empty connection stays open): no relay, mcp_unreachable; a relay that fails too after a switch clears the host's mark", async () => {
     const r = await rig();
     // a target that accepts and resets on the first bytes (a crash on the request), but leaves an empty connection open
     const { createServer } = await import("node:net");
@@ -392,7 +412,12 @@ describe("the ssh-http kind", () => {
     const port = (tcp.address() as any).port;
     const d = r.deps();
     expect(await code(connectVia(ctxOf(serverOf(r.hostId, `http://mcp.lan:${port}`), `http://mcp.lan:${port}/mcp`), d))).toBe("mcp_unreachable");
-    expect([d.counts.forward, d.counts.reach]).toEqual([1, 2]);
+    expect([d.counts.relay, d.refusesForwards()]).toEqual([0, false]);
+    // the same target on a host that refuses forwardings: the switch happens, the relay fails as well: unmarked again
+    const no = await rig("noforward");
+    const d2 = no.deps();
+    expect(await code(connectVia(ctxOf(serverOf(no.hostId, `http://mcp.lan:${port}`), `http://mcp.lan:${port}/mcp`), d2))).toBe("mcp_unreachable");
+    expect([d2.counts.relay, d2.refusesForwards()]).toEqual([1, false]);
   });
 
   test("the master drops under an instance: the next request finds no socket and goes once more on a new forward (the host back: it works; still in its backoff: mcp_ssh_unavailable)", async () => {
@@ -413,7 +438,7 @@ describe("the ssh-http kind", () => {
 });
 
 // ---- with the helper on the host: the fake ssh's "remote" (this machine) runs the real helper bundle, as
-// src/ssh/remote.ts installs it; the private sshd's when there (its forwardings refused)
+// src/ssh/remote.ts installs it; the private sshd's when there (its forwardings refused: the relay over a real ssh)
 
 /** A transport and the remote side over `target` (the fake ssh or a private sshd), the host added and connected. */
 async function withHelper(target: FakeSsh | PrivateSshd, dest: string) {
@@ -433,7 +458,7 @@ async function withHelper(target: FakeSsh | PrivateSshd, dest: string) {
 }
 
 describe("with the helper on the host (the fake ssh)", () => {
-  test("the helper's reach and resolve (the target checked again by the helper); the kind over the forward; a host that refuses forwardings: mcp_forward_refused", async () => {
+  test("the helper's reach and resolve; the kind over the forward; a host that refuses forwardings: the helper's relay (one long channel of the session piayn-mcp), the target checked again by the helper", async () => {
     const f = fakeSsh(tmp, { config: "Host helperbox\n  HostName 192.0.2.41\n" });
     mkdirSync(f.remoteHome("192.0.2.41"), { recursive: true });
     const h = await withHelper(f, "helperbox");
@@ -454,14 +479,18 @@ describe("with the helper on the host (the fake ssh)", () => {
     await c1.connect(a);
     expect([(await c1.listTools()).tools.length > 0, a.route.via]).toEqual([true, "forward"]);
     await c1.close();
-    // forwardings refused
+    // forwardings refused: the relay
     f.fail("noforward");
-    const b = await createSshHttpTransport(ctxOf(serverOf(h.hostId, `http://localhost:${port}`), url), sshHttpDeps(feature, h.hostId, true), { env: { PIAYN_MCP_NET: "loopback" }, self: noSelf, probeMs: 500 });
+    const kindLogs: string[] = [];
+    const b = await createSshHttpTransport(ctxOf(serverOf(h.hostId, `http://localhost:${port}`), url, kindLogs), sshHttpDeps(feature, h.hostId, true), { env: { PIAYN_MCP_NET: "loopback" }, self: noSelf, probeMs: 500 });
     const c2 = new Client({ name: "piayn-test", version: "1" }, { capabilities: {} });
-    expect(await code(c2.connect(b))).toBe("mcp_forward_refused");
-    await b.close();
-    // (the helper's mcp mode on channels: the reaches)
+    await c2.connect(b);
+    const echo = await c2.callTool({ name: "echo", arguments: { text: "through the relay" } });
+    expect([b.route.via, JSON.stringify(echo).includes("through the relay")]).toEqual(["relay", true]);
+    // (the helper's mcp mode on channels: the reaches and the relay)
     expect(f.calls().filter((x) => x.mode === "channel" && /\smcp(\s|'|$)/.test(x.command ?? "")).length).toBeGreaterThan(1);
+    expect(kindLogs).toContain("the SSH host refuses forwardings: the helper relays this server's connections");
+    await c2.close();
     f.fail("");
   }, 60_000);
 });
@@ -469,7 +498,7 @@ describe("with the helper on the host (the fake ssh)", () => {
 (sshdAvailable ? describe : describe.skip)("with the helper on a private sshd that refuses forwardings (AllowTcpForwarding no)", () => {
   let d: PrivateSshd | undefined;
   afterAll(async () => { await d?.stop(); });
-  test("the start reaches the target, the first request is reset, the empty probe is reset too: mcp_forward_refused", async () => {
+  test("the start reaches the target, the first request is reset, the empty probe is reset too: the relay over the real ssh carries the session", async () => {
     d = await privateSshd(tmp, { extra: ["AllowTcpForwarding no"] });
     const h = await withHelper(d, d.alias);
     const m = fakeMcpHttp();
@@ -478,9 +507,10 @@ describe("with the helper on the host (the fake ssh)", () => {
     const url = `http://127.0.0.1:${port}/mcp`;
     const t = await createSshHttpTransport(ctxOf(serverOf(h.hostId, `http://127.0.0.1:${port}`), url), sshHttpDeps({ transport: h.t, remote: h.remote } as any, h.hostId, true), { env: { PIAYN_MCP_NET: "loopback" }, self: noSelf, probeMs: 1500 });
     const c = new Client({ name: "piayn-test", version: "1" }, { capabilities: {} });
-    expect(await code(c.connect(t))).toBe("mcp_forward_refused");
-    await t.close();
-    expect(m.requests.length).toBe(0);
+    await c.connect(t);
+    const echo = await c.callTool({ name: "echo", arguments: { text: "over sshd" } });
+    expect([t.route.via, JSON.stringify(echo).includes("over sshd")]).toEqual(["relay", true]);
+    await c.close();
     await h.t.disconnect(h.hostId);
   }, 60_000);
 });

@@ -195,6 +195,11 @@ export type SshTransport = {
    * host's refusal, or an Error when ssh could not make it (its master gone meanwhile, a bind that failed).
    */
   forward(hostId: string, ip: string, port: number, o?: { interactive?: boolean }): Promise<SshForward>;
+  /**
+   * (Stage 7.6i, D405) A fresh socket path in the host's forward folder (700; cleared with its next master's start): where
+   * the helper's relay listens (src/ssh/relay-client.ts). Throws ssh_socket_path_long when ssh's checks refuse it.
+   */
+  socketFor(hostId: string): string;
   /** The switch changed. */
   setEnabled(on: boolean): Promise<void>;
   setProbe(p: SshProbe | undefined): void;
@@ -709,6 +714,16 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     hosts: o.hosts,
     take,
     forward,
+    socketFor: (hostId) => {
+      if (!o.hosts.get(hostId)) throw new SshError("no_such_host", "no such host");
+      const dir = join(fwdRoot, hostId);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(fwdRoot, 0o700);
+      chmodSync(dir, 0o700);
+      const sock = join(dir, `r-${randomBytes(6).toString("hex")}.sock`);
+      if (!forwardSockOk(sock)) throw reasonError("socket_path_long");
+      return sock;
+    },
     connect: async (id, opts = {}) => {
       if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
       if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");

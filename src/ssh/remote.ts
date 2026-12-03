@@ -39,6 +39,7 @@ import {
 } from "./helper-client.ts";
 import type { SshHosts } from "./hosts.ts";
 import { mcpReach } from "./reach-client.ts";
+import { mcpRelay, type LocalRelay } from "./relay-client.ts";
 import type { ReachCode } from "./remote-reach.ts";
 import type { SshTransport } from "./transport.ts";
 import {
@@ -97,6 +98,8 @@ export type McpHost = {
   reap(nonce: string): Promise<{ killed: number; removed: number }>;
   /** (Stage 7.6e, D398) one connection to ip:port from the host (a short channel), and the host's interface addresses */
   reach(ip: string, port: number): Promise<{ reached: boolean; code?: ReachCode; addresses: string[] }>;
+  /** (Stage 7.6i, D405) the helper's relay to ip:port (a long channel of the session piayn-mcp), listening here on `sock` */
+  relay(ip: string, port: number, sock: string): Promise<LocalRelay>;
 };
 /** What agent.ts needs of a remote project for the system prompt (Stage 3.9e2). */
 export type RemotePromptSide = {
@@ -668,6 +671,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         },
         spawn: async (input, so) => mcpStart((await at()).h, input, so),
         reach: async (ip, port) => mcpReach((await at()).h, ip, port),
+        relay: async (ip, port, sock) => mcpRelay((await at()).h, ip, port, sock, { log: (l) => o.log(`[ssh ${nameOf(hostId)}] ${l}`) }),
         reap: async (nonce) => {
           if (!/^[0-9a-f]{32}$/.test(nonce)) throw new Error("invalid nonce");
           return reapRemote((await at()).h, nonce);

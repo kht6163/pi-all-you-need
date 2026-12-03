@@ -115,7 +115,7 @@ export type TransportContext = {
 };
 /** (wave 7.6) What a transport of a server of an SSH host gets of its host (src/features/mcp.ts makes it). */
 export type McpSshSide = {
-  /** (Stage 7.6e) the ssh-http kind's: the host's resolve and reach, the master's forward */
+  /** (Stage 7.6e) the ssh-http kind's: the host's resolve and reach, the master's forward, (7.6i) the helper's relay */
   http?: () => import("./ssh-http.ts").SshHttpDeps;
 };
 /** Makes the SDK transport of one instance (Stage 3.7c: HostStdioTransport; 3.7e: StreamableHTTPClientTransport + fetch). */

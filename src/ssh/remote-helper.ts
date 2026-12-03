@@ -18,7 +18,8 @@
 // - hash: the bundle's own sha256 (the install check).
 // - mcp (Stage 7.6c, D394): an MCP stdio server on the host for its whole life, binary frames, or one of its ops (which,
 //   pin, resolve, prep) answered in an `r` frame (src/ssh/remote-mcp.ts); (Stage 7.6e, D398) op reach: one connection to
-//   an HTTP MCP server's checked address from this host (src/ssh/remote-reach.ts).
+//   an HTTP MCP server's checked address from this host (src/ssh/remote-reach.ts); (Stage 7.6i, D405) op relay: that
+//   server's connections carried over the channel when the host's sshd refuses forwardings (src/ssh/remote-relay.ts).
 // It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
 // root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
 import { createHash } from "node:crypto";
@@ -34,6 +35,7 @@ import { authorizeKey, KeyError } from "./remote-keys.ts";
 import { hostAdapter, type OsAdapter } from "./remote-os.ts";
 import { checkMcpSpawn, McpOpError, mcpOp, runMcp } from "./remote-mcp.ts";
 import { checkHostTarget, reachTarget } from "./remote-reach.ts";
+import { relayMode } from "./remote-relay.ts";
 import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
 import { endTree } from "./remote-tree.ts";
 import { endSteps, stopSteps, worktreeMethods } from "./remote-worktree.ts";
@@ -127,11 +129,12 @@ async function mcp(os: OsAdapter) {
       ...(track !== undefined ? { track: { first: track, every: track, firstFor: 0 } } : {}),
     });
   }
-  // (Stage 7.6e) reach: one connection to the target, this host's addresses
-  if (p?.op === "reach") {
+  // (Stage 7.6e) reach: one connection to the target, this host's addresses; (Stage 7.6i) relay: until the channel ends
+  if (p?.op === "reach" || p?.op === "relay") {
     const v = checkHostTarget(p);
     if (!v.ok) return refuse(io, "invalid", v.message);
-    return answer(io, await reachTarget(v.value));
+    if (p.op === "reach") return answer(io, await reachTarget(v.value));
+    return relayMode(v.value, io, { ...(testBuild && Number.isFinite(p.__idleMs) ? { idleMs: Number(p.__idleMs) } : {}), exit: (c) => process.exit(c) });
   }
   try { return answer(io, await mcpOp(p, os, home())); } catch (e: any) {
     if (e instanceof McpOpError) return refuse(io, e.code, e.message, e.params ? { params: e.params } : {});
