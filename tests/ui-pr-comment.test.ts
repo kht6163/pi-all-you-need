@@ -98,7 +98,7 @@ describe("app.d/pr-comment.js and css.d", () => {
     expect(hooks(app, "state").filter((h) => h.fn === "syncPrcState").map((h) => h.order)).toEqual([198]);
     expect(hooks(app, "sessionOpen").filter((h) => h.fn.includes("prcCalls")).map((h) => h.order)).toEqual([198]);
     expect(hooks(app, "relocalize").filter((h) => h.fn.includes("prcRender")).map((h) => h.order)).toEqual([288]);
-    expect(hookFns(app, "toolCard")).toEqual(expect.arrayContaining(["memCallCard", "prcCallCard"]));
+    expect(hookFns(app, "toolCard")).toEqual(expect.arrayContaining(["prcCallCard"])); // (memory's toolCard 53: React since Stage 8.2e)
     for (const h of ["toolCard", "state", "sessionOpen", "relocalize"]) { const o = hooks(app, h).map((x) => x.order); expect([h, o.length]).toEqual([h, new Set(o).size]); }
   });
 

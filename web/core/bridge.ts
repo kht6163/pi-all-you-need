@@ -116,9 +116,14 @@ export function install(): Bridge {
   return Object.assign(shell, { stores: stores(), mount, unmount, hook, sse, provided, islands: () => [...islands.keys()].sort() });
 }
 
+/** Test only: unmount every island (the names stay registered). */
+export function unmountAll(): void {
+  for (const el of [...roots.keys()]) unmount(el);
+}
+
 /** Test only: unmount every island and forget the registered names. */
 export function resetBridge(): void {
-  for (const el of [...roots.keys()]) unmount(el);
+  unmountAll();
   islands.clear();
   for (const k of Object.keys(provided)) delete provided[k];
 }

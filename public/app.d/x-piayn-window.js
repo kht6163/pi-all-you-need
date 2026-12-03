@@ -115,10 +115,6 @@ window.__piayn = Object.freeze({
   get launcherItems() { return launcherItems; },
   get ln() { return ln; },
   get openLauncher() { return openLauncher; },
-  // app.d/memory.js
-  get memCalls() { return memCalls; },
-  get memCallsLoad() { return memCallsLoad; },
-  get memCallsRender() { return memCallsRender; },
   // app.d/peek.js
   get peekOpen() { return peekOpen; },
   // app.d/pip.js
@@ -167,6 +163,10 @@ window.__piayn = Object.freeze({
   get tcClose() { return tcClose; },
   // app.d/viewer.js
   get openFileViewer() { return openFileViewer; },
+  // web/features/memory (React since Stage 8.2e: what it provides)
+  get memCalls() { const m = window.PiaynBridge.provided && window.PiaynBridge.provided.memory; return m && m.memCalls; },
+  get memCallsLoad() { const m = window.PiaynBridge.provided && window.PiaynBridge.provided.memory; return m && m.memCallsLoad; },
+  get memCallsRender() { const m = window.PiaynBridge.provided && window.PiaynBridge.provided.memory; return m && m.memCallsRender; },
   // web/features/webhooks (React since Stage 8.2d: what it provides)
   get loadWebhooks() { const w = window.PiaynBridge.provided && window.PiaynBridge.provided.webhooks; return w && w.load; },
   get renderWebhooks() { const w = window.PiaynBridge.provided && window.PiaynBridge.provided.webhooks; return w && w.render; },

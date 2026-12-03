@@ -118,7 +118,9 @@ describe("Settings > Extensions in the page", () => {
     const reg = between(app, "App.settingsPane = ", "\n};\n");
     expect(reg).toContain("settingsPanes.has(tab) || !SETTINGS_TABS.includes(tab) || !$(`st-tab-${tab}`) || !$(`st-${tab}`)");
     // one registration per tab, on one line at column 0, from the feature's fragment
-    expect([...app.matchAll(/^App\.settingsPane\("([\w-]+)", \{ load: (\w+) \}\);$/gm)].map((m) => [m[1], m[2]])).toContainEqual(["memory", "loadMemory"]);
+    // (Stage 8.2e: memory's went React; every one left is a line of that form)
+    const regs = app.split("\n").filter((l) => /^App\.settingsPane\(/.test(l));
+    expect(regs.length && regs.every((l) => /^App\.settingsPane\("[\w-]+", \{ load: .*\}\);( \/\/.*)?$/.test(l))).toBe(true);
     // (Stage 8.2b, D417) a React tab is not a registered pane: web/core/settings.tsx loads it on its showing
     expect(app).not.toContain('App.settingsPane("extensions"');
   });
@@ -154,8 +156,8 @@ describe("Settings > Extensions in the page", () => {
       const src = publicSource(`app.d/${f}.js`);
       expect([f, [...src.matchAll(/api\("\/api\/extensions"\)/g)].length]).toEqual([f, f === "extensions" ? 1 : 0]);
     }
-    const handlers = sseRegs(app).filter((r) => r.event === "extensions").map((r) => r.fn);
-    for (const fn of ["onExtensionsEvent", "onMemSwitch", "onMcpSwitch", "onPipSwitch", "onPushSwitch", "onSpendSwitch", "onTagSwitch", "onDesignSwitch", "onSshSwitch"]) expect(handlers).toContain(fn);
+    const handlers = sseRegs(app).filter((r) => r.event === "extensions").map((r) => r.fn); // (memory's: React since Stage 8.2e, tests/web-memory.test.tsx)
+    for (const fn of ["onExtensionsEvent", "onMcpSwitch", "onPipSwitch", "onPushSwitch", "onSpendSwitch", "onTagSwitch", "onDesignSwitch", "onSshSwitch"]) expect(handlers).toContain(fn);
     for (const fn of handlers.filter((f) => /^\w+$/.test(f))) expect([fn, fnBody(app, fn).includes("JSON.parse(ev.data)"), fnBody(app, fn).includes("extEventBody(ev)")]).toEqual([fn, false, true]);
     // a stream's open: the switch readers share it, also while Settings > Extensions shows (that tab's load joins it)
     for (const fn of ["loadPushSwitch", "loadSpendSwitch", "loadTagSwitch", "onDesignStreamOpen"]) {

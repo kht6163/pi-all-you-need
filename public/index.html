@@ -469,23 +469,9 @@
           </div>
         </section>
         <!-- Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>[/<id>]): the agent's
-             proposals wait for approval, approved notes go into the project's sessions' prompt; built by app.d/memory.js -->
-        <section id="st-memory" class="st-pane" role="tabpanel" aria-labelledby="st-tab-memory" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="settings.memory.lede"></p>
-            <label class="field"><span class="field-label" data-i18n="mem.project"></span>
-              <select id="sme-project" class="input"></select></label>
-            <p id="sme-off" class="pv-banner" data-i18n="mem.off" hidden></p>
-            <div id="sme-list" class="sme-list"></div>
-            <form id="sme-add" class="card st-card sme-add" hidden>
-              <label class="field"><span class="field-label" data-i18n="mem.addLabel"></span>
-                <textarea id="sme-add-text" class="input sme-text-input" rows="2" maxlength="300" data-i18n-placeholder="mem.addPlaceholder"></textarea></label>
-              <p class="field-hint" data-i18n="mem.addHint"></p>
-              <div class="sme-actions"><button id="sme-add-ok" type="submit" class="btn btn-sm btn-primary" data-i18n="mem.add"></button></div>
-            </form>
-            <p id="sme-msg" class="pv-meta" role="status" hidden></p>
-          </div>
-        </section>
+             proposals wait for approval, approved notes go into the project's sessions' prompt. Drawn by React
+             (web/features/memory, Stage 8.2e) the first time the tab shows -->
+        <section id="st-memory" class="st-pane" role="tabpanel" aria-labelledby="st-tab-memory" tabindex="-1" hidden></section>
         <!-- Spend (Stage 3.4h): tokens by day, model, session and project (GET /api/spend), estimated at list prices where
              the price is known, and the price list (GET / POST /api/prices, /api/prices/refresh); drawn by React
              (web/features/spend, Stage 8.2h; the gauge icon: app.d/spend.js) -->

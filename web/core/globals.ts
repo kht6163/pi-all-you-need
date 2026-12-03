@@ -6,6 +6,8 @@ export type I18nApi = {
   t(key: string, params?: Record<string, unknown>): string;
   locale(): string;
   onChange(f: (locale: string) => void): void;
+  /** (Stage 8.2e) A date in the page's language (Intl.DateTimeFormat options). */
+  dateTime?(d: Date, opts?: Intl.DateTimeFormatOptions): string;
 };
 
 /** What app.js lends the React parts while both live (design 8.0 §4.3); the list shrinks wave by wave. */
@@ -41,6 +43,11 @@ export type Legacy = {
   extListTaken?: (body: unknown) => void;
   /** (Stage 8.2b) Settings > Extensions' pane is drawn: app.d/no-progress.js fills its card (#np-card). */
   extensionsDrawn?: () => void;
+  /** (Stage 8.2e) app.js's project list loaded once (now if it is not yet). */
+  loadProjects?: () => Promise<void>;
+  /** (Stage 8.2e) app.d/extensions.js: an `event: extensions` body parsed once (null: not JSON); GET /api/extensions shared; Settings > Extensions at one switch. */
+  extEventBody?: (ev: unknown) => any;
+  openExtension?: (id: string) => void;
   [k: string]: unknown;
 };
 

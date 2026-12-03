@@ -23,6 +23,9 @@ window.PiaynBridge = (() => {
     sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings: () => leaveSettings(),
     renderConfirm: () => renderConfirm(), forgetSession: (id, render) => forgetSession(id, render), renderSessions: () => renderSessions(),
     refreshSessions: () => refreshSessions(), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
+    // (Stage 8.2e) memory and SSH
+    loadProjects: () => (projectsLoaded ? Promise.resolve() : loadProjects()),
+    extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

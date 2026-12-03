@@ -7,7 +7,7 @@
 // Run: bun test tests/ui-memory-call.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, hooks, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, fnBody, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -96,45 +96,5 @@ describe("the toolCard hook and the part under the call", () => {
     expect(fill.trimEnd().split("\n").slice(-2).map((l) => l.trim())).toEqual(["syncFullButton(body, item);", 'App.emit("toolCard", n, item, body);']); // (fnBody ends before the closing brace)
     expect(fill.indexOf('if (item.name === "codemode") { fillScript(body, item); return; }')).toBeGreaterThan(0); // (a script card has none)
   });
-
-  test("app.d/memory.js: its registrations (orders ending in 3), requests with what the owner saw, Edit through the tab", () => {
-    expect(hooks(app, "toolCard").filter((h) => h.fn === "memCallCard").map((h) => h.order)).toEqual([53]);
-    expect(hooks(app, "sessionOpen").filter((h) => h.fn.includes("memCalls")).map((h) => h.order)).toEqual([193]);
-    expect(hookFns(app, "toolCard")).toContain("memCallCard");
-    for (const h of ["toolCard", "sessionOpen"]) { const o = hooks(app, h).map((x) => x.order); expect([h, o.length]).toEqual([h, new Set(o).size]); }
-    const cardFn = fnBody(app, "memCallCard");
-    expect(cardFn).toContain('if (item.name !== "remember" || !item.memory || !current) return;');
-    expect(cardFn).toContain("if (!n.dataset.user) n.open = true;"); // a waiting decision opens the card (not one folded by hand)
-    expect(cardFn).toContain("openMemory(pid, item.memory.id)");
-    expect(cardFn).toContain("box.__sig === sig"); // an unchanged part is not rebuilt (focus, selection)
-    // a failed load is not started again by the render it ends with (no request loop: offline, a restart, 401, 404);
-    // the next change starts it (an explicit memCallsLoad clears the mark)
-    expect(fnBody(app, "memCallNotes")).toContain("if (!memCalls.notes && !memCalls.loading && !memCalls.failed) void memCallsLoad(pid);");
-    const load = fnBody(app, "memCallsLoad");
-    expect(load.indexOf("memCalls.failed = false;")).toBeGreaterThan(-1);
-    expect(load.indexOf("memCalls.failed = true;")).toBeGreaterThan(load.indexOf("catch (err)"));
-    expect(fnBody(app, "memCallsTake")).toContain("memCalls.failed = false;");
-    expect(hooks(app, "sessionOpen").find((h) => h.order === 193)).toBeTruthy();
-    expect(app).toMatch(/App\.on\("sessionOpen", \(\) => \{[^\n]*memCalls\.failed = false;[^\n]*\}, 193\);/);
-    const act = fnBody(app, "memCallAct");
-    expect(act).toContain('{ action: act === "reject" ? "discard" : "approve", expect: memoryExpect(note) }');
-    expect(act).toContain('if (err.code === "memory_changed" || err.code === "no_such_memory") void memCallsLoad(pid);');
-    // the state's memory signature (with rev) fetches the cards' notes again; a change's answer updates them at once
-    const sync = fnBody(app, "syncMemChip");
-    expect(sync).toContain("`${m.projectId}:${m.pending}:${m.approved}:${m.rev}`");
-    expect(sync).toContain("if (changed && memCalls.pid && (m ? m.projectId : prevPid) === memCalls.pid) void memCallsLoad(memCalls.pid);");
-    expect(fnBody(app, "memChange")).toContain("memCallsTake(pid, r);");
-    expect(fnBody(app, "loadMemory")).toContain("if (n) memStartEdit(n);");
-    expect(fnBody(app, "memCard")).toContain("if (n.change) return memChangeCard(card, n);");
-    expect(fnBody(app, "memChangeCard")).toContain('["reject", "mem.reject", "btn-outline", () => memAct(n, "discard")]');
-    // the "memory" switch changed anywhere (event: extensions, 3.2e): the tab's banner follows without a request
-    expect(app).toContain('App.onSse("extensions", onMemSwitch, { stream: "both", order: 83 });');
-    const sw = fnBody(app, "onMemSwitch");
-    expect(sw).toContain("memData.enabled = x.on;");
-    expect(sw).not.toContain("api(");
-    // CSP: no inline style in the fragment
-    expect(publicSource("app.d/memory.js")).not.toMatch(/\.style\.|setAttribute\("style"/);
-    const css = cssSource();
-    for (const s of [".mem-call{ display:flex;", ".mem-call-badge[data-state=\"waiting\"]", ".sme-old, .mem-call-old{"]) expect([s, css.includes(s)]).toEqual([s, true]);
-  });
+  // (Stage 8.2e) the part under the call and its hooks: tests/web-memory.test.tsx (React)
 });
