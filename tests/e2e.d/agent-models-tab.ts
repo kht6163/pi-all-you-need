@@ -31,7 +31,7 @@ export default [
         expect(await page.eval(listed)).toBe(want);
       };
       await page.eval(`location.hash = "#settings/agent-models"`);
-      await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-agent-models").hidden && document.getElementById("sml-count").textContent !== ""`, "Settings > Subagents & team, loaded");
+      await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-agent-models").hidden && (document.getElementById("sml-count")?.textContent ?? "") !== ""`, "Settings > Subagents & team, loaded"); // (React: drawn on a later tick)
       // the tab right after Models, named, no badge (none allowed): the empty text, no chips, no rows yet
       expect(await page.eval(`(() => { const t = [...document.querySelectorAll("#st-tabs [role=tab]")].map((b) => b.dataset.tab); return t.slice(t.indexOf("models"), t.indexOf("models") + 2); })()`)).toEqual(["models", "agent-models"]);
       expect(await page.eval(`[document.querySelector("#st-tab-agent-models span").textContent, document.getElementById("sml-badge").hidden, document.getElementById("sml-count").textContent, document.getElementById("sml-empty").hidden, document.getElementById("sml-chips").hidden, document.getElementById("sml-list").hidden, document.getElementById("sml-pin").hidden]`))

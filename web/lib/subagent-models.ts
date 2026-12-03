@@ -1,5 +1,5 @@
 // Settings > Subagents & team (Stage 3.8k, D153; first a card of Settings > Models, Stage 3.4r, D111;
-// public/app.d/subagent-models.js draws it): the owner's list of models a subagent or a team member may run on besides
+// web/features/subagent-models draws it, React since Stage 8.2g): the owner's list of models a subagent or a team member may run on besides
 // its session's own (GET / POST /api/settings/subagent-models, src/features/subagent-models.ts). Its tab (after
 // "models"), the chips of the allowed models, the rows of the add card, the tab's badge count, and the list's error code
 // (an addition the registry does not know answers unknown_model, already registered).

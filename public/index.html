@@ -304,7 +304,7 @@
           <button id="st-tab-providers" class="st-tab" type="button" role="tab" data-tab="providers" aria-controls="st-providers" aria-selected="true"><svg class="i"><use href="#i-plug"/></svg><span data-i18n="settings.providers"></span></button>
           <button id="st-tab-models" class="st-tab" type="button" role="tab" data-tab="models" aria-controls="st-models" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-box"/></svg><span data-i18n="settings.models"></span></button>
           <!-- Subagents & team (Stage 3.8k, D153): #sml-badge, the number of allowed models (a dot on a phone's icon tab),
-               filled by app.d/subagent-models.js; aria-describedby names the number in words -->
+               filled by web/features/subagent-models; aria-describedby names the number in words -->
           <button id="st-tab-agent-models" class="st-tab" type="button" role="tab" data-tab="agent-models" aria-controls="st-agent-models" aria-selected="false" tabindex="-1" aria-describedby="sml-badge-sr"><svg class="i"><use href="#i-users"/></svg><span data-i18n="settings.agent-models"></span><b id="sml-badge" class="st-badge" aria-hidden="true" hidden></b></button>
           <!-- Agent definitions (Stage 3.9l, D174): built by app.d/agent-defs.js -->
           <button id="st-tab-agent-defs" class="st-tab" type="button" role="tab" data-tab="agent-defs" aria-controls="st-agent-defs" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-sparkle"/></svg><span data-i18n="settings.agent-defs"></span></button>
@@ -414,34 +414,15 @@
               </div>
               <p id="sm-titles-msg" class="pv-meta" role="status" hidden></p>
             </section>
-            <!-- (Stage 3.8k) where the subagent models went: opens Settings > Subagents & team (app.d/subagent-models.js) -->
+            <!-- (Stage 3.8k) where the subagent models went: opens Settings > Subagents & team (web/features/subagent-models) -->
             <button id="sml-link" type="button" class="sml-link"><svg class="i"><use href="#i-users"/></svg><span id="sml-link-t"></span><svg class="i"><use href="#i-chevron"/></svg></button>
           </div>
         </section>
-        <!-- Subagents & team (Stage 3.8k, D153; the card was Settings > Models' since Stage 3.4r): the models a subagent or a
-             team member may run on besides its session's own (GET / POST /api/settings/subagent-models). The allowed ones
-             as chips (x removes), then an add card: a search, "Show all models", the checkbox rows (only while searching
-             or shown). Filled by app.d/subagent-models.js -->
-        <section id="st-agent-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-models" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="sml.lede"></p>
-            <p id="sml-pin" class="pv-banner" hidden></p>
-            <p id="sml-badge-sr" hidden></p>
-            <section id="sml-card" class="card st-card" aria-labelledby="sml-h">
-              <div class="sml-head"><h3 id="sml-h" class="card-title" data-i18n="sml.allowed"></h3><span id="sml-count" class="sml-count"></span></div>
-              <p id="sml-empty" class="field-hint" hidden></p>
-              <ul id="sml-chips" class="sml-chips" role="list" aria-labelledby="sml-h" hidden></ul>
-              <p id="sml-hint" class="field-hint" data-i18n="sml.removeHint" hidden></p>
-              <p id="sml-msg" class="pv-meta" role="status" hidden></p>
-            </section>
-            <section id="sml-add" class="card st-card" aria-labelledby="sml-add-h">
-              <h3 id="sml-add-h" class="card-title" data-i18n="sml.add"></h3>
-              <label id="sml-search" class="search pv-search"><svg class="i"><use href="#i-search"/></svg><input id="sml-q" type="search" data-i18n-placeholder="sml.search" data-i18n-aria-label="sml.search" autocomplete="off" enterkeyhint="search" aria-controls="sml-list"></label>
-              <button id="sml-all" type="button" class="btn btn-ghost sml-all" aria-expanded="false" aria-controls="sml-list"><svg class="i"><use href="#i-chevron-down"/></svg><span id="sml-all-t"></span></button>
-              <div id="sml-list" class="pv-models sml-list" role="group" aria-labelledby="sml-add-h" hidden></div>
-            </section>
-          </div>
-        </section>
+        <!-- Subagents & team (Stage 3.8k, D153): the models a subagent or a team member may run on (GET / POST
+             /api/settings/subagent-models). Drawn by React (web/features/subagent-models, Stage 8.2g), which also writes
+             #sml-badge in the tab, its words #sml-badge-sr (the tab's aria-describedby) and #sml-link-t in the Models tab -->
+        <p id="sml-badge-sr" hidden></p>
+        <section id="st-agent-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-models" tabindex="-1" hidden></section>
         <!-- Agent definitions (Stage 3.9l, D174): the subagents and team members defined ahead, global ($PIAYN_HOME/agents)
              or a project's (.piayn/agents), in the view #sag-scope picks (GET / PUT / DELETE /api/agents); a list, or one
              definition's editor (#sag-edit). Every string a file holds is drawn as text. Built by app.d/agent-defs.js -->

@@ -16,6 +16,8 @@ window.PiaynBridge = (() => {
     confirmDanger: (o) => confirmDanger(o), openSettings: (tab) => openSettings(tab), copyText: (s) => copyText(s),
     currentSession: () => current || "", currentProjectId: () => (current ? currentProjectId() : ""),
     afterProviderChange: () => afterProviderChange(),
+    // (Stage 8.2g) app.js's model list (GET /api/models) for Settings > Subagents & team: getters, read when asked
+    loadModels: (force) => loadModels(force), get modelRows() { return modelRows; }, get modelsLoading() { return modelsLoading; },
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

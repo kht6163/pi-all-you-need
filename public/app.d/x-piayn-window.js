@@ -150,9 +150,9 @@ window.__piayn = Object.freeze({
   // app.d/stream-park.js
   get streamPark() { return streamPark; },
   get streamParked() { return streamParked; },
-  // app.d/subagent-models.js
-  get smlRender() { return smlRender; },
-  get smlState() { return smlState; }, set smlState(v) { smlState = v; },
+  // web/features/subagent-models (React since Stage 8.2g): its store (PiaynBridge.provided); render: a no-op, React draws on a change
+  get smlRender() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.subagentModels; return p && p.render; },
+  get smlState() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.subagentModels; return p && p.store.getState().state; }, set smlState(v) { window.PiaynBridge.provided.subagentModels.store.setState({ state: v }); },
   // app.d/subagents-board.js
   get openBoard() { return openBoard; },
   // app.d/subagents.js
