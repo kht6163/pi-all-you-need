@@ -1,7 +1,7 @@
 // Every design in every session (Stage 4.5b, D209; after pi-pocket (MIT) 4a8dbaa8 "All artifacts", e70e46a3): the
 // server's answer (GET /api/design/all, src/features/all-designs.ts) read safely, and the list's groups (one per
 // session, the newest design first), the search, the counts and the words of a row, without the DOM. The list itself:
-// public/app.d/all-designs.js; /designs opens it.
+// web/features/all-designs (React since Stage 8.3j); /designs opens it.
 export function install(root: any): void {
   const api = root.PiaynLib;
   const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
@@ -11,7 +11,7 @@ export function install(root: any): void {
   const str = (v: any) => (typeof v === "string" ? v : "");
   const count = (v: any) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
   const time = (v: any) => (Number.isFinite(v) && v > 0 ? v : 0);
-  api.registerCommand({ name: "designs" }); // its runner: App.command("designs", …) in app.d/all-designs.js (no session needed)
+  api.registerCommand({ name: "designs" }); // its runner: web/features/all-designs/index.ts (no session needed)
 
   /**
    * The server's answer, read safely: {sessions: [{id, title, projectId, branch, updatedAt, at, designs: [{id, source,

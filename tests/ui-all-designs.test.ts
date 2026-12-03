@@ -1,20 +1,15 @@
 // Every design in every session, in the UI (Stage 4.5b, D209): lib.d/all-designs.js — the server's answer read safely,
 // the groups (the newest design first; a search's words in the session's or the design's words), the counts, a row's
-// words, the version pill, the arrows — and app.d/all-designs.js: a session's card on a fake DOM (text only), the
-// registrations (orders ending in 4: launcher 84, relocalize 294, the overlay's occasions; /designs), the open and close
-// (a modal: #app inert, a back-stack layer), a row opening its design (a view, not a mark: also while the switch is off),
-// the ad.* texts in every language, CSS (the session cards' own frame, the phone's whole screen, 44 px on touch) and
-// CSP. Browser-less (tests/e2e.d/all-designs.ts opens it in Chrome). Run: bun test tests/ui-all-designs.test.ts
+// words, the version pill, the arrows — the ad.* texts in every language and CSS (the session cards' own frame, the
+// phone's whole screen, 44 px on touch). The sheet itself is React's since Stage 8.3j: tests/web-all-designs.test.tsx.
+// Browser-less (tests/e2e.d/all-designs.ts opens it in Chrome). Run: bun test tests/ui-all-designs.test.ts
 import { describe, expect, test } from "bun:test";
-import { fakeDoc, ser, type FakeEl } from "./helpers/fakedom.ts";
-import { appSource, commandRunner, cssSource, fnBody, hooks, loadLib, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
-const app = appSource();
-const frag = publicSource("app.d/all-designs.js");
 
 const d = (id: string, version: number, at: number, extra: Record<string, unknown> = {}) => ({ id, version, at, versions: version, open: 0, ...extra });
 const answer = {
@@ -74,71 +69,7 @@ describe("lib.d/all-designs.js", () => {
   });
 });
 
-describe("app.d/all-designs.js", () => {
-  /** adGroupNode on a fake DOM, with the app's helpers it calls. */
-  function groupNode(g: any, projects: Record<string, any> = {}) {
-    const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-    const icon = (name: string, cls?: string) => { const n = el("svg", cls ? `i ${cls}` : "i"); n.dataset.icon = name; return n; };
-    const projSq = (p: any, cls: string) => { const n = el("span", `proj-sq ${cls}`); n.dataset.color = p ? p.color : "none"; return n; };
-    const f = new Function("el", "icon", "t", "projectById", "projectLabel", "sessionTitle", "relTime", "fullTime", "projSq", "allDesignsLabel", "allDesignsVersion", "allDesignsWhat",
-      `"use strict";\n${fnBody(app, "adGroupNode")}\n}\nreturn adGroupNode;`)(
-      el, icon, (k: string, p?: object) => I18N.t(k, p), (id: string) => projects[id], (p: any) => p.name, UI.sessionTitle, (at: number) => `t${at}`, (at: number) => `full ${at}`, projSq,
-      UI.allDesignsLabel, UI.allDesignsVersion, UI.allDesignsWhat);
-    return f(g, 1000) as FakeEl;
-  }
-
-  test("a session's card: the project's color, the title linking to the session with its project and branch, the time; a row per design; N more", () => {
-    withLocale("en", () => {
-      const g = UI.allDesignsGroups(UI.allDesignsView(answer), "")[1];
-      const n = groupNode(g, { p2: { name: "Storefront", color: "green" } });
-      const head = n.children[0] as FakeEl, link = head.children[1] as FakeEl;
-      expect([n.className, n.dataset.sid, n.getAttribute("aria-label"), head.className, (head.children[0] as FakeEl).dataset.color]).toEqual(["ad-group", "7", "Shop", "ad-head", "green"]);
-      expect([link.href, link.dataset.go, link.title, link.textContent, (head.children[2] as FakeEl).title]).toEqual(["#7", "7", "Open Shop", "ShopStorefront · feat/basket", "full 300"]);
-      const rows = n.children.filter((c: any) => c.className === "ad-row") as FakeEl[];
-      expect(rows.map((r) => [r.dataset.sid, r.dataset.did, r.type])).toEqual([["7", "h-cart", "button"], ["7", "a-checkout", "button"]]);
-      expect(ser(rows[0]!)).toBe('<button aria-label="Cart, Current version: 3 (2 versions kept), t300" class="ad-row"><svg class="i ad-icon"></svg><span class="ad-main"><span class="ad-name">Cart</span><span class="ad-what">HTML · cart</span></span><span class="ad-side"><span class="ad-version">v3</span><span class="ad-time">t300</span></span></button>');
-      expect([(rows[0]!.children[0] as FakeEl).dataset.icon, (rows[1]!.children[0] as FakeEl).dataset.icon]).toEqual(["code", "git-branch"]);
-      expect(ser(n.children.at(-1) as FakeEl)).toBe('<p class="ad-more">4 more designs in this session are not shown</p>');
-      // open comments: a count with its words; a session without a project or branch, untitled
-      const one = groupNode({ ...UI.allDesignsGroups(UI.allDesignsView(answer), "")[0], title: "(untitled)", projectId: "gone" });
-      expect(ser(one)).toContain('<span class="ad-open"><svg class="i"></svg><span>2</span></span>');
-      expect(((one.children[1] as FakeEl).children[2] as FakeEl).title).toBe("2 open comments");
-      expect([(one.children[0] as FakeEl).children[1]!.textContent, (one.children[0] as FakeEl).children[1]!.children.length]).toEqual([I18N.t("session.new"), 1]);
-      // a server string stays text: markup is never parsed
-      expect(ser(groupNode({ ...g, title: "<img src=x onerror=alert(1)>" }))).toContain("&lt;img src=x onerror=alert(1)>");
-    });
-  });
-
-  test("registrations: orders ending in 4 (track 4.5b), the overlay's occasions; /designs; no new SSE, state or menu hooks", () => {
-    expect([hooks(frag, "relocalize").map((h) => h.order), hooks(frag, "launcher").map((h) => h.order)]).toEqual([[294], [84]]);
-    expect(hooks(frag, "launcher")[0]!.fn).toContain('L.act(t("ad.menu"), "panel", () => { leaveSettings(); adOpen(); }');
-    for (const hook of ["state", "sessionOpen", "sessionClose", "sessionMenu", "sessionForget"]) expect([hook, hooks(frag, hook)]).toEqual([hook, []]);
-    expect(frag).not.toContain("App.onSse(");
-    const ov = overlayRegs(app).find((o) => o.name === "all-designs");
-    expect(ov).toMatchObject({ close: "() => adClose()", closeOn: { login: 74, hashchange: 44, "open:overlay": 44, "open:launcher": 54, "open:settings": 64, settings: 54 } });
-    expect(Object.values(ov!.closeOn).every((o) => o % 10 === 4)).toBe(true);
-    expect(commandRunner(app, "designs")).toBe('App.command("designs", async () => { leaveSettings(); adOpen(); });');
-    expect(publicSource("lib.d/all-designs.js")).toContain('api.registerCommand({ name: "designs" });');
-    expect(UI.COMMANDS.find((c: any) => c.name === "designs")).toEqual({ name: "designs" });
-  });
-
-  test("open and close: a modal over the app; a row closes it and opens its session's canvas on that design (a view, never a mark)", () => {
-    const open = fnBody(app, "adOpen");
-    for (const s of ["ad = { opener: sheetOpener(), ", 'sheetShow($("all-designs"), "all-designs", () => adClose(true));', "adLoad();"]) expect([s, open.includes(s)]).toEqual([s, true]);
-    const close = fnBody(app, "adClose");
-    for (const s of ['sheetHide($("all-designs"), "all-designs", ', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
-    const pick = fnBody(app, "adPick");
-    expect(pick).toContain("adClose(false);\n  openDesign(sid, allDesignsWant(d));");
-    expect(pick).not.toContain("mark");
-    // openDesign without `mark` posts nothing (no write: the switch may be off), and opens another session first
-    const od = fnBody(app, "openDesign");
-    expect(od).toContain(": w.mark ? {} : null;");
-    expect(od).toContain("if (sid !== current) { openSession(sid); dsnShow(sid, w.quiet === true); return; }"); // (Stage 5.0w: quiet, a session's panels put back)
-    expect(fnBody(app, "adLoad")).toContain('await api("/api/design/all")');
-    expect(fnBody(app, "adBuild")).toContain("document.body.append(box);");
-    expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML|insertAdjacentHTML|fillMarkdown/);
-  });
-
+describe("the all-designs texts and CSS", () => {
   test("the ad.* texts in every language (the same keys, cmd.designs too); CSS: the session cards' frame, a phone's whole screen, 44 px on touch", () => {
     const keys = (loc: string) => Object.keys((globalThis as any).PiaynLocales[loc] ?? {}).filter((k) => k.startsWith("ad.") || k === "cmd.designs").sort();
     const en = keys("en");

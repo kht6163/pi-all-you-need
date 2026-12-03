@@ -29,6 +29,8 @@ export type UiInputProps = {
   /** A field the last save refused (aria-invalid). */
   invalid?: boolean;
   id?: string;
+  /** (Stage 8.3j) more classes on the .ui-input box */
+  cls?: string;
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
 };
 
@@ -39,7 +41,7 @@ export function UiInput(p: UiInputProps) {
   const type = p.secret ? (shown ? "text" : "password") : p.type || "text";
   const eye = t(shown ? "ui.hideValue" : "ui.showValue");
   return (
-    <div className={`ui-input${p.mono ? " ui-input-mono" : ""}${p.warn ? " ui-input-warn" : ""}`}>
+    <div className={`ui-input${p.mono ? " ui-input-mono" : ""}${p.warn ? " ui-input-warn" : ""}${p.cls ? ` ${p.cls}` : ""}`}>
       {p.lead ? <Icon name={p.lead} cls="ui-input-icon" /> : null}
       <input
         className="ui-input-field" id={p.id} type={type} value={p.value} data-ui-key={p.uiKey}

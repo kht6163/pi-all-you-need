@@ -168,7 +168,7 @@ describe("keepFocus (Stage 5.5q)", () => {
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
     // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx; mcp: 8.2c, tests/web-mcp.test.tsx)
-    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])']] /* (Stage 8.2f: ssh's is React's) */) {
+    for (const [frag, line] of [/* (Stage 8.3j: all-designs' is React's) */ ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])']] /* (Stage 8.2f: ssh's is React's) */) {
       expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
     }
   });
@@ -264,7 +264,7 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
   const app = appSource();
   // [fragment, build function, box id, open function, the line that shows it, close function, back-stack name]
   const SHEETS: [string, string, string, string, string, string][] = [
-    ["all-designs", "adBuild", "all-designs", "adOpen", 'sheetShow($("all-designs"), "all-designs", () => adClose(true));', "adClose"],
+    // (Stage 8.3j: all designs is React's, tests/web-all-designs.test.tsx)
     // (Stage 5.6b, D291: the subagents board is Running now's second tab, its pane: tests/ui-subagents-board.test.ts)
     ["running", "buildRunning", "rn-board", "openRunning", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "closeRunning"],
     // (Stage 5.8v, D321: the subagents list is the area's; a phone's sheet of it)
