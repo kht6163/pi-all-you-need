@@ -3,12 +3,13 @@
 // lock (src/server.ts newSession), and `event: worktree` says how it ended. The worktree is held up by the repository's
 // own smudge filter (git runs it when `git worktree add` checks the file out), which waits for a file the test makes:
 // meanwhile the row and /state say worktreePending, a message waits (no run in the project root), a delete waits, a
-// project delete is refused (busy); then the worktree, or a failure (the session deleted, its stream `gone`); a server
-// killed meanwhile deletes the session at its next start. Over the private sshd (tests/helpers/sshd.ts) behind a relay
+// project delete is refused (busy); then the worktree, or a failure (the session deleted, its stream `gone`) (a server
+// killed meanwhile: tests/worktree-leftover.test.ts). Over the private sshd (tests/helpers/sshd.ts) behind a relay
 // that adds network delay (tests/helpers/lag-relay.ts), what a click costs until the session can open (the POST and its
-// /state) is printed for the wave's log; times are never asserted (parallel runs).
+// /state) is printed for the wave's log (only with PIAYN_BENCH=1, Stage 7.8e); times are never asserted (parallel runs).
 // Run:
 //   bun test tests/worktree-later.test.ts
+//   PIAYN_BENCH=1 bun test tests/worktree-later.test.ts -t 'away'
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -143,33 +144,15 @@ describe("a local project whose worktree waits at its checkout", () => {
     expect([(await c.get(`/api/sessions/${id}/state`)).status, existsSync(join(root, ".piayn", "worktrees", id))]).toEqual([404, false]);
     expect(hostGit(root, ["branch", "--list", `piayn/${id}`]).trim()).toBe(`piayn/${id}`); // (the branch stays, as for any delete)
   }, 60_000);
-
-  test("a server killed while the worktree is being made: the session is deleted at its next start", async () => {
-    const home2 = join(tmp, "home-restart");
-    let s2 = await startServer({ home: home2 });
-    try {
-      const c2 = client(s2.base);
-      const { root, gate } = gatedRepo("later-kill");
-      const p = await c2.post("/api/projects", { path: root });
-      const r = await c2.post("/api/sessions", { projectId: String(p.j.id), worktree: true, background: true });
-      const id = String(r.j.id);
-      await entered(gate);
-      process.kill(s2.pid, "SIGKILL");
-      await s2.stop();
-      writeFileSync(join(gate, "fail"), ""); // (a smudge the kill left ends)
-      s2 = await startServer({ home: home2 });
-      await waitLog(s2, `session ${id}: its worktree was still being made when the server stopped; the session was deleted`);
-      const c3 = client(s2.base);
-      expect((await c3.get(`/api/sessions/${id}/state`)).status).toBe(404);
-      expect((await c3.get("/api/sessions")).j.sessions.some((s: any) => s.id === id)).toBe(false);
-    } finally { await s2.stop(); }
-  }, 60_000);
+  // (Stage 7.8e: a server killed while the worktree is being made is tests/worktree-leftover.test.ts "a server killed while git
+  // checks the worktree out")
 });
 
 /** One way of the relay's delay: a host 50 ms away (as tests/worktree-calls.test.ts). */
 const LAG_MS = 25;
 
-(sshdAvailable ? describe : describe.skip)("an SSH remote project 2 x 25 ms away: a click until the session can open", () => {
+// (Stage 7.8e: a measurement only, nothing asserted that tests/worktree-calls.test.ts does not; run with PIAYN_BENCH=1)
+(sshdAvailable && process.env.PIAYN_BENCH === "1" ? describe : describe.skip)("an SSH remote project 2 x 25 ms away: a click until the session can open", () => {
   let d: PrivateSshd, relay: LagRelay, srv: Srv, c: Client;
   afterAll(async () => { await srv?.stop(); await relay?.close(); await d?.stop(); });
 

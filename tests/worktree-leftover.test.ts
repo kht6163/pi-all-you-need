@@ -107,6 +107,7 @@ describe("a local project", () => {
     await poll("the make's folder and branch gone", () => !branches(root).includes(`piayn/${id}-2`) && !existsSync(join(root, ".piayn", "worktrees", `${id}-2`)), { ms: 20_000 });
     expect([branches(root), worktrees(root), entries(root)]).toEqual([others.map((o) => `piayn/${o}`).sort(), others.map((o) => join(root, ".piayn", "worktrees", o)).sort(), [...others].sort()]);
     expect((await client(srv.base).get(`/api/sessions/${id}/state`)).status).toBe(404);
+    expect((await client(srv.base).get("/api/sessions")).j.sessions.some((s: any) => s.id === id)).toBe(false); // (Stage 7.8e: from tests/worktree-later.test.ts)
     // (the folder too when the kill left it: git killed with the server, setpriv)
     await waitLog(srv, new RegExp(`session ${id}: what its worktree make left: removed (the folder, )?the branch piayn/${id}-2\\n`));
   }, 90_000);

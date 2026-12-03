@@ -2,8 +2,8 @@
 // the environment they are given (nothing of the server's), setpriv --pdeathsig KILL first (the program dies with the
 // server), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
 // group a dead server left), a group kill on its time limit, an abort, and when the leader exits (what it left behind),
-// its output capped. Then a stub server on this computer: push (its jail steps, Stage 6.3f), Archify, design and a
-// local project's tools run on the host. (Until Stage 7.1j it was given a fake bwrap through PIAYN_BWRAP, which nothing
+// its output capped. Then a stub server on this computer: a local project's tools run on the host (push's jail steps,
+// Archify and design on the host are asserted in their own files since Stage 7.8e). (Until Stage 7.1j it was given a fake bwrap through PIAYN_BWRAP, which nothing
 // has read since Stage 7.0c, D376.)
 // Run: bun test tests/host-launch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -17,10 +17,10 @@ import { CHROME_WRAPPER, chromeSandbox, chromeTmp, chromeWrapper, dropChromeTmp,
 import { hostArgv, hostRun, hostSpawn, pdeathArgs, SETPRIV } from "../src/host-launch.ts";
 import { reapProcessGroups } from "../src/reap.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
+import { gitIn } from "./helpers/git-remote.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { hostHomeOf, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-host-launch-");
@@ -236,79 +236,21 @@ describe("an Archify request's file, written by the server (Stage 6.3g, src/feat
   });
 });
 
-describe.skipIf(!HTTP_BACKEND)("a server's own programs and a project on the host (Stage 6.3f, D349)", () => {
-  const home = join(tmp, "home"), repo = join(tmp, "repo"), cfg = join(tmp, "gh-config"), fakeHome = join(tmp, "fake-home");
-  let s: Srv, c: Client, remote: GitHttpRemote, pid = "";
+// (Stage 7.8e: the push, Archify and design tests that were here are asserted where those features are tested —
+// tests/push-http.test.ts "a first target", tests/archify-tool.test.ts (the Chrome server's finalize), tests/design-tool.test.ts
+// "/skill:design opens it"; the server without bwrap's log lines are asserted in the bash test below)
+describe("a project on the host (Stage 6.3f, D349)", () => {
+  const home = join(tmp, "home"), repo = join(tmp, "repo");
+  let s: Srv, c: Client, pid = "";
   beforeAll(async () => {
-    for (const d of [repo, join(cfg, "fake"), fakeHome]) mkdirSync(d, { recursive: true });
-    remote = gitHttpRemote(join(tmp, "remote"));
-    remote.repo("acme/api");
-    gitIn(repo, ["init", "-q", "-b", "main"]);
-    writeFileSync(join(repo, "README"), "api\n");
-    gitIn(repo, ["add", "README"]);
-    gitIn(repo, ["commit", "-qm", "base"]);
-    gitIn(repo, ["push", "-q", remote.path("acme/api"), "main"]);
-    gitIn(repo, ["remote", "add", "origin", "https://github.com/acme/api.git"]);
-    gitIn(repo, ["checkout", "-qb", "feat"]);
-    s = await startServer({ home, env: { HOME: fakeHome, PIAYN_GH: join(ROOT, "tests", "fixtures", "fake-gh"), GH_CONFIG_DIR: cfg, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, PIAYN_PUSH_REMOTE: `http://127.0.0.1:${remote.port}/` } });
+    mkdirSync(repo, { recursive: true });
+    s = await startServer({ home });
     c = client(s.base);
-    expect((await c.post("/api/extensions", { id: "push", on: true })).status).toBe(200);
     const p = await c.post("/api/projects", { path: repo });
     expect(p.status).toBe(201);
     pid = String(p.j.id);
   }, 60_000);
-  afterAll(async () => { await s?.stop(); remote?.stop(); });
-
-  test("push: a preview (its jail steps on the host) and the push land the commit", async () => {
-    const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
-    writeFileSync(join(repo, "a.txt"), "one\n");
-    gitIn(repo, ["add", "a.txt"]);
-    gitIn(repo, ["commit", "-qm", "add a.txt"]);
-    const sha = gitIn(repo, ["rev-parse", "HEAD"]).trim();
-    const act = (body: unknown) => c.post(`/api/sessions/${id}/push`, body);
-    const t1 = await act({ action: "preview" });
-    expect(t1.j.preview?.stage).toBe("target");
-    const r = await act({ action: "preview", token: t1.j.preview.token, retype: "acme/api" });
-    expect([r.status, r.j.preview?.stage, r.j.preview?.sha]).toEqual([200, "ready", sha]);
-    const done = await act({ action: "push", token: r.j.preview.token, sha, acks: [] });
-    expect(done).toMatchObject({ status: 200, j: { ok: true, pushed: { repo: "acme/api", branch: "feat", sha, newBranch: true } } });
-    expect(gitIn(remote.path("acme/api"), ["rev-parse", "refs/heads/feat"]).trim()).toBe(sha);
-    expect(s.log()).not.toContain(FAKE_GH_TOKEN);
-  }, 60_000);
-
-  // (Stage 6.3g; the host's Chrome when it has one: this test's point is the browser check without bwrap)
-  test(`Archify: the archify tool's finalize on the host delivers${CHROME ? ", Chrome's check through the wrapper passes" : ""}; the server's HOME untouched, nothing left running`, async () => {
-    const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
-    const name = "workflow-host-20261201-100000";
-    const args = { type: "workflow", name, candidate: readFileSync(join(ROOT, "vendor", "archify", "examples", "agent-tool-call.workflow.json"), "utf8") };
-    const [t] = await runTools(c, id, `/skill:archify STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000);
-    const folder = join(home, "data", "archify", id), dir = join(folder, name);
-    expect(t.archify).toEqual({ status: CHROME ? "pass" : "skipped", type: "workflow", artifact: join(dir, `${name}.html`), gates: { validate: "pass", deliver: "pass", check: "pass", "browser-check": CHROME ? "pass" : "skipped" }, diagnostics: 0 });
-    if (CHROME) {
-      expect(JSON.parse(readFileSync(join(dir, `${name}.browser-check.json`), "utf8")).chrome).toEqual({ status: "available", executable: join(home, "data", "run", CHROME_WRAPPER) });
-      await waitLog(s, /chrome: its own sandbox (starts here|did not start here)/);
-    }
-    // (the finalize's bun and Chrome wrote to homes/archify-<id>, never the server's HOME: there only the server's own
-    // bun cache, which a push alone makes too)
-    expect(readdirSync(fakeHome).filter((n) => n !== ".bun")).toEqual([]);
-    expect(readdirSync(join(home, "homes", `archify-${id}`)).filter((n) => n.startsWith(".")).length > 0).toBe(true);
-    // nothing of the finalize (bun, Chrome) still runs in the session's folder
-    const inFolder = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readlinkSync(`/proc/${p}/cwd`).startsWith(folder); } catch { return false; } });
-    expect(inFolder()).toEqual([]);
-  }, 130_000);
-
-  // (Stage 6.3h; the host's Chrome when it has one)
-  test(`design: a saved page is checked on the host${CHROME ? " (phone and desktop pass, two screenshots)" : " (no browser: skipped)"}; the design skill's references read at its mount`, async () => {
-    expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
-    const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
-    const page = `<!doctype html><html><head><meta charset="utf-8"><title>Plans</title><style>body{margin:0;font:16px sans-serif;color:#111;background:#fff}</style></head><body><h1 data-pid="hero">Plans</h1></body></html>`;
-    const [t] = await runTools(c, id, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", title: "Plans", html: page })}`, 120_000);
-    expect([t.status, t.design?.check]).toEqual(["done", { status: CHROME ? "pass" : "skipped", errors: 0, blocked: 0, overflow: 0 }]);
-    expect(t.output).toContain(CHROME ? "Check (phone 390x844, desktop 1280x800): pass." : "Check: skipped (no browser)");
-    expect(t.images ?? 0).toBe(CHROME ? 2 : 0);
-    const [r] = await runTools(c, id, `STUB_TOOL:read ${JSON.stringify({ path: "/run/piayn/design-skill/references/design-system.md" })}`);
-    expect([r.status, String(r.output).length > 100]).toEqual(["done", true]);
-  }, 130_000);
+  afterAll(async () => { await s?.stop(); });
 
   // (Stage 6.4a, D351) every local project runs on this computer (Stage 6.5a, D353: the host mode's switch is gone)
   test("a project runs its bash, file tools, \"!cmd\" and the server's git on this computer", async () => {
@@ -332,6 +274,9 @@ describe.skipIf(!HTTP_BACKEND)("a server's own programs and a project on the hos
     expect((await c.post(`/api/sessions/${id}/shell`, { command: "readlink /proc/self/ns/pid", context: false })).status).toBe(202);
     const card = await pollState(c, id, (x) => !x.shell && (x.items ?? []).find((i: any) => i.type === "shell" && i.status === "done"), { what: "the !cmd card" });
     expect([card.code, card.output]).toEqual([0, `${readlinkSync("/proc/self/ns/pid")}\n`]);
+    // (Stage 6.4e: a server needs no bwrap: before, "bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed")
+    expect(s.log()).not.toContain("orphaned sandbox"); // (Stage 7.0c, D376: no reaper of old sandboxes any more)
+    expect(s.log()).not.toContain("warning: no /usr/bin/set"); // (Stage 6.4i: setsid and setpriv are here)
   }, 60_000);
 
   // (Stage 6.4b, D351) one pool of file helpers on this computer: PiP's own uploads and the Archify viewer too
@@ -347,21 +292,5 @@ describe.skipIf(!HTTP_BACKEND)("a server's own programs and a project on the hos
     writeFileSync(join(folder, "a.md"), "# the artifact\n");
     const v = await c.get(`/api/sessions/${id}/view?path=${encodeURIComponent(join(folder, "a.md"))}`);
     expect([v.status, v.j.text]).toEqual([200, "# the artifact\n"]);
-  }, 60_000);
-});
-
-// (Stage 6.4e, D351) the server no longer needs bwrap at all: one with none starts (before: "bubblewrap (bwrap) is not
-// usable here; refusing to run tools unsandboxed") and a project's bash runs
-describe("a server on a computer without bwrap (Stage 6.4e)", () => {
-  let s: Srv | undefined;
-  afterAll(async () => { await s?.stop(); });
-  test("starts, and a project's bash runs on this computer", async () => {
-    s = await startServer({ home: join(tmp, "no-bwrap-home"), seedProject: true });
-    const c = client(s.base);
-    const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-    const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: "readlink /proc/self/ns/pid" })}`);
-    expect([b.status, String(b.output).trim()]).toEqual(["done", readlinkSync("/proc/self/ns/pid")]);
-    expect(s.log()).not.toContain("orphaned sandbox"); // (Stage 7.0c, D376: no reaper of old sandboxes any more)
-    expect(s.log()).not.toContain("warning: no /usr/bin/set"); // (Stage 6.4i: setsid and setpriv are here)
   }, 60_000);
 });

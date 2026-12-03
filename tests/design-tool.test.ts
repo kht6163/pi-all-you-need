@@ -78,6 +78,9 @@ describe("the design tool over HTTP", () => {
     const l = (await c.get(`/api/sessions/${sid}/design`)).j;
     expect([l.designs[0].id, l.designs[0].title, l.designs[0].versions[0].origin, l.designs[0].versions[0].check?.status]).toEqual(["h-plans", "Plans", "pi", CHROME ? "pass" : "skipped"]);
     expect(existsSync(join(folderOf(sid), "work", "run"))).toBe(false); // (the run folder is emptied)
+    // the design skill's references read at its mount (Stage 6.3h, moved from tests/host-launch.test.ts in Stage 7.8e)
+    const [ref] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "/run/piayn/design-skill/references/design-system.md" })}`);
+    expect([ref.status, String(ref.output).length > 100]).toEqual(["done", true]);
     // another session has not opened it
     const other = await newSession(c, { projectId: pid });
     expect((await call(other, { action: "check", name: "plans" })).output).toBe(NOT_OPENED);
@@ -89,7 +92,7 @@ describe("the design tool over HTTP", () => {
     const again = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["tablet"] });
     expect([again.status, again.output.split("\n")[0], again.design?.action]).toEqual(["done", `Design "plans" v1:`, "check"]);
     if (CHROME) expect(again.output).toContain("Check (tablet 820x1180): pass.");
-    const fromFile = await call(sid, { action: "save", name: "from-file", htmlPath: "pages/good.html" });
+    const fromFile = await call(sid, { action: "save", name: "from-file", htmlPath: "pages/good.html", viewports: ["phone"] }); // (one viewport: what is asserted is the file read)
     expect([fromFile.status, fromFile.design?.version]).toEqual(["done", 1]);
     const bad = await call(sid, { action: "save", name: "plans", html: BAD });
     expect([bad.status, bad.design?.version, bad.design?.added]).toEqual(["done", 2, true]);
@@ -133,7 +136,7 @@ describe("the design tool over HTTP", () => {
     const blocked = await call(sid, { action: "save", name: "planned", html: GOOD });
     expect([blocked.status, String(blocked.output)]).toEqual(["error", expect.stringContaining("Plan mode is on: The design tool can change things")]);
     expect(existsSync(join(folderOf(sid), "html", "planned"))).toBe(false);
-    const checked = await call(sid, { action: "check", name: "plans", version: 1 });
+    const checked = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["phone"] }); // (one viewport: the check's outcome is not this test's)
     expect([checked.status, checked.design?.action]).toEqual(["done", "check"]);
     expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
   }, 120000);
@@ -151,7 +154,7 @@ describe("the design tool over HTTP", () => {
     expect(String(sys.output)).toStartWith("Design system (.pi/design/): 1 tokens; modes: default, dark.");
     expect(String(sys.output)).toContain("- tokens.json color.bg: a color is");
     expect(String(sys.output)).toContain("- --color-text (color) #111111 [dark: #eeeeee]");
-    const saved = await call(sid, { action: "save", name: "themed", html: linked });
+    const saved = await call(sid, { action: "save", name: "themed", html: linked, viewports: ["phone"] }); // (one viewport, as above)
     expect([saved.status, String(saved.output).split("\n")[0]]).toEqual(["done", expect.stringContaining("ds/tokens.css: the design system's 1 tokens put in (1 errors in the system: call action system).")]);
     const html = readFileSync(join(folderOf(sid), "html", "themed", "v1.html"), "utf8");
     expect(html).toContain('<style data-ds="tokens">\n/* piayn design system: .pi/design/ (generated) */\n\n:root {\n  --color-text: #111111;\n}\n\n[data-theme="dark"] {\n  --color-text: #eeeeee;\n}');

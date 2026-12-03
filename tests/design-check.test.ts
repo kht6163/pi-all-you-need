@@ -91,31 +91,43 @@ describe("the runner", () => {
   // (Stage 5.8f) each run gets its own temp folder (Chrome's profile and its singleton folder go there) and HOME, as
   // designRunEnv gives a run on the host; `left` is what a run left in the temp folder, the processes whose command
   // line names it and what the folder holds after 500 ms more
-  const runner = (page: string, env: Record<string, string>) => {
+  // (Stage 7.8e: a run is asynchronous, so a test's runs go at once)
+  const runner = async (page: string, env: Record<string, string>) => {
     const dir = join(tmp, `r${Math.random().toString(36).slice(2)}`), t = join(dir, "tmp");
     mkdirSync(t, { recursive: true });
     mkdirSync(join(dir, "home"));
     writeFileSync(join(dir, "page.html"), withCheckCsp(page));
-    const r = Bun.spawnSync(["/usr/local/bin/bun", RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844,1280x800"], { env: { PATH: "/usr/bin:/bin", TMPDIR: t, HOME: join(dir, "home"), ...env } });
+    const p = Bun.spawn(["/usr/local/bin/bun", RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844,1280x800"], { env: { PATH: "/usr/bin:/bin", TMPDIR: t, HOME: join(dir, "home"), ...env }, stdout: "pipe", stderr: "ignore" });
+    const stdout = await new Response(p.stdout).text();
+    await p.exited;
     const procs = readdirSync("/proc").filter((p) => /^\d+$/.test(p) && (() => { try { return readFileSync(`/proc/${p}/cmdline`, "utf8").includes(t); } catch { return false; } })());
     const left = async () => ({ procs, files: readdirSync(t), later: (await Bun.sleep(500), readdirSync(t)) });
-    return { dir, out: JSON.parse(r.stdout.toString()), left };
+    return { dir, out: JSON.parse(stdout), left };
   };
   const clean = { procs: [], files: [], later: [] };
-  test("no browser: skipped", () => {
-    expect(runner("<p>x</p>", {}).out).toEqual({ status: "skipped", reason: "no browser", viewports: [] });
+  test("no browser: skipped", async () => {
+    expect((await runner("<p>x</p>", {})).out).toEqual({ status: "skipped", reason: "no browser", viewports: [] });
   });
   // (Stage 5.8f) and leaves nothing in its temp folder: it waits for every Chrome process to end before it removes the
   // profile (it killed the browser process alone and removed it at once, and Chrome's other processes then wrote Default/
   // and the singleton folder stayed: two piayn-design-check-* and two .com.google.Chrome.* folders in /tmp per run here)
-  test.skipIf(!chrome)("a clean page passes with two screenshots; a broken one fails with each item; no Chrome process or file is left", async () => {
+  // (Stage 6.3h, review; merged here in Stage 7.8e) what a page may use without a request: a blob: image and a blob:
+  // worker still pass (the browser's request filter lets them be)
+  test.skipIf(!chrome)("a clean page passes with two screenshots, one with a blob: image and worker too; a broken one fails with each item; no Chrome process or file is left", async () => {
     const env = { DESIGN_CHROME: join(chrome ?? "", "chrome"), DESIGN_CHROME_NO_SANDBOX: "1" };
-    const ok = runner(`<!doctype html><html><head><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="a">Hi</h1></body></html>`, env);
+    const [ok, badRun, withBlobs] = await Promise.all([
+      runner(`<!doctype html><html><head><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="a">Hi</h1></body></html>`, env),
+      runner(`<!doctype html><html><head><style>.w{width:900px}</style></head><body><p data-pid="d">a</p><p data-pid="d" style="color:#ddd">b</p><div class="w">w</div><script>fetch("https://example.com/").catch(()=>{});throw new Error("boom")</script></body></html>`, env),
+      runner(`<!doctype html><html><head><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="a">Hi</h1><img id="i" alt=""><script>
+      const svg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#123"/></svg>'], { type: "image/svg+xml" });
+      const i = document.getElementById("i"); i.onerror = () => console.error("blob image failed"); i.src = URL.createObjectURL(svg);
+      const w = new Worker(URL.createObjectURL(new Blob(["postMessage(1)"], { type: "text/javascript" }))); w.onerror = () => console.error("blob worker failed");
+    </script></body></html>`, env),
+    ]);
     expect([ok.out.status, ok.out.viewports.map((v: any) => v.shot), ok.out.viewports[0].pids]).toEqual(["pass", ["390x844.png", "1280x800.png"], 1]);
     expect(readFileSync(join(ok.dir, "out", "390x844.png")).subarray(1, 4).toString()).toBe("PNG");
-    expect(await ok.left()).toEqual(clean);
-    const badRun = runner(`<!doctype html><html><head><style>.w{width:900px}</style></head><body><p data-pid="d">a</p><p data-pid="d" style="color:#ddd">b</p><div class="w">w</div><script>fetch("https://example.com/").catch(()=>{});throw new Error("boom")</script></body></html>`, env);
-    expect(await badRun.left()).toEqual(clean);
+    expect([withBlobs.out.status, withBlobs.out.viewports.map((v: any) => [v.errors, v.blocked])]).toEqual(["pass", [[[], []], [[], []]]]);
+    expect(await Promise.all([ok.left(), badRun.left(), withBlobs.left()])).toEqual([clean, clean, clean]);
     const bad = badRun.out;
     const phone = bad.viewports[0];
     expect([bad.status, phone.errors[0], phone.blocked.length, phone.overflow, phone.duplicatePids, phone.lowContrast]).toEqual(["fail", expect.stringContaining("uncaught: Error: boom"), 1, ["div.w (right edge 908 px)"], ["d"], 1]);
@@ -133,51 +145,46 @@ describe("the runner", () => {
       mkdirSync(secretDir, { recursive: true });
       writeFileSync(join(secretDir, "s.html"), `<p data-pid="s1">a</p><p data-pid="s2">b</p><p data-pid="s3">c</p><p data-pid="s4">d</p>`);
       const env = { DESIGN_CHROME: join(chrome ?? "", "chrome"), DESIGN_CHROME_NO_SANDBOX: "1" };
-      const r = runner(`<!doctype html><html><body><h1 data-pid="a">x</h1><script>window.open("http://127.0.0.1:${srv.port}/popup"); location.href = "file://${join(secretDir, "s.html")}";</script></body></html>`, env);
+      writeFileSync(join(secretDir, "s.js"), "console.error('LEAKED-JS')");
+      Bun.spawnSync(["cp", join(import.meta.dir, "..", "public", "icon-192.png"), join(secretDir, "s.png")]);
+      const [r, sub, blob] = await Promise.all([
+        runner(`<!doctype html><html><body><h1 data-pid="a">x</h1><script>window.open("http://127.0.0.1:${srv.port}/popup"); location.href = "file://${join(secretDir, "s.html")}";</script></body></html>`, env),
+        // text before the first element puts the CSP <meta> in the body, where Chrome ignores it: a file's image and
+        // script are still refused (Fetch); a blob: document the page opens in its own frame is not measured
+        runner(`lead text<img src="file://${join(secretDir, "s.png")}" onload="console.error('LEAKED-IMG')"><script src="file://${join(secretDir, "s.js")}"></script>`, env),
+        runner(`<p data-pid="a">x</p><script>location.href = URL.createObjectURL(new Blob(['<p data-pid="b1">1</p><p data-pid="b2">2</p><img src="file://${join(secretDir, "s.png")}">'], { type: "text/html" }));</script>`, env),
+      ]);
       const phone = r.out.viewports[0];
       // (measured: the page or Chrome's error page, never the secret page's four)
       expect([r.out.status, phone.pids === 4, phone.blocked.some((b: string) => b.includes("s.html"))]).toEqual(["fail", false, true]);
       expect(phone.shot).toBeUndefined(); // (the page went away from itself: no measurement, no screenshot)
       expect(phone.blocked).toContain("the page went away from itself (file:)"); // (Chrome's error page for that file's URL)
       expect(hits).toEqual([]);
-      expect(await r.left()).toEqual(clean);
-      // text before the first element puts the CSP <meta> in the body, where Chrome ignores it: a file's image and
-      // script are still refused (Fetch); a blob: document the page opens in its own frame is not measured
-      writeFileSync(join(secretDir, "s.js"), "console.error('LEAKED-JS')");
-      Bun.spawnSync(["cp", join(import.meta.dir, "..", "public", "icon-192.png"), join(secretDir, "s.png")]);
-      const sub = runner(`lead text<img src="file://${join(secretDir, "s.png")}" onload="console.error('LEAKED-IMG')"><script src="file://${join(secretDir, "s.js")}"></script>`, env);
       const all = JSON.stringify(sub.out);
       expect([all.includes("LEAKED"), sub.out.viewports[0].blocked.some((b: string) => b.includes("s.png")), sub.out.status]).toEqual([false, true, "fail"]);
-      const blob = runner(`<p data-pid="a">x</p><script>location.href = URL.createObjectURL(new Blob(['<p data-pid="b1">1</p><p data-pid="b2">2</p><img src="file://${join(secretDir, "s.png")}">'], { type: "text/html" }));</script>`, env);
       expect([blob.out.status, blob.out.viewports[0].shot, blob.out.viewports[0].blocked.includes("the page went away from itself (blob:)")]).toEqual(["fail", undefined, true]);
-      expect(await sub.left()).toEqual(clean);
-      expect(await blob.left()).toEqual(clean);
+      expect(await Promise.all([r.left(), sub.left(), blob.left()])).toEqual([clean, clean, clean]);
     } finally { srv.stop(true); }
-  }, 60000);
-
-  // (Stage 6.3h, review) what a page may use without a request: a blob: image and a blob: worker still pass
-  test.skipIf(!chrome)("a page that draws a blob: image and runs a blob: worker passes (the browser's request filter lets them be)", () => {
-    const env = { DESIGN_CHROME: join(chrome ?? "", "chrome"), DESIGN_CHROME_NO_SANDBOX: "1" };
-    const ok = runner(`<!doctype html><html><head><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="a">Hi</h1><img id="i" alt=""><script>
-      const svg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#123"/></svg>'], { type: "image/svg+xml" });
-      const i = document.getElementById("i"); i.onerror = () => console.error("blob image failed"); i.src = URL.createObjectURL(svg);
-      const w = new Worker(URL.createObjectURL(new Blob(["postMessage(1)"], { type: "text/javascript" }))); w.onerror = () => console.error("blob worker failed");
-    </script></body></html>`, env);
-    expect([ok.out.status, ok.out.viewports.map((v: any) => [v.errors, v.blocked])]).toEqual(["pass", [[[], []], [[], []]]]);
   }, 60000);
 
   // (Stage 6.3h) the launcher kills the runner's group on the check's time limit: Chrome, in a group of its own, goes with
   // it by its parent-death signal (the server's wrapper)
-  test.skipIf(!chrome)("killed by the launcher on its time limit, the runner takes its Chrome along (the wrapper's parent-death signal)", async () => {
+  test.skipIf(!chrome)("killed by the launcher, the runner takes its Chrome along (the wrapper's parent-death signal)", async () => {
     const dir = join(tmp, "killed"), t = chromeTmp("designtest");
     mkdirSync(join(dir, "home"), { recursive: true });
     mkdirSync(join(tmp, "run"), { recursive: true });
     writeFileSync(join(dir, "page.html"), withCheckCsp("<p>slow</p><script>for (;;) {}</script>"));
     try {
       const wrapper = chromeWrapper(join(tmp, "run"), join(chrome ?? "", "chrome"));
-      const r = await hostRun({ argv: [process.execPath, RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844"], env: designRunEnv(join(dir, "home"), t, { path: wrapper, sandbox: true }), cwd: dir, pgids: join(tmp, "pgids"), tag: "design", timeoutMs: 4000, maxBytes: 65536 });
-      expect([r.code, r.timedOut]).toEqual([null, true]);
       const named = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p) && (() => { try { return readFileSync(`/proc/${p}/cmdline`, "utf8").includes(t); } catch { return false; } })());
+      // (Stage 7.8e: the time limit is the moment a Chrome runs on the page, not a fixed 4 s: the run is killed as a
+      // time limit kills it, its group — an abort, tests/host-launch.test.ts "a time limit and an abort kill the whole group")
+      const ac = new AbortController();
+      const run = hostRun({ argv: [process.execPath, RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844"], env: designRunEnv(join(dir, "home"), t, { path: wrapper, sandbox: true }), cwd: dir, pgids: join(tmp, "pgids"), tag: "design", timeoutMs: 20_000, maxBytes: 65536, signal: ac.signal });
+      await poll("a Chrome on the page", () => named().length > 1, { ms: 15_000 });
+      ac.abort();
+      const r = await run;
+      expect([r.code, r.timedOut]).toEqual([null, false]);
       await poll("no process names the run's TMPDIR", () => named().length === 0, { ms: 5000, last: named });
     } finally { rmSync(t, { recursive: true, force: true }); }
   }, 30000);

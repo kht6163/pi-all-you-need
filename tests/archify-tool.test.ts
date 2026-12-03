@@ -12,13 +12,14 @@
 // server has none, so its finalizes skip the browser check, about 3.5 s each: they deliver, their status "skipped",
 // the item an error).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { archifyCall, finalizeOutput } from "../src/archify-tool.ts";
+import { CHROME_WRAPPER } from "../src/host-chrome.ts";
 import { maskClip, registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, stubTools, waitReply } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-archify-tool-");
@@ -123,6 +124,18 @@ describe("the archify tool over HTTP", () => {
     expect(t.output).toContain("Receipt:\n{");
     expect(readFileSync(join(dir, "candidate.json"), "utf8")).toBe(readFileSync(EXAMPLE, "utf8"));
     expect(readFileSync(artifact, "utf8")).toContain("<html");
+    // (Stage 6.3g, moved from tests/host-launch.test.ts in Stage 7.8e) the finalize ran on the host: Chrome's check
+    // through the server's wrapper; its bun and Chrome wrote to homes/archify-<id>, never the server's HOME (there only
+    // the server's own bun cache); nothing of it (bun, Chrome) still runs in the session's folder
+    if (CHROME) {
+      expect(JSON.parse(readFileSync(join(dir, "workflow-demo-20261025-120000.browser-check.json"), "utf8")).chrome).toEqual({ status: "available", executable: join(tmp, "home-chrome", "data", "run", CHROME_WRAPPER) });
+      await waitLog(sc!, /chrome: its own sandbox (starts here|did not start here)/);
+    }
+    expect(existsSync(join(tmp, "fake-home")) ? readdirSync(join(tmp, "fake-home")).filter((n) => n !== ".bun") : []).toEqual([]);
+    expect(readdirSync(join(tmp, "home-chrome", "homes", `archify-${csid}`)).some((n) => n.startsWith("."))).toBe(true);
+    const folder = join(tmp, "home-chrome", "data", "archify", csid);
+    const inFolder = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readlinkSync(`/proc/${p}/cwd`).startsWith(folder); } catch { return false; } });
+    expect(inFolder()).toEqual([]);
   }, 130000);
 
   // (no Chrome on this server: a candidate that passes delivers with every gate but the browser check's, DELIVERED)
@@ -136,20 +149,24 @@ describe("the archify tool over HTTP", () => {
     expect([fixed.archify?.status, fixed.archify?.gates, fixed.archify?.artifact]).toEqual(["skipped", DELIVERED, join(folder, "fix-me", "fix-me.html")]);
     const again = await call({ type: "workflow", name: "fix-me" }); // (the stored candidate)
     expect([again.archify?.status, again.archify?.gates]).toEqual(["skipped", DELIVERED]);
+    // (Stage 7.8e: the files read by candidatePath hold a broken candidate — what is asserted is the file read and
+    // stored as candidate.json, and a broken one finalizes faster than one that delivers)
+    const BROKEN = '{"meta":{"from":"a file"}}';
     mkdirSync(join(P, "docs"), { recursive: true });
-    writeFileSync(join(P, "docs", "flow.json"), readFileSync(EXAMPLE));
+    writeFileSync(join(P, "docs", "flow.json"), BROKEN);
     const other = await call({ type: "workflow", name: "from-docs", candidatePath: join(P, "docs", "flow.json") });
-    expect([other.archify?.gates, other.archify?.artifact]).toEqual([DELIVERED, join(folder, "from-docs", "from-docs.html")]);
-    expect(readFileSync(join(folder, "from-docs", "candidate.json"), "utf8")).toBe(readFileSync(EXAMPLE, "utf8"));
+    expect([other.status, String(other.output).split(" (")[0]]).toEqual(["error", "finalize workflow: fail"]);
+    expect(readFileSync(join(folder, "from-docs", "candidate.json"), "utf8")).toBe(BROKEN);
     // a file outside the project: the session's file tools read it (Stage 6.4a, D351: not confined), and so does the tool
     mkdirSync(OUT, { recursive: true });
-    writeFileSync(join(OUT, "flow.json"), readFileSync(EXAMPLE));
+    writeFileSync(join(OUT, "flow.json"), BROKEN.replace("a file", "outside"));
     const out = await call({ type: "workflow", name: "from-out", candidatePath: join(OUT, "flow.json") });
-    expect([out.archify?.gates, out.archify?.artifact]).toEqual([DELIVERED, join(folder, "from-out", "from-out.html")]);
+    expect([out.status, String(out.output).split(" (")[0]]).toEqual(["error", "finalize workflow: fail"]);
+    expect(readFileSync(join(folder, "from-out", "candidate.json"), "utf8")).toBe(BROKEN.replace("a file", "outside"));
     const missing = await call({ type: "workflow", name: "from-gone", candidatePath: join(OUT, "gone.json") });
     expect([missing.status, String(missing.output).slice(0, 40)]).toEqual(["error", "Not run: candidatePath could not be read"]);
     // repoRoot: a folder of the project (bound read-only for the evidence check); one outside it is refused
-    const repo = await call({ type: "workflow", name: "with-repo", candidate: readFileSync(EXAMPLE, "utf8"), repoRoot: P });
+    const repo = await call({ type: "workflow", name: "with-repo", candidate: BROKEN, repoRoot: P });
     expect(String(repo.output)).toStartWith("finalize workflow: ");
     const far = await call({ type: "workflow", name: "far", candidate: "{}", repoRoot: OUT });
     expect([far.status, far.output]).toEqual(["error", "Not run: repoRoot is an absolute path of a folder inside the project."]);
