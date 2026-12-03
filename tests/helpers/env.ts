@@ -42,7 +42,18 @@ export function cleanEnv() {
   for (const k of Object.keys(process.env)) if (/^GH_|^GITHUB_TOKEN$/.test(k)) delete process.env[k];
   // (Stage 6.4t, D352) Pi's folder as the caller's shell names it: a server reads its files for the masking
   delete process.env.PI_CODING_AGENT_DIR;
+  // (Stage 7.8a, D408) the stub model answers at once (STUB_FAST): an in-process agent's too
+  Object.assign(process.env, STUB_FAST);
 }
+
+/**
+ * (Stage 7.8a, D408) The stub model's speed in every test unless the test gives its own: 0 tokens a second, every chunk
+ * on its own microtask (the faux provider's unpaced stream; src/models.ts createStubModels, whose own default is 400 for
+ * a PIAYN_STUB=1 run by hand). A test that watches an answer stream names a speed (PIAYN_STUB_TPS) or holds the answer
+ * open with a gate (tests/helpers/gate.ts g.hold). cleanEnv sets it in the test process; serverEnv gives it to every
+ * test server.
+ */
+export const STUB_FAST = { PIAYN_STUB_TPS: "0" } as const;
 
 /**
  * Unique fractional suffix for marker sleeps ("sleep 71.<TAG>") so concurrent test runs never count each other's: this

@@ -66,7 +66,7 @@ const reportOn = (sid: string, cl: Client = c, id = pip) => until(id, (st) => re
 /** A session working on a long answer (STUB_LONG:n, or a held one: a gate's .hold), read by PiP. */
 async function busyRead(n: number | string = 3000, cl: Client = c, id = pip) {
   const t = await newSession(cl);
-  await send(cl, t, typeof n === "string" ? n : `STUB_LONG:${n}`);
+  await send(cl, t, typeof n === "string" ? n : `STUB_LONG:${n}@400`);
   await until(t, (s) => s.busy && s, 15_000, cl);
   await call("session_read", { session: t }, cl, id);
   return t;
@@ -448,37 +448,37 @@ describe("over HTTP (stub server)", () => {
   test("follow (busy: a report when the run ends; idle: the last answer now), stop, archive", async () => {
     await ensurePip();
     const e = await newSession(c);
-    await send(c, e, "STUB_LONG:300");
+    await send(c, e, "STUB_LONG:300@400");
     await until(e, (s) => s.busy && s);
     // follow needs a read; then a report when the run ends
     expect((await call("session_follow", { session: e })).output).toContain("first: read it with session_read");
     await call("session_read", { session: e });
     const before = reports(await state(pip)).length;
-    expect((await call("session_follow", { session: e })).output).toStartWith(`Following “STUB_LONG:300” (#${e}); a report comes back when its run ends.`);
+    expect((await call("session_follow", { session: e })).output).toStartWith(`Following “STUB_LONG:300@400” (#${e}); a report comes back when its run ends.`);
     const ps = await until(pip, (s) => !s.busy && reports(s).length > before && s, 20_000);
     expect(reports(ps).at(-1)).toMatchObject({ reports: [{ sessionId: e, status: "finished" }] });
     expect(reports(ps).at(-1).text).toContain("finished its run:\n<session-output>\nw1 w2 w3");
     // idle: its last answer at once
-    expect((await call("session_follow", { session: e })).output).toStartWith(`“STUB_LONG:300” (#${e}) is idle. Its last answer:\n<session-output>\nw1 w2`);
+    expect((await call("session_follow", { session: e })).output).toStartWith(`“STUB_LONG:300@400” (#${e}) is idle. Its last answer:\n<session-output>\nw1 w2`);
     // stop: a running session
-    await send(c, e, "STUB_LONG:3000");
+    await send(c, e, "STUB_LONG:3000@400");
     await until(e, (s) => s.busy && s);
     // (Stage 5.0d, D263) what waits in its queue is held for the user, not withdrawn
     expect((await c.post(`/api/sessions/${e}/messages`, { text: "kept for later", whenBusy: "followUp" })).status).toBe(202);
     const stop = await call("session_stop", { session: e });
-    expect(stop.output).toStartWith(`Stopped “STUB_LONG:300” (#${e}).\n#${e} now: idle, 1 held for the user.`);
+    expect(stop.output).toStartWith(`Stopped “STUB_LONG:300@400” (#${e}).\n#${e} now: idle, 1 held for the user.`);
     expect([(await state(e)).busy, (await state(e)).held?.map((h: any) => h.text)]).toEqual([false, ["kept for later"]]);
     expect((await c.call(`/api/sessions/${e}/held/${(await state(e)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ dropped: true });
     // a target stopped by a person while PiP's message waited in its queue (Stage 5.3d: held, so it says so; the follow
     // goes on, tested at the end: a report more here would slow the tests after it, 5.0q), and one deleted while followed
     const [x, y] = [await busyRead(), await busyRead()];
-    expect((await call("session_send", { session: x, message: "after that" })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${x})`);
-    expect((await call("session_follow", { session: y })).output).toStartWith(`Following “STUB_LONG:3000” (#${y})`);
+    expect((await call("session_send", { session: x, message: "after that" })).output).toStartWith(`Sent to “STUB_LONG:3000@400” (#${x})`);
+    expect((await call("session_follow", { session: y })).output).toStartWith(`Following “STUB_LONG:3000@400” (#${y})`);
     expect((await c.post(`/api/sessions/${x}/abort`, {})).j.held).toBe(1);
     expect((await c.post(`/api/sessions/${y}/delete`, {})).status).toBe(200);
     const [rx, ry] = [await reportOn(x), await reportOn(y)];
-    expect([rx.status, rx.text.includes(`${REPORT_HEAD}“STUB_LONG:3000” (#${x}) was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`)]).toEqual(["stopped", true]);
-    expect([ry.status, ry.text.includes(`${REPORT_HEAD}“STUB_LONG:3000” (#${y}) is gone (deleted).`)]).toEqual(["gone", true]);
+    expect([rx.status, rx.text.includes(`${REPORT_HEAD}“STUB_LONG:3000@400” (#${x}) was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`)]).toEqual(["stopped", true]);
+    expect([ry.status, ry.text.includes(`${REPORT_HEAD}“STUB_LONG:3000@400” (#${y}) is gone (deleted).`)]).toEqual(["gone", true]);
     // archive needs a look (a session never read); bringing back does not
     const f = await newSession(c);
     await send(c, f, "archive me");
@@ -497,7 +497,7 @@ describe("over HTTP (stub server)", () => {
   test("a run that fails with no answer of its own: the follow reports the failure, not the answer before; idle too", async () => {
     await ensurePip();
     const z = await newSession(c);
-    await send(c, z, "STUB_LONG:300");
+    await send(c, z, "STUB_LONG:300@400");
     await until(z, (s) => s.busy && s);
     const fail = `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 86_400_000, status: 400, text: "400 invalid_request_error: the stub refuses" })}`;
     expect((await c.post(`/api/sessions/${z}/messages`, { text: fail, whenBusy: "followUp" })).status).toBe(202);
@@ -506,7 +506,7 @@ describe("over HTTP (stub server)", () => {
     const r = await reportOn(z);
     expect([r.status, r.text.includes(`(#${z}) failed: `), r.text.includes("the stub refuses"), r.text.includes("w1 w2")]).toEqual(["failed", true, true, false]);
     const idle = (await call("session_follow", { session: z })).output;
-    expect(idle).toStartWith(`“STUB_LONG:300” (#${z}) is idle. Its last run failed: `);
+    expect(idle).toStartWith(`“STUB_LONG:300@400” (#${z}) is idle. Its last run failed: `);
     expect([idle.includes("the stub refuses"), idle.includes("w1 w2")]).toEqual([true, false]);
   }, 40_000);
 
@@ -668,11 +668,11 @@ describe("over HTTP (stub server)", () => {
   // (Stage 5.3d) the follow went on after a person's Stop held PiP's message only in the subagents' copy of the wait
   test("(5.3d) PiP's message held by a person's Stop: PiP hears it waits there, then gets the answer once the person sends it, or hears it was withdrawn", async () => {
     await ensurePip();
-    const waits = (t: string) => `${REPORT_HEAD}“STUB_LONG:3000” (#${t}) was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`;
+    const waits = (t: string) => `${REPORT_HEAD}“STUB_LONG:3000@400” (#${t}) was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`;
     const nth = async (t: string, n: number) => (await until(pip, (st) => reportsOn(st, t).length >= n && reportsOn(st, t), 20_000))[n - 1];
     const holdOne = async (message: string) => {
       const t = await busyRead();
-      expect((await call("session_send", { session: t, message })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${t})`);
+      expect((await call("session_send", { session: t, message })).output).toStartWith(`Sent to “STUB_LONG:3000@400” (#${t})`);
       expect((await c.post(`/api/sessions/${t}/abort`, {})).j.held).toBe(1);
       expect(await nth(t, 1)).toMatchObject({ status: "stopped", text: waits(t) });
       await until(t, (s) => !s.busy && s.held?.length === 1);
@@ -685,7 +685,7 @@ describe("over HTTP (stub server)", () => {
     // dropped: PiP hears it was withdrawn
     const u = await holdOne("dropped later");
     expect((await c.call(`/api/sessions/${u}/held/${(await state(u)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ dropped: true });
-    expect(await nth(u, 2)).toMatchObject({ status: "stopped", text: `${REPORT_HEAD}“STUB_LONG:3000” (#${u}) was stopped by the user, who withdrew your message.` });
+    expect(await nth(u, 2)).toMatchObject({ status: "stopped", text: `${REPORT_HEAD}“STUB_LONG:3000@400” (#${u}) was stopped by the user, who withdrew your message.` });
     await until(pip, (s) => !s.busy && s);
   }, 60_000);
   // (Stage 6.1k, D342) a person's Interrupt in the session takes PiP's queued message out of the queue and queues it again
@@ -694,7 +694,7 @@ describe("over HTTP (stub server)", () => {
   test("(6.1k) PiP's message moved by a person's Interrupt: PiP gets its answer, not \"stopped\"", async () => {
     await ensurePip();
     const t = await busyRead();
-    expect((await call("session_send", { session: t, message: "moved for later" })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${t})`);
+    expect((await call("session_send", { session: t, message: "moved for later" })).output).toStartWith(`Sent to “STUB_LONG:3000@400” (#${t})`);
     await until(t, (s) => s.items.some((i: any) => i.queued));
     expect((await c.post(`/api/sessions/${t}/messages`, { text: "the person's interrupt", whenBusy: "interrupt" })).status).toBe(202);
     const got = await until(pip, (st) => reportsOn(st, t).length >= 1 && reportsOn(st, t), 20_000);
@@ -748,7 +748,7 @@ describe("a second server: a restart, the caps", () => {
     c2 = client(s2.base);
     p2 = String((await c2.post("/api/pip/open", {})).j.id);
     const t = await newSession(c2);
-    await send(c2, t, "STUB_LONG:400");
+    await send(c2, t, "STUB_LONG:400@400");
     await until(t, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live), 15_000, c2);
     await call("session_read", { session: t }, c2, p2);
     expect((await call("session_follow", { session: t }, c2, p2)).output).toStartWith("Following ");

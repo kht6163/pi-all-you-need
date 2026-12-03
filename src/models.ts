@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { modelsJsonPath, providerKeyPath } from "./home.ts";
 import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, StreamingPrefix, registerSecret } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { createFauxCore, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { calculateCost, createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
@@ -568,6 +568,8 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //   "STUB_CALLS:<json [[name, args], ...]>" -> one answer that calls several tools at once (Stage 3.2h: subagents spawned together)
 //   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
 //   "STUB_LONG:<n>"    -> streams n numbered words (paced)
+//   "STUB_LONG:<n>@<tps>" -> (Stage 7.8a, D408) the same words at <tps> tokens a second whatever PIAYN_STUB_TPS says: a
+//                         test that watches an answer stream names its speed (the tests' default is 0, at once)
 //   "STUB_HOLD:<absolute path>" -> (Stage 5.4a) streams STUB_HOLD_HEAD, then waits until that file exists (a test makes it:
 //                         tests/helpers/gate.ts) or the request is stopped, then " released" and ends: a run a test
 //                         holds open by a flag instead of a clock (a slow PIAYN_STUB_TPS); the file stays, so a rerun
@@ -687,7 +689,7 @@ function stubReply(context: any, options?: any) {
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
   const fail = /^STUB_FAIL:([\s\S]+)$/.exec(input.trim());
   if (fail) return fauxAssistantMessage([], { stopReason: "error", errorMessage: fail[1] });
-  const long = /^STUB_LONG:(\d+)$/.exec(input.trim());
+  const long = /^STUB_LONG:(\d+)(?:@\d+)?$/.exec(input.trim());
   if (long) return fauxAssistantMessage(Array.from({ length: Number(long[1]) }, (_, i) => `w${i + 1}`).join(" "));
   if (input.trim() === "STUB_CWD") { // the cwd section in effect: the system prompt's, unless a later patch changed it
     const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.cwd ?? ""}`)];
@@ -813,6 +815,16 @@ export function stubThinkingOn<M extends object>(models: M): M {
   });
 }
 
+/** (Stage 7.8a, D408) The speed a "STUB_LONG:<n>@<tps>" request names (its last message, a node's brief without the
+ * server's line), or undefined: the request streams at PIAYN_STUB_TPS. */
+function stubPaceOf(context: any): number | undefined {
+  const msgs = (context?.messages ?? []).filter((m: any) => m?.role !== "system");
+  const last = msgs[msgs.length - 1];
+  if (last?.role !== "user") return undefined;
+  const m = /^STUB_LONG:\d+@(\d+)$/.exec(textOfMsg(last).replace(NODE_FOOTER, "").trim());
+  return m ? Number(m[1]) : undefined;
+}
+
 /** (Stage 5.4a) The file a "STUB_HOLD:<absolute path>" request waits for (its last message, a node's brief without the
  * server's line), or undefined: the request is no hold. */
 function stubHoldOf(context: any): string | undefined {
@@ -877,7 +889,16 @@ function stubHoldStream(model: any, flag: string, options: any) {
  */
 export function createStubModels<M extends { setProvider(p: any): void }>(registry?: M): M {
   const tps = Number(process.env.PIAYN_STUB_TPS ?? 400);
-  const faux = fauxProvider({ provider: STUB_PROVIDER, models: [{ id: "stub", reasoning: true, contextWindow: 200000, maxTokens: 8000 }], tokensPerSecond: tps, tokenSize: { min: 3, max: 6 } });
+  const models = [{ id: "stub", reasoning: true, contextWindow: 200000, maxTokens: 8000 }];
+  const faux = fauxProvider({ provider: STUB_PROVIDER, models, tokensPerSecond: tps, tokenSize: { min: 3, max: 6 } });
+  // (Stage 7.8a) a "STUB_LONG:<n>@<tps>" request streams from a core of its own speed (the same api and provider, so its
+  // answer is stored as the stub's)
+  const paced = new Map<number, ReturnType<typeof createFauxCore>>();
+  const pacedCore = (speed: number) => {
+    let core = paced.get(speed);
+    if (!core) paced.set(speed, core = createFauxCore({ api: faux.api, provider: STUB_PROVIDER, models, tokensPerSecond: speed, tokenSize: { min: 3, max: 6 } }));
+    return core;
+  };
   registerSecret(process.env.PIAYN_STUB_SECRET, "PIAYN_STUB_SECRET");
   const reg: any = registry ?? createModels();
   reg.setProvider(faux.provider as any);
@@ -890,6 +911,12 @@ export function createStubModels<M extends { setProvider(p: any): void }>(regist
           // (Stage 5.4a, STUB_HOLD) is its own stream
           const hold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubHoldOf(context) : undefined;
           if (hold) return stubHoldStream(model, hold, rest[0]);
+          const pace = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubPaceOf(context) : undefined;
+          if (pace !== undefined) {
+            const core = pacedCore(pace);
+            core.appendResponses([(ctx: any, options: any) => stubReply(ctx, options)]);
+            return core.streamSimple(model, context, rest[0]);
+          }
           if (model?.provider === STUB_PROVIDER) faux.appendResponses([(ctx: any, options: any) => stubReply(ctx, options)]);
           return target[prop](model, context, ...rest);
         };

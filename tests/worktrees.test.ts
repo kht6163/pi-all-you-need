@@ -330,7 +330,7 @@ describe.skipIf(!hasGit)("per-session worktrees over HTTP", () => {
     sid2 = String(r.j.id);
     expect(existsSync(join(wtPath(sid2), "made.txt"))).toBe(false); // session 1's new file came after
     expect(existsSync(join(wtPath(sid2), ".piayn"))).toBe(false); // the uploads and other worktrees are not copied
-    expect((await c.post(`/api/sessions/${sid2}/messages`, { text: "STUB_LONG:400" })).status).toBe(202);
+    expect((await c.post(`/api/sessions/${sid2}/messages`, { text: "STUB_LONG:400@400" })).status).toBe(202);
     let busy = false;
     for (let i = 0; i < 100 && !busy; i++) { busy = (await c.get(`/api/sessions/${sid2}/state`)).j.busy; if (!busy) await Bun.sleep(20); }
     expect(busy).toBe(true);

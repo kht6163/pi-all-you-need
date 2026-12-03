@@ -140,14 +140,14 @@ describe("summarize: speed on the answer and on the working line", () => {
 });
 
 describe("the stub model: a real run stores the timing", () => {
-  test("a stored pi.assistant entry has piaynTiming; the state shows its speed", async () => {
+  test("a stored pi.assistant entry has piaynTiming; the state shows its speed; STUB_LONG:<n>@<tps> is paced, without a speed at once (Stage 7.8a)", async () => {
     const dir = join(tmp, "run");
     mkdirSync(dir, { recursive: true });
     const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {} });
     agent.harness.resume();
     try {
       const c: any = await A.createSession(agent, dir);
-      await A.sendMessage(c, "STUB_LONG:300", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_LONG:300@400", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       await c.waitForIdle(ctx);
       const v = await viewState(c, ctx);
       const stored = v.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1);
@@ -161,6 +161,16 @@ describe("the stub model: a real run stores the timing", () => {
       expect(ans.speed.output).toBeGreaterThan(0);
       expect(ans.speed.tokensPerSec).toBeGreaterThan(0); // 300 paced words take well over 250 ms
       expect(s.live).toBeUndefined();
+      // (Stage 7.8a, D408) "@400" paced it though the tests' stub answers at once (PIAYN_STUB_TPS 0, cleanEnv): about
+      // 330 tokens at 400 a second; the same request without a speed streams far faster
+      expect(process.env.PIAYN_STUB_TPS).toBe("0");
+      expect(t.endedAt - t.firstTokenAt).toBeGreaterThan(500);
+      await A.sendMessage(c, "STUB_LONG:300", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await c.waitForIdle(ctx);
+      const fast = await viewState(c, ctx);
+      const ft = fast.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1).model[0][TIMING_FIELD];
+      fast.dispose?.();
+      expect(ft.endedAt - ft.firstTokenAt).toBeLessThan((t.endedAt - t.firstTokenAt) / 2);
       // while the run's tool runs, the working line has the speed of its first answer (the tool call), by the run's task
       await A.sendMessage(c, "STUB_BASH:sleep 1", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       let live: any;

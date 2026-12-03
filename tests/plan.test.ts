@@ -221,7 +221,7 @@ describe("plan mode over HTTP", () => {
     expect([tool.status, tool.output]).toEqual(["error", expect.stringContaining("Plan mode is on")]);
     expect(existsSync(join(P, "w.txt"))).toBe(false);
     // busy: refused, plan mode stays
-    expect((await post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:60" })).status).toBe(202);
+    expect((await post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:60@400" })).status).toBe(202);
     for (let i = 0; i < 100 && !(await get(`/api/sessions/${sid}/state`)).j.busy; i++) await Bun.sleep(20);
     r = await post(`/api/sessions/${sid}/plan`, { approve: true });
     expect([r.status, r.j.code]).toEqual([409, "session_busy"]);

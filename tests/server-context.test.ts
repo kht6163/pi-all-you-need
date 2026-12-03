@@ -140,7 +140,7 @@ describe("compact / reset / instructions over HTTP", () => {
   }, 60000);
 
   test("live line (Stage 2.2e): /state and the event stream carry the server clock and the run's start while it works", async () => {
-    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:1500" })).status).toBe(202);
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:1500@400" })).status).toBe(202);
     let st: any = {};
     for (let i = 0; i < 100 && !st.live?.startedAt; i++) { st = (await c.get(`/api/sessions/${sid}/state`)).j; if (!st.live?.startedAt) await Bun.sleep(20); }
     expect(st.busy).toBe(true);

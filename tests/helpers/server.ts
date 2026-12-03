@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { reapHostSessions } from "../../src/reap.ts";
-import { ROOT, SESSION_VARS } from "./env.ts";
+import { ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
 /** A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output. */
@@ -214,12 +214,21 @@ export const NO_SYSTEMCTL = { PIAYN_SYSTEMCTL: "/nonexistent/piayn-test-systemct
 export const NO_SESSION: Readonly<Record<(typeof SESSION_VARS)[number], undefined>> = Object.freeze(Object.fromEntries(SESSION_VARS.map((k) => [k, undefined])) as Record<(typeof SESSION_VARS)[number], undefined>);
 
 /**
- * The environment of a test server (startServer, spawnServe): process.env, PIAYN_STUB=1 and the NO_* defaults, then the
- * test's `env` (undefined unsets a variable).
+ * (Stage 7.8a, D408) Every test server's Bun transpiler cache unless the test gives its own: one folder of the checkout
+ * (absolute: src/search-path.ts keeps the variable for piayn's own children only when it is), shared by all the test
+ * servers of a run and the runs after it. Without it each server's HOME is its test home's test-host-home, so each
+ * wrote a cold cache of its own (about 5.6 MB and 0.2 s of CPU at every start).
+ */
+export const TEST_TRANSPILER_CACHE = { BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(ROOT, "node_modules", ".cache", "piayn-test-transpiler") } as const;
+
+/**
+ * The environment of a test server (startServer, spawnServe): process.env, PIAYN_STUB=1, the stub's speed (STUB_FAST:
+ * at once, Stage 7.8a), the NO_* defaults and the shared transpiler cache, then the test's `env` (undefined unsets a
+ * variable).
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 

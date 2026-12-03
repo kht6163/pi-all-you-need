@@ -616,7 +616,7 @@ describe("after a restart: nothing passes a limit while the limits are read", ()
       const scheduled = (s: any) => (s.items ?? []).filter((x: any) => x.type === "user" && x.scheduled);
       const p = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
       // a child that works a while: its report comes once the parent is at its limit
-      await c.post(`/api/sessions/${p}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "slow", message: "STUB_LONG:300" })}` });
+      await c.post(`/api/sessions/${p}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "slow", message: "STUB_LONG:300@400" })}` });
       let child = "";
       await until(async () => { const s = await st(p); child = s.subagents?.[0]?.id ?? ""; return !!child && !s.busy; }, "spawned, the parent idle", 15000);
       expect((await st(child)).busy).toBe(true);

@@ -27,7 +27,7 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       expect(await page.eval<boolean>(`${BTN("interrupt")}.hidden`)).toBe(true);
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until(`${WORKING} && !${BTN("interrupt")}.hidden`, "Interrupt shows while it works");
       const saved = await page.eval<string | null>(`localStorage.getItem("piayn-busy-mode")`);
       await page.eval(`${BTN("interrupt")}.click()`);
@@ -39,7 +39,7 @@ export default [
       expect(await page.eval<string>(PRESSED)).toBe(saved === "followUp" ? "followUp" : "steer");
       expect(await page.eval<boolean>(`${BTN("interrupt")}.hidden`)).toBe(true);
       // chosen but unused: back when the agent stops
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until(`${WORKING} && !${BTN("interrupt")}.hidden`, "working again");
       await page.eval(`${BTN("interrupt")}.click()`);
       expect(await page.eval<string>(PRESSED)).toBe("interrupt");
@@ -54,7 +54,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
       for (const [text, whenBusy] of [["m1", "followUp"], ["m2", "followUp"]]) {
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text, whenBusy, requestId: `e2e-${sid}-${text}` })).toBe(202);
@@ -83,7 +83,7 @@ export default [
       await page.eval(`${Q("m2")}.querySelector(".q-int").click()`);
       await page.until(`!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: m1"))`, "m2 then m1 answered", 20_000);
       const users = await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`);
-      expect(users.slice(-3)).toEqual(["STUB_LONG:3000", "m2", "m1"]);
+      expect(users.slice(-3)).toEqual(["STUB_LONG:3000@400", "m2", "m1"]);
       expect(page.errors).toEqual([]);
     },
   },
@@ -95,7 +95,7 @@ export default [
       const sid = await freshSession(ctx);
       const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
       expect(await postFromPage(page, `/api/sessions/${sid}/uploads`, { name: "shot.png", data: PNG })).toBe(201);
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "fix the title", whenBusy: "followUp", requestId: `e2e-${sid}-edit`, attachments: [{ name: "shot.png", display: "shot.png" }] })).toBe(202);
       const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title")`;
@@ -124,7 +124,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
       await page.eval(`${BTN("steer")}.click()`);
       const key = async (text: string, modifiers: number) => {

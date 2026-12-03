@@ -16,7 +16,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until("busy && !sending", "working");
       for (const [text, whenBusy] of [["held one", "followUp"], ["held two", "steer"]]) {
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text, whenBusy, requestId: `e2e-held-${sid}-${text}` })).toBe(202);

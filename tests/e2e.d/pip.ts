@@ -172,7 +172,7 @@ export default [
       await page.until(`document.body.classList.contains("pip-window") && !document.getElementById("send").hidden && ${reachable("send")}`, "Send not under the window");
       // a's long answer runs; Esc in the window closes it and is not the first press of the main Esc-Esc stop
       // (long enough to be still streaming at the Esc below, which checks Stop is still shown; it is stopped after that)
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until(`!document.getElementById("stop").hidden && ${reachable("stop")}`, "the session works; Stop not under the window");
       // narrower (900-1199px): the window sits above the composer instead
       await viewport(page, { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
@@ -226,7 +226,7 @@ export default [
       const copied = [await tr(page, "code.copied"), await tr(page, "code.copyFailed")];
       await page.until(`${JSON.stringify(copied)}.includes(document.querySelector("#pip-log .codeblock .cb-copy span").textContent)`, "its copy button answered");
       // Stop: a long answer in PiP stops (long enough to be still streaming when Stop is pressed, on an idle machine too)
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "STUB_LONG:3000"; x.dispatchEvent(new Event("input")); document.getElementById("pip-form").requestSubmit(); })()`);
+      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "STUB_LONG:3000@400"; x.dispatchEvent(new Event("input")); document.getElementById("pip-form").requestSubmit(); })()`);
       await page.until(`!document.getElementById("pip-stop").hidden && document.querySelector("#pip-log .pip-working")`, "PiP works: Stop and the working row");
       await page.eval(`document.getElementById("pip-stop").click()`);
       await page.until(`document.getElementById("pip-stop").hidden && !document.querySelector("#pip-log .pip-working")`, "PiP stopped");
@@ -399,7 +399,7 @@ export default [
         }
         await page.until(`innerWidth === ${iw} && ${pipOpen}`, "the usual width again");
         await page.until(`!document.getElementById("send").hidden && ${reachable("send")}`, "Send not under the docked window");
-        await submit(page, "STUB_LONG:3000"); // (stopped below: long enough to be still streaming then)
+        await submit(page, "STUB_LONG:3000@400"); // (stopped below: long enough to be still streaming then)
         await page.until(`!document.getElementById("stop").hidden && ${reachable("stop")}`, "Stop not under the docked window");
         await page.eval(`document.getElementById("stop").click()`);
         await page.until(`document.getElementById("stop").hidden`, "the session stopped");

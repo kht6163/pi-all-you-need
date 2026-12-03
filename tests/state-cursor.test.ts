@@ -686,7 +686,7 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     await Bun.sleep(150);
     expect([plain.msgs.length, deltas.msgs.length]).toEqual([1, 1]);
     // a streaming answer (one more stream opens during it), a message queued meanwhile and its tool run
-    expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_LONG:400" })).status).toBe(202);
+    expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_LONG:400@400" })).status).toBe(202);
     await until("the answer streaming", () => plain.msgs.length >= 3);
     const late = await openStream(s, b, "?delta=1");
     await until("the late stream's first state", () => late.msgs.length);
@@ -725,7 +725,7 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     const [plain, d1, d2] = await Promise.all([openStream(s, g), openStream(s, g, "?delta=1"), openStream(s, g, "?delta=2")]);
     await until("three first states", () => plain.msgs.length && d1.msgs.length && d2.msgs.length);
     expect("rev" in JSON.parse(d2.msgs[0]!)).toBe(true);
-    expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_LONG:1500" })).status).toBe(202);
+    expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_LONG:1500@400" })).status).toBe(202);
     await idle(g);
     expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_SECRET" })).status).toBe(202);
     await idle(g);

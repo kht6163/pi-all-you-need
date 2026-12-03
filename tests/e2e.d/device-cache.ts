@@ -91,7 +91,7 @@ export default [
       const sid = await page.eval<string>(`current`);
       expect(await page.eval<string>(`events.url`)).toMatch(new RegExp(`/api/sessions/${sid}/events\\?have=1\\.[^&]+&delta=2$`));
       const before = await page.eval<number>(`dcPushed`), grownBefore = await page.eval<number>(`dcGrown`);
-      await submit(page, "STUB_LONG:300");
+      await submit(page, "STUB_LONG:300@400");
       await page.until(`!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("w300"))`, "the long answer");
       expect(await page.eval<number>(`dcPushed`)).toBeGreaterThan(before + 2);
       // (Stage 5.7t6, D311) delta=2: the streaming answer came as what it grew by, push after push

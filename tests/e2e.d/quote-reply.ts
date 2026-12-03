@@ -62,7 +62,7 @@ export default [
       await page.eval(`${STRIP}.querySelector(".qr-remove").click()`); // (the one strip's x)
       await page.until(`${STRIP}.hidden`, "removed");
       // a queued quote reply taken back to edit: the passage to the strip, the words to the box
-      await submit(page, "STUB_LONG:3000");
+      await submit(page, "STUB_LONG:3000@400");
       await page.until(`busy`, "working");
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "> a passage\n> of two lines\n\nmy reply", whenBusy: "followUp", requestId: `e2e-${sid}-q` })).toBe(202);
       const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".qr-quote"))`;
