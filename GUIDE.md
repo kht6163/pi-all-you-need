@@ -974,8 +974,27 @@ that means:
   folder as it is.
 - **npm and PyPI packages have no lock there**: the host runs `npx --yes <package>@<version>` or
   `uvx --from <package>==<version>` with the exact version you approved, but their dependencies are fetched on the
-  host, from its registry, when it first runs (the approval dialog says so). There is no install job and no Docker
-  server on a host.
+  host, from its registry, when it first runs (the approval dialog says so). There is no install job for them on a host.
+- **Docker images** (since Stage 7.7) run on a host as they run on this computer, with that host's own `docker`: when
+  you save, the host finds `docker` on the account's login `PATH`, else where it is usually installed (Linux
+  `/usr/bin`, `/usr/local/bin`; macOS Docker Desktop's `/usr/local/bin`, Homebrew's `/opt/homebrew/bin`,
+  `~/.docker/bin` and `Docker.app`; Windows Docker Desktop's `docker.exe` under Program Files), and the approval shows
+  and pins that program file (SHA-256) on the host (a snap's `docker` is snapd itself and is refused; a wrapper
+  script named `docker`, such as podman's, is pinned as the script only). After the approval, **Install** runs `docker pull` there (its
+  output in the server's log) and pins the image's registry digest; every start then runs
+  `docker run -i --rm --pull=never --name piayn-mcp-… --label piayn.mcp=<this home's id on the host> <image>@sha256:…`,
+  never pulling again, never a local build. Its `-e NAME` values come from the server's env entries; `DOCKER_HOST`,
+  `DOCKER_CONTEXT` and `DOCKER_CONFIG` come from the account's login environment there (else `~/.docker`), never from a
+  server's entry. The same flags are taken as here, with the same warnings (`--privileged`, a host folder mounted,
+  docker's socket or Windows' engine pipe, `--network host`): they give the container that host's rights. Docker
+  Desktop updates its `docker` program: the next start then stops with "installed files changed" until you trust the
+  current file and approve again (the image stays pinned; **Reinstall** pulls the tag again). If the host's docker
+  cannot reach its daemon (Docker Desktop not running, an account not allowed to use docker), starting and installing
+  say so. The container goes when the server stops — also when the SSH connection drops (piayn's helper on the host
+  removes it). What a run left anyway (its helper killed) is removed at the host's next connection and before every
+  start of a Docker server there, and when you delete the server or the host; only containers with this piayn home's
+  name and label are ever touched, never another home's or another program's. Images are not removed (`docker image
+  prune` there frees them), as on this computer.
 - **HTTP**: the host resolves the address, and the address class is as the host sees it (its `localhost` is the host
   itself, its LAN is its own); link-local and metadata addresses are refused. On the host's loopback piayn's own ports,
   Chrome DevTools (9222–9229) and Docker (2375/2376) are refused; on this computer's own LAN and tailnet addresses
@@ -1928,7 +1947,8 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   and bound to the server's origin.
 - **SSH hosts** (since Stage 7.6, with `ssh` on): a host's view adds servers that run on that host for its remote
   projects, and a remote project can have its own; they run there as the account you connect with, always after
-  approval (see [MCP servers on SSH hosts](#mcp-servers-on-ssh-hosts)). A remote project's sessions get this
+  approval (see [MCP servers on SSH hosts](#mcp-servers-on-ssh-hosts)); a Docker image is pulled and pinned there by
+  its own Install (since Stage 7.7). A remote project's sessions get this
   computer's global servers too (they run here); a project's server hides a host's of the same name, a host's hides a
   global one, and the remote project's view turns a host's or a global server off there.
 - **Tools and unattended gate**: turning the `mcp` switch on, turning an approved server on (globally or in a project),

@@ -706,8 +706,8 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     if (!isObj(st)) throw bad("stdio");
     if (!prev && st.launch === undefined) throw bad("stdio.launch", "a create needs stdio.launch");
     const launch = st.launch === undefined ? prev!.launch : validateLaunch(st.launch);
-    // (wave 7.6, D400) no install job and no docker kind on an SSH host (a docker run is a command server's to approve)
-    if (remote && launch.kind === "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host cannot be a docker image: run docker as a command server", { what: "docker" });
+    // (wave 7.6, D400: no docker kind on an SSH host) — (Stage 7.7e, D407) a docker image runs there as here: installed by
+    // the host's docker (pull, the repo digest pinned), its CLI resolved there (ctx.remoteResolved.docker)
     let launchNow = launch;
     if (remote) {
       // a host's command: its realpath on the host (the routes' `which`), else as given when absolute (never this
@@ -896,9 +896,14 @@ export function configWarnings(s: McpServer): McpWarning[] {
     const f = l.flags;
     for (let i = 0; i < f.length; i++) {
       const t = f[i]!, next = f[i + 1] ?? "";
-      if (/^--privileged(=true)?$/.test(t)) out.add("docker_privileged");
-      if (/^(-v|--volume)$/.test(t) && next.startsWith("/") || /^(-v|--volume)=\//.test(t) || /^--mount(=|$)/.test(t) && /(type=bind|source=\/|src=\/)/.test(t + next)) out.add("docker_host_mount");
-      if (/docker\.sock/.test(t)) out.add("docker_socket");
+      // (Stage 7.7e, the review: every value Go's ParseBool reads as true)
+      if (/^--privileged(=(1|t|true))?$/i.test(t)) out.add("docker_privileged");
+      // (Stage 7.7e: a Windows host's paths too — a drive's, a UNC one — and its engine's pipe, a docker server of an SSH host;
+      // the review: a relative source (docker resolves it against its folder), the project's folder, a volume on a device)
+      const hostPath = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\/.test(p) || /^\.\.?([\\/:]|$)/.test(p) || p.startsWith(MCP_PROJECT_PLACEHOLDER);
+      const mountSrc = /(type=bind|source=(\/|[A-Za-z]:|\\\\|\.|\$\{project\})|src=(\/|[A-Za-z]:|\\\\|\.|\$\{project\})|volume-opt=device=)/;
+      if (/^(-v|--volume)$/.test(t) && hostPath(next) || /^(-v|--volume)=/.test(t) && hostPath(t.slice(t.indexOf("=") + 1)) || /^--mount(=|$)/.test(t) && mountSrc.test(t + next)) out.add("docker_host_mount");
+      if (/docker\.sock|docker_engine/i.test(t)) out.add("docker_socket");
       if (/^(--network|--net)(=host)?$/.test(t) && (t.endsWith("=host") || next === "host")) out.add("docker_host_net");
     }
   }
@@ -937,7 +942,7 @@ function serverOk(s: any): s is McpServer {
     if (s.transport === "stdio") {
       if (!isObj(s.stdio) || s.http !== undefined) return false;
       validateLaunch(s.stdio.launch);
-      if (s.remote && (s.stdio.launch.kind === "docker" || s.stdio.reachesHome !== false)) return false; // (wave 7.6, D400)
+      if (s.remote && s.stdio.reachesHome !== false) return false; // (wave 7.6; Stage 7.7e, D407: a docker one is taken now)
       if (!Array.isArray(s.stdio.env) || !Array.isArray(s.stdio.passEnv) || !isObj(s.stdio.resolved)) return false;
       if (s.stdio.env.some((e: any) => !isObj(e) || typeof e.name !== "string" || !ENV_NAME.test(e.name) || (e.secret !== true && (e.secret !== false || typeof e.value !== "string")))) return false;
       for (const k of ["allowInstallScripts", "allowBuild", "allowRepoHooks", "reachesHome"]) if (typeof s.stdio[k] !== "boolean") return false;

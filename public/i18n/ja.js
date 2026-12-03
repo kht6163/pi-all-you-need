@@ -1522,6 +1522,7 @@
     "mcp.approve.remoteStdio": "このサーバーは {name}({dest})でそのアカウントの権限で実行されます。下のコマンド・環境・作業フォルダーとプログラムファイル(sha256)が固定され、変わると再度承認が必要です。",
     "mcp.approve.remoteHttp": "このアドレスには {name}({dest})を経由して接続します。アドレスの localhost は {name} 自身です。アドレスの種類は {name} から見たものです。",
     "mcp.approve.remoteNoLock": "ロックなし: パッケージの依存関係は初回実行時に {name} で取得されます。",
+    "mcp.approve.remoteDocker": "{name} の docker({docker})でコンテナーを実行します。この docker プログラムファイル(sha256)を今固定し、イメージは「インストール」時に {name} で取得して digest で固定します。",
     "mcp.ap.projectId": "プロジェクト id",
     "mcp.ap.seq": "インストール回",
     "mcp.ap.l.kind": "種類",
@@ -1601,6 +1602,7 @@
     "mcp.installRetry": "インストールを再試行",
     "mcp.installTitle": "{name} をインストールしますか?",
     "mcp.installHost": "インストールもこのマシンであなたの権限で実行されます。",
+    "mcp.installHostRemote": "インストール(docker pull)は {host} でそのアカウントの権限で実行されます。",
     "mcp.installNote": "確認したバージョンをそのままインストールして固定します。スクリプト・ビルドは許可した場合のみ実行します。",
     "mcp.installStarted": "{name}: インストールを開始しました。",
     "mcp.test": "テスト",
@@ -1751,7 +1753,7 @@
     "mcp.transport": "転送",
     "mcp.hostNote": "stdio サーバーはこのマシンであなたの権限で実行されます。追加後、実行内容を確認するとオンになります。",
     "mcp.hostNoteRemote": "{host} でそのアカウントの権限で実行されます。追加した後、実行内容を確認するとオンになります。",
-    "mcp.remoteDockerNo": "SSH ホストのサーバーは docker イメージにできません。`docker run -i …` をコマンドとして追加してください。",
+    "mcp.remoteDocker": "{host} の docker で実行します。承認後「インストール」が {host} でイメージを取得し digest で固定します。",
     "mcp.remoteNoLock": "ロックなし: SSH ホストではパッケージの依存関係を初回実行時に取得します。",
     "mcp.importWarn.shell_syntax": "$VAR や ~ などのシェル構文は展開しません(そのまま渡します)。プロジェクトのパスは ${project} で。",
     "mcp.importWarn.legacy_sse": "旧 SSE 転送はまだありません。Streamable HTTP で接続を試みます。",
@@ -1846,6 +1848,7 @@
     "err.mcp_ssh_busy": "SSH ホストの接続がすべて使用中です。少し後でもう一度試してください。",
     "err.mcp_ssh_closed": "SSH 接続が切れました。次に使うときに再接続します。",
     "err.mcp_relay_failed": "SSH ホスト経由の中継に失敗しました({reason})。",
+    "err.mcp_docker_unavailable": "SSH ホストの docker がデーモンに接続できません({reason})。そのホストで Docker Desktop または docker サービスが動いているか、そのアカウントが docker を使えるか確認してください。",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's

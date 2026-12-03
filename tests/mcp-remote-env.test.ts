@@ -58,7 +58,7 @@ describe("remoteMcpEnv: built on the host's login environment, never this server
 });
 
 describe("remoteLaunch: what runs on the host", () => {
-  test("the command's recorded realpath; npx / uvx with the exact version (no lock, D400); ${project}; docker and a missing runtime refused", () => {
+  test("the command's recorded realpath; npx / uvx with the exact version (no lock, D400); ${project}; a missing runtime refused (docker: tests/mcp-remote-docker.test.ts)", () => {
     expect(remoteLaunch(server({ kind: "command", command: "srv", args: ["--root", "${project}/a"] }, { resolved: { command: "/opt/srv/bin/srv" } }, true), "/r/p")).toEqual(["/opt/srv/bin/srv", "--root", "/r/p/a"]);
     expect(remoteLaunch(server({ kind: "command", command: "/abs/srv", args: [] }), null)).toEqual(["/abs/srv"]);
     const npx = { resolved: { npx: "/n/npx", node: "/n/node" } };
@@ -71,7 +71,7 @@ describe("remoteLaunch: what runs on the host", () => {
     expect(code(() => remoteLaunch(server({ kind: "npm", package: "p", version: "1", args: [] }), null))).toEqual(["mcp_runtime_missing", { runtime: "node" }]);
     expect(code(() => remoteLaunch(server({ kind: "pypi", package: "p", version: "1", with: [], args: [] }), null))).toEqual(["mcp_runtime_missing", { runtime: "uv" }]);
     expect(code(() => remoteLaunch(server({ kind: "command", command: "bare", args: [] }), null))).toEqual(["mcp_runtime_missing", { runtime: "command" }]);
-    expect(code(() => remoteLaunch(server({ kind: "docker", image: "i", tag: "t", flags: [], args: [] }), null))).toEqual(["mcp_remote_unsupported", { what: "docker" }]);
+    expect(code(() => remoteLaunch(server({ kind: "docker", image: "i", tag: "t", flags: [], args: [] }), null))).toEqual(["mcp_not_installed", null]); // (Stage 7.7e: no image pinned yet)
     expect([remoteRuntimeNames({ kind: "command", command: "bun", args: [] }), remoteRuntimeNames({ kind: "npm", package: "p", version: "1", args: [] }), remoteRuntimeNames({ kind: "pypi", package: "p", version: "1", with: [], args: [] })])
       .toEqual([["bun"], ["npx", "node"], ["uvx", "uv"]]);
     expect([runtimeOf(server({ kind: "npm", package: "p", version: "1", args: [] })), runtimeOf(server({ kind: "command", command: "/x", args: [] }))]).toEqual(["node", "command"]);

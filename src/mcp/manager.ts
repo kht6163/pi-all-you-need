@@ -40,7 +40,9 @@
  *   a watch checks the gate every second while a step runs (a refusal cancels it); check(id) (switch on) looks the
  *   newest version up in the registry; installStatus checks the pin; a finished job tells onConfigChange (the agent's
  *   tools follow the new state); an update's old folder goes once no instance runs it. reapLeftovers also removes
- *   leftover containers (install.ts reapContainers; a docker start waits for it).
+ *   leftover containers (install.ts reapContainers; a docker start waits for it). (Stage 7.7e, D407) A docker server of
+ *   an SSH host is installed on its host the same way (src/mcp/remote-docker.ts installRemoteDocker, by the host's side
+ *   a person's start gets: Attached.hosts.side); its image pin is install.json's `docker` (remote-env.ts remoteImageOf).
  * The store (src/mcp/config.ts McpStore) is attached by src/features/mcp.ts (the routes own every write); the manager
  * only reads it. Nothing here imports src/server.ts or src/agent.ts.
  */
@@ -57,6 +59,7 @@ import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, M
 import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
 import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
 import { reapRuns } from "./procs.ts";
+import { installRemoteDocker, remoteImageOf } from "./remote-docker.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
 import { matchesTool, type McpEffectiveServer } from "./tools.ts";
 import {
@@ -501,7 +504,9 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (s.remote) {
         if (pinChanged.has(s.id)) return "pin_changed";
         const r = readInstall(mp, s.id);
-        return r?.remote === true && r.seq === s.install.seq && r.approval === s.approval?.hash ? null : "needs_install";
+        if (!(r?.remote === true && r.seq === s.install.seq && r.approval === s.approval?.hash)) return "needs_install";
+        // (Stage 7.7e, D407) a docker server: its image too, pulled and pinned by its install there
+        return s.stdio.launch.kind === "docker" && !remoteImageOf(s, r) ? "needs_install" : null;
       }
       if (s.stdio.launch.kind === "command") return commandPin(s, mp, projectPathOf(s));
       return packagePin(s, mp); // npm, pypi, docker (Stage 3.7d): install.json for this seq and specHash, its files
@@ -536,6 +541,16 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       changed();
     },
     installView(s) {
+      if (s.remote && s.stdio?.launch.kind === "docker") {
+        // (Stage 7.7e, D407) a docker server of an SSH host is installed there: this computer's docker states
+        const image = remoteImageOf(s, readInstall(mp, s.id));
+        const f = failures.get(s.id);
+        const state = job?.id === s.id ? "installing" : image ? "installed" : f && f.key === installKey(s) ? "failed" : "needed";
+        return {
+          state, version: image ? image.tag : null, digest12: image ? image.digest.replace(/^sha256:/, "").slice(0, 12) : null, at: image ? image.at : null,
+          error: state === "failed" ? f!.text : null, ...(state === "failed" && f!.params ? { params: f!.params } : {}), check: null,
+        };
+      }
       if (s.remote) {
         // (wave 7.6, D400) no install job on an SSH host: the version a package server runs, the pin's first file
         const l = s.stdio?.launch;
@@ -565,7 +580,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     installs() {
       const store = a?.store;
       if (!store) return [];
-      return store.list().filter((s) => !s.remote && isPackageKind(s.stdio?.launch.kind)).map((s) => { const v = self.installView(s); return { id: s.id, state: v.state, version: v.version }; });
+      return store.list().filter((s) => (!s.remote || s.stdio?.launch.kind === "docker") && isPackageKind(s.stdio?.launch.kind)).map((s) => { const v = self.installView(s); return { id: s.id, state: v.state, version: v.version }; });
     },
     toolsView: (id) => { const s = a?.store.get(id); return s ? cache.view(s) : { list: [], at: null }; },
     instancesOf: (id) => views().filter((v) => v.id === id).map(({ id: _id, tools: _t, ...v }) => v),
@@ -648,12 +663,16 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!s) throw refuse("no_such_mcp", "no such MCP server");
       const l = s.stdio?.launch;
       if (!l || !isPackageKind(l.kind)) throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
-      if (s.remote) throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed (its package runs by its exact version)", { what: "install" });
+      // (Stage 7.7e, D407) on an SSH host a docker server only (its image pulled there); npm and PyPI run unlocked (D400)
+      if (s.remote && l.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed (its package runs by its exact version)", { what: "install" });
       if (job) throw refuse("mcp_installing", job.id === id ? "this MCP server is being installed" : "another MCP server is being installed (one at a time)");
       const st = self.statusOf(s);
       if (st.config === "ok") return; // installed for this approval already
       if (st.config !== "needs_install") throw statusRefusal(st)!;
-      for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
+      // (a host's runtimes are its files, never this computer's; its side, for a person: a login question may go to the UI)
+      if (!s.remote) for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
+      const host = s.remote ? a?.hosts?.side?.(s.remote.hostId, true)?.stdio?.() : undefined;
+      if (s.remote && !host) throw refuse("mcp_ssh_unavailable", "SSH is not available", { reason: "ssh_off" });
       const hash = launchHash(s), key = installKey(s);
       const j: Job = { id, abort: new AbortController(), started: Date.now(), project: s.projectId ?? null };
       job = j;
@@ -689,12 +708,17 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       let installed = false;
       j.done = (async () => {
         try {
-          const rec = await installPackage({
-            server: s, mp, env, projectPaths: () => projectList().map((p) => p.path), setpriv, timeoutMs: o.installTimeoutMs, signal: j.abort.signal, line,
-            // the gate again before every spawn and the record: the same approved config, still needs_install
-            recheck,
-          });
-          o.log(`mcp ${id}: installed (${rec.kind === "docker" ? rec.digest!.slice(0, 19) : rec.version})`);
+          if (host) {
+            const img = await installRemoteDocker({ server: s, mp, host, signal: j.abort.signal, timeoutMs: o.installTimeoutMs, line, recheck, notePin: (c) => self.notePin(id, c) });
+            o.log(`mcp ${id}: installed on its SSH host (${img.digest.slice(0, 19)})`);
+          } else {
+            const rec = await installPackage({
+              server: s, mp, env, projectPaths: () => projectList().map((p) => p.path), setpriv, timeoutMs: o.installTimeoutMs, signal: j.abort.signal, line,
+              // the gate again before every spawn and the record: the same approved config, still needs_install
+              recheck,
+            });
+            o.log(`mcp ${id}: installed (${rec.kind === "docker" ? rec.digest!.slice(0, 19) : rec.version})`);
+          }
           installed = true;
         } catch (e: any) {
           // a cancel by a person (stop, revoke, delete, close) is no failure; the watch's refusal is the reason it stopped

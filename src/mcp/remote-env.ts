@@ -19,18 +19,26 @@
  *   runtimes need, WIN32_PASSED; PATH by ";"), its paths (a drive's or a UNC one), and npm's npx.cmd — a batch file the
  *   helper never starts (cmd.exe reads its line by other rules) — run as what it runs: node.exe with npm's
  *   npx-cli.js (windowsResolved at a save; remoteLaunch then puts node first).
+ * - (Stage 7.7e, D407) A docker server: its CLI found by `docker` on the login PATH, else where each OS puts it
+ *   (dockerCandidates); docker's three variables from the login environment, never a server entry's (DOCKER_HOST,
+ *   DOCKER_CONTEXT; DOCKER_CONFIG the login's absolute one, else the account's .docker folder), docker's folder first on
+ *   the PATH; argv as this computer's docker kind (src/mcp/install.ts packageLaunch) with the image the install pinned
+ *   on the host (remoteImageOf: mcp/pkgs/<id>/install.json's `docker`, keyed by specHash as this computer's install is,
+ *   so it outlives an approval of the same install spec) and the container's name and label of this home's id there.
  */
 import { join, posix, win32 } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { errLine } from "../mask.ts";
 import { absolutePathEntries, absoluteWin32Path, absoluteWin32PathEntries, envPath, winProgramName } from "../search-path.ts";
 import { SSH_MCP_LIMITS } from "../ssh/types.ts";
-import { McpRefused, passEnvDenied, refuse, type SecretRow } from "./config.ts";
-import { installFile, ownDir, PASSED, RUN_MARK, substitute, type McpPaths } from "./host.ts";
+import { CONTAINER_LABEL, CONTAINER_SCOPE_LABEL } from "../docker-names.ts";
+import { DOCKER_DIGEST, dockerFixedEnv, McpRefused, passEnvDenied, refuse, type SecretRow } from "./config.ts";
+import { installFile, ownDir, PASSED, readInstall, RUN_MARK, substitute, type McpPaths } from "./host.ts";
+import { dockerRunFlags, specHash } from "./install.ts";
 import type { LaunchSpec, McpServer, ResolvedPaths } from "./types.ts";
 
-/** MCP's folders on the host (src/ssh/helper-client.ts McpPrep). */
-export type RemotePrep = { npmrc: string; npmrcGlobal: string; npmCache: string; uvCache: string; python: string };
+/** MCP's folders on the host (src/ssh/helper-client.ts McpPrep); `home`: the account's home there (the helper's). */
+export type RemotePrep = { npmrc: string; npmrcGlobal: string; npmCache: string; uvCache: string; python: string; home?: string };
 export type RemoteEnvInput = {
   server: McpServer;
   secrets: SecretRow | undefined;
@@ -71,6 +79,9 @@ export function remoteMcpEnv(o: RemoteEnvInput): Record<string, string> {
   const take = (k: string) => { const key = keyOf(k); const v = key === undefined ? undefined : o.login[key]; if (typeof v === "string") put(key!, v); };
   for (const k of win ? [...PASSED, ...WIN32_PASSED] : PASSED) take(k);
   for (const k of Object.keys(o.login)) if (/^LC_[A-Z_]+$/.test(k)) take(k);
+  // (Stage 7.7e, D407) a docker server: the daemon and context the account's docker uses, from its login (never an entry)
+  const docker = st.launch.kind === "docker";
+  if (docker) for (const k of ["DOCKER_HOST", "DOCKER_CONTEXT"]) take(k);
   // (Stage 7.6h, the review) npm runs a package's bin by ComSpec: a relative one is looked up from the folder it runs in
   // by an older libuv (node 18, 20) — the system's cmd.exe then, or none
   const comspec = win ? keyOf("ComSpec") : undefined;
@@ -79,7 +90,8 @@ export function remoteMcpEnv(o: RemoteEnvInput): Record<string, string> {
     if (root && absoluteWin32Path(root)) put(comspec, win32.join(root, "System32", "cmd.exe")); else delete env[comspec];
   }
   const P = win ? win32 : posix;
-  const runtimeDirs = [st.resolved.node, st.resolved.uv].filter((p): p is string => !!p && (win ? absoluteWin32Path(p) : p.startsWith("/"))).map((p) => P.dirname(p));
+  // ((Stage 7.7e) docker's folder too: Docker Desktop's credential helpers are beside its CLI)
+  const runtimeDirs = [st.resolved.node, st.resolved.uv, docker ? st.resolved.docker : undefined].filter((p): p is string => !!p && (win ? absoluteWin32Path(p) : p.startsWith("/"))).map((p) => P.dirname(p));
   // (Windows: an entry holding ";" or a quote dropped, as ownCommandEnv: Git for Windows and MSYS2 cut PATH without reading quotes)
   const entries = win ? absoluteWin32PathEntries(envPath(o.login, true)).filter((d) => !/[;"']/.test(d)) : absolutePathEntries(o.login.PATH);
   put(win ? keyOf("PATH") ?? "PATH" : "PATH", [...new Set([...runtimeDirs, ...entries])].join(win ? ";" : ":"));
@@ -93,14 +105,87 @@ export function remoteMcpEnv(o: RemoteEnvInput): Record<string, string> {
     ...(!st.allowRepoHooks ? { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null" } : {}),
   };
   for (const [k, v] of Object.entries(fixed)) put(k, v);
-  for (const n of st.passEnv) if (!passEnvDenied(n) && !/^PIAYN_/i.test(n)) take(n);
+  for (const n of st.passEnv) if (!passEnvDenied(n) && !/^PIAYN_/i.test(n) && !(docker && dockerFixedEnv(n))) take(n);
   for (const e of st.env) {
-    if (/^PIAYN_/i.test(e.name)) continue; // (refused at save; never here either)
+    if (/^PIAYN_/i.test(e.name) || (docker && dockerFixedEnv(e.name))) continue; // (refused at save; never here either)
     if (e.secret) { const v = o.secrets?.env?.[e.name]; if (typeof v === "string") put(e.name, v); }
     else put(e.name, substitute(e.value, o.project));
   }
+  // (Stage 7.7e) docker's config: the login's when absolute, else the account's .docker (a server's HOME entry, the
+  // container's, never moves it; this computer's docker kind pins it the same way)
+  if (docker) {
+    const given = o.login[keyOf("DOCKER_CONFIG") ?? ""];
+    const home = o.login[keyOf(win ? "USERPROFILE" : "HOME") ?? ""];
+    const abs = (p: string | undefined): p is string => !!p && (win ? absoluteWin32Path(p) : p.startsWith("/"));
+    // ((the review) always pinned, as here: else the CLI reads $HOME's or %USERPROFILE%'s, which a server entry may set)
+    const dir = abs(given) ? given : abs(home) ? P.join(home, ".docker") : abs(o.prep.home) ? P.join(o.prep.home, ".docker") : undefined;
+    if (!dir) throw refuse("mcp_spawn_failed", "docker's configuration folder on the SSH host is not known");
+    put(win ? keyOf("DOCKER_CONFIG") ?? "DOCKER_CONFIG" : "DOCKER_CONFIG", dir);
+  }
   put(RUN_MARK, o.nonce);
   return env;
+}
+
+/** (Stage 7.7e, D407) Where each OS puts the docker CLI, after `docker` by the login PATH (absolute: `which` checks them). */
+export function dockerCandidates(os?: string, login: Readonly<Record<string, string>> = {}): string[] {
+  // ((the review) never /snap/bin/docker: snapd itself, which picks the app by its argv[0] — run by its realpath it is not docker)
+  if (os === "linux") return ["/usr/bin/docker", "/usr/local/bin/docker"];
+  if (os === "darwin") {
+    // Docker Desktop's link, Homebrew's (Apple silicon), Docker Desktop's own folder for a user install, its app bundle
+    const home = login.HOME;
+    return ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", ...(home && home.startsWith("/") ? [posix.join(home, ".docker", "bin", "docker")] : []), "/Applications/Docker.app/Contents/Resources/bin/docker"];
+  }
+  if (os === "windows") {
+    const key = Object.keys(login).filter((k) => k.toUpperCase() === "PROGRAMFILES").sort()[0];
+    const pf = key && absoluteWin32Path(login[key]!) ? login[key]! : "C:\\Program Files";
+    return [win32.join(pf, "Docker", "Docker", "resources", "bin", "docker.exe")];
+  }
+  return [];
+}
+/**
+ * (Stage 7.7e, the review) A docker CLI's realpath that is docker's own program: `docker` (`.exe`), a versioned name, or
+ * Docker Desktop's `com.docker.cli` — not snapd (a snap's `docker` is a link to it) or another program a link names.
+ */
+export const dockerProgram = (p: string, win = false): boolean => /^(docker([-.][A-Za-z0-9._-]+)?|com\.docker\.cli)$/i.test((win ? win32 : posix).basename(p).replace(/\.exe$/i, ""));
+const notDocker = (p: string, win = false) => refuse("mcp_bad_command", `docker on the SSH host is ${(win ? win32 : posix).basename(p).slice(0, 100)}, not docker's own program (a snap or another program's link): give the path of docker itself`);
+/**
+ * (Stage 7.7e) The docker CLI a save records: the first of `names` the host's `which` found (its realpath) that is
+ * docker's own program (dockerProgram); none found: 400.
+ */
+export function remoteDockerResolved(names: readonly string[], found: Readonly<Record<string, string | null>>): ResolvedPaths {
+  const hits = names.map((n) => found[n]).filter((p): p is string => !!p);
+  const ok = hits.find((p) => dockerProgram(p));
+  if (ok) return { docker: ok };
+  if (hits.length) throw notDocker(hits[0]!);
+  throw refuse("mcp_bad_command", "docker is not on the SSH host's PATH, nor where Docker puts it");
+}
+
+/** (Stage 7.7e, D407) The image an install pinned on the host (install.json's `docker`). */
+export type RemoteImage = { seq: number; hostId: string; specHash: string; image: string; tag: string; digest: string; ref: string; at: number };
+/**
+ * (Stage 7.7e, D407) The image a docker server of an SSH host runs: install.json's `docker` when it is for this server's
+ * install as this computer's install record is (its install seq AND its specHash: the image, tag, digest and the docker
+ * CLI's realpath — not the args or env: an approval of an edit of those keeps it), on its host, and pins a repo digest
+ * (image@sha256:...). [Trust the current file] (seq + 1) carries it to the new seq explicitly (carryRemoteImage);
+ * [Reinstall] and an outside edit of the seq do not.
+ */
+export function remoteImageOf(s: McpServer, rec: Record<string, any> | undefined): RemoteImage | undefined {
+  const l = s.stdio?.launch;
+  const d = rec?.remote === true ? rec.docker : undefined;
+  if (!d || typeof d !== "object" || l?.kind !== "docker" || !s.remote || d.seq !== s.install.seq || d.hostId !== s.remote.hostId || d.specHash !== specHash(s)) return undefined;
+  if (typeof d.digest !== "string" || !DOCKER_DIGEST.test(d.digest) || d.ref !== `${l.image}@${d.digest}`) return undefined;
+  return { seq: d.seq, hostId: d.hostId, specHash: d.specHash, image: l.image, tag: l.tag, digest: d.digest, ref: d.ref, at: typeof d.at === "number" ? d.at : 0 };
+}
+/**
+ * (Stage 7.7e, the review) [Trust the current file] of a docker server of an SSH host: the image its install pinned for
+ * the seq before (`before`) carried to the server's seq now (the docker CLI is pinned again at the new approval; the
+ * image is the same spec's). Nothing when there was none.
+ */
+export function carryRemoteImage(mp: McpPaths, before: McpServer, seq: number): void {
+  const rec = readInstall(mp, before.id);
+  const image = remoteImageOf(before, rec);
+  if (!image || !rec) return;
+  writeFileAtomic(installFile(mp, before.id), `${JSON.stringify({ ...rec, docker: { ...image, seq } }, null, 2)}\n`);
 }
 
 /** A host's absolute path (posix; `win`: a Windows drive's or UNC one): a realpath the host answered. */
@@ -114,9 +199,10 @@ const nodeScript = (p: string | undefined, win: boolean): p is string => win && 
 
 /**
  * A server of an SSH host's argv (see the module comment; `win`: a Windows host's, its platform's); its runtime missing
- * from the record: mcp_runtime_missing.
+ * from the record: mcp_runtime_missing. (Stage 7.7e) A docker server's `docker`: the image its install pinned (none:
+ * mcp_not_installed), the container's name and this home's tag on the host.
  */
-export function remoteLaunch(s: McpServer, project: string | null, win = false): string[] {
+export function remoteLaunch(s: McpServer, project: string | null, win = false, docker?: { ref: string; name: string; tag: string; scope: string }): string[] {
   const st = s.stdio!;
   const l = st.launch, r = st.resolved;
   const args = l.args.map((a) => substitute(a, project));
@@ -139,18 +225,30 @@ export function remoteLaunch(s: McpServer, project: string | null, win = false):
     if (!r.uvx) throw refuse("mcp_runtime_missing", "uvx is not known on the SSH host", { runtime: "uv" });
     return [r.uvx, "--from", `${l.package}==${l.version}`, ...l.with.flatMap((w) => ["--with", w]), ...(l.python ? ["--python", l.python] : []), l.bin ?? l.package, ...args];
   }
-  throw refuse("mcp_remote_unsupported", "a server on an SSH host cannot be a docker image", { what: "docker" });
+  // (Stage 7.7e, D407) docker: as this computer's (install.ts packageLaunch) — no -t, attached, removed at its end, never
+  // a pull at a start, piayn's name and label, the pinned image
+  if (!docker) throw refuse("mcp_not_installed", "the docker image is not installed on the SSH host");
+  if (!r.docker || !hostAbsolute(r.docker, win)) throw refuse("mcp_runtime_missing", "docker is not known on the SSH host", { runtime: "docker" });
+  const flags = dockerRunFlags(l.flags.map((f) => substitute(f, project)));
+  // (the review) and the scope of the host account's pidfiles: a sweep there takes only its own runs' containers
+  return [r.docker, "run", ...flags, "-i", "--rm", "--pull=never", "--name", docker.name, "--label", `${CONTAINER_LABEL}=${docker.tag}`, "--label", `${CONTAINER_SCOPE_LABEL}=${docker.scope}`, docker.ref, ...args];
 }
 
 /** The runtime a launch names (mcp_runtime_missing's param). */
-export const runtimeOf = (s: McpServer): string => (s.stdio?.launch.kind === "npm" ? "node" : s.stdio?.launch.kind === "pypi" ? "uv" : "command");
+export const runtimeOf = (s: McpServer): string => {
+  const k = s.stdio?.launch.kind;
+  return k === "npm" ? "node" : k === "pypi" ? "uv" : k === "docker" ? "docker" : "command";
+};
 
-/** The host programs a launch needs (`which` at a save): the command (as written), npx and node, uvx and uv. */
-export function remoteRuntimeNames(l: LaunchSpec): string[] {
+/**
+ * The host programs a launch needs (`which` at a save): the command (as written), npx and node, uvx and uv, (Stage
+ * 7.7e) `docker` and then where the host's OS puts it (`where`: its platform's os and its login environment).
+ */
+export function remoteRuntimeNames(l: LaunchSpec, where: { os?: string; login?: Readonly<Record<string, string>> } = {}): string[] {
   if (l.kind === "command") return [l.command];
   if (l.kind === "npm") return ["npx", "node"];
   if (l.kind === "pypi") return ["uvx", "uv"];
-  return [];
+  return ["docker", ...dockerCandidates(where.os, where.login)];
 }
 
 /**
@@ -211,6 +309,14 @@ export async function windowsResolved(l: LaunchSpec, found: Readonly<Record<stri
     if (!winProgram(found.node)) throw notProgram("node", found.node);
     return { npx: found.npx, node: found.node };
   }
+  if (l.kind === "docker") {
+    // (Stage 7.7e) the first name found (`docker` by the PATH, then Docker Desktop's folder): its docker.exe
+    const d = Object.values(found).find((x): x is string => !!x);
+    if (!d) throw refuse("mcp_bad_command", "docker is not on the SSH host's PATH, nor where Docker puts it");
+    if (!winProgram(d)) throw notProgram("docker", d);
+    if (!dockerProgram(d, true)) throw notDocker(d, true);
+    return { docker: d };
+  }
   if (!found.uvx) throw refuse("mcp_bad_command", "uvx is not on the SSH host's PATH");
   if (!winProgram(found.uvx)) throw notProgram("uvx", found.uvx);
   return { uvx: found.uvx, ...(found.uv && winProgram(found.uv) ? { uv: found.uv } : {}) };
@@ -230,6 +336,7 @@ export function remotePinPaths(s: McpServer, project: string | null, cwd: string
   // (what runs first: node before npx-cli.js on a Windows host)
   if (l.kind === "npm") return (nodeScript(r.npx, win) ? [r.node, r.npx] : [r.npx, r.node]).filter((p): p is string => !!p);
   if (l.kind === "pypi") return [r.uvx, r.uv].filter((p): p is string => !!p);
+  if (l.kind === "docker") return r.docker ? [r.docker] : []; // (Stage 7.7e: its CLI; the image is the install's)
   if (l.kind !== "command") return [];
   const cmd = r.command ?? l.command;
   const out = nodeScript(cmd, win) && r.node ? [r.node, cmd] : [cmd];
@@ -262,15 +369,21 @@ export function pinnedOf(s: McpServer, got: readonly (RemotePinned | null)[], wi
   // (Stage 7.6h) a command run by node on a Windows host (npm's npx-cli.js, a .js): node and the script both
   const need = l.kind === "npm" || (l.kind === "command" && nodeScript(r.command ?? l.command, win) && !!r.node) ? 2 : 1;
   for (let i = 0; i < need; i++) {
-    if (!got[i]) throw refuse("mcp_runtime_missing", "the program is not on the SSH host any more", { runtime: l.kind === "npm" ? "node" : l.kind === "pypi" ? "uv" : "command" });
+    if (!got[i]) throw refuse("mcp_runtime_missing", "the program is not on the SSH host any more", { runtime: runtimeOf(s) });
   }
+  // (Stage 7.7e, the review) the docker CLI pinned is the very file the approval shows (a link put there since the save: refused)
+  if (l.kind === "docker" && got[0]!.real !== r.docker) throw refuse("mcp_bad_command", "docker on the SSH host is not the file saved any more (a link now): save the server again");
   return got.filter((x, i): x is RemotePinned => !!x && (i < need || l.kind !== "command" || x.exec || SCRIPT.test(x.path) || SCRIPT.test(x.real)));
 }
-/** mcp/pkgs/<id>/install.json for a server of an SSH host (its pin for this install seq and approval). */
+/**
+ * mcp/pkgs/<id>/install.json for a server of an SSH host (its pin for this install seq and approval); (Stage 7.7e) a
+ * docker server's image pinned for the same install spec is kept (remoteImageOf).
+ */
 export function writeRemotePin(mp: McpPaths, s: McpServer, approval: string, files: readonly RemotePinned[], now = Date.now()): void {
   ownDir(mp.pkgs);
   ownDir(join(mp.pkgs, s.id));
-  const rec = { remote: true, seq: s.install.seq, approval, files: files.map(({ path, real, sha256, size, identity }) => ({ path, real, sha256, size, identity })), at: now };
+  const image = remoteImageOf(s, readInstall(mp, s.id));
+  const rec = { remote: true, seq: s.install.seq, approval, files: files.map(({ path, real, sha256, size, identity }) => ({ path, real, sha256, size, identity })), at: now, ...(image ? { docker: image } : {}) };
   writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(rec, null, 2)}\n`);
 }
 
@@ -289,6 +402,12 @@ export function sshRefusal(e: unknown, runtime = "command"): McpRefused {
     case "command_not_found": case "not_found": case "not_a_file": return refuse("mcp_runtime_missing", "the program is not on the SSH host", { runtime });
     case "remote_unsupported": return refuse("mcp_remote_unsupported", "the SSH host's platform cannot run this server", { what: typeof p.os === "string" ? p.os : "platform" });
     case "dns_failed": return refuse("mcp_dns_failed", "the SSH host cannot resolve the name");
+    // (Stage 7.7e, D407) a docker server's sweep or install: the host's docker and its daemon
+    case "docker_unavailable": {
+      const reason = p.reason === "denied" ? "denied" : "down";
+      return refuse("mcp_docker_unavailable", `the docker daemon on the SSH host cannot be reached (${reason})`, { reason });
+    }
+    case "docker_failed": return refuse("mcp_spawn_failed", "docker could not list the SSH host's containers");
     case "project_missing": case "project_replaced": case "unsafe_folder": case "spawn_failed": case "too_large": case "invalid":
       return refuse("mcp_spawn_failed", `the MCP server could not start on the SSH host (${code})`);
   }

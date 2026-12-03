@@ -40,7 +40,7 @@
     "mcp_unreachable", "mcp_too_large", "mcp_event_too_large", "mcp_stream_flood", "mcp_request_too_large",
     "mcp_unauthorized", "mcp_http_error", "mcp_bad_content_type", "mcp_bad_session_id", "mcp_session_expired",
     "mcp_reconnect_budget", "mcp_no_host", "mcp_not_here", "mcp_remote_unsupported", "mcp_ssh_unavailable", "mcp_ssh_busy",
-    "mcp_ssh_closed", "mcp_relay_failed",
+    "mcp_ssh_closed", "mcp_relay_failed", "mcp_docker_unavailable",
   ]);
   const ID = /^m[a-z0-9]{10}$/;
   const PID = /^p[a-z0-9]{10}$/;
@@ -434,6 +434,9 @@
       warn(t(sp.transport === "http" ? "mcp.approve.remoteHttp" : "mcp.approve.remoteStdio", hn));
       const kind = isObj(sp.stdio) && isObj(sp.stdio.launch) ? sp.stdio.launch.kind : "";
       if (kind === "npm" || kind === "pypi") warn(t("mcp.approve.remoteNoLock", hn));
+      // (Stage 7.7e, D407) a docker image: the host's docker (its realpath there, pinned now), the image pinned at the install
+      const rd = isObj(sp.stdio) && isObj(sp.stdio.resolved) ? str(sp.stdio.resolved.docker) : "";
+      if (kind === "docker") warn(t("mcp.approve.remoteDocker", { ...hn, docker: rd ? mcpVisible(rd) : "?" }));
     } else warn(t(sp.transport === "http" ? "mcp.ap.remote" : "mcp.ap.host"));
     // (Stage 3.7u) what the approval sets off: a server that is on starts (connects) once now to list its tools
     note(t(sp.transport === "http" ? "mcp.ap.listsNowRemote" : "mcp.ap.listsNow"));

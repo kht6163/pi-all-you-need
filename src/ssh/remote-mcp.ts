@@ -25,18 +25,24 @@
 // - which / pin / resolve / prep / tidy: one `r` frame (src/ssh/helper-client.ts mcpCall checks it again). (Stage 7.7b, D406)
 //   tidy: what deleted servers left in MCP's folder (mcpTidy).
 // (Stage 7.7b) The spawn names its server (`id`), and the pidfile records it: tidy keeps what a live run uses.
+// (Stage 7.7d, D407) A docker server's run names its container (`container`: this home's name for the server and the
+// run, src/docker-names.ts, in a `docker run` with this home's label): the pidfile records it, and the run's end removes
+// it (`docker rm -f` by the pinned docker) — also when the SSH connection is gone. The op `containers` removes what runs
+// that are gone left: this home's label and name, no live run's, nothing else (mcpContainers).
 // (Stage 7.6h, D401) A Windows host: the server spawned directly, an .exe or .com only (never a batch file), in a job
 // object the helper joined before (src/ssh/remote-winjob.ts; mcpOsOf), the pin and the file checked again right before
 // the spawn; which by cmd.exe's rules (winWhichFile), pin's exec by the file's kind (WIN_EXEC).
-import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns";
 import {
-  accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync,
-  writeFileSync, type BigIntStats,
+  accessSync, chmodSync, closeSync, constants, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync,
+  unlinkSync, writeFileSync, type BigIntStats,
 } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
+import { CONTAINER_LABEL, CONTAINER_SCOPE_LABEL, containerName, containerNameRe, containerTagOk, containerTail, dockerTrouble } from "../docker-names.ts";
+import { userInfo } from "node:os";
 import { absoluteWin32Path, absoluteWin32PathEntries, ownCommandEnv, winProgramName } from "../search-path.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import { hostFlavor, rootState } from "./remote-fs.ts";
@@ -66,7 +72,7 @@ export class McpOpError extends Error {
 
 export type McpCwdIn = { kind: "neutral"; id: string } | { kind: "project"; root: string };
 export type McpPinIn = { path: string; real: string; sha256: string; identity: string };
-export type McpSpawnIn = { op: "spawn"; argv: string[]; cwd: McpCwdIn; env: Record<string, string>; pin: McpPinIn[]; nonce: string; serverId: string; termMs: number; id?: string };
+export type McpSpawnIn = { op: "spawn"; argv: string[]; cwd: McpCwdIn; env: Record<string, string>; pin: McpPinIn[]; nonce: string; serverId: string; termMs: number; id?: string; container?: string; root?: string };
 
 /** An absolute path of the host (Stage 7.6h: on Windows a drive's or a UNC one, not "\x", the folder's drive). */
 const hostAbs = (p: string, flavor: ConfineFlavor) => (flavor.name === "win32" ? absoluteWin32Path(p) : flavor.path.isAbsolute(p));
@@ -96,13 +102,69 @@ export function checkMcpSpawn(p: any, flavor: ConfineFlavor = hostFlavor()): { o
   if (!Number.isInteger(termMs) || termMs < 0 || termMs > SSH_MCP_LIMITS.termMs.max) return bad("invalid termMs");
   // (Stage 7.7b) the MCP server's id (its pidfile records it for tidy); a neutral folder is that server's own
   if (p.id !== undefined && (!isStr(p.id) || !FOLDER_ID.test(p.id) || (c.kind === "neutral" && c.id !== p.id))) return bad("invalid id");
+  // (Stage 7.7d, D407) a docker run's container: this home's name for this server and this run (the tag is the home's id
+  // here, serverId), the pinned docker's `run` with piayn's tail before its image@sha256 (--pull=never, the name, this
+  // home's label, a scope's: runMcp checks it is this account's) — the run's end removes it by that name. This home's
+  // label or name in a run that names no container: refused (no pidfile would name it; a sweep would take it)
+  if (p.container !== undefined) {
+    const name = p.container;
+    const named = isStr(name) && containerTagOk(serverId) && isStr(p.id) && name === containerName(serverId, p.id, nonce) && containerNameRe(serverId).test(name);
+    if (!named || pin.length === 0 || argv[1] !== "run" || !containerTail(argv, name, serverId)) return bad("invalid container");
+  } else if (containerTagOk(serverId) && argv.some((a: string) => a.includes(`${CONTAINER_LABEL}=${serverId}`) || a.includes(`piayn-mcp-${serverId}-`))) return bad("invalid container");
+  // (Stage 7.7d, the review) a project folder `${project}` names in a run elsewhere (cwd neutral): checked as a cwd project's
+  if (p.root !== undefined && !(isStr(p.root) && noNul(p.root) && hostAbs(p.root, flavor))) return bad("invalid root");
   return {
     ok: true,
     value: {
       op: "spawn", argv: [...argv], cwd: c, env: { ...env }, pin: pin.map((x: McpPinIn) => ({ path: x.path, real: x.real, sha256: x.sha256, identity: x.identity })),
-      nonce, serverId, termMs, ...(p.id !== undefined ? { id: p.id } : {}),
+      nonce, serverId, termMs, ...(p.id !== undefined ? { id: p.id } : {}), ...(p.container !== undefined ? { container: p.container } : {}),
+      ...(p.root !== undefined ? { root: p.root } : {}),
     },
   };
+}
+
+/**
+ * (Stage 7.7d, D407, the review) The scope of this home's pidfiles on this host — what a sweep of this account can see
+ * live: a random token kept beside them (~/.cache/piayn/<serverId>/scope, 600, made once: macOS, Windows and cloned
+ * machines may share every other part), the machine (Linux's machine-id), the account (its uid, else its name), the
+ * folder's realpath. A docker run's container carries it (CONTAINER_SCOPE_LABEL): two accounts or machines of one home
+ * on one docker daemon never sweep each other's runs; a cache cleared (the pidfiles with it) gives a new scope, so the
+ * runs it forgot are never taken either. 16 hex.
+ */
+export function mcpScope(home: string, serverId: string): string {
+  ownDirs(home, serverId, []);
+  const base = join(home, ".cache", "piayn", serverId);
+  const token = scopeToken(join(base, "scope"));
+  let real = base, machine = "", who = "";
+  try { real = realpathSync(base); } catch {}
+  if (process.platform === "linux") { try { machine = readFileSync("/etc/machine-id", "utf8").trim().slice(0, 64); } catch {} }
+  if (typeof process.getuid === "function") who = String(process.getuid()); else { try { who = userInfo().username; } catch {} }
+  return createHash("sha256").update([token, machine, who, real].join("\0")).digest("hex").slice(0, 16);
+}
+/**
+ * The scope's token (32 hex): read; none there, made (a new file linked into place: two helpers at once agree on the
+ * first); one that is not a token, replaced (renamed over: the scope changes, so a run started under the old one is
+ * never swept — only left). A link or a folder there: unsafe_folder.
+ */
+function scopeToken(file: string): string {
+  const read = (): string | undefined => {
+    let st;
+    try { st = lstatSync(file); } catch (e: any) { if (e?.code === "ENOENT") return undefined; throw new McpOpError("unsafe_folder", `cannot read ${file}`); }
+    if (!st.isFile()) throw new McpOpError("unsafe_folder", `not a file of piayn's own (a link?): ${file}`);
+    const t = st.size <= 256 ? readFileSync(file, "utf8").trim() : "";
+    return /^[0-9a-f]{32}$/.test(t) ? t : "";
+  };
+  const had = read();
+  if (had) return had;
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, randomBytes(16).toString("hex"), { mode: 0o600, flag: "wx" });
+  try {
+    if (had === "") renameSync(tmp, file); // (not a token: replaced)
+    else { try { linkSync(tmp, file); } catch (e: any) { if (e?.code !== "EEXIST") throw e; } }
+  } finally { rmSync(tmp, { force: true }); }
+  const t = read();
+  if (!t) throw new McpOpError("unsafe_folder", `cannot make ${file}`);
+  return t;
 }
 
 // ---- folders and files ----------------------------------------------------------------------------------------------
@@ -130,8 +192,11 @@ export function ownDirs(home: string, serverId: string, rel: readonly (readonly 
   });
 }
 
-/** What prep makes and answers (the managed npm and uv configuration and caches: the design's §4.3). */
-export type McpPrep = { home: string; dir: string; cwd?: string; npmrc: string; npmrcGlobal: string; npmCache: string; uvCache: string; python: string };
+/**
+ * What prep makes and answers (the managed npm and uv configuration and caches: the design's §4.3); (Stage 7.7d) the
+ * scope of this account's pidfiles (mcpScope: a docker run's container's label).
+ */
+export type McpPrep = { home: string; dir: string; cwd?: string; npmrc: string; npmrcGlobal: string; npmCache: string; uvCache: string; python: string; scope: string };
 /**
  * MCP's folders on the host (700) and the managed npmrc files (empty, 600, made when missing and kept as the owner left
  * them otherwise: npm's user and global config, two files — npm 11 refuses one loaded as both, Stage 3.7r); with `id`
@@ -147,7 +212,7 @@ export function mcpPrep(home: string, serverId: string, id?: string): McpPrep {
     try { st = lstatSync(f); } catch { throw new McpOpError("unsafe_folder", `cannot make ${f}`); }
     if (!st.isFile()) throw new McpOpError("unsafe_folder", `not a file of piayn's own (a link?): ${f}`);
   }
-  return { home, dir: dir!, ...(cwd ? { cwd } : {}), npmrc: files[0]!, npmrcGlobal: files[1]!, npmCache: npmCache!, uvCache: uvCache!, python: python! };
+  return { home, dir: dir!, ...(cwd ? { cwd } : {}), npmrc: files[0]!, npmrcGlobal: files[1]!, npmCache: npmCache!, uvCache: uvCache!, python: python!, scope: mcpScope(home, serverId) };
 }
 
 // ---- tidy (Stage 7.7b, D406) -----------------------------------------------------------------------------------------
@@ -190,7 +255,8 @@ function liveRuns(runDir: string): { ids: Set<string>; unknown: boolean } {
   const ids = new Set<string>();
   let unknown = false;
   let names: string[] = [];
-  try { names = readdirSync(runDir); } catch {}
+  // ((Stage 7.7d, the review) a folder that is there but cannot be read: unknown, not empty)
+  try { names = readdirSync(runDir); } catch (e: any) { if (e?.code !== "ENOENT") unknown = true; }
   for (const name of names) {
     if (!/^[0-9a-f]{16,64}\.json$/.test(name)) continue;
     let r: any;
@@ -313,6 +379,119 @@ export function mcpTidy(home: string, serverId: string, params: unknown): McpTid
   }
   if (!keep.size && Array.isArray(p.npm) && !p.npm.length && !p.uv && !live.ids.size && !out.busy) out.all = rm(dir);
   return out;
+}
+
+// ---- containers (Stage 7.7d, D407) -----------------------------------------------------------------------------------
+
+/** A docker call's time (this computer's docker calls take as long: src/mcp/install.ts), and a sweep's at most. */
+export const DOCKER_CALL_MS = 15_000;
+/** (the review) within the client's 90 s: ps, then inspects and removals while there is time for one more of each */
+const SWEEP_MS = 45_000, SWEEP_MAX = 256;
+/** What `containers` is asked: the pinned docker, the environment its calls get (the server built it), names to keep. */
+export type McpContainersIn = { docker: McpPinIn; env: Record<string, string>; keep: string[] };
+/** What it did: the containers removed (names, sorted), and how many it found and left (another's, a live run's, kept). */
+export type McpContainersOut = { removed: string[]; left: number };
+
+function checkContainers(p: any, serverId: string, flavor: ConfineFlavor): McpContainersIn {
+  const bad = () => new McpOpError("invalid", "invalid containers parameters");
+  if (!p || typeof p !== "object" || !containerTagOk(serverId) || !pinOk(p.docker, flavor)) throw bad();
+  const env = p.env;
+  if (!env || typeof env !== "object" || Array.isArray(env) || !Object.entries(env).every(([k, v]) => ENV_NAME.test(k) && isStr(v) && noNul(v))) throw bad();
+  if (!Array.isArray(p.keep) || p.keep.length > TIDY_MAX || !p.keep.every((x: unknown) => isStr(x) && x.length <= 256)) throw bad();
+  return { docker: { path: p.docker.path, real: p.docker.real, sha256: p.docker.sha256, identity: p.docker.identity }, env: { ...env }, keep: [...p.keep] };
+}
+/**
+ * The containers the live MCP runs of this home name (their pidfiles' `container`: a helper that died left one the next
+ * connection's reap removes); `unknown`: a pidfile that could not be read (it may be a live one's).
+ */
+function liveContainers(runDir: string): { names: Set<string>; unknown: boolean } {
+  const names = new Set<string>();
+  let unknown = false;
+  let files: string[] = [];
+  // (a folder that is there but cannot be read, or no folder: unknown — a live run's record may be in it)
+  try { files = readdirSync(runDir); } catch (e: any) { if (e?.code !== "ENOENT") unknown = true; }
+  for (const f of files) {
+    if (!/^[0-9a-f]{16,64}\.json$/.test(f)) continue;
+    try {
+      const p = join(runDir, f);
+      if (!lstatSync(p).isFile() || statSync(p).size > 1024 * 1024) { unknown = true; continue; }
+      const r = JSON.parse(readFileSync(p, "utf8"));
+      if (r?.mcp === true && isStr(r.container)) names.add(r.container);
+    } catch (e: any) { if (e?.code !== "ENOENT") unknown = true; }
+  }
+  return { names, unknown };
+}
+type DockerOut = { code: number | null; stdout: string; stderr: string };
+/** One docker call: its exit, stdout (up to `cap` characters) and stderr (64 KiB); killed after DOCKER_CALL_MS. */
+function dockerCall(file: string, args: string[], o: { cwd: string; env: Record<string, string>; cap: number }): Promise<DockerOut> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    let out = "", err = "", done = false;
+    const end = (code: number | null) => { if (!done) { done = true; clearTimeout(t); resolve({ code, stdout: out, stderr: err }); } };
+    const t = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} end(null); }, DOCKER_CALL_MS);
+    try { child = spawn(file, args, { cwd: o.cwd, env: o.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }); } catch (e: any) { err = String(e?.code ?? "spawn failed"); return end(null); }
+    child.stdout!.on("data", (c: Buffer) => { if (out.length < o.cap) out += c.toString("utf8").slice(0, o.cap - out.length); });
+    child.stderr!.on("data", (c: Buffer) => { if (err.length < 65_536) err += c.toString("utf8").slice(0, 65_536 - err.length); });
+    child.on("error", (e: any) => { err ||= String(e?.code ?? "error"); end(null); });
+    child.on("close", (code) => end(code));
+  });
+}
+/**
+ * The containers op (Stage 7.7d, D407): what runs that are gone left in the host's docker, removed — by the pinned docker
+ * only (checked before every call: another file is pin_changed, nothing more run; Windows: an .exe), with the
+ * environment the server built (under ownCommandEnv, as a run's). `docker ps -aq --filter label=piayn.mcp=<this home's
+ * id>`, then the live runs' containers (their pidfiles, read after it: a run's pidfile is written before its `docker
+ * run` starts, so a live run's container that ps saw is in it), then each container's labels, name and id (`docker
+ * container inspect`): removed by its full id only when its label is this home's id, its scope label this account's
+ * (mcpScope: another account or machine of this home on the same daemon sees other pidfiles), its name this home's form
+ * (src/docker-names.ts containerNameRe) and no live run or `keep` has it — another home's, another account's, another
+ * program's (no such label or name), a live run's stay, whatever ps listed. A run folder or pidfile that cannot be read:
+ * nothing removed. ps failing for its daemon: docker_unavailable {reason: down | denied} (src/docker-names.ts
+ * dockerTrouble), any other way: docker_failed.
+ */
+export async function mcpContainers(home: string, serverId: string, params: unknown, os: OsAdapter, flavor: ConfineFlavor = hostFlavor()): Promise<McpContainersOut> {
+  const p = checkContainers(params, serverId, flavor);
+  const win = os.name === "windows";
+  const pinned = () => { if (checkPins([p.docker]) === "pin_changed") throw new McpOpError("pin_changed", "the docker program is not the one that was approved"); };
+  pinned();
+  const file = p.docker.real;
+  if (win && (!winProgramName(file) || (process.versions.bun !== undefined && !/\.exe$/i.test(file)))) throw new McpOpError("spawn_failed", "docker is not an .exe on this host");
+  const scope = mcpScope(home, serverId);
+  const cwd = join(home, ".cache", "piayn", serverId);
+  const nodeFlags = process.versions.bun === undefined ? process.allowedNodeEnvironmentFlags : undefined;
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(ownCommandEnv(p.env, { win, nodeFlags }))) if (typeof v === "string" && k !== RUN_MARK) env[k] = v;
+  const call = (args: string[], cap: number) => { pinned(); return dockerCall(file, args, { cwd, env, cap }); };
+  const ps = await call(["ps", "-aq", "--filter", `label=${CONTAINER_LABEL}=${serverId}`], 256 * 1024);
+  if (ps.code !== 0) {
+    const reason = dockerTrouble(`${ps.stderr}\n${ps.stdout}`);
+    if (reason) throw new McpOpError("docker_unavailable", `docker cannot reach its daemon (${reason})`, { reason });
+    throw new McpOpError("docker_failed", `docker ps failed (${ps.code === null ? "no exit" : `exit ${ps.code}`})`);
+  }
+  const ids = [...new Set(ps.stdout.split(/\r?\n/).map((x) => x.trim()).filter((x) => /^[0-9a-f]{12,64}$/.test(x)))].slice(0, SWEEP_MAX);
+  const live = liveContainers(join(home, ".cache", "piayn", serverId, "run"));
+  if (live.unknown) return { removed: [], left: ids.length };
+  const re = containerNameRe(serverId), keep = new Set(p.keep);
+  const removed: string[] = [];
+  let left = 0;
+  const until = Date.now() + SWEEP_MS;
+  for (const id of ids) {
+    if (Date.now() > until) { left++; continue; }
+    const r = await call(["container", "inspect", "--format", "{{json .Config.Labels}}|{{.Name}}|{{.Id}}", id], 64 * 1024);
+    if (r.code !== 0) continue; // (gone meanwhile)
+    // labels | name | id, read from the right (a name or an id holds no "|"; a label's value may)
+    const line = r.stdout.trim(), b2 = line.lastIndexOf("|"), b1 = line.lastIndexOf("|", b2 - 1);
+    let labels: any;
+    try { labels = JSON.parse(line.slice(0, b1)); } catch {}
+    const name = line.slice(b1 + 1, b2).replace(/^\//, ""), full = line.slice(b2 + 1);
+    const ours = b1 > 0 && !!labels && typeof labels === "object" && labels[CONTAINER_LABEL] === serverId && labels[CONTAINER_SCOPE_LABEL] === scope && re.test(name)
+      && /^[0-9a-f]{12,64}$/.test(full) && full.startsWith(id);
+    if (!ours || live.names.has(name) || keep.has(name) || Date.now() > until) { left++; continue; }
+    // (by its full id: a short one or a name may resolve to another container)
+    const rm = await call(["rm", "-f", full], 4096);
+    if (rm.code === 0) removed.push(name); else left++;
+  }
+  return { removed: removed.sort(), left };
 }
 
 /** A file's identity (device, inode, size, change times): the same string while nothing touched it. */
@@ -459,6 +638,10 @@ export async function mcpOp(p: any, os: OsAdapter, home: string): Promise<unknow
     if (!isStr(p.serverId) || !SERVER_ID.test(p.serverId)) throw new McpOpError("invalid", "invalid serverId");
     return mcpTidy(home, p.serverId, p);
   }
+  if (p.op === "containers") {
+    if (!isStr(p.serverId) || !SERVER_ID.test(p.serverId)) throw new McpOpError("invalid", "invalid serverId");
+    return mcpContainers(home, p.serverId, p, os, flavor);
+  }
   throw new McpOpError("invalid", "unknown mcp op");
 }
 
@@ -584,6 +767,12 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
   const mos = mcpOsOf(os, o);
   if (!mos) return refuse("remote_unsupported", "an MCP server cannot run on this host's platform", { os: os.name });
   const flavor = o.flavor ?? hostFlavor();
+  // (Stage 7.7d, the review) a docker run's container carries this account's scope (its pidfiles: what a sweep here sees)
+  if (p.container !== undefined) {
+    let scope = "";
+    try { scope = mcpScope(home, p.serverId); } catch (e: any) { if (e instanceof McpOpError) return refuse(e.code, e.message); throw e; }
+    if (!containerTail(p.argv, p.container, p.serverId, scope)) return refuse("invalid", "invalid container");
+  }
 
   // the pidfile before anything (pid null: a helper that dies now leaves the nonce to the reaper's sweep); (Stage 7.7b,
   // D406) with the server's id, before its folder is made: tidy keeps what a live run uses
@@ -591,14 +780,22 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
   const pidFile = join(pidDir, `${p.nonce}.json`), pidTmp = join(pidDir, `.${p.nonce}.tmp`);
   const boot = mos.win ? null : mos.tree.bootId?.() ?? null;
   const runId = p.id ?? (p.cwd.kind === "neutral" ? p.cwd.id : undefined);
+  // (Stage 7.7d, D407) a docker run's container, named in the record before it can exist: a sweep never takes a live one
+  const box = p.container;
   const record = (r: Record<string, unknown>) => {
-    try { writeFileSync(pidTmp, json({ ...r, mcp: true, boot, ...(runId ? { id: runId } : {}) }), { mode: 0o600 }); renameSync(pidTmp, pidFile); } catch { /* no record: the watchdog still ends it */ }
+    try { writeFileSync(pidTmp, json({ ...r, mcp: true, boot, ...(runId ? { id: runId } : {}), ...(box ? { container: box } : {}) }), { mode: 0o600 }); renameSync(pidTmp, pidFile); } catch { /* no record: the watchdog still ends it */ }
   };
   try { mkdirSync(pidDir, { recursive: true, mode: 0o700 }); } catch {}
   record({ pid: null, pgid: null, start: null, desc: [] });
   const dropRecord = () => { for (const f of [pidFile, pidTmp]) { try { rmSync(f, { force: true }); } catch {} } };
   /** a refusal before the spawn: no run, no record */
   const refuseEarly = (code: string, message: string) => { dropRecord(); return refuse(code, message); };
+  // (Stage 7.7d, the review) a container no record names would be a sweep's: none is started without its record
+  if (box) {
+    let named = false;
+    try { named = JSON.parse(readFileSync(pidFile, "utf8"))?.container === box; } catch {}
+    if (!named) return refuseEarly("spawn_failed", "the run's record could not be written");
+  }
 
   let cwd: string;
   try {
@@ -612,6 +809,11 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
     if (e instanceof McpOpError) return refuseEarly(e.code, e.message);
     dropRecord();
     throw e;
+  }
+  // (Stage 7.7d, the review) a project server's `${project}` in a run elsewhere: its folder still the one added
+  if (p.root !== undefined && p.cwd.kind !== "project") {
+    const state = rootState(p.root, flavor);
+    if (state !== "ok") return refuseEarly(state, `the project folder is ${state === "project_missing" ? "gone" : "not the one that was added"}`);
   }
   // piayn's own command (D380-D390, as the run mode without `user`); the nonce first in the block (the Linux sweep reads
   // the first 256 KiB of an environment) and never overridden
@@ -666,6 +868,25 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
     if ("code" in picked) { dropRecord(); closeJob(); if (o.helper && keeper) { const k = keeper; process.once("exit", () => k.drop()); } return refuse(picked.code, picked.message); }
   }
   const file = picked.file;
+  /**
+   * (Stage 7.7d, D407) The container this run named: `docker rm -f <it>` by the program that ran it (the pinned docker)
+   * with the run's environment — once, at most DOCKER_CALL_MS, waited for (the helper's exit too: a container outlives
+   * the CLI that was killed). posix after everything the run started was ended (the CLI can no longer make it), Windows
+   * before the job's end (no process may start in the job after it) or, without a job, after the kill. Its record goes
+   * only after it. A container the CLI made just as it was killed on Windows, or one a helper that died left, is the
+   * next sweep's (mcpContainers).
+   */
+  let boxDone = false;
+  const rmBox = () => {
+    if (!box || boxDone) return;
+    boxDone = true;
+    // ((the review) not by a docker file that changed meanwhile: the container is the next sweep's then; and without the
+    // run's mark, so no nonce sweep takes the rm halfway)
+    if (checkPins(p.pin) === "pin_changed") return;
+    const rmEnv: Record<string, string> = { ...env };
+    delete rmEnv[RUN_MARK];
+    try { spawnSync(file, ["rm", "-f", box], { cwd, env: rmEnv, timeout: DOCKER_CALL_MS, killSignal: "SIGKILL", stdio: "ignore", windowsHide: true }); } catch {}
+  };
 
   let child: ChildProcess;
   const notStarted = (e: any) => {
@@ -711,17 +932,20 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
   const endAll = (): void | Promise<void> => {
     try {
       if (!mos.win) {
-        endTree(mos.tree, {
-          pgid: pid, ...(start !== undefined ? (exited ? { groupStart: start } : { leader: { pid, start } }) : {}), ...(tracking ? { seen: tracking.seen } : {}), nonce: p.nonce,
-        });
-      } else if (!job) os.killTree(pid, { exited, ...(start !== undefined ? { start } : {}), ...(winTracked ? { tracked: winTracked } : {}) });
-      else return job.end().then(() => { if (!exited) { try { child.kill("SIGKILL"); } catch {} } });
+        try {
+          endTree(mos.tree, {
+            pgid: pid, ...(start !== undefined ? (exited ? { groupStart: start } : { leader: { pid, start } }) : {}), ...(tracking ? { seen: tracking.seen } : {}), nonce: p.nonce,
+          });
+        } finally { rmBox(); }
+      } else if (!job) { try { os.killTree(pid, { exited, ...(start !== undefined ? { start } : {}), ...(winTracked ? { tracked: winTracked } : {}) }); } finally { rmBox(); } }
+      else { rmBox(); return job.end().then(() => { if (!exited) { try { child.kill("SIGKILL"); } catch {} } }); }
     } catch { /* (a look that failed: the watchdog, the job's close or the reaper next) */ }
   };
   /** Ends the server and everything it started; once while it runs. */
   const kill = () => { if (!ending && !exited) { ending = true; void endAll(); } };
   // (the helper's exit: posix ends what is left now; Windows with a job, its keeper's end does, when this process is gone)
-  const onExit = () => { if (!cleaned) { if (!job) { if (!exited) kill(); else void endAll(); } dropRecord(); } };
+  // ((Stage 7.7d) with a job: its container first, before the keeper's drop ends the job)
+  const onExit = () => { if (!cleaned) { if (!job) { if (!exited) kill(); else void endAll(); } else rmBox(); dropRecord(); } };
   const onSignal = () => kill();
   const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
   if (o.helper) { process.on("exit", onExit); for (const s of SIGNALS) process.on(s, onSignal); }

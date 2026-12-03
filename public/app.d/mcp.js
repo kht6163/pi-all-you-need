@@ -6,7 +6,8 @@
 // The picker's third kind is an SSH host (GET ?host=: its servers as cards, this computer's global ones to read); a
 // remote project's view has three sections (its own, its host's, this computer's; host and global on / off here); a
 // server of a host says where it runs in its pills ("host: devbox", "stdio · devbox" / "HTTP · via devbox · class"),
-// its host's failed / latched state, and is never installed (D400: [Trust the current file] re-pins it). Each card:
+// its host's failed / latched state, and is never installed (D400: [Trust the current file] re-pins it) but a docker
+// image (Stage 7.7e, D407: [Install] pulls it there, as here; mcpHostInstalls). Each card:
 // name, scope, transport (stdio · host / HTTP · class), warnings, its status (lib.d mcpStatus, live from `event: mcp`),
 // what runs (the command line or the origin), the approval, install and secrets lines, and its buttons; "⋯" opens the
 // rest (install and updates, approval revoke, the unattended / masking / instructions switches, the tools with their
@@ -468,7 +469,8 @@ function mcpMetaLine(s, inst) {
 function mcpCardHint(s, st, inst) {
   if (st.id === "needs_approval") return t(s.transport === "http" ? "mcp.hint.approveRemote" : "mcp.hint.approve");
   if (st.id === "needs_value") return t("mcp.hint.needsValue");
-  if (st.id === "needs_install") return t(s.host ? "mcp.hint.remotePin" : "mcp.hint.install");
+  // (Stage 7.7e, D407: a docker server of an SSH host is installed there, as here)
+  if (st.id === "needs_install") return t(s.host && !mcpHostInstalls(s) ? "mcp.hint.remotePin" : "mcp.hint.install");
   if (st.id === "ssh_off") return t("mcp.hint.sshOff");
   if (st.id === "install_failed" && s.install.error) return mcpClip(s.install.error, 300);
   // (Stage 3.7r) never listed: no session has its tools until [Test] (one of this project's shadowing a global server: none of that name)
@@ -494,7 +496,8 @@ function mcpActions(s, inst, st) {
     (v) => mcpChange(`/api/mcp/${id}/enable`, "POST", { on: v }, () => t(v ? "mcp.turnedOn" : "mcp.turnedOff", { name: s.name })), mcpBusy));
   row.appendChild(el("span", "smc-spacer"));
   const running = inst && (inst.state === "ready" || inst.state === "starting");
-  const pkg = s.launch && s.launch.kind !== "command" && !s.host; // (wave 7.6: nothing is installed on an SSH host, D400)
+  // (wave 7.6: nothing is installed on an SSH host, D400 — Stage 7.7e, D407: but a docker image, pulled there)
+  const pkg = s.launch && s.launch.kind !== "command" && (!s.host || mcpHostInstalls(s));
   if (!needs && s.enabled && mcpData.enabled) {
     if (st.id === "needs_install" && pkg) row.appendChild(mcpBtn(`install:${s.id}`, t("mcp.install"), "btn-primary", () => mcpInstall(s)));
     // (Stage 3.7r) an install that failed is tried again as it is (the same approval: the route takes the same seq); a
@@ -521,6 +524,8 @@ function mcpActions(s, inst, st) {
   row.appendChild(more);
   return row;
 }
+/** (Stage 7.7e, D407) A server of an SSH host that is installed there: a docker image (its pull on the host). */
+function mcpHostInstalls(s) { return !!s.host && !!s.launch && s.launch.kind === "docker"; }
 /** The card's "⋯" part (Detail board): install and updates, approval, the switches, the tools, the log, restart / delete. */
 function mcpDetail(s, inst) {
   const box = el("div", "smc-detail");
@@ -535,9 +540,10 @@ function mcpDetail(s, inst) {
     if (inl.update && inl.latest && s.launch.kind !== "docker") left.appendChild(mcpBtn(`update:${s.id}`, t("mcp.updateTo", { version: inl.latest }), "btn-outline", () => mcpUpdate(s, inl.latest)));
     if (inl.update) left.appendChild(el("p", "field-hint", t("mcp.updateHint")));
     const again = el("div", "smc-btns");
-    if (["npm", "pypi", "docker"].includes(s.launch.kind) && !s.host) again.appendChild(mcpBtn(`reinstall:${s.id}`, t("mcp.reinstall"), "btn-ghost", () => mcpSeqBump(s, "reinstall")));
-    // (wave 7.6) a server of an SSH host: its program pin (any kind's) is trusted again, also when it has none
-    const trust = s.host ? ["pin_changed", "needs_install"].includes(s.status.config) : s.launch.kind === "command" && s.status.config === "pin_changed";
+    if (["npm", "pypi", "docker"].includes(s.launch.kind) && (!s.host || mcpHostInstalls(s))) again.appendChild(mcpBtn(`reinstall:${s.id}`, t("mcp.reinstall"), "btn-ghost", () => mcpSeqBump(s, "reinstall")));
+    // (wave 7.6) a server of an SSH host: its program pin (any kind's) is trusted again, also when it has none; (Stage
+    // 7.7e) a docker one's needs_install is its image's (Install), its docker program's change is pin_changed
+    const trust = s.host ? (mcpHostInstalls(s) ? ["pin_changed"] : ["pin_changed", "needs_install"]).includes(s.status.config) : s.launch.kind === "command" && s.status.config === "pin_changed";
     if (trust) again.appendChild(mcpBtn(`trust:${s.id}`, t("mcp.trust"), "btn-ghost", () => mcpSeqBump(s, "trust")));
     if (again.childNodes.length) left.appendChild(again);
   }
@@ -1022,10 +1028,10 @@ function mcpCandidate(a, c, i) {
   }
   for (const is of c.issues || []) block.appendChild(el("p", "pv-banner error", requestErrorText(is.code, is.code, is.params)));
   for (const w of c.warnings || []) block.appendChild(el("p", "field-hint smc-cand-warn", t(`mcp.importWarn.${["shell_syntax", "legacy_sse", "relative_script"].includes(w) ? w : "other"}`)));
-  // (wave 7.6, D400) on an SSH host: no docker image (a docker run is a command server), a package runs unlocked
-  const remote = !!mcpAddWhere(a).host;
-  if (remote && c.launch && c.launch.kind === "docker") block.appendChild(el("p", "pv-banner error", t("mcp.remoteDockerNo")));
-  if (remote && c.launch && (c.launch.kind === "npm" || c.launch.kind === "pypi")) block.appendChild(el("p", "field-hint smc-cand-warn", t("mcp.remoteNoLock")));
+  // (wave 7.6, D400) on an SSH host a package runs unlocked; (Stage 7.7e, D407) a docker image is installed there
+  const host = mcpAddWhere(a).host;
+  if (host && c.launch && (c.launch.kind === "npm" || c.launch.kind === "pypi")) block.appendChild(el("p", "field-hint smc-cand-warn", t("mcp.remoteNoLock")));
+  if (host && c.launch && c.launch.kind === "docker") block.appendChild(el("p", "field-hint smc-cand-note", t("mcp.remoteDocker", { host })));
   if (c.transport === "stdio") block.appendChild(el("p", "field-hint smc-cand-note", mcpRunsNote(a)));
   return block;
 }
@@ -1313,7 +1319,8 @@ async function mcpDelete(s) {
 async function mcpInstall(s) {
   const yes = await confirmDanger({
     title: () => t("mcp.installTitle", { name: s.name }),
-    body: () => [["cf-warn", t("mcp.installHost")], ["", s.launch ? s.launch.display : ""], ["cf-note", t("mcp.installNote")]],
+    // (Stage 7.7e) a docker server of an SSH host: the pull runs there, with that account's rights
+    body: () => [["cf-warn", s.host ? t("mcp.installHostRemote", { host: s.host.name || s.host.dest }) : t("mcp.installHost")], ["", s.launch ? s.launch.display : ""], ["cf-note", t("mcp.installNote")]],
     ok: () => t("mcp.install"), cancel: () => t("mcp.cancel"),
   });
   if (!yes) return;

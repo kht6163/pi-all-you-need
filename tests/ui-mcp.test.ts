@@ -1233,6 +1233,11 @@ describe("servers of SSH hosts (wave 7.6)", () => {
       expect([l, rows.includes(I18N.t("mcp.warn.shared_host")), rows.some((r: string) => /\{\w+\}/.test(r))]).toEqual([l, true, false]);
       const http = UI.mcpApprovalBody({ transport: "http", scope: "project", projectId: RPID, remote: { hostId: HID, dest: "u@devbox" }, install: { seq: 0 }, http: { origin: "http://localhost:9000", net: "loopback" } }, { projectName: "remote", host: { name: "devbox", dest: "u@devbox" } }, HASH).map((r: string[]) => r[1]);
       expect([l, http[0]]).toEqual([l, I18N.t("mcp.approve.remoteHttp", hn)]);
+      // (Stage 7.7e, D407) a docker image: the host's docker (its path there) and the image pinned at the install; no lock line
+      const dk = { ...spec, stdio: { ...spec.stdio, launch: { kind: "docker", image: "mcp/x", tag: "1", digest: null, flags: ["-i"], args: [] }, resolved: { docker: "/usr/local/bin/docker" } } };
+      const drows = UI.mcpApprovalBody(dk, { host: hn }, HASH).map((r: string[]) => r[1]);
+      expect([l, drows[0], drows[1], drows.includes(I18N.t("mcp.approve.remoteNoLock", hn)), /\{\w+\}/.test(drows[1])]).toEqual([l, I18N.t("mcp.approve.remoteStdio", hn), I18N.t("mcp.approve.remoteDocker", { ...hn, docker: "/usr/local/bin/docker" }), false, false]);
+      expect([l, drows[1].includes("/usr/local/bin/docker")]).toEqual([l, true]);
       const b = UI.mcpToolBadge({ mcp: { server: "fs", transport: "stdio", scope: "host", tool: "read", host: "devbox" } });
       expect([l, b.text, b.head + b.tail, b.tail.includes("devbox"), b.title, b.host]).toEqual([l, I18N.t("mcp.card.ssh", { server: "fs", host: "devbox" }), b.text, true, I18N.t("mcp.card.sshTitle", { server: "fs", host: "devbox" }), false]);
     });

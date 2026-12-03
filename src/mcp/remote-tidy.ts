@@ -19,11 +19,20 @@
  *   stopped, then MCP's whole folder there (keep nothing), asked again while a run still ending keeps it busy.
  * This module is the one place for what deleting a server or a host removes on the host: what else a deletion leaves
  * there (a docker server's containers and images, D407) goes here too, on the same two paths (mark/runOnce, hostGoing).
+ * - (Stage 7.7e, D407) the host's docker: what runs that are gone left (the helper's op `containers`: this home's label
+ *   and name, no live run's) is swept by the docker CLIs the host's docker servers pinned (`dockers`) and, until a sweep
+ *   took it, the one a deleted docker server had (mark's `docker`, memory only) — at every connection of a host with
+ *   one (connected), with a deletion's mark (runOnce, before the folders), and at a host's removal after its servers
+ *   stopped (hostGoing). A pin the host's file no longer matches is dropped; a daemon not reachable keeps it for the next
+ *   connection. Images are not removed (this computer's docker kind removes none either).
  * Nothing here imports the SSH side (types only).
  */
 import { errLine } from "../mask.ts";
-import type { McpTidyParams, McpTidyResult } from "../ssh/helper-client.ts";
+import type { McpContainersParams, McpTidyParams, McpTidyResult } from "../ssh/helper-client.ts";
 import type { McpServer } from "./types.ts";
+
+/** (Stage 7.7e) A docker CLI's pin on the host (what the helper checks before it runs it). */
+export type TidyDockerPin = McpContainersParams["docker"];
 
 /** What tidy keeps on a host for its servers now (see the module comment). */
 export function tidyParams(servers: readonly McpServer[], hostId: string, o: { stale?: boolean } = {}): McpTidyParams {
@@ -53,10 +62,21 @@ export type RemoteTidyDeps = {
   retryMs?: number;
   /** (Stage 7.7c) stops every instance of the host's servers (hostGoing waits for it) */
   stopHost?: (hostId: string) => Promise<void>;
+  /** (Stage 7.7e, D407) the docker CLI pins of the host's docker servers now (their approvals' records) */
+  dockers?: (hostId: string) => TidyDockerPin[];
+  /**
+   * (Stage 7.7e) the helper's sweep of the host's containers by each of these pins: what it removed, and the pins whose
+   * sweep failed but may work later (a daemon not reachable; not a pin the file no longer matches); undefined: not
+   * connected, nothing done
+   */
+  containers?: (hostId: string, pins: TidyDockerPin[]) => Promise<{ removed: string[]; retry?: string[] } | undefined>;
 };
 export type RemoteTidy = {
-  /** a server of the host was deleted: tidy it now if connected, else at its next connection */
-  mark(hostId: string): void;
+  /**
+   * a server of the host was deleted: tidy it now if connected, else at its next connection; (Stage 7.7e) `docker`: the
+   * docker CLI pin a deleted docker server had (its containers are swept with it)
+   */
+  mark(hostId: string, o?: { docker?: TidyDockerPin }): void;
   /** the host's connection is up (its transport state ready) */
   connected(hostId: string): void;
   /** the MCP config may be usable again, the MCP switch on: the marked hosts that are connected, now */
@@ -82,8 +102,33 @@ export function createRemoteTidy(d: RemoteTidyDeps): RemoteTidy {
   const tries = new Map<string, number>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const retryMs = d.retryMs ?? 3000;
+  /** (Stage 7.7e) the pins deleted docker servers had, until a sweep took them; the hosts whose containers are due */
+  const remembered = new Map<string, TidyDockerPin[]>();
+  const dockerDue = new Set<string>();
+  /** the host's docker CLI pins: its servers' now, then the remembered ones of another file */
+  const pinsOf = (hostId: string): TidyDockerPin[] => {
+    const out: TidyDockerPin[] = [];
+    for (const p of [...(d.dockers?.(hostId) ?? []), ...(remembered.get(hostId) ?? [])]) if (!out.some((x) => x.real === p.real)) out.push(p);
+    return out;
+  };
+  /** (Stage 7.7e) the host's containers swept by its pins (never throws) */
+  const sweep = async (hostId: string): Promise<void> => {
+    const pins = pinsOf(hostId);
+    if (!pins.length || !d.containers) return;
+    try {
+      const r = await d.containers(hostId, pins);
+      if (!r) return; // (not connected: its next connection)
+      if (r.removed.length) d.log(`mcp: SSH host ${hostId}: removed ${r.removed.length} leftover container(s) (${r.removed.join(", ")})`);
+      const left = (remembered.get(hostId) ?? []).filter((p) => r.retry?.includes(p.real));
+      if (left.length) remembered.set(hostId, left); else remembered.delete(hostId);
+    } catch (e) {
+      d.log(`mcp: SSH host ${hostId}: its leftover containers could not be removed now (${errLine(e, 200)}); again at its next connection`);
+    }
+  };
 
   const runOnce = async (hostId: string): Promise<void> => {
+    if (dockerDue.delete(hostId)) await sweep(hostId);
+    if (!marked.has(hostId)) return;
     let r: McpTidyResult | undefined;
     try { r = await d.tidy(hostId, tidyParams(d.servers(), hostId, { stale: d.stale?.(hostId) === true })); } catch (e) {
       d.log(`mcp: SSH host ${hostId}: what deleted MCP servers left there could not be removed now (${errLine(e, 200)}); again at its next connection`);
@@ -113,7 +158,7 @@ export function createRemoteTidy(d: RemoteTidyDeps): RemoteTidy {
   };
   function kick(hostId: string): void {
     try {
-      if (!marked.has(hostId)) return;
+      if (!marked.has(hostId) && !dockerDue.has(hostId)) return;
       if (running.has(hostId)) { again.add(hostId); return; }
       if (!d.connected(hostId)) return;
       if (d.usable?.() === false) return;
@@ -128,12 +173,22 @@ export function createRemoteTidy(d: RemoteTidyDeps): RemoteTidy {
     }
   }
   return {
-    mark: (hostId) => { marked.add(hostId); tries.delete(hostId); kick(hostId); },
-    connected: (hostId) => { tries.delete(hostId); kick(hostId); },
+    mark: (hostId, o) => {
+      if (o?.docker) { const had = remembered.get(hostId) ?? []; if (!had.some((p) => p.real === o.docker!.real)) remembered.set(hostId, [...had, o.docker]); }
+      if (pinsOf(hostId).length) dockerDue.add(hostId);
+      marked.add(hostId);
+      tries.delete(hostId);
+      kick(hostId);
+    },
+    // ((Stage 7.7e) every connection of a host with a docker server sweeps its containers)
+    connected: (hostId) => { if (pinsOf(hostId).length) dockerDue.add(hostId); tries.delete(hostId); kick(hostId); },
     retry: () => { for (const h of [...marked]) kick(h); },
     hostGoing: async (hostId) => {
       try {
         await d.stopHost?.(hostId);
+        // ((Stage 7.7e) the containers its servers' runs left, once they stopped: what a stop's own removal missed)
+        dockerDue.delete(hostId);
+        await sweep(hostId);
         if (d.usable?.() === false) return;
         const all: McpTidyParams = { keep: [], npm: [], uv: false };
         let r = await d.tidy(hostId, all);
@@ -148,6 +203,8 @@ export function createRemoteTidy(d: RemoteTidyDeps): RemoteTidy {
       marked.delete(hostId);
       tries.delete(hostId);
       again.delete(hostId);
+      remembered.delete(hostId);
+      dockerDue.delete(hostId);
       const t = timers.get(hostId);
       if (t) { clearTimeout(t); timers.delete(hostId); }
     },

@@ -1523,6 +1523,7 @@
     "mcp.approve.remoteStdio": "This server runs on {name} ({dest}) with that account's rights. The command, environment, working folder and program files (sha256) below are fixed; if any changes, you approve again.",
     "mcp.approve.remoteHttp": "This address is reached through {name} ({dest}): its localhost is {name} itself. The address class is as {name} sees it.",
     "mcp.approve.remoteNoLock": "No lock: the package's dependencies are fetched on {name} when it first runs.",
+    "mcp.approve.remoteDocker": "Its container runs with {name}'s docker ({docker}). That docker program file (sha256) is pinned now; the image is pulled on {name} and pinned by its digest when you install it.",
     "mcp.ap.projectId": "Project id",
     "mcp.ap.seq": "Install round",
     "mcp.ap.l.kind": "Kind",
@@ -1602,6 +1603,7 @@
     "mcp.installRetry": "Retry install",
     "mcp.installTitle": "Install {name}?",
     "mcp.installHost": "Installing runs on this machine with your user's rights too.",
+    "mcp.installHostRemote": "Installing (docker pull) runs on {host} with that account's rights.",
     "mcp.installNote": "The approved version is installed and pinned as is; install scripts and builds run only if allowed.",
     "mcp.installStarted": "{name}: installing.",
     "mcp.test": "Test",
@@ -1752,7 +1754,7 @@
     "mcp.transport": "Transport",
     "mcp.hostNote": "A stdio server runs on this machine with your user's rights. After adding it, approve what it runs to turn it on.",
     "mcp.hostNoteRemote": "It runs on {host} with that account's rights. It turns on after you approve what runs.",
-    "mcp.remoteDockerNo": "A docker image cannot be a server on an SSH host: add `docker run -i …` as a command instead.",
+    "mcp.remoteDocker": "Runs with {host}'s docker. Once approved, Install pulls the image on {host} and pins it by its digest.",
     "mcp.remoteNoLock": "No lock: on an SSH host the package's dependencies are fetched when it first runs.",
     "mcp.importWarn.shell_syntax": "Shell syntax such as $VAR or ~ is not expanded (passed as is); use ${project} for the project's path.",
     "mcp.importWarn.legacy_sse": "Legacy SSE is not supported yet: it is tried as Streamable HTTP.",
@@ -1847,6 +1849,7 @@
     "err.mcp_ssh_busy": "The SSH host's connections are all in use; try again soon.",
     "err.mcp_ssh_closed": "The SSH connection closed; it connects again on the next use.",
     "err.mcp_relay_failed": "The relay through the SSH host failed ({reason}).",
+    "err.mcp_docker_unavailable": "The SSH host's docker cannot reach its daemon ({reason}): check that Docker Desktop or the docker service is running there and that the account may use docker.",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's

@@ -143,7 +143,7 @@ describe("a remote project gets this computer's global servers (D391)", () => {
 });
 
 describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
-  test("create: scope host and a remote project's own server get `remote`; one name per scope key; no docker, no local PATH, no reachesHome", async () => {
+  test("create: scope host and a remote project's own server get `remote`; one name per scope key; no local PATH, no reachesHome; (Stage 7.7e) a docker image, installed there", async () => {
     const r = rig("create");
     const h = await r.create({ name: "fs", scope: "host", hostId: HOST, stdio: { launch: cmd, reachesHome: true } });
     expect([h.scope, h.projectId, h.host, h.opts.reachesHome, h.warnings]).toEqual(["host", null, { id: HOST, name: "devbox", dest: "u@devbox" }, false, ["shared_host"]]);
@@ -164,7 +164,6 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
       [{ scope: "host" }, 400, "mcp_no_host"],
       [{ scope: "global", hostId: HOST }, 400, "bad_mcp"],
       [{ scope: "host", hostId: HOST, remote: { hostId: HOST2, dest: "x" } }, 400, "mcp_immutable"],
-      [{ scope: "host", hostId: HOST, stdio: { launch: { kind: "docker", image: "mcp/x", tag: "1", flags: [], args: [] } } }, 400, "mcp_remote_unsupported"],
       [{ scope: "host", hostId: HOST, stdio: { launch: { kind: "command", command: "fake-mcp", args: [] } } }, 400, "mcp_bad_command"],
       [{ scope: "host", hostId: HOST, stdio: { launch: { ...cmd, args: ["${project}"] } } }, 400, "mcp_project_only"],
     ];
@@ -172,6 +171,11 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
       const x = await r.call("POST", "/api/mcp", { name: "nope", transport: "stdio", stdio: { launch: cmd }, ...b });
       expect([b, x.status, x.j.code]).toEqual([b, status, code]);
     }
+    // (Stage 7.7e, D407) a docker image on a host: taken (its CLI is the host's: none known without the host's side here)
+    const dk = await r.create({ name: "dk", scope: "host", hostId: HOST, stdio: { launch: { kind: "docker", image: "mcp/x", tag: "1", flags: ["-e", "API_KEY"], args: [] } } });
+    expect([dk.launch.kind, dk.host?.id, dk.install.state, r.store.get(dk.id)!.stdio!.resolved]).toEqual(["docker", HOST, "needed", {}]);
+    const dh = await r.call("POST", "/api/mcp", { name: "dh", scope: "host", hostId: HOST, transport: "stdio", stdio: { launch: { kind: "docker", image: "mcp/x", tag: "1", flags: [], args: [] }, env: [{ name: "DOCKER_HOST", secret: false, value: "tcp://x:2375" }] } });
+    expect([dh.status, dh.j.code]).toEqual([400, "bad_mcp"]); // (docker's own variables are the host's login environment's)
     // an absolute command that is not a file here is fine for a host (it is the host's path)
     const abs = await r.create({ name: "abs", scope: "host", hostId: HOST, stdio: { launch: { kind: "command", command: "/opt/remote/mcp-x", args: [] } } });
     expect(abs.launch.display).toContain("/opt/remote/mcp-x");

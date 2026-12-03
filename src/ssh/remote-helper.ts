@@ -19,7 +19,9 @@
 // - mcp (Stage 7.6c, D394): an MCP stdio server on the host for its whole life, binary frames, or one of its ops (which,
 //   pin, resolve, prep) answered in an `r` frame (src/ssh/remote-mcp.ts); (Stage 7.6e, D398) op reach: one connection to
 //   an HTTP MCP server's checked address from this host (src/ssh/remote-reach.ts); (Stage 7.6i, D405) op relay: that
-//   server's connections carried over the channel when the host's sshd refuses forwardings (src/ssh/remote-relay.ts).
+//   server's connections carried over the channel when the host's sshd refuses forwardings (src/ssh/remote-relay.ts);
+//   (Stage 7.7b, D406) op tidy; (Stage 7.7d, D407) op containers: what docker MCP runs that are gone left in the
+//   host's docker (this home's label and name only), and a docker run's container removed at its run's end.
 // It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
 // root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
 import { createHash } from "node:crypto";

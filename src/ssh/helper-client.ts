@@ -17,6 +17,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { join, posix, win32 } from "node:path";
 import { rmSync, writeFileSync } from "node:fs";
+import { CONTAINER_LABEL, containerName, containerNameRe, containerTagOk, containerTail, scopeOk } from "../docker-names.ts";
 import { maskClip } from "../mask.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-runner.ts";
 import { HelperPool, HelperStartError, type HelperProc, type HelperSpawn, type PoolOptions } from "../fs-pool.ts";
@@ -692,23 +693,37 @@ export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string)
 export type McpCwd = { kind: "neutral"; id: string } | { kind: "project"; root: string };
 /** A program file as the pin op answers it (the approval records it; spawn checks it again right before the start). */
 export type McpPinned = { path: string; real: string; sha256: string; size: number; identity: string; exec: boolean };
-/** What prep made on the host: MCP's folders and the managed npmrc files (absolute paths there). */
-export type McpPrep = { home: string; dir: string; cwd?: string; npmrc: string; npmrcGlobal: string; npmCache: string; uvCache: string; python: string };
+/**
+ * What prep made on the host: MCP's folders and the managed npmrc files (absolute paths there); (Stage 7.7d) the scope
+ * of this account's pidfiles there (a docker run's container's label, src/ssh/remote-mcp.ts mcpScope).
+ */
+export type McpPrep = { home: string; dir: string; cwd?: string; npmrc: string; npmrcGlobal: string; npmCache: string; uvCache: string; python: string; scope: string };
 /** The spawn's params frame (src/ssh/remote-mcp.ts checkMcpSpawn checks it again). */
 export type McpSpawnParams = {
   op: "spawn"; argv: string[]; cwd: McpCwd; env: Record<string, string>; pin: Pick<McpPinned, "path" | "real" | "sha256" | "identity">[];
-  nonce: string; serverId: string; termMs: number; id?: string;
+  nonce: string; serverId: string; termMs: number; id?: string; container?: string; root?: string;
 };
 /** (Stage 7.7b, D406) What tidy keeps (src/ssh/remote-mcp.ts mcpTidy) and what it did. */
 export type McpTidyParams = { keep: string[]; npm: true | string[]; uv: boolean };
 export type McpTidyResult = { removed: string[]; npx: number; caches: ("npm" | "uv")[]; all: boolean; busy: boolean };
 /**
+ * (Stage 7.7d, D407) What the op `containers` is given (src/ssh/remote-mcp.ts mcpContainers): the pinned docker, the
+ * environment of its calls, names to keep; what it did: the containers removed (this home's), how many it found and left.
+ */
+export type McpContainersParams = { docker: Pick<McpPinned, "path" | "real" | "sha256" | "identity">; env: Record<string, string>; keep: string[] };
+export type McpContainersResult = { removed: string[]; left: number };
+/**
  * A spawn as its caller gives it: `env` the whole environment the server gets (the helper puts ownCommandEnv over it and
  * PIAYN_MCP_RUN=<nonce> last), `pin` the approved program files, `nonce` (32 hex; default a new one), `termMs` the time
  * between the first `k`'s SIGTERM and the kill, `id` (Stage 7.7b) the MCP server's id (its pidfile records it: tidy keeps
- * what a live run uses).
+ * what a live run uses), `container` (Stage 7.7d, D407) the container a `docker run` names (src/docker-names.ts
+ * containerName with the home's id on the host, the id and the nonce): the run's end removes it; `root` (Stage 7.7d) a
+ * project folder the run names (`${project}`) while it runs elsewhere: checked there as a cwd project's.
  */
-export type McpSpawnInput = { argv: readonly string[]; cwd: McpCwd; env: Record<string, string>; pin?: readonly Pick<McpPinned, "path" | "real" | "sha256" | "identity">[]; nonce?: string; termMs?: number; id?: string };
+export type McpSpawnInput = {
+  argv: readonly string[]; cwd: McpCwd; env: Record<string, string>; pin?: readonly Pick<McpPinned, "path" | "real" | "sha256" | "identity">[]; nonce?: string; termMs?: number; id?: string;
+  container?: string; root?: string;
+};
 export type McpExit = { code: number | null; signal: string | null };
 /** How a server's run ended: its exit (the `x` frame), or the channel's end without one (the master or the helper gone; `error`: a protocol violation, the channel killed). */
 export type McpEnd = { exit: McpExit } | { closed: true; error?: string };
@@ -755,7 +770,7 @@ const STDERR_BURST = 4 * 1024 * 1024, STDERR_QUEUE = 1024 * 1024, STDOUT_QUEUE =
 const SMALL_FRAME = 256;
 /** The codes a helper's refusal may carry (anything else is a broken helper: ssh_helper_failed), and the params kept. */
 const MCP_SPAWN_CODES: ReadonlySet<string> = new Set(["invalid", "remote_unsupported", "unsafe_folder", "project_missing", "project_replaced", "pin_changed", "command_not_found", "spawn_failed"]);
-const MCP_OP_CODES: ReadonlySet<string> = new Set(["invalid", "not_found", "not_a_file", "too_large", "dns_failed", "unsafe_folder", "unknown"]);
+const MCP_OP_CODES: ReadonlySet<string> = new Set(["invalid", "not_found", "not_a_file", "too_large", "dns_failed", "unsafe_folder", "unknown", "pin_changed", "docker_unavailable", "docker_failed", "spawn_failed"]);
 function mcpRefusal(e: unknown, codes: ReadonlySet<string>, count?: number): unknown {
   if (!(e instanceof HelperError) || e.code === "ssh_helper_failed") return e;
   if (!codes.has(e.code)) return broken(`a refusal the mcp mode does not give: ${e.code}`);
@@ -763,6 +778,7 @@ function mcpRefusal(e: unknown, codes: ReadonlySet<string>, count?: number): unk
   let params: Record<string, unknown> | undefined;
   if (e.code === "remote_unsupported" && ["linux", "darwin", "windows"].includes(p?.os)) params = { os: p.os };
   if ((e.code === "not_found" || e.code === "not_a_file" || e.code === "too_large") && Number.isInteger(p?.index) && p.index >= 0 && (count === undefined || p.index < count)) params = { index: p.index };
+  if (e.code === "docker_unavailable" && (p?.reason === "down" || p?.reason === "denied")) params = { reason: p.reason };
   return new HelperError(e.code, e.message, params ? { params } : undefined);
 }
 /**
@@ -797,15 +813,24 @@ export function mcpSpawnParams(o: McpSpawnInput & { serverId: string }): McpSpaw
   const pin = (o.pin ?? []).map((x) => ({ path: x.path, real: x.real, sha256: x.sha256, identity: x.identity }));
   if (pin.length > SSH_MCP_LIMITS.names) throw new Error("invalid pin");
   if (o.id !== undefined && (!MCP_FOLDER.test(o.id) || (c.kind === "neutral" && c.id !== o.id))) throw new Error("invalid id");
+  // (Stage 7.7d, D407) the container: this home's name for this server and run, the pinned docker's `run` with piayn's
+  // tail before its image@sha256 (src/docker-names.ts containerTail; the helper checks the scope is its own); this home's
+  // label or name in a run that names no container: refused
+  if (o.container !== undefined) {
+    const name = o.container;
+    if (!containerTagOk(o.serverId) || o.id === undefined || name !== containerName(o.serverId, o.id, nonce) || !containerNameRe(o.serverId).test(name)
+      || pin.length === 0 || argv[1] !== "run" || !containerTail(argv, name, o.serverId)) throw new Error("invalid container");
+  } else if (containerTagOk(o.serverId) && argv.some((a) => a.includes(`${CONTAINER_LABEL}=${o.serverId}`) || a.includes(`piayn-mcp-${o.serverId}-`))) throw new Error("invalid container");
+  if (o.root !== undefined && !(str(o.root) && !hasNul(o.root) && (posix.isAbsolute(o.root) || win32.isAbsolute(o.root)))) throw new Error("invalid root");
   return {
     op: "spawn", argv, cwd: c.kind === "neutral" ? { kind: "neutral", id: c.id } : { kind: "project", root: c.root }, env: { ...o.env }, pin, nonce, serverId: o.serverId, termMs,
-    ...(o.id !== undefined ? { id: o.id } : {}),
+    ...(o.id !== undefined ? { id: o.id } : {}), ...(o.container !== undefined ? { container: o.container } : {}), ...(o.root !== undefined ? { root: o.root } : {}),
   };
 }
 
 const isAbs = (flavor: "posix" | "win32") => (p: unknown): p is string => str(p) && !hasNul(p) && p.length <= 4096 && (flavor === "posix" ? posix : win32).isAbsolute(p);
 export type McpOpParams = { op: "which"; names: string[]; path: string } | { op: "pin"; paths: string[]; optional?: true } | { op: "resolve"; name: string } | { op: "prep"; id?: string }
-  | ({ op: "tidy" } & McpTidyParams);
+  | ({ op: "tidy" } & McpTidyParams) | ({ op: "containers" } & McpContainersParams);
 /**
  * One mcp op on an open mcp-mode channel (frameCall), its answer checked for its shape (a violation: ssh_helper_failed;
  * a refusal: HelperError with the helper's code — invalid, not_found {index}, dns_failed, unsafe_folder...): which ->
@@ -836,6 +861,14 @@ export async function mcpCall(ch: SshChannel, params: McpOpParams & { nonce: str
     if (!ok) throw broken("a tidy answer of the wrong shape");
     return { removed: [...v.removed], npx: v.npx, caches: [...v.caches], all: v.all, busy: v.busy } satisfies McpTidyResult;
   }
+  if (params.op === "containers") {
+    // (Stage 7.7d) removed: this home's names only, none it was asked to keep
+    const keep = new Set(params.keep), re = containerNameRe(params.serverId);
+    const ok = plainObj(v) && Object.keys(v).length === 2 && Array.isArray(v.removed) && v.removed.length <= 256
+      && v.removed.every((x: unknown) => str(x) && re.test(x) && !keep.has(x)) && new Set(v.removed).size === v.removed.length && isCount(v.left);
+    if (!ok) throw broken("a containers answer of the wrong shape");
+    return { removed: [...v.removed], left: v.left } satisfies McpContainersResult;
+  }
   if (params.op === "resolve") {
     const a = v?.addresses;
     const ips = Array.isArray(a) && a.length <= SSH_MCP_LIMITS.addresses ? a.map(plainIp) : [];
@@ -846,8 +879,8 @@ export async function mcpCall(ch: SshChannel, params: McpOpParams & { nonce: str
   const J = flavor === "posix" ? posix.join : win32.join;
   const dir = abs(v?.home) ? J(v.home, ".cache", "piayn", params.serverId, "mcp") : "";
   const want: McpPrep = { home: v?.home, dir, ...(params.id !== undefined ? { cwd: J(dir, "cwd", params.id) } : {}), npmrc: J(dir, "npmrc"), npmrcGlobal: J(dir, "npmrc-global"),
-    npmCache: J(dir, "cache", "npm"), uvCache: J(dir, "cache", "uv"), python: J(dir, "python") };
-  if (!dir || !plainObj(v) || Object.keys(v).length !== Object.keys(want).length || !Object.entries(want).every(([k, x]) => v[k] === x)) throw broken("a prep answer of the wrong shape");
+    npmCache: J(dir, "cache", "npm"), uvCache: J(dir, "cache", "uv"), python: J(dir, "python"), scope: v?.scope };
+  if (!dir || !plainObj(v) || !scopeOk(v.scope) || Object.keys(v).length !== Object.keys(want).length || !Object.entries(want).every(([k, x]) => v[k] === x)) throw broken("a prep answer of the wrong shape");
   return want;
 }
 
@@ -1122,6 +1155,13 @@ export function mcpTidy(h: HelperHost, p: McpTidyParams): Promise<McpTidyResult>
     return Promise.reject(new Error("invalid tidy parameters"));
   }
   return mcpOpOn(h, { op: "tidy", keep: [...p.keep], npm: p.npm === true ? true : [...p.npm], uv: p.uv === true }, 60_000);
+}
+/**
+ * (Stage 7.7d, D407) What runs that are gone left in the host's docker, removed (src/ssh/remote-mcp.ts mcpContainers): a
+ * short channel; its docker calls take up to 15 s each.
+ */
+export function mcpContainers(h: HelperHost, p: McpContainersParams): Promise<McpContainersResult> {
+  return mcpOpOn(h, { op: "containers", docker: { path: p.docker.path, real: p.docker.real, sha256: p.docker.sha256, identity: p.docker.identity }, env: { ...p.env }, keep: [...p.keep] }, 90_000);
 }
 /** One server on the host: a long channel of the session MCP_SSH_SESSION (SSH_LIMITS.longRunsPerSession a host), mcpSpawn. */
 export async function mcpStart(h: HelperHost, input: McpSpawnInput, o: McpSpawnOptions = {}): Promise<McpProc> {

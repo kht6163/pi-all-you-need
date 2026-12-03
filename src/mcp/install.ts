@@ -45,6 +45,7 @@ import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, 
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
 import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
 import { readAllCapped } from "../stream-read.ts";
+import { containerName, containerNameRe } from "../docker-names.ts";
 
 /** An install job's time (§3.7: 10 minutes) and its output kept in the log (1 MiB, masked). */
 export const INSTALL_TIMEOUT_MS = 600_000;
@@ -64,9 +65,8 @@ export const isPackageKind = (k: string | undefined): k is PackageKind => k === 
 
 /** This home's docker tag: sha256($PIAYN_HOME), its first 8 hex (container names and the piayn.mcp label, §3.4). */
 export const homeTagOf = (root: string) => sha256hex(root).slice(0, 8);
-/** The container names piayn gives (and the only ones the reap removes). */
-export const containerName = (tag: string, id: string, nonce: string) => `piayn-mcp-${tag}-${id}-${nonce.slice(0, 8)}`;
-export const containerNameRe = (tag: string) => new RegExp(`^piayn-mcp-${tag}-m[a-z0-9]{10}-[0-9a-f]{8}$`);
+/** The container names piayn gives (and the only ones the reap removes; Stage 7.7d: src/docker-names.ts, the SSH helper's too). */
+export { containerName, containerNameRe };
 
 // ---- the pin's key
 
@@ -466,19 +466,10 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
       // (Stage 3.7m) only images a registry serves: a pull that fails says so (its own output is in the log above)
       const notPullable = (why: string) => refuse("mcp_install_failed", `docker ${why} ${given}: an MCP docker image must be pullable from a registry (a local build is not supported)`, { pull: given });
       await step("docker", [docker], ["pull", given], cwd, {}, undefined, () => notPullable("could not pull"));
-      const out = (await step("docker", [docker], ["image", "inspect", "--format", "{{json .RepoDigests}}|{{.Id}}", given], cwd, {}, 64 * 1024)).trim();
-      const bar = out.lastIndexOf("|");
-      let digests: unknown = [];
-      try { digests = JSON.parse(out.slice(0, bar)); } catch {}
-      const imageId = out.slice(bar + 1).trim();
-      const norm = (r: string) => r.toLowerCase().replace(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io)\//, "").replace(/^library\//, "");
-      const want = norm(l.image);
-      const repo = (Array.isArray(digests) ? digests : []).filter((d): d is string => typeof d === "string").map((d) => { const at = d.lastIndexOf("@"); return { repo: d.slice(0, at), digest: d.slice(at + 1) }; })
-        .find((d) => norm(d.repo) === want && DOCKER_DIGEST.test(d.digest));
-      let digest: string, ref: string;
-      if (l.digest) { digest = l.digest; ref = given; }
-      else if (repo) { digest = repo.digest; ref = `${l.image}@${repo.digest}`; }
-      else throw notPullable(`gave no registry digest${DOCKER_DIGEST.test(imageId) ? " (only a local image id)" : ""} for`); // never its image id (Stage 3.7m)
+      const out = await step("docker", [docker], ["image", "inspect", "--format", DOCKER_INSPECT_FORMAT, given], cwd, {}, 64 * 1024);
+      const pinned = repoDigestOf(out, l);
+      if (!("ref" in pinned)) throw notPullable(`gave no registry digest${pinned.localId ? " (only a local image id)" : ""} for`); // never its image id (Stage 3.7m)
+      const { digest, ref } = pinned;
       j.recheck();
       rec = { ...base, kind: "docker", at: now(), runtime: { name: "docker", path: docker, version: null }, image: l.image, tag: l.tag, digest, ref };
     }
@@ -493,6 +484,27 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
     j.line(errLine(e, 300));
     throw failed(`the install could not be completed (${String((e as any)?.code ?? "error").replace(/[^A-Za-z0-9_]/g, "").slice(0, 40)})`);
   }
+}
+
+/** The image inspect's format (§3.7.2): its repo digests, then its id. */
+export const DOCKER_INSPECT_FORMAT = "{{json .RepoDigests}}|{{.Id}}";
+/**
+ * What the image inspect (DOCKER_INSPECT_FORMAT) of the reference an install pulled answered: the digest it was given
+ * (image@digest), else the digest of the image's own repository (Docker Hub's names normalized) — never an image id
+ * (Stage 3.7m): none is {localId: whether only a local image id was there}. (Stage 7.7e, D407: an SSH host's install too.)
+ */
+export function repoDigestOf(out: string, l: { image: string; digest?: string }): { digest: string; ref: string } | { localId: boolean } {
+  const text = out.trim();
+  const bar = text.lastIndexOf("|");
+  let digests: unknown = [];
+  try { digests = JSON.parse(text.slice(0, bar)); } catch {}
+  const imageId = text.slice(bar + 1).trim();
+  if (l.digest) return { digest: l.digest, ref: `${l.image}@${l.digest}` };
+  const norm = (r: string) => r.toLowerCase().replace(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io)\//, "").replace(/^library\//, "");
+  const want = norm(l.image);
+  const repo = (Array.isArray(digests) ? digests : []).filter((d): d is string => typeof d === "string").map((d) => { const at = d.lastIndexOf("@"); return { repo: d.slice(0, at), digest: d.slice(at + 1) }; })
+    .find((d) => norm(d.repo) === want && DOCKER_DIGEST.test(d.digest));
+  return repo ? { digest: repo.digest, ref: `${l.image}@${repo.digest}` } : { localId: DOCKER_DIGEST.test(imageId) };
 }
 
 // ---- the registry (§3.7.1)

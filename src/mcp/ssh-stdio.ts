@@ -13,6 +13,12 @@
  *   the helper starts the pinned program itself or refuses pin_changed (HostContext.notePin: config state pin_changed
  *   until a new approval); a file whose identity moved with the same bytes gets its new identity recorded. A stop
  *   meanwhile: the manager closes the transport the factory returns (a close() on it cuts a spawn on its way).
+ * - (Stage 7.7e, D407) A docker server: the image its install pinned on the host (remoteImageOf; none: mcp_not_installed),
+ *   the container named for this home's id there, the server and the run (src/docker-names.ts containerName, the label
+ *   piayn.mcp=<id>), and before the spawn the sweep of what runs that are gone left in the host's docker (the helper's
+ *   op `containers` by the pinned docker): its daemon not reachable is mcp_docker_unavailable {reason} here, before any
+ *   process runs (no crash); a sweep that failed otherwise is logged and the start goes on. The helper removes the
+ *   container when the run ends (the spawn's `container`).
  * - start() (the SDK's connect): the readers.
  * - stdout: newline-delimited JSON-RPC as stdio.ts reads it (LineSplitter, the message cap, non-JSON lines dropped and
  *   counted, 50 lines in a row that are not JSON-RPC kill it); stderr: lines masked then cut, to the ring and the log
@@ -29,14 +35,16 @@ import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { containsKnownSecret, maskClip } from "../mask.ts";
 import type { McpEnd, McpProc } from "../ssh/helper-client.ts";
 import type { McpHost } from "../ssh/remote.ts";
-import { McpRefused, refuse, type SecretRow } from "./config.ts";
+import { launchTokens, McpRefused, refuse, type SecretRow } from "./config.ts";
 import { installFile, readInstall } from "./host.ts";
 import { writeFileAtomic } from "../home.ts";
 import { registerTransport, type HostContext } from "./manager.ts";
 import { newNonce } from "./procs.ts";
-import { remoteLaunch, remoteMcpEnv, runtimeOf, sshRefusal } from "./remote-env.ts";
+import { remoteImageOf, remoteLaunch, remoteMcpEnv, runtimeOf, sshRefusal } from "./remote-env.ts";
+import { remoteDockerEnv } from "./remote-docker.ts";
+import { containerName, scopeOk } from "../docker-names.ts";
 import { LineSplitter, LineTooLong, SEND_MAX, stderrLine } from "./stdio.ts";
-import type { McpServer } from "./types.ts";
+import { MCP_PROJECT_PLACEHOLDER, type McpServer } from "./types.ts";
 
 const sdk = await import("@modelcontextprotocol/client");
 
@@ -52,6 +60,8 @@ export type SshStdioSpawn = {
   nonce: string;
 };
 const closedError = () => refuse("mcp_ssh_closed", "the SSH connection to the MCP server closed");
+/** Whether a server's argv or plain env names its project folder (`${project}`). */
+const usesProject = (s: McpServer) => launchTokens(s.stdio!.launch).some((t) => t.includes(MCP_PROJECT_PLACEHOLDER)) || s.stdio!.env.some((e) => !e.secret && e.value.includes(MCP_PROJECT_PLACEHOLDER));
 
 /** The SDK Transport over one server on an SSH host (see the module comment). */
 export class SshStdioTransport implements Transport {
@@ -102,7 +112,18 @@ export class SshStdioTransport implements Transport {
     // npx-cli.js run by node
     const win = info.platform?.os === "windows";
     const env = remoteMcpEnv({ server, secrets: s.secrets, login: info.env, nonce: s.nonce, prep, project: s.project, win });
-    const argv = remoteLaunch(server, s.project, win);
+    // (Stage 7.7e, D407) a docker server: the image its install pinned, the container named for this home and this run
+    let box: { ref: string; name: string; tag: string; scope: string } | undefined;
+    if (st.launch.kind === "docker") {
+      const image = remoteImageOf(server, readInstall(h.mp, server.id));
+      if (!image) throw refuse("mcp_not_installed", "the docker image is not installed on the SSH host");
+      const tag = mh.homeId();
+      // (the review) the scope of the host account's pidfiles: its sweep takes only its own runs' containers
+      const scope = (prep as { scope?: unknown }).scope;
+      if (!scopeOk(scope)) throw refuse("mcp_spawn_failed", "the SSH host's helper gave no scope for the container");
+      box = { ref: image.ref, name: containerName(tag, server.id, s.nonce), tag, scope };
+    }
+    const argv = remoteLaunch(server, s.project, win, box);
     // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
     const at = argv.slice(1).findIndex((a) => containsKnownSecret(a));
     if (at >= 0) throw refuse("mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { index: at });
@@ -111,10 +132,30 @@ export class SshStdioTransport implements Transport {
     const files: any[] = rec?.remote === true && rec.seq === server.install.seq && rec.approval === server.approval?.hash && Array.isArray(rec.files) ? rec.files : [];
     if (!files.length) throw refuse("mcp_not_installed", "the program on the SSH host is not pinned: approve the server again");
     const pin = files.map((f) => ({ path: String(f.path), real: String(f.real), sha256: String(f.sha256), identity: String(f.identity) }));
+    if (box) {
+      // (Stage 7.7e) what runs that are gone left in the host's docker, by the pinned docker; its daemon's state
+      try {
+        const r = await mh.containers({ docker: pin[0]!, env: remoteDockerEnv({ server, login: info.env, prep, nonce: newNonce(), win }), keep: [] });
+        if (r?.removed.length) h.stderr(`piayn: removed ${r.removed.length} leftover container(s) on the SSH host`);
+      } catch (e) {
+        stopped();
+        const r = sshRefusal(e, "docker");
+        if (r.code === "mcp_pin_changed") h.notePin?.(true);
+        // (the docker file or its daemon: the run would fail the same way; anything else — a slow sweep, a busy host — is
+        // the spawn's to say, the leftovers the next sweep's)
+        if (r.code === "mcp_pin_changed" || r.code === "mcp_docker_unavailable") throw r;
+        h.stderr(`piayn: the sweep of the SSH host's containers failed (${r.code})`);
+      }
+      stopped();
+      h.recheck();
+    }
     let proc: McpProc;
     try {
       proc = await mh.spawn({
         argv, env, pin, nonce: s.nonce, termMs: Math.min(30_000, h.grace().termMs), id: server.id, // (Stage 7.7b: its pidfile names it for tidy)
+        ...(box ? { container: box.name } : {}), // (Stage 7.7e: the helper removes it at the run's end)
+        // ((the review) a project server's `${project}` in a run elsewhere: the folder checked there as a cwd project's)
+        ...(s.project && st.cwd !== "project" && usesProject(server) ? { root: s.project } : {}),
         cwd: st.cwd === "project" && s.project ? { kind: "project", root: s.project } : { kind: "neutral", id: server.id },
       }, { signal: this.ac.signal, onSkipped: (x) => h.stderr(`piayn: the SSH host dropped ${x.bytes} bytes of stderr (${x.lines} lines cut or left out)`) });
     } catch (e) {

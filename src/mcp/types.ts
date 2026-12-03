@@ -450,8 +450,8 @@ export const MCP_ERRORS = {
   mcp_import_empty: c400(),
   mcp_shell_syntax: c400(),
   // (wave 7.6) servers of SSH hosts: scope host's hostId names no host (or a remote project's host is gone); a host's
-  // server turned on or off in a project not on that host; what a remote server cannot be or do ({what}: "docker",
-  // "install", or a platform's os for a stdio server)
+  // server turned on or off in a project not on that host; what a remote server cannot be or do ({what}: "install" —
+  // an npm or PyPI server's, D400 — or a platform's os for a stdio server; "docker" until Stage 7.7e, D407)
   mcp_no_host: c400(),
   mcp_not_here: c400(),
   mcp_remote_unsupported: c400("what"),
@@ -521,6 +521,9 @@ export const MCP_ERRORS = {
   mcp_ssh_busy: ssh(),
   mcp_ssh_closed: ssh(),
   mcp_relay_failed: ssh("reason"),
+  // (Stage 7.7e, D407) a docker server of an SSH host: the host's docker CLI cannot reach its daemon ({reason}: "down" —
+  // not running, Docker Desktop stopped; "denied" — the account may not use it) at a start's sweep or an install's pull
+  mcp_docker_unavailable: ssh("reason"),
 } as const satisfies Record<string, E>;
 export type McpErrorCode = keyof typeof MCP_ERRORS;
 /** A refusal's JSON body (McpRefused in src/features/mcp.ts, Stage 3.7b). */

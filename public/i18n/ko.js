@@ -1545,6 +1545,7 @@
     "mcp.approve.remoteStdio": "이 서버는 {name}({dest})에서 그 계정 권한으로 실행돼요. 아래 명령·환경·작업 폴더와 프로그램 파일(sha256)이 고정되고, 바뀌면 다시 승인해야 해요.",
     "mcp.approve.remoteHttp": "이 주소는 {name}({dest})을(를) 거쳐 연결돼요. 주소의 localhost는 {name} 자신이에요. 주소 종류는 {name}에서 본 것이에요.",
     "mcp.approve.remoteNoLock": "잠금 없음: 패키지의 의존성은 처음 실행 때 {name}에서 받아요.",
+    "mcp.approve.remoteDocker": "{name}의 docker({docker})로 컨테이너를 실행해요. 이 docker 프로그램 파일(sha256)이 지금 고정되고, 이미지는 [설치] 때 {name}에서 받아 digest로 고정해요.",
     "mcp.ap.projectId": "프로젝트 id",
     "mcp.ap.seq": "설치 차례",
     "mcp.ap.l.kind": "종류",
@@ -1624,6 +1625,7 @@
     "mcp.installRetry": "설치 다시 시도",
     "mcp.installTitle": "{name}을(를) 설치할까요?",
     "mcp.installHost": "설치도 이 컴퓨터에서 내 권한으로 실행돼요.",
+    "mcp.installHostRemote": "설치(docker pull)는 {host}에서 그 계정 권한으로 실행돼요.",
     "mcp.installNote": "확인한 버전을 그대로 설치하고 고정해요. 설치 스크립트·빌드는 허용한 경우에만 실행해요.",
     "mcp.installStarted": "{name}: 설치를 시작했어요.",
     "mcp.test": "시험",
@@ -1774,7 +1776,7 @@
     "mcp.transport": "전송",
     "mcp.hostNote": "stdio 서버는 이 컴퓨터에서 내 계정 권한으로 실행돼요. 추가한 뒤 실행할 내용을 확인해야 켜져요.",
     "mcp.hostNoteRemote": "{host}에서 그 계정 권한으로 실행돼요. 추가한 뒤 실행할 내용을 확인해야 켜져요.",
-    "mcp.remoteDockerNo": "SSH 호스트의 서버는 docker 이미지일 수 없어요. `docker run -i …`를 명령으로 추가하세요.",
+    "mcp.remoteDocker": "{host}의 docker로 실행해요. 승인한 뒤 [설치]가 {host}에서 이미지를 받아 digest로 고정해요.",
     "mcp.remoteNoLock": "잠금 없음: SSH 호스트에서는 패키지의 의존성을 처음 실행 때 받아요.",
     "mcp.importWarn.shell_syntax": "$VAR·~ 같은 셸 문법은 풀지 않아요(그대로 넘겨요). 프로젝트 경로는 ${project}로.",
     "mcp.importWarn.legacy_sse": "옛 SSE 전송은 아직 없어요. Streamable HTTP로 연결해 봐요.",
@@ -1869,6 +1871,7 @@
     "err.mcp_ssh_busy": "SSH 호스트의 연결을 모두 쓰고 있어요. 잠시 뒤 다시 해 주세요.",
     "err.mcp_ssh_closed": "SSH 연결이 끊겼어요. 다음에 쓸 때 다시 연결해요.",
     "err.mcp_relay_failed": "SSH 호스트를 거친 중계가 실패했어요({reason}).",
+    "err.mcp_docker_unavailable": "SSH 호스트의 docker가 데몬에 연결하지 못해요({reason}). 그 호스트에서 Docker Desktop이나 docker 서비스가 켜져 있는지, 그 계정이 docker를 쓸 수 있는지 확인하세요.",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's

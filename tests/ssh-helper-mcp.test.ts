@@ -181,7 +181,7 @@ describe("the ops (which, pin, resolve, prep)", () => {
   test("prep: MCP's folders under ~/.cache/piayn/<serverId>/mcp (700), the managed npmrc files (600, kept), a link there refused", async () => {
     const p = await mcpPrep(h, ID);
     const dir = join(main.home, ".cache", "piayn", SRV, "mcp");
-    expect(p).toEqual({ home: main.home, dir, cwd: join(dir, "cwd", ID), npmrc: join(dir, "npmrc"), npmrcGlobal: join(dir, "npmrc-global"), npmCache: join(dir, "cache", "npm"), uvCache: join(dir, "cache", "uv"), python: join(dir, "python") });
+    expect(p).toEqual({ home: main.home, dir, cwd: join(dir, "cwd", ID), npmrc: join(dir, "npmrc"), npmrcGlobal: join(dir, "npmrc-global"), npmCache: join(dir, "cache", "npm"), uvCache: join(dir, "cache", "uv"), python: join(dir, "python"), scope: expect.stringMatching(/^[0-9a-f]{16}$/) }); // (Stage 7.7d: this account's scope)
     for (const d of [dir, p.cwd, p.npmCache, p.uvCache, p.python]) expect([d, statSync(d).mode & 0o777]).toEqual([d, 0o700]);
     for (const f of [p.npmrc, p.npmrcGlobal]) expect([f, statSync(f).mode & 0o777, readFileSync(f, "utf8")]).toEqual([f, 0o600, ""]);
     writeFileSync(p.npmrc, "registry=https://example.invalid/\n");
@@ -844,7 +844,7 @@ describe("the client never trusts the helper's frames", () => {
       return x;
     };
     const home = "/home/u", dir = `${home}/.cache/piayn/${SRV}/mcp`;
-    const prep = { home, dir, cwd: `${dir}/cwd/${ID}`, npmrc: `${dir}/npmrc`, npmrcGlobal: `${dir}/npmrc-global`, npmCache: `${dir}/cache/npm`, uvCache: `${dir}/cache/uv`, python: `${dir}/python` };
+    const prep = { home, dir, cwd: `${dir}/cwd/${ID}`, npmrc: `${dir}/npmrc`, npmrcGlobal: `${dir}/npmrc-global`, npmCache: `${dir}/cache/npm`, uvCache: `${dir}/cache/uv`, python: `${dir}/python`, scope: "0123456789abcdef" };
     expect(await op({ op: "prep", id: ID }, { ok: true, value: prep })).toEqual(prep);
     for (const bad of [{ ...prep, npmrc: `${dir}/../../../etc/x` }, { ...prep, dir: "/tmp/x" }, { ...prep, cwd: `${dir}/cwd/other` }, { ...prep, extra: "/x" }]) {
       expect((await rejection(op({ op: "prep", id: ID }, { ok: true, value: bad }))).code).toBe("ssh_helper_failed");

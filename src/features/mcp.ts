@@ -28,20 +28,27 @@
  * - POST /api/mcp/latest {kind: npm | pypi, package} -> {ok, latest} (Stage 3.7r: a package not saved yet; check's gate).
  * - POST /api/mcp/<id>/install (202; 409 mcp_needs_approval first), /check, /update {version}, /reinstall, /trust
  *        (install.seq + 1: approve again), /test, /start, /stop, /restart, /tools/ack {names}; GET /api/mcp/<id>/log.
+ *        (Stage 7.7e, D407) A docker server of an SSH host: its docker CLI found there at a save (`which`, then where
+ *        the host's OS puts it), pinned at the approval, its image installed there (pull, the repo digest); /reinstall
+ *        drops that image pin, /trust keeps it (a new approval pins the CLI again).
  * - POST /api/mcp/import {text, scope, projectId?, apply, pick?, values?} (values[<text's name>]: {env?, headers?, bearer?,
  *        version?, name?} — name: created under it, Stage 3.7r), /api/mcp/ack {at}, /api/mcp/runtimes.
  * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
-import { maskDeep } from "../mask.ts";
+import { errLine, maskDeep } from "../mask.ts";
 import {
   applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused, McpStore,
   NPM_EXACT, PEP440_EXACT, refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, type ValidateCtx,
 } from "../mcp/config.ts";
-import { mcpPaths, warningsOf } from "../mcp/host.ts";
+import { installFile, mcpPaths, readInstall, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
-import { pinnedOf, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
+import { carryRemoteImage, pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
+import { dockerPinOf, remoteDockerEnv, type DockerPin } from "../mcp/remote-docker.ts";
 import { createRemoteTidy, type RemoteTidy } from "../mcp/remote-tidy.ts";
+import { dockerOnly } from "../mcp/install.ts";
+import { newNonce } from "../mcp/procs.ts";
+import { writeFileAtomic } from "../home.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
 import { MCP_ERRORS, MCP_ID, MCP_LIMITS, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
@@ -98,6 +105,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const store = new McpStore({ data: paths.data, log: (l) => log(l), protectedPaths: () => [...projects.list().map((p) => p.path), paths.root] });
   store.load();
   store.watch();
+  const mp = mcpPaths(paths);
   const enabled = () => extensions.isEnabled(MCP_EXTENSION);
   // (wave 7.6) the SSH side: the switch, the hosts (a host's name for views, the prompt and the approval notes), and a
   // removed host's servers (D403: they go with it; at startup those of hosts removed meanwhile, never while the host
@@ -121,6 +129,29 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       tidy: async (hid, p) => {
         const mh = f.remote?.mcpHost(hid, { interactive: false });
         return typeof mh?.tidy === "function" ? mh.tidy(p) : undefined;
+      },
+      // (Stage 7.7e, D407) the host's docker servers' CLI pins, and the helper's sweep of its containers by each
+      dockers: (hid) => dockerPinsOf(store.list().filter((s) => s.remote?.hostId === hid)),
+      containers: async (hid, pins) => {
+        const mh = f.remote?.mcpHost(hid, { interactive: false });
+        // (both switches on, the host connected: a host removed with MCP off runs no docker there)
+        if (!enabled() || !sshOn() || typeof mh?.containers !== "function" || f.transport.state(hid)?.state !== "ready") return undefined;
+        const info = await mh.info();
+        const prep = await mh.prep();
+        const win = info.platform?.os === "windows";
+        const removed: string[] = [], retry: string[] = [];
+        for (const pin of pins) {
+          try {
+            const r = await mh.containers({ docker: pin, env: remoteDockerEnv({ server: dockerOnly(pin.path), login: info.env, prep, nonce: newNonce(), win }), keep: [] }, { connected: true });
+            if (!r) return undefined;
+            removed.push(...r.removed);
+          } catch (e) {
+            const code = sshRefusal(e, "docker").code;
+            if (code !== "mcp_pin_changed") retry.push(pin.real);
+            log(`mcp: SSH host ${hid}: the sweep of its containers by ${pin.path.slice(0, 200)} failed (${code})`);
+          }
+        }
+        return { removed, retry };
       },
       log: (l) => log(l),
     });
@@ -240,15 +271,36 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   });
   /** (Stage 7.7b, D406) the SSH hosts of the stdio servers `pick` takes (read before they go), and their tidy */
   const stdioHosts = (pick: (s: McpServer) => boolean) => [...new Set(store.list().filter((s) => pick(s) && s.transport === "stdio" && s.remote).map((s) => s.remote!.hostId))];
-  const tidyHosts = (hids: readonly string[]) => { if (hids.length && sshFeature()) for (const h of hids) tidy?.mark(h); };
+  /**
+   * (Stage 7.7e, D407) the docker CLI pins of these servers' approvals (docker servers of SSH hosts; the record of their
+   * current approval only), read before they go
+   */
+  function dockerPinsOf(servers: readonly McpServer[]): DockerPin[] {
+    return servers.flatMap((s) => {
+      if (!s.remote || s.stdio?.launch.kind !== "docker" || !isApproved(s)) return [];
+      const rec = readInstall(mp, s.id);
+      const pin = rec?.seq === s.install.seq && rec?.approval === s.approval.hash ? dockerPinOf(rec) : undefined;
+      return pin ? [pin] : [];
+    });
+  }
+  const tidyHosts = (hids: readonly string[], pins: ReadonlyMap<string, DockerPin[]> = new Map()) => {
+    if (hids.length && sshFeature()) for (const h of hids) { const ps = pins.get(h) ?? []; if (!ps.length) tidy?.mark(h); for (const docker of ps) tidy?.mark(h, { docker }); }
+  };
+  /** (Stage 7.7e) each host's docker CLI pins of the servers `pick` takes */
+  const hostPins = (pick: (s: McpServer) => boolean) => {
+    const out = new Map<string, DockerPin[]>();
+    for (const s of store.list().filter((x) => pick(x) && x.remote)) for (const p of dockerPinsOf([s])) out.set(s.remote!.hostId, [...(out.get(s.remote!.hostId) ?? []), p]);
+    return out;
+  };
   projects.onRemoved((pid) => {
     void manager.stopProject(pid).catch(() => {}); // stopping needs no config write: also when the write below is refused
     try {
       const hosts = stdioHosts((s) => s.projectId === pid);
+      const pins = hostPins((s) => s.projectId === pid);
       const ids = store.removeProject(pid);
       const stopped = Promise.allSettled(ids.map((id) => manager.forget(id))); // (dropServers' own, awaited here)
       // (a remote project's own servers: what they left on its host, once they stopped)
-      if (hosts.length) void stopped.then(() => tidyHosts(hosts));
+      if (hosts.length) void stopped.then(() => tidyHosts(hosts, pins));
       if (ids.length) log(`project ${pid}: its MCP servers were removed (${ids.join(", ")})`);
     } catch (e) {
       if (e instanceof McpRefused) log(`project ${pid}: its MCP servers stay until the MCP config can be written (${e.code})`);
@@ -264,7 +316,6 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const refused = (e: McpRefused) => json(e.status, refusalBody(e, "message"));
   const ok = (status: number, body: unknown) => json(status, maskDeep(body));
   const projectMap = () => new Map(projects.list().map((p) => [p.id, p.path] as const));
-  const mp = mcpPaths(paths);
   // McpView.warnings and the approve notes (Stage 3.7p): agent_writable_file reads the in-memory project list the manager's guards read
   const warnings = (s: McpServer) =>
     warningsOf(s, projects.list().map((p) => p.path), { project: s.scope === "project" && s.projectId ? projects.get(s.projectId)?.path ?? null : null, env, mp });
@@ -281,16 +332,18 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
    * none asked (buildServer then takes an absolute command as given and resolves nothing).
    */
   const resolveOnHost = async (hostId: string, l: unknown): Promise<ResolvedPaths | undefined> => {
-    if (!isObj(l) || (l.kind !== "command" && l.kind !== "npm" && l.kind !== "pypi")) return undefined;
+    if (!isObj(l) || (l.kind !== "command" && l.kind !== "npm" && l.kind !== "pypi" && l.kind !== "docker")) return undefined;
     if (l.kind === "command" && (typeof l.command !== "string" || !l.command || l.command.length > MCP_LIMITS.commandChars || l.command.includes("\0"))) return undefined;
-    const names = remoteRuntimeNames(l as LaunchSpec);
     const mh = mcpHostOf(hostId, { interactive: true });
     if (typeof mh?.which !== "function") return undefined; // (no MCP side with the stdio ops: in-process tests' fakes)
     let found: Record<string, string | null>;
-    let win = false;
+    let win = false, names: string[];
     try {
+      // (Stage 7.7e, D407) docker: by the login PATH, then where the host's OS puts it (its platform and login env first)
+      const info = typeof mh.info === "function" ? await mh.info() : undefined;
+      win = info?.platform?.os === "windows";
+      names = remoteRuntimeNames(l as LaunchSpec, { os: info?.platform?.os, login: info?.env });
       found = await mh.which(names);
-      win = typeof mh.info === "function" && (await mh.info()).platform?.os === "windows";
     } catch (e) { throw sshRefusal(e); } // (a host's code: 409)
     // (Stage 7.6h, D401) a Windows host: no batch file is started there; npm's npx.cmd is what it runs (node, npx-cli.js)
     if (win) { try { return await windowsResolved(l as LaunchSpec, found, (n) => mh.which(n)); } catch (e) { throw sshRefusal(e); } }
@@ -303,6 +356,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       if (!found.npx || !found.node) throw refuse("mcp_bad_command", "npx and node are not both on the SSH host's PATH");
       return { npx: found.npx, node: found.node };
     }
+    if (l.kind === "docker") return remoteDockerResolved(names, found);
     if (!found.uvx) throw refuse("mcp_bad_command", "uvx is not on the SSH host's PATH");
     return { uvx: found.uvx, ...(found.uv ? { uv: found.uv } : {}) };
   };
@@ -657,11 +711,13 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       const s = getServer(id);
       if (!verb) {
         if (m === "DELETE") {
+          // (Stage 7.7e, D407) a docker server of an SSH host: its docker CLI pin, read before its files go
+          const pins = hostPins((x) => x.id === id);
           store.remove(id);
           await manager.forget(id).catch(() => {});
           log(`mcp ${id} (${s.name}, ${s.scope}): deleted`);
           // (Stage 7.7b, D406) a stdio server of an SSH host: what it left there (now, or at the host's next connection)
-          if (s.remote && s.transport === "stdio") tidyHosts([s.remote.hostId]);
+          if (s.remote && s.transport === "stdio") tidyHosts([s.remote.hostId], pins);
           return ok(200, { ok: true, rev: store.rev() });
         }
         if (m !== "POST") return json(405, { error: "method not allowed" });
@@ -765,11 +821,23 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         case "reinstall":
         case "trust": {
           const l = s.stdio?.launch;
-          // (wave 7.6) a server of an SSH host: no install (D400); its program pin (any kind's) is trusted again
-          if (s.remote && verb === "reinstall") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed", { what: "install" });
+          // (wave 7.6) a server of an SSH host: no install (D400); its program pin (any kind's) is trusted again; (Stage
+          // 7.7e, D407) a docker server's image is installed there: Reinstall drops its pin (the next install pulls),
+          // Trust keeps it (a new approval pins the docker CLI again; the image is the same spec's)
+          if (s.remote && verb === "reinstall" && l?.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed", { what: "install" });
           if (!l || (!s.remote && (verb === "trust") !== (l.kind === "command"))) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers are installed", { field: "kind" });
+          const before = structuredClone(s);
           s.install.seq++;
           store.replace(bump(s));
+          // ((the review) once the new seq is written) Reinstall of a docker server of an SSH host drops its image pin; Trust
+          // carries it to the new seq explicitly (a failure only means a new pull: logged)
+          if (s.remote && l.kind === "docker") {
+            try {
+              const rec = readInstall(mp, s.id);
+              if (verb === "reinstall" && rec?.remote === true && rec.docker) { const { docker: _image, ...rest } = rec; writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(rest, null, 2)}\n`); }
+              if (verb === "trust") carryRemoteImage(mp, before, s.install.seq);
+            } catch (e) { log(`mcp ${id} (${s.name}): its pinned image could not be ${verb === "trust" ? "kept" : "dropped"} (${errLine(e, 120)})`); }
+          }
           log(`mcp ${id} (${s.name}): ${verb}, needs approval (launch)`);
           return ok(200, answer(s));
         }

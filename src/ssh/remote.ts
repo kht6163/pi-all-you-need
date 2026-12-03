@@ -33,10 +33,10 @@ import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-fi
 import type { CommandSet } from "../prompts.ts";
 import { reasonError, SshError } from "./errors.ts";
 import {
-  authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, mcpPin, mcpPrep, mcpResolve,
+  authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, mcpContainers, mcpPin, mcpPrep, mcpResolve,
   mcpStart, mcpTidy, mcpWhich, newNonce, parseFamily, parseProbe, platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool,
-  remoteHelperBundle, runKind, runParams, runRemote, runStream, windowsShellArgv, type HelperBundle, type HelperHost, type McpPinned, type McpPrep,
-  type McpProc, type McpSpawnInput, type McpSpawnOptions, type McpTidyParams, type McpTidyResult,
+  remoteHelperBundle, runKind, runParams, runRemote, runStream, windowsShellArgv, type HelperBundle, type HelperHost, type McpContainersParams,
+  type McpContainersResult, type McpPinned, type McpPrep, type McpProc, type McpSpawnInput, type McpSpawnOptions, type McpTidyParams, type McpTidyResult,
 } from "./helper-client.ts";
 import type { SshHosts } from "./hosts.ts";
 import { mcpReach } from "./reach-client.ts";
@@ -103,6 +103,16 @@ export type McpHost = {
    * mcpTidy) — only while the host is connected (ready): undefined, and no connection made, when it is not
    */
   tidy(p: McpTidyParams): Promise<McpTidyResult | undefined>;
+  /**
+   * (Stage 7.7d, D407) this home's id on the host (~/.cache/piayn/<id>): the tag of its docker MCP servers' containers
+   * (src/docker-names.ts containerName, the label piayn.mcp=<id>)
+   */
+  homeId(): string;
+  /**
+   * (Stage 7.7d, D407) what runs that are gone left in the host's docker, removed (src/ssh/remote-mcp.ts mcpContainers);
+   * `connected`: only while the host is connected (ready) — undefined, and no connection made, when it is not
+   */
+  containers(p: McpContainersParams, o?: { connected?: boolean }): Promise<McpContainersResult | undefined>;
   /** (Stage 7.6e, D398) one connection to ip:port from the host (a short channel), and the host's interface addresses */
   reach(ip: string, port: number): Promise<{ reached: boolean; code?: ReachCode; addresses: string[] }>;
   /** (Stage 7.6i, D405) the helper's relay to ip:port (a long channel of the session piayn-mcp), listening here on `sock` */
@@ -687,6 +697,11 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         tidy: async (p) => {
           if (t.state(hostId)?.state !== "ready" || !infos.has(hostId)) return undefined;
           return mcpTidy((await at()).h, p);
+        },
+        homeId: () => o.hosts.server(),
+        containers: async (p, co) => {
+          if (co?.connected && (t.state(hostId)?.state !== "ready" || !infos.has(hostId))) return undefined;
+          return mcpContainers((await at()).h, p);
         },
       };
     },

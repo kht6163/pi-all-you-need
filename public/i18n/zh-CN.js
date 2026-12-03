@@ -1523,6 +1523,7 @@
     "mcp.approve.remoteStdio": "此服务器在 {name}({dest})上以该账户的权限运行。下面的命令、环境、工作文件夹和程序文件(sha256)是固定的;任何一项变化都需要重新批准。",
     "mcp.approve.remoteHttp": "此地址经由 {name}({dest})连接:地址中的 localhost 是 {name} 本身。地址类型是从 {name} 看到的。",
     "mcp.approve.remoteNoLock": "无锁定:软件包的依赖在首次运行时于 {name} 上获取。",
+    "mcp.approve.remoteDocker": "用 {name} 的 docker({docker})运行容器。这个 docker 程序文件(sha256)现在被固定;镜像在“安装”时于 {name} 上拉取并按 digest 固定。",
     "mcp.ap.projectId": "项目 id",
     "mcp.ap.seq": "安装轮次",
     "mcp.ap.l.kind": "类型",
@@ -1602,6 +1603,7 @@
     "mcp.installRetry": "重试安装",
     "mcp.installTitle": "安装 {name}?",
     "mcp.installHost": "安装同样以你的用户权限在这台机器上运行。",
+    "mcp.installHostRemote": "安装(docker pull)在 {host} 上以该账户的权限运行。",
     "mcp.installNote": "按已确认的版本安装并固定;安装脚本和构建仅在允许时运行。",
     "mcp.installStarted": "{name}:已开始安装。",
     "mcp.test": "测试",
@@ -1752,7 +1754,7 @@
     "mcp.transport": "传输",
     "mcp.hostNote": "stdio 服务器以你的用户权限在这台机器上运行。添加后需确认运行内容才能开启。",
     "mcp.hostNoteRemote": "它在 {host} 上以该账户的权限运行。添加后确认要运行的内容才会打开。",
-    "mcp.remoteDockerNo": "SSH 主机上的服务器不能是 docker 镜像:请把 `docker run -i …` 作为命令添加。",
+    "mcp.remoteDocker": "用 {host} 的 docker 运行。批准后,“安装”会在 {host} 上拉取镜像并按 digest 固定。",
     "mcp.remoteNoLock": "无锁定:在 SSH 主机上,软件包的依赖在首次运行时获取。",
     "mcp.importWarn.shell_syntax": "不展开 $VAR、~ 等 shell 语法(原样传递);项目路径请用 ${project}。",
     "mcp.importWarn.legacy_sse": "尚不支持旧版 SSE:将尝试以 Streamable HTTP 连接。",
@@ -1847,6 +1849,7 @@
     "err.mcp_ssh_busy": "SSH 主机的连接都在使用中,请稍后再试。",
     "err.mcp_ssh_closed": "SSH 连接已断开,下次使用时会重新连接。",
     "err.mcp_relay_failed": "经由 SSH 主机的中继失败({reason})。",
+    "err.mcp_docker_unavailable": "SSH 主机上的 docker 无法连接到其守护进程({reason}):请确认该主机上的 Docker Desktop 或 docker 服务正在运行,且该账户可以使用 docker。",
 
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
