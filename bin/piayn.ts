@@ -160,7 +160,9 @@ if (cmd === "init") {
   const { NO_ENV_FILE } = await import("../src/bun-env.ts");
   process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
 } else if (cmd === "serve") {
+  const importAt = performance.now(); // (Stage 7.9g) the server's modules: the first step of its `startup:` log line
   const { serve } = await import("../src/server.ts");
+  const importMs = performance.now() - importAt;
   const { LockHeld } = await import("../src/lock.ts");
   const { PortInUse } = await import("../src/server.ts");
   try {
@@ -181,6 +183,7 @@ if (cmd === "init") {
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
       supervised: process.env.PIAYN_SUPERVISED === "1", // set by --supervise for its child (POST /api/restart)
       service: !!process.env.PIAYN_SUPERVISED_UNIT, // (Stage 6.7e) and as a systemd service's: a restart is the whole unit's
+      importMs,
     });
   } catch (e: any) {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : e instanceof PortInUse ? 4 : 1);

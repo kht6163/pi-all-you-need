@@ -50,6 +50,7 @@ import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
+import { startupClock } from "./startup-time.ts"; // the start's steps in one log line (Stage 7.9g)
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { loadVendor } from "./vendor.ts";
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
@@ -144,6 +145,8 @@ export type ServeOptions = {
   supervised?: boolean;
   /** (Stage 6.7e, D363) That supervisor is a piayn systemd service's main process (env PIAYN_SUPERVISED_UNIT): a restart is the whole unit's (/api/me `service`). */
   service?: boolean;
+  /** (Stage 7.9g) bin/piayn.ts's import of this module, ms: the first step of the `startup:` log line (src/startup-time.ts). */
+  importMs?: number;
 };
 
 /** HTTP status per sign-in / provider error code (LoginError from credentials.ts, registry.ts, login-flow.ts). */
@@ -210,6 +213,7 @@ const RATE_WINDOW_MS = Math.max(1000, Number(process.env.PIAYN_RATE_WINDOW_MS) |
 
 export async function serve(opts: ServeOptions) {
   installCrashHandlers();
+  const clock = startupClock(opts.importMs); // (Stage 7.9g) the start's steps: one `startup:` line after listen
   const authMode: AuthMode = opts.auth ?? "off";
   // Supervised only with a live IPC channel as well: PIAYN_SUPERVISED=1 left in a shell (or inherited by a hand-started
   // serve) has no supervisor behind it, and a restart there (exit 75) would leave the server down for good.
@@ -418,11 +422,13 @@ export async function serve(opts: ServeOptions) {
   // do is left unread, the server runs on). Stage 6.4u: and gh's tokens (hosts.yml's, and what gh keeps in the keyring:
   // `gh auth token` through the gh runners' checks); the start waits for gh's first answers at most GH_START_WAIT_MS
   const hostKeys = createHostKeys({ piDir: piAgentDir(process.env), piLabel: piAgentLabel(process.env), log: (l) => log(l), ghConfigDir: ghRunners.checks.configDir, ghToken: createGhTokenReader({ checks: ghRunners.checks }), env: process.env });
+  clock.mark("setup");
   {
     let waited: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([hostKeys.ready, new Promise<void>((r) => { waited = setTimeout(r, GH_START_WAIT_MS); })]);
     clearTimeout(waited);
   }
+  clock.mark("gh wait");
   // Waiting out provider limits (Stage 3.9u, D179, src/features/limits.ts): the gate over data/limits.json (600)
   const limits = createLimits({ file: join(paths.data, "limits.json"), log, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), tuning: limitTuning(process.env.PIAYN_LIMIT_TUNING), simulate: process.env.PIAYN_LIMIT_SIMULATE }); // (3.9u2) simulated limits armed at start
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
@@ -481,6 +487,7 @@ export async function serve(opts: ServeOptions) {
   });
   // (Stage 5.3f) data/legacy-scan.json: a scan that found none is not done again for the conversations it looked at
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l), mark: join(paths.data, LEGACY_SCAN_FILE) }); } finally { migrated(); }
+  clock.mark("agent");
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
   // OpenAI-compatible endpoints (Stage 4.7q, D229, src/endpoints.ts): data/endpoints.json + endpoint-keys.json (600), set
@@ -1664,8 +1671,10 @@ export async function serve(opts: ServeOptions) {
     await teardown(false);
     throw listenError(e, opts.host, opts.port);
   }
+  clock.mark("routes");
   const ver = versionInfo();
   log(`piayn listening on ${originFor("http", opts.host, opts.port)} (version ${ver.version}${ver.commit ? ` ${ver.commit}` : ""}, auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
+  log(clock.line());
 
   prices.start(); // (Stage 3.4f) a first fetch in the background when the table is missing or a day old, then hourly looks
   void spend.start(); // (Stage 3.4g) read the spend doc and book what the ledger missed, in the background
