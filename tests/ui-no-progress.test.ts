@@ -6,6 +6,9 @@
 // saves (an older read never undoes a save, a failure on the card's line). Browser-less (tests/e2e.d/no-progress.ts
 // picks both in Chrome). Run: bun test tests/ui-no-progress.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { appSource, cssSource, fnBody, hookFns, hooks, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
@@ -46,9 +49,8 @@ describe("app.d/no-progress.js", () => {
 
   test("the switches' cards no longer carry the two times (the subagents' extCard 12 gone, background's count stays)", () => {
     expect(hookFns(app, "extCard")).not.toContain("sbStallCard");
-    expect(hookFns(app, "extCard")).toContain("bgLimitCard");
     expect([app.includes("function sbStallCard"), app.includes("function sbSaveStall"), app.includes("function bgSaveQuiet"), app.includes("let bgQuiet")]).toEqual([false, false, false, false]);
-    expect(fnBody(app, "bgLimitCard")).not.toContain("bg-quiet");
+    expect(readFileSync(join(ROOT, "web/features/background/index.ts"), "utf8")).not.toContain("bg-quiet"); // (background's card part: React since Stage 8.2l, hook extCard 13)
     // the lib's choices stay (the card asks them)
     expect([UI.stallChoices(45), UI.bgQuietChoices(0)]).toEqual([[10, 15, 30, 45, 60, 120, 240], [0, 15, 30, 60, 120, 240, 480]]);
   });

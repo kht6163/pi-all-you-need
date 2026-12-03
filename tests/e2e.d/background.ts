@@ -129,4 +129,22 @@ export default [
       expect(page.errors).toEqual([]);
     },
   },
+  {
+    name: "background (Stage 8.2l): Settings > Extensions' background card still holds the running tasks per session (App.emit(\"extCard\") into the React card); a step saves, the focus stays on it",
+    async run(ctx) {
+      const { page } = ctx;
+      const n = `document.querySelector("#se-list .bg-limit-n")`;
+      await page.eval(`__piayn.openSettings("extensions")`);
+      await page.until(`${n} && /^\\d+$/.test(${n}.textContent)`, "the limit on the background card");
+      const was = Number(await page.eval<string>(`${n}.textContent`));
+      const d = was < 50 ? 1 : -1;
+      await page.eval(`document.querySelector('#se-list .bg-limit-step[data-bg-step="${d}"]').click()`);
+      await page.until(`${n} && ${n}.textContent === "${was + d}" && document.activeElement && document.activeElement.classList.contains("bg-limit-step")`, "saved, the focus on a step");
+      expect((await page.eval<{ limit: number }>(`fetch("/api/background").then((r) => r.json())`)).limit).toBe(was + d);
+      await page.eval(`document.querySelector('#se-list .bg-limit-step[data-bg-step="${-d}"]').click()`);
+      await page.until(`${n} && ${n}.textContent === "${was}"`, "put back");
+      await page.eval(`__piayn.closeSettings()`);
+      expect(page.errors).toEqual([]);
+    },
+  },
 ] satisfies E2EStep[];

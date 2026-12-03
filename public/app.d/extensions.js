@@ -2,7 +2,7 @@
 // ---- Settings > Extensions: what the vanilla page keeps (Stage 3.1a; the tab is React's since Stage 8.2b, D417) ------
 // The tab (its cards, load, save and line) is web/features/extensions. Kept here, as other fragments use them: the
 // shared GET of the switches (extSwitches), an event's body parsed once (extEventBody), openExtension, and
-// renderExtensions (app.d/background.js redraws its limit on the background switch's card). The page's streams are
+// renderExtensions (web/features/background redraws its limit on the background switch's card). The page's streams are
 // still vanilla (no SSE hub before 8.5/8.6): `event: extensions` and a stream's `open` go to the tab's store through
 // bridgeCall. What the tab borrows: extSwitches, extCard (App.emit("extCard"): a feature's own setting on its card),
 // extListTaken (the switches that read a GET's or save's answer: spend, push, session-tags).

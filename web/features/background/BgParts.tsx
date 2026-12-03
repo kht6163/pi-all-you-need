@@ -1,0 +1,93 @@
+// Background tasks' parts in the first chunk (Stage 3.9v, D180; React since Stage 8.2l): the panel's frame (#bg-panel,
+// D418; its inside the lazy BgBody), the pill under the composer (#bg-pill, its host made by index.ts), and the
+// transcript card's inside (item "background": the vanilla log row is a fold card; its summary and body are this
+// island) with the group's title line (Stage 4.3a, 4.6f, D217).
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { legacy } from "../../core/globals.ts";
+import { useT } from "../../core/i18n.ts";
+import { Sheet } from "../../core/sheet.tsx";
+import { useStore } from "../../core/store.ts";
+import { Icon } from "../../ui/controls.tsx";
+import { bg, closeBg, L, lib, openBg, panel, pillCount } from "./store.ts";
+
+const Body = lazy(() => import("./BgBody.tsx"));
+
+export function BgSheet() {
+  const s = useStore(panel, (x) => x);
+  return (
+    <Sheet id="bg-panel" box="bg-board" panel="bg-pnl" title="bg-title" layer="background" state={s}
+      onBack={() => closeBg(true)} onBackdrop={() => closeBg(true)} onEscape={() => closeBg(true)}>
+      <Suspense fallback={null}><Body /></Suspense>
+    </Sheet>
+  );
+}
+
+/** "N in background" under the composer while the open session has running tasks; a tap opens the panel. */
+export function BgPill({ host }: { host: HTMLElement }) {
+  const t = useT();
+  const n = useStore(bg, (d) => pillCount(d, L().currentSession?.() || ""));
+  const text = n ? t("bg.pill", { count: n }) : "";
+  useLayoutEffect(() => {
+    host.hidden = !n;
+    if (!n) return;
+    host.title = t("bg.pillTitle");
+    host.setAttribute("aria-label", `${text} · ${t("bg.pillTitle")}`);
+  }, [host, n, text, t]);
+  return <><Icon name="terminal" /><span className="bg-pill-dot" /><span className="bg-pill-text">{text}</span></>;
+}
+
+type CardItem = { command?: string; ms?: number; output?: string; clipped?: boolean; at?: number; task?: string; group?: number; gi?: number; status?: string; [k: string]: unknown };
+
+/** A message time as the log's other rows show it (app.js timeNode). */
+function When({ at }: { at?: number }) {
+  const d = new Date(at || NaN);
+  if (!Number.isFinite(d.getTime())) return null;
+  return <time className="msg-time" dateTime={d.toISOString()} title={lib().fullTime(at)}>{lib().msgTime(at)}</time>;
+}
+
+/** The card's summary and body (a fold card like "!cmd"'s): how it ended, how long it ran, the end of its output, Output, Copy. */
+export function BgCard({ item }: { item: CardItem }) {
+  const t = useT();
+  const badge = lib().bgBadge(item);
+  const [copied, setCopied] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    const ok = await ((legacy().copyText as ((s: string) => Promise<boolean>) | undefined)?.(item.output || "") ?? Promise.resolve(false));
+    setCopied(ok ? "code.copied" : "code.copyFailed");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(null), 1500);
+  };
+  const tone = badge.tone === "done" ? "muted" : badge.tone === "error" ? "danger" : "warning";
+  return (
+    <>
+      <summary title={item.command || ""}>
+        <Icon name="terminal" cls="ti" /><span className="bg-card-label">{t("bg.cardLabel")}</span><code className="target">{item.command || ""}</code>
+        <span className={`badge badge-${tone}`}>{t(badge.key, badge.params)}</span><span className="bg-card-ms">{lib().bgDuration(item.ms)}</span><Icon name="chevron" cls="chev" />
+      </summary>
+      <div className="tool-body">
+        <div className="bg-card-actions">
+          {item.clipped ? <span className="bg-card-cut">{t("bg.cardEnd")}</span> : null}
+          <button className="bg-card-open" type="button" onClick={() => openBg("session", L().currentSession?.() || undefined, item.task)}><Icon name="terminal" /><span>{t("bg.showOutput")}</span></button>
+          <button className="bg-card-copy" type="button" title={t("bg.copyOutput")} aria-label={t("bg.copyOutput")} onClick={() => void copy()}><Icon name="copy" /><span>{t(copied ?? "code.copy")}</span></button>
+          <When at={item.at} />
+        </div>
+        <pre className="term">{item.output || t("bg.noOutput")}</pre>
+      </div>
+    </>
+  );
+}
+
+/** The group's title line: "3 background tasks ended" and, when some did not exit with code 0, a badge with how many. */
+export function BgGroupHead({ host, item }: { host: HTMLElement; item: CardItem }) {
+  const t = useT();
+  const h = lib().bgGroupHead(item);
+  useLayoutEffect(() => { host.hidden = !h; }, [host, h]);
+  if (!h) return null;
+  return (
+    <>
+      <Icon name="terminal" cls="ti" /><span className="bg-group-title">{t("bg.groupHead", { count: h.count })}</span>
+      {h.failed ? <span className="badge badge-danger">{t("bg.groupFailed", { count: h.failed })}</span> : null}
+    </>
+  );
+}

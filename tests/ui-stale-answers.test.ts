@@ -169,45 +169,7 @@ describe("the boards (app.d/running.js, app.d/subagents-board.js)", () => {
   });
 });
 
-describe("background counts (app.d/background.js)", () => {
-  function bgHarness() {
-    const h = holder();
-    const env: Record<string, any> = {
-      bgCounts: {}, bgInfo: {}, bgp: null, bgSession: null, current: null, api: h.api, bgCountsApply: UI.bgCountsApply, bgCountsOf: UI.bgCountsOf,
-      syncBgPill: () => {}, renderSessions: () => {}, renderBg: () => {}, bgLoadAll: () => {}, bgAsked: 0, bgTaken: 0, bgHeardN: 0,
-    };
-    const code = `const bgHeard = new Map();\n${fns("bgCountsTaken", "bgCountsChanged", "onBgEvent", "bgLoadCounts")}`;
-    return Object.assign(run(code, env, "{ onBgEvent, bgLoadCounts }"), { env, held: h.held });
-  }
-  const ev = (id: string, running: number) => ({ data: JSON.stringify({ id, running }) });
-
-  test("GET /api/background answered after a `background` event keeps the event's count", async () => {
-    const h = bgHarness();
-    const r = h.bgLoadCounts(); // a stream (re)opened
-    h.onBgEvent(ev("7", 2)); // a second task started in #7
-    h.onBgEvent(ev("8", 0)); // #8's task ended
-    h.held[0].go({ enabled: true, running: [{ sessionId: "7" }, { sessionId: "8" }] }); // made before both
-    await r;
-    expect(h.env.bgCounts).toEqual({ "7": 2 });
-  });
-
-  test("answers in the order asked: an older one landing last is left out; the open session's own state wins", async () => {
-    const h = bgHarness();
-    const a = h.bgLoadCounts(), b = h.bgLoadCounts();
-    h.held[1].go({ enabled: true, running: [{ sessionId: "1" }] });
-    await b;
-    h.held[0].go({ enabled: true, running: [{ sessionId: "1" }, { sessionId: "1" }, { sessionId: "2" }] });
-    await a;
-    expect(h.env.bgCounts).toEqual({ "1": 1 });
-    h.env.current = "2";
-    h.env.bgSession = { running: 3, tasks: [] };
-    const c = h.bgLoadCounts();
-    h.held[2].go({ enabled: true, running: [{ sessionId: "1" }] });
-    await c;
-    expect(h.env.bgCounts).toEqual({ "1": 1, "2": 3 });
-  });
-});
-
+// (background counts: React since Stage 8.2l, tests/web-background.test.tsx "the counts")
 describe("PiP's GET /api/pip (app.d/pip.js)", () => {
   function pipHarness() {
     const h = holder();

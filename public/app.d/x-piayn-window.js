@@ -65,8 +65,8 @@ window.__piayn = Object.freeze({
   // app.d/attachments.js
   get addFiles() { return addFiles; },
   get putInComposer() { return putInComposer; },
-  // app.d/background.js
-  get openBg() { return openBg; },
+  // web/features/background
+  get openBg() { return window.PiaynBridge.provided.openBg; }, // (React since Stage 8.2l)
   // app.d/changes.js
   get changeLooks() { return changeLooks; },
   get refreshChangeCount() { return refreshChangeCount; },

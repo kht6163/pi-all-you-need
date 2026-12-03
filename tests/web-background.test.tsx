@@ -1,0 +1,235 @@
+// Background tasks (Stage 3.9v, D180; React since Stage 8.2l): web/features/background in happy-dom with a fake api and
+// a fake vanilla page (its hub, SSE and item type registries, back stack, fold card). Replaces tests/ui-background.test.ts's
+// "app.d/background.js" registrations and text-only checks and tests/ui-stale-answers.test.ts's "background counts"
+// (new Function runs of the fragment). Chrome: tests/e2e.d/background.ts. Run: bun test tests/web-background.test.tsx
+import { afterAll, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { publicSource } from "./helpers/source.ts";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, waitFor } = W;
+const g = globalThis as any;
+const app = document.createElement("div");
+app.id = "app";
+const form = document.createElement("form");
+form.id = "form";
+document.body.append(app, form);
+
+const page = {
+  hooks: [] as [string, number][],
+  fns: new Map<string, (...a: any[]) => any>(),
+  sse: [] as [string, string, number][],
+  sseFns: new Map<string, (ev: { data: unknown }) => void>(),
+  overlays: [] as [string, Record<string, number>][],
+  types: new Map<string, any>(),
+  layers: [] as [string, () => void][],
+  log: [] as unknown[][],
+  current: "5",
+  copied: [] as string[],
+};
+g.PiaynBridge = {
+  ready: Promise.resolve(), resolve() {},
+  legacy: {
+    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
+    onSse: (event: string, fn: any, o: { stream: string; order: number }) => { page.sse.push([event, o.stream, o.order]); page.sseFns.set(event, fn); },
+    overlay: (name: string, o: { closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn]),
+    itemType: (type: string, spec: any) => page.types.set(type, spec),
+    backStack: { open: (k: string, c: () => void) => { page.layers.push([k, c]); }, close: async (k: string) => { page.layers = page.layers.filter(([x]) => x !== k); }, has: () => false },
+    sheetOpener: () => null, focusBack: () => true, syncInert: () => {},
+    currentSession: () => page.current,
+    renderSessions: () => page.log.push(["renderSessions"]),
+    openSession: (id: string) => page.log.push(["openSession", id]),
+    knownSessions: () => [{ id: "5", title: "five" }, { id: "6", title: "six" }],
+    copyText: async (s: string) => { page.copied.push(s); return true; },
+    leaveSettings: () => page.log.push(["leaveSettings"]),
+    makeFoldCard: (item: unknown) => { const n = document.createElement("details"); page.types.get("background").fill(n, item); return n; },
+    fillItem: (n: HTMLElement, item: unknown) => page.types.get("background").fill(n, item),
+    notice: (m: () => string) => page.log.push(["notice", m()]),
+  },
+};
+afterAll(() => { delete g.PiaynBridge; });
+await act(async () => { await import("../web/features/background/index.ts"); });
+const S = await import("../web/features/background/store.ts");
+const B = await import("../web/core/bridge.ts");
+const { setApi } = await import("../web/core/api.ts");
+const { stores } = await import("../web/core/store.ts");
+
+const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+const q = (sel: string) => document.querySelector(sel) as HTMLElement;
+const ev = (o: unknown) => ({ data: JSON.stringify(o) });
+/** A fake api whose answers wait until released (`held`), or answer at once by `answer`. */
+function holdApi(answer?: (path: string, init?: RequestInit) => unknown) {
+  const held: { path: string; body: any; go: (v: unknown) => void }[] = [];
+  setApi((path, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (answer) { const v = answer(path, init); if (v !== undefined) return Promise.resolve(v instanceof Error ? Promise.reject(v) : v); }
+    return new Promise((r) => held.push({ path, body, go: r }));
+  });
+  return held;
+}
+const close = () => act(() => S.closeBg(false));
+const task = (id: string, more: Record<string, unknown> = {}) => ({ id, sessionId: "5", command: `cmd ${id}`, status: "running", startedAt: Date.now() - 5000, pid: 42, ...more });
+
+describe("background tasks (React)", () => {
+  test("registered: the item type, hooks (state 193, sessionOpen 183, sessionClose 173, sessionRow 23, extCard 13, launcher 73), the streams' events, the overlay; openBg by name", () => {
+    expect(page.types.has("background")).toBe(true);
+    expect(page.hooks).toEqual([["state", 193], ["sessionOpen", 183], ["sessionClose", 173], ["sessionRow", 23], ["extCard", 13], ["launcher", 73]]);
+    expect(page.sse).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
+    expect(page.overlays).toEqual([["background", { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 }]]);
+    expect(typeof B.install().provided.openBg).toBe("function");
+    expect([$("bg-pill").previousElementSibling, $("bg-pill").hidden, $("bg-pill").getAttribute("aria-haspopup"), $("bg-panel").hidden]).toEqual([form, true, "dialog", true]);
+  });
+
+  test("the counts: GET /api/background answered after a `background` event keeps the event's count; answers in the order asked; the open session's state wins", async () => {
+    act(() => { S.bg.setState({ counts: {}, session: null }); });
+    page.current = "";
+    let held = holdApi();
+    const r = S.bgLoadCounts(); // a stream (re)opened
+    act(() => { page.sseFns.get("background")!(ev({ id: "7", running: 2 })); page.sseFns.get("background")!(ev({ id: "8", running: 0 })); });
+    held[0]!.go({ enabled: true, running: [{ sessionId: "7" }, { sessionId: "8" }] }); // made before both
+    await act(async () => { await r; });
+    expect(S.bg.getState().counts).toEqual({ "7": 2 });
+    held = holdApi();
+    const a = S.bgLoadCounts(), b = S.bgLoadCounts();
+    held[1]!.go({ enabled: true, running: [{ sessionId: "1" }] });
+    await act(async () => { await b; });
+    held[0]!.go({ enabled: true, running: [{ sessionId: "1" }, { sessionId: "1" }, { sessionId: "2" }] });
+    await act(async () => { await a; });
+    expect(S.bg.getState().counts).toEqual({ "1": 1 });
+    page.current = "2";
+    act(() => { S.bg.setState({ session: { running: 3, tasks: [] } }); });
+    const c = S.bgLoadCounts();
+    held[2]!.go({ enabled: true, running: [{ sessionId: "1" }] });
+    await act(async () => { await c; });
+    expect(S.bg.getState().counts).toEqual({ "1": 1, "2": 3 });
+    page.current = "5";
+  });
+
+  test("the pill: \"N in background\" for the open session (its state), named for screen readers; a session row's mark; a tap opens the panel", async () => {
+    holdApi(() => ({ tasks: [], enabled: true, limit: 4 }));
+    act(() => { page.fns.get("state")!({ background: { running: 2, tasks: [task("a"), task("b")] } }); });
+    expect([$("bg-pill").hidden, q("#bg-pill .bg-pill-text").textContent, $("bg-pill").getAttribute("aria-label")]).toEqual([false, tt("bg.pill", { count: 2 }), `${tt("bg.pill", { count: 2 })} · ${tt("bg.pillTitle")}`]);
+    const line = document.createElement("div");
+    page.fns.get("sessionRow")!({ id: "5" }, line);
+    expect([line.querySelector(".s-bg-n")!.textContent, line.querySelector(".s-bg")!.getAttribute("aria-label")]).toEqual(["2", tt("bg.rowMark", { count: 2 })]);
+    const none = document.createElement("div");
+    page.fns.get("sessionRow")!({ id: "99" }, none);
+    expect(none.childNodes.length).toBe(0);
+    await act(async () => { $("bg-pill").click(); });
+    expect([S.panel.getState().open, S.panel.getState().view]).toEqual([true, "session"]);
+    close();
+    act(() => { page.fns.get("sessionClose")!("5"); });
+    page.current = "";
+    act(() => { S.bg.setState({}); });
+    expect($("bg-pill").hidden).toBe(true);
+    page.current = "5";
+  });
+
+  test("the panel: a layer, Close focused; the session's rows (tone, command, meta, Stop); a choice shows the output, its pieces appended live, a gap read again; Stop posts", async () => {
+    act(() => { page.fns.get("state")!({ background: { running: 1, tasks: [task("a")] } }); });
+    const held = holdApi((p) => (p === "/api/sessions/5/background" ? { tasks: [task("a")], enabled: true, limit: 4 } : undefined));
+    await act(async () => { S.openBg("session"); });
+    await waitFor(() => expect(document.activeElement?.id).toBe("bg-close"));
+    expect([page.layers.map(([k]) => k), app.inert, q("#bg-list .bg-row").dataset.tone, q("#bg-list .bg-row-cmd").textContent]).toEqual([["background"], true, "running", "cmd a"]);
+    expect(q("#bg-list .bg-row-meta").textContent!.includes("pid 42")).toBe(true);
+    await act(async () => { q("#bg-list .bg-row-main").click(); });
+    expect([held.at(-1)!.path, $("bg-out").hidden, q("#bg-pre").textContent]).toEqual(["/api/sessions/5/background/a", false, tt("bg.loading")]);
+    // a piece while it reads: kept, applied after
+    act(() => { page.sseFns.get("bg-output")!(ev({ id: "5", task: "a", from: 6, to: 12, text: "tick2\n" })); });
+    await act(async () => { held.at(-1)!.go({ from: 0, to: 6, text: "tick1\n" }); });
+    expect([q("#bg-pre").textContent, $("bg-panel").dataset.detail]).toEqual(["tick1\ntick2\n", "1"]);
+    act(() => { page.sseFns.get("bg-output")!(ev({ id: "5", task: "a", from: 12, to: 18, text: "tick3\n" })); });
+    expect(q("#bg-pre").textContent).toBe("tick1\ntick2\ntick3\n");
+    // another task's piece: nothing; a gap: read again from the end
+    act(() => { page.sseFns.get("bg-output")!(ev({ id: "5", task: "z", from: 18, to: 20, text: "xx" })); });
+    act(() => { page.sseFns.get("bg-output")!(ev({ id: "5", task: "a", from: 30, to: 36, text: "tick9\n" })); });
+    expect(held.at(-1)!.path).toBe("/api/sessions/5/background/a?from=18");
+    await act(async () => { held.at(-1)!.go({ from: 18, to: 24, text: "tick4\n" }); });
+    expect(q("#bg-pre").textContent).toBe("tick1\ntick2\ntick3\ntick4\n");
+    // Copy, Stop
+    await act(async () => { q("#bg-panel .bg-copy").click(); });
+    expect([page.copied.at(-1), q("#bg-panel .bg-copy span").textContent]).toEqual(["tick1\ntick2\ntick3\ntick4\n", tt("code.copied")]);
+    await act(async () => { $("bg-out-stop").click(); });
+    expect(held.at(-1)).toMatchObject({ path: "/api/sessions/5/background/stop", body: { id: "a" } });
+    await act(async () => { held.at(-1)!.go({}); });
+    expect($("bg-msg").textContent).toBe(tt("bg.stopped"));
+    // Back (the phone's) to the list: its first row focused
+    await act(async () => { q("#bg-panel .bg-back").click(); });
+    expect([$("bg-out").hidden, document.activeElement, $("bg-panel").dataset.detail]).toEqual([true, q("#bg-list .bg-row-main"), ""]);
+    await act(async () => { $("bg-panel").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect([$("bg-panel").hidden, app.inert, page.layers.length]).toEqual([true, false, 0]);
+  });
+
+  test("Running now: every session's running tasks with their session; a tap opens that session's task (the session opened first, the task chosen when it opens)", async () => {
+    const held = holdApi((p) => (p === "/api/background" ? { enabled: true, limit: 4, running: [task("b", { sessionId: "6" })] } : undefined));
+    await act(async () => { S.openBg("all"); });
+    await waitFor(() => expect(q("#bg-list .bg-row-cmd")?.textContent).toBe("cmd b"));
+    expect([q('#bg-panel [data-bg-view="all"]').getAttribute("aria-pressed"), q("#bg-list .bg-row-meta").textContent!.endsWith("six")]).toEqual(["true", true]);
+    await act(async () => { q("#bg-list .bg-row-main").click(); });
+    expect(page.log.at(-1)).toEqual(["openSession", "6"]);
+    page.current = "6";
+    await act(async () => { page.fns.get("sessionOpen")!("6"); });
+    expect([S.panel.getState().view, S.panel.getState().selected, held.some((h) => h.path === "/api/sessions/6/background/b")]).toEqual(["session", "b", true]);
+    page.current = "5";
+    close();
+  });
+
+  test("the transcript card: a fold card filled at once (how it ended, how long, the output as text, Output and Copy); tasks that ended together: a box with the title line", async () => {
+    const spec = page.types.get("background");
+    const one = spec.make({ command: "make <b>", status: "exited", exitCode: 2, ms: 1500, output: "<i>end</i>", task: "t1", at: Date.now() });
+    document.body.append(one);
+    expect([one.tagName, one.className, one.dataset.status, (one as HTMLDetailsElement).open]).toEqual(["DETAILS", "tool bg-card", "error", true]);
+    expect([one.querySelector("summary .target")!.textContent, one.querySelector(".badge")!.className, one.querySelector(".term")!.textContent, one.querySelector("b, i")]).toEqual(["make <b>", "badge badge-danger", "<i>end</i>", null]);
+    expect(one.querySelector("time.msg-time")).not.toBeNull();
+    await act(async () => { (one.querySelector(".bg-card-copy") as HTMLElement).click(); });
+    expect(page.copied.at(-1)).toBe("<i>end</i>");
+    holdApi(() => ({ tasks: [], enabled: true, limit: 4 }));
+    await act(async () => { (one.querySelector(".bg-card-open") as HTMLElement).click(); });
+    expect([S.panel.getState().open, S.panel.getState().selected]).toEqual([true, "t1"]);
+    close();
+    const box = spec.make({ command: "a", status: "exited", exitCode: 0, group: 2, gi: 0, groupFailed: 1, output: "a" });
+    document.body.append(box);
+    expect([box.className, box.firstElementChild!.className, box.querySelector(".bg-group-title")!.textContent, box.querySelector(".bg-group-head .badge")!.textContent, box.lastElementChild!.className])
+      .toEqual(["bg-group", "bg-group-head", tt("bg.groupHead", { count: 2 }), tt("bg.groupFailed", { count: 1 }), "tool bg-card bg-grouped bg-group-first"]);
+    one.remove();
+    box.remove();
+  });
+
+  test("Settings > Extensions: the background card's limit (extCard), a step saves and the card is drawn again; another switch's card: nothing", async () => {
+    act(() => { S.bg.setState({ info: { enabled: true, limit: 4 } }); });
+    const card = document.createElement("section");
+    page.fns.get("extCard")!({ id: "pip" }, card);
+    expect(card.childNodes.length).toBe(0);
+    page.fns.get("extCard")!({ id: "background" }, card);
+    expect([card.querySelector(".bg-limit-n")!.textContent, [...card.querySelectorAll<HTMLButtonElement>(".bg-limit-step")].map((b) => [b.dataset.bgStep, b.disabled])]).toEqual(["4", [["-1", false], ["1", false]]]);
+    let redrawn = 0;
+    B.install().provided.extensionsRedraw = () => { redrawn++; };
+    act(() => { stores().ui.setState({ page: "settings", settingsTab: "extensions" }); });
+    const held = holdApi(() => ({ limit: 5 }));
+    await act(async () => { (card.querySelector('.bg-limit-step[data-bg-step="1"]') as HTMLElement).click(); });
+    await waitFor(() => expect(redrawn).toBe(1));
+    expect(S.bg.getState().info.limit).toBe(5);
+    void held;
+    delete B.install().provided.extensionsRedraw;
+  });
+
+  test("a language switch redraws the pill and the panel (no relocalize handler); no vanilla fragment; text only", async () => {
+    const prev = W.I18N.locale();
+    try {
+      act(() => { W.I18N.setLocale("en", { persist: false }); page.fns.get("state")!({ background: { running: 1, tasks: [task("a")] } }); });
+      holdApi(() => ({ tasks: [task("a")], enabled: true, limit: 4 }));
+      await act(async () => { S.openBg("session"); });
+      expect([q("#bg-pill .bg-pill-text").textContent, q('#bg-panel [data-bg-view="all"]').textContent]).toEqual(["1 in background", tt("bg.viewAll")]);
+      act(() => { W.I18N.setLocale("ko", { persist: false }); });
+      expect(q("#bg-title .bg-title-text").textContent).toBe(tt("bg.title"));
+      close();
+    } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
+    expect(() => publicSource("app.d/background.js")).toThrow();
+    const src = readdirSync(join(ROOT, "web/features/background")).map((f) => readFileSync(join(ROOT, "web/features/background", f), "utf8")).join("\n");
+    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|fillMarkdown|\.style\./);
+  });
+});

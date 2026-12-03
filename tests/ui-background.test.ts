@@ -1,15 +1,14 @@
 // Background tasks in the UI (Stage 3.9v, D180), browser-less: lib.d/background.js (the badge, a group's title line
 // (Stage 4.6f, D217), the duration, the live buffer's merge by byte offsets and its bound, the running counts) and its
-// error texts; app.d/background.js's registrations (the hooks, the SSE handlers, the overlay, the item type and its
-// group box, the extCard hook emitted by Settings > Extensions); the texts in every language. tests/e2e.d/background.ts runs it in Chrome. Run: bun test tests/ui-background.test.ts
+// error texts; the texts in every language. The panel, the pill, the card and their registrations are React since Stage
+// 8.2l: tests/web-background.test.tsx. tests/e2e.d/background.ts runs it in Chrome. Run: bun test tests/ui-background.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, fnBody, hookFns, itemTypeRegs, loadLib, overlayRegs, sseRegs, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
-const app = appSource();
 
 describe("lib.d/background.js", () => {
   test("bgBadge: running, the exit code's tone, errors and interruptions", () => {
@@ -22,9 +21,7 @@ describe("lib.d/background.js", () => {
     // (Stage 4.9l) a person's stop says so; the agent's is plain "stopped"
     expect([UI.bgBadge({ status: "stopped", by: "person" }).key, UI.bgBadge({ status: "stopped" }).key]).toEqual(["bg.status.stoppedByPerson", "bg.status.stopped"]);
     expect([UI.bgQuietChoices(60), UI.bgQuietChoices(45), UI.bgQuietChoices(-1)]).toEqual([[0, 15, 30, 60, 120, 240, 480], [0, 15, 30, 45, 60, 120, 240, 480], [0, 15, 30, 60, 120, 240, 480]]);
-    expect(hookFns(appSource(), "extCard")).toEqual(expect.arrayContaining(["bgLimitCard"]));
-    // (Stage 5.6d) the quiet limit is the "No progress" card's (tests/ui-no-progress.test.ts): the card keeps the task count
-    expect([fnBody(appSource(), "bgLimitCard").includes("bg-quiet"), fnBody(appSource(), "bgLimitCard").includes('t("bg.limit")')]).toEqual([false, true]);
+    // (Stage 5.6d) the quiet limit is the "No progress" card's (tests/ui-no-progress.test.ts); the card's task count: tests/web-background.test.tsx (React since Stage 8.2l)
     expect(["stopped", "killed", "lost"].map((s) => UI.bgBadge({ status: s }).tone)).toEqual(["interrupted", "interrupted", "interrupted"]);
   });
 
@@ -76,31 +73,7 @@ describe("lib.d/background.js", () => {
   });
 });
 
-describe("app.d/background.js", () => {
-  test("its hooks, SSE handlers, overlay and item type are registered at their orders", () => {
-    expect(hookFns(app, "state")).toContain("bgFromState");
-    expect(hookFns(app, "sessionOpen")).toContain("bgOpened");
-    expect(hookFns(app, "extCard")).toContain("bgLimitCard");
-    expect(app).toContain(`App.on("sessionRow", (s, line) => { const n = bgCounts[s.id]; if (n > 0) line.append(bgMark(n)); }, 23);`);
-    const sse = sseRegs(app).filter((r) => ["background", "bg-output"].includes(r.event) || r.order === 173);
-    expect(sse.map((r) => [r.event, r.stream, r.order])).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
-    expect(overlayRegs(app).find((o) => o.name === "background")?.closeOn).toEqual({ login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 });
-    expect(itemTypeRegs(app).find((r: any) => r.type === "background")).toMatchObject({ make: "makeBgCard", fill: "fillBgCard" });
-    // (Stage 4.6f) the first card of a group in a box with the title line; the box leaves the entry's marks to its card
-    expect(fnBody(app, "makeBgCard")).toContain('if (!bgGroupHead(item)) return card;');
-    expect(fnBody(app, "fillBgCard")).toContain('if (n.classList.contains("bg-group")) {');
-    expect(fnBody(app, "fillBgCard")).toContain("fillItem(n.lastElementChild, item);");
-    // Settings > Extensions lets a feature add its own setting to its card
-    expect(app).toContain(`extCard: (row, card) => App.emit("extCard", row, card),`); // (Stage 8.2b: the React card calls it, tests/web-extensions.test.tsx)
-  });
-
-  test("server strings go in as text only", () => {
-    const frag = app.slice(app.indexOf("// ---- background tasks (Stage 3.9v"), app.indexOf("// ---- background tasks (Stage 3.9v") + 40000);
-    expect(frag).not.toContain("innerHTML");
-    expect(frag).not.toContain("fillMarkdown");
-    expect(frag).not.toContain(".style.");
-  });
-
+describe("the texts (the panel, pill, card and limit: React since Stage 8.2l, tests/web-background.test.tsx)", () => {
   test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("bg.") || k === "ext.background.title" || k === "ext.background.desc");

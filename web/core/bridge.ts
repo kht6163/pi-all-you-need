@@ -4,6 +4,7 @@
 //   vanilla -> React: PiaynBridge.stores.me / .ui setState (applyMe, selectTab), PiaynBridge.mount(el, name, props)
 //   React -> vanilla: legacy() (app.js's api, backStack, App.on), PiaynBridge.hook(name, order, fn)
 import { createElement, type ComponentType } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { bridgeShell, legacy, type BridgeShell } from "./globals.ts";
 import { stores, type Stores } from "./store.ts";
@@ -42,6 +43,14 @@ function sweepSoon(): void {
     sweeping = false;
     for (const old of [...roots.keys()]) if (!old.isConnected) unmount(old);
   });
+}
+
+/**
+ * (Stage 8.2j, D418) mount, drawn before it returns: a part of a node the vanilla page fills and then measures or reads
+ * at once (a log row's card: reconcile, find, the e2e). Not from inside a React render.
+ */
+export function mountNow<P extends object>(el: Element, name: string, props?: P): void {
+  flushSync(() => mount(el, name, props));
 }
 
 /** Mounts island `name` into the element with id `id` when the page has it (a page without it: nothing). */
