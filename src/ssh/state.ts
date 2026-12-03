@@ -11,7 +11,16 @@ import { SSH_FAILED_REASONS, SSH_LIMITS, type SshEvent, type SshHostState, type 
 /** A failed reason (retried after a backoff) — anything else latches. */
 export const isFailedReason = (r: SshReason): boolean => (SSH_FAILED_REASONS as readonly string[]).includes(r);
 /** The backoff after the n-th failure in a row (1-based): first, doubling, at most max. */
-export const backoffMs = (n: number): number => Math.min(SSH_LIMITS.backoffMs.first * 2 ** Math.max(0, n - 1), SSH_LIMITS.backoffMs.max);
+export const backoffMs = (n: number, first: number = SSH_LIMITS.backoffMs.first): number => Math.min(first * 2 ** Math.max(0, n - 1), SSH_LIMITS.backoffMs.max);
+/**
+ * (Stage 7.9d, D412) The first backoff: SSH_LIMITS.backoffMs.first (2 s), but a stub server's (PIAYN_STUB=1)
+ * PIAYN_SSH_BACKOFF_MS (a positive whole number of ms) when set, so a test whose master drops does not wait 2 s for the
+ * next one. Read nowhere else: a server that is not a stub keeps 2 s whatever the variable says (D409's rule).
+ */
+export function sshBackoffFirstMs(env: Record<string, string | undefined> = process.env): number {
+  const v = Number(env.PIAYN_SSH_BACKOFF_MS);
+  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : SSH_LIMITS.backoffMs.first;
+}
 
 export type HostStatusFull = SshHostStatus & {
   /** the reason's params (client_too_old {version, min}, os_unsupported {os} …) for the refusal */
@@ -25,7 +34,7 @@ export class HostStates {
   private listeners = new Set<(s: SshHostStatus) => void>();
   private revNo = 1;
   readonly boot = randomUUID();
-  constructor(private now: () => number = Date.now) {}
+  constructor(private now: () => number = Date.now, private firstBackoffMs: number = SSH_LIMITS.backoffMs.first) {}
 
   get(id: string): HostStatusFull | undefined { return this.map.get(id); }
   /** A host's state (created as `initial` when unknown). */
@@ -42,7 +51,7 @@ export class HostStates {
     // one reading of the clock for both: retryAt - since is exactly the backoff (Stage 4.7f: two readings a
     // millisecond apart made it 1999 ms now and then)
     const now = this.now();
-    const retryAt = state === "failed" ? now + backoffMs(s.failures) : undefined;
+    const retryAt = state === "failed" ? now + backoffMs(s.failures, this.firstBackoffMs) : undefined;
     const same = s.state === state && s.reason === reason && s.retryAt === retryAt && JSON.stringify(s.params) === JSON.stringify(params);
     if (same) return s;
     s.state = state;

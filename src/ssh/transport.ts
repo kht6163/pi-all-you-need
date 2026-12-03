@@ -57,7 +57,7 @@ import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
 import { isThisMachine, ResolveFailed, resolveTarget, type Resolved } from "./resolve.ts";
 import { readCapped, runShort, type SshRunContext } from "./run.ts";
-import { HostStates, isFailedReason } from "./state.ts";
+import { HostStates, isFailedReason, sshBackoffFirstMs } from "./state.ts";
 import {
   SSH_ENV, SSH_LIMITS, SSH_PATHS, SSH_REASONS, type SshChannel, type SshChannelRequest, type SshChannels, type SshEvent, type SshHost,
   type SshAuthEvent, type SshHostStatus, type SshReason,
@@ -258,7 +258,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const allowSelf = env[SSH_ENV.self] === "allow";
   const setpriv = o.setpriv === null ? undefined : (o.setpriv ?? setprivPath());
   const u = userInfo();
-  const states = new HostStates(now);
+  const states = new HostStates(now, sshBackoffFirstMs(env)); // 2 s; a stub server's PIAYN_SSH_BACKOFF_MS (Stage 7.9d, D412)
   // (Stage 6.6u, D359) the runs of the owner's config requests cause, a minute, together: the routes' -G and scans
   // (take(): resolve, add, approve, scan, install-key) and every master start (ensureReady: -G of the host and its hops,
   // the master's ProxyCommand, a login on the remote), whatever asked for it (review S11's budget, until 6.6u the

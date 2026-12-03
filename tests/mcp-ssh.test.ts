@@ -21,6 +21,8 @@ import { approveForTest, FAKE_MCP } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { backoffMs, HostStates, sshBackoffFirstMs } from "../src/ssh/state.ts";
+import { SSH_LIMITS } from "../src/ssh/types.ts";
 
 cleanEnv();
 // (the server stops before the temp folder goes: tests/ssh-remote.test.ts's note)
@@ -60,7 +62,8 @@ beforeAll(async () => {
   srvCopy = join(rhome, "srv", `fake-mcp-${TAG}.ts`);
   copyFileSync(FAKE_MCP, srvCopy);
   mark = join(tmp, "marker.json");
-  srv = await startServer({ home, env: { ...sshEnv(f) } });
+  // (Stage 7.9d, D412) a dropped master's host is tried again after 200 ms, not 2 s (a stub server's PIAYN_SSH_BACKOFF_MS)
+  srv = await startServer({ home, env: { ...sshEnv(f), PIAYN_SSH_BACKOFF_MS: "200" } });
   c = client(srv.base);
   for (const id of ["ssh", "mcp"]) expect((await c.post("/api/extensions", { id, on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -72,6 +75,20 @@ beforeAll(async () => {
   expect(p.status).toBe(201);
   pid = p.j.id;
 }, 60_000);
+
+describe("(Stage 7.9d, D412) the SSH backoff's first step", () => {
+  test("2 s; PIAYN_SSH_BACKOFF_MS only in a stub server (PIAYN_STUB=1) and only a positive whole number; it doubles from there", () => {
+    expect(SSH_LIMITS.backoffMs.first).toBe(2000);
+    expect([
+      sshBackoffFirstMs({}), sshBackoffFirstMs({ PIAYN_SSH_BACKOFF_MS: "200" }), sshBackoffFirstMs({ PIAYN_STUB: "0", PIAYN_SSH_BACKOFF_MS: "200" }),
+      ...["0", "-5", "1.5", "x", ""].map((v) => sshBackoffFirstMs({ PIAYN_STUB: "1", PIAYN_SSH_BACKOFF_MS: v })), sshBackoffFirstMs({ PIAYN_STUB: "1", PIAYN_SSH_BACKOFF_MS: "200" }),
+    ]).toEqual([2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 200]);
+    let t = 1000;
+    const states = new HostStates(() => t, 200);
+    const steps = [1, 2, 3].map(() => { t += 1; const s = states.set("h", "failed", "unreachable"); return s.retryAt! - s.since; });
+    expect([steps, backoffMs(1), backoffMs(10, 200)]).toEqual([[200, 400, 800], 2000, 60_000]);
+  });
+});
 
 describe("a stdio MCP server of an SSH host", () => {
   let id = "";
@@ -102,6 +119,9 @@ describe("a stdio MCP server of an SSH host", () => {
     process.kill(JSON.parse(readFileSync(join(home, "data", "run", "ssh", `${hostId}.sock.fake`), "utf8")).pid, "SIGUSR1");
     const row = await poll("the closed row", async () => (await serverOf(id)).instances.find((i: any) => i.closed), { ms: 20_000 });
     expect([row.state, row.error.code]).toEqual(["error", "mcp_ssh_closed"]);
+    // the host failed with the stub server's first backoff (D412)
+    const host = await poll("the host failed", async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId && h.state === "failed"), { ms: 10_000 });
+    expect(host.retryAt - host.since).toBe(200);
     await poll("the process on the host", () => !alive(before), { ms: 10_000 });
     const again = await poll("a start again", async () => { const t = await test1(id); return t.status === 200 ? t : undefined; }, { ms: 30_000, every: 300 });
     expect(again.j.ok).toBe(true);
