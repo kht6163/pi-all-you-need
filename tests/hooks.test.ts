@@ -108,7 +108,6 @@ describe("app.js registrations", () => {
       "renderConfirm",
       "renderCtxDialog",
       "() => { syncLaunchBtn(); relocalizeLauncher(); }",
-      "() => { renderChanges(); syncChangesBtn(); }",
       "() => { if (mention) renderMention(fileLists.get(mention.sid)); }",
       "() => { if (cmdPop) renderCommands(); }",
       "() => { if (loginErrorKey) setLoginError(loginErrorKey); }",
@@ -131,7 +130,6 @@ describe("app.js registrations", () => {
       '() => { if (stick) $("log").scrollTop = $("log").scrollHeight; }',
       "syncJump",
       "syncOwnRow",
-      "syncChangesAfter",
       "syncBusy",
       "(state) => renderMeter(state.usage)",
       '(state) => { $("instr-chip").hidden = !state.instructions; }',
@@ -153,7 +151,6 @@ describe("app.js registrations", () => {
       "closeMention",
       "closeCommands",
       "(id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }",
-      "(id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }",
       "syncHash",
       "markOpenRow",
       "syncRowStates",
@@ -176,7 +173,7 @@ describe("app.js registrations", () => {
     expect(fnBody(app, "launcherItems")).toContain('App.emit("launcher", { add: (item) => items.push(item), act: (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more }) });');
     // (each as a piece of its handler; the open session's ones only with a session open)
     const fns = hookFns(app, "launcher");
-    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")', 'if (current) L.act(t("changes.open")', 'if (current) L.act(t("menu.export")',
+    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")', 'if (current) L.act(t("menu.export")',
       'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "for (const tab of SETTINGS_TABS)", 't("keys.title")', 'kind: "project"'];
     expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
   });
@@ -188,7 +185,7 @@ describe("app.js registrations", () => {
     expect(html).toContain('<div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden></div>');
     expect(html).toContain('<div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>');
     const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(missingFrom(acts, ["rename", "archive", "find", "export", "changes", "worktree", "-", "instructions", "plan", "goal", "compact", "reset", "-", "delete"])).toEqual([]); // (Stage 8.2k: "schedules" (110) is web/features/schedules' hook)
+    expect(missingFrom(acts, ["rename", "archive", "find", "export", "worktree", "-", "instructions", "plan", "goal", "compact", "reset", "-", "delete"])).toEqual([]); // (Stage 8.2k: "schedules" (110) is web/features/schedules' hook; 8.3e: "changes" (50) web/features/changes')
     const items = acts.filter((a) => a !== "-");
     expect([items.at(-1), new Set(items).size]).toEqual(["delete", items.length]); // delete stays last; no act twice
     const head = menuEntries(app, "headMenu").map((e) => e.act);
@@ -240,7 +237,6 @@ describe("app.js registrations", () => {
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',
       '() => { $("goal-chip").hidden = true; }',
-      "(id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }",
       "() => setView(true)",
       "renderSessions",
       "syncListFeed",

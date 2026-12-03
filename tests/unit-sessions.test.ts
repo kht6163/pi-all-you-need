@@ -367,9 +367,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(refresh).toContain('if (usable === "missing") forgotten.push(checked);');
     const proj = app.slice(app.indexOf("function ensureProjectList"), app.indexOf("function patchProjLists"));
     expect(proj).toMatch(/rows(: | = )Array\.isArray\(r\.sessions\) \? unforgotten\(r\.sessions, mark\) : \[\]/); // (4.8g: `const rows = …`)
-    const look = app.slice(app.indexOf("function refreshChangeCount"));
-    expect(look.slice(0, look.indexOf("\n}\n"))).toContain("if (look.again && !look.gone) refreshChangeCount(sid);");
-    expect(app).toMatch(/App\.on\("sessionForget", \(id\) => \{ const look = changeLooks\.get\(id\); if \(look\) \{ look\.gone = true;[^\n]*\}, 41\);/);
+    // (the deleted session's changes look: React since Stage 8.3e, tests/web-changes.test.tsx)
   });
 
   test("4.8e (D241): the menus that close on a window resize close only when its size changed; (7.1b, D378) on a touch screen a change of the height alone (the keyboard) and a scroll of their list move them to their opener", () => {

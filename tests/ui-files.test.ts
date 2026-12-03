@@ -186,7 +186,7 @@ describe("app wiring (registries only)", () => {
     expect(frag.match(/api\(treeStatusUrl\(/g)?.length).toBe(1);
     expect(frag.slice(frag.indexOf("async function ftList("), frag.indexOf("function ftRefresh("))).not.toContain("ftMarks");
     expect(frag).toContain("d.tree.scrollTop = scrolled;");
-    expect(frag).toContain("gone.onclick = () => { if (ft) openChanges(); };");
+    expect(frag).toContain('gone.onclick = () => { if (ft) bridgeCall("changesOpen"); };'); // (the Changes view: React since Stage 8.3e)
     expect(frag).toContain("const notes = ft.query ? [] : treeMarksNotes(ft.marks);");
     // the file opens in the existing viewer, a relative path from the session's folder
     expect(frag).toContain("openFileViewer(path)");

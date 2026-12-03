@@ -188,7 +188,7 @@
       <!-- the usage meter is a button: a click opens what fills the context (app.d/context-panel.js, Stage 3.9i) -->
       <button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
       <!-- the open session's Changes (Stage 2.5a): its count of changed files as a badge; opens #changes -->
-      <button id="changes-btn" class="icon-btn changes-btn" type="button" aria-haspopup="dialog" data-i18n-title="changes.open" hidden><svg class="i"><use href="#i-file-diff"/></svg><span id="changes-count" class="changes-count" hidden></span></button>
+      <button id="changes-btn" class="icon-btn changes-btn" type="button" aria-haspopup="dialog" hidden></button>
       <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile"></span></span>
       <button id="new-top" class="icon-btn only-mobile" data-i18n-aria-label="session.new" data-i18n-title="session.new"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
@@ -575,27 +575,8 @@
 <!-- the Changes view (Stage 2.5a): the session folder's uncommitted changes (GET /api/sessions/:id/changes) as a list,
      one file's diff (GET /changes/diff) with Revert (POST /changes/revert, after #confirm), and "π only": the files the
      agent edited in the session. A modal like #viewer, full screen on phones; before #confirm and #viewer in the page so
-     those open over it. app.js fills it (openChanges). -->
-<div id="changes" class="confirm changes" hidden>
-  <div class="cf-backdrop" id="ch-backdrop"></div>
-  <div id="ch-panel" class="cf-panel ch-panel" role="dialog" aria-modal="true" aria-labelledby="ch-title" aria-describedby="ch-meta">
-    <div class="ch-head">
-      <button id="ch-back" class="icon-btn" type="button" data-i18n-aria-label="changes.back" data-i18n-title="changes.back" hidden><svg class="i"><use href="#i-corner-left-up"/></svg></button>
-      <h2 id="ch-title" class="fv-title"></h2>
-      <button id="ch-refresh" class="icon-btn" type="button" data-i18n-aria-label="changes.refresh" data-i18n-title="changes.refresh"><svg class="i"><use href="#i-rotate-ccw"/></svg></button>
-      <button id="ch-close" class="icon-btn" type="button" data-i18n-aria-label="changes.close" data-i18n-title="changes.close"><svg class="i"><use href="#i-x"/></svg></button>
-    </div>
-    <div class="ch-bar">
-      <div id="ch-filter" class="seg ch-seg" role="radiogroup" data-i18n-aria-label="changes.filter">
-        <button type="button" class="seg-btn" role="radio" data-filter="all" aria-checked="true" data-i18n="changes.all"></button>
-        <button type="button" class="seg-btn" role="radio" data-filter="pi" aria-checked="false" tabindex="-1" data-i18n="changes.piOnly" data-i18n-title="changes.piOnlyTitle"></button>
-      </div>
-      <div class="ch-actions"><button id="ch-open" class="btn btn-sm btn-outline" type="button" hidden><svg class="i"><use href="#i-file"/></svg><span data-i18n="changes.openFile"></span></button><button id="ch-revert" class="btn btn-sm sp-danger" type="button" hidden><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="changes.revert"></span></button></div>
-    </div>
-    <div id="ch-meta" class="fv-meta" aria-live="polite"></div>
-    <div id="ch-body" class="fv-body ch-body" tabindex="0" data-i18n-aria-label="changes.title"></div>
-  </div>
-</div>
+     those open over it. React draws its inside and the header button's (web/features/changes, Stage 8.3e). -->
+<div id="changes" class="confirm changes" hidden></div>
 <!-- an in-app confirmation for a destructive action (project delete): a modal over everything, #app inert behind it;
      app.js fills the texts (confirmDanger) -->
 <div id="confirm" class="confirm" hidden>

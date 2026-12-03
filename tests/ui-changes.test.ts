@@ -1,11 +1,11 @@
 // The Changes view in the web UI (Stage 2.5a): lib.js helpers (changesUrl, changeRows with the π-only filter,
-// changeCount, isBinaryDiff, changeHunks, capHunks' cap), the error and note texts in every language, and source checks
-// of index.html / app.js / app.css (the #changes modal, the header badge, the menu entry, Revert through #confirm, the
-// count refreshed when a run ends). Browser-less.
+// changeCount, isBinaryDiff, changeHunks, capHunks' cap), the error and note texts in every language, and app.css. The
+// view itself (the #changes modal, the header badge, the menu entry, Revert through #confirm, the count refreshed when a
+// run ends) is React since Stage 8.3e: tests/web-changes.test.tsx. Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, menuEntry, overlayRegs, withLocale } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -13,8 +13,6 @@ require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const LOCALES = (globalThis as any).PiaynLocales;
-const html = htmlSource();
-const app = appSource();
 const css = cssSource();
 
 const LIST = {
@@ -83,54 +81,7 @@ describe("the Changes view (lib.js)", () => {
   });
 });
 
-describe("the Changes view (index.html, app.js, app.css)", () => {
-  test("index.html: #changes outside #app, before #confirm and #viewer (they open over it); header button with badge; menu entry", () => {
-    const at = html.indexOf('<div id="changes"');
-    expect(at).toBeGreaterThan(html.indexOf("</main>"));
-    expect(at).toBeLessThan(html.indexOf('<div id="confirm"'));
-    expect(at).toBeLessThan(html.indexOf('<div id="viewer"'));
-    const d = html.slice(at, html.indexOf('<div id="confirm"'));
-    expect(d).toContain('role="dialog" aria-modal="true" aria-labelledby="ch-title" aria-describedby="ch-meta"');
-    for (const id of ["ch-backdrop", "ch-back", "ch-title", "ch-refresh", "ch-close", "ch-filter", "ch-open", "ch-revert", "ch-meta", "ch-body"]) expect(d).toContain(`id="${id}"`);
-    expect(d).toContain('data-filter="pi"');
-    expect(html).toMatch(/<button id="changes-btn" class="icon-btn changes-btn" type="button" aria-haspopup="dialog" data-i18n-title="changes.open" hidden>.*id="changes-count"/);
-    expect(menuEntry(app, "sessionMenu", "changes")).toBe('(menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s) => openChanges(s.id) })'); // (Stage 3.0o)
-    expect(html).toContain('<symbol id="i-file-diff"');
-  });
-  test("app.js: opened from the button and the menu; closed by Esc, a hash change, the login form, another session", () => {
-    expect(app).toContain('$("changes-btn").onclick = () => openChanges();');
-    const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
-    expect(hc).toContain('App.closeOverlays("hashchange");');
-    expect(overlayRegs(app).find((r) => r.name === "changes")).toMatchObject({ close: "closeChanges", closeOn: { login: 70, hashchange: 30 } }); // showLogin, a hash change (Stage 3.0s)
-    expect(hookFns(app, "sessionClose")).toContain("(id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }"); // the open session deleted
-    expect(hookFns(app, "sessionOpen")).toContain("(id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }");
-    const keys = app.slice(app.indexOf('$("changes").addEventListener("keydown"'));
-    expect(keys.slice(0, 900)).toContain('if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeChanges(); }');
-    expect(hookFns(app, "relocalize")).toContain("() => { renderChanges(); syncChangesBtn(); }"); // the Changes view, if open
-  });
-  test("app.js: the badge refreshes when an idle state holds a newer tool call; Revert asks first, then POSTs; #confirm and #viewer keep #app inert over it", () => {
-    const st = hookFns(app, "state");
-    expect(st.indexOf("syncChangesAfter")).toBeGreaterThan(-1);
-    expect(st.indexOf("syncChangesAfter")).toBeLessThan(st.indexOf("syncBusy")); // (still sees the old busy)
-    const after = app.slice(app.indexOf("function syncChangesAfter(state)"), app.indexOf("function setChangeCount("));
-    expect(after).toContain("if (state.busy) { changesBusy = true; return; }");
-    expect(after).toContain("if (changesSeen !== null ? tool > changesSeen : changesBusy) refreshChangeCount(current);");
-    expect(app).toContain("changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id);");
-    // a count asked while one runs: once more after it
-    expect(app).toContain("if (under) { under.again = true; return; }");
-    const rv = app.slice(app.indexOf("async function revertChange()"), app.indexOf("function changeNums("));
-    expect(rv.indexOf("await confirmDanger(")).toBeLessThan(rv.indexOf("/changes/revert"));
-    expect(rv).toContain('{ method: "POST", body: JSON.stringify({ path: f.path }) }');
-    expect(app).toContain('$("app").inert = !$("changes").hidden; // a confirmation over the Changes view');
-    // (the viewer opened from it keeps #app inert when it closes: React since Stage 8.3d, web/core/host-modal.ts)
-    // a masked path is never sent back; a row without a change opens the viewer
-    expect(app).toContain("if (!st || !row || row.masked) return;");
-    expect(app).toContain("if (row.noChange) { if (st.sid === current) openFileViewer(row.path); return; }");
-    expect(app).toContain('localStorage.setItem("piayn.changesFilter", chFilter)');
-    // another session's row without a change cannot open (the viewer is the current session's); no Revert the server refuses
-    expect(app).toContain('else if (f.noChange && st.sid !== current) { b.disabled = true; b.title = t("changes.otherSession"); }');
-    expect(app).toContain('$("ch-revert").hidden = !f || !!f.noChange || !!f.masked || f.status === "R" || !!f.conflict;');
-  });
+describe("the Changes view (app.css; the view itself is React since Stage 8.3e: tests/web-changes.test.tsx)", () => {
   test("app.css: the panel, rows and badge; full screen on phones", () => {
     for (const s of [".ch-panel{", ".ch-row{", ".ch-st.D{", ".changes-count{", ".changes-count[hidden]{ display:none; }"]) expect(css).toContain(s);
     const phone = css.slice(css.indexOf("@media (max-width: 599px){\n  .viewer{"));

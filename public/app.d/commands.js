@@ -260,7 +260,7 @@ App.command("thinking", async (arg, sid) => {
   notice(() => t("cmd.thinkingSet", { level: thinkingLabel(level) }), "info");
 });
 App.command("stop", () => { if (!busy && !compacting && !queuedCount) return () => t("cmd.notWorking"); stop(); });
-App.command("changes", (arg, sid) => { openChanges(sid); });
+App.command("changes", (arg, sid) => { bridgeCall("changesOpen", sid); }); // (web/features/changes, Stage 8.3e)
 App.command("plan", async (arg, sid) => {
   const on = planToggle(arg, planOn(sid));
   if (on === null) return () => t("cmd.planArgs");

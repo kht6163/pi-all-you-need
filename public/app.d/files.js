@@ -11,7 +11,7 @@
 // not per folder), a folder holding a change a dot, deleted files (no row) a count that opens the Changes view; when a
 // run of the open session ends (the agent's or a "!" command) or its branch changes, the open tree is listed again in
 // place (ftReload: open folders, scroll and focus kept).
-const { treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut } = window.PiaynLib;
+const { treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut, CHANGE_STATUS } = window.PiaynLib;
 const FT_FOUND_MAX = 50;
 const FT_LIST_RECHECK_MS = 5000;
 /** The most folder listings asked for at once (each one is a git check-ignore the server runs); the rest wait. */
@@ -78,7 +78,7 @@ function filesDom() {
   box.append(head, bar, meta, gone, tree, found);
   $("app").append(box);
   ftDom = { box, name, sub, fold, refresh, close, q, all, allText, meta, gone, tree, found };
-  gone.onclick = () => { if (ft) openChanges(); };
+  gone.onclick = () => { if (ft) bridgeCall("changesOpen"); }; // (the Changes view: React since Stage 8.3e)
   close.onclick = () => closeFiles(true);
   fold.onclick = () => { if (!ft) return; ft.open.clear(); writeOpenFolders(store(), ft.sid, ft.open); renderTree(); };
   refresh.onclick = () => ftRefresh();

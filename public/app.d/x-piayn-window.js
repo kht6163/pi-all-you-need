@@ -67,9 +67,9 @@ window.__piayn = Object.freeze({
   get putInComposer() { return putInComposer; },
   // web/features/background
   get openBg() { return window.PiaynBridge.provided.openBg; }, // (React since Stage 8.2l)
-  // app.d/changes.js
-  get changeLooks() { return changeLooks; },
-  get refreshChangeCount() { return refreshChangeCount; },
+  // web/features/changes (React since Stage 8.3e: what it provides)
+  get changeLooks() { return window.PiaynBridge.provided && window.PiaynBridge.provided.changeLooks; },
+  get refreshChangeCount() { return window.PiaynBridge.provided && window.PiaynBridge.provided.refreshChangeCount; },
   // app.d/commands.js
   get closeCommands() { return closeCommands; },
   get updateCommands() { return updateCommands; },

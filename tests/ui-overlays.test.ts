@@ -67,8 +67,8 @@ describe("overlayRegistry", () => {
 // Today's occasions: what each place closed before the registry, in its order (the drawer only where it was closed
 // unconditionally; openFind / openLauncher close it themselves, only while it is open)
 const TODAY: Record<string, string[]> = {
-  login: ["picker", "session-menu", "fork-menu", "confirm", "model-menu", "ctx-dialog", "launcher", "keys", "changes", "project-menu"], // showLogin (the viewer: React since Stage 8.3d, tests/web-viewer.test.tsx) (3.5g: the session menu, its head menu and the model menu too)
-  hashchange: ["picker", "fork-menu", "changes"],
+  login: ["picker", "session-menu", "fork-menu", "confirm", "model-menu", "ctx-dialog", "launcher", "keys", "project-menu"], // showLogin (the viewer and the Changes view: React since Stage 8.3d / 8.3e) (3.5g: the session menu, its head menu and the model menu too)
+  hashchange: ["picker", "fork-menu"],
   settings: ["session-menu", "fork-menu", "model-menu"], // showSettings
   "open:menu": ["session-menu", "fork-menu"], // openProjectMenu, openFind
   "open:overlay": ["session-menu", "fork-menu", "project-menu", "model-menu"], // (3.5g: the model menu too) openHeadMenu, openForkMenu / openResendMenu, openFileViewer, openChanges, confirmDanger, openKeys
@@ -85,7 +85,6 @@ const CLOSES: Record<string, string> = {
   "model-menu": "() => closeModelMenu(false)",
   "fork-menu": "() => closeForkMenu(false)",
   picker: "closePicker",
-  changes: "closeChanges",
   "ctx-dialog": "closeCtxDialog",
   confirm: "() => closeConfirm(false)",
   launcher: "() => closeLauncher()",
@@ -134,7 +133,6 @@ describe("app.js registrations", () => {
       ["openHeadMenu", '{ closeHeadMenu(true); return; } // the same ⋯ again: toggle\n  App.closeOverlays("open:overlay");\n  fillMenu(m, "headMenu", p);', "open:overlay"],
       ["openForkMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
       ["openResendMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
-      ["openChanges", '  if (!sid) return;\n  App.closeOverlays("open:overlay");\n  const was = ch, a = document.activeElement;', "open:overlay"],
       ["confirmDanger", '  closeConfirm(false);\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
       ["openKeys", '  if (keysOpen) return;\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
       ["openCtxDialog", '  closeCtxDialog();\n  App.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement;', "open:ctx-dialog"],
@@ -151,7 +149,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    for (const fn of ["openHeadMenu", "openForkMenu", "openResendMenu", "openChanges", "confirmDanger", "openKeys", "openCtxDialog", "openLauncher", "openPicker", "openSettings", "showSettings", "openProjectMenu", "openFind"]) {
+    for (const fn of ["openHeadMenu", "openForkMenu", "openResendMenu", "confirmDanger", "openKeys", "openCtxDialog", "openLauncher", "openPicker", "openSettings", "showSettings", "openProjectMenu", "openFind"]) {
       const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
@@ -162,7 +160,6 @@ describe("app.js registrations", () => {
     const next = (fn: string, name: string) => expect([name, app.slice(app.indexOf(`function ${fn}(`)).startsWith(fnBody(app, fn) + "\n}\n" + line(name))]).toEqual([name, true]);
     next("setDrawer", "drawer");
     next("closePicker", "picker");
-    next("closeChanges", "changes");
     next("closeCtxDialog", "ctx-dialog");
     next("closeConfirm", "confirm");
     next("closeLauncher", "launcher");
@@ -184,9 +181,9 @@ describe("app.js registrations", () => {
     // (named so no feature's overlay takes the name: a Files tile's fragment may register "files" itself)
     r.overlay("outside-test", { close: () => seen.push("outside-test"), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });
     r.closeOverlays("login");
-    expect(missingFrom(seen, ["picker", "confirm", "ctx-dialog", "launcher", "outside-test", "keys", "changes", "project-menu"])).toEqual([]);
+    expect(missingFrom(seen, ["picker", "confirm", "ctx-dialog", "launcher", "outside-test", "keys", "project-menu"])).toEqual([]);
     expect(seen.filter((n) => n === "outside-test").length).toBe(1);
-    for (const [occasion, want] of [["hashchange", ["picker", "outside-test", "changes"]], ["open:overlay", ["outside-test", "session-menu", "project-menu"]]] as const) {
+    for (const [occasion, want] of [["hashchange", ["picker", "outside-test"]], ["open:overlay", ["outside-test", "session-menu", "project-menu"]]] as const) {
       seen.length = 0;
       r.closeOverlays(occasion);
       expect([occasion, missingFrom(seen, want as unknown as string[])]).toEqual([occasion, []]);
