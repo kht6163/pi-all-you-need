@@ -49,7 +49,7 @@ async function openTab(ctx: E2ECtx, id?: string) {
   await page.eval(`document.getElementById("settings-btn").click()`);
   await page.until(`!document.getElementById("settings").hidden`, "settings open");
   await page.eval(`document.getElementById("st-tab-mcp").click()`);
-  await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && !!document.getElementById("smc-list").firstChild${id ? ` && !!${cardOf(id)}` : ""}`, "the MCP tab");
+  await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && !!document.getElementById("smc-list")?.firstChild${id ? ` && !!${cardOf(id)}` : ""}`, "the MCP tab");
 }
 async function closeTab(ctx: E2ECtx) {
   await ctx.page.eval(`document.getElementById("st-close").click()`);
@@ -99,7 +99,7 @@ export default [
       await page.eval(`document.getElementById("settings-btn").click()`);
       await page.until(`!document.getElementById("settings").hidden`, "settings open");
       await page.eval(`document.getElementById("st-tab-mcp").click()`);
-      await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && !document.getElementById("smc-off").hidden && !!document.querySelector("#smc-list .smc-empty")`, "the MCP tab: the switch-off banner, no server");
+      await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && document.getElementById("smc-off")?.hidden === false && !!document.querySelector("#smc-list .smc-empty")`, "the MCP tab: the switch-off banner, no server");
       // (Stage 3.7r) the banner's link: Settings > Extensions with the MCP card on screen and its switch focused
       await page.eval(`document.querySelector("#smc-off .link-btn").click()`);
       await page.until(`location.hash === "#settings/extensions" && !!document.activeElement.closest && !!document.activeElement.closest('section[data-ext="mcp"]')`, "the Extensions tab, the MCP card's switch focused");

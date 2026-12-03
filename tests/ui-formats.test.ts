@@ -38,7 +38,7 @@ test("one copy each: the short clock, the day names, the full date's options; MC
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   const count = (s: string) => code.split(s).length - 1;
   expect([count('timeStyle: "short" }) : d.toISOString().slice(11, 16)'), count("Date.UTC(2026, 9, 4 + d)"), count('dateStyle: "medium", timeStyle: "short"')]).toEqual([1, 1, 1]);
-  expect(publicSource("app.d/mcp.js")).toContain('t("mcp.toolsAt", { when: fullTime(s.tools.at) })');
+  expect(readFileSync(join(ROOT, "web/features/mcp/Card.tsx"), "utf8")).toContain('t("mcp.toolsAt", { when: L().fullTime(s.tools.at) })'); // (React since Stage 8.2c)
   expect(readFileSync(join(ROOT, "web/features/webhooks/WebhooksPane.tsx"), "utf8")).toContain("L.webhookMeta(h, L.fullTime(h.lastAt))"); // (React since Stage 8.2d)
 });
 

@@ -444,28 +444,10 @@
              a global or a project's view (#smc-scope, a listbox), the banners (switch off, an unsafe project, an outside
              change to accept, an unusable file), the runtimes, the add card (#smc-add: paste and parse, or one command
              line / URL) and one card per server; approval and acceptance go through the #confirm dialog. Every string a
-             server sends is drawn as text. Built by app.d/mcp.js -->
+             server sends is drawn as text. Drawn by React (web/features/mcp, Stage 8.2c) -->
         <!-- Settings > LSP (Stage 3.9p, D176): the projects' language servers, drawn by React (web/features/lsp, Stage 8.2a) -->
         <section id="st-lsp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-lsp" tabindex="-1" hidden></section>
-        <section id="st-mcp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-mcp" tabindex="-1" hidden>
-          <div class="pv-col smc-col">
-            <div class="smc-head">
-              <div class="smc-head-text">
-                <h3 id="smc-title" class="card-title smc-title"></h3>
-                <p id="smc-lede" class="field-hint smc-lede"></p>
-              </div>
-              <div id="smc-scope-wrap" class="smc-pick smc-scope-wrap"></div>
-              <button id="smc-add-btn" type="button" class="btn btn-primary smc-add-btn" aria-controls="smc-add"><svg class="i"><use href="#i-plus"/></svg><span id="smc-add-label"></span></button>
-            </div>
-            <p id="smc-off" class="pv-banner" hidden></p>
-            <div id="smc-changed" class="pv-banner smc-changed" hidden></div>
-            <p id="smc-file" class="pv-banner error" role="alert" hidden></p>
-            <div id="smc-runtimes" class="smc-runtimes"></div>
-            <p id="smc-msg" class="pv-meta" role="status" hidden></p>
-            <section id="smc-add" class="card st-card smc-add" hidden></section>
-            <div id="smc-list" class="smc-list"></div>
-          </div>
-        </section>
+        <section id="st-mcp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-mcp" tabindex="-1" hidden></section>
         <!-- Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>[/<id>]): the agent's
              proposals wait for approval, approved notes go into the project's sessions' prompt. Drawn by React
              (web/features/memory, Stage 8.2e) the first time the tab shows -->

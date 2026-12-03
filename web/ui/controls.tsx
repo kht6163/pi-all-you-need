@@ -61,10 +61,10 @@ export function UiInput(p: UiInputProps) {
 }
 
 /** A checkbox: an 18px box drawn by CSS over a visually hidden real input (app.js uiCheck). */
-export function UiCheck({ uiKey, label, hint, checked, onChange, disabled }: { uiKey: string; label: ReactNode; hint?: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean }) {
+export function UiCheck({ uiKey, label, hint, checked, onChange, disabled, describedBy }: { uiKey: string; label: ReactNode; hint?: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; describedBy?: string }) {
   return (
     <label className="ui-check">
-      <input className="ui-check-input" type="checkbox" checked={!!checked} disabled={!!disabled} data-ui-key={uiKey} onChange={(e) => onChange(e.currentTarget.checked)} />
+      <input className="ui-check-input" type="checkbox" checked={!!checked} disabled={!!disabled} data-ui-key={uiKey} aria-describedby={describedBy} onChange={(e) => onChange(e.currentTarget.checked)} />
       <span className="ui-check-box" aria-hidden="true"><Icon name="check" cls="ui-check-mark" /></span>
       <span className="ui-check-text">
         <span className="ui-check-label">{label}</span>
@@ -77,7 +77,7 @@ export function UiCheck({ uiKey, label, hint, checked, onChange, disabled }: { u
 const STEP: Record<string, string> = { ArrowDown: "next", ArrowRight: "next", ArrowUp: "prev", ArrowLeft: "prev", Home: "first", End: "last" };
 
 /** A radio segment (app.js uiSeg + radioGroup): arrows, Home and End move and pick; a pick calls onPick(value). */
-export function UiSeg<V extends string>({ uiKey, label, choices, value, onPick, disabled, cls }: { uiKey: string; label: string; choices: [V, string][]; value: V; onPick: (v: V) => void; disabled?: boolean; /** (Stage 8.2i) more classes on the group */ cls?: string }) {
+export function UiSeg<V extends string | boolean>({ uiKey, label, choices, value, onPick, disabled, cls }: { uiKey: string; label: string; choices: [V, string][]; value: V; onPick: (v: V) => void; disabled?: boolean; /** (Stage 8.2i) more classes on the group */ cls?: string }) {
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = STEP[e.key];
     if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -94,7 +94,7 @@ export function UiSeg<V extends string>({ uiKey, label, choices, value, onPick, 
   return (
     <div className={`seg st-seg ui-seg${cls ? ` ${cls}` : ""}`} role="radiogroup" aria-label={label} onKeyDown={key}>
       {choices.map(([v, text]) => (
-        <button key={v} className="seg-btn" type="button" role="radio" data-ui-key={`${uiKey}:${v}`} data-value={String(v)}
+        <button key={String(v)} className="seg-btn" type="button" role="radio" data-ui-key={`${uiKey}:${v}`} data-value={String(v)}
           aria-checked={String(v === value) as "true" | "false"} tabIndex={v === value ? 0 : -1} disabled={!!disabled}
           onClick={() => { if (v !== value) onPick(v); }}>{text}</button>
       ))}

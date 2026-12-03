@@ -16,6 +16,8 @@ window.PiaynBridge = (() => {
     confirmDanger: (o) => confirmDanger(o), openSettings: (tab) => openSettings(tab), copyText: (s) => copyText(s),
     currentSession: () => current || "", currentProjectId: () => (current ? currentProjectId() : ""),
     afterProviderChange: () => afterProviderChange(),
+    // (Stage 8.2c) Settings > MCP: its listbox closes the other overlays (its off banner's link: openExtension, 8.2e)
+    closeOverlays: (occasion) => App.closeOverlays(occasion),
     // (Stage 8.2g) app.js's model list (GET /api/models) for Settings > Subagents & team: getters, read when asked
     loadModels: (force) => loadModels(force), get modelRows() { return modelRows; }, get modelsLoading() { return modelsLoading; },
     // (Stage 8.2j, D418) the sheets moved to React
@@ -26,7 +28,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (projectsLoaded ? Promise.resolve() : loadProjects()),
     extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
-    // (Stage 8.2i) Settings > Agent definitions: app.d/mcp.js's listbox button for its pickers, its @ cache dropped on a save
+    // (Stage 8.2i) Settings > Agent definitions: app.d/mcp-listbox.js's listbox button for its pickers, its @ cache dropped on a save
     mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),
   };
   return { ready, resolve: () => resolve(), legacy };

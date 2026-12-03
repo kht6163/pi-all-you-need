@@ -44,7 +44,7 @@ async function openTab(ctx: E2ECtx) {
   await page.eval(`document.getElementById("settings-btn").click()`);
   await page.until(`!document.getElementById("settings").hidden`, "settings open");
   await page.eval(`document.getElementById("st-tab-mcp").click()`);
-  await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && document.getElementById("smc-off").hidden && !!document.getElementById("smc-list").firstChild`, "the MCP tab, the switch on");
+  await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && document.getElementById("smc-off")?.hidden === true && !!document.getElementById("smc-list")?.firstChild`, "the MCP tab, the switch on");
 }
 /** The view listbox: open it, pick `value` (a host's id, a project's id, "" for global). */
 async function pickView(ctx: E2ECtx, value: string) {

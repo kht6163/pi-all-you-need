@@ -1,29 +1,23 @@
 // Settings > MCP in the UI (Stage 3.7h, D142; docs/mcp-design.md §6, §7.3): lib.d/mcp.js (the tab between extensions and
 // memory, every MCP error code with a text, the pure helpers: mcpView's whitelist, mcpStatus's order, mcpMerge on rev /
 // boot, the approve dialog's rows for every leaf of the spec, the ack dialog, an edit's body by the three secret rules
-// and whether it needs a new approval, the paste's secret move), the texts in every language (plurals too), index.html
-// (the tab, its panel, the server icon), the registrations of app.d/mcp.js (relocalize 287, headMenu 27, SSE mcp 77 /
-// extensions 87 / open 97 on both streams, the listbox overlay on the spares), and app.d/mcp.js itself run on a fake DOM:
-// no secret value in what it draws, a server's text stays text (stderr's <img onerror> is not an element), a tool's
-// description clipped at 300, loadMcp sends nothing while a draft or a change is open, the stream-open handler sends
-// nothing while the tab is hidden, an event of the same revision updates states with no request, and the approve flow
-// opens the dialog again on a stale hash. Stage 3.7i: a session's MCP tool card (toolCard 57: the server icon, the server's
-// own tool name, the badge "MCP · <server> · host" / "MCP · <server>" from item.mcp only — mcpToolBadge), an install that
-// ended loads the list again (mcpMerge), docker has no "check for updates". Stage 3.7m: a closed row (its connection
-// closed while it ran; GET and event: mcp) reads "reconnects on next use", a docker image no registry served says it must
-// be pullable from a registry (mcp_install_failed {pull}). Browser-less; tests/e2e.d/mcp.ts adds,
-// approves, edits and deletes a server in a real page, tests a running one, calls its tool and installs a pinned package.
-// Stage 3.7s: the fake DOM runs app.js's own uiSeg / uiCheck / uiInput (the shared form controls, moved from this fragment)
-// with the fragment; a change in flight (mcpBusy) disables every control they draw.
+// and whether it needs a new approval, the paste's secret move, the tool filters, the limits), the texts in every
+// language (plurals too), index.html (the tab, its empty panel, the server icon), the vanilla parts that stay
+// (app.d/mcp.js: headMenu 27, SSE mcp 77 / extensions 87 / open 97 forwarded to the React store, a session's MCP tool
+// card — toolCard 57: the server icon, the server's own tool name, the badge "MCP · <server> · host" / "MCP · <server>"
+// from item.mcp only; app.d/mcp-listbox.js's overlay) and the CSS. The tab itself is React since Stage 8.2c:
+// tests/web-mcp.test.tsx (what this file ran on a fake DOM until then); tests/e2e.d/mcp.ts adds, approves, edits and
+// deletes a server in a real page, tests a running one, calls its tool and installs a pinned package.
 // Run: bun test tests/ui-mcp.test.ts
 import { describe, expect, test } from "bun:test";
 import { MCP_ERRORS, MCP_LIMIT_RANGES } from "../src/mcp/types.ts";
 import { NPM_EXACT, PEP440_EXACT } from "../src/mcp/config.ts";
-import { fragmentFiles, I18N_LOCALES } from "../src/static.ts";
-import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
+import { I18N_LOCALES } from "../src/static.ts";
+import { ROOT } from "./helpers/env.ts";
+import { FakeEl, ser } from "./helpers/fakedom.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, uiHelperSource, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -483,353 +477,87 @@ describe("lib.d/mcp.js: pure helpers", () => {
   });
 });
 
-describe("index.html, CSS and the registrations", () => {
+describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's, tests/web-mcp.test.tsx)", () => {
   const html = htmlSource(), app = appSource(), css = cssSource();
-  test("the tab button between extensions and memory, its panel, the sprite's server icon; no native select in the tab", () => {
+  test("the tab button between extensions and memory, its empty panel (React draws it), the sprite's server icon; no native select, no markup from text", () => {
     const tab = '<button id="st-tab-mcp" class="st-tab" type="button" role="tab" data-tab="mcp" aria-controls="st-mcp" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-server"/></svg><span data-i18n="settings.mcp"></span></button>';
     expect(html).toContain(tab);
     expect(html.indexOf('id="st-tab-extensions"')).toBeLessThan(html.indexOf('id="st-tab-mcp"'));
     expect(html.indexOf('id="st-tab-mcp"')).toBeLessThan(html.indexOf('id="st-tab-memory"'));
     expect(html.indexOf('<section id="st-extensions"')).toBeLessThan(html.indexOf('<section id="st-mcp"'));
     expect(html.indexOf('<section id="st-mcp"')).toBeLessThan(html.indexOf('<section id="st-memory"'));
+    expect(html).toContain('<section id="st-mcp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-mcp" tabindex="-1" hidden></section>');
     expect((html.match(/<symbol id="i-server"/g) ?? []).length).toBe(1);
-    const pane = html.slice(html.indexOf('<section id="st-mcp"'), html.indexOf("</section>", html.indexOf('<section id="st-mcp"')));
-    for (const id of ["smc-title", "smc-lede", "smc-scope-wrap", "smc-add-btn", "smc-off", "smc-changed", "smc-file", "smc-runtimes", "smc-msg", "smc-add", "smc-list"]) expect(html).toContain(`id="${id}"`);
-    expect(pane).not.toContain("<select");
-    const frag = publicSource("app.d/mcp.js");
-    expect(frag).not.toMatch(/el\("select"|createElement\("select"|innerHTML|insertAdjacentHTML|fillMarkdown|\.style\./);
-    expect(frag).not.toMatch(/sessionStorage|localStorage\.setItem\("(?!piayn\.mcp\.scope")/);
+    for (const f of ["McpPane.tsx", "Card.tsx", "AddCard.tsx", "Listbox.tsx", "parts.tsx", "actions.ts", "store.ts"]) {
+      const src = readFileSync(join(ROOT, "web/features/mcp", f), "utf8");
+      expect([f, /<select|innerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|style=\{/.test(src), /sessionStorage|localStorage\.setItem\("(?!piayn\.mcp\.scope")/.test(src)]).toEqual([f, false, false]);
+    }
   });
 
-  test("registrations: settingsPane, relocalize 287, headMenu 27, SSE mcp 77 / extensions 87 / open 97 on both streams, the listbox overlay, toolCard 57", () => {
-    expect(app).toContain('App.settingsPane("mcp", { load: loadMcp });');
+  test("registrations: headMenu 27, SSE mcp 77 / extensions 87 / open 97 on both streams (forwarded to the React store), the listbox overlay, toolCard 57; no relocalize, no settingsPane", () => {
     expect(hookFns(app, "toolCard")).toContain("mcpToolCard");
     expect(app).toContain('App.on("toolCard", mcpToolCard, 57);');
-    expect(hookFns(app, "relocalize")).toContain("mcpRelocalized");
-    expect(app).toContain('App.on("relocalize", mcpRelocalized, 287);');
+    expect(app).not.toContain("mcpRelocalized");
+    expect(app).not.toContain('App.settingsPane("mcp"');
     expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p) => openMcp(p.id)');
     expect(app).toMatch(/^App\.on\("headMenu", \(menu, p\) => menu\.item\(\{ act: "mcp", .*\), 27\);$/m);
+    expect(fnBody(app, "openMcp")).toContain('bridgeCall("mcpOpen", pid);\n  openSettings("mcp");');
     const sse = sseRegs(app).filter((r) => /^onMcp/.test(r.fn)).map((r) => [r.event, r.fn, r.stream, r.order]);
     expect(sse).toEqual([["mcp", "onMcpEvent", "both", 77], ["extensions", "onMcpSwitch", "both", 87], ["open", "onMcpStreamOpen", "both", 97]]);
-    expect(overlayRegs(app).find((r) => r.name === "mcp-listbox")?.closeOn).toEqual({ login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });
+    for (const [fn, call] of [["onMcpEvent", 'bridgeCall("mcpEvent", ev)'], ["onMcpSwitch", 'bridgeCall("mcpSwitch", body)'], ["onMcpStreamOpen", 'bridgeCall("mcpStreamOpen")']]) expect([fn, fnBody(app, fn).includes(call)]).toEqual([fn, true]);
+    // the vanilla fragments' listbox stays (app.d/mcp-listbox.js); its overlay closes the React one too
+    const lb = overlayRegs(app).find((r) => r.name === "mcp-listbox");
+    expect(lb?.closeOn).toEqual({ login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });
+    expect(publicSource("app.d/mcp-listbox.js")).toContain('close: () => { mcpListboxClose(false); bridgeCall("mcpListboxClose"); }');
+    for (const n of ["mcpSelect", "mcpListboxTake", "mcpListboxKeep"]) expect([n, publicSource("app.d/mcp-listbox.js").includes(`function ${n}(`)]).toEqual([n, true]);
     for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".ui-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });
-});
 
-describe("the shared form controls (Stage 3.7s)", () => {
-  test("app.js has uiSeg / uiCheck / uiInput, app.d/mcp.js only calls them; their styles are app.css's, none left in mcp.css", () => {
-    const app = appSource(), frag = publicSource("app.d/mcp.js"), mcpCss = publicSource("css.d/mcp.css"), appCss = publicSource("app.css");
-    // public/app.js alone: appSource is the served asset, app.js followed by its app.d fragments (src/static.ts assetBody)
-    const frags = fragmentFiles(join(import.meta.dir, "../public"), "app.js");
-    const base = app.slice(0, app.indexOf(publicSource(frags[0]!)));
-    for (const n of ["uiSeg", "uiCheck", "uiInput"]) {
-      expect([n, base.includes(`\nfunction ${n}(`), frags.filter((f) => publicSource(f).includes(`function ${n}(`))]).toEqual([n, true, []]);
-      expect([n, frag.includes(`function ${n}(`), frag.includes(`${n}(`)]).toEqual([n, false, true]);
-    }
-    expect(frag).not.toMatch(/function mcp(Seg|Check|Input)\(|\bmcp(Seg|Input)\(|\bmcpCheck\(/);
-    expect(app).not.toMatch(/smc-key|smcKey|"smc-(input|check|eye|seg)\b/);
+  test("the shared form controls (Stage 3.7s): app.js keeps uiSeg / uiCheck / uiInput for the vanilla fragments; their styles are app.css's, none left in mcp.css; CSS for MCP's touch and listbox", () => {
+    const mcpCss = publicSource("css.d/mcp.css"), appCss = publicSource("app.css");
+    for (const n of ["uiSeg", "uiCheck", "uiInput"]) expect([n, app.includes(`\nfunction ${n}(`)]).toEqual([n, true]);
     expect(mcpCss).not.toMatch(/\.smc-(input|check|eye|seg)\b/);
     for (const s of [".ui-input{ display:flex;", ".ui-input-mono, .ui-input-mono .ui-input-field{", ".ui-check-box{ flex:none;", ".ui-eye{ flex:none;", "  .ui-eye{ width:44px; height:44px; }", "  .ui-check{ min-height:44px; }"]) expect([s, appCss.includes(s)]).toEqual([s, true]);
-    expect(fnBody(app, "uiInput")).toContain('t(shown ? "ui.hideValue" : "ui.showValue")');
-  });
-
-  test("every uiSeg / uiCheck / uiInput call in app.d/mcp.js passes mcpBusy (the helpers no longer read it)", () => {
-    const src = publicSource("app.d/mcp.js"), calls: string[] = [];
-    for (const m of src.matchAll(/\bui(Seg|Check|Input)\(/g)) {
-      let depth = 0, i = m.index! + m[0].length - 1, q = "";
-      for (; i < src.length; i++) {
-        const c = src[i];
-        if (q) { if (c === "\\") i++; else if (c === q) q = ""; continue; }
-        if (c === '"' || c === "'" || c === "`") q = c;
-        else if (c === "(") depth++;
-        else if (c === ")" && --depth === 0) break;
-      }
-      calls.push(src.slice(m.index!, i + 1));
-    }
-    expect(calls.length).toBeGreaterThan(30);
-    expect(calls.filter((c) => !/\bmcpBusy\b/.test(c))).toEqual([]);
+    expect(css).not.toContain("#st-mcp .ui-seg .seg-btn");
+    expect(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }")).toBeGreaterThan(0);
+    expect(css.indexOf("  .st-seg .seg-btn{ min-height:44px; }")).toBeGreaterThan(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }"));
+    for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "@media (pointer: coarse){\n  #st-close{ width:44px; height:44px; }\n  .st-seg .seg-btn{ min-height:44px; }\n}", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
+    expect(between(css, ".menu.smc-listbox{", "}")).not.toContain("right:0");
   });
 });
 
-// ---- app.d/mcp.js on a fake DOM: the fragment's own text run with stubs for what app.js gives it, and app.js's own
-// form controls (uiSeg / uiCheck / uiInput, Stage 3.7s) run as they are
-const CONTROLS = ["uiSeg", "uiCheck", "uiInput"].map((n) => `${fnBody(appSource(), n)}\n}\n`).join("");
-type Harness = Record<string, any>;
-function harness(answer: (path: string, opts?: { method?: string; body?: string }) => unknown, opts: { page?: string; tab?: string; projects?: any[] } = {}): Harness {
-  const els = new Map<string, any>();
-  const node = (tag: string) => {
-    const e: any = new FakeEl(tag.toUpperCase());
-    e.querySelector = () => null;
-    e.querySelectorAll = () => [];
-    e.contains = () => false;
-    e.focus = () => {};
-    e.remove = FakeNode.prototype.remove;
-    return e;
-  };
-  const $ = (id: string) => { if (!els.has(id)) { const e = node("div"); e.id = id; els.set(id, e); } return els.get(id); };
-  const calls: { path: string; method: string; body: any }[] = [];
-  const confirms: any[] = [];
+describe("lib.d/mcp.js: what the tab's checks also asked of the lib (Stage 3.7k, 3.7r)", () => {
+  test("mcpToolPlain / mcpToolList; mcpVersionExact; MCP_LIMIT_RANGES is the server's, mcpLimitError; the version patterns are config.ts's", () => {
+    expect([UI.mcpToolPlain("re*"), UI.mcpToolPlain("a b"), UI.mcpToolPlain("c.x-1_"), UI.mcpToolList(["b"], "re*", true), UI.mcpToolList(["re*"], "re*", false)]).toEqual([false, false, true, ["b"], ["re*"]]);
+    expect([UI.mcpVersionExact("npm", "0.0.83"), UI.mcpVersionExact("npm", "latest"), UI.mcpVersionExact("npm", "^1.2.0"), UI.mcpVersionExact("pypi", "1.0rc1"), UI.mcpVersionExact("pypi", ">=1"), UI.mcpVersionExact("docker", "1")]).toEqual([true, false, false, true, false, false]);
+    expect(UI.MCP_LIMIT_RANGES).toEqual(MCP_LIMIT_RANGES);
+    expect([UI.mcpLimitError("idleMin", "0"), UI.mcpLimitError("idleMin", ""), UI.mcpLimitError("callSec", "1.5"), UI.mcpLimitError("outputKiB", "513")]).toEqual([null, null, { field: "callSec", min: 1, max: 1800 }, { field: "outputKiB", min: 8, max: 512 }]);
+    const lib = libSource();
+    for (const [name, re] of [["NPM_EXACT", NPM_EXACT], ["PEP440_EXACT", PEP440_EXACT]] as const) expect(lib).toContain(`const ${name} = ${re.toString()};`);
+  });
+
+  test("Stage 3.7u: the approve dialog says a server that is on starts (or connects) once now to list its tools", () => {
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const host = UI.mcpApprovalBody({ transport: "stdio", scope: "global", projectId: null, install: { seq: 0 } }, {}, HASH);
+      const remote = UI.mcpApprovalBody({ transport: "http", scope: "global", projectId: null, install: { seq: 0 }, http: { origin: "http://10.0.0.5", net: "private" } }, {}, HASH);
+      expect([l, host[1], remote[1]]).toEqual([l, ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNow")], ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNowRemote")]]);
+      expect([l, /\{|mcp\.ap/.test(host[1][1] + remote[1][1])]).toEqual([l, false]);
+    });
+  });
+});
+
+// ---- app.d/mcp.js's session tool card (toolCard 57) on a fake DOM: the fragment's own text run with stubs
+function harness(): Record<string, any> {
   const env: Record<string, unknown> = {
-    window: { PiaynLib: UI }, $, calls, confirms,
-    document: { ...fakeDoc, createElement: node, activeElement: null },
-    App: { on() {}, onSse() {}, overlay() {}, settingsPane() {}, closeOverlays() {} },
-    t: I18N.t, I18N: { dateTime: () => "Oct 22" }, fullTime: (ts: number) => (ts ? "Oct 22" : ""), requestErrorText: UI.requestErrorText, projects: opts.projects ?? [{ id: PID, name: "piayn", path: "/w/piayn" }], projectPlace: UI.projectPlace,
-    projectLabel: (p: any) => p.name, displayPath: (p: string) => p, el: (tag: string, cls?: string, text?: string) => { const n = node(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; },
-    icon: (name: string) => { const n = node("svg"); n.setAttribute("data-icon", name); return n; },
-    radioGroup: () => {}, setRadio: (b: any, on: boolean) => b.setAttribute("aria-checked", String(on)), stepIndex: UI.stepIndex,
-    backStack: { open() {}, close() {} }, openSettings: () => {}, CSS: { escape: (x: string) => x }, openExtension: (id: string) => calls.push({ path: `openExtension:${id}`, method: "UI", body: undefined }),
-    addEventListener: () => {}, removeEventListener: () => {}, localStorage: undefined,
-    confirmDanger: async (o: any) => { confirms.push({ title: o.title(), body: o.body(), ok: o.ok() }); return true; },
-    api: async (path: string, o: { method?: string; body?: string } = {}) => { calls.push({ path, method: o.method || "GET", body: o.body ? JSON.parse(o.body) : undefined }); return answer(path, o); },
-    page: opts.page ?? "settings", settingsTab: opts.tab ?? "mcp",
+    window: { PiaynLib: UI }, t: I18N.t, App: { on() {}, onSse() {} },
+    el: (tag: string, cls?: string, text?: string) => { const n: any = new FakeEl(tag.toUpperCase()); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; },
+    icon: (name: string) => { const n: any = new FakeEl("svg"); n.setAttribute("data-icon", name); return n; },
   };
   const keys = Object.keys(env);
-  const src = publicSource("app.d/mcp.js");
-  return new Function(...keys, `${CONTROLS}${extSwitchSource()}${uiHelperSource()}${src}
-return { renderMcp, mcpCard, mcpToolCard, loadMcp, onMcpEvent, onMcpStreamOpen, onMcpSwitch, mcpApprove, mcpToolRow, mcpToolFilter, mcpLogDetails, mcpEditForm, mcpStartEdit, mcpSaveEdit, mcpAddOpen, mcpAddParse, mcpAddSubmit, mcpRevoke, mcpAck, calls, confirms, $,
-  mcpAddClose, mcpSetScope, mcpFindLatest, get mcpMsg() { return mcpMsg; },
-  set mcpScope(v) { mcpScope = v; },
-  get mcpData() { return mcpData; }, set mcpData(v) { mcpData = v; }, set mcpDraft(v) { mcpDraft = v; }, get mcpDraft() { return mcpDraft; },
-  set mcpAddDraft(v) { mcpAddDraft = v; }, get mcpAddDraft() { return mcpAddDraft; }, set mcpBusy(v) { mcpBusy = v; }, mcpLogs, mcpOpen, mcpDetails, mcpDiffs };`)(...keys.map((k) => env[k]));
+  return new Function(...keys, `${publicSource("app.d/mcp.js")}\nreturn { mcpToolCard };`)(...keys.map((k) => env[k]));
 }
-/** Everything a fake tree shows or holds: its markup and every input's value, placeholder and title. */
-const dump = (n: any): string => {
-  const parts = [ser(n)];
-  const walk = (x: any) => { for (const k of ["value", "placeholder", "title"]) if (typeof x[k] === "string") parts.push(x[k]); for (const c of x.childNodes || []) walk(c); };
-  walk(n);
-  return parts.join("\n");
-};
-const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-describe("app.d/mcp.js on a fake DOM", () => {
-  test("a card, its ⋯ part and its edit form hold no secret value; a server's text stays text; a description is clipped at 300", async () => {
-    const evil = `<img src=x onerror=alert(1)> ${SECRET.length}`;
-    const s = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", at: 1, hash12: HASH.slice(0, 12) },
-      instances: [{ project: null, state: "error", since: 1, error: { code: "mcp_exited", text: evil, at: 1 }, serverInfo: { name: evil, version: "1", protocol: "x" }, stale: false }],
-      tools: { list: [{ name: "mcp__e2e__echo", original: "echo", title: "", description: "d".repeat(400) + evil, readOnlyHint: true, destructiveHint: false, openWorldHint: false, disabled: false, readOnly: false, state: "changed", previous: { description: evil, schemaChanged: true } }], at: 1 } });
-    const h = harness((path) => (path.endsWith("/log") ? { stderr: [evil, "fine line"], install: evil } : list([s])));
-    await h.loadMcp();
-    h.mcpOpen.add(ID);
-    h.mcpDetails.add(`${ID}:tools`);
-    h.mcpDetails.add(`${ID}:log`);
-    h.mcpDiffs.add(`${ID}:mcp__e2e__echo`);
-    h.mcpLogs.set(ID, UI.mcpStderrLines({ stderr: [evil], install: evil }));
-    h.renderMcp();
-    const out = dump(h.$("smc-list"));
-    expect(out).not.toContain(SECRET);
-    expect(out).toContain("&lt;img src=x onerror=alert(1)>"); // drawn as characters (ser escapes & and <)
-    expect(out).not.toMatch(/<img/);
-    expect(out).toContain("d".repeat(299) + "…");
-    expect(out).not.toContain("d".repeat(300));
-    // the edit form: a secret's field is empty (placeholder "set, type to change"), never a value
-    h.mcpStartEdit(h.mcpData.servers[0]);
-    const form = dump(h.$("smc-list"));
-    expect(form).not.toContain(SECRET);
-    withLocale("ko", () => expect(form).toContain(I18N.t("mcp.secretKeep")));
-    // every secret field is "new-password" (a browser fills a saved login into "off" password fields), the others "off";
-    // the edit card is no <form> (no login-form heuristics)
-    const inputs: any[] = [];
-    const walk = (x: any) => { if (x.nodeName === "INPUT") inputs.push(x); for (const c of x.childNodes || []) walk(c); };
-    walk(h.$("smc-list"));
-    const pw = inputs.filter((x) => x.type === "password");
-    expect(pw.length).toBeGreaterThan(0);
-    expect([...new Set(pw.map((x) => x.autocomplete))]).toEqual(["new-password"]);
-    expect([...new Set(inputs.filter((x) => x.type === "text").map((x) => x.autocomplete))]).toEqual(["off"]);
-    expect(ser(h.$("smc-list"))).not.toContain("<form");
-  });
-
-  test("a tool's switches send only the list they change — the stored list with the exact name added or removed, its patterns kept; a badge's ack names the tool by its exposed name", async () => {
-    const tool = (name: string, original: string, o: Record<string, any> = {}) => ({ name, original, title: "", description: "d", readOnlyHint: false, destructiveHint: false, openWorldHint: false, disabled: false, readOnly: false, state: "ok", ...o });
-    const s = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" },
-      tools: { list: [tool("mcp__e2e__a", "a", { disabled: true }), tool("mcp__e2e__b", "b", { readOnly: true }), tool("mcp__e2e__c_x", "c.x", { state: "new" })], at: 1, disabled: ["a"], readOnly: ["b"] } });
-    const h = harness((path) => (path === "/api/mcp" ? list([s]) : { ok: true }));
-    await h.loadMcp();
-    const srv = h.mcpData.servers[0];
-    await h.mcpToolFilter(srv, srv.tools.list[2], "readOnly", true);
-    await h.mcpToolFilter(srv, srv.tools.list[0], "disabled", false);
-    const posts = h.calls.filter((c: any) => c.method === "POST").map((c: any) => c.body);
-    expect(posts).toEqual([{ rev: 3, tools: { readOnly: ["b", "c.x"] } }, { rev: 3, tools: { disabled: [] } }]);
-    // (Stage 3.7k) stored entries the list does not show stay: a prefix pattern and a tool not listed now. A tool the
-    // pattern covers: its box is off-limits and says which pattern decides it
-    const s2 = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" },
-      tools: { list: [tool("mcp__e2e__x1", "x1", { disabled: true, readOnly: true }), tool("mcp__e2e__b", "b")], at: 1, disabled: ["gone", "x*"], readOnly: ["x*"] } });
-    const h2 = harness((path) => (path === "/api/mcp" ? list([s2]) : { ok: true }));
-    await h2.loadMcp();
-    const srv2 = h2.mcpData.servers[0];
-    await h2.mcpToolFilter(srv2, srv2.tools.list[1], "disabled", true);
-    await h2.mcpToolFilter(srv2, srv2.tools.list[1], "readOnly", true);
-    expect(h2.calls.filter((c: any) => c.method === "POST").map((c: any) => c.body)).toEqual([{ rev: 3, tools: { disabled: ["gone", "x*", "b"] } }, { rev: 3, tools: { readOnly: ["x*", "b"] } }]);
-    const boxes = (row: any) => { const out: any[] = []; const walk = (x: any) => { if (x.nodeName === "INPUT") out.push(x); for (const c of x.childNodes || []) walk(c); }; walk(row); return out.map((x) => [x.dataset.uiKey.split(":")[0], x.checked, x.disabled]); };
-    expect(boxes(h2.mcpToolRow(srv2, srv2.tools.list[0]))).toEqual([["ro", true, true], ["use", false, true]]);
-    expect(boxes(h2.mcpToolRow(srv2, srv2.tools.list[1]))).toEqual([["ro", false, false], ["use", true, false]]);
-    withLocale("en", () => {
-      const row = ser(h2.mcpToolRow(srv2, srv2.tools.list[0]));
-      expect([row.includes(I18N.t("mcp.tool.offByPattern", { pattern: "x*" })), row.includes(I18N.t("mcp.tool.planByPattern", { pattern: "x*" }))]).toEqual([true, true]);
-      // one full-width note under the row (not inside a disabled label, which dims it), and each box is described by it
-      const r0 = h2.mcpToolRow(srv2, srv2.tools.list[0]), found: any[] = [];
-      const walk = (x: any) => { if (x.nodeName === "INPUT" || x.className === "field-hint smc-tool-note") found.push(x); for (const c of x.childNodes || []) walk(c); };
-      walk(r0);
-      expect(found.map((x) => (x.nodeName === "INPUT" ? x.getAttribute("aria-describedby") : x.id))).toEqual([`smc-tool-${ID}-0 smc-tool-${ID}-0-note`, `smc-tool-${ID}-0 smc-tool-${ID}-0-note`, `smc-tool-${ID}-0-note`]);
-      expect(row).not.toMatch(/<label[^]*field-hint[^]*<\/label>/);
-      expect(ser(h2.mcpToolRow(srv2, srv2.tools.list[1]))).not.toContain("smc-tool-note");
-    });
-    // a tool whose own name is not a plain name (`re*` stored as it is would be a prefix pattern for `remove_all`): its
-    // boxes are off-limits with a note, and a switch stores nothing
-    const s3 = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" },
-      tools: { list: [tool("mcp__e2e__re_", "re*"), tool("mcp__e2e__remove_all", "remove_all")], at: 1, disabled: [], readOnly: [] } });
-    const h3 = harness((path) => (path === "/api/mcp" ? list([s3]) : { ok: true }));
-    await h3.loadMcp();
-    const srv3 = h3.mcpData.servers[0];
-    expect(boxes(h3.mcpToolRow(srv3, srv3.tools.list[0]))).toEqual([["ro", false, true], ["use", true, true]]);
-    expect(boxes(h3.mcpToolRow(srv3, srv3.tools.list[1]))).toEqual([["ro", false, false], ["use", true, false]]);
-    withLocale("en", () => expect(ser(h3.mcpToolRow(srv3, srv3.tools.list[0]))).toContain(I18N.t("mcp.tool.notPlain")));
-    await h3.mcpToolFilter(srv3, srv3.tools.list[0], "readOnly", true);
-    await h3.mcpToolFilter(srv3, srv3.tools.list[0], "disabled", true);
-    expect(h3.calls.filter((c: any) => c.method === "POST")).toEqual([]);
-    expect([UI.mcpToolPlain("re*"), UI.mcpToolPlain("a b"), UI.mcpToolPlain("c.x-1_"), UI.mcpToolList(["b"], "re*", true), UI.mcpToolList(["re*"], "re*", false)]).toEqual([false, false, true, ["b"], ["re*"]]);
-    // the "new" badge's acknowledge button posts the exposed name (the route's TOOL_NAME; original names may not fit it)
-    const row = h.mcpToolRow(srv, srv.tools.list[2]);
-    const btns: any[] = [];
-    const walk = (x: any) => { if (x.nodeName === "BUTTON" && x.dataset?.uiKey?.startsWith("ack:")) btns.push(x); for (const c of x.childNodes || []) walk(c); };
-    walk(row);
-    btns[0].onclick();
-    await flush();
-    expect(h.calls.at(-2)).toEqual({ path: `/api/mcp/${ID}/tools/ack`, method: "POST", body: { names: ["mcp__e2e__c_x"] } });
-  });
-
-  test("revoke: the card says needs approval (not changed); accept reads every server, also from a project's view; on / off always shows", async () => {
-    let approved = true;
-    const glob = view({ enabled: true, status: { config: "ok" } });
-    const own = view({ id: "mzzzzzzzzzz", name: "e2e", scope: "project", projectId: PID, projectName: "piayn", enabled: true });
-    const other = view({ id: "myyyyyyyyyy", name: "elsewhere", scope: "project", projectId: "pzzzzzzzzzz", projectName: "other" });
-    const h = harness((path, o) => {
-      if (path.endsWith("/approve") && o?.method === "POST") { approved = false; return { ok: true }; }
-      if (path === "/api/mcp/ack") return { ok: true };
-      const ap = approved ? { approval: { state: "approved", hash12: HASH.slice(0, 12) } } : {};
-      const g = { ...glob, ...ap };
-      if (path === "/api/mcp") return list([g, own, other], { configChanged: { at: 42 } });
-      if (path === `/api/mcp?project=${PID}`) return list([g, own], { configChanged: { at: 42 }, enabled: false });
-      return { ok: true };
-    });
-    await h.loadMcp();
-    await h.mcpRevoke(h.mcpData.servers[0]);
-    withLocale("ko", () => {
-      const card = ser(h.$("smc-list"));
-      expect(card).toContain(I18N.t("mcp.ap.needed"));
-      expect(card).not.toContain(I18N.t("mcp.ap.again"));
-      expect(card).toContain(`role="radiogroup" aria-label="${I18N.t("mcp.onOff", { name: "e2e" })}"`); // on / off although it needs approval
-    });
-    // a project's view: a global server shadowed by the project's own of that name shows so, also with the switch off
-    h.mcpScope = PID;
-    h.mcpData = null;
-    await h.loadMcp();
-    withLocale("ko", () => expect(ser(h.$("smc-list"))).toContain(`<span class="smc-grow-note">${I18N.t("mcp.eff.shadowed", { name: "e2e" })}</span></div>`));
-    // (Stage 3.7r) the project's server of that name turned off hides nothing: the global row keeps its on / off here
-    own.enabled = false;
-    h.mcpData = null;
-    await h.loadMcp();
-    withLocale("ko", () => {
-      const out = ser(h.$("smc-list"));
-      expect([out.includes(I18N.t("mcp.eff.shadowed", { name: "e2e" })), out.includes(`aria-label="${I18N.t("mcp.here", { name: "e2e" })}"`), out.includes('data-effective="shadowed"')]).toEqual([false, true, false]);
-    });
-    // accept: the dialog lists every server on disk (GET /api/mcp, no project), then POSTs its time
-    await h.mcpAck();
-    expect(h.confirms.at(-1).body.map((r: string[]) => r[1])).toContain("elsewhere");
-    expect(h.calls.filter((c: any) => c.method === "POST").at(-1)).toEqual({ path: "/api/mcp/ack", method: "POST", body: { at: 42 } });
-  });
-
-  test("Stage 3.7k: a server approved and then changed says \"approve again\" from the first load (the server's \"changed\"), with its Approve button", async () => {
-    const h = harness((path) => (path === "/api/mcp" ? list([view({ enabled: true, approval: { state: "changed", hash12: HASH.slice(0, 12) } })]) : { ok: true }));
-    await h.loadMcp();
-    withLocale("ko", () => {
-      h.renderMcp();
-      const all: any[] = [];
-      const walk = (x: any) => { all.push(x); for (const c of x.childNodes || []) walk(c); };
-      walk(h.$("smc-list"));
-      const card = all.find((x) => x.dataset?.mcpId === ID);
-      const ap = all.find((x) => /\bsmc-ap\b/.test(x.className || ""));
-      expect([ap.dataset.state, ap.textContent.includes(I18N.t("mcp.ap.again")), "attn" in card.dataset, all.some((x) => x.dataset?.uiKey === `approve:${ID}`)]).toEqual(["needed", true, true, true]);
-    });
-    expect(appSource()).not.toContain("mcpSeenApproved"); // no page-local memory of approvals: a reload says the same
-  });
-
-  test("loadMcp sends nothing while an edit draft, a dirty add form or a change is open; the stream-open handler only while the tab shows", async () => {
-    const h = harness(() => list([view()]));
-    h.mcpDraft = { id: ID };
-    await h.loadMcp();
-    h.mcpDraft = null;
-    h.mcpAddDraft = { dirty: true };
-    await h.loadMcp();
-    h.mcpAddDraft = null;
-    h.mcpBusy = true;
-    await h.loadMcp();
-    expect(h.calls).toEqual([]);
-    h.mcpBusy = false;
-    await h.loadMcp();
-    expect(h.calls.map((c: any) => c.path)).toEqual(["/api/mcp"]);
-    for (const [page, tab] of [["chat", "mcp"], ["settings", "extensions"]]) {
-      const hid = harness(() => list([]), { page, tab });
-      hid.onMcpStreamOpen();
-      hid.onMcpEvent({ data: JSON.stringify({ rev: 9, boot: "b1", config: true, instances: [], install: [] }) });
-      await flush();
-      expect([page, tab, hid.calls]).toEqual([page, tab, []]);
-    }
-    h.onMcpStreamOpen();
-    await flush();
-    expect(h.calls.length).toBe(2);
-  });
-
-  test("(Stage 4.8g, D243) an `mcp` event heard while GET /api/mcp is on its way is merged into its answer (the same revision)", async () => {
-    const body = () => list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } })]);
-    let held: (() => void)[] | null = null;
-    const h = harness(() => (held ? new Promise((go) => held!.push(() => go(body()))) : body()));
-    await h.loadMcp();
-    held = [];
-    const p = h.loadMcp();
-    await flush();
-    h.onMcpEvent({ data: JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "ready", tools: 3, error: null }], install: [] }) });
-    held.shift()!(); // the answer the server made before the server was running
-    await p;
-    withLocale("ko", () => expect(ser(h.$("smc-list"))).toContain(`${I18N.t("mcp.st.running")} · ${I18N.t("mcp.tools", { count: 3 })}`)); // (the old code: not running)
-  });
-
-  test("event: mcp — the same revision updates a card's state with no request; a newer one loads the list; the switch event follows", async () => {
-    const h = harness(() => list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } })])); // (listed: Stage 3.7u)
-    await h.loadMcp();
-    const n = h.calls.length;
-    h.onMcpEvent({ data: JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "ready", tools: 3, error: null }], install: [] }) });
-    await flush();
-    expect(h.calls.length).toBe(n);
-    withLocale("ko", () => expect(ser(h.$("smc-list"))).toContain(`${I18N.t("mcp.st.running")} · ${I18N.t("mcp.tools", { count: 3 })}`));
-    h.onMcpEvent({ data: JSON.stringify({ rev: 6, boot: "b1", config: true, instances: [], install: [] }) });
-    await flush();
-    expect(h.calls.length).toBe(n + 1);
-    h.onMcpSwitch({ data: JSON.stringify({ extensions: [{ id: "mcp", on: false }] }) });
-    await flush();
-    expect(h.calls.length).toBe(n + 2);
-    h.onMcpSwitch({ data: JSON.stringify({ extensions: [{ id: "spend", on: true }] }) });
-    await flush();
-    expect(h.calls.length).toBe(n + 2);
-  });
-
-  test("approve: GET the spec, the dialog shows it, POST the hash; a stale hash opens the dialog again on the new spec; then turns it on", async () => {
-    let posts = 0;
-    const spec = { transport: "stdio", scope: "global", projectId: null, install: { seq: 0 }, stdio: { launch: { kind: "command", command: "/opt/fake-mcp.ts", args: ["--name", "e2e"] }, env: [{ name: "API_TOKEN", secret: true }], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: { command: "/opt/fake-mcp.ts" } } };
-    const h = harness((path, o) => {
-      if (path.endsWith("/approve") && (!o || !o.method)) return { hash: posts ? HASH.replace("ab", "cd") : HASH, spec, notes: { projectName: null, warnings: [], needed: true } };
-      if (path.endsWith("/approve")) { posts++; if (posts === 1) throw Object.assign(new Error("stale"), { code: "mcp_approval_stale" }); return { ok: true }; }
-      return path === "/api/mcp" ? list([view()]) : { ok: true };
-    });
-    await h.loadMcp();
-    await h.mcpApprove(h.mcpData.servers[0], true);
-    expect(h.confirms.length).toBe(2);
-    const shown = h.confirms[0].body.map((r: string[]) => r[1]);
-    expect(shown).toContain("/opt/fake-mcp.ts");
-    expect(shown.at(-1)).toBe(HASH.slice(0, 12));
-    const writes = h.calls.filter((c: any) => c.method === "POST").map((c: any) => [c.path, c.body]);
-    expect(writes).toEqual([[`/api/mcp/${ID}/approve`, { hash: HASH }], [`/api/mcp/${ID}/approve`, { hash: HASH.replace("ab", "cd") }], [`/api/mcp/${ID}/enable`, { on: true }]]);
-  });
-
+describe("app.d/mcp.js: a session's MCP tool card", () => {
   test("a session's MCP tool card (toolCard 57): the server icon, the server's tool name, the badge after it, all text; nothing without item.mcp", () => {
     const h = harness(() => list([]));
     // a tool card's summary as fillTool builds it (app.js): status icon, tool icon, verb, target, chevron
@@ -879,315 +607,6 @@ describe("app.d/mcp.js on a fake DOM", () => {
       h.mcpToolCard(rd.n, { name: "read", args: { path: "a" } });
       expect(ser(rd.s)).toBe(before);
     });
-  });
-
-  test("a change in flight (mcpBusy) disables every control the shared helpers draw, in a card, its edit form and the add card", async () => {
-    const s = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } });
-    const h = harness(() => list([s]));
-    await h.loadMcp();
-    h.mcpOpen.add(ID);
-    h.mcpStartEdit(h.mcpData.servers[0]);
-    h.mcpAddOpen();
-    const controls = () => {
-      const out: any[] = [];
-      const walk = (x: any) => { if (x.dataset?.uiKey && ["INPUT", "BUTTON"].includes(x.nodeName)) out.push(x); for (const c of x.childNodes || []) walk(c); };
-      walk(h.$("smc-list"));
-      walk(h.$("smc-add"));
-      return out;
-    };
-    h.mcpBusy = true;
-    h.renderMcp();
-    const busy = controls();
-    // a segment's radios, checkboxes, text and password inputs (and the fragment's own buttons) are all there, all disabled
-    expect([...new Set(busy.map((x) => x.className.split(" ")[0]).filter((c) => ["seg-btn", "ui-check-input", "ui-input-field"].includes(c)))].sort()).toEqual(["seg-btn", "ui-check-input", "ui-input-field"]);
-    expect(busy.some((x) => x.className === "ui-input-field" && x.type === "password")).toBe(true);
-    expect(busy.filter((x) => !x.disabled).map((x) => x.dataset.uiKey)).toEqual([]);
-    h.mcpBusy = false;
-    h.renderMcp();
-    const idle = controls();
-    expect(["e:name", "e:mask:true", "a:mode:direct"].map((k) => idle.find((x) => x.dataset.uiKey === k)?.disabled)).toEqual([false, false, false]);
-  });
-
-  test("a docker server's card has no \"check for updates\" (no registry lookup for images); npm's has", async () => {
-    const ok = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } };
-    const npm = view({ ...ok, launch: { ...view().launch, kind: "npm", package: "@x/y", version: "1.0.0" }, install: { ...view().install, state: "installed", version: "1.0.0" } });
-    const docker = view({ ...ok, id: "mzzzzzzzzzz", name: "dock", launch: { ...view().launch, kind: "docker", image: "mcp/x", tag: "1" }, install: { ...view().install, state: "installed" } });
-    const h = harness(() => list([npm, docker]));
-    await h.loadMcp();
-    const keys: string[] = [];
-    const walk = (x: any) => { if (x.dataset?.uiKey) keys.push(x.dataset.uiKey); for (const c of x.childNodes || []) walk(c); };
-    walk(h.$("smc-list"));
-    expect(keys).toContain(`check:${ID}`);
-    expect(keys).not.toContain("check:mzzzzzzzzzz");
-    expect(keys).toContain("edit:mzzzzzzzzzz");
-  });
-
-  test("add by paste: the secret leaves the text before it is sent, comes back only as the apply's value; a renamed server gets an edit", async () => {
-    const created = view({ name: "e2e" });
-    const h = harness((path, o) => {
-      const body = o && o.body ? JSON.parse(o.body) : null;
-      if (path === "/api/mcp/import" && body && !body.apply) return { ok: true, candidates: [{ name: "fake-mcp", transport: "stdio", launch: { kind: "command", display: "/opt/fake-mcp.ts --name e2e", package: null, version: null, image: null }, env: [{ name: "API_TOKEN", secret: true, set: false }], headers: [], versionNeeded: false, issues: [], warnings: [] }] };
-      if (path === "/api/mcp/import") return { ok: true, created: [created], skipped: [], rev: 6 };
-      return path === "/api/mcp" ? list([created]) : { ok: true };
-    });
-    await h.loadMcp();
-    h.mcpAddOpen();
-    h.mcpAddDraft.text = `API_TOKEN=${SECRET} /opt/fake-mcp.ts --name e2e`;
-    await h.mcpAddParse();
-    expect(dump(h.$("smc-add"))).toContain("API_TOKEN"); // the field, filled
-    h.mcpAddDraft.parsed.picks[0].name = "e2e";
-    h.mcpAddDraft.parsed.picks[0].unattended = true;
-    await h.mcpAddSubmit();
-    const posts = h.calls.filter((c: any) => c.method === "POST");
-    expect(posts[0]).toEqual({ path: "/api/mcp/import", method: "POST", body: { text: "API_TOKEN= /opt/fake-mcp.ts --name e2e", scope: "global", apply: false } });
-    // (Stage 3.7r) the name typed goes with the create (a text name taken here is then no refusal); the switches after,
-    // on the server created under that name
-    expect(posts[1].body).toEqual({ text: "API_TOKEN= /opt/fake-mcp.ts --name e2e", scope: "global", apply: true, pick: ["fake-mcp"], values: { "fake-mcp": { env: { API_TOKEN: SECRET }, name: "e2e" } } });
-    expect(posts.slice(2)).toEqual([{ path: `/api/mcp/${ID}`, method: "POST", body: { rev: 3, unattended: true } }]);
-    expect(h.mcpAddDraft).toBeNull();
-    expect(dump(h.$("smc-add"))).not.toContain(SECRET);
-  });
-
-  // ---- Stage 3.7r: the live check's UI findings
-  /** Every element under `n` (depth first). */
-  const all = (n: any): any[] => { const out: any[] = []; const walk = (x: any) => { out.push(x); for (const c of x.childNodes || []) walk(c); }; walk(n); return out; };
-  const keyed = (n: any, key: string) => all(n).find((x) => x.dataset?.uiKey === key);
-  const keysOf = (n: any) => all(n).map((x) => x.dataset?.uiKey).filter(Boolean);
-  const fail = (code: string, params?: Record<string, unknown>) => { throw Object.assign(new Error(code), { code, ...(params ? { params } : {}) }); };
-  const ready = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } };
-
-  test("Stage 3.7r: an install that failed offers [Retry install] (no test / start); an HTTP card starts, stops and restarts; never listed says [Test]", async () => {
-    const failed = view({ ...ready, status: { config: "needs_install" }, launch: { ...view().launch, kind: "npm", package: "@x/y", version: "1.0.0" },
-      install: { ...view().install, state: "failed", error: "npm failed (exit 1)" }, instances: [{ project: null, state: "install_failed", since: 1, error: { code: "mcp_install_failed", text: "npm failed", at: 1 } }] });
-    const remote = view({ ...ready, id: "mzzzzzzzzzz", name: "wiki", transport: "http", launch: undefined, env: [], http: { origin: "https://8.8.8.8", net: "public", auth: "none" }, secrets: { env: [], headers: [] }, approval: { state: "not_needed", hash12: "x" },
-      instances: [{ project: null, state: "ready", since: 1, serverInfo: { name: "wiki", version: "1", protocol: "2025-11-25" } }] });
-    const fresh = view({ ...ready, id: "myyyyyyyyyy", name: "fresh", tools: { list: [], at: null } });
-    const h = harness((path) => (path === "/api/mcp" ? list([failed, remote, fresh]) : { ok: true }));
-    await h.loadMcp();
-    h.mcpOpen.add("mzzzzzzzzzz");
-    withLocale("ko", () => {
-      h.renderMcp();
-      const keys = keysOf(h.$("smc-list"));
-      expect([keys.includes(`install:${ID}`), keys.includes(`test:${ID}`), keys.includes(`start:${ID}`)]).toEqual([true, false, false]);
-      expect(keyed(h.$("smc-list"), `install:${ID}`).textContent).toBe(I18N.t("mcp.installRetry"));
-      expect(["stop:mzzzzzzzzzz", "restart:mzzzzzzzzzz", "test:mzzzzzzzzzz", "test:myyyyyyyyyy", "start:myyyyyyyyyy"].map((k) => keys.includes(k))).toEqual([true, true, true, true, true]);
-      const card = all(h.$("smc-list")).find((x) => x.dataset?.mcpId === "myyyyyyyyyy");
-      expect([card.dataset.tone, card.textContent.includes(I18N.t("mcp.st.not_listed")), card.textContent.includes(I18N.t("mcp.hint.notListed"))]).toEqual(["warn", true, true]);
-    });
-    // [Retry install]: the same install route (no new approval)
-    keyed(h.$("smc-list"), `install:${ID}`).onclick();
-    await flush();
-    expect(h.calls.filter((c: any) => c.method === "POST").map((c: any) => c.path)).toEqual([`/api/mcp/${ID}/install`]);
-  });
-
-  test("Stage 3.7u: an auto-list that failed on a server never listed shows its error with the not-listed hint (shadowsEmpty for a twin); a listed one only the error", async () => {
-    const err = (code: string, text = "t") => ({ project: null, state: "error", since: 1, error: { code, text, at: 1 } });
-    const never = { ...ready, tools: { list: [], at: null } };
-    const failed = view({ ...never, instances: [err("mcp_protocol")] });
-    const backoff = view({ ...never, id: "mxxxxxxxxxx", name: "slow", instances: [{ project: null, state: "backoff", since: 1, retryInSec: 2, error: { code: "mcp_spawn_failed", text: "t", at: 1 } }] });
-    const listed = view({ ...ready, id: "mwwwwwwwwww", name: "known", instances: [err("mcp_protocol")] });
-    const twin = view({ ...never, id: "myyyyyyyyyy", name: "e2e", scope: "project", projectId: PID, projectName: "P", instances: [err("mcp_spawn_failed")] });
-    // a public remote server's own sentence comes first, then the hint
-    const remote = view({ ...never, id: "mzzzzzzzzzz", name: "wiki", transport: "http", launch: undefined, env: [], http: { origin: "https://8.8.8.8", net: "public", auth: "none" }, secrets: { env: [], headers: [] }, approval: { state: "not_needed", hash12: "x" }, instances: [err("mcp_http_error", "upstream said no")] });
-    const h = harness((path) => (path.startsWith("/api/mcp") ? list([failed, backoff, listed, twin, remote], { effective: [{ id: "myyyyyyyyyy", source: "project", shadows: ID }] }) : { ok: true }));
-    await h.loadMcp();
-    withLocale("ko", () => {
-      h.renderMcp();
-      const hintOf = (id: string) => { const card = all(h.$("smc-list")).find((x) => x.dataset?.mcpId === id); return all(card).find((x: any) => /smc-card-hint/.test(x.className || ""))?.textContent ?? ""; };
-      const cardText = (id: string) => all(h.$("smc-list")).find((x) => x.dataset?.mcpId === id).textContent;
-      expect([cardText(ID).includes(I18N.t("err.mcp_protocol")), hintOf(ID)]).toEqual([true, I18N.t("mcp.hint.notListed")]);
-      expect(hintOf("mxxxxxxxxxx")).toBe(I18N.t("mcp.hint.notListed"));
-      expect(hintOf("mwwwwwwwwww")).toBe("");
-      expect(hintOf("myyyyyyyyyy")).toBe(I18N.t("mcp.hint.shadowsEmpty"));
-      expect(hintOf("mzzzzzzzzzz")).toBe(`upstream said no ${I18N.t("mcp.hint.notListed")}`);
-    });
-  });
-
-  test("Stage 3.7u: the approve dialog says a server that is on starts (or connects) once now to list its tools", () => {
-    for (const l of I18N_LOCALES) withLocale(l, () => {
-      const host = UI.mcpApprovalBody({ transport: "stdio", scope: "global", projectId: null, install: { seq: 0 } }, {}, HASH);
-      const remote = UI.mcpApprovalBody({ transport: "http", scope: "global", projectId: null, install: { seq: 0 }, http: { origin: "http://10.0.0.5", net: "private" } }, {}, HASH);
-      expect([l, host[1], remote[1]]).toEqual([l, ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNow")], ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNowRemote")]]);
-      expect([l, /\{|mcp\.ap/.test(host[1][1] + remote[1][1])]).toEqual([l, false]);
-    });
-  });
-
-  test("Stage 3.7r: the parse's line warns when nothing can be added, goes with [Cancel] and a view switch; the added line says \"needs approval\" only when one does", async () => {
-    let answer: any = null;
-    const created = (state: string) => view({ id: "mzzzzzzzzzz", name: "wiki", transport: "http", launch: undefined, approval: { state, hash12: "x" } });
-    const h = harness((path, o) => {
-      const body = o && o.body ? JSON.parse(o.body) : null;
-      if (path === "/api/mcp/import" && body && !body.apply) return answer;
-      if (path === "/api/mcp/import") return { ok: true, created: [created(body.values?.wiki?.state ?? "not_needed")], skipped: [], rev: 6 };
-      if (path === "/api/mcp" && o?.method === "POST") return { ok: true, server: created(body.name === "pub" ? "not_needed" : "needed"), rev: 6 };
-      return list([]);
-    });
-    await h.loadMcp();
-    h.mcpAddOpen();
-    h.mcpAddDraft.text = "claude mcp list";
-    answer = { ok: true, candidates: [{ name: "claude", transport: "stdio", env: [], headers: [], versionNeeded: false, issues: [{ code: "client_install_line", params: { client: "claude" } }], warnings: [] }] };
-    await h.mcpAddParse();
-    withLocale("ko", () => {
-      expect([h.$("smc-msg").className, h.$("smc-msg").textContent]).toEqual(["pv-meta warn", I18N.t("mcp.parsedBlocked", { count: 1 })]);
-      expect(dump(h.$("smc-add"))).toContain(I18N.t("err.mcp_client_install_line", { client: "claude" }));
-    });
-    h.mcpAddClose();
-    expect([h.mcpMsg, h.$("smc-msg").hidden, h.$("smc-msg").textContent]).toEqual([null, true, ""]);
-    // a public https server needs no approval: "added (off)"; an import of one likewise
-    h.mcpAddOpen();
-    Object.assign(h.mcpAddDraft, { mode: "direct" });
-    Object.assign(h.mcpAddDraft.direct, { transport: "http", name: "pub", url: "https://8.8.8.8/mcp" });
-    await h.mcpAddSubmit();
-    withLocale("ko", () => expect(h.$("smc-msg").textContent).toBe(I18N.t("mcp.addedOff", { name: "pub" })));
-    h.mcpAddOpen();
-    Object.assign(h.mcpAddDraft, { mode: "direct" });
-    Object.assign(h.mcpAddDraft.direct, { transport: "http", name: "priv", url: "http://10.0.0.1/mcp" });
-    await h.mcpAddSubmit();
-    withLocale("ko", () => expect(h.$("smc-msg").textContent).toBe(I18N.t("mcp.added", { name: "priv" })));
-    h.mcpAddOpen();
-    h.mcpAddDraft.text = "https://mcp.example.com/mcp";
-    answer = { ok: true, candidates: [{ name: "wiki", transport: "http", origin: "https://mcp.example.com", env: [], headers: [], versionNeeded: false, issues: [], warnings: [] }] };
-    await h.mcpAddParse();
-    expect(h.$("smc-msg").className).toBe("pv-meta ok");
-    await h.mcpAddSubmit();
-    withLocale("ko", () => expect(h.$("smc-msg").textContent).toBe(I18N.t("mcp.addedNOff", { count: 1 })));
-    // a view switch: the line about the other view goes
-    h.mcpSetScope(PID);
-    expect([h.mcpMsg, h.$("smc-msg").hidden]).toEqual([null, true]);
-  });
-
-  test("Stage 3.7r: the add preview — the name's hint follows the typing and says when a server here has it; the version's warning goes once exact; [Find latest version] fills it", async () => {
-    const h = harness((path, o) => {
-      const body = o && o.body ? JSON.parse(o.body) : null;
-      if (path === "/api/mcp/import") return { ok: true, candidates: [{ name: "playwright", transport: "stdio", launch: { kind: "npm", display: "npx @playwright/mcp@?", package: "@playwright/mcp", version: null, image: null }, env: [], headers: [], versionNeeded: true, issues: [], warnings: [] }] };
-      if (path === "/api/mcp/latest") return body.package === "@playwright/mcp" ? { ok: true, latest: "0.0.83" } : fail("bad_mcp");
-      return list([view({ name: "taken" })]);
-    });
-    await h.loadMcp();
-    h.mcpAddOpen();
-    h.mcpAddDraft.text = "npx @playwright/mcp@latest --headless";
-    await h.mcpAddParse();
-    withLocale("ko", () => {
-      const add = h.$("smc-add");
-      const nameIn = keyed(add, "a:0:name"), verIn = keyed(add, "a:0:version");
-      const hintOf = (inp: any) => { let f = inp.parentNode; while (f && !/\bsmc-field\b/.test(f.className)) f = f.parentNode; return all(f).find((x) => x.nodeName === "P"); };
-      const boxOf = (inp: any) => inp.parentNode;
-      expect([hintOf(nameIn).textContent, hintOf(verIn).textContent, /ui-input-warn/.test(boxOf(verIn).className)]).toEqual([I18N.t("mcp.nameHint", { name: "playwright" }), I18N.t("mcp.versionNeeded"), true]);
-      nameIn.value = "taken";
-      nameIn.oninput();
-      expect([hintOf(nameIn).textContent, hintOf(nameIn).className, /ui-input-warn/.test(boxOf(nameIn).className)]).toEqual([I18N.t("mcp.nameTaken"), "field-hint smc-hint-warn", true]);
-      nameIn.value = "pw-x";
-      nameIn.oninput();
-      expect([hintOf(nameIn).textContent, /ui-input-warn/.test(boxOf(nameIn).className)]).toEqual([I18N.t("mcp.nameHint", { name: "pw_x" }), false]);
-      verIn.value = "0.0.82";
-      verIn.oninput();
-      expect([hintOf(verIn).textContent, /ui-input-warn/.test(boxOf(verIn).className)]).toEqual([I18N.t("mcp.versionHint"), false]);
-    });
-    keyed(h.$("smc-add"), "a:0:latest").onclick();
-    await flush();
-    expect(h.calls.filter((c: any) => c.method === "POST").at(-1)).toEqual({ path: "/api/mcp/latest", method: "POST", body: { kind: "npm", package: "@playwright/mcp" } });
-    expect([h.mcpAddDraft.parsed.picks[0].version, keyed(h.$("smc-add"), "a:0:version").value]).toEqual(["0.0.83", "0.0.83"]);
-    withLocale("ko", () => expect(h.$("smc-msg").textContent).toBe(I18N.t("mcp.latestFilled", { version: "0.0.83" })));
-    expect([UI.mcpVersionExact("npm", "0.0.83"), UI.mcpVersionExact("npm", "latest"), UI.mcpVersionExact("npm", "^1.2.0"), UI.mcpVersionExact("pypi", "1.0rc1"), UI.mcpVersionExact("pypi", ">=1"), UI.mcpVersionExact("docker", "1")]).toEqual([true, false, false, true, false, false]);
-  });
-
-  test("Stage 3.7r: a refused direct line is said under the line (the field marked); a limit out of range is said under its field and nothing is sent; the limits carry their range", async () => {
-    const h = harness((path, o) => {
-      if (path === "/api/mcp" && o?.method === "POST") return fail("mcp_version_needed");
-      if (path === `/api/mcp/${ID}` && o?.method === "POST") return fail("mcp_bad_limits", { field: "callSec", min: 1, max: 1800 });
-      return list([view({ ...ready })]);
-    });
-    await h.loadMcp();
-    h.mcpAddOpen();
-    Object.assign(h.mcpAddDraft, { mode: "direct" });
-    Object.assign(h.mcpAddDraft.direct, { name: "pw", line: "npx @playwright/mcp@latest" });
-    await h.mcpAddSubmit();
-    withLocale("ko", () => {
-      const line = keyed(h.$("smc-add"), "a:d:line");
-      const f = line.parentNode.parentNode;
-      expect([line.getAttribute("aria-invalid"), all(f).find((x: any) => x.nodeName === "P").textContent, all(f).find((x: any) => x.nodeName === "P").className]).toEqual(["true", I18N.t("err.mcp_version_needed"), "field-hint smc-hint-error"]);
-    });
-    // the edit form: every limit input has its range; 4 for outputKiB: nothing sent, the field marked with its label
-    h.mcpAddClose();
-    h.mcpStartEdit(h.mcpData.servers[0]);
-    const lim = (k: string) => keyed(h.$("smc-list"), `e:lim:${k}`);
-    expect(["startSec", "callSec", "callMaxMin", "idleMin", "outputKiB"].map((k) => [k, lim(k).min, lim(k).max])).toEqual([["startSec", "1", "180"], ["callSec", "1", "1800"], ["callMaxMin", "1", "30"], ["idleMin", "0", "1440"], ["outputKiB", "8", "512"]]);
-    const posts = () => h.calls.filter((c: any) => c.method === "POST").length;
-    const before = posts();
-    h.mcpDraft.limits.outputKiB = "4";
-    await h.mcpSaveEdit(h.mcpData.servers[0]);
-    expect(posts()).toBe(before);
-    withLocale("ko", () => {
-      const text = I18N.t("err.mcp_bad_limits", { field: I18N.t("mcp.lim.outputKiB"), min: 8, max: 512 });
-      expect([lim("outputKiB").getAttribute("aria-invalid"), h.$("smc-msg").textContent, dump(h.$("smc-list")).includes(text), h.mcpDetails.has(`${ID}:limits`)]).toEqual(["true", text, true, true]);
-    });
-    // the server's refusal of another limit: under that field too
-    h.mcpDraft.limits.outputKiB = "64";
-    h.mcpDraft.limits.callSec = "120";
-    h.mcpDraft.unattended = true;
-    await h.mcpSaveEdit(h.mcpData.servers[0]);
-    expect([posts(), lim("callSec").getAttribute("aria-invalid")]).toEqual([before + 1, "true"]);
-    expect(UI.MCP_LIMIT_RANGES).toEqual(MCP_LIMIT_RANGES);
-    expect([UI.mcpLimitError("idleMin", "0"), UI.mcpLimitError("idleMin", ""), UI.mcpLimitError("callSec", "1.5"), UI.mcpLimitError("outputKiB", "513")]).toEqual([null, null, { field: "callSec", min: 1, max: 1800 }, { field: "outputKiB", min: 8, max: 512 }]);
-    // the version patterns are config.ts's
-    const lib = libSource();
-    for (const [name, re] of [["NPM_EXACT", NPM_EXACT], ["PEP440_EXACT", PEP440_EXACT]] as const) expect(lib).toContain(`const ${name} = ${re.toString()};`);
-  });
-
-  test("Stage 3.7r: an http server's edit form has a bearer field (optional without one, clearable with one); an open log box loads again after a reload and an install's end, not when closed", async () => {
-    let logText = "A";
-    const none = view({ ...ready, transport: "http", launch: undefined, env: [], http: { origin: "https://8.8.8.8", net: "public", auth: "none" }, secrets: { env: [], headers: [] } });
-    const withB = view({ ...ready, id: "mzzzzzzzzzz", name: "b", transport: "http", launch: undefined, env: [], http: { origin: "https://8.8.8.8", net: "public", auth: "bearer" }, secrets: { env: [], headers: [], bearer: { name: "bearer", set: true, short: false } } });
-    const h = harness((path) => (path.endsWith("/log") ? { stderr: [], install: `install ${logText}` } : list([none, withB])));
-    await h.loadMcp();
-    withLocale("ko", () => {
-      h.mcpStartEdit(h.mcpData.servers[0]);
-      const b = keyed(h.$("smc-list"), "e:bearer");
-      expect([!!b, b.placeholder, keyed(h.$("smc-list"), "e:bearer:clear")]).toEqual([true, I18N.t("mcp.optional"), undefined]);
-      h.mcpDraft = null;
-      h.mcpStartEdit(h.mcpData.servers[1]);
-      expect([keyed(h.$("smc-list"), "e:bearer").placeholder, !!keyed(h.$("smc-list"), "e:bearer:clear")]).toEqual([I18N.t("mcp.secretKeep"), true]);
-      h.mcpDraft = null;
-    });
-    // the log: open once (A), then a reload (B), then an event where the install ends (C); closed: no request
-    h.mcpDetails.add(`${ID}:log`);
-    await h.loadMcp();
-    await flush();
-    expect(h.mcpLogs.get(ID).install).toBe("install A");
-    logText = "B";
-    await h.loadMcp();
-    await flush();
-    expect(h.mcpLogs.get(ID).install).toBe("install B");
-    logText = "C";
-    const logs = () => h.calls.filter((c: any) => c.path.endsWith("/log")).length;
-    const n = logs();
-    h.onMcpEvent({ data: JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "ready", tools: 0, error: null }], install: [] }) });
-    await flush();
-    expect([logs(), h.mcpLogs.get(ID).install]).toEqual([n + 1, "install C"]);
-    h.onMcpEvent({ data: JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "ready", tools: 0, error: null }], install: [] }) });
-    await flush();
-    expect(logs()).toBe(n + 1); // (the same states: no request)
-    h.mcpDetails.delete(`${ID}:log`);
-    await h.loadMcp();
-    await flush();
-    expect(logs()).toBe(n + 1);
-  });
-
-  test("Stage 3.7r: the off banner's link opens the MCP card of Settings > Extensions; CSS — the badge keeps its space, MCP's segments are 44px on touch (Stage 3.7w: app.css's shared rule), the listbox may outgrow its trigger with the name first", async () => {
-    const h = harness(() => list([], { enabled: false }));
-    await h.loadMcp();
-    const go = all(h.$("smc-off")).find((x) => x.nodeName === "BUTTON");
-    go.onclick();
-    expect(h.calls.at(-1).path).toBe("openExtension:mcp");
-    expect(publicSource("app.d/extensions.js")).toContain("function openExtension(id) {");
-    const css = cssSource();
-    expect(fnBody(appSource(), "uiSeg")).toContain('el("div", "seg st-seg ui-seg")'); // (so app.css's touch rule for .st-seg .seg-btn is MCP's too)
-    expect(css).not.toContain("#st-mcp .ui-seg .seg-btn");
-    // after the 899px block's 40px (same specificity: the later rule wins on a phone)
-    expect(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }")).toBeGreaterThan(0);
-    expect(css.indexOf("  .st-seg .seg-btn{ min-height:44px; }")).toBeGreaterThan(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }"));
-    for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "@media (pointer: coarse){\n  #st-close{ width:44px; height:44px; }\n  .st-seg .seg-btn{ min-height:44px; }\n}", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
-    expect(between(css, ".menu.smc-listbox{", "}")).not.toContain("right:0");
   });
 });
 
@@ -1243,92 +662,5 @@ describe("servers of SSH hosts (wave 7.6)", () => {
     });
     // a host's name a server never sends here as markup: clipped, control characters shown
     expect(UI.mcpToolBadge({ mcp: { server: "fs", transport: "http", host: `d\u202Eb${"x".repeat(60)}` } }).text).toContain("d\\u{202e}b");
-  });
-
-  test("the scope picker: global, the SSH hosts, the local then the remote projects; a host's view and a remote project's sections", async () => {
-    const g = view({ id: "mglobalaaaa", name: "web", enabled: true, projectsOff: [RPID] });
-    const h = hostView({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } });
-    const own = view({ id: "mprojaaaaaa", name: "own", scope: "project", projectId: RPID, projectName: "remote", host: { id: HID, name: "devbox", dest: "u@devbox" } });
-    const h0 = harness((path) => (path.startsWith("/api/mcp?host=") ? list([g, h], { ssh: true, hosts }) : path.startsWith("/api/mcp?project=") ? list([g, h, own], { ssh: true, hosts }) : list([g, h, own], { ssh: true, hosts })), { projects: remoteProjects });
-    await h0.loadMcp();
-    const picker = withLocale("en", () => { h0.renderMcp(); return dump(h0.$("smc-scope-wrap")); });
-    // the trigger keeps its options (b.__lb): their order
-    const trigger = (n: any): any => (n.__lb ? n : (n.childNodes || []).map(trigger).find(Boolean));
-    const opts = trigger(h0.$("smc-scope-wrap")).__lb.options.map((o: any) => o.value ?? (o.caption ? `[${o.caption}]` : "--"));
-    withLocale("en", () => expect(opts).toEqual(["", "--", `[${I18N.t("mcp.scope.hosts")}]`, HID, "hbrokenaaaa", "--", `[${I18N.t("mcp.scope.projects")}]`, PID, RPID]));
-    withLocale("en", () => expect([picker.includes("Global"), trigger(h0.$("smc-scope-wrap")).__lb.options[0].hint]).toEqual([true, I18N.t("mcp.scope.globalHint")]));
-    // the global view's cards: the host's server says where it runs
-    withLocale("en", () => {
-      h0.renderMcp();
-      const out = dump(h0.$("smc-list"));
-      for (const s of [I18N.t("mcp.scope.host", { host: "devbox" }), I18N.t("mcp.tr.stdioOn", { host: "devbox" }), I18N.t("mcp.scope.remoteProject", { name: "remote", host: "devbox" }), I18N.t("mcp.warnShort.shared_host")]) expect([s, out.includes(s)]).toEqual([s, true]);
-    });
-    // a host's view: GET ?host=, its servers as cards, this computer's global ones to read (no toggle)
-    h0.mcpSetScope(HID);
-    await flush();
-    expect(h0.calls.at(-1).path).toBe(`/api/mcp?host=${HID}`);
-    withLocale("en", () => {
-      h0.renderMcp();
-      const out = dump(h0.$("smc-list"));
-      expect([out.includes(I18N.t("mcp.group.hostServers", { host: "devbox" })), out.includes(I18N.t("mcp.group.globalsHere")), out.includes(I18N.t("mcp.thisComputer")), keys(h0.$("smc-list")).some((k) => k.startsWith("here:"))]).toEqual([true, true, true, false]);
-      expect(ser(h0.$("smc-add-label"))).toContain(I18N.t("mcp.addHost"));
-    });
-    // a remote project's view: its own, its host's (on / off here) and this computer's (off here)
-    h0.mcpSetScope(RPID);
-    await flush();
-    expect(h0.calls.at(-1).path).toBe(`/api/mcp?project=${RPID}`);
-    withLocale("en", () => {
-      h0.renderMcp();
-      const out = dump(h0.$("smc-list"));
-      const at = (s: string) => out.indexOf(s);
-      expect([at(I18N.t("mcp.group.project")) < at(I18N.t("mcp.group.hostServers", { host: "devbox" })), at(I18N.t("mcp.group.hostServers", { host: "devbox" })) < at(I18N.t("mcp.group.globalsHere"))]).toEqual([true, true]);
-      const k = keys(h0.$("smc-list"));
-      expect([k.includes("here:mhostaaaaaa:true"), k.includes("here:mglobalaaaa:false")]).toEqual([true, true]);
-      expect(ser(h0.$("smc-lede"))).toContain(I18N.t("mcp.ledeRemoteProject", { host: "devbox" }).slice(0, 20));
-    });
-    // a host that is gone: the global view
-    const h1 = harness((path) => { if (path.startsWith("/api/mcp?host=")) { const e: any = new Error("no such SSH host"); e.code = "mcp_no_host"; throw e; } return list([g], { ssh: true, hosts }); }, { projects: remoteProjects });
-    h1.mcpScope = "hgoneaaaaaa";
-    await h1.loadMcp();
-    await flush();
-    expect(h1.calls.map((c: any) => c.path)).toEqual(["/api/mcp?host=hgoneaaaaaa", "/api/mcp"]);
-  });
-
-  test("a card on a failed host says so; nothing is installed on a host (no install, no reinstall; trust for a missing or changed pin); the add card says where it runs and sends the host", async () => {
-    const broken = hostView({ id: "mbrokenaaaa", host: { id: "hbrokenaaaa", name: "broken", dest: "broken" }, enabled: true, status: { config: "needs_install" }, approval: { state: "approved", hash12: "x" },
-      launch: { kind: "npm", display: "npx @x/mcp@1.2.3", package: "@x/mcp", version: "1.2.3", image: null, args: [], cwd: "neutral", flags: [] } });
-    const h0 = harness(() => list([broken], { ssh: true, hosts }), { projects: remoteProjects });
-    await h0.loadMcp();
-    h0.mcpOpen.add("mbrokenaaaa");
-    withLocale("en", () => {
-      h0.renderMcp();
-      const out = dump(h0.$("smc-list"));
-      expect(out).toContain(I18N.t("mcp.hostState", { state: I18N.t("mcp.hostSt.latched") }));
-      expect(out).toContain(I18N.t("mcp.hint.remotePin"));
-      const k = keys(h0.$("smc-list"));
-      expect([k.includes("install:mbrokenaaaa"), k.includes("reinstall:mbrokenaaaa"), k.includes("trust:mbrokenaaaa"), k.includes("test:mbrokenaaaa")]).toEqual([false, false, true, true]);
-    });
-    // the add card on a host: the note names it, a docker candidate is refused, the create goes to the host
-    const h1 = harness((path, o) => (o?.method === "POST" ? { ok: true, server: hostView(), rev: 6 } : list([], { ssh: true, hosts })), { projects: remoteProjects });
-    h1.mcpScope = HID;
-    await h1.loadMcp();
-    h1.mcpAddOpen();
-    h1.mcpAddDraft.mode = "direct";
-    Object.assign(h1.mcpAddDraft.direct, { name: "fs", line: "/usr/bin/fs-mcp" });
-    withLocale("en", () => { h1.renderMcp(); expect(dump(h1.$("smc-add"))).toContain(I18N.t("mcp.hostNoteRemote", { host: "devbox" })); });
-    await h1.mcpAddSubmit();
-    const post = h1.calls.find((c: any) => c.method === "POST");
-    expect([post.path, post.body.scope, post.body.hostId, post.body.projectId]).toEqual(["/api/mcp", "host", HID, undefined]);
-    // a remote project's add card: scope project (the server fills its host)
-    const h2 = harness((path, o) => (o?.method === "POST" ? { ok: true, server: hostView(), rev: 6 } : list([], { ssh: true, hosts })), { projects: remoteProjects });
-    h2.mcpScope = RPID;
-    await h2.loadMcp();
-    h2.mcpAddOpen();
-    h2.mcpAddDraft.mode = "direct";
-    Object.assign(h2.mcpAddDraft.direct, { name: "fs", line: "/usr/bin/fs-mcp" });
-    withLocale("en", () => { h2.renderMcp(); expect(dump(h2.$("smc-add"))).toContain(I18N.t("mcp.hostNoteRemote", { host: "devbox" })); });
-    await h2.mcpAddSubmit();
-    const p2 = h2.calls.find((c: any) => c.method === "POST");
-    expect([p2.body.scope, p2.body.projectId, p2.body.hostId]).toEqual(["project", RPID, undefined]);
   });
 });

@@ -7,7 +7,7 @@
 //   start of the text only; a pick writes "@<name> ", and sending "@<name> <work>" starts it (the server, src/server.ts).
 // - A person's call shows as their message ("agent-call" item) before its spawn card (app.d/subagents.js names the
 //   definition a child came from and what the call replaced).
-// The tab gets app.d/mcp.js's mcpSelect (its two pickers) and agMentionsClear (a save or delete there) through
+// The tab gets app.d/mcp-listbox.js's mcpSelect (its two pickers) and agMentionsClear (a save or delete there) through
 // app.d/bridge.js's legacy (this file loads before bridge.js).
 const { agentMatches } = window.PiaynLib;
 function onAgentsEvent() {
