@@ -12,7 +12,7 @@
 // Close close it, the focus goes back to the link. Opened over another sheet (a board, Stage 5.8u) it is one layer more:
 // that sheet stays (inert behind it) and shows again when it closes. A deleted session (or one the stream cannot open)
 // says so and takes no message. The sheet's frame, layer, focus and Tab are app.js's (sheetFrame, sheetShow / sheetHide,
-// focusBack, trapTab); a code block's buttons are handled here (outside #log: setFold, app.d/pip.js pipCopy).
+// focusBack, trapTab); a code block's buttons are handled here (outside #log: setFold, app.d/pip-rows.js pipCopy).
 let peek = null; // while it shows: { id, label, kind, opener, under (sheets made inert behind it), h (aux handle), last (state), conn, gone, sending, err }
 const peekDrafts = new Map(); // session id -> the box's unsent words (this page)
 

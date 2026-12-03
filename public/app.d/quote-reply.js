@@ -16,7 +16,7 @@
 // "Remove all" are disabled, and once the server took it the sent ones leave only when they are still the first (one
 // added meanwhile stays). A queued message taken back gives its passages back in front of those waiting.
 // Stage 5.6n (D296; D271 in part reversed): PiP's quotes follow the same rules and are drawn by the same qrStrips (in
-// app.d/pip.js: a list in localStorage, "#12 “title”" over each run of one session's); the strips' row has "Remove all"
+// web/features/pip: a list in localStorage, "#12 “title”" over each run of one session's); the strips' row has "Remove all"
 // and what other features add there (hook quoteStrips (row, sid, count): PiP's "Send to PiP", which moves them all over
 // PiP's box). Another tab's change to a session's quotes (the storage event) is taken here at once.
 const { withQuotes, splitQuotes, quoteBlocks, quoteCut, readQuotes, writeQuotes, addQuote, quotesAfterSend, cleanQuotes, QUOTES_MAX } = window.PiaynLib;
@@ -35,7 +35,7 @@ function qrMake() {
   offer.addEventListener("pointerdown", (e) => e.preventDefault());
   offer.addEventListener("mousedown", (e) => e.preventDefault());
   offer.onclick = () => qrTake();
-  // (Stage 5.0u) the pill's row: other features' offers sit beside it (hook quoteOffer: app.d/pip.js's Ask PiP)
+  // (Stage 5.0u) the pill's row: other features' offers sit beside it (hook quoteOffer: web/features/pip's Ask PiP)
   const offers = el("div", "qr-offers");
   offers.append(offer);
   const strips = el("div", "qr-strips");

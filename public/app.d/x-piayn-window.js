@@ -117,14 +117,14 @@ window.__piayn = Object.freeze({
   get openLauncher() { return openLauncher; },
   // app.d/peek.js
   get peekOpen() { return peekOpen; },
-  // app.d/pip.js
-  get openPip() { return openPip; },
-  get pipModelFill() { return pipModelFill; },
-  get pipModelLoad() { return pipModelLoad; },
-  get pipNow() { return pipNow; },
-  get pipSending() { return pipSending; },
-  get pipSetErr() { return pipSetErr; },
-  get pipShown() { return pipShown; },
+  // web/features/pip (React since Stage 8.3a, D419): PiaynBridge.provided.pip (its store and the actions a step calls)
+  get openPip() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.openPip; },
+  get pipModelFill() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.modelFill; },
+  get pipModelLoad() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.modelLoad; },
+  get pipNow() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.store.getState().now; },
+  get pipSending() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.store.getState().sending; },
+  get pipSetErr() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.setErr; },
+  get pipShown() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.store.getState().shown; },
   // app.d/push.js
   get pushOn() { return pushOn; }, set pushOn(v) { pushOn = v; },
   // app.d/render.js

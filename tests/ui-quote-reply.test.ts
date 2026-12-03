@@ -3,7 +3,7 @@
 // strip and the send run in the browser: tests/e2e.d/quote-reply.ts.
 // Run: bun test tests/ui-quote-reply.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, hooks, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, loadLib } from "./helpers/source.ts";
 import { FakeEl, fakeDoc, MemStorage } from "./helpers/fakedom.ts";
 
 const L = loadLib();
@@ -165,32 +165,11 @@ describe("the fragment (app.d/quote-reply.js) and its seams", () => {
     expect(removed).toEqual(["b"]);
     // the composer's: strings, no heads
     expect(qrStrips(["x", "y"], { going: false, remove: () => {} }).map((n: FakeEl) => n.className)).toEqual(["qr-strip", "qr-strip"]);
-    // the hook: emitted by qrShow with the strips' row, the session and its count; PiP's handler at 13
+    // the hook: emitted by qrShow with the strips' row, the session and its count (PiP's handler at 13: React since
+    // Stage 8.3a, tests/web-pip.test.tsx)
     expect(fnBody(app, "qrShow")).toContain('App.emit("quoteStrips", qrUi.acts, current, list.length);');
-    expect(hooks(app, "quoteStrips").map((h) => [h.order, h.fn])).toEqual([[13, "pipStripsOffer"]]);
-    const offer = fnBody(app, "pipStripsOffer");
-    expect(offer).toContain("pipToPip.hidden = !count || !pipNow.enabled || !sid || sid === pipNow.id;");
-    expect(offer).toContain('pipToPip.disabled = $("form").hasAttribute("data-sending");');
     // another tab's change: the session's quotes read again
     expect(fnBody(app, "qrStorage")).toContain('else if (e.key.startsWith("piayn.quotes.")) qrQuotes.delete(e.key.slice("piayn.quotes.".length));');
     expect(app).toContain('addEventListener("storage", qrStorage);');
-  });
-  test("(5.6n) PiP's side: the old quote moved at load, other tabs, a deleted session's quotes, the composer's moved over all or none", () => {
-    const pip = publicSource("app.d/pip.js");
-    expect(pip).toContain("\npipQuotesMoveOld();\n");
-    expect(fnBody(app, "pipQuotesMoveOld")).toContain('pipPut("session", PIP_OLD_QUOTE_KEY, null);');
-    expect(pip).toContain('addEventListener("storage", (e) => { if (e.key === null || e.key === PIP_QUOTES_KEY) { pipQuoteList = null; pipQuoteShow(); } });');
-    expect(hooks(app, "sessionForget").find((h) => h.fn === "pipQuotesForget")?.order).toBe(83);
-    // the composer's strips moved: all after PiP's, or none (QUOTES_MAX), the strips emptied only when they moved
-    const env = { pipQuotes: [] as any[], strips: ["a", "b"], opened: 0, line: "" };
-    const h = new Function("env", "window", "t", "$", "coarse", "pipQuoteItem", "pipQuoteKey", `let current = "12", pipNow = { id: "99", enabled: true };
-const qrGoing = () => false, qrGet = () => env.strips, qrSet = (sid, l) => { env.strips = l; }, pipQuotes = () => env.pipQuotes, pipQuotesSet = (l) => { env.pipQuotes = l; }, openPip = () => { env.opened++; }, pipSetErr = (fn) => { env.line = fn(); };
-${fnBody(app, "pipQuotesFromComposer")}\n}\nreturn pipQuotesFromComposer;`)(env, { PiaynLib: L }, (k: string) => k, () => ({ textContent: "T" }), { matches: false }, L.pipQuoteItem, L.pipQuoteKey);
-    h();
-    expect([env.pipQuotes, env.strips, env.opened, env.line]).toEqual([[{ sid: "12", title: "T", text: "a" }, { sid: "12", title: "T", text: "b" }], [], 1, ""]);
-    env.pipQuotes = Array.from({ length: 9 }, (_, i) => ({ sid: "1", title: "", text: `p${i}` }));
-    env.strips = ["x", "y"];
-    h();
-    expect([env.pipQuotes.length, env.strips, env.opened, env.line]).toEqual([9, ["x", "y"], 2, "quote.full"]);
   });
 });

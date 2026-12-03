@@ -1,4 +1,4 @@
-// ---- PiP (Stage 3.3i, D99; after pi-pocket (MIT) web/pip.js): the pure parts of the PiP panel in public/app.d/pip.js.
+// ---- PiP (Stage 3.3i, D99; after pi-pocket (MIT) web/pip.js): the pure parts of the PiP panel in web/features/pip.
 // PiP (Stage 3.3h, src/pip.ts) is one ordinary session that the panel streams beside the open one (App.auxStream "pip",
 // docs/aux-streams.md); the panel draws its own short view of PiP's state, not the main log: pipRows folds the state's
 // items into user bubbles, answers, one "steps" line per run of tool calls, PiP's report batches, notes and a working
@@ -126,7 +126,7 @@ export function install(root: any): void {
     return String(e.code || "") === "KeyA";
   }
   // ---- the window's geometry (Stage 3.6b, D126; amends D110's steps): free px, moved by its head and resized from its
-  // edges (app.d/pip.js); css.d/pip.css reads them as custom properties from the panel's own adopted stylesheets, written
+  // edges (web/features/pip); css.d/pip.css reads them as custom properties from the panel's own adopted stylesheets, written
   // only from pipGeoCss's text (integers, never other text: no inline style under the CSP). A geometry: { w?, h? } docked
   // (the bottom-right place of 3.3i / 3.4n) or { w?, h?, x, y, ax: "l"|"r", ay: "t"|"b" } floating (px from that corner).
   const PIP_GEO = Object.freeze({ minW: 320, minH: 360, defW: 400, defH: 600, max: 8192, gap: 8, topbar: 48, key: 20, slop: 4, dockSlop: 24 });
@@ -267,7 +267,7 @@ export function install(root: any): void {
     if (dx) return { kind: g.ax === "l" ? "e" : "w", dx, dy: 0 };
     return { kind: g.ay === "t" ? "s" : "n", dx: 0, dy };
   }
-  // ---- PiP's model (Stage 3.4o, D110): the chip under PiP's box and its own menu in the panel (app.d/pip.js), on PiP's
+  // ---- PiP's model (Stage 3.4o, D110): the chip under PiP's box and its own menu in the panel (web/features/pip), on PiP's
   // GET / POST /api/sessions/<id>/model like any session (the server keeps PiP out of code mode). The main #model-menu
   // stays the open session's.
   /**
@@ -422,6 +422,6 @@ export function install(root: any): void {
   /** POST /messages' about.sessions for the quotes sent: each one's session, in order (src/features/pip.ts). */
   const aboutSessions = (list: any) => (Array.isArray(list) ? list.map((q) => q.sid) : []);
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
-  api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
+  api.registerCommand({ name: "pip", args: true }); // its runner: the legacy command("pip", …) in web/features/pip/index.ts (no session needed)
   Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews, pipQuoteRead, pipQuoteItem, pipQuoteKey, PIP_QUOTES_KEY, PIP_OLD_QUOTE_KEY, readPipQuotes, writePipQuotes, pipQuotesMigrate, aboutSessions });
 }

@@ -94,15 +94,15 @@ addEventListener("popstate", () => backStack.onPop());
 // - "notAPage" (id, state): through App.first, before a session opens as a page: a handler that returns true takes the
 //   id (its own view shows it, e.g. PiP's panel) and nothing opens. From openSession (no state: what the page knows)
 //   and from sessionUsable (state: the /state a route read for an id outside the lists, the server's word); a taken id
-//   is "elsewhere": a reload drops it as a missing one, a hash change puts the address back. app.d/pip.js
+//   is "elsewhere": a reload drops it as a missing one, a hash change puts the address back. web/features/pip
 // Stage 5.0u (D271):
 // - "quoteOffer" (row, passage): app.d/quote-reply.js qrLook, each time the Reply pill follows the selection: row the
 //   pills' row over the composer, passage the selected passage of one answer ("": none, the pills hidden); a feature
-//   puts its own pill in the row once and shows it for a passage (app.d/pip.js: Ask PiP)
+//   puts its own pill in the row once and shows it for a passage (web/features/pip: Ask PiP)
 // Stage 5.6n (D296): the composer's quote strips:
 // - "quoteStrips" (row, sid, count): app.d/quote-reply.js qrShow, each time the strips are drawn: row the strips' row
 //   (Remove all's), sid the open session (null: none), count its waiting quotes; a feature puts its own button in the
-//   row once and shows it for them (app.d/pip.js: Send to PiP)
+//   row once and shows it for them (web/features/pip: Send to PiP)
 // Stage 6.0f (D331): the page's own streams:
 // - "streamOpen" (source, stream): openStream and syncListFeed, last, once they made an EventSource and set its
 //   handlers: source the new EventSource, stream "session" (the open session's) or "list" (the list's feed). A
@@ -3777,8 +3777,8 @@ function modelTags(m, cls) {
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
-// /api/me answers applied so far (Stage 7.9a): PiP's chip reads its model again after each (public/app.d/pip.js
-// pipModelFollow) — a read of it may have seen a newer default than meSig, which the next answer can show unchanged
+// /api/me answers applied so far (Stage 7.9a): PiP's chip reads its model again after each (web/features/pip
+// modelFollow, on the `me` store applyMe writes; legacy meSeq) — a read of it may have seen a newer default than meSig, which the next answer can show unchanged
 let meSeq = 0;
 let provRows = null, provLoading = null, provMsg = null, provLegacyOpen = false;
 let flow = null; // the sign-in card: { provider, name, type, id, seq, events, pending, state, error, warnings, defaultSet, def, answered, answerErr, busy, el }

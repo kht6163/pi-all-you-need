@@ -256,7 +256,7 @@ describe("modelTags and attachmentChip (Stage 5.5z)", () => {
     expect([img.li.childNodes[0].nodeName, img.li.childNodes[0].src, img.li.childNodes.length]).toEqual(["IMG", "/u/9/p.png", 3]);
     const doc = f({ display: "d.pdf", status: "done", name: "d.pdf" }, { sid: "9", meta: () => "", doneIcon: "image", retry: false, after: () => {}, remove });
     expect(ser(doc.li.childNodes[0])).toBe('<span class="att-thumb"><svg data-icon="image"></svg></span>');
-    expect([fnBody(app, "chipFor").includes('attachmentChip(a, { sid: current, meta: attMeta, doneIcon: "file", '), publicSource("app.d/pip.js").includes('attachmentChip(a, { sid: a.sid, meta: pipAttMeta, doneIcon: "image", '), uiSources().map((x) => x.src).join("\n").split('r.title = t("att.retry");').length - 1]).toEqual([true, true, 1]);
+    expect([fnBody(app, "chipFor").includes('attachmentChip(a, { sid: current, meta: attMeta, doneIcon: "file", '), uiSources().map((x) => x.src).join("\n").split('r.title = t("att.retry");').length - 1]).toEqual([true, 1]); // (PiP's chips: tests/web-pip.test.tsx)
   });
 });
 

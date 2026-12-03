@@ -3,7 +3,7 @@
 // with Shift added sends the other way: while the agent works, the other of Steer and Queue (the chosen chip stays as it
 // is; Interrupt is never swapped; with no run it sends as the plain chord does). On a touch screen (a phone, or a tablet
 // even with a hardware keyboard) no key sends: only the Send button. app.js's composer keydown and form submit and the
-// PiP panel's composer (app.d/pip.js) use it.
+// PiP panel's composer (web/features/pip) use it.
 export function install(root: any): void {
   const api = root.PiaynLib;
   /** The other of steer and followUp (POST /messages whenBusy); interrupt (or anything else) stays. */

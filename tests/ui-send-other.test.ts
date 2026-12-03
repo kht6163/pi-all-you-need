@@ -1,5 +1,5 @@
 // The composer's send keys (Stage 4.8j, D245) and sending the other way (Stage 4.1l, D199; lib.d/send-other.js, app.js's
-// composer keydown and form submit, app.d/pip.js's composer): Enter is a new line, ⌘+Enter on a Mac / Ctrl+Enter
+// composer keydown and form submit, web/features/pip's composer): Enter is a new line, ⌘+Enter on a Mac / Ctrl+Enter
 // elsewhere sends, with Shift it swaps Steer and Queue for one message (Interrupt stays); a touch screen sends only with
 // the button; the shortcuts list names them. The sends themselves run in the browser: tests/e2e.d/queue-modes.ts.
 // Run: bun test tests/ui-send-other.test.ts
@@ -41,16 +41,13 @@ describe("send keys (lib.d/send-other.js)", () => {
     for (const r of [["Mod Enter", "keys.send"], ["Enter", "keys.newline"], ["Mod Shift Enter", "keys.sendOther"]]) expect(rows).toContainEqual(r);
     expect(rows.some(([k]: any) => k === "Shift Enter")).toBe(false);
   });
-  test("app.js and pip.js: the keys go through sendKey (Mac, touch); the flag is set before the submit, which takes it at once", () => {
+  test("app.js (PiP's box: tests/web-pip.test.tsx): the keys go through sendKey (Mac, touch); the flag is set before the submit, which takes it at once", () => {
     const src = appSource();
     expect(src).toContain('const send = window.PiaynLib.sendKey(e, { mac: isMac, touch: coarse.matches });');
     expect(src).toContain('if (send) { e.preventDefault(); sendOther = send === "other"; e.target.form.requestSubmit(); }');
     expect(src).toContain("whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode()");
     const at = src.indexOf('$("form").onsubmit = async (e) => {');
     expect(src.slice(at, at + 200)).toContain("const other = sendOther;");
-    const pip = readFileSync(new URL("../public/app.d/pip.js", import.meta.url), "utf8");
-    expect(pip).toContain("if (window.PiaynLib.sendKey(e, { mac: isMac, touch: coarse.matches })) { e.preventDefault(); pipSend(); }");
-    expect(pip).toContain('text.setAttribute("enterkeyhint", "enter");');
     expect(readFileSync(new URL("../public/index.html", import.meta.url), "utf8")).toContain('<textarea id="text" rows="1" enterkeyhint="enter"');
   });
 });

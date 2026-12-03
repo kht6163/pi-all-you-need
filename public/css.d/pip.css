@@ -1,4 +1,4 @@
-/* ---------- PiP (Stage 3.3i, public/app.d/pip.js): the header button (a dot while PiP works or has an unread answer),
+/* ---------- PiP (Stage 3.3i; React since Stage 8.3a: web/features/pip): the header button (a dot while PiP works or has an unread answer),
    the panel - a floating window in the bottom-right corner from 900px (over the Files tile, under the menus and the
    modals), a bottom sheet over a scrim below - its rows, and "via PiP" over a message PiP sent. State through data-*
    attributes and classes only (CSP: no inline styles). Existing tokens only, light and dark. ---------- */
@@ -7,6 +7,7 @@
    never takes them. */
 :root{ --pip-max:calc(100vw - 2 * var(--s-4)); }
 @media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }
+.pip-btn-slot, .pip-host{ display:contents; } /* (Stage 8.3a) the React islands' places: no box of their own */
 .pip-btn{ position:relative; }
 .pip-btn[hidden]{ display:none; }
 .pip-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--accent); display:none; }
@@ -16,10 +17,10 @@
 .pip{ position:fixed; z-index:35; right:var(--s-4); bottom:var(--s-4); width:min(400px, calc(100vw - 2 * var(--s-4))); height:min(600px, calc(100vh - 2 * var(--s-6)));
   display:flex; flex-direction:column; min-height:0; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow); overflow:hidden; }
 .pip[hidden], .pip-scrim[hidden]{ display:none; }
-/* the window keeps clear of the main composer (its Send and Stop) while it shows (body.pip-window, app.d/pip.js): from
+/* the window keeps clear of the main composer (its Send and Stop) while it shows (body.pip-window, web/features/pip): from
    1200px the chat makes room beside it, as beside the docked Files tile; narrower, or with that tile docked, it sits
    above the composer (its usual height and a line of the queue bar or a notice) and below the top bar instead; a
-   composer grown taller (a long draft: --pip-rise, its top's px from the viewport's bottom, app.d/pip.js pipRiseMeasure,
+   composer grown taller (a long draft: --pip-rise, its top's px from the viewport's bottom, web/features/pip pipRiseMeasure,
    Stage 5.0s) lifts it higher, 8px above that top (--pip-up), the height shrinking with it (160px at least) */
 .pip[data-form=window]{ --pip-up:max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px)); bottom:var(--pip-up); width:min(var(--pip-w, 400px), var(--pip-max));
   height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))); }
@@ -32,7 +33,7 @@
   body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }
   body.pip-window:not(.files-open):not([data-pip-ax]) .pip[data-form=window]{ bottom:var(--s-4); height:min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6))); }
 }
-/* the window's geometry (Stage 3.6b, D126; amends D110): px values in the panel's two adopted stylesheets (app.d/pip.js
+/* the window's geometry (Stage 3.6b, D126; amends D110): px values in the panel's two adopted stylesheets (web/features/pip
    pipGeoApply through lib.d pipGeoCss only: integers): the window's --pip-w / --pip-h / --pip-x / --pip-y on .pip, the
    main column's room --pip-pw on :root (written when a drag ends, so a drag never reflows the column); <body>'s
    data-pip-ax / data-pip-ay say a person moved it (floating); none: docked bottom-right as above. The two docked rules in
@@ -69,7 +70,7 @@ body.pip-dragging:is([data-pip-drag=n], [data-pip-drag=s]){ cursor:ns-resize; }
 body.pip-dragging:is([data-pip-drag=e], [data-pip-drag=w]){ cursor:ew-resize; }
 body.pip-dragging:is([data-pip-drag=nw], [data-pip-drag=se]){ cursor:nwse-resize; }
 body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize; }
-/* the grip in the window's top-left corner (drag, arrow keys, Shift+arrows; app.d/pip.js): two short diagonal strokes
+/* the grip in the window's top-left corner (drag, arrow keys, Shift+arrows; web/features/pip): two short diagonal strokes
    inside the corner, clear of the rounded edge; the window's head starts after it */
 .pip-grip{ position:absolute; z-index:1; top:0; left:0; width:16px; height:16px; padding:0; border:0; border-radius:var(--r-lg) 0 var(--r-sm) 0; cursor:nwse-resize; touch-action:none;
   background:linear-gradient(135deg, transparent 0 24%, var(--fg-muted) 24% 31%, transparent 31% 39%, var(--fg-muted) 39% 46%, transparent 46%); opacity:.6; }
@@ -128,7 +129,7 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-send:not(:disabled){ color:var(--accent); }
 .pip-send:disabled{ opacity:.5; }
 .pip-form .icon-btn[hidden]{ display:none; }
-/* images for PiP (Stage 3.5f, app.d/pip.js): the composer's chips (.attachments, .att-chip) above PiP's box, wrapping
+/* images for PiP (Stage 3.5f, web/features/pip): the composer's chips (.attachments, .att-chip) above PiP's box, wrapping
    inside the panel (no sideways scroll at 390px); thumbnails under a bubble; an image's drag over the panel marks it */
 .pip-atts{ flex:none; margin:0; padding:var(--s-2) var(--s-2) 0; max-height:132px; overflow-y:auto; border-top:1px solid var(--border); }
 .pip-atts[hidden]{ display:none; }
@@ -143,7 +144,7 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-thumb{ width:48px; height:48px; flex:none; border-radius:var(--r-sm); object-fit:cover; background:var(--surface-3); display:grid; place-items:center; color:var(--fg-muted); }
 .pip-thumb .i{ width:18px; height:18px; }
 .pip.pip-drop{ outline:2px dashed var(--accent); outline-offset:-2px; }
-/* PiP's model (Stage 3.4o, app.d/pip.js): the chip in the foot under the box (the composer's chip's looks, smaller),
+/* PiP's model (Stage 3.4o, web/features/pip): the chip in the foot under the box (the composer's chip's looks, smaller),
    its menu inside the panel above the foot (the foot is 32px high, 40px on touch screens: the menu's bottom follows),
    at most 60% of the panel high, scrolling */
 .pip-foot{ flex:none; display:flex; align-items:center; gap:var(--s-2); height:32px; min-width:0; padding:0 var(--s-2) var(--s-1); }
@@ -180,7 +181,7 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-model-level{ padding:2px 10px; border:1px solid var(--border); }
 .pip-model-level:disabled{ opacity:.5; cursor:default; }
 .pip-model-empty{ margin:0; padding:var(--s-2); font-size:12px; color:var(--fg-muted); }
-/* PiP's context (Stage 3.4p, app.d/pip.js): the meter at the foot's right end is its compact button (the percentage
+/* PiP's context (Stage 3.4p, web/features/pip): the meter at the foot's right end is its compact button (the percentage
    coloured by the main meter's levels); a compaction's outcome is a muted line where errors show */
 .pip-meter{ display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:auto; height:24px; padding:0 var(--s-2); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .pip-meter[hidden], .pip-meter-pct[hidden]{ display:none; }

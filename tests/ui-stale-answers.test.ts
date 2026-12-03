@@ -7,11 +7,11 @@
 // - the Running now board: the ask an event set while a request was on its way stays (else the next one came 5-15 s later);
 // - the subagents board: the same (it asked again by an accident of its timer before; now on purpose);
 // - background counts (GET /api/background): the `background` events heard meanwhile, and answers in the order asked;
-// - PiP's GET /api/pip: the `sessions` event's busy for PiP and the switch's `extensions` event, answers in order.
+// - PiP's GET /api/pip: React since Stage 8.3a (tests/web-pip.test.tsx).
 // (SSH's and MCP's GET with the same-revision events heard meanwhile: tests/ui-ssh.test.ts, tests/ui-mcp.test.ts.)
 // Run: bun test tests/ui-stale-answers.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, extSwitchSource, fnBody, loadLib } from "./helpers/source.ts";
+import { appSource, fnBody, loadLib } from "./helpers/source.ts";
 
 const UI = loadLib();
 const app = appSource();
@@ -170,40 +170,4 @@ describe("the boards (app.d/running.js, app.d/subagents-board.js)", () => {
 });
 
 // (background counts: React since Stage 8.2l, tests/web-background.test.tsx "the counts")
-describe("PiP's GET /api/pip (app.d/pip.js)", () => {
-  function pipHarness() {
-    const h = holder();
-    const env: Record<string, any> = {
-      pipNow: { enabled: true, id: "17", busy: false }, pipInfo: UI.pipInfo, pipSwitch: UI.pipSwitch, api: h.api, lastActivity: null,
-      listOrder: { events: 0 }, pipSyncSeq: 0, pipSwitchN: 0, pipRemember: () => {}, unknownBusy: new Set(), pipLast: null, closePip: () => { env.closed++; }, closed: 0,
-      pipPut: () => {}, pipGet: () => null, pipShown: null, openPip: () => {}, pipRender: () => {}, pipConnect: () => {}, pipSyncButton: () => {},
-      pipNotAPage: () => {}, pipSeeNow: () => {}, current: null,
-    };
-    const p = run(`${extSwitchSource(app)}${fns("pipActivity", "pipSync", "onPipActivity", "onPipSwitch")}`, env, "{ pipSync, onPipActivity, onPipSwitch }");
-    return Object.assign(p, { env, held: h.held, sessions(a: any) { env.lastActivity = a; env.listOrder.events++; p.onPipActivity({ data: JSON.stringify(a) }); } });
-  }
-
-  test("an answer made before a `sessions` event keeps PiP's busy as the event said", async () => {
-    const h = pipHarness();
-    const r = h.pipSync();
-    h.sessions({ busy: ["17"], ended: {} });
-    h.held[0].go({ enabled: true, id: "17", busy: false });
-    await r;
-    expect(h.env.pipNow).toMatchObject({ id: "17", busy: true });
-  });
-
-  test("an answer made before the switch went off keeps it off; answers in the order asked", async () => {
-    const h = pipHarness();
-    const r = h.pipSync();
-    h.onPipSwitch({ data: JSON.stringify({ extensions: [{ id: "pip", on: false }] }) });
-    h.held[0].go({ enabled: true, id: "17", busy: false });
-    await r;
-    expect(h.env.pipNow.enabled).toBe(false);
-    const a = h.pipSync(), b = h.pipSync();
-    h.held[2].go({ enabled: false });
-    await b;
-    h.held[1].go({ enabled: true, id: "18" });
-    await a;
-    expect([h.env.pipNow.enabled, h.env.pipNow.id]).toEqual([false, null]);
-  });
-});
+// (PiP's GET /api/pip: React since Stage 8.3a, tests/web-pip.test.tsx)

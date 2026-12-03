@@ -1,0 +1,81 @@
+// The PiP panel (Stage 3.3i, D99; after pi-pocket (MIT) web/pip.js and web/pip-window.js; React since Stage 8.3a,
+// D419). Wide screens: a floating window in the bottom-right corner that stays while sessions change (no history
+// entry); below 900px a bottom sheet over a scrim, closed by Back. Opened by the header button (#pip-btn: a dot while
+// PiP works or has an unread answer), Alt+A (again: closes), the launcher, a session's ⋯ "Send to PiP" (its #id in
+// PiP's box) and "/pip <text>" (opens it and sends the text). The "pip" switch off: the button and the panel go. PiP is
+// never shown as a page: #<PiP's id> opens the panel instead. Messages PiP sent to a session show "via PiP" above their
+// bubble in the main log (the userCard hook).
+// The first chunk has only this, store.ts and Host.tsx: the header button's island before the status pill, the
+// panel's island in #app, PiP's aux stream kind and SSE handlers, the hooks a vanilla host calls, the overlays'
+// occasions, "/pip", Alt+A, the load's route check and old keys (their orders as before). The panel (Panel.tsx,
+// ModelMenu.tsx) and its actions (actions.ts, geo.ts) are lazy chunks, fetched on the first open.
+import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { legacy } from "../../core/globals.ts";
+import { t } from "../../core/i18n.ts";
+import { PipButton, PipHost } from "./Host.tsx";
+import { pipPut } from "./storage.ts";
+import * as P from "./store.ts";
+
+registerIsland("pipButton", PipButton);
+registerIsland("pipPanel", PipHost);
+// window.__piayn (e2e): the store and the actions a step calls (the panel's: loaded once it opened)
+provide("pip", {
+  store: P.pipStore, openPip: P.openPip, setErr: P.setErr,
+  modelLoad: () => P.A?.modelLoad(), modelFill: () => P.A?.modelRefill(),
+});
+
+const V = () => legacy() as any;
+if (V().on) {
+  P.pipLoadKeys();
+  // A load on #<PiP's id> (a reload on it, a bookmark): PiP is not a page. This runs before app.js's boot reads the
+  // route (boot waits for the bridge's ready, after every feature registered), so the address drops it here (nothing is
+  // open yet) and the panel opens once GET /api/pip has answered (sync, as after a reload with the panel open). A
+  // browser that has not seen PiP's id yet: the route's /state check says it is PiP (the notAPage hook).
+  const known = P.rememberedId();
+  if (known && location.hash === `#${known}`) { pipPut("session", P.OPEN, "1"); V().syncHash?.(); }
+  // the header button, before the status pill; the panel inside #app (a modal's #app.inert covers it)
+  const pill = document.querySelector(".topbar .status-pill");
+  if (pill && pill.parentNode) {
+    const slot = document.createElement("span");
+    slot.className = "pip-btn-slot";
+    pill.parentNode.insertBefore(slot, pill);
+    mount(slot, "pipButton");
+  }
+  const app = document.getElementById("app");
+  if (app) {
+    const host = document.createElement("div");
+    host.className = "pip-host";
+    app.append(host);
+    mount(host, "pipPanel");
+  }
+  // PiP's stream: opened only by the panel's actions (loaded by then)
+  V().auxStream("pip", {
+    state: (s: unknown, h: { id: string }) => P.A?.streamState(s, h), open: () => P.A?.streamMark(""),
+    down: () => P.A?.streamMark("reconnecting"), closed: (h: { id: string }, why: string) => P.A?.streamClosed(h, why),
+  });
+  sse("open", () => { void P.sync(); }, 94); // a stream (re)opened (the first one after a load too)
+  sse("extensions", P.onSwitch, 104); // the "pip" switch (Stage 3.3i)
+  sse("sessions", P.onActivity, 114); // PiP's busy / ended (Stage 3.3i)
+  overlay("pip", () => { void P.closePip(false); }, { login: 64, settings: 34, "open:settings": 44 });
+  overlay("pip-model", () => P.A?.modelClose(false), { "open:overlay": 14, "open:menu": 14, "open:launcher": 34 }); // (closePip closes it too)
+  overlay("pip-route", P.route, { hashchange: 24 }); // (not a layer: the route's guard)
+  hook("quoteOffer", 4, P.quoteOffer);
+  hook("quoteStrips", 13, P.stripsOffer);
+  hook("notAPage", 41, P.elsewhere);
+  hook("sessionOpen", 34, P.notAPage);
+  hook("sessionForget", 54, P.forget); // PiP deleted here (its attachments too)
+  hook("sessionForget", 83, (id: string) => { void P.actions().then((a) => a.quotesForget(id)); }); // (Stage 5.6n) a deleted session's quotes leave PiP's list
+  hook("launcher", 46, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => {
+    if (P.pipStore.getState().now.enabled) L.act(t("pip.title"), "message", () => { V().leaveSettings?.(); void P.openPip(); }, { keys: "Alt A", keywords: "pip assistant pocket ask" });
+  });
+  hook("sessionMenu", 56, (menu: { item: (o: object) => void }) => menu.item({ act: "pip", icon: "message", label: "pip.askAbout", hidden: !P.pipStore.getState().now.enabled, run: (s: { id: string }) => { void P.actions().then((a) => a.askAbout(s)); } }));
+  hook("userCard", 54, P.userCard);
+  V().command?.("pip", (arg: string) => P.command(arg));
+  addEventListener("keydown", P.shortcut);
+  matchMedia("(max-width: 899px)").addEventListener("change", P.formChanged);
+  // another tab changed PiP's quotes (or cleared the storage): read again (not opened yet: read at the first open)
+  addEventListener("storage", (e) => { if (e.key === null || e.key === "piayn.pip.quotes") P.A?.quotesReread(); });
+  // Send to PiP beside the composer's quotes follows the switch and PiP's id
+  P.pipStore.subscribe((s, was) => { if (s.now.enabled !== was.now.enabled || s.now.id !== was.now.id) P.toPipSync(); });
+  P.watchMe();
+}

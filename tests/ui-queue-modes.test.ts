@@ -19,10 +19,9 @@ describe("send modes (Stage 3.8b)", () => {
     expect(fnBody(app, "syncBusy")).toContain("if (!busy) setInterrupt(false);");
     expect(app).toMatch(/App\.on\("sessionOpen", \(\) => \{[^\n]*setInterrupt\(false\);[^\n]*\}, 80\);/);
   });
-  test("the bar's third button, hidden until the agent works; PiP's composer sends busyMode only", () => {
+  test("the bar's third button, hidden until the agent works (PiP's composer sends busyMode only: tests/web-pip.test.tsx)", () => {
     expect(htmlSource()).toMatch(/<button[^>]*data-mode="interrupt"[^>]*hidden><\/button>/);
     expect(fnBody(app, "syncComposer")).toContain("ib.hidden = !busy;");
-    expect(app).toContain("whenBusy: busyMode };"); // (app.d/pip.js, served after app.js)
   });
 });
 

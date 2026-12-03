@@ -39,6 +39,18 @@ window.PiaynBridge = (() => {
     // (Stage 8.2f) SSH: the folder picker (app.d/picker.js) and the sidebar's projects
     renderPlaces: () => renderPlaces(), pickerOpen: () => !!pk, placeBtn: (label, path, iconName, p, host) => placeBtn(label, path, iconName, p, host),
     reloadProjects: () => { loadProjects().then(renderSessions).catch(() => {}); },
+    // (Stage 8.3a, D419) the PiP panel: its aux stream, the hub's occasions and commands, the page's route, the shared
+    // upload queue and chips, the context dialog, the composer's quotes, the model list and the default, PiP's log rows
+    auxStream: (kind, h) => App.auxStream(kind, h), openAux: (kind, id) => App.openAux(kind, id), closeOverlays: (o) => App.closeOverlays(o),
+    emit: (name, ...a) => App.emit(name, ...a), syncHash: () => syncHash(), setDrawer: (open) => setDrawer(open),
+    unknownBusy: (id) => unknownBusy.add(id), get lastActivity() { return lastActivity; }, get listEvents() { return listOrder.events; },
+    get busyMode() { return busyMode; }, get uploadMax() { return uploadMax; }, nextAttKey: () => ++attKey, retryable: (code) => RETRYABLE.has(code),
+    enqueueUpload: (sid, a) => enqueueUpload(sid, a), attachmentChip: (a, o) => attachmentChip(a, o), attMeta: (a) => attMeta(a),
+    openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
+    qrStrips: (list, o) => qrStrips(list, o), qrLetGo: () => qrLetGo(), qrGet: (sid) => qrGet(sid), qrSet: (sid, list) => qrSet(sid, list), qrGoing: () => qrGoing(),
+    get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
+    onViewportResize: (fn) => onViewportResize(fn), uuid: () => uuid(),
+    pipLogDraw: (log, state, sid) => pipLogDraw(log, state, sid), pipLogClick: (e, suggest) => pipLogClick(e, suggest),
   };
   return { ready, resolve: () => resolve(), legacy };
 })();
