@@ -8,6 +8,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { viewState } from "../src/durable-views.ts";
 
 const ctx = A.context;
@@ -133,10 +134,13 @@ describe("new context (reset)", () => {
     const { agent, close } = await open("reset-busy");
     try {
       const c = await A.createSession(agent, tmp);
-      await send(agent, c, "STUB_LONG:300");
-      for (let i = 0; i < 100 && !(await state(c)).busy; i++) await Bun.sleep(10);
+      // (Stage 7.9a) an answer held until its gate opens, not STUB_LONG:300 (the stub answers at once since Stage 7.8a)
+      const held = gate(join(tmp, "holds"), "reset-busy");
+      await send(agent, c, held.hold);
+      for (let i = 0; i < 500 && !(await state(c)).busy; i++) await Bun.sleep(10);
       expect((await state(c)).busy).toBe(true);
       await A.resetSession(c, "after the answer");
+      held.open();
       await c.waitForIdle(ctx);
       const s = await state(c);
       expect(s.items.some((i: any) => i.code === "reset" && i.handoff === "after the answer")).toBe(true);

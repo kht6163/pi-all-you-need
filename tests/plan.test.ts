@@ -221,10 +221,16 @@ describe("plan mode over HTTP", () => {
     expect([tool.status, tool.output]).toEqual(["error", expect.stringContaining("Plan mode is on")]);
     expect(existsSync(join(P, "w.txt"))).toBe(false);
     // busy: refused, plan mode stays
-    expect((await post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:60@400" })).status).toBe(202);
-    for (let i = 0; i < 100 && !(await get(`/api/sessions/${sid}/state`)).j.busy; i++) await Bun.sleep(20);
+    // (Stage 7.9a) an answer held until its gate opens, not STUB_LONG:60@400 (150 ms: it could end before the approval,
+    // a 202 that also turns plan mode off)
+    const held = gate(join(tmp, "holds"), `plan-busy-${TAG}`);
+    expect((await post(`/api/sessions/${sid}/messages`, { text: held.hold })).status).toBe(202);
+    let busy = false;
+    for (let i = 0; i < 500 && !(busy = (await get(`/api/sessions/${sid}/state`)).j.busy); i++) await Bun.sleep(20);
+    expect(busy).toBe(true);
     r = await post(`/api/sessions/${sid}/plan`, { approve: true });
     expect([r.status, r.j.code]).toEqual([409, "session_busy"]);
+    held.open();
     st = await idle();
     expect(st.plan?.on).toBe(true);
     // approve: plan mode off, the approval is the next user message, and the next request has no plan_mode section

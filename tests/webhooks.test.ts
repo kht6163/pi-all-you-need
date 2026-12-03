@@ -28,6 +28,7 @@ import {
   precheck, same, takesEvent, trimPayload, verify, WebhookRefused, WebhookStore, type Hook,
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate as holdGate } from "./helpers/gate.ts";
 import { between, serverSource } from "./helpers/source.ts";
 import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -511,9 +512,15 @@ describe("over HTTP (stub server, auth off)", () => {
 
   test("a busy session queues the post (follow-up); a running \"!\" command is waited for (send gate)", async () => {
     // an answer streams: the post is queued and goes after it
-    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:200" })).status).toBe(202);
-    for (let end = Date.now() + 5000; !(await c.get(`/api/sessions/${sid}/state`)).j.busy && Date.now() < end;) await Bun.sleep(10);
+    // (Stage 7.9a) an answer held until its gate opens, not STUB_LONG:200 (the stub answers at once since Stage 7.8a:
+    // the wait below ran its 5 s out and the post went to an idle session, which this test did not see)
+    const held = holdGate(join(tmp, "holds"), "busy");
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: held.hold })).status).toBe(202);
+    let busy = false;
+    for (let end = Date.now() + 10_000; !(busy = (await c.get(`/api/sessions/${sid}/state`)).j.busy) && Date.now() < end;) await Bun.sleep(10);
+    expect(busy).toBe(true);
     expect((await hook(gen.path, JSON.stringify({ n: "while busy" }))).status).toBe(202);
+    held.open();
     const text = (await waitReply(c, sid, "while busy")).text;
     expect(text).toContain("[via webhook Generic one]");
     // a "!" command runs: the post waits for it (registerSendGate's until), then goes

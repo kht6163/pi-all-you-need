@@ -404,7 +404,9 @@ describe("the store (§2.3)", () => {
     const s = saveNew(st, stdioBody({}, { env: [{ name: "API_KEY", secret: true, value: SECRET }, { name: "SHORT_KEY", secret: true, value: "tiny" }, { name: "DB_URL", secret: true, value: `postgresql://app:${long}@db/x` }] }));
     for (const f of ["mcp.json", "mcp-secrets.json", "mcp-state.json"]) expect([f, statSync(join(data, f)).mode & 0o777]).toEqual([f, 0o600]);
     const mcpText = readFileSync(join(data, "mcp.json"), "utf8");
-    for (const v of [SECRET, "tiny", long]) expect(mcpText.includes(v)).toBe(false);
+    // (Stage 7.9a) the short one as a JSON string: the server's random id ("m" and 10 of [a-z0-9], newMcpId) can hold
+    // the four letters "tiny" (about 4 in a million saves; once in a wave 7.8 full run)
+    for (const v of [SECRET, JSON.stringify("tiny"), long]) expect(mcpText.includes(v)).toBe(false);
     expect(JSON.parse(readFileSync(join(data, "mcp-secrets.json"), "utf8")).servers[s.id].env.API_KEY).toBe(SECRET);
     expect(maskAll(`x ${SECRET} y ${long} z`)).not.toContain(TAG);
     expect(st.secretsOf(s.id)).toEqual({ env: { API_KEY: { short: false }, SHORT_KEY: { short: true }, DB_URL: { short: false } }, headers: {}, url: false });
