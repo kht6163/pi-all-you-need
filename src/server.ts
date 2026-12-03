@@ -16,7 +16,7 @@ import { SshError } from "./ssh/errors.ts";
 import type { SshRemote } from "./ssh/remote.ts";
 import { SSH_PATHS } from "./ssh/types.ts";
 import type { FolderIo } from "./teams.ts";
-import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
+import { branchField, HeadCache, headFreshMs, headWithin, sameHead, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
 import { newClaim, releaseClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
@@ -311,7 +311,8 @@ export async function serve(opts: ServeOptions) {
   const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, runDir: paths.run, pgids: paths.pgids, projects, runners, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m); its finalize on the host (6.3g)
   const designs = designStore({ dataDir: paths.data, log, changed: (cid) => { void refreshState(cid, "design").catch(() => {}); } }); // each session's designs on the server (Stage 4.0a, D189; refreshState is defined below, called only later)
   const designCheck = designChecker({ store: designs, homesDir: paths.homes, runDir: paths.run, pgids: paths.pgids, log }); // an HTML design's self-check on the host (Stage 4.0e, D189; 6.3h)
-  const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
+  const headFresh = headFreshMs(!!opts.stub); // HEAD_FRESH_MS; a stub server's PIAYN_HEAD_FRESH_MS (Stage 7.8d, D409)
+  const heads = new HeadCache(undefined, undefined, headFresh); // the header's branch (src/branch.ts): /state and the SSE state
   // GET /state's fields after the summary, and the SSE state's after the branch (Stage 3.0w, src/features/state.ts):
   // each feature registers its key next to its code, in its old place (order); refreshState pushes a changed one.
   const sessionState = stateTable();
@@ -783,7 +784,7 @@ export async function serve(opts: ServeOptions) {
               push();
             }, 80);
             clearTimeout(h.headTimer);
-            h.headTimer = setTimeout(() => { h.headTimer = undefined; void trackHead(); }, HEAD_FRESH_MS + 100);
+            h.headTimer = setTimeout(() => { h.headTimer = undefined; void trackHead(); }, headFresh + 100);
           });
           h.unsubscribe = typeof unsub === "function" ? unsub : undefined;
           return h;

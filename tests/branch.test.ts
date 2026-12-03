@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { branchField, HEAD_FRESH_MS, HEAD_WAIT_MS, HeadCache, headOf, headWithin, parseGitDir, parseHead, sameHead } from "../src/branch.ts";
+import { branchField, HEAD_FRESH_MS, HEAD_WAIT_MS, HeadCache, headFreshMs, headOf, headWithin, parseGitDir, parseHead, sameHead } from "../src/branch.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -127,6 +127,20 @@ describe("parseHead, parseGitDir, headOf, HeadCache (unit)", () => {
     expect(await c.get("k", o)).toEqual({ branch: "slow" });
     expect(reads).toBe(1);
   });
+  test("(Stage 7.8d, D409) a stub server's head freshness: PIAYN_HEAD_FRESH_MS only for a stub server; HeadCache takes it", async () => {
+    expect(headFreshMs(false, { PIAYN_HEAD_FRESH_MS: "300" })).toBe(HEAD_FRESH_MS); // a real server never reads it
+    expect(headFreshMs(true, { PIAYN_HEAD_FRESH_MS: "300" })).toBe(300);
+    for (const v of [undefined, "0", "-1", "2.5", "x"]) expect(headFreshMs(true, { PIAYN_HEAD_FRESH_MS: v })).toBe(HEAD_FRESH_MS);
+    let now = 0, reads = 0;
+    const c = new HeadCache(() => now, async () => { reads++; return { branch: "a" }; }, 300);
+    const o = { fs: hostFs, root: "/x" };
+    await c.get("k", o);
+    now += 299;
+    await c.get("k", o);
+    now += 2;
+    await c.get("k", o);
+    expect(reads).toBe(2);
+  });
   test("headWithin: the head when it comes in time, else not known", async () => {
     expect(await headWithin(Promise.resolve({ branch: "a" }))).toEqual({ head: { branch: "a" }, known: true });
     expect(await headWithin(Promise.resolve(undefined))).toEqual({ head: undefined, known: true });
@@ -190,7 +204,8 @@ describe("PiaynLib.branchPill and the header wiring", () => {
   });
 });
 
-const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
+// (Stage 7.8d, D409) a head is kept 300 ms here, not HEAD_FRESH_MS (a stub server's PIAYN_HEAD_FRESH_MS)
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_HEAD_FRESH_MS: "300" };
 
 describe("branch in /state and the SSE state", () => {
   const home = join(tmp, "home1");
@@ -204,7 +219,7 @@ describe("branch in /state and the SSE state", () => {
     expect(String(r.id)).toMatch(/^\d+$/);
     return { id: String(r.id), worktree: r.worktree };
   };
-  /** /state until `ok` holds for it (the head is kept HEAD_FRESH_MS). */
+  /** /state until `ok` holds for it (the head is kept 300 ms here; the bound is the real HEAD_FRESH_MS's). */
   const stateUntil = (id: string, ok: (st: any) => boolean) => pollState({ get }, id, (st) => ok(st) && st, { ms: HEAD_FRESH_MS * 3, every: 100 });
 
   test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);

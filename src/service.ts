@@ -417,6 +417,16 @@ const parentOf = (pid: number) => { const s = readMaybe(`/proc/${pid}/stat`) ?? 
 export const SERVICE_WAIT_MS = 30_000;
 /** The journal lines a failed start shows. */
 export const FAILED_LOG_LINES = 30;
+/** How often waitUp looks at the server. */
+export const SERVICE_LOOK_MS = 250;
+/**
+ * (Stage 7.8d, D409) waitUp's look interval: SERVICE_LOOK_MS, or PIAYN_SERVICE_LOOK_MS (a whole number of ms) under
+ * PIAYN_STUB=1 only (tests) — a real install never reads the variable.
+ */
+export function serviceLookMs(env: Record<string, string | undefined>): number {
+  const v = Number(env.PIAYN_SERVICE_LOOK_MS);
+  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : SERVICE_LOOK_MS;
+}
 
 /** `piayn service ...`: the exit code (0 done, 1 refused or failed, 2 usage). */
 export async function serviceCommand(args: readonly string[], io: ServiceIo): Promise<number> {
@@ -678,7 +688,7 @@ export function answers(host: string, port: number): Promise<boolean> {
  * Gives up early when systemd says the unit failed or waits to start it again (every fourth look, a second apart).
  */
 async function waitUp(o: { unit: string; host: string; port: number; lock: string; ms: number; env: Record<string, string | undefined> }): Promise<{ ok: true } | { ok: false; why: string }> {
-  const until = Date.now() + o.ms;
+  const until = Date.now() + o.ms, look = serviceLookMs(o.env);
   let good = 0, other = false;
   for (let n = 1; Date.now() < until; n++) {
     const held = !!lockHolder(o.lock), answered = await answers(o.host, o.port);
@@ -688,7 +698,7 @@ async function waitUp(o: { unit: string; host: string; port: number; lock: strin
       const { ActiveState: active, SubState: sub } = showValues(r.out);
       if (r.code === 0 && (active === "failed" || active === "inactive" || sub === "auto-restart")) return { ok: false, why: `systemd says it is ${active} (${sub})` };
     }
-    await Bun.sleep(250);
+    await Bun.sleep(look);
   }
   return { ok: false, why: other ? `something answers there, but no piayn holds the home's lock (is the port another program's?)` : `it did not answer within ${Math.round(o.ms / 1000)} s` };
 }

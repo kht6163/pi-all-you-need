@@ -11,7 +11,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, stat
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
-import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_VALUE_OPTIONS, unitServe, unitText, unitWords } from "../src/service.ts";
+import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_LOOK_MS, SERVICE_VALUE_OPTIONS, serviceLookMs, unitServe, unitText, unitWords } from "../src/service.ts";
 import { acquireLock, lockHolder } from "../src/lock.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -54,9 +54,11 @@ function live(w: World, ...more: string[]): string[] {
 const liveExec = (w: World, extra = "") => `ExecStart=${BUN} ${ROOT}/bin/piayn.ts serve --supervise --home ${w.serverHome} --host 127.0.0.1 --port ${web.port}${extra}`;
 /** systemctl's calls without the wait's looks (how many there are depends on timing) and (Stage 6.9k) the cat of what it runs. */
 const steps = (w: World) => w.sd.verbs().filter((v) => !v.includes("-p ActiveState -p SubState") && !v.startsWith("cat piayn.service "));
+/** The wait's looks every 50 ms, not 250 (Stage 7.8d, D409: read under PIAYN_STUB=1 only). */
+const FAST_LOOKS = { PIAYN_STUB: "1", PIAYN_SERVICE_LOOK_MS: "50" };
 /** cli, but not blocking this process (the listener must answer meanwhile); `cmd` a wrapper's argv before bun's. */
 async function run(w: World, args: string[], env: Record<string, string> = {}, cmd: string[] = []) {
-  const p = Bun.spawn([...cmd, BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...w.sd.env, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([...cmd, BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...w.sd.env, ...FAST_LOOKS, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return { code: await p.exited, out, err };
 }
@@ -74,6 +76,15 @@ function cli(w: World, args: string[], env: Record<string, string> = {}) {
 }
 const SERVE = ["--host", "100.64.0.7", "--port", "18790"];
 const exec = (extra = "") => `ExecStart=${BUN} ${ROOT}/bin/piayn.ts serve --supervise --host 100.64.0.7 --port 18790${extra}`;
+
+test("(Stage 7.8d, D409) the wait's look interval: PIAYN_SERVICE_LOOK_MS only under PIAYN_STUB=1, a whole positive number", () => {
+  expect(SERVICE_LOOK_MS).toBe(250);
+  expect(serviceLookMs({ PIAYN_SERVICE_LOOK_MS: "50" })).toBe(250); // a real install never reads it
+  expect(serviceLookMs({ PIAYN_SERVICE_LOOK_MS: "50", PIAYN_STUB: "true" })).toBe(250);
+  expect(serviceLookMs({ PIAYN_SERVICE_LOOK_MS: "50", PIAYN_STUB: "1" })).toBe(50);
+  for (const v of ["0", "-5", "1.5", "x", ""]) expect(serviceLookMs({ PIAYN_SERVICE_LOOK_MS: v, PIAYN_STUB: "1" })).toBe(250);
+  expect(SERVICE_ENV as readonly string[]).not.toContain("PIAYN_SERVICE_LOOK_MS"); // (never copied into the unit)
+});
 
 describe("lockHolder (Stage 6.7h): who holds a home's lock, from /proc/locks, never trying the lock", () => {
   test("free, held by this process, gone; a file it may not even open (it is never opened: a try of the lock could make a starting server exit 3)", () => {

@@ -19,6 +19,14 @@ export type HeadTarget = { fs: FsCall; root: string; cwd?: string };
 
 /** How long a head read is reused: the SSE hub asks on every view change (every 80 ms while a run streams). */
 export const HEAD_FRESH_MS = 2_000;
+/**
+ * (Stage 7.8d, D409) How long a head read is reused by this server: HEAD_FRESH_MS, or PIAYN_HEAD_FRESH_MS (a whole number
+ * of ms) for a stub server only (tests; `stub`: PIAYN_STUB=1) — a real server never reads the variable.
+ */
+export function headFreshMs(stub: boolean, env: Record<string, string | undefined> = process.env): number {
+  const v = Number(env.PIAYN_HEAD_FRESH_MS);
+  return stub && Number.isInteger(v) && v > 0 ? v : HEAD_FRESH_MS;
+}
 /** How long a view waits for a head (/state, the SSE hub's first state): a cold or busy helper pool must not hold up
  * opening a session; a head that comes later reaches the browser with the next SSE state. */
 export const HEAD_WAIT_MS = 500;
@@ -93,16 +101,16 @@ export async function headWithin(p: Promise<Head | undefined>, ms = HEAD_WAIT_MS
 
 type Entry = { at: number; done: boolean; head: Promise<Head | undefined> };
 /**
- * Heads per folder key, fresh for HEAD_FRESH_MS from when the read finished; a read under way is shared however long it
+ * Heads per folder key, fresh for `freshMs` (HEAD_FRESH_MS) from when the read finished; a read under way is shared however long it
  * takes (a slow helper pool must not collect a new read on every ask, nor let an older read land after a newer one).
  */
 export class HeadCache {
   private heads = new Map<string, Entry>();
-  constructor(private now: () => number = Date.now, private read: (o: HeadTarget) => Promise<Head | undefined> = headOf) {}
+  constructor(private now: () => number = Date.now, private read: (o: HeadTarget) => Promise<Head | undefined> = headOf, private freshMs = HEAD_FRESH_MS) {}
 
   get(key: string, o: HeadTarget): Promise<Head | undefined> {
     const kept = this.heads.get(key), now = this.now();
-    if (kept && (!kept.done || now - kept.at < HEAD_FRESH_MS)) return kept.head;
+    if (kept && (!kept.done || now - kept.at < this.freshMs)) return kept.head;
     const entry: Entry = { at: now, done: false, head: this.read(o).catch(() => undefined) };
     this.heads.delete(key);
     this.heads.set(key, entry);
