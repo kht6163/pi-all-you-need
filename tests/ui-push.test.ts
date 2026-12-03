@@ -8,7 +8,7 @@
 // Run: bun test tests/ui-push.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -222,7 +222,7 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
     h.sub(false); menu.hidden = true; h.on(false); h.on(true);
     expect(items[2].hidden).toBe(true);
     // the hook in Settings > Extensions' takeExtensions, as spend's
-    expect(fnBody(app, "takeExtensions")).toContain('if (!event && typeof pushFromExtList === "function") pushFromExtList(body);');
+    expect(between(app, "extListTaken: (body) => {")).toContain('if (typeof pushFromExtList === "function") pushFromExtList(body);'); // (Stage 8.2b: the React tab's GET or save answer, app.d/extensions.js lends it)
     expect(fnBody(app, "takePushOn")).toContain("pushOn = on;\n  pushMenuFollow();");
     // the session menu's placement shared with openMenu
     expect(fnBody(app, "openMenu")).toContain("placeMenu(m, btn);");

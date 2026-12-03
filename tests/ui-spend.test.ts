@@ -9,7 +9,7 @@
 // no inline style. Browser-less (tests/e2e.d/spend.ts runs it in Chrome). Run: bun test tests/ui-spend.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -238,7 +238,7 @@ describe("the page", () => {
     // the switch: the tab and the dialog load again; off: a way to Settings > Extensions
     expect(fnBody(app, "takeSpendSwitch")).toContain('e.id === "spend"');
     // Settings > Extensions' own list (a GET or a save's answer; not an event: those come to onSpendSwitch) reaches it (Stage 3.5n)
-    expect(fnBody(app, "takeExtensions")).toContain('if (!event && typeof spendFromExtList === "function") spendFromExtList(body);');
+    expect(between(app, "extListTaken: (body) => {")).toContain('if (typeof spendFromExtList === "function") spendFromExtList(body);'); // (Stage 8.2b: the React tab's GET or save answer, app.d/extensions.js lends it)
     expect(fnBody(app, "spendOffNodes")).toContain('openExtension("spend")'); // (Stage 3.7w: its card in view, as MCP's)
     // a refresh only while it can fetch (a 409 from the page would be a console error)
     expect(fnBody(app, "spendPricesCard")).toContain("b.disabled = ssp.busy || !sv.canRefresh;");

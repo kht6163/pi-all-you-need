@@ -100,7 +100,6 @@ window.__piayn = Object.freeze({
   get dcSignedOut() { return dcSignedOut; },
   get dcTimers() { return dcTimers; },
   // app.d/extensions.js
-  get extBusy() { return extBusy; },
   get extSwitchesLoad() { return extSwitchesLoad; },
   get openExtension() { return openExtension; },
   // app.d/files.js

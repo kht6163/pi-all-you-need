@@ -265,9 +265,9 @@ if (!CHROME) {
     expect(await page.eval(`(() => { const n = window.e2eExt.n; window.e2eExt.n = 0; return n; })()`)).toBe(0);
     // the stream reconnects (EventSource's own open): an event sent while it was down is not replayed, so the tab loads
     // again, one GET of its own, and a card left stale (made stale here by hand) follows the server
-    await page.eval(`(() => { extList = extList.map((r) => (r.id === "context-files" ? { ...r, on: true } : r)); renderExtensions(); })()`);
+    await page.eval(`(() => { const s = PiaynBridge.provided.extensions; s.setState({ list: s.getState().list.map((r) => (r.id === "context-files" ? { ...r, on: true } : r)) }); })()`);
     expect(await page.eval(checked)).toBe("on");
-    await page.eval(`events.dispatchEvent(new Event("open"))`);
+    await page.eval(`__piayn.events.dispatchEvent(new Event("open"))`);
     await page.until(`${checked} === "off"`, "the tab loads again when its stream opens");
     expect(await page.eval(`(() => { const n = window.e2eExt.n; window.fetch = window.e2eExt.orig; return n; })()`)).toBe(1);
     expect(await page.eval(server)).toBe(false);

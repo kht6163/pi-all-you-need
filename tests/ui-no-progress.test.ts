@@ -26,8 +26,12 @@ describe("app.d/no-progress.js", () => {
   test("its card: made once before the extensions list (not in it), on the tab's showing; a language switch writes it again", () => {
     expect(hooks(frag, "settingsTab")).toEqual([{ fn: '(tab) => { if (tab === "extensions") { npCard(); npRender(); void npLoad(); } }', order: 11 }]);
     expect(hooks(frag, "relocalize")).toEqual([{ fn: '() => { if ($("np-card")) npRender(); }', order: 181 }]);
+    // (Stage 8.2b) the tab (React) draws the empty #np-card before #se-list; this fragment fills it once, also when the
+    // pane is first drawn (its chunk comes after the hook): tests/web-extensions.test.tsx draws it
     const card = fnBody(app, "npCard");
-    for (const s of ['if (card) return card;', 'card.id = "np-card";', 'card.setAttribute("aria-labelledby", "np-title");', '$("se-list").before(card);', 'msg.setAttribute("role", "status");']) expect([s, card.includes(s)]).toEqual([s, true]);
+    for (const s of ['const card = $("np-card");', 'if (!card || card.firstChild) return card;', 'msg.setAttribute("role", "status");']) expect([s, card.includes(s)]).toEqual([s, true]);
+    expect(frag).toContain("window.PiaynBridge.legacy.extensionsDrawn = npRender;");
+    expect(fnBody(app, "npRender")).toContain("const card = npCard();");
     // the rows: the stall watch's time (the old key, sb-stall), the quiet limit (bg-quiet); the focus and an open listbox kept
     const render = fnBody(app, "npRender");
     for (const s of ['npRow("sb-stall", t("np.agents"), t("np.agentsHint"), np.stall, ', 'npRow("bg-quiet", t("np.bg"), t("np.bgHint"), np.quiet, ', 'const keep = keepFocus(card, "uiKey");', "const taken = mcpListboxTake(card);", "mcpListboxKeep(taken, card);"]) expect([s, render.includes(s)]).toEqual([s, true]);

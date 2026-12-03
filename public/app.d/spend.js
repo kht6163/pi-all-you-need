@@ -681,7 +681,7 @@ function takeSpendSwitch(body) {
 }
 let spendSwitchSeq = 0; // (an event, a newer GET or the Extensions tab's list leaves out a GET's late answer)
 /**
- * The list Settings > Extensions took (its GET or a save's answer, newer by rev: extensions.js takeExtensions; Stage 3.5n):
+ * The list Settings > Extensions took (its GET or a save's answer, newer by rev: web/features/extensions store.ts take, through extListTaken; Stage 3.5n):
  * the switch follows it, and a GET of this fragment still in flight is left out.
  */
 function spendFromExtList(body) {

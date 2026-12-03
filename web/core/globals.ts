@@ -33,6 +33,14 @@ export type Legacy = {
   currentProjectId?: () => string;
   /** app.js's afterProviderChange: the model lists and the setup bar follow a provider change. */
   afterProviderChange?: () => void;
+  /** (Stage 8.2b) app.d/extensions.js extSwitches(): GET /api/extensions, shared while one is under way. */
+  extSwitches?: () => Promise<unknown>;
+  /** (Stage 8.2b) App.emit("extCard", row, card): a vanilla feature adds its own setting to a switch's card. */
+  extCard?: (row: unknown, card: Element) => void;
+  /** (Stage 8.2b) A GET or save answer of /api/extensions taken: the vanilla features that read their switch from it. */
+  extListTaken?: (body: unknown) => void;
+  /** (Stage 8.2b) Settings > Extensions' pane is drawn: app.d/no-progress.js fills its card (#np-card). */
+  extensionsDrawn?: () => void;
   [k: string]: unknown;
 };
 

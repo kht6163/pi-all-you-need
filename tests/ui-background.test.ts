@@ -91,7 +91,7 @@ describe("app.d/background.js", () => {
     expect(fnBody(app, "fillBgCard")).toContain('if (n.classList.contains("bg-group")) {');
     expect(fnBody(app, "fillBgCard")).toContain("fillItem(n.lastElementChild, item);");
     // Settings > Extensions lets a feature add its own setting to its card
-    expect(app).toContain(`App.emit("extCard", row, card);`);
+    expect(app).toContain(`extCard: (row, card) => App.emit("extCard", row, card),`); // (Stage 8.2b: the React card calls it, tests/web-extensions.test.tsx)
   });
 
   test("server strings go in as text only", () => {

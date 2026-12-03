@@ -6,21 +6,19 @@
 // and background tasks, stopped once they printed nothing that long (data/background.json quietMinutes, GET/POST
 // /api/background, src/features/background.ts; 0: never). Their files, routes and error codes stay as they were: only
 // the screen is one card (they were the subagents' and the background switch's cards' own settings), and both rows show
-// whatever their switches say (each time is kept apart from its switch). The card stands before #se-list, which
-// renderExtensions draws again (this card is not in it): made once (hook settingsTab), both times read again each time
-// the tab shows (answers taken in the order asked: an older read never undoes a save); a language switch writes it again.
+// whatever their switches say (each time is kept apart from its switch). The card stands before #se-list: since Stage
+// 8.2b the tab (React, web/features/extensions) draws it as an empty <section id="np-card"> this fragment fills once
+// (hook settingsTab, and when the pane is first drawn: PiaynBridge.legacy.extensionsDrawn), both times read again each
+// time the tab shows (answers taken in the order asked: an older read never undoes a save); a language switch writes it again.
 const { stallChoices } = window.PiaynLib;
 // { stall, quiet: the times in minutes (null: not read yet), busy: a save under way, msg: the card's line {fn, kind} or null, seq: the newest request }
 const np = { stall: null, quiet: null, busy: false, msg: null, seq: 0 };
 /** A time's name: never (0), whole hours, else minutes. */
 function npSpan(m) { return m === 0 ? t("np.never") : m % 60 === 0 ? t("np.hours", { count: m / 60 }) : t("np.minutes", { count: m }); }
-/** The card, made once, before the extensions list. */
+/** The card before the extensions list (the tab's empty #np-card, filled once); null before the tab's pane is drawn. */
 function npCard() {
-  let card = $("np-card");
-  if (card) return card;
-  card = el("section", "card st-card se-card np-card");
-  card.id = "np-card";
-  card.setAttribute("aria-labelledby", "np-title");
+  const card = $("np-card");
+  if (!card || card.firstChild) return card;
   const h = el("h3", "card-title");
   h.id = "np-title";
   const rows = el("div", "np-rows");
@@ -30,7 +28,6 @@ function npCard() {
   msg.setAttribute("role", "status");
   msg.hidden = true;
   card.append(h, el("p", "field-hint np-lede"), rows, msg);
-  $("se-list").before(card);
   return card;
 }
 /** One row: its name, its listbox of times (the saved one among them; "…" until read), what it does. */
@@ -43,7 +40,7 @@ function npRow(key, label, hint, value, minutes, save) {
 }
 /** Draws the card's texts and rows again (the focus and an open listbox kept). */
 function npRender() {
-  const card = $("np-card");
+  const card = npCard();
   if (!card) return;
   card.querySelector("#np-title").textContent = t("np.title");
   card.querySelector(".np-lede").textContent = t("np.lede");
@@ -93,4 +90,5 @@ function npSaveQuiet(n) {
   return npSave("/api/background", { quietMinutes: n }, (r) => { if (Number.isSafeInteger(r.quietMinutes)) np.quiet = r.quietMinutes; });
 }
 App.on("settingsTab", (tab) => { if (tab === "extensions") { npCard(); npRender(); void npLoad(); } }, 11); // (Stage 5.6d) the card, its times read again
+window.PiaynBridge.legacy.extensionsDrawn = npRender; // (Stage 8.2b) the tab's pane first drawn (its chunk came after the hook): the card filled
 App.on("relocalize", () => { if ($("np-card")) npRender(); }, 181);

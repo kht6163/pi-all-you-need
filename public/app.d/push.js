@@ -421,7 +421,7 @@ function takePushSwitch(body) {
   const x = body && Array.isArray(body.extensions) ? body.extensions.find((e) => e && e.id === "push") : null;
   if (x) takePushOn(x.on);
 }
-/** (Stage 3.7w) Settings > Extensions' own list (a GET or a save's answer, takeExtensions; events come to onPushSwitch): the switch from it, and a GET of ours in flight is left out. */
+/** (Stage 3.7w) Settings > Extensions' own list (a GET or a save's answer, store.ts take through extListTaken; events come to onPushSwitch): the switch from it, and a GET of ours in flight is left out. */
 function pushFromExtList(body) {
   pushSwitchSeq++;
   takePushSwitch(body);

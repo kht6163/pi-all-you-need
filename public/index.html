@@ -440,14 +440,8 @@
           </div>
         </section>
         <!-- Extensions (Stage 3.1a): the on/off switches of optional features (GET / POST /api/extensions); one card per
-             switch, built by app.d/extensions.js -->
-        <section id="st-extensions" class="st-pane" role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="settings.extensions.lede"></p>
-            <div id="se-list" class="se-list"></div>
-            <p id="se-msg" class="pv-meta" role="status" hidden></p>
-          </div>
-        </section>
+             switch, drawn by React (web/features/extensions, Stage 8.2b) -->
+        <section id="st-extensions" class="st-pane" role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden></section>
         <!-- MCP (Stage 3.7h, D142): the MCP servers (GET / POST / DELETE /api/mcp[/<id>[/<verb>]], src/features/mcp.ts) in
              a global or a project's view (#smc-scope, a listbox), the banners (switch off, an unsafe project, an outside
              change to accept, an unusable file), the runtimes, the add card (#smc-add: paste and parse, or one command

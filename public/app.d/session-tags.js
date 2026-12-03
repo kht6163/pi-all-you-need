@@ -183,7 +183,7 @@ function takeTagSwitch(body) {
   renderSessions();
   if (was !== null && !$("app").hidden) refreshSessions().catch(() => {});
 }
-/** The list Settings > Extensions took (extensions.js takeExtensions): the switch follows it; a GET of ours in flight is left out. */
+/** The list Settings > Extensions took (web/features/extensions store.ts take, through extListTaken): the switch follows it; a GET of ours in flight is left out. */
 function tagsFromExtList(body) {
   tagSwitchSeq++;
   takeTagSwitch(body);

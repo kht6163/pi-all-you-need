@@ -1,7 +1,7 @@
 // Settings > Extensions in the UI (Stage 3.1a): lib.d/extensions.js (the tab before general, its error codes,
 // extensionRows / extensionChoice / extensionNote), the texts in every language, and source checks of index.html (the tab
-// and its panel), app.js (App.settingsPane: selectTab and catchUp load a registered tab) and app.d/extensions.js (its
-// registration lines). Stage 3.2e: extensionRev / extensionNewer (a restarted server's lower revisions under another
+// and its panel), app.js (App.settingsPane: selectTab and catchUp load a registered tab) and app.d/extensions.js (what
+// the vanilla page keeps since the tab is React's, Stage 8.2b: tests/web-extensions.test.tsx draws, loads and saves). Stage 3.2e: extensionRev / extensionNewer (a restarted server's lower revisions under another
 // boot are taken), and the live list (`event: extensions` replaces the list and re-renders the tab, no request; the newest
 // revision stays; a stream that (re)opens reloads the tab when it shows). Browser-less; tests/e2e.test.ts switches one in
 // a real page and sends it an event and a stream open. Stage 3.7k: the phone's settings tab bar (app.d/extensions.js
@@ -12,7 +12,6 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, hooks, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, uiSources, withLocale } from "./helpers/source.ts";
-import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -93,37 +92,6 @@ describe("Settings > Extensions: a group's card (GitHub)", () => {
     expect(missingKeys(["ext.group.github.title", "ext.group.github.desc"])).toEqual([]);
   });
 
-  test("the tab's cards: one GitHub card with a labelled block per switch (its own text, Off / On, default line, extCard); the rest a card each", () => withLocale("en", () => {
-    const app = appSource();
-    const emitted: [string, string, string][] = [];
-    const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-    const env = { el, t: I18N.t, extensionGroups: UI.extensionGroups, extensionNote: UI.extensionNote, extBusy: false,
-      setRadio: (b: FakeEl, on: boolean) => b.setAttribute("aria-checked", String(on)), radioGroup: () => {}, saveExtension: () => {},
-      App: { emit: (name: string, r: any, card: FakeEl) => emitted.push([name, r.id, card.className]) } };
-    const cards: FakeEl[] = new Function(...Object.keys(env), `${["extSwitchBlock", "extGroupCard"].map((n) => `${fnBody(app, n)}\n}\n`).join("")}${fnBody(app, "extCards")} }\nreturn extCards;`)(...Object.values(env))(
-      UI.extensionRows({ extensions: ["memory", "pr-watch", "push", "pr-comment", "mcp"].map((id) => ({ id, on: id === "push", default: false })) }));
-    expect(cards.map((c) => [c.nodeName, c.className, c.dataset.ext ?? c.dataset.extGroup]))
-      .toEqual([["SECTION", "card st-card se-card", "memory"], ["SECTION", "card st-card se-card se-group", "github"], ["SECTION", "card st-card se-card", "mcp"]]);
-    const gh = cards[1]!;
-    expect([gh.attrs["aria-labelledby"], gh.children[0]!.textContent, gh.children[1]!.textContent]).toEqual(["se-g-github", "GitHub", I18N.t("ext.group.github.desc")]);
-    const subs = gh.children.slice(2) as FakeEl[];
-    expect(subs.map((s) => [s.nodeName, s.className, s.dataset.ext, s.attrs.role, s.attrs["aria-labelledby"]]))
-      .toEqual(["pr-watch", "push", "pr-comment"].map((id) => ["DIV", "se-sub", id, "group", `se-h-${id}`]));
-    for (const s of subs) {
-      const id = s.dataset.ext!;
-      const [h, desc, seg, note] = s.children as FakeEl[];
-      // each member's own title and description, byte for byte (the warnings stay where they were), its own switch
-      expect([h!.nodeName, h!.id, h!.textContent, desc!.textContent, seg!.attrs.role, seg!.attrs["aria-labelledby"]])
-        .toEqual(["H4", `se-h-${id}`, I18N.t(`ext.${id}.title`), I18N.t(`ext.${id}.desc`), "radiogroup", `se-h-${id}`]);
-      expect(seg!.children.map((b: any) => [b.dataset.extOpt, b.attrs["aria-checked"]])).toEqual([["off", String(id !== "push")], ["on", String(id === "push")]]);
-      expect(note!.textContent).toBe(UI.extensionNote({ on: id === "push", default: false }));
-    }
-    expect(I18N.t("ext.push.desc")).toContain("--auth off");
-    // the extCard hook once per switch, its block the card a feature adds to (subagents' stalled time, background's limit)
-    expect(emitted).toEqual([["extCard", "memory", "card st-card se-card"], ...["pr-watch", "push", "pr-comment"].map((id) => ["extCard", id, "se-sub"] as [string, string, string]), ["extCard", "mcp", "card st-card se-card"]]);
-    expect(fnBody(app, "renderExtensions")).toContain("extCards(extList)");
-    expect(cssSource()).toContain(".se-sub{ display:flex; flex-direction:column;");
-  }));
 });
 
 describe("Settings > Extensions in the page", () => {
@@ -135,13 +103,11 @@ describe("Settings > Extensions in the page", () => {
     expect(missingFrom(keys, ["settings.extensions", "settings.extensions.lede", "ext.on", "ext.off", "ext.stateOn", "ext.stateOff", "ext.note.default", "ext.note.changed", "ext.loading", "ext.loadFailed", "ext.none", "ext.saveFailed", "ext.savedOn", "ext.savedOff", "ext.context-files.title", "ext.context-files.desc", "err.unknown_extension", "err.bad_extension"])).toEqual([]);
   });
 
-  test("index.html: the tab before general and its panel (lede, list, status line)", () => {
+  test("index.html: the tab before general and its empty panel (React draws it since Stage 8.2b: tests/web-extensions.test.tsx)", () => {
     const html = htmlSource();
     expect(html).toContain('<button id="st-tab-extensions" class="st-tab" type="button" role="tab" data-tab="extensions" aria-controls="st-extensions" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-puzzle"/></svg><span data-i18n="settings.extensions"></span></button>');
     expect(html.indexOf('id="st-tab-extensions"')).toBeLessThan(html.indexOf('id="st-tab-general"'));
-    const pane = html.slice(html.indexOf('<section id="st-extensions"'), html.indexOf('<section id="st-general"'));
-    expect(pane).toContain('role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden');
-    for (const s of ['data-i18n="settings.extensions.lede"', 'id="se-list"', 'id="se-msg" class="pv-meta" role="status" hidden']) expect(pane).toContain(s);
+    expect(html).toContain('<section id="st-extensions" class="st-pane" role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden></section>');
     expect((html.match(/id="i-puzzle"/g) ?? []).length).toBe(1);
   });
 
@@ -152,34 +118,9 @@ describe("Settings > Extensions in the page", () => {
     const reg = between(app, "App.settingsPane = ", "\n};\n");
     expect(reg).toContain("settingsPanes.has(tab) || !SETTINGS_TABS.includes(tab) || !$(`st-tab-${tab}`) || !$(`st-${tab}`)");
     // one registration per tab, on one line at column 0, from the feature's fragment
-    expect([...app.matchAll(/^App\.settingsPane\("([\w-]+)", \{ load: (\w+) \}\);$/gm)].map((m) => [m[1], m[2]])).toContainEqual(["extensions", "loadExtensions"]);
-    expect(publicSource("app.js").indexOf("App.settingsPane(\"extensions\"")).toBeGreaterThan(app.indexOf("// ---- Settings > Extensions"));
-  });
-
-  test("app.d/extensions.js: GET to load, POST the choice, the old value back on a failure, relocalized while shown", () => {
-    const app = appSource();
-    const load = fnBody(app, "loadExtensions");
-    expect(load).toContain("const r = await extSwitches();"); // (Stage 5.3k: the GET a stream's open shares)
-    // a fresh list (not older than the one shown) clears the last save's line (it may contradict a switch changed in
-    // another tab), and the line is hidden
-    expect(load).toContain("if (takeExtensions(r, false)) extMsg = null;");
-    expect(fnBody(app, "renderExtensions")).toContain("setExtMsg(extMsg && extMsg.fn, extMsg && extMsg.kind);");
-    // a load that a save overtook does not overwrite the save's answer
-    expect(load).toContain("if (seq !== extSeq) return;");
-    const save = fnBody(app, "saveExtension");
-    expect(save).toContain('api("/api/extensions", { method: "POST", body: JSON.stringify(extensionChoice(row, on)) })');
-    // a failure puts back the last list the server sent (an event during the save may have changed it); an answer older
-    // than an event seen meanwhile leaves that event's list and shows no saved line
-    expect(save).toContain("extList = extServer;");
-    expect(save).toContain("else { extList = extServer; setExtMsg(null); }");
-    expect(save).not.toContain("prev");
-    // a click on the state shown still POSTs (the card may be stale: changed from another tab)
-    expect(save).toContain("if (extBusy || !row) return;");
-    expect(save).not.toContain("row.on === on");
-    expect(save).toContain("extSeq++;");
-    expect(fnBody(app, "extSwitchBlock")).toContain('radioGroup(seg, (b) => saveExtension(row.id, b.dataset.extOpt === "on"));');
-    expect(hookFns(app, "relocalize")).toContain('() => { if (page === "settings" && settingsTab === "extensions") renderExtensions(); }');
-    expect(cssSource()).toContain(".se-list{ display:flex; flex-direction:column;");
+    expect([...app.matchAll(/^App\.settingsPane\("([\w-]+)", \{ load: (\w+) \}\);$/gm)].map((m) => [m[1], m[2]])).toContainEqual(["memory", "loadMemory"]);
+    // (Stage 8.2b, D417) a React tab is not a registered pane: web/core/settings.tsx loads it on its showing
+    expect(app).not.toContain('App.settingsPane("extensions"');
   });
 
   // (Stage 5.3k, review fe-perf §2 / fe-dup §2) one GET at a stream's open for every switch reader, one parse of an event
@@ -235,32 +176,28 @@ describe("Settings > Extensions in the page", () => {
     expect(css).not.toContain("@media (max-width: 359px){ .st-tab .i{ display:none; } }");
   });
 
-  test("live (3.2e): event: extensions on both streams replaces the list, re-renders the tab, sends no request", () => {
+  test("live (3.2e): event: extensions and a stream's open on both streams go to the React tab's store (8.2b: bridgeCall)", () => {
     const app = appSource();
     // (other features may listen too, e.g. memory's banner (3.2f): the tab's own handler, first, on both streams)
     const reg = sseRegs(app).filter((r) => r.event === "extensions" && r.fn === "onExtensionsEvent");
     expect(reg.map((r) => [r.fn, r.stream])).toEqual([["onExtensionsEvent", "both"]]);
     expect(reg[0]!.order % 10).toBe(3); // (track 3.2e's digit)
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "extensions")[0]).toBe("onExtensionsEvent");
-    const take = fnBody(app, "takeExtensions");
-    expect(take).toContain("if (!extensionNewer(rev, extRev, event)) return false;\n  if (rev) extRev = rev;");
-    expect(take).toContain("extList = extServer = extensionRows(body);");
     const on = fnBody(app, "onExtensionsEvent");
-    // nothing new (its own save's event after the answer, a repeat): nothing re-rendered, the saved line kept
-    expect(on).toContain("if (!takeExtensions(body, true)) return;");
-    // a GET started before the change is left out (the stale-GET guard)
-    expect(on).toContain("extSeq++;");
-    expect(on).toContain('if (page === "settings" && settingsTab === "extensions") renderExtensions();');
+    expect(on).toContain('if (body) bridgeCall("extensionsEvent", body);');
     expect(on).not.toMatch(/\bapi\(|fetch\(|loadExtensions\(/);
-    // the save's answer goes through the same revision check
-    expect(fnBody(app, "saveExtension")).toContain("if (takeExtensions(r, false)) setExtMsg(");
-    // a stream that opens or reconnects (EventSource's own `open`) reloads the tab when it shows: an event sent while it
-    // was down is not replayed
     const open = sseRegs(app).filter((r) => r.event === "open" && r.fn === "onExtensionsStreamOpen");
     expect(open.map((r) => r.stream)).toEqual(["both"]);
     expect(open[0]!.order % 10).toBe(3);
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "open")).toContain("onExtensionsStreamOpen");
-    expect(fnBody(app, "onExtensionsStreamOpen")).toEndWith('{\n  if (page === "settings" && settingsTab === "extensions") loadExtensions();');
+    expect(fnBody(app, "onExtensionsStreamOpen")).toContain('bridgeCall("extensionsStreamOpen");');
+    // what the vanilla page keeps of the tab: openExtension (the card wanted, then the tab), renderExtensions (the cards a
+    // feature added to, drawn again: background's limit), and what the tab borrows
+    expect(fnBody(app, "openExtension")).toMatch(/bridgeCall\("extensionsWant", id\);[^\n]*\n  openSettings\("extensions"\);/);
+    expect(fnBody(app, "renderExtensions")).toContain('bridgeCall("extensionsRedraw");');
+    for (const s of ["extSwitches,", 'extCard: (row, card) => App.emit("extCard", row, card),', "if (typeof spendFromExtList === \"function\") spendFromExtList(body);"]) expect([s, app.includes(s)]).toEqual([s, true]);
+    for (const gone of ["takeExtensions", "extSwitchBlock", "setExtMsg", "let extList"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
+    expect(hookFns(app, "relocalize").some((f) => f.includes("renderExtensions"))).toBe(false);
   });
 
   // Stage 6.5b (D353): the host mode's switch "host-projects" (Stage 4.7c, D220) went from the server in 6.5a; its page

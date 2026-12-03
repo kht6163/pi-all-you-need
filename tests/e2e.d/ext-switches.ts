@@ -87,7 +87,7 @@ export default [
           .toEqual([await tr(page, "ext.group.github.title"), await Promise.all(["pr-watch", "push", "pr-comment"].map(async (id) => [id, await tr(page, `ext.${id}.title`), 2, true])), 0]);
         // push On: push alone saved, the focus on push's chosen option after the render
         await page.eval(`(() => { const b = ${block("push")}.querySelector('[data-ext-opt="on"]'); b.focus(); b.click(); })()`); // (focused, as a tap leaves it)
-        await page.until(`!__piayn.extBusy && ${block("push")}.querySelector('[data-ext-opt="on"]').getAttribute("aria-checked") === "true"`, "push on");
+        await page.until(`!PiaynBridge.provided.extensions.getState().busy && ${block("push")}.querySelector('[data-ext-opt="on"]').getAttribute("aria-checked") === "true"`, "push on");
         const after = await server();
         expect([after.get("pr-watch"), after.get("push"), after.get("pr-comment")]).toEqual([false, true, false]);
         await page.until(`document.activeElement === ${block("push")}.querySelector('[data-ext-opt="on"]')`, "push's On focused");

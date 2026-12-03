@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -106,7 +106,7 @@ describe("app.js seams and app.d/session-tags.js", () => {
     const sse = sseRegs(app).filter((x) => /Tag|tag/.test(x.fn));
     expect(sse.map((x) => [x.event, x.fn, x.stream, x.order])).toEqual([["tags", "onTagsEvent", "both", 143], ["extensions", "onTagSwitch", "both", 123], ["open", "loadTagSwitch", "both", 133]]);
     // Settings > Extensions hands its list over (as spend / push)
-    expect(fnBody(app, "takeExtensions")).toContain('if (!event && typeof tagsFromExtList === "function") tagsFromExtList(body);');
+    expect(between(app, "extListTaken: (body) => {")).toContain('if (typeof tagsFromExtList === "function") tagsFromExtList(body);'); // (Stage 8.2b: the React tab's GET or save answer, app.d/extensions.js lends it)
     // no overlay of its own: the shared #ctx-dialog
     expect(fnBody(app, "editTags")).toContain("openCtxDialog(o);");
     expect(app).not.toMatch(/App\.overlay\("tag/);
