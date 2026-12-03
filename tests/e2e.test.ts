@@ -437,11 +437,11 @@ if (!CHROME) {
     }
   }, T);
 
-  test("fragments (app.d, lib.d, css.d) load, and boot runs after the app.d one", async () => {
+  test("fragments (app.d, css.d) load with the web/lib bundle's PiaynLib, and boot runs after the app.d one", async () => {
     await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
     await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment`, "the app with the fragments");
     const got = await page.eval(`(() => { const f = window.e2eFragment; return { first: f.fetches[0], lib: f.lib, app: f.app, css: getComputedStyle(document.documentElement).getPropertyValue("--e2e-fragment").trim() }; })()`);
-    expect(got).toEqual({ first: "/api/me", lib: "lib.d", app: "function", css: '"css.d"' });
+    expect(got).toEqual({ first: "/api/me", lib: "function", app: "function", css: '"css.d"' });
     expect(await page.eval(`document.querySelector("#new span").textContent`)).toBe("새 세션"); // the app itself still boots (its own origin: ko)
     // no session yet: the list's own feed is open, its first `sessions` event ran the fragment's handlers for it
     await page.until(`window.e2eFragment.sse.length >= 2`, "the list feed's first event");

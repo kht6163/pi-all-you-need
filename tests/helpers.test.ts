@@ -1232,7 +1232,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     const sums = shares.map((s) => s.reduce((t, f) => t + (E2E_WEIGHTS[e2eModuleName(f)] ?? E2E_WEIGHT_NEW), 0));
     expect(Math.max(...sums) - Math.min(...sums)).toBeLessThanOrEqual(Math.max(...Object.values(E2E_WEIGHTS)));
     expect(e2eWeights("tests/e2e-1.test.ts:\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: one [1.20s]\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: two [349.60ms]\n(fail) browser e2e modules (file 1 of 3, headless Chrome) > ask: x [9.00s]\n(pass) browser e2e (headless Chrome) > a step [5.00s]\n(pass) browser e2e modules (file 2 of 3, headless Chrome) > all-designs: x [10.00ms]\n")).toEqual({ "all-designs": 100, pip: 1500 });
-    expect(Object.keys(E2E_FRAGMENTS).sort()).toEqual(["app.d/zz-e2e.js", "css.d/zz-e2e.css", "lib.d/zz-e2e.js"]);
+    expect(Object.keys(E2E_FRAGMENTS).sort()).toEqual(["app.d/zz-e2e.js", "css.d/zz-e2e.css"]); // (Stage 8.1f: lib.js is web/lib built, no lib.d read)
   });
 
   test("loadE2ESteps: byte order, README and other names skipped, serverEnv merged; a bad module throws naming its file", () => {

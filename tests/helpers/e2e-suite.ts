@@ -77,18 +77,19 @@ export function e2eShare<T>(mods: T[], n: number, files = E2E_FILES, weights: Re
 export const e2eModuleName = (m: unknown): string => String(typeof m === "string" ? m : (m as { file: string }).file).replace(/\.ts$/, "");
 
 /**
- * The fragments the fragment server's copy of public/ gets, one in each directory (fragment rules: public/app.d/README.md;
+ * The fragments the fragment server's copy of public/ gets, one in app.d and css.d (fragment rules: public/app.d/README.md;
  * the steps of tests/e2e.test.ts check them, and the modules see them: a composer text that starts with "!" is taken by
  * the submit handler). The app.d one wraps fetch at load: boot's first request (/api/me) goes through it only when boot
- * starts after the whole script has run.
+ * starts after the whole script has run. (Stage 8.1f) lib.js is web/lib built from the checkout, no lib.d: the app.d one
+ * adds the lib's command entry itself, and names the page's PiaynLib (the web/lib bundle's: registerCommand a function).
  */
 export const E2E_FRAGMENTS: Record<string, string> = {
-  "lib.d/zz-e2e.js": '"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { e2eLib: () => "lib.d" });\n  api.registerCommand({ name: "e2e-cmd", args: true, session: true });\n})(typeof window !== "undefined" ? window : globalThis);\n',
   "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
     + "const e2eRan = [];\n"
     + "const e2eSse = [];\n"
     + "const e2eClosed = [];\n"
-    + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp, ran: e2eRan, sse: e2eSse, closed: e2eClosed };\n"
+    + 'window.PiaynLib.registerCommand({ name: "e2e-cmd", args: true, session: true });\n'
+    + "window.e2eFragment = { fetches: e2eFetches, lib: typeof window.PiaynLib.registerCommand, app: typeof showApp, ran: e2eRan, sse: e2eSse, closed: e2eClosed };\n"
     // (Stage 3.0r: handlers of the streams' `sessions` event, which each stream sends first when it opens: one on both
     // streams says which it ran on, one on each stream alone runs right after it there)
     + 'App.onSse("sessions", (ev) => e2eSse.push(ev.target === events ? "session" : ev.target === listEvents ? "list" : "?"), { stream: "both", order: 15 });\n'
@@ -106,7 +107,7 @@ export const E2E_FRAGMENTS: Record<string, string> = {
     // (Stage 3.0s: an overlay of the fragment's own, closed on the occasions it names: the login form (after the
     // launcher, at 45), a hash change, an overlay opening; it records the hash and whether the launcher is closed)
     + 'App.overlay("e2e", { close: () => e2eClosed.push(`${location.hash}:${document.getElementById("launcher").hidden}`), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });\n'
-    // (Stage 3.2b: a slash command of the fragment's own: its entry from the lib.d fragment, its runner here)
+    // (Stage 3.2b: a slash command of the fragment's own: its entry above, its runner here)
     + 'App.command("e2e-cmd", (arg, sid) => { e2eRan.push(`cmd:${arg}:${sid}`); });\n',
   "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
 };

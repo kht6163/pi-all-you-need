@@ -1,0 +1,118 @@
+// The page's helpers without page side effects (Stage 8.1f: public/lib.js and public/lib.d/*.js as TypeScript). Every
+// module is one install(root) that adds to the export object PiaynLib, as the old classic scripts did: core.ts first
+// (it makes the object and sets root.PiaynLib), then the feature modules in the byte order of their file names (the
+// order src/static.ts served lib.d in). A new module is one import line and one list line here, in that order
+// (tests/web-lib.test.ts checks that every file of this folder is listed, in order).
+// Built two ways: the vanilla page gets a classic IIFE bundle of this file in lib.js's place (it reads window.PiaynLib
+// on load), the React code imports it as ESM. On a page where the IIFE ran first, importing this returns that object
+// instead of making a second one (one set of registries, one layerStack per page).
+import { install as core } from "./core";
+import { install as agentDefs } from "./agent-defs";
+import { install as allDesigns } from "./all-designs";
+import { install as ask } from "./ask";
+import { install as auxStreams } from "./aux-streams";
+import { install as background } from "./background";
+import { install as branch } from "./branch";
+import { install as cleanup } from "./cleanup";
+import { install as contextPanel } from "./context-panel";
+import { install as designSystem } from "./design-system";
+import { install as design } from "./design";
+import { install as deviceCache } from "./device-cache";
+import { install as endpoints } from "./endpoints";
+import { install as extensions } from "./extensions";
+import { install as files } from "./files";
+import { install as held } from "./held";
+import { install as incoming } from "./incoming";
+import { install as limits } from "./limits";
+import { install as lsp } from "./lsp";
+import { install as math } from "./math";
+import { install as mcp } from "./mcp";
+import { install as memory } from "./memory";
+import { install as panels } from "./panels";
+import { install as peek } from "./peek";
+import { install as pip } from "./pip";
+import { install as prComment } from "./pr-comment";
+import { install as prWatch } from "./pr-watch";
+import { install as priority } from "./priority";
+import { install as progress } from "./progress";
+import { install as push } from "./push";
+import { install as quoteReply } from "./quote-reply";
+import { install as reportView } from "./report-view";
+import { install as running } from "./running";
+import { install as schedules } from "./schedules";
+import { install as sendId } from "./send-id";
+import { install as sendOther } from "./send-other";
+import { install as sessionTags } from "./session-tags";
+import { install as sessionTree } from "./session-tree";
+import { install as shell } from "./shell";
+import { install as spend } from "./spend";
+import { install as ssh } from "./ssh";
+import { install as streamWatch } from "./stream-watch";
+import { install as subagentModels } from "./subagent-models";
+import { install as subagentsBoard } from "./subagents-board";
+import { install as subagents } from "./subagents";
+import { install as teams } from "./teams";
+import { install as thinkChip } from "./think-chip";
+import { install as webhooks } from "./webhooks";
+import { install as workflows } from "./workflows";
+
+const FEATURES: ((root: any) => void)[] = [
+  agentDefs,
+  allDesigns,
+  ask,
+  auxStreams,
+  background,
+  branch,
+  cleanup,
+  contextPanel,
+  designSystem,
+  design,
+  deviceCache,
+  endpoints,
+  extensions,
+  files,
+  held,
+  incoming,
+  limits,
+  lsp,
+  math,
+  mcp,
+  memory,
+  panels,
+  peek,
+  pip,
+  prComment,
+  prWatch,
+  priority,
+  progress,
+  push,
+  quoteReply,
+  reportView,
+  running,
+  schedules,
+  sendId,
+  sendOther,
+  sessionTags,
+  sessionTree,
+  shell,
+  spend,
+  ssh,
+  streamWatch,
+  subagentModels,
+  subagentsBoard,
+  subagents,
+  teams,
+  thinkChip,
+  webhooks,
+  workflows,
+];
+
+const root: any = typeof window !== "undefined" ? window : globalThis;
+function make(): any {
+  const api = core(root);
+  for (const install of FEATURES) install(root);
+  return api;
+}
+/** The helpers (globalThis.PiaynLib). */
+export const PiaynLib: any = root.PiaynLib || make();
+export default PiaynLib;

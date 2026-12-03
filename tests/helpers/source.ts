@@ -3,7 +3,7 @@
 // (Stage 3.0h, assetBody: public/app.d, lib.d, css.d), every other file as is; index.html is the template, before its
 // {{NAME_EXT}} placeholders are filled. A script's as written: the server prints it without whitespace and comments
 // (Stage 5.7t1, src/static.ts minifyScript). tests/helpers.test.ts checks that the text is what the server serves.
-// loadLib() runs lib.js with its fragments, as the page does, for the tests that call PiaynLib.
+// loadLib() loads the page's helpers (web/lib, Stage 8.1f) for the tests that call PiaynLib.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetBody, fragmentFiles, placeholder, STATIC_ASSETS } from "../../src/static.ts";
@@ -19,12 +19,16 @@ export function publicSource(name: string): string {
   return s;
 }
 /**
- * Runs public/lib.js, then its public/lib.d fragments in served order (each fragment is an IIFE that adds to PiaynLib),
- * and returns globalThis.PiaynLib. Once per test file (require's cache): a second call returns the same object. The
- * i18n runtime is the caller's to load first when the texts matter (see tests/unit-ui-lib.test.ts). `publicDir`: another
- * copy of public/ (tests/fragments.test.ts).
+ * Loads web/lib/index.ts (Stage 8.1f: lib.js and its lib.d fragments as TypeScript, installed in the old order on
+ * globalThis.PiaynLib) and returns globalThis.PiaynLib. Once per test file (require's cache): a second call returns the
+ * same object. The i18n runtime is the caller's to load first when the texts matter (see tests/unit-ui-lib.test.ts).
+ * `publicDir`: another copy of public/ whose lib.js and lib.d fragments are run as classic scripts (tests/fragments.test.ts).
  */
-export function loadLib(publicDir = PUBLIC): any {
+export function loadLib(publicDir?: string): any {
+  if (publicDir === undefined) {
+    require(join(ROOT, "web", "lib", "index.ts"));
+    return (globalThis as any).PiaynLib;
+  }
   require(join(publicDir, "lib.js"));
   for (const f of fragmentFiles(publicDir, "lib.js")) require(join(publicDir, f));
   return (globalThis as any).PiaynLib;
