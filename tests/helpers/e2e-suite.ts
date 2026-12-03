@@ -23,22 +23,24 @@ export const E2E_FILES = 3;
  * since then pip, background and mcp, 48 s against 29 and 35). A module not listed weighs E2E_WEIGHT_NEW. Refresh it
  * with tests/timings.json (docs/testing-ops.md §1): `bun test --parallel tests/e2e > /tmp/e2e.log 2>&1`, then
  * `e2eWeights(<that text>)` (the steps of a failed run are not a module's time: use a run with no failure). A new
- * module adds its own line at the end (measured alone) until the next refresh. Refreshed in Stage 7.8j: the mean of
- * three full runs after wave 7.8's faster stub (6.9l's weights had pip 11.6 s and phone-keyboard 19.7 s).
+ * module adds its own line at the end (measured alone) until the next refresh. Refreshed in Stage 7.9j: the mean of
+ * three full runs after wave 7.9 (7.8j had refreshed it after wave 7.8's faster stub; 6.9l's weights had pip 11.6 s
+ * and phone-keyboard 19.7 s).
  */
 export const E2E_WEIGHTS: Record<string, number> = {
-  "activity-fold": 1900, "agent-defs": 1600, "agent-models-tab": 500, "all-designs": 700, "archify-card": 5900,
-  ask: 2100, attachments: 700, "aux-streams": 400, background: 8600, cleanup: 700, "composer-send": 1300,
-  "context-panel": 600, "core-menus": 1000, design: 2300, "design-archify": 3100, "design-phone": 500,
-  "design-system": 1800, "design-tool": 3800, "device-cache": 3800, endpoints: 400, "ext-switches": 400, files: 900,
+  "activity-fold": 1900, "agent-defs": 700, "agent-models-tab": 1800, "all-designs": 700, "archify-card": 6700,
+  ask: 800, attachments: 700, "aux-streams": 400, background: 8600, cleanup: 500, "composer-send": 900,
+  "context-panel": 500, "core-menus": 1100, design: 2300, "design-archify": 2400, "design-phone": 500,
+  "design-system": 2400, "design-tool": 3500, "device-cache": 4200, endpoints: 300, "ext-switches": 500, files: 900,
   "find-empty": 300, "fork-menu": 700, "group-fold": 100, header: 200, held: 500, "home-menu": 200,
-  "html-preview": 1200, incoming: 500, "lang-load": 600, limits: 400, "log-visibility": 4300, mcp: 4900,
-  "mcp-remote": 2700, "memory-call": 800, "new-busy": 1400, "no-progress": 200, "page-scroll": 2200, peek: 1900,
-  "phone-keyboard": 13800, pip: 10500, "pr-comment": 400, "pr-watch": 600, priority: 900, progress: 1100, push: 800,
-  "queue-modes": 2600, "queue-phone": 900, "quote-reply": 2800, render: 900, "run-failure": 4500, "running-now": 1100,
-  schedules: 2100, "session-ctx": 1500, "session-gone": 800, "session-tags": 600, "sidebar-tree": 200, spend: 1600,
-  ssh: 1500, "ssh-warm": 400, "stream-park": 200, "stream-watch": 1800, subagents: 2900, "subagents-board": 1200,
-  teams: 2500, thinking: 300, "touch-targets": 300, webhooks: 400, workflow: 500, "worktree-later": 600,
+  "html-preview": 1100, incoming: 500, "lang-load": 600, limits: 400, "log-visibility": 4300, mcp: 5000,
+  "mcp-remote": 2700, "memory-call": 900, "new-busy": 1400, "no-progress": 100, "page-scroll": 2200, peek: 2000,
+  "phone-keyboard": 13900, pip: 11700, "pr-comment": 400, "pr-watch": 600, priority: 800, progress: 1100, push: 1000,
+  "queue-modes": 2700, "queue-phone": 1000, "quote-reply": 2800, render: 1000, "run-failure": 4500,
+  "running-now": 1100, schedules: 1600, "session-ctx": 1600, "session-gone": 900, "session-tags": 500,
+  "sidebar-tree": 200, spend: 1500, ssh: 1400, "ssh-warm": 400, "stream-park": 200, "stream-watch": 1800,
+  subagents: 2900, "subagents-board": 1000, teams: 2000, thinking: 200, "touch-targets": 300, webhooks: 400,
+  workflow: 500, "worktree-later": 600,
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;
