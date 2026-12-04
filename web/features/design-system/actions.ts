@@ -7,13 +7,11 @@
 import { api } from "../../core/api.ts";
 import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { bump, dss, dssLoad, memOf, newEdit, setSysState, stateOf, type Edit, type Plan, type Resync } from "./store.ts";
+import { bump, canvas, dss, dssLoad, memOf, newEdit, setSysState, stateOf, type Edit, type Plan, type Resync } from "./store.ts";
 
 type Lent = {
   notice?: (msg: string | (() => string), kind?: string) => void;
   putInComposer?: (sid: string, o: { text: string }) => void;
-  dsnClose?: (refocus: boolean) => void;
-  dsnRender?: () => void;
   currentSession?: () => string;
 };
 export const L = () => legacy() as Lent;
@@ -46,7 +44,7 @@ export function dirtyOf(ed: Edit): Set<string> {
 export function scan(sid: string): void {
   if (L().currentSession?.() !== sid) return;
   L().putInComposer?.(sid, { text: t("design.sys.scan.prompt") });
-  if (phone()) L().dsnClose?.(false);
+  if (phone()) canvas.close(false);
 }
 
 // ---- the fields
@@ -243,7 +241,7 @@ export async function save(sid: string): Promise<void> {
       m.edit = null;
       setSysState(sid, null);
       L().notice?.(() => t("design.sys.none"), "info");
-      L().dsnRender?.();
+      canvas.render();
     } else if (now) {
       const dropped = L2.designEditRebase(ed, now);
       ed.bad.clear();
@@ -263,7 +261,7 @@ export async function save(sid: string): Promise<void> {
   }
   L().notice?.(() => t("design.sys.edit.saved", { count: edits.length + ops.length }) + (ops.some((o: { op: string }) => o.op !== "add") ? ` ${t("design.sys.edit.savedNames")}` : ""), "info");
   bump();
-  L().dsnRender?.();
+  canvas.render();
 }
 
 // ---- Resync (Stage 4.7t, D232)

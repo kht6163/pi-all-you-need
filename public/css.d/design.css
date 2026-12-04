@@ -1,4 +1,4 @@
-/* ---- design mode's canvas (Stage 4.0b, D189; app.d/design.js). From 900 px the main column is chat | grip | canvas
+/* ---- design mode's canvas (Stage 4.0b, D189; web/features/design). From 900 px the main column is chat | grip | canvas
    (a grid: the top bar over all three, the chat's parts in the first column); below, the canvas covers the chat. The
    split and a frame's scale are whole percents in data attributes, one rule per step (the app's CSP: no inline style). */
 .dsn[hidden], .dsn-grip[hidden]{ display:none; }

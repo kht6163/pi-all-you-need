@@ -30,10 +30,8 @@ window.PiaynBridge = (() => {
     extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
     // (Stage 8.2i) Settings > Agent definitions: app.d/mcp-listbox.js's listbox button for its pickers, its @ cache dropped on a save
     mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),
-    // (Stage 8.3j) all designs: a row opens its session's canvas (app.d/design.js)
-    openDesign: (sid, want) => openDesign(sid, want),
-    // (Stage 8.3k) the design canvas's System view: the canvas drawn again or closed, Ask Pi to scan's request
-    dsnRender: () => dsnRender(), dsnClose: (refocus) => dsnClose(refocus), putInComposer: (sid, o) => putInComposer(sid, o),
+    // (Stage 8.3k) the design canvas's System view: Ask Pi to scan's request
+    putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
     makeFoldCard: (item) => makeFoldCard(item), fillItem: (n, item) => fillItem(n, item), projectOfSession: (s) => projectOfSession(s),
     knownSessions: () => knownSessions(), openSession: (id) => openSession(id),
@@ -56,7 +54,7 @@ window.PiaynBridge = (() => {
     onViewportResize: (fn) => onViewportResize(fn), uuid: () => uuid(),
     // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
     renderRich: (root) => renderRich(root),
-    // (Stage 8.3f) the Files tile: a person's open and close recorded for the session's panels (app.d/panels.js)
+    // (Stage 8.3f, 8.3l) the Files tile and the design canvas: a person's open and close recorded for the session's panels (app.d/panels.js)
     pnlNote: (sid, k, v) => pnlNote(sid, k, v),
     // (Stage 8.3g) push: the session menu's entry follows the switch (placed again; a hidden focused entry hands the focus on)
     placeMenu: (m, btn) => placeMenu(m, btn), menuItems: () => menuItems(),
@@ -78,6 +76,8 @@ function bridgeCall(name, ...args) {
   const f = window.PiaynBridge.provided && window.PiaynBridge.provided[name];
   return typeof f === "function" ? f(...args) : undefined;
 }
+/** (Stage 8.3l) The design canvas's opening function for other parts and window.__piayn.App.design (web/features/design). */
+App.design = { open: (want, sid) => bridgeCall("designOpen", want, sid) };
 /** Writes to a React store once the bundle has made them (before that, and without the bundle: nothing). */
 function bridgeSet(store, patch) {
   const s = window.PiaynBridge.stores;

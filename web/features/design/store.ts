@@ -1,0 +1,238 @@
+// Design mode's canvas, its state (Stage 4.0b, D189; React since Stage 8.3l, D420; was app.d/design.js). In the first
+// chunk: the "design" switch, each session's design {count, rev} (the pill, the menus) and its memory (the design, the
+// version, the size, the mode, the panel's tab, the System view), the canvas as shown (`cv`: what window.__piayn.dsn
+// reads; a mutable object as the vanilla page had it, drawn again through `tick`), and opening, showing and closing it.
+// The canvas's drawing (Canvas.tsx) and what it does (actions.ts: reading the list and the comments, the page's
+// bridge, text edits, compare, restore, Send to Pi) are a lazy chunk.
+// The canvas's two elements are made here once, in <main> (the modal dialogs' #app inert covers them): the grip
+// (#design-grip) and the section (#design), the island's root while it shows (unmounted when it closes).
+import { createStore } from "zustand/vanilla";
+import { api } from "../../core/api.ts";
+import { mount, unmount } from "../../core/bridge.ts";
+import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { t } from "../../core/i18n.ts";
+import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
+
+export type Mem = { open: boolean; did: string | null; n: number | null; want: { design?: string; name?: string } | null; sheet: boolean; mode: string; tab: string; asked: number; sys: boolean };
+export type Seen = { count: number; rev: number };
+/** The canvas as shown (the vanilla page's `dsn`; window.__piayn.dsn). */
+export type Canvas = {
+  sid: string; list: any; error: string; loading: boolean; seq: number; cseq: number; rev: number | undefined;
+  /** (D420) the frame's key: `${sid}/${did}/${n}` (compare: `cmp/…`), "" for none; `gen` grows on a reload */
+  frameKey: string; gen: number;
+  comments: { did: string; list: any[] } | null; draft: any; editing: string | null;
+  port: MessagePort | null; ready: any; navigated: boolean; quiet: boolean; quietTimer: ReturnType<typeof setTimeout> | 0;
+  edits: Map<string, { kind: string; id: string; before: string; after: string }>; applying: boolean;
+  compare: { a: number; b: number } | null; diff: { key: string; rows: any[] | null; error: string } | null; restoring?: boolean;
+  /** the folder's design system as the System view read it (web/features/design-system) */
+  readonly system?: unknown; readonly sysState?: unknown;
+};
+type Lent = {
+  currentSession?: () => string; notice?: (m: string | (() => string), kind?: string) => void; openSession?: (id: string) => void;
+  closeOverlays?: (o: string) => void; pnlNote?: (sid: string, k: string, v: unknown) => void;
+};
+export const L = () => legacy() as Lent;
+export const lib = () => pageLib();
+const cur = (): string => L().currentSession?.() || "";
+
+/** The switch (null: not known yet), the open session, and a count of changes the canvas and the pill draw again on. */
+export const dz = createStore(() => ({ on: null as boolean | null, cur: "", tick: 0 }));
+/** Draws the canvas, the pill and the cards again. */
+export const render = (): void => dz.setState((s) => ({ tick: s.tick + 1, cur: cur() }));
+/** Per session: its state's design {count, rev}. */
+export const seen = new Map<string, Seen>();
+const mems = new Map<string, Mem>();
+export function memOf(sid: string): Mem {
+  let m = mems.get(sid);
+  if (!m) { m = { open: false, did: null, n: null, want: null, sheet: false, mode: "view", tab: "comments", asked: 0, sys: false }; mems.set(sid, m); }
+  return m;
+}
+/** A deleted session's memory goes. */
+export function forget(sid: string): void { mems.delete(sid); seen.delete(sid); }
+
+/** Is the header's pill hidden? (the open session's: the switch on and it has designs, or its canvas shows) */
+export function pillHidden(): boolean {
+  const sid = cur();
+  const open = !!cv && cv.sid === sid;
+  return !sid || (!open && (dz.getState().on !== true || !(seen.get(sid)?.count)));
+}
+
+/** The canvas as shown, or null. */
+export let cv: Canvas | null = null;
+export const isMobile = (): boolean => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
+
+const store = () => { try { return localStorage; } catch { return null; } };
+export const read = (k: string): string | null => { try { const s = store(); return s ? s.getItem(k) : null; } catch { return null; } };
+export const write = (k: string, v: string): void => { try { const s = store(); if (s) s.setItem(k, v); } catch {} };
+/** The board's look, kept in this browser: the split (a whole percent), the light ground, the panel hidden. */
+export const look = { split: 38, light: false, panelOff: false };
+export function lookRead(): void {
+  look.split = lib().designSplit ? lib().designSplit(read("piayn.design.split")) : 38;
+  look.light = read("piayn.design.bg") === "light";
+  look.panelOff = read("piayn.design.panel") === "off";
+}
+
+export function errorText(err: unknown): string {
+  const e = err as ApiError;
+  if (e && e.code === "too_large") return t("design.err.tooLarge");
+  return lib().requestErrorText(e && e.code, e && e.message, e && e.params);
+}
+
+/** The split (a whole percent): <main>'s data-dsn-split (the grip's value is the canvas's); `save`: kept. */
+export function setSplit(v: unknown, save: boolean): void {
+  look.split = lib().designSplit(v);
+  const main = document.querySelector<HTMLElement>(".main");
+  if (main) main.dataset.dsnSplit = String(look.split);
+  if (save) write("piayn.design.split", String(look.split));
+  render();
+}
+
+/** The canvas and its grip (made once, in <main>). */
+export function els(): { box: HTMLElement; grip: HTMLElement } {
+  let box = document.getElementById("design"), grip = document.getElementById("design-grip");
+  if (box && grip) return { box, grip };
+  grip = document.createElement("div");
+  grip.className = "dsn-grip";
+  grip.id = "design-grip";
+  grip.hidden = true;
+  grip.tabIndex = 0;
+  grip.setAttribute("role", "separator");
+  grip.setAttribute("aria-orientation", "vertical");
+  const S = lib().DESIGN_SPLIT;
+  grip.setAttribute("aria-valuemin", String(S.min));
+  grip.setAttribute("aria-valuemax", String(S.max));
+  box = document.createElement("section");
+  box.className = "dsn";
+  box.id = "design";
+  box.hidden = true;
+  box.tabIndex = -1;
+  document.querySelector(".main")!.append(grip, box);
+  box.addEventListener("keydown", (e) => {
+    const x = e.target as Element;
+    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && !(x.closest && x.closest(".smc-listbox"))) { e.preventDefault(); e.stopPropagation(); close(true); }
+  });
+  return { box, grip };
+}
+
+/** The canvas's list read again (the lazy actions' load). */
+export const load = (): Promise<void> => import("./actions.ts").then((a) => a.load());
+
+/**
+ * Opens session `sid`'s canvas (also for other features: App.design.open). `want`: {archify: name} (that Archify
+ * diagram, imported as a version when new) | {path} (a project's HTML file, copied as a version) | {design: id} |
+ * {name} (an HTML design of that name, else an Archify one) | {system: true} | {} (where it was, else the newest), with
+ * `version` and `mark` (also mark the session for the design tool) and `quiet` (a session's panels put back). archify,
+ * path and mark ask the server (POST …/design/open, a write: refused while the switch is off); a failure says why under
+ * the composer. Another session than the open one is opened first.
+ */
+export async function openDesign(sid: unknown, want?: any): Promise<void> {
+  const id = sid ? String(sid) : "";
+  if (!id) return;
+  const w = want && typeof want === "object" ? want : {};
+  const body = typeof w.archify === "string" ? { archify: w.archify } : typeof w.path === "string" ? { path: w.path } : w.mark && typeof w.design === "string" ? { design: w.design } : w.mark ? {} : null;
+  let r: any = {};
+  if (body) {
+    try { r = await api(`${lib().designListUrl(id)}/open`, { method: "POST", body: JSON.stringify(body) }); }
+    catch (err) {
+      if (loggedOut(err)) return;
+      // (only marking while the switch is off: the canvas still shows what was made before, and says the switch is off)
+      if (!((err as ApiError).code === "design_off" && !("archify" in body) && !("path" in body) && !("design" in body))) { L().notice?.(() => t("design.openFailed", { error: errorText(err) })); return; }
+    }
+  }
+  const m = memOf(id);
+  m.open = true;
+  const v = Number.isInteger(w.version) && w.version > 0 ? w.version : null;
+  // (Stage 4.2d) the System view: {system: true}; any design asked for leaves it
+  if (w.system === true) m.sys = true;
+  else if (r.design || typeof w.design === "string" || typeof w.name === "string") m.sys = false;
+  if (r && typeof r.design === "string") { m.did = r.design; m.n = r.added === false && Number.isInteger(r.version) ? r.version : v; m.want = null; }
+  else if (typeof w.design === "string" || typeof w.name === "string") { m.want = { design: w.design, name: w.name }; m.n = v; }
+  if (id !== cur()) L().openSession?.(id);
+  show(id, w.quiet === true);
+}
+
+/** Shows the canvas of the open session `sid` (its list read again); its layer goes on the back stack. `quiet`: no
+ *  focus and nothing recorded (a session's panels put back); else a person opened it (pnlNote). */
+export function show(sid: string, quiet: boolean): void {
+  const { box, grip } = els();
+  const again = !!cv && cv.sid === sid;
+  if (cv && !again) close(false);
+  if (!again) {
+    L().closeOverlays?.("open:overlay");
+    const c = { sid, list: null, error: "", loading: true, seq: 0, cseq: 0, rev: undefined, frameKey: "", gen: 0, comments: null, draft: null, editing: null, port: null, ready: null, navigated: false, quiet: false, quietTimer: 0, edits: new Map(), applying: false, compare: null, diff: null } as unknown as Canvas;
+    // (Stage 8.3k) the folder's design system as the System view read it
+    Object.defineProperties(c, { system: { get: () => dssSystem(sid) }, sysState: { get: () => sysStateFor(sid) ?? null } });
+    cv = c;
+    dssReset(sid);
+    box.hidden = false;
+    grip.hidden = false;
+    document.querySelector(".main")!.classList.add("dsn-open");
+    setSplit(look.split, false);
+    legacy().backStack?.open("design", () => { L().pnlNote?.(sid, "d", 0); close(false); }); // (Back: a person closed it, Stage 5.0w)
+    if (!quiet) L().pnlNote?.(sid, "d", memOf(sid).sys ? "sys" : 1);
+    mount(box, "design:canvas", { box, grip });
+  }
+  memOf(sid).open = true;
+  render();
+  if (!quiet && (isMobile() || !again)) box.focus({ preventScroll: true });
+  void load();
+}
+
+/** The page's port let go (its quiet timer too). */
+export function portClose(): void {
+  if (!cv) return;
+  if (cv.quietTimer) clearTimeout(cv.quietTimer);
+  if (cv.port) { try { cv.port.close(); } catch {} }
+  cv.port = null;
+  cv.ready = null;
+}
+/** The compare ends (its back-stack layer with it). */
+export function compareOff(draw: boolean): void {
+  if (!cv || !cv.compare) return;
+  cv.compare = null;
+  cv.diff = null;
+  cv.frameKey = "";
+  void legacy().backStack?.close("design-compare");
+  if (draw) render();
+}
+
+/** Closes the canvas (what it showed stays in the session's memory for the pill). `refocus`: a person closed it. */
+export function close(refocus: boolean): void {
+  if (!cv) return;
+  const sid = cv.sid;
+  if (refocus) L().pnlNote?.(sid, "d", 0); // (a person closed it: Esc, Close, the pill; Stage 5.0w)
+  compareOff(false);
+  portClose();
+  dssClear();
+  cv = null;
+  const m = mems.get(sid);
+  if (m) m.open = false;
+  const { box, grip } = els();
+  unmount(box);
+  box.replaceChildren();
+  box.hidden = true;
+  grip.hidden = true;
+  document.querySelector(".main")!.classList.remove("dsn-open");
+  void legacy().backStack?.close("design");
+  render();
+  if (refocus) {
+    const p = document.getElementById("design-btn");
+    if (p) p.hidden = pillHidden();
+    if (p && !p.hidden && p.getClientRects().length) p.focus({ preventScroll: true });
+    else document.getElementById("text")?.focus({ preventScroll: true });
+  }
+}
+
+/**
+ * Send to Pi's text waiting in the composer: when that message is sent (hook submit 61, index.ts) its comments get
+ * their sent mark.
+ */
+export const sending: { now: { sid: string; did: string; ids: string[]; body: string } | null } = { now: null };
+
+/** The switch as heard (a list of switches, the design list's `on`). */
+export function takeSwitch(on: unknown): void {
+  if (typeof on !== "boolean" || on === dz.getState().on) return;
+  dz.setState({ on });
+  if (cv && cv.list) cv.list.on = on;
+  render();
+}

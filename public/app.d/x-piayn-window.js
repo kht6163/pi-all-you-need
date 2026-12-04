@@ -75,12 +75,13 @@ window.__piayn = Object.freeze({
   get updateCommands() { return updateCommands; },
   // app.d/ctx-dialog.js
   get sessionName() { return sessionName; },
-  // app.d/design.js
-  get dsn() { return dsn; },
-  get dsnClose() { return dsnClose; },
-  get dsnLoad() { return dsnLoad; },
-  get dsnOn() { return dsnOn; }, set dsnOn(v) { dsnOn = v; },
-  get openDesign() { return openDesign; },
+  // web/features/design (React since Stage 8.3l: what it provides)
+  get dsn() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.design; return p ? p.dsn : null; },
+  get dsnClose() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.design; return p && p.dsnClose; },
+  get dsnLoad() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.design; return p && p.dsnLoad; },
+  get dsnOn() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.design; return p ? p.dsnOn : null; },
+  set dsnOn(v) { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.design; if (p) p.dsnOn = v; },
+  get openDesign() { return window.PiaynBridge.provided && window.PiaynBridge.provided.openDesign; },
   // app.d/device-cache.js
   get dcBooted() { return dcBooted; }, set dcBooted(v) { dcBooted = v; },
   get dcClear() { return dcClear; },

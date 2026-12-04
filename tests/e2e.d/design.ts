@@ -1,4 +1,5 @@
-// Stage 4.0b (D189): design mode's canvas on a desktop (public/app.d/design.js). With the "design" switch on, the file
+// Stage 4.0b (D189): design mode's canvas on a desktop (web/features/design, React since Stage 8.3l; D420: drawing it
+// again never reloads the frame). With the "design" switch on, the file
 // viewer's Open in Design copies a project's HTML file into the session's designs (POST …/design/open {path}) and opens
 // the canvas beside the chat: the frame is the version's page route with sandbox "allow-scripts" only (an opaque
 // origin: a probe page's script runs, its fetch is refused, no cookies, no parent DOM), the size seg sets the frame's
@@ -169,6 +170,14 @@ export default [
         await page.eval(`__piayn.App.design.open({ path: ${JSON.stringify(file)} })`);
         await page.until(`${canvasShown} && ${frame} && __piayn.dsn && __piayn.dsn.ready && __piayn.dsn.ready.pid.includes("hero-title")`, "the canvas with the bridge ready");
         expect(await page.eval(`[...document.querySelectorAll('#design [data-ui-key^="dsn-mode:"]')].map((b) => b.dataset.value + (b.getAttribute("aria-checked") === "true" ? "*" : ""))`)).toEqual(["view*", "comment", "edit"]);
+        // (Stage 8.3l, D420) drawing the canvas again never moves or reloads the frame: the ground, the panel, its tabs,
+        // the size and the mode drawn again; the same element, no load, the bridge's port kept
+        await page.eval(`(() => { const f = ${frame}; f.__d420 = 1; window.__dsnLoads = 0; f.addEventListener("load", () => window.__dsnLoads++); window.__dsnPort = __piayn.dsn.port; })()`);
+        for (const act of ["bg", "panel", "tab-info", "panel", "tab-comments", "bg"]) await page.eval(`document.querySelector('#design [data-act="${act}"]').click()`);
+        for (const k of ["size:tablet", "mode:comment", "size:phone", "mode:view"]) await page.eval(`document.querySelector('#design [data-ui-key="dsn-${k}"]').click()`);
+        await page.until(`${width} === "390" && document.getElementById("design").dataset.bg === "dark" && document.getElementById("design").dataset.panel === "on" && document.querySelector('#design [data-ui-key="dsn-mode:view"]').getAttribute("aria-checked") === "true"`, "drawn again");
+        await Bun.sleep(300);
+        expect(await page.eval(`[${frame}.__d420, window.__dsnLoads, __piayn.dsn.port === window.__dsnPort, __piayn.dsn.navigated, document.querySelectorAll("#design iframe").length]`)).toEqual([1, 0, true, false, 1]);
         // (the frame settles first: its scale follows the board once the panel and the list are drawn)
         const rectNow = `JSON.stringify(${frame}.getBoundingClientRect())`;
         for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }

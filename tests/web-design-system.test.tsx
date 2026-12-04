@@ -1,6 +1,6 @@
 // The design canvas's System view (Stage 4.2d, D201; 4.5d, D211; 4.6c, D214; 4.6d, D215; 4.7t, D232; React since Stage
 // 8.3k): web/features/design-system in happy-dom on a system read by the server's own readSystemState, with a fake api
-// and a fake vanilla page (notice, putInComposer, dsnRender, dsnClose). Replaces the fragment checks of
+// and a fake vanilla page (notice, putInComposer) and canvas (its draw and close). Replaces the fragment checks of
 // tests/ui-design-system.test.ts and tests/ui-design-system-edit.test.ts (the sheet sink, text only, the resync panel and
 // its empty line, the canvas's wiring; the save and its answers, the fields, Ask Pi to scan, add / rename / remove,
 // Enter and Escape, composites); the lib's pieces, the CSS and the keys stay there. Chrome: tests/e2e.d/design-system.ts.
@@ -30,8 +30,6 @@ g.PiaynBridge = {
   legacy: {
     notice: (m: string | (() => string), kind?: string) => page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]),
     putInComposer: (sid: string, o: { text: string }) => page.log.push(["putInComposer", sid, o.text]),
-    dsnRender: () => page.log.push(["dsnRender"]),
-    dsnClose: (r: boolean) => page.log.push(["dsnClose", r]),
     currentSession: () => page.current,
   },
 };
@@ -41,6 +39,9 @@ const store = await import("../web/features/design-system/store.ts");
 await import("../web/features/design-system/index.ts");
 const View = (await import("../web/features/design-system/View.tsx")).default;
 const { dss, dssLoad, dssOptions, dssReset, dssSystem, memOf } = store;
+// (Stage 8.3l) the canvas's draw and close as the System view calls them
+store.canvas.render = () => page.log.push(["dsnRender"]);
+store.canvas.close = (r: boolean) => page.log.push(["dsnClose", r]);
 
 const FILES = new Map(Object.entries({
   "tokens.json": JSON.stringify({

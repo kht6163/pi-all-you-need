@@ -3,7 +3,6 @@
    (.dss-p[data-dss-i] rules, lib.d designSystemSheet); everything here is the frame around them. */
 .dsn[data-sys=on] .dsn-stage{ grid-template-columns:minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); }
 .dsn[data-sys=on] .dsn-stage > .dsn-side, .dsn[data-sys=on] > .dsn-versions{ display:none; }
-.dss-host{ display:contents; } /* (Stage 8.3k: the view's island in the board; .dss fills the board as before) */
 .dss{ height:100%; overflow:auto; box-sizing:border-box; padding:var(--s-4); display:flex; flex-direction:column; gap:var(--s-4); background:var(--bg); color:var(--fg); }
 .dsn[data-bg=light] .dss{ background:#f4f4f5; color:#18181b; --dss-card:#fff; --dss-line:#e4e4e7; --dss-muted:#52525b; }
 .dss{ --dss-card:var(--surface); --dss-line:var(--border); --dss-muted:var(--fg-muted); }

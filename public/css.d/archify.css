@@ -1,4 +1,4 @@
-/* The archify tool's card (Stage 3.8q, public/app.d/archify.js): the outcome, the gates as small marks, Preview. */
+/* The archify tool's card (Stage 3.8q, web/features/design/Cards.tsx): the outcome, the gates as small marks, Preview. */
 .arc-call{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
 .arc-call[data-state="pass"]{ border-left:3px solid var(--success); }
 .arc-call[data-state="fail"]{ border-left:3px solid var(--danger); }

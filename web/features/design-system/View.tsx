@@ -19,7 +19,7 @@ import { Listbox } from "../mcp/Listbox.tsx";
 import { dirtyOf, focus, input, lib, modeName, onClick, onKey, partInput, partsNow } from "./actions.ts";
 import { bump, dss, memOf, paint, type Edit, type Resync, type SysState } from "./store.ts";
 
-/** A button of the canvas (design.js dsnBtn): its icon, text, data-act and label. */
+/** A button of the canvas (web/features/design/Canvas.tsx Btn): its icon, text, data-act and label. */
 function Btn({ cls, icon, text, act, label, disabled, id, k }: { cls: string; icon?: string; text?: string; act: string; label?: string; disabled?: boolean; id?: string; k?: string }) {
   return (
     <button type="button" className={cls} data-act={act} data-id={id} data-key={k} aria-label={label} title={label} disabled={disabled}>
@@ -75,7 +75,7 @@ function Blank({ sid, on }: { sid: string; on: boolean }) {
         {on ? (
           <><Btn cls="btn btn-primary dss-scan" icon="sparkle" text={t("design.sys.scan.ask")} act="dss-scan" /><p className="dsn-hint">{t("design.sys.scan.note")}</p></>
         ) : (
-          // (its data-act "switch" is the canvas's: app.d/design.js's click on #design closes it and opens the switch)
+          // (its data-act "switch" is the canvas's: web/features/design's click on #design closes it and opens the switch)
           <><p className="dsn-hint">{t("design.sys.scan.off")}</p><Btn cls="btn btn-sm btn-outline" icon="puzzle" text={t("design.openSwitch")} act="switch" /></>
         )}
       </div>

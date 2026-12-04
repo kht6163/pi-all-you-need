@@ -1,4 +1,4 @@
-// Stage 4.0b (D189): design mode's canvas on a 390 px phone with touch (public/app.d/design.js). The canvas covers the
+// Stage 4.0b (D189): design mode's canvas on a 390 px phone with touch (web/features/design). The canvas covers the
 // chat (the whole screen; its ← and Chat go back), the size seg offers phone, tablet and fit (no desktop) with fit first,
 // the panel is a bottom sheet whose tab opens it, Chat closes the canvas while the header's Design pill keeps the design
 // and opens it again, Back closes it, and its touch targets are 44 px. The page is made with POST …/design/open {path}

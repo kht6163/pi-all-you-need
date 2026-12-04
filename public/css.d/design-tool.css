@@ -1,4 +1,4 @@
-/* The design tool's card (Stage 4.0e, public/app.d/design-tool.js): the outcome, what the check found, Open in Design. */
+/* The design tool's card (Stage 4.0e, web/features/design/Cards.tsx): the outcome, what the check found, Open in Design. */
 .dsg-call{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
 .dsg-call[data-state="pass"]{ border-left:3px solid var(--success); }
 .dsg-call[data-state="fail"]{ border-left:3px solid var(--danger); }

@@ -1,5 +1,5 @@
 // All designs (Stage 4.5b, D209; React since Stage 8.3j, D418): web/features/all-designs in happy-dom with a fake api
-// and a fake vanilla page (its hub, overlay registry, back stack, sheetOpener / focusBack, openDesign). Replaces the
+// and a fake vanilla page (its hub, overlay registry, back stack, sheetOpener / focusBack, openSession). Replaces the
 // fragment's checks of tests/ui-all-designs.test.ts (a session's card on a fake DOM, the registrations, the open and
 // close, a row opening its design); the lib's pieces, the texts and the CSS stay there. Chrome: tests/e2e.d/all-designs.ts.
 // Run: bun test tests/web-all-designs.test.tsx
@@ -46,7 +46,8 @@ g.PiaynBridge = {
     projectById: (id: string) => (id === "p2" ? { id: "p2", path: "/x/storefront", name: "Storefront", color: "green" } : undefined),
     currentSession: () => page.current,
     leaveSettings: () => page.log.push(["leaveSettings"]),
-    openDesign: (sid: string, want: unknown) => page.log.push(["openDesign", sid, want]),
+    openSession: (id: string) => page.log.push(["openSession", id]),
+    closeOverlays: () => {},
   },
 };
 afterAll(() => { delete g.PiaynBridge; });
@@ -172,8 +173,19 @@ describe("all designs (web/features/all-designs)", () => {
 
   test("a row closes it and opens its session's canvas on that design (a view, never a mark); the open session's link just closes it", async () => {
     await open();
+    // (Stage 8.3l: the canvas's openDesign, web/features/design: session 7 opened, the canvas there on that design)
+    const main = document.createElement("main");
+    main.className = "main";
+    document.body.append(main);
+    W.fakeApi({});
+    // (the canvas's own island stands in: its drawing is tests/web-design.test.tsx's)
+    const { registerIsland } = await import("../web/core/bridge.ts");
+    if (!g.PiaynBridge.islands?.().includes("design:canvas")) { try { registerIsland("design:canvas", () => null); } catch {} }
     await act(async () => { (document.querySelector('#ad-body .ad-row[data-did="h-cart"]') as HTMLElement).click(); });
-    expect([ad.getState().open, page.log.at(-1)]).toEqual([false, ["openDesign", "7", { design: "h-cart", version: 3 }]]);
+    const canvas = await import("../web/features/design/store.ts");
+    expect([ad.getState().open, page.log.at(-1), canvas.cv?.sid, canvas.memOf("7").want, canvas.memOf("7").n, W.calls.includes("/api/sessions/7/design/open")]).toEqual([false, ["openSession", "7"], "7", { design: "h-cart", name: undefined }, 3, false]);
+    await act(async () => { canvas.close(false); });
+    main.remove();
     await shut();
     await open();
     const ev = new MouseEvent("click", { bubbles: true, cancelable: true });

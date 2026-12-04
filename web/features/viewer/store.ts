@@ -79,7 +79,7 @@ export function toggleSource(): void {
   if (s.open) viewer.setState({ source: !s.source });
 }
 
-/** What the vanilla page reads of the open viewer (app.d/design.js's Open in Design): null while closed. */
+/** What the vanilla page reads of the open viewer (web/features/design's Open in Design): null while closed. */
 export function viewerNow(): { sid: string; view: FileView | null } | null {
   const s = viewer.getState();
   return s.open ? { sid: s.sid, view: s.view } : null;

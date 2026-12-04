@@ -1,13 +1,13 @@
 // Design mode's canvas in the UI (Stage 4.0b, D189): lib.d/design.js (the sizes and the fit, the split, the picker's rows,
-// a version's line, an Archify card's diagram name) under no DOM; the fragment's registrations (hooks at the 4.0a
-// allocation table's numbers, the overlay, SSE, /design-open, the viewer's new hook), the frame's sandbox (never
-// allow-same-origin) and CSP (attributes and data-* only, a CSS rule per split and scale step); its dictionary keys in every
-// locale. The browser flows: tests/e2e.d/design.ts (desktop) and design-phone.ts (390 px).
+// a version's line, an Archify card's diagram name) under no DOM; the inspector's edit mode, the CSS (a rule per split
+// and scale step) and the dictionary keys in every locale. The canvas itself (React since Stage 8.3l: its hooks, the
+// frame's sandbox and key, the bridge, the cards): tests/web-design.test.tsx. The browser flows: tests/e2e.d/design.ts
+// (desktop) and design-phone.ts (390 px).
 // Run: bun test tests/ui-design.test.ts
 import { describe, expect, test } from "bun:test";
 import { DESIGN_INSPECTOR } from "../src/design/inspector.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, commandRegs, cssSource, fnBody, hookFns, hooks, loadLib, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -136,68 +136,8 @@ describe("lib.d/design.js: compare (Stage 4.0d)", () => {
   });
 });
 
-describe("the fragment (app.d/design.js)", () => {
-  const app = appSource();
-  const frag = publicSource("app.d/design.js");
-
-  test("hooks at the allocated numbers, the overlay, SSE, the command and the menus", () => {
-    const at = (hook: string, fn: string) => hooks(app, hook).find((h) => h.fn === fn)?.order;
-    expect(at("state", "dsnState")).toBe(181);
-    expect(at("sessionOpen", "(id) => { if (dsn && dsn.sid !== id) dsnClose(false); dsnSyncPill(); }")).toBe(181);
-    expect(at("sessionClose", "() => { dsnClose(false); dsnSyncPill(); }")).toBe(181);
-    expect(hookFns(app, "sessionClose").at(-1)).toBe("syncListFeed"); // (the list's feed still opens last)
-    expect(at("sessionForget", "(id) => { dsnMem.delete(id); dsnSeen.delete(id); bridgeCall(\"dssForget\", id); }")).toBe(61);
-    expect(hooks(app, "relocalize").find((h) => h.fn.includes("dsnRender()"))?.order).toBe(281);
-    expect(at("toolCard", "dsnArchifyCard")).toBe(49);
-    expect(at("fileViewer", "dsnViewerBtn")).toBe(11);
-    expect(hooks(app, "sessionMenu").find((h) => h.fn.includes('act: "design"'))?.order).toBe(81);
-    expect(hooks(app, "launcher").find((h) => h.fn.includes("design.menuOpen"))?.order).toBe(81);
-    expect(hooks(app, "deleteConfirm").find((h) => h.fn.includes("design.deleteNote"))?.order).toBe(32);
-    expect(overlayRegs(app).find((r) => r.name === "design")).toMatchObject({ close: "() => dsnClose(false)", closeOn: { login: 91 } });
-    const sse = sseRegs(app).filter((r) => r.fn === "onDesignSwitch" || r.fn === "onDesignStreamOpen").map((r) => [r.event, r.fn, r.stream, r.order]);
-    expect(sse).toEqual([["extensions", "onDesignSwitch", "both", 161], ["open", "onDesignStreamOpen", "both", 171]]);
-    expect(commandRegs(app).map((c) => c.name)).toContain("design-open");
-    expect(fnBody(app, "dsnClose")).toContain('backStack.close("design")');
-    expect(fnBody(app, "dsnShow")).toContain('backStack.open("design", () => { pnlNote(sid, "d", 0); dsnClose(false); })'); // (Stage 5.0w: Back is a person's close, recorded)
-    // the opening function for other features (Stage 4.0e's card): App.design.open
-    expect(frag).toContain('App.design = { open: (want, sid) => openDesign(sid || current, { ...(want && typeof want === "object" ? want : {}), mark: true }) };');
-    expect(fnBody(app, "dsgOpen")).toContain("App.design.open({ design, version });"); // (4.0e's card)
-  });
-
-  test("the bridge (Stage 4.0c): a port given on the first load only, only the port listened to, picks only in comment mode, Send marks on submit", () => {
-    const load = fnBody(app, "dsnFrameLoad");
-    expect(load).toContain("if (frame.__loaded) { dsn.navigated = true; dsnPortClose(); dsnNote(); return; }");
-    expect(load).toContain('frame.contentWindow.postMessage({ type: "piayn-design-hello", v: 1 }, "*", [ch.port2]);');
-    expect(frag).not.toMatch(/addEventListener\("message"|onmessage = (?!\(e\) => dsnFromPage)/);
-    const from = fnBody(app, "dsnFromPage");
-    expect(from).toContain("if (!dsn || dsn.port !== port) return;");
-    expect(from).toContain("const msg = checkDesignMessage(data);");
-    expect(from).toContain('if (m.mode !== "comment") return;');
-    expect(hooks(app, "submit").find((h) => h.fn === "dsnSubmitted")?.order).toBe(61);
-    expect(fnBody(app, "dsnSubmitted")).toContain("return false;");
-    // the page's own words reach the screen as text only
-    expect(frag).not.toMatch(/innerHTML|fillMarkdown|insertAdjacentHTML/);
-  });
-
-  test("versions (Stage 4.0d): the compare overlay and its Back, Restore's request, sources parsed inertly", () => {
-    expect(overlayRegs(app).find((r) => r.name === "design-compare")).toMatchObject({ close: "() => dsnCompareOff(true)", closeOn: { login: 92 } });
-    expect(fnBody(app, "dsnCompareOn")).toContain('backStack.open("design-compare", () => dsnCompareOff(true));');
-    expect(fnBody(app, "dsnCompareOff")).toContain('backStack.close("design-compare");');
-    expect(fnBody(app, "dsnRestore")).toContain("api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/restore`, { method: \"POST\", body: JSON.stringify({ version: n }) })");
-    expect(fnBody(app, "dsnPidTexts")).toContain('new DOMParser().parseFromString(String(html || ""), "text/html")');
-  });
-
-  test("text edits (Stage 4.0f): Text mode (not for an explainer), edited taken only in it and only of the design's kind, Apply's request, Discard reloads; the inspector's edit mode", () => {
-    expect(frag).toContain('const DESIGN_MODES = ["view", "comment", "edit"];');
-    expect(frag).toContain('const dsnModes = (d) => (d && d.source === "archify" && d.type === "explainer" ? DESIGN_MODES.filter((k) => k !== "edit") : DESIGN_MODES);');
-    const from = fnBody(app, "dsnFromPage");
-    expect(from).toContain('if (m.mode !== "edit" || dsn.applying) return;');
-    expect(from).toContain('if (d.source === "archify" ? kind !== "node" && kind !== "edge" : kind !== "pid") return;');
-    expect(from).toContain("if (dsn.edits.size && m.n === null) m.n = v.n;");
-    expect(fnBody(app, "dsnApplyEdits")).toContain('api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/edit`, { method: "POST", body: JSON.stringify({ version: v.n, edits: [...dsn.edits.values()] }) })');
-    expect(fnBody(app, "dsnDiscardEdits")).toContain('dsn.frameKey = "";');
-    // a new frame starts with no edits (another version, another design, a discard)
-    expect(fnBody(app, "dsnRender")).toContain("dsn.edits = new Map();");
+describe("the canvas's page, CSS and keys (the canvas: web/features/design, React since Stage 8.3l — tests/web-design.test.tsx)", () => {
+  test("the inspector's edit mode (Stage 4.0f): text editable in place, each change said as an edited message", () => {
     const ins = DESIGN_INSPECTOR;
     expect(ins).toContain('d.mode==="edit"');
     expect(ins).toContain('setAttribute("contenteditable","plaintext-only")');
@@ -207,23 +147,7 @@ describe("the fragment (app.d/design.js)", () => {
     expect(() => new Function(ins)).not.toThrow();
   });
 
-  test("the viewer's hook: an HTML preview of the open viewer (React since Stage 8.3d: its emit, tests/web-viewer.test.tsx)", () => {
-    expect(fnBody(app, "dsnViewerBtn")).toContain('v && v.preview && bridgeCall("viewerNow") && dsnOn === true');
-  });
-
-  test("the frame: the version's page route, sandbox allow-scripts (Archify: + allow-downloads), never allow-same-origin", () => {
-    expect(frag.replace(/\/\/.*$/gm, "")).not.toContain("allow-same-origin"); // (code, not the comments that say "never")
-    expect(frag).toContain('const dsnSandbox = (d) => (d && d.source === "archify" ? "allow-scripts allow-downloads" : "allow-scripts");');
-    const render = fnBody(app, "dsnRender");
-    expect(render).toContain('frame.setAttribute("sandbox", dsnSandbox(d));');
-    expect(render).toContain('frame.setAttribute("referrerpolicy", "no-referrer");');
-    expect(render).toContain("frame.src = designPageUrl(dsn.sid, d.id, v.n);");
-    expect(frag.split(".src = ").length).toBe(3); // (no other address is ever put in a frame: the view's and the compare's)
-    expect(render).toContain("frame.src = designPageUrl(dsn.sid, d.id, n);");
-  });
-
-  test("CSP: no style writes; sizes as attributes, the split and the scale as data-* with one CSS rule per step", () => {
-    expect(frag).not.toMatch(/\.style\b|setAttribute\("style"|innerHTML|insertAdjacentHTML|adoptedStyleSheets|CSSStyleSheet/);
+  test("CSP: sizes as attributes, the split and the scale as data-* with one CSS rule per step", () => {
     const css = cssSource();
     for (let i = 25; i <= 75; i++) expect(css).toContain(`.main.dsn-open[data-dsn-split="${i}"]{--design-chat:${i}%}`);
     for (let i = 10; i <= 100; i++) expect(css).toContain(`.dsn-frame[data-scale="${i}"]{scale:${i === 100 ? "1" : String(i / 100).replace(/^0/, "")}}`);

@@ -1,6 +1,6 @@
 // Design mode's canvas, the pure part (Stage 4.0b, D189; the spec: the Notion design doc of D189 §4, §6): the device
 // sizes and how a frame fits the board, the chat / canvas split, the design picker's rows, a version's line, the name of
-// an Archify card's diagram, the request error codes and /design-open. public/app.d/design.js draws the canvas; the
+// an Archify card's diagram, the request error codes and /design-open. web/features/design draws the canvas; the
 // server is src/features/design.ts.
 export function install(root: any): void {
   const api = root.PiaynLib;
@@ -13,7 +13,7 @@ export function install(root: any): void {
     gate_failed: "design.err.gateFailed", restore_unavailable: "design.err.restoreUnavailable",
     bad_edit: "design.err.badEdit", edit_conflict: "design.err.editConflict", edit_unavailable: "design.err.editUnavailable",
   });
-  api.registerCommand({ name: "design-open", args: true, session: true }); // its runner: App.command("design-open", …) in app.d/design.js
+  api.registerCommand({ name: "design-open", args: true, session: true }); // its runner: web/features/design/index.ts
 
   /** The device sizes (CSS px): the size seg's choices besides "fit" (the board's own size). */
   const DESIGN_SIZES: any = Object.freeze({ phone: Object.freeze([390, 844]), tablet: Object.freeze([820, 1180]), desktop: Object.freeze([1280, 800]) });

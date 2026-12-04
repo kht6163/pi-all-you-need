@@ -4,7 +4,7 @@
 // binary or too large (its size), an HTML file as a sandboxed preview frame of the html route (Stage 3.8o: an opaque
 // origin, no network, view.ts HTML_PREVIEW_HEADERS) until Source. Text goes in as text; the lib's builders
 // (renderMarkdown, appendSegs) draw as DOM islands. After each draw the vanilla hook "fileViewer" (App.emit, Stage
-// 4.0b: design.js's Open in Design) gets the view (null on an error) and the head, whose children never change (only
+// 4.0b: web/features/design's Open in Design) gets the view (null on an error) and the head, whose children never change (only
 // `hidden`), so a node a feature put there stays where it put it.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useDomIsland } from "../../core/dom-island.ts";

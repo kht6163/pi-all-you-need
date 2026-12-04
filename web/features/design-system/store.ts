@@ -3,11 +3,11 @@
 // canvas calls dssLoad; undefined while not read, null when the folder has none) and, per session, the view's memory:
 // the mode shown, the edit (lib designEdit*'s state, mutated in place; `tick` counts its changes for the view) and the
 // resync panel. The samples' one constructable stylesheet is written only here (paint), from checked rows only
-// (lib designSystemSheet). The canvas itself is app.d/design.js (vanilla until its own move): it reads the system, the
-// picker's rows and the sheet's clearing through bridgeCall (index.ts provide).
+// (lib designSystemSheet). The canvas (web/features/design, React since Stage 8.3l) imports what it reads: the system,
+// the picker's rows, the sheet's clearing.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib } from "../../core/globals.ts";
+import { loggedOut, pageLib } from "../../core/globals.ts";
 
 export type SysState = { system: any; base: Record<string, unknown> | null; raw: Record<string, unknown> };
 export type Edit = {
@@ -33,7 +33,8 @@ export function memOf(sid: string): Mem {
 }
 /** The view draws again (an edit or the memory changed in place). */
 export const bump = (): void => dss.setState((s) => ({ tick: s.tick + 1 }));
-const L = () => legacy() as { dsnRender?: () => void };
+/** (Stage 8.3l) The canvas's draw and close (web/features/design/index.ts sets them; a test its own). */
+export const canvas = { render: (): void => {}, close: (_refocus: boolean): void => {} };
 
 /** GET's answer as the view keeps it: {system, base, raw} (base and raw: what a save starts from), or null. */
 export const stateOf = (r: any): SysState | null => (r && r.system && typeof r.system === "object" && Array.isArray(r.system.tokens) ? { system: r.system, base: r.base && typeof r.base === "object" ? r.base : null, raw: r.raw && typeof r.raw === "object" ? r.raw : {} } : null);
@@ -81,7 +82,7 @@ export async function dssLoad(sid: string): Promise<void> {
   // (an edit with no change yet follows the files; one with changes keeps what it started from: Save checks it)
   if (m.edit && !m.edit.changes.length && !m.edit.saving && state && state.base) m.edit.state = state;
   dss.setState((s) => ({ state, tick: s.tick + 1 }));
-  L().dsnRender?.();
+  canvas.render();
 }
 
 /** The picker's rows: "Design system" first when the folder has one (or its view, chosen, shows the way to one), then the designs. */

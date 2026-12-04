@@ -1,7 +1,7 @@
 "use strict";
 // ---- a session's side panels come back with it (Stage 5.0w, D272, D86 in part reversed; after pi-pocket (MIT) f2f3e3c4,
 // 9f9488ab): what a person opened or closed in a session (the Files tile, the Design canvas and whether it showed the
-// System view) is kept for it (lib.d/panels.js: this tab first, then this device; web/features/files and design.js call pnlNote
+// System view) is kept for it (lib.d/panels.js: this tab first, then this device; web/features/files and web/features/design call pnlNote
 // when a person opens or closes one — never a close by a session switch, a login or a deleted session, nor an open
 // made here). Back in that session, or after a reload, sessionOpen (194, after files' 65 and design's 181) puts them as
 // they were: the Files tile without taking the focus (not under 600 px: it would cover the chat; the record stays), the
@@ -21,23 +21,30 @@ const pnlGet = (sid) => panelsGet(pnlRead("tab"), pnlRead("device"), sid);
  * System view) or 0 (closed). The other panel keeps what the record says, else what shows now. */
 function pnlNote(sid, k, v) {
   if (!sid) return;
-  const was = pnlGet(sid) || { ...(document.body.classList.contains("files-open") ? { f: 1 } : {}), ...(dsn && dsn.sid === String(sid) ? { d: dsnMemOf(dsn.sid).sys ? "sys" : 1 } : {}) };
+  const was = pnlGet(sid) || { ...(document.body.classList.contains("files-open") ? { f: 1 } : {}), ...dsnNowFor(sid) };
   const now = { ...was };
   if (v) now[k] = v; else delete now[k];
   pnlWrite("tab", panelsPut(pnlRead("tab"), sid, now, false));
   pnlWrite("device", panelsPut(pnlRead("device"), sid, now, true));
 }
+/** (Stage 8.3l) The canvas of session `sid` as it shows ({d: 1 | "sys"}), or {} (web/features/design, through bridgeCall). */
+function dsnNowFor(sid) {
+  const now = bridgeCall("dsnNow");
+  return now && now.sid === String(sid) ? { d: now.sys ? "sys" : 1 } : {};
+}
 /** May the canvas open by itself for session `sid`? true / false, or null while neither the switch nor its count is known. */
 function pnlDesignOk(sid) {
-  if (dsnOn === true) return true;
-  const seen = dsnSeen.get(String(sid));
+  const on = bridgeCall("dsnSwitch");
+  if (on === true) return true;
+  const seen = bridgeCall("dsnSeenOf", sid);
   if (seen && seen.count > 0) return true;
-  return dsnOn === false && seen ? false : null;
+  return on === false && seen ? false : null;
 }
 /** Opens the canvas as recorded (never under 900 px). */
 function pnlDesign(sid, d) {
-  if (innerWidth < 900 || sid !== current || (dsn && dsn.sid === sid)) return;
-  openDesign(sid, { quiet: true, ...(d === "sys" ? { system: true } : {}) });
+  const now = bridgeCall("dsnNow");
+  if (innerWidth < 900 || sid !== current || (now && now.sid === sid)) return;
+  bridgeCall("openDesign", sid, { quiet: true, ...(d === "sys" ? { system: true } : {}) });
 }
 /** sessionOpen: session `id`'s panels as recorded. */
 function pnlRestore(id) {
