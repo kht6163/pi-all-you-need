@@ -3,11 +3,11 @@
 // Run: bun test tests/unit-sessions.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -314,7 +314,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
 
   test("UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions", () => {
     const app = appSource();
-    const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
+    const refresh = fnBody(app, "refreshSessions");
     expect(refresh).toContain("const first = sessionList[0]; if (!current && first) openSession(first.id");
     expect(refresh).not.toMatch(/archivedList\[0\]/);
     expect(refresh).toContain("await LIST.loadArchived();"); // (Stage 8.5a: GET ?archived=1 in web/core/list.ts)
@@ -323,10 +323,8 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     const gone = fnBody(app, "sessionGone");
     expect(gone).toContain("forgetSession(id)");
     expect(gone).not.toContain("showLogin");
-    const render = app.slice(app.indexOf("function renderSessions"), app.indexOf("function syncHeader"));
-    expect(render).toMatch(/el\("div", s\.id === current \? "s-row active" : "s-row"\)/);
-    expect(render).toContain("row.dataset.id = s.id");
-    expect(render).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)
+    // (the rows: React since Stage 8.5d, web/features/sidebar, tests/web-sidebar.test.tsx)
+    expect(fnBody(app, "renderSessions")).toMatch(/bridgeCall\("drawList"\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)
     expect(app.slice(app.indexOf("async function removeSession"), app.indexOf("async function removeWorktree"))).toContain("await confirmDanger("); // Stage 2.5q: no window.confirm
     expect(app).toContain("/delete`, { method: \"POST\" }");
     expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
@@ -379,11 +377,13 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     const low = css.slice(css.indexOf("@media (max-height: 480px) and (max-width: 899px){"));
     expect(low.slice(0, low.indexOf("\n}\n"))).toContain(".sidebar.side-search :is(.side-head, #side-view, .side-foot){ display:none; }");
     expect(app).toContain('function sideSearch(on) { $("sidebar").classList.toggle("side-search", on); }');
-    expect(app).toContain('const lowScreen = matchMedia("(max-height: 480px)");');
-    expect(app).toContain('$("search").addEventListener("focus", () => sideSearch(true));');
-    // a blur keeps it on a low screen (a tap's mousedown moved the focus; its click comes after)
-    expect(app).toContain('$("search").addEventListener("blur", () => { if (!lowScreen.matches) sideSearch(false); });');
-    expect(app).toContain('lowScreen.addEventListener("change", () => { if (!lowScreen.matches && document.activeElement !== $("search")) sideSearch(false); });');
+    // (the search field's listeners: web/features/sidebar since Stage 8.5d) a blur keeps it on a low screen (a tap's
+    // mousedown moved the focus; its click comes after)
+    const side = readFileSync(join(ROOT, "web/features/sidebar/index.ts"), "utf8");
+    expect(side).toContain('const low = matchMedia("(max-height: 480px)")');
+    expect(side).toContain('search.addEventListener("focus", () => side.classList.add("side-search"));');
+    expect(side).toContain('search.addEventListener("blur", () => { if (!low.matches) side.classList.remove("side-search"); });');
+    expect(side).toContain('low.addEventListener("change", () => { if (!low.matches && document.activeElement !== search) side.classList.remove("side-search"); });');
     expect(fnBody(app, "setDrawer")).toContain("if (!open) sideSearch(false);");
   });
 });

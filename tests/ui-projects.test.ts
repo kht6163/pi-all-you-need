@@ -13,6 +13,8 @@ for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
+/** (Stage 8.5d) the sidebar's list, React: web/features/sidebar/List.tsx (drawn: tests/web-sidebar.test.tsx) */
+const LIST_TSX = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
 const proj = (o: any) => ({ id: "p0000000001", name: "", defaultName: "app", path: "/home/u/app", display: "~/app", color: "blue", colorAuto: false, createdAt: 1, lastUsed: 1, available: true, ...o });
 
 describe("project helpers (lib.js)", () => {
@@ -121,8 +123,8 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(html).not.toContain("archived-toggle");
     const seg = html.slice(html.indexOf('<div id="side-view"'), html.indexOf("</div>", html.indexOf('<div id="side-view"')));
     expect(seg).toContain('role="radiogroup"');
-    expect([...seg.matchAll(/data-side="(\w+)"/g)].map((m) => m[1])).toEqual(["recent", "projects", "priority", "archived"]);
-    expect([...seg.matchAll(/role="radio"/g)].length).toBe(4);
+    // (its four radios - recent, projects, priority, archived - are React since Stage 8.5d: tests/web-sidebar.test.tsx)
+    expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["priority", "priority.tab"], ["archived", "sidebar.archived"]];');
     for (const id of ["new", "new-pick", "project-menu", "proj-chip", "proj-chip-name", "picker", "st-tab-projects", "st-projects", "sp-list", "sp-add"]) expect(html).toContain(`id="${id}"`);
     expect(html.indexOf('id="proj-chip"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
     // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
@@ -146,7 +148,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST" \}\)/);
     // (the picker's Esc, #app inert, a stale browse answer dropped: tests/web-picker.test.tsx, Stage 8.5j)
     // Archived is never remembered; recent / projects are
-    expect(app).toContain('if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}');
+    expect(LIST_TSX).toContain('if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}'); // (the view tabs: React since Stage 8.5d)
     // the settings tab loads its list, also on returning to the tab
     expect((app.match(/loadSettingsProjects\(\);/g) ?? []).length).toBeGreaterThanOrEqual(2);
   });
@@ -189,10 +191,10 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(UI.projectEmptyState(true, { rows: [], loading: false })).toBe("none");
     expect(UI.projectEmptyState(true, { rows: [], loading: true })).toBe("none"); // an earlier load stays shown while refreshing
     // the Projects view loads ?project= per expanded group while the list is full, and the new texts exist everywhere
-    const render = fnBody(app, "renderSessions");
-    expect(render).toContain("sessionListFull(sessionList, sessionMore)");
-    expect(render).toContain("ensureProjectList(");
-    expect(render).toContain("projectEmptyState(");
+    const render = LIST_TSX; // (the list: React since Stage 8.5d; drawn: tests/web-sidebar.test.tsx)
+    expect(render).toContain("L().sessionListFull(l.sessions, l.more)");
+    expect(render).toContain("pageList().ensureProjectList(pid)");
+    expect(render).toContain("L().projectEmptyState(full, e)");
     expect(readFileSync(join(ROOT, "web", "core", "list.ts"), "utf8")).toContain("/api/sessions?project="); // (Stage 8.5a: the list's data actions; tests/web-list.test.ts)
     for (const k of ["project.loadingSessions", "project.sessionsFailed"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { error: "E1" })));
@@ -225,7 +227,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(ren).toContain("{ allowEmpty: true }");
     expect(ren).toContain("setSpMsg(null)");
     // session titles keep refusing an empty title
-    expect(fnBody(app, "renameInRow")).not.toContain("allowEmpty");
+    expect(LIST_TSX).toContain("if (commit && v && v !== old) await V().renameSession(s.id, v);"); // (a row's rename box, Stage 8.5d)
   });
 
   test("the sidebar view buttons are content-sized (プロジェクト fits); no default project in any locale", () => {
@@ -263,11 +265,9 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   });
 
   test("app.js: the header ⋯ (aria-haspopup, toggles, Esc / Tab return the focus), closed with every other menu; delete is never disabled (no default project)", () => {
-    const head = fnBody(app, "projectHead");
-    expect(head).toContain('el("button", "proj-btn proj-more")');
-    expect(head).toContain('more.setAttribute("aria-haspopup", "menu")');
-    expect(head).toContain('t("project.menuFor", { name })');
-    expect(head).toContain("const known = projectById(p.id)"); // no menu on a stand-in group
+    const head = LIST_TSX; // (the header: React since Stage 8.5d, web/features/sidebar/List.tsx ProjectHead)
+    expect(head).toContain('{known ? <button className="proj-btn proj-more" type="button" title={t("project.menuFor", { name })} aria-label={t("project.menuFor", { name })} aria-haspopup="menu"'); // no menu on a stand-in group
+    expect(head).toContain('openMenu("head", known, { button: e.currentTarget })');
     expect(fnBody(app, "closeMenu")).toContain("closeHeadMenu(false)");
     const open = fnBody(app, "openHeadMenu");
     expect(open).not.toContain("aria-disabled");
@@ -394,7 +394,8 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // (Stage 6.8h) the controls show it: set as it starts and ends, and where they are drawn again
     expect(once.indexOf("newPending.set(pid, run);\n  syncNewBusy();")).toBeGreaterThan(-1);
     expect(once).toContain("newPending.delete(pid);\n    syncNewBusy();");
-    expect(fnBody(app, "projectHead")).toContain("busyMark(plus, newPending.has(p.id));");
+    expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
+    expect(LIST_TSX).toContain("busy={!!V().newBusy?.(pid)}");
     expect(fnBody(app, "openProjectMenu")).toContain("busyMark(b, newPending.has(p.id));");
     expect(fnBody(app, "syncNewTarget")).toContain('busyMark($("new"), on); busyMark($("new-top"), on);');
     expect(fnBody(app, "newSession")).toContain("return await newOnce(pid, async () => {\n      const r = await postSession(pid);");

@@ -55,6 +55,10 @@ export type ListState = {
   marked: ReadonlySet<string>;
   /** One more each time rows were patched in place (touch). */
   rev: number;
+  /** (Stage 8.5d) The search box's text (trimmed), as the list was last drawn with it. */
+  search: string;
+  /** (Stage 8.5d) The session whose row is being renamed in place (its <input>), or null. */
+  renaming: string | null;
 };
 
 /** (Stage 8.5a, D421) The open session: its id [current]. The rest (state, busy, stick, ...) comes with 8.6a. */
@@ -70,6 +74,7 @@ export const listInitial = (): ListState => ({
   sessions: [], more: undefined, loaded: false, archived: [], archivedMore: undefined,
   projects: [], projectsLoaded: false, projectsUnreadable: false, projLists: {},
   view: "recent", closed: new Set(), titles: {}, seen: {}, since: null, marked: new Set(), rev: 0,
+  search: "", renaming: null,
 });
 export const sessionInitial = (): SessionState => ({ sid: null });
 

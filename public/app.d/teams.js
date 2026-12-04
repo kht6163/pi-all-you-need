@@ -160,7 +160,7 @@ function tmRowMark(s, line, row) {
   } else text = t("team.rowLead", { count });
   line.append(icon("users", link ? "s-team" : "s-team lead"));
   // the row's link takes the line once sessionRow is done (the hook runs before): its tooltip says what the mark means
-  queueMicrotask(() => { const a = line.parentNode; if (a && a.nodeName === "A") a.title += ` · ${text}`; });
+  queueMicrotask(() => { const a = line.closest && line.closest("a"); if (a && !a.title.endsWith(` · ${text}`)) a.title += ` · ${text}`; }); // (line: the row's slot part since Stage 8.5d)
 }
 App.on("sessionRow", tmRowMark, 12);
 

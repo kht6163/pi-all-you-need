@@ -126,7 +126,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(click.slice(0, 700)).toContain('localStorage.setItem("piayn.ownWorktree", ownWorktree ? "1" : "0")');
     expect(click.slice(0, 700).indexOf("return;")).toBeLessThan(click.slice(0, 700).indexOf("newSession(b.dataset.project)"));
     expect(app).toContain(`const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];`);
-    expect(fnBody(app, "sessionRow")).toContain('icon("git-branch", "s-wt")');
+    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
     expect(menuEntry(app, "sessionMenu", "worktree")).toBe('(menu, s) => menu.item({ act: "worktree", icon: "git-branch", label: "menu.removeWorktree", hidden: !(s.worktree && s.worktree.branch), run: (s) => removeWorktree(s) })');
     expect(fnBody(app, "menuItems")).toContain(".filter((b) => !b.hidden)");
     const rm = fnBody(app, "removeWorktree");

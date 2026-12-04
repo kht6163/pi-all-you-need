@@ -72,6 +72,11 @@ window.PiaynBridge = (() => {
     openHeadMenu: (p, btn) => openHeadMenu(p, btn), handlers: (name) => App.handlers(name),
     setOwnTitle: (id, raw) => { LIST.setTitle(id, rawTitle(raw)); syncHeader(); },
     // (Stage 8.3g) the branch picker: app.d/branch.js's view of the open session and the session lists after a switch
+    // (Stage 8.5d) the sidebar's list (web/features/sidebar): a feature's filter, a project's "+" and its busy mark, a
+    // row's rename, the tab's marks, an asking session's cards in the Priority view
+    first: (name, ...a) => App.first(name, ...a), newSession: (pid) => newSession(pid), newBusy: (pid) => newPending.has(pid),
+    renameSession: (id, title) => renameSession(id, title), syncRowStates: () => syncRowStates(),
+    askCardNode: (sid, card) => askCardNode(sid, card), get askSent() { return askSent; },
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };
   return { ready, resolve: () => resolve(), legacy };

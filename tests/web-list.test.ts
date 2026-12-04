@@ -244,7 +244,7 @@ describe("this browser's marks: seen, unread by hand, folded projects, the view"
     expect(x.list.setClosed("p2", true)).toBe(true);
     expect(x.list.setClosed("p2", true)).toBe(false);
     expect(JSON.parse(storage.getItem("piayn.closedProjects")!)).toEqual(["p1", "p2"]);
-    expect(heard).toEqual(["seen", "seen", "marked", "closed"]);
+    expect(heard).toEqual(["seen", "marked", "closed"]); // (a mark that did not move writes nothing: no new object, no redraw, Stage 8.5d)
     // another tab's marks
     storage.setItem("piayn.unread.9", "1");
     x.list.readMarks();

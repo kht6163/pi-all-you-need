@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, minifyScript, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
@@ -192,7 +192,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
     // app.js wiring: header is synced from renderSessions() and render(state) (its "state" hook), not only from openSession()
     const app = appSource();
-    expect(app).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row first)
+    expect(app).toMatch(/bridgeCall\("drawList"\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row first; the list: React since Stage 8.5d)
     expect(hookFns(app, "state")).toContain("syncHeader");
   });
   test("2.0c: GFM tables: alignment, optional outer pipes, escaped \\|, inline markdown, cell count normalization", () => {
@@ -283,9 +283,9 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const app = appSource();
     const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
     expect(usable).toContain("if (r.state && !extraTitle[id]) LIST.setTitle(id, rawTitleFromState(r.state));"); // (Stage 8.5a: extraTitle is the list store's titles)
-    const render = app.slice(app.indexOf("function renderSessions()"), app.indexOf("function sessionRow"));
-    expect(render).toContain("const menuKept = closeRowMenu(); // its row is about to be replaced");
-    expect(render).toMatch(/nav\.replaceChildren\(\.\.\.out\);\n  keepRowMenu\(menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)
+    const render = fnBody(app, "renderSessions"); // (the list drawn by React since Stage 8.5d: bridgeCall drawList)
+    expect(render).toContain("const menuKept = closeRowMenu(); // a row menu stays on its row's ⋯ (keepRowMenu)");
+    expect(render).toMatch(/bridgeCall\("drawList"\);\n  keepRowMenu\(menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)
     expect(render).not.toContain("closeMenu(");
     const rowMenu = app.slice(app.indexOf("function closeRowMenu()"), app.indexOf("function menuOutside"));
     expect(rowMenu).toContain('if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) { closeHeadMenu(false); return ""; }'); // (a detached ⋯: its session went, the menu closes)

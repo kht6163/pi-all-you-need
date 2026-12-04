@@ -117,8 +117,8 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("confirm").hidden && ${layers(0)} && document.activeElement === ${row(lead)}.querySelector(".s-more")`, "cancelled, the focus back on the row's ⋯");
       // (Stage 4.7v, D235) the list drawn again (the member's and the subagent's answers and titles do it; under load they
-      // landed after the focus came back and left it on <body>): the new row's ⋯ has it
-      const kept = await page.eval<boolean>(`(() => { const b = document.activeElement; __piayn.renderSessions(); return b !== document.activeElement && document.activeElement === ${row(lead)}.querySelector(".s-more"); })()`);
+      // landed after the focus came back and left it on <body>): the row's ⋯ keeps it (its node kept since Stage 8.5d)
+      const kept = await page.eval<boolean>(`(() => { __piayn.renderSessions(); return document.activeElement === ${row(lead)}.querySelector(".s-more"); })()`);
       expect(kept).toBe(true);
       expect(await page.eval(`fetch("/api/sessions/${lead}/state").then((r) => r.status)`)).toBe(200);
       expect(page.errors).toEqual([]);

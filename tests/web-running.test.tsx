@@ -92,7 +92,7 @@ const BOARD = (now = Date.now()) => ({
 
 describe("registrations (index.ts)", () => {
   test("the hooks, the streams' events, the overlay's occasions: the orders as before, no relocalize; the button beside the sidebar's close; the frame in the body", () => {
-    expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["sessionRow 22", "launcher 72", "launcher 85", "sessionMenu 85"]);
+    expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["launcher 72", "launcher 85", "sessionMenu 85"]); // (the count follows the list store, not sessionRow 22, since Stage 8.5d)
     expect(rec.sse.map(([e, s, o]) => [e, s, o])).toEqual([["sessions", "both", 132], ["open", "both", 142], ["sessions", "both", 135], ["open", "both", 145]]);
     expect(rec.overlays.map(([n, , c]) => [n, c])).toEqual([["running-now", { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 }]]);
     expect([close.previousElementSibling?.className, $("rn-btn").parentElement?.className, $("rn-board").parentElement === document.body, $("rn-board").hidden]).toEqual(["rn-btn-slot", "rn-btn-slot", true, true]);
@@ -125,7 +125,8 @@ describe("Running now", () => {
     expect([rec.left, q("#rn-tab-sessions .rn-tab-n").textContent, q("#rn-tab-subagents .rn-tab-n").textContent, $("rn-tab-subagents").getAttribute("aria-label")])
       .toEqual([1, "2", "2", `${T("rn.tabSubagents")} · ${T("rn.tabNeeds", { count: 2 })}`]);
     sessions = [];
-    await act(async () => { rec.hooks.find(([n]) => n === "sessionRow")![2](); await Promise.resolve(); });
+    // (the list's rows changed: index.ts's list store subscription, since Stage 8.5d; this file's stores are its own)
+    await act(async () => { S.syncCount(); await Promise.resolve(); });
     expect([$("rn-btn-count").hidden, $("rn-btn").title, q("#rn-tab-subagents .rn-tab-n").hidden]).toEqual([true, T("rn.open"), true]);
   });
 

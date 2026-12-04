@@ -239,7 +239,7 @@ export function createList(store: StoreApi<ListState>, deps: ListDeps) {
     markSeen(id: string, at: number): boolean {
       const seen = { ...get().seen };
       const moved = !!L().markSeen(deps.storage(), seen, id, at);
-      set({ seen });
+      if (moved) set({ seen }); // (unchanged: no new object, the list is not drawn again)
       return moved;
     },
     /** Marked unread by hand (on) or not (lib markUnread on a copy). Whether it changed. */

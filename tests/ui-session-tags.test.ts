@@ -6,6 +6,9 @@
 // languages and the error codes. Browser-less; tests/e2e.d/session-tags.ts tags, filters and searches in Chrome.
 // Run: bun test tests/ui-session-tags.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
 import { appSource, between, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, sseRegs, withLocale } from "./helpers/source.ts";
@@ -87,9 +90,10 @@ describe("lib.d/session-tags.js", () => {
 
 describe("app.js seams and app.d/session-tags.js", () => {
   test("renderSessions asks sessionFilter once and filters every view with it; newSession / ensureSession emit sessionCreated", () => {
-    const r = fnBody(app, "renderSessions");
-    expect(r).toContain('try { keep = App.first("sessionFilter"); } catch {}');
-    expect(r).toContain("const rows = keep ? all.filter(keep) : all;");
+    // (the list: React since Stage 8.5d, web/features/sidebar/List.tsx; the filter run: tests/web-sidebar.test.tsx)
+    const r = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
+    expect(r).toContain('try { const f = V().first?.("sessionFilter"); if (typeof f === "function") keep = f; } catch {}');
+    expect(r).toContain("L().groupByProject(keep ? all.filter(keep) : all, l.projects)");
     expect(r).toContain("shown = keep ? found.filter(keep) : found;");
     expect(r).toContain('t("tags.noMatch")');
     for (const f of ["newSession", "ensureSession"]) expect(fnBody(app, f)).toContain('App.emit("sessionCreated", String(');

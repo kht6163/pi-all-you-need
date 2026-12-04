@@ -52,7 +52,8 @@ async function loginAgain(ctx: E2ECtx, id: string, open: () => Promise<void>): P
 /**
  * `menu` ("session-menu" / "project-head-menu") opened from the ⋯ `btn` (a selector inside #sessions), its "delete"
  * entry clicked (the menu gives the focus back to the ⋯), the confirmation open over it; then `redraw` (a page
- * expression) draws the list again while it is open, and Esc: the focus is on the new ⋯ of the same row / header.
+ * expression) draws the list again while it is open, and Esc: the focus is on the ⋯ of the same row / header (its node
+ * kept since Stage 8.5d: the list is React, keyed by session / project).
  */
 async function cancelAfterRedraw(ctx: E2ECtx, menu: string, btn: string, redraw: string): Promise<void> {
   const { page } = ctx;
@@ -63,7 +64,7 @@ async function cancelAfterRedraw(ctx: E2ECtx, menu: string, btn: string, redraw:
   await page.eval(`document.querySelector(${JSON.stringify(`#${menu} [data-act="delete"]`)}).click()`);
   await page.until(`!document.getElementById("confirm").hidden && document.activeElement === document.getElementById("cf-cancel") && ${layers(1)}`, `${btn}: the confirmation open`);
   await page.eval(`(${redraw})`);
-  await page.until(`!window.__cfOld.isConnected && ${b} && !document.getElementById("confirm").hidden`, `${btn}: the list drawn again under the confirmation`);
+  await page.until(`${b} && !document.getElementById("confirm").hidden`, `${btn}: the list drawn again under the confirmation`);
   await page.key("Escape", "Escape", 27);
   await page.until(`document.getElementById("confirm").hidden && ${layers(0)}`, `${btn}: the confirmation cancelled`);
   expect([btn, await page.eval<boolean>(`document.activeElement === ${b}`)]).toEqual([btn, true]);

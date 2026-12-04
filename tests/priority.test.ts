@@ -1,4 +1,4 @@
-// The Priority view (Stage 4.1e, D193; src/features/priority.ts, lib.d/priority.js, app.d/priority.js): a run's failure
+// The Priority view (Stage 4.1e, D193; src/features/priority.ts, lib.d/priority.js, web/features/sidebar/priority.tsx since Stage 8.5d): a run's failure
 // read from its last answer, the groups and their order (an Ask card first, the open session held in its group), the
 // tab's count, the hook's registrations; over HTTP: a failed run in the list row and the `sessions` event, cleared by
 // the next run; an asking row's cards through GET /ask. (Stage 4.3b, D204) a session whose linked sessions work, at any
@@ -14,7 +14,7 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client, newSession, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
-import { appSource, hooks, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-priority-");
@@ -64,7 +64,7 @@ describe("pure parts", () => {
     const words = withLocale("en", () => [L.priorityStalledText({ stalled: at }), L.priorityStalledText({ stalledAgents: ["a", "b"] }), L.priorityStalledText({ stalled: at, stalledAgents: ["a"] }), L.priorityStalledText({ stalled: 0, stalledAgents: [] }), L.priorityStalledText(null), L.fmtClock(at)]);
     expect(words).toEqual([`No progress since ${words[5]}`, "2 subagents made no progress: a, b", `No progress since ${words[5]} · A subagent made no progress: a`, "", "", words[5]]);
     expect(withLocale("ko", () => L.priorityStalledText({ stalledAgents: ["a"] }))).toBe("서브에이전트 1개 진행 없음: a");
-    const prio = publicSource("app.d/priority.js"), board = readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8"); // (the board: React since Stage 8.4b)
+    const prio = readFileSync(join(ROOT, "web/features/sidebar/priority.tsx"), "utf8"), board = readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8"); // (the board: React since Stage 8.4b)
     expect([prio.includes("function prioStalledText"), prio.split("priorityStalledText(s)").length - 1, board.includes("L().priorityStalledText({ stalled: a.stalled })")]).toEqual([false, 2, true]);
     expect(L.sideViewChoice("priority")).toBe("priority");
     const r: any = { id: "9" };
@@ -103,25 +103,16 @@ describe("pure parts", () => {
     expect([only, L.tabTitle("t", only), L.faviconFor(only)]).toEqual([{ working: 2, unread: 0, asking: 0 }, "● t", "/favicon-busy.svg"]);
     expect(L.activityCounts([rows[0]], {}, 0, new Set(["1"]))).toEqual({ working: 1, unread: 1, asking: 0 }); // (marked by hand)
     expect(L.activityCounts([{ id: "4", busy: true, asking: true, linkedBusy: true }], {}, 0)).toEqual({ working: 0, unread: 0, asking: 1 });
-    expect(publicSource("app.d/session-ctx.js")).toContain("const ctxUnread = (s) => rowStatus(");
+    expect(readFileSync(join(ROOT, "web/features/sidebar/ctx.ts"), "utf8")).toContain('return L().rowStatus(row, l.seen, l.since, l.marked) === "unread";'); // (React since Stage 8.5d)
     L.applyActivity(rows, { busy: [], ended: {} });
     expect(rows.map((r) => r.linkedBusy)).toEqual([undefined, undefined, undefined]);
-    const app = appSource();
-    expect(app).toContain('const st = rowMark(byId.get(row.dataset.id), seen, since, marked), mark = row.querySelector(".s-state");');
-    expect(app).toContain('st === "linked" ? t("sessions.linked")');
+    // (the row's mark and its words: web/features/sidebar since Stage 8.5d; drawn: tests/web-sidebar.test.tsx)
+    const list = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
+    expect(list).toContain('mark: L().rowMark(s, l.seen, l.since, l.marked) || ""');
+    expect(list).toContain('linked: "sessions.linked"');
     expect(publicSource("css.d/priority.css")).toContain(".s-state.linked{");
   });
-  test("the view's registrations and the tab", () => {
-    const app = appSource(), frag = publicSource("app.d/priority.js");
-    const at = (hook: string, f: (fn: string) => boolean) => hooks(app, hook).find((h) => f(h.fn))?.order;
-    expect(at("sessionView", (f) => f === "prioView")).toBe(17);
-    expect(at("sessionRow", (f) => f === "prioRowMark")).toBe(17); // (a failed run's mark, Stage 5.0j: and a stall's)
-    expect(at("relocalize", (f) => f === "prioSyncCount")).toBe(277);
-    expect(at("sessionOpen", (f) => f.includes("prioHold"))).toBe(167);
-    expect(frag).toContain('App.onSse("sessions", prioOnActivity, { stream: "both", order: 157 })');
-    expect(publicSource("index.html")).toContain('data-side="priority"');
-    expect(frag).not.toContain("innerHTML");
-  });
+  // (the view's registrations and its tab: tests/web-sidebar.test.tsx since Stage 8.5d, web/features/sidebar)
 });
 
 describe("over HTTP", () => {

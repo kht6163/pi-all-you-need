@@ -200,21 +200,10 @@ function progRow(s, line) {
   if (p) line.append(progMark(p));
 }
 App.on("sessionRow", progRow, 32);
-/** The drawn rows of `ids` take their numbers as the rows hold them now (added, changed or removed in place). */
+/** The drawn rows of `ids` take their numbers as the rows hold them now: the list draws the rows whose session changed
+ *  (web/features/sidebar, Stage 8.5d: a row's slot part is made again with it). */
 function progRows(ids) {
-  if (!ids || !ids.size) return;
-  const byId = new Map();
-  for (const r of knownSessions()) if (r && !byId.has(r.id)) byId.set(r.id, r);
-  for (const row of $("sessions").querySelectorAll(".s-row")) {
-    if (!ids.has(row.dataset.id)) continue;
-    const line = row.querySelector(".s-line"), was = line && line.querySelector(".s-prog");
-    if (!line) continue;
-    const p = progressRowOf(byId.get(row.dataset.id));
-    if (!p) { if (was) was.remove(); continue; }
-    const m = progMark(p);
-    if (was) { if (was.textContent !== m.textContent || was.dataset.state !== m.dataset.state || was.title !== m.title) was.replaceWith(m); }
-    else line.insertBefore(m, line.querySelector(".s-state"));
-  }
+  if (ids && ids.size) renderSessions();
 }
 /**
  * (Stage 5.9c, D324) Numbers the rows took from an event (a `sessions` event's progress part, or the open session's own

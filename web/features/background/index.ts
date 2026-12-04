@@ -1,7 +1,7 @@
 // Background tasks (Stage 3.9v, D180; adapted from pi-pocket (MIT) 0.24.0–0.26.0; React since Stage 8.2l): the
 // commands the agent runs in the background with its `background` tool (src/background.ts). Registers: the pill under
 // the composer (#bg-pill), the panel (#bg-panel, its inside a lazy chunk) with its layer's occasions, the transcript
-// card (item "background"), a session row's mark and a folded project group's (hook sessionRow 23, the list's
+// card (item "background"), a session row's mark (the sessionRow slot 23) and a folded project group's (the list's
 // MutationObserver), Settings > Extensions' limit on the background switch's card (hook extCard 13), the launcher's
 // entry (73), the streams' events (background 153, open 173, bg-output 163) and the open session's state (state 193,
 // sessionOpen 183, sessionClose 173). openBg for window.__piayn (bridge provided).
@@ -12,8 +12,9 @@ import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
+import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
-import { BgCard, BgGroupHead, BgPill, BgSheet } from "./BgParts.tsx";
+import { BgCard, BgGroupHead, BgPill, BgRowMark, BgSheet } from "./BgParts.tsx";
 import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, L, lib, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
 
 type Lent = {
@@ -167,12 +168,13 @@ function bgLimitCard(row: { id: string }, card: HTMLElement): void {
   if (n === null) void bgLoadCounts().then(() => { if (Number.isSafeInteger(bg.getState().info.limit)) redrawExtensions(); });
 }
 
+contribute("sessionRow", { order: 23, Component: BgRowMark }); // (a row's running tasks: the list's row, Stage 8.5d)
+
 if (lent().on) {
   lent().itemType?.("background", { make: makeBgCard, fill: fillBgCard });
   hook("state", 193, bgFromState);
   hook("sessionOpen", 183, bgOpened);
   hook("sessionClose", 173, bgClosed);
-  hook("sessionRow", 23, (s: { id: string }, line: HTMLElement) => { const k = bg.getState().counts[s.id]; if (k && k > 0) line.append(bgMark(k)); });
   hook("extCard", 13, bgLimitCard);
   entry("launcher", 73, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("bg.menu"), "terminal", () => { lent().leaveSettings?.(); openBg(L().currentSession?.() ? "session" : "all"); }, { keywords: "background tasks running now dev server" }));
   sse("background", onBgEvent, 153, "both"); // a session's running tasks changed (Stage 3.9v)

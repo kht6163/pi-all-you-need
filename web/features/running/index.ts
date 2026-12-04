@@ -6,12 +6,13 @@
 // the launcher (Running now 72, the subagents board 85), the open session's menu (85, while it has subagents or is one),
 // Alt+B (closed: the subagents tab; on the sessions tab: that tab; on it: closes) and the subagents area's link.
 // The first chunk has this, store.ts and Host.tsx (the sidebar's button, the sheet's frame); the screens (Body.tsx) are
-// a lazy chunk. Registered as before: the overlay's occasions, SSE sessions 132 / 135 and open 142 / 145, sessionRow 22
-// (the count); relocalize 292 / 295 gone (useT). openBoard and openRunning provided (window.__piayn, app.d/subagents.js).
+// a lazy chunk. Registered as before: the overlay's occasions, SSE sessions 132 / 135 and open 142 / 145, the list
+// store (the count; sessionRow 22 until Stage 8.5d); relocalize 292 / 295 gone (useT). openBoard and openRunning provided (window.__piayn, app.d/subagents.js).
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { RnButton, RunningSheet } from "./Host.tsx";
@@ -39,7 +40,7 @@ if (V().on) {
   sse("open", onRunningActivity, 142); // (Stage 4.5a: events may have been missed)
   sse("sessions", onBoardActivity, 135); // (Stage 3.8i)
   sse("open", onBoardActivity, 145);
-  hook("sessionRow", 22, () => syncCount()); // (the list drawn again: the rows it counts)
+  stores().list.subscribe(() => syncCount()); // (the rows it counts changed; was hook sessionRow 22 until Stage 8.5d)
   entry("launcher", 72, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("rn.menu"), "activity", () => { V().leaveSettings?.(); openRunning(); }, { keywords: "running now at work busy stop scheduled schedules timeline" }));
   entry("launcher", 85, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("sb.menu"), "sparkle", () => { V().leaveSettings?.(); openBoard(); }, { keys: "Alt B", keywords: "subagents board all sessions" }));
   // the open session's menu, while it has subagents or is one

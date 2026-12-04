@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
-import { appSource, cssSource, fnBody, hooks, loadLib, menuEntry } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -47,7 +47,7 @@ describe("unread by hand (lib.js)", () => {
   });
 });
 
-describe("the menu at a point (app.js, app.d/session-ctx.js)", () => {
+describe("the menu at a point (app.js; the row's part: web/features/sidebar/ctx.ts)", () => {
   const app = appSource();
   test("placeMenu: a point is kept on screen by the unscaled size; openMenu(s, btn, at) never toggles; closeMenu forgets the point", () => {
     const body = fnBody(app, "placeMenu");
@@ -61,31 +61,11 @@ describe("the menu at a point (app.js, app.d/session-ctx.js)", () => {
     expect(body).toContain("m.__atBtn = { x: r.left, y: r.top };");
     expect(fnBody(app, "followMenus")).toContain("m.__at = { x: m.__at.x + r.left - m.__atBtn.x, y: m.__at.y + r.top - m.__atBtn.y };");
   });
-  test("the row's handlers: right-click (Shift keeps the browser's), a long press of a finger or pen, the context-menu key / Shift+F10", () => {
-    expect(hooks(app, "sessionRow").find((h) => h.order === 19)?.fn).toBe("ctxRow");
-    const row = fnBody(app, "ctxRow");
-    expect(row).toContain('if (e.shiftKey || (e.target.closest && e.target.closest("input, textarea"))) return;');
-    expect(row).toContain('e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)');
-    expect(row).toContain('(e.pointerType !== "touch" && e.pointerType !== "pen")');
-    expect(row).toContain("Math.hypot(e.clientX - press.x, e.clientY - press.y) > ROW_PRESS_SLOP");
-    expect(row).toContain("}, true);"); // the click that ends a press is taken in the capture phase
-    expect(fnBody(app, "ctxOpen")).toContain("openMenu(s, more, { x: Math.round(x), y: Math.round(y) });");
+  // (Stage 8.5d) the row's handlers (right-click, a long press, the context-menu key) and the menu's entries (Mark
+  // unread / read, Copy link, Copy folder path; a session opened loses its mark): web/features/sidebar/ctx.ts, drawn and
+  // run in tests/web-sidebar.test.tsx
+  test("a row's link keeps the browser's own long-press callout off; the tab's counts pass the hand marks", () => {
     expect(cssSource()).toContain(".s-row a.session{ -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }");
-  });
-  test("its entries: Mark unread / read (not on a card's ⋯), Copy link, Copy folder path (asked when the menu opens); a session opened loses its mark", () => {
-    expect(menuEntry(app, "sessionMenu", "unread")).toContain("hidden: !!s.rowless");
-    expect(menuEntry(app, "sessionMenu", "copy-link")).toContain('ctxCopy(ctxLink(s), "sessions.linkCopied")');
-    expect(menuEntry(app, "sessionMenu", "copy-path")).toContain("ctxFolder(s.id).catch(() => {});");
-    const orders = Object.fromEntries(hooks(app, "sessionMenu").map((h) => [h.fn.match(/act: "([^"]+)"/)?.[1], h.order]));
-    expect([orders.unread, orders["copy-link"], orders["copy-path"]]).toEqual([19, 49, 59]);
-    expect(app).toContain("const ctxLink = (s) => `${location.origin}${location.pathname}#${s.id}`;");
-    expect(fnBody(app, "ctxSetUnread")).toContain("LIST.markSeen(s.id, r.endedAt)"); // (Stage 8.5a: the list store's copy, tests/web-list.test.ts)
-    expect(fnBody(app, "ctxSetUnread")).toContain('syncRowStates();\n  if (sideView === "priority") renderSessions();'); // (Stage 4.6e: Priority's groups follow)
-    expect(hooks(app, "sessionOpen").find((h) => h.order === 197)?.fn).toContain("LIST.markUnread(id, false)");
-    // every status read passes the hand marks
-    const calls = app.split("\n").filter((l) => /\b(rowStatus|rowMark)\(/.test(l) && !/function (rowStatus|rowMark)\(/.test(l)); // (Stage 4.3b: rowMark too)
-    expect(calls.length).toBeGreaterThanOrEqual(3);
-    for (const l of calls) expect(l).toContain("seen, since, marked)");
     expect(app).toContain("activityCounts(knownSessions(), seen, since, marked)");
   });
 });

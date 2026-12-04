@@ -240,8 +240,13 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
   const MEMBER2 = { id: "6", title: "fix", link: { kind: "team", sessionId: "4", name: "fix" } };
   const ORPHAN = { id: "7", title: "old", link: { kind: "team", sessionId: "99", name: "old" } };
   const PLAIN = { id: "8", title: "Plain" };
-  /** A row as sessionRow builds it: the hook gets the line before it is in the link (and the link in the row). */
-  const rowOf = () => { const row = el("div", "s-row"), a = el("a", "session"), line = el("span", "s-line"); a.title = "T"; return { row, a, line, done: () => { a.append(line); row.append(a); } }; };
+  /** A row as the list draws it: the hook gets its part before it is in the link (and the link in the row). */
+  // (Stage 8.5d: the hook's `line` is its part in the row's line; the mark looks for the row's link with closest)
+  const rowOf = () => {
+    const row = el("div", "s-row"), a = el("a", "session"), line = el("span", "s-line"); a.title = "T";
+    line.closest = (sel: string) => { if (sel !== "a") return null; for (let n = line.parentNode; n; n = n.parentNode) if (n.nodeName === "A") return n; return null; };
+    return { row, a, line, done: () => { a.append(line); row.append(a); } };
+  };
 
   test("sessionRow: a member's row (its lead's title, or #id when unlisted), a lead's (its listed members, each once), none on another row", async () => {
     const f = build({ sessionList: [LEAD, MEMBER, ORPHAN, PLAIN], archivedList: [MEMBER2], projLists: { p: { rows: [MEMBER] } } }, { ...BASE, current: null, lastState: null, api: null });

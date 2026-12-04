@@ -89,7 +89,7 @@ describe("app.js registrations", () => {
     expect(app).toContain("I18N.onChange(relocalize);");
     expect(missingFrom(hookFns(app, "relocalize"), [
       "syncLangPickers",
-      "syncSideView",
+      // (syncSideView 20: the sidebar's view tabs follow the language themselves, web/features/sidebar, Stage 8.5d)
       "() => closeProjectMenu(false)",
       "() => setStatus(statusKey, busy)",
       "hideEscHint",
@@ -150,7 +150,7 @@ describe("app.js registrations", () => {
       "closeCommands",
       "(id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }",
       "syncHash",
-      "markOpenRow",
+      // (markOpenRow 60: the list's rows read the open session from the store, web/features/sidebar, Stage 8.5d)
       "syncRowStates",
       "() => { if (events) events.close(); lastState = null; queuedCount = 0; setInterrupt(false); }", // (3.8b: an unused Interrupt goes)
       "hideEscHint",
@@ -259,8 +259,7 @@ describe("app.js registrations", () => {
       toolCard: ["", "n", "n, item", "n, item, body"], // (Stage 3.2f)
       userCard: ["", "n", "n, item"], // (Stage 3.3i)
       settingsTab: ["", "tab"], // (Stage 3.4b)
-      sessionRow: ["", "s", "s, line", "s, line, row"], // (Stage 3.4b)
-      sessionTree: ["", "list", "list, ctx"], // (Stage 3.6a)
+      sessionRow: ["", "s", "s, line", "s, line, row"], // (Stage 3.4b; line: the row's slot part since Stage 8.5d)
       deleteConfirm: ["", "s", "s, add"], // (Stage 3.4b)
       modelChip: ["", "c", "c, m"], // (Stage 3.6i)
       sessionFilter: [""], sessionCreated: ["", "id", "sid"], // (Stage 3.8h)
@@ -268,7 +267,6 @@ describe("app.js registrations", () => {
       extCard: ["", "row", "row, card"], // (Stage 3.9v)
       fileViewer: ["", "v", "v, head"], // (Stage 4.0b)
       composeText: ["", "x"], // (Stage 4.1h)
-      sessionView: ["", "view", "view, ctx"], // (Stage 4.1e)
       sessionStream: ["", "id", "sid"], // (Stage 4.5c)
       notAPage: ["", "id", "id, state"], // (Stage 4.7z)
       quoteOffer: ["", "row", "row, passage"], // (Stage 5.0u)

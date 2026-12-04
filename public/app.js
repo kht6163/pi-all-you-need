@@ -43,18 +43,16 @@ addEventListener("popstate", () => backStack.onPop());
 // - "settingsTab" (tab): selectTab, after the tab's own data load, before the URL names it; and catchUp (back to this
 //   tab, not under a running sign-in), only while settings is open: a feature adds to a built-in tab (a card in
 //   Settings > Models); it checks tab itself and keeps what it added if it is still there (a pane is not rebuilt)
-// - "sessionRow" (s, line, row): sessionRow, after the fork/worktree icons, before the status mark: a feature adds a
-//   mark of its own to a list row (s the row's session, line its .s-line, row its .s-row)
+// - "sessionRow" (s, part): the list row's line (web/features/sidebar Row: its HostSlot since Stage 8.5d, D422), after
+//   the fork/worktree icons, before the status mark: a feature adds a mark of its own inside `part` (an empty span in
+//   the row's .s-line, drawn again when the row's session changed); React parts: slots.ts contribute("sessionRow")
 // - "deleteConfirm" (s, add): removeSession, before the confirmation: add(p), during the emit, adds a line to its text,
 //   p a value or a promise of a function () => [class, text] (called at each render: a language switch redraws it); what is not a
 //   function by 1.5 s (late, rejected, null) adds nothing, nor does one that throws or returns no [class, text]; a
 //   handler that throws during the emit keeps the lines added so far and skips the handlers after it (the delete still
 //   asks). Without an add the confirmation opens at once, as before
-// Stage 3.6a (D125): the sidebar's order:
-// - "sessionTree" (list, ctx): renderSessions, per list part (a project's group; the Recent / Archived / search list),
-//   through App.first: the first handler that returns an array gives the rows to draw, in order, [{ s, depth }]
-//   (depth 1: nested under the row above, data-depth, no day heading of its own; a row left out is not drawn);
-//   ctx { searching, grouped }. None (or a throw): the list as it is
+// (Stage 3.6a's hook sessionTree, the sidebar's order, and Stage 4.1e's sessionView, a feature's own view, had one
+// handler each: the session list draws its tree and the Priority view itself since Stage 8.5d, web/features/sidebar)
 // Stage 3.6i (D130): - "modelChip" (c, m): renderChip, at its end: c the chip's chipRef(), m the model's row (or
 //   undefined): a feature beside the model chip follows it (app.d/think-chip.js)
 // Stage 3.8h (D151): the sidebar's filter and a new session:
@@ -117,7 +115,6 @@ const App = window.PiaynLib.hookRegistry([
   "userCard",
   "settingsTab",
   "sessionRow",
-  "sessionTree",
   "deleteConfirm",
   "modelChip",
   "sessionFilter",
@@ -126,7 +123,6 @@ const App = window.PiaynLib.hookRegistry([
   "extCard",
   "fileViewer",
   "composeText",
-  "sessionView",
   "sessionStream",
   "notAPage",
   "quoteOffer",
@@ -729,10 +725,7 @@ $("scrim").onclick = () => setDrawer(false);
  * there, once the field lost the focus, the shape stays until the drawer closes.
  */
 function sideSearch(on) { $("sidebar").classList.toggle("side-search", on); }
-const lowScreen = matchMedia("(max-height: 480px)");
-$("search").addEventListener("focus", () => sideSearch(true));
-$("search").addEventListener("blur", () => { if (!lowScreen.matches) sideSearch(false); });
-lowScreen.addEventListener("change", () => { if (!lowScreen.matches && document.activeElement !== $("search")) sideSearch(false); });
+// (the search field's focus, blur and the low screen's change: web/features/sidebar since Stage 8.5d)
 mobile.addEventListener("change", () => setDrawer(false));
 setDrawer(false);
 addEventListener("keydown", (e) => {
@@ -922,142 +915,20 @@ function projSq(p, cls) {
   n.setAttribute("aria-hidden", "true");
   return n;
 }
-// While a row is renamed in place its <input> lives in the list, so a list refresh must not rebuild the list: it only
-// marks it dirty and the rename's finally re-renders (refreshTimes already skips while focus is inside the list).
-let renaming = null;
 /**
- * (Stage 3.6a, D125) One list part's rows in the order they show: a feature's (hook "sessionTree": a team's members
- * right under their lead, a folded lead's left out) or the list as it is (also when a handler throws).
+ * The sidebar's list drawn again now (web/features/sidebar drawList, Stage 8.5d: React, its rows keyed by session id;
+ * the search box's text goes with it), with the page parts that follow it: the open session's last answer seen, the
+ * row menu kept on its row (S2's closeRowMenu / keepRowMenu) and the header.
  */
-function listRows(list, q, grouped) {
-  let r;
-  try { r = App.first("sessionTree", list, { searching: !!q, grouped: !!grouped }); } catch {}
-  return Array.isArray(r) ? r : list.map((s) => ({ s, depth: 0 }));
-}
 function renderSessions() {
-  if (renaming) return;
   seeOpen(); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
-  const menuKept = closeRowMenu(); // its row is about to be replaced: the menu stays on the new one (keepRowMenu)
-  const nav = $("sessions"), now = Date.now(), archived = sideView === "archived", q = $("search").value.trim();
-  const base = archived ? archivedList : sessionList;
-  const out = [];
-  // (Stage 3.8h) a feature's filter (hook "sessionFilter": session tags), or null
-  let keep = null;
-  try { keep = App.first("sessionFilter"); } catch {}
-  if (typeof keep !== "function") keep = null;
-  if (sideView === "projects" && !q) nav.dataset.grouped = "1"; else delete nav.dataset.grouped; // (Stage 3.6g) rows hang under their project
-  // (Stage 4.1e) a feature's own view (hook "sessionView": Priority): the nodes it returns for the active list, else none
-  let custom = null;
-  if (!archived && !q && sideView !== "recent" && sideView !== "projects") {
-    try { custom = App.first("sessionView", sideView, { rows: keep ? sessionList.filter(keep) : sessionList, now, row: (s, depth = 0, tree = "") => sessionRow(s, now, depth, tree) }); } catch {}
-  }
-  if (Array.isArray(custom)) out.push(...custom);
-  else if (sideView === "projects" && !q) {
-    // one group per project (projects without sessions too); a folded group shows only its header. While the global
-    // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
-    const full = sessionListFull(sessionList, sessionMore);
-    const all = full ? mergeSessionLists(sessionList, Object.values(projLists).map((e) => e.rows)) : sessionList;
-    const rows = keep ? all.filter(keep) : all;
-    for (const g of groupByProject(rows, projects)) {
-      // (a filter: only the groups with sessions it keeps; a full list still loads an expanded group's own sessions)
-      if (keep && !g.sessions.length) { if (full && projectById(g.project.id) && !closedProjects.has(g.project.id)) ensureProjectList(g.project.id); continue; }
-      out.push(projectHead(g));
-      if (closedProjects.has(g.project.id)) continue;
-      if (full && projectById(g.project.id)) ensureProjectList(g.project.id);
-      const e = projLists[g.project.id];
-      const empty = g.sessions.length ? null : projectEmptyState(full, e);
-      if (empty === "none") out.push(el("p", "s-empty proj-empty", t("project.noSessions")));
-      else if (empty === "loading") out.push(el("p", "s-empty proj-empty", t("project.loadingSessions")));
-      else if (empty === "failed") out.push(el("p", "s-empty proj-empty", t("project.sessionsFailed", { error: e.error })));
-      for (const { s, depth, tree } of listRows(g.sessions, q, true)) out.push(sessionRow(s, now, depth, tree));
-    }
-    if (keep && !out.length) out.push(el("p", "s-empty", t("tags.noMatch"))); // (Stage 3.8h) the filter keeps none
-  } else {
-    // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
-    const found = filterSessions(base, q, projectOfSession), shown = keep ? found.filter(keep) : found;
-    let group = "";
-    if (archived && shown.length) out.push(el("div", "group", t("group.archived"))); // one group, no day groups
-    for (const { s, depth, tree } of listRows(shown, q)) {
-      const g = dayGroup(s.updatedAt, now);
-      if (sideView === "recent" && !depth && g !== group) { out.push(el("div", "group", g)); group = g; } // (a nested row: under its lead's heading)
-      out.push(sessionRow(s, now, depth, tree));
-    }
-    if (!out.length && keep && found.length) out.push(el("p", "s-empty", t("tags.noMatch"))); // (Stage 3.8h) the filter keeps none
-    else if (!out.length && base.length) out.push(el("p", "s-empty", t("sessions.noMatch")));
-    else if (!out.length && archived) out.push(el("p", "s-empty", t("sessions.noArchived")));
-  }
-  const focusKept = listFocusKey(nav);
-  nav.replaceChildren(...out);
+  const menuKept = closeRowMenu(); // a row menu stays on its row's ⋯ (keepRowMenu)
+  bridgeCall("drawList");
   keepRowMenu(menuKept);
   syncHeader();
-  keepListFocus(nav, focusKept);
-}
-/**
- * (Stage 4.7v, D235) The focused control of a row or a project header in the list, as a selector that finds the same
- * control after the list is drawn again (renderSessions replaces every row: a list event, a title, a subagent's status
- * while a row's ⋯ held the focus left it on <body>, e.g. right after a confirmation gave it back). null: none.
- */
-function listFocusKey(nav) {
-  const a = document.activeElement;
-  if (!a || a === nav || !nav.contains(a) || !a.classList.length) return null;
-  const holder = a.closest(".s-row[data-id], .proj-head[data-project]");
-  if (!holder) return null;
-  const own = holder.matches(".s-row") ? `.s-row[data-id="${CSS.escape(holder.dataset.id)}"]` : `.proj-head[data-project="${CSS.escape(holder.dataset.project)}"]`;
-  return a === holder ? own : `${own} .${CSS.escape(a.classList[0])}`;
-}
-/** The control listFocusKey named gets the focus back when drawing the list left it on <body> (none else moved it). */
-function keepListFocus(nav, key) {
-  if (!key || (document.activeElement && document.activeElement !== document.body)) return;
-  const f = nav.querySelector(key);
-  if (f) f.focus({ preventScroll: true });
 }
 App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
 App.on("sessionClose", renderSessions, 180);
-/**
- * One session row. A wrapper per row: the ⋯ button cannot sit inside the <a> (a button inside a link is invalid
- * interactive content). It carries data-id, so refreshTimes finds its row and time text. The project's color square
- * leads the title (its tooltip names the project).
- */
-function sessionRow(s, now, depth = 0, tree = "") {
-  const row = el("div", s.id === current ? "s-row active" : "s-row");
-  row.dataset.id = s.id;
-  if (depth) row.dataset.depth = String(depth); // (Stage 3.6a) nested under the row above it: css.d/session-tree.css indents it
-  if (tree) row.dataset.tree = tree; // (Stage 3.6g) its connector lines (lib.d sessionTreeLines; css.d/session-tree.css)
-  const a = el("a", s.id === current ? "session active" : "session");
-  a.href = `#${s.id}`;
-  a.dataset.id = s.id;
-  a.dataset.title = sessionTitle(s.title);
-  const p = projectOfSession(s), pname = p ? projectLabel(p) : "";
-  const wt = s.worktree && s.worktree.branch ? s.worktree.branch : "";
-  // a fork names its source (its title when the source is in a list, else its #id)
-  const fk = s.forkedFrom && s.forkedFrom.sessionId ? knownSessions().find((x) => x.id === s.forkedFrom.sessionId) : undefined;
-  const forked = s.forkedFrom && s.forkedFrom.sessionId ? t("fork.rowTitle", { title: fk ? sessionTitle(fk.title) : `#${s.forkedFrom.sessionId}` }) : "";
-  a.title = `${a.dataset.title}${pname ? ` · ${pname}` : ""}${wt ? ` · ${wt}` : ""}${forked ? ` · ${forked}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
-  if (s.id === current) a.setAttribute("aria-current", "page");
-  const line = el("span", "s-line");
-  if (p) { const sq = projSq(p); sq.title = pname; line.append(sq); }
-  line.append(el("span", "s-title", a.dataset.title));
-  if (forked) line.append(icon("git-fork", "s-fork")); // (the source is in the link's tooltip)
-  if (wt) line.append(icon("git-branch", "s-wt")); // (the branch is in the link's tooltip)
-  App.emit("sessionRow", s, line, row); // (Stage 3.4b) a feature's own mark, before the status mark
-  // the status mark (Stage 2.5c): a spinner while it works, a dot for an answer not seen yet (syncRowStates updates it)
-  const st = rowMark(s, seen, since, marked), mark = el("span", "s-state");
-  fillState(mark, st);
-  if (st) row.dataset.state = st;
-  line.append(mark);
-  a.append(line, el("span", "s-time", relTime(s.updatedAt, now)));
-  a.onclick = (e) => { e.preventDefault(); leaveSettings(); openSession(s.id, a.dataset.title); setDrawer(false); };
-  const more = el("button", "s-more");
-  more.type = "button";
-  more.title = t("menu.label");
-  more.setAttribute("aria-label", t("menu.rowLabel", { title: a.dataset.title }));
-  more.setAttribute("aria-haspopup", "menu");
-  more.setAttribute("aria-expanded", "false");
-  more.append(icon("more"));
-  more.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openMenu(s, more); };
-  row.append(a, more);
-  return row;
-}
 /**
  * (Stage 6.8i) A folder path that, too long for its box, loses its start, not its end ("…/clients/nova-intelli"): the
  * box runs right to left (app.css .path-tail) and the path in it is an isolated left-to-right <bdi>, so its characters
@@ -1068,66 +939,6 @@ function pathTail(cls, text) {
   b.dir = "ltr";
   s.append(b);
   return s;
-}
-/**
- * A project group's header: the fold chevron (first, Stage 3.6g: its rows' tree line starts under it), a folder in the
- * project's color, name (a click folds), "+" (a new session there), "⋯" (the project menu: settings, delete; not on a
- * stand-in group of a project no longer in the list), and (Stage 6.8i) under them the ~/path, across the row from the
- * folder, its end showing (a click folds too).
- */
-function projectHead(g) {
-  const p = g.project, closed = closedProjects.has(p.id), name = projectLabel(p), down = p.available === false;
-  const h = el("div", down ? "proj-head unavailable" : "proj-head");
-  h.dataset.project = p.id;
-  const lab = el("div", "proj-label");
-  const folder = icon("folder", "proj-folder"); // (Stage 3.6g) the project's color; its sessions hang below it
-  folder.dataset.color = projectColor(p);
-  lab.append(folder, el("span", "proj-name", name));
-  if (p.host) lab.append(icon("remote", "proj-remote")); // (Stage 3.9f) an SSH remote project: its folder is on that host
-  if (down) lab.append(icon("triangle-alert", "proj-warn"));
-  lab.title = `${p.path || name}${down ? ` · ${projectReasonText(p)}` : ""}`;
-  lab.onclick = () => toggleProject(p.id);
-  const plus = el("button", "proj-btn proj-plus");
-  plus.type = "button";
-  plus.append(icon("plus"));
-  plus.setAttribute("aria-label", t("project.newSession", { name }));
-  // aria-disabled, not disabled: the tooltip saying why must still show
-  if (down) { plus.setAttribute("aria-disabled", "true"); plus.title = t("project.unavailable", { reason: projectReasonText(p) }); }
-  else plus.title = t("project.newSession", { name });
-  busyMark(plus, newPending.has(p.id)); // (Stage 6.8h) a session on its way there
-  plus.onclick = () => { if (!down) newSession(p.id); };
-  const fold = el("button", "proj-btn proj-fold");
-  fold.type = "button";
-  fold.setAttribute("aria-expanded", String(!closed));
-  fold.setAttribute("aria-label", t(closed ? "project.expand" : "project.collapse", { name }));
-  fold.title = fold.getAttribute("aria-label");
-  fold.append(icon("chevron-down"));
-  fold.onclick = () => toggleProject(p.id, true);
-  h.append(fold, lab, plus); // (Stage 3.6g) the fold chevron first: the rows' tree line starts under it
-  const known = projectById(p.id);
-  if (known) {
-    const more = el("button", "proj-btn proj-more");
-    more.type = "button";
-    more.title = t("project.menuFor", { name });
-    more.setAttribute("aria-label", more.title);
-    more.setAttribute("aria-haspopup", "menu");
-    more.setAttribute("aria-expanded", "false");
-    more.append(icon("more"));
-    more.onclick = (e) => { e.stopPropagation(); openHeadMenu(known, more); };
-    h.append(more);
-  }
-  if (p.display || p.path) { // (Stage 6.8i) its own line: the header's one line left the path a few characters
-    const path = pathTail("proj-path", projectPlace(p));
-    path.title = lab.title;
-    path.onclick = lab.onclick;
-    h.append(path);
-  }
-  return h;
-}
-function toggleProject(id, refocus) {
-  LIST.setClosed(id, !closedProjects.has(id));
-  renderSessions();
-  if (refocus) { const b = $("sessions").querySelector(`.proj-head[data-project="${CSS.escape(id)}"] .proj-fold`); if (b) b.focus(); }
 }
 /** Keep the header in step with the open session's title (list refresh, state updates), not only on openSession. */
 let lastState = null;
@@ -1247,25 +1058,8 @@ async function refreshSessions(pre) {
   if (!current) { showNewDraft(); $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); syncForked(); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
   if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
-// Keep "N minutes ago" current: only the time texts change, so focus, selection and the search box are untouched. The list is
-// rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
-function refreshTimes() {
-  if ($("app").hidden) return;
-  const now = Date.now(), nav = $("sessions");
-  const byId = new Map(knownSessions().map((s) => [s.id, s]));
-  let regroup = false, group = "";
-  for (const n of nav.children) {
-    if (n.classList.contains("group")) { group = n.textContent; continue; }
-    const s = byId.get(n.dataset.id);
-    if (!s) continue;
-    const t = n.querySelector(".s-time"), txt = relTime(s.updatedAt, now);
-    if (t && t.textContent !== txt) t.textContent = txt;
-    if (sideView === "recent" && !n.dataset.depth && dayGroup(s.updatedAt, now) !== group) regroup = true; // only the Recent view has day groups (a nested row sits under its lead's)
-  }
-  if (regroup && !nav.contains(document.activeElement) && $("session-menu").hidden) renderSessions(); // never under an open menu
-  if (page === "settings" && settingsTab === "providers" && provider && !pvBusy) renderPvMeta(); // "fetched N minutes ago"
-}
-setInterval(refreshTimes, 60000);
+// Settings > Providers' "fetched N minutes ago" stays current (the list's own times: web/features/sidebar, Stage 8.5d)
+setInterval(() => { if (!$("app").hidden && page === "settings" && settingsTab === "providers" && provider && !pvBusy) renderPvMeta(); }, 60000);
 
 // ---- Row status, tab title and favicon (Stage 2.5c). The list rows carry busy / endedAt (src/activity.ts); every open
 // session stream's `sessions` events patch them in place (no list rebuild: an open row menu or rename stays), and the
@@ -1285,27 +1079,12 @@ function seeOpen() {
   for (const r of knownSessions()) if (r.id === current && typeof r.endedAt === "number") moved = LIST.markSeen(current, r.endedAt) || moved;
   return moved;
 }
-/** Each row's status mark, the tab title and the favicon, from the rows as they are now (in place). */
+/** The seen marks, the tab title and the favicon follow the rows as they are now (the rows' marks: the list, from the store). */
 function syncRowStates() {
   seeOpen();
-  const byId = new Map();
-  for (const r of knownSessions()) if (!byId.has(r.id)) byId.set(r.id, r);
-  for (const row of $("sessions").querySelectorAll(".s-row")) {
-    const st = rowMark(byId.get(row.dataset.id), seen, since, marked), mark = row.querySelector(".s-state");
-    if ((row.dataset.state || "") === st || !mark) continue;
-    if (st) row.dataset.state = st; else delete row.dataset.state;
-    fillState(mark, st);
-  }
   syncTab();
 }
 App.on("sessionOpen", syncRowStates, 70); // opening a session sees its last answer
-function fillState(mark, st) {
-  mark.className = st ? `s-state ${st}` : "s-state";
-  const label = st === "busy" ? t("sessions.working") : st === "limited" ? t("limits.row") : st === "asking" ? t("ask.row") : st === "linked" ? t("sessions.linked") : st === "unread" ? t("sessions.unread") : "";
-  mark.title = label;
-  if (label) { mark.setAttribute("role", "img"); mark.setAttribute("aria-label", label); }
-  else { mark.removeAttribute("role"); mark.removeAttribute("aria-label"); }
-}
 /** The tab title ("(N) ● title") and the favicon's dot. */
 function syncTab() {
   const counts = activityCounts(knownSessions(), seen, since, marked);
@@ -1354,14 +1133,8 @@ App.on("sessionClose", () => hub.syncList(), 190); // its stream carried the lis
 // another tab of this browser looked at a session (or the storage was cleared)
 addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { LIST.readMarks(); syncRowStates(); } });
 
-// The session search filters the list as typed. In the search box: Enter opens the first match, Esc clears it and returns
-// to the composer. (Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see public/app.d/launcher.js.)
+// (The session search: web/features/sidebar. Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see public/app.d/launcher.js.)
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-$("search").addEventListener("input", renderSessions);
-$("search").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); const first = $("sessions").querySelector(".session"); if (first) first.click(); }
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("search").value = ""; renderSessions(); if (mobile.matches) setDrawer(false); if (!mobile.matches) text.focus(); else $("menu").focus(); }
-});
 // Global shortcuts (Stage 2.5u; lib.js shortcutAction judges e.code, so the layout and Option/Alt characters do not
 // matter): Ctrl+K / ⌘K the launcher (again: closes it), Alt+1…9 the n-th session in the sidebar as it shows now (its
 // view and filter), Alt+N a new session, "?" while not typing the shortcuts list. Nothing behind the folder picker or
@@ -1457,20 +1230,7 @@ function syncNewTarget() {
   busyMark($("new"), on); busyMark($("new-top"), on);
 }
 
-// ---- sidebar views (Recent | Projects | Archived): a radio group; arrows switch at once (cheap, nothing is saved)
-function syncSideView() { for (const b of $("side-view").querySelectorAll("[data-side]")) setRadio(b, b.dataset.side === sideView); }
-App.on("relocalize", syncSideView, 20);
-async function setSideView(v) {
-  if (v === sideView) return;
-  sideView = v;
-  if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}
-  syncSideView();
-  // only the list view changes; the open session stays open
-  if (v === "archived") await refreshSessions().catch((err) => notice(() => t("archived.loadFailed", { error: err.message })));
-  else renderSessions();
-}
-syncSideView();
-radioGroup($("side-view"), (b) => setSideView(b.dataset.side));
+// (the sidebar's views, Recent | Projects | Priority | Archived: web/features/sidebar SideView since Stage 8.5d)
 
 // ---- the topbar's project chip: the open session's project (with none open: where the next one goes). A click shows
 // that project's group in the Projects view.
@@ -1494,7 +1254,7 @@ $("proj-chip").onclick = () => {
 function showProject(pid) {
   LIST.setClosed(pid, false);
   $("search").value = "";
-  if (sideView !== "projects") { sideView = "projects"; try { localStorage.setItem("piayn.sideView", "projects"); } catch {} syncSideView(); }
+  if (sideView !== "projects") { sideView = "projects"; try { localStorage.setItem("piayn.sideView", "projects"); } catch {} }
   renderSessions();
   openSidebar();
   const h = $("sessions").querySelector(`.proj-head[data-project="${CSS.escape(pid)}"]`);
@@ -1781,25 +1541,8 @@ function editTitle(input, old, save, finish, opts = {}) {
   input.focus();
   input.select();
 }
-function renameInRow(s, row) {
-  const a = row && row.querySelector(".session");
-  if (!a) return;
-  const old = rawTitle(s.title);
-  const input = el("input", "s-rename");
-  input.value = old;
-  input.maxLength = 80;
-  input.setAttribute("aria-label", t("session.nameLabel"));
-  input.autocomplete = "off";
-  renaming = s.id;
-  a.replaceWith(input);
-  editTitle(input, old, (t) => renameSession(s.id, t), () => {
-    renaming = null;
-    const focusRow = document.activeElement === input || document.activeElement === document.body;
-    renderSessions();
-    // keyboard users land back on the renamed row's link
-    if (focusRow) { const n = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(s.id)}"] .session`); if (n) n.focus(); }
-  });
-}
+/** A row's rename box (web/features/sidebar: list.renaming, Stage 8.5d); `row` its .s-row (none: nothing). */
+function renameInRow(s, row) { if (row) bridgeCall("renameRow", s.id); }
 const shownRow = (id) => { const r = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(id)}"]`); return r && !r.closest("[inert]") && r.getClientRects().length ? r : null; }; // a session's sidebar row while it can be used (not in the closed phone drawer)
 App.on("sessionMenu", (menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", hidden: !!s.rowless && s.id !== current && !shownRow(s.id), run: (x, row) => row ? renameInRow(x, row) : x.id === current ? $("title-btn").onclick() : renameInRow(x, shownRow(x.id)), refocus: false }), 10); // (renameInRow and the header's title focus their own input; a rowless menu — a card's ⋯, Stage 3.3e — renames the open session in the header, another in its sidebar row, else has no rename)
 $("title-btn").onclick = () => {
@@ -1972,16 +1715,6 @@ function sessionGone() {
   refreshSessions().catch(() => {});
 }
 App.onSse("gone", sessionGone, { stream: "session", order: 50 });
-/** The session list's rows: the open one (id) marked active. */
-function markOpenRow(id) {
-  for (const a of $("sessions").querySelectorAll(".session")) {
-    a.classList.toggle("active", a.dataset.id === id);
-    if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-    const row = a.closest(".s-row");
-    if (row) row.classList.toggle("active", a.dataset.id === id);
-  }
-}
-App.on("sessionOpen", markOpenRow, 60);
 App.on("sessionOpen", () => { if (events) events.close(); lastState = null; queuedCount = 0; setInterrupt(false); }, 80); // (the new session's state brings its own queue)
 App.on("sessionOpen", () => $("col").replaceChildren(), 110); // a different session: start from an empty log
 App.on("sessionClose", () => $("col").replaceChildren(), 80);

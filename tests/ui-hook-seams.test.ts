@@ -1,6 +1,6 @@
 // Stage 3.4b (D104): the hooks settingsTab, sessionRow and deleteConfirm, seams for features that add to a built-in part
 // of the page (a card in Settings > Models, a mark on a list row, lines in the delete confirmation). No handler is
-// registered in this stage (nor pinned as none: wave B adds them in app.d fragments): these tests run app.js's own functions (sessionRow, removeSession, selectTab, catchUp, as
+// registered in this stage (nor pinned as none: wave B adds them in app.d fragments): these tests run app.js's own functions (removeSession, selectTab, catchUp, as
 // served) over stubs with the real hook registry (lib.js hookRegistry over app.js's declared names) and a sample
 // handler, and check that each emits with the documented arguments at the documented place, and that without a handler
 // nothing changes (the delete confirmation opens at once, with its one line).
@@ -31,31 +31,8 @@ describe("the hook list (Stage 3.4b)", () => {
   });
 });
 
-describe("sessionRow", () => {
-  const env = (App: any) => ({
-    App, el, icon, t: (k: string, p: any = {}) => `${k}${p.title ? `:${p.title}` : ""}`, current: "2", seen: new Map(), since: 0, marked: new Set(),
-    sessionTitle: (x: string) => x || "untitled", projectOfSession: () => null, projectLabel: () => "", knownSessions: () => [],
-    fullTime: () => "", projSq: () => el("span", "sq"), rowStatus: () => "", rowMark: () => "", fillState: () => {}, relTime: () => "now",
-    leaveSettings: () => {}, openSession: () => {}, setDrawer: () => {}, openMenu: () => {},
-  });
-
-  test("emits (s, line, row) after the fork / worktree icons, before the status mark; no handler: the row as before", () => {
-    const s = { id: "7", title: "Fix it", worktree: { branch: "wt-7" }, forkedFrom: { sessionId: "3" } };
-    const plain = load(["sessionRow"], env(makeApp()), "sessionRow")(s, 0);
-    const App = makeApp(), seen: any[] = [];
-    App.on("sessionRow", (x: any, line: any, row: any) => { seen.push([x, line, row]); line.append(el("span", "s-sample")); }, 10);
-    const row = load(["sessionRow"], env(App), "sessionRow")(s, 0);
-    expect(seen.length).toBe(1);
-    const [x, line, r] = seen[0];
-    expect(x).toBe(s);
-    expect(r).toBe(row);
-    expect([r.className, r.dataset.id]).toEqual(["s-row", "7"]);
-    expect(line.className).toBe("s-line");
-    expect(line.parentNode.nodeName).toBe("A"); // the row's link (its line)
-    expect(line.children.map((c: any) => c.className)).toEqual(["s-title", "i git-fork s-fork", "i git-branch s-wt", "s-sample", "s-state"]);
-    expect(ser(plain)).toBe(ser(row).replace('<span class="s-sample"></span>', ""));
-  });
-});
+// (sessionRow: the list's row is React since Stage 8.5d, its HostSlot gives a handler (s, part) inside the row's line,
+// after the fork / worktree icons, before the status mark: tests/web-sidebar.test.tsx)
 
 describe("deleteConfirm", () => {
   // removeSession over a confirmDanger stub that records the options and answers no (nothing is deleted); setTimeout

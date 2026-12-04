@@ -312,7 +312,7 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
     const post = fnBody(app, "forkFrom");
     for (const x of ["`/api/sessions/${sid}/fork`", "entryId", "worktree: true", 'err.code !== "worktree_unavailable"', "openSession(r.id", "refreshSessions()"]) expect(post).toContain(x);
     expect(fnBody(app, "openForkMenu")).toContain('worktreeItem(forkWorktree, "fork.worktree", "fork.worktreeHint")'); // (Stage 5.5t: its menuitemcheckbox)
-    expect(fnBody(app, "sessionRow")).toContain('icon("git-fork", "s-fork")');
+    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-fork" cls="s-fork" />'); // (the row: React since Stage 8.5d)
     const lin = fnBody(app, "syncForked");
     for (const x of ['t("fork.from"', "a.href = `#${f.sessionId}`"]) expect(lin).toContain(x);
     expect(hookFns(app, "state")).toContain("syncForked");

@@ -7,11 +7,11 @@
 // PIAYN_HOME and HOME. Run:
 //   bun test tests/activity.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { busyConversations, ENDED_FIRST, ENDED_KEEP, PUSH_DELAY_MS, SessionActivity } from "../src/activity.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -211,7 +211,8 @@ describe("row status helpers (lib.js)", () => {
     const html = htmlSource();
     const css = cssSource();
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "sessions")).toContain("(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }");
-    expect(app).toContain('const st = rowMark(s, seen, since, marked), mark = el("span", "s-state");'); // (Stage 4.3b: rowStatus, linked sessions too)
+    // (Stage 4.3b: rowStatus, linked sessions too; the row: React since Stage 8.5d, drawn in tests/web-sidebar.test.tsx)
+    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('mark: L().rowMark(s, l.seen, l.since, l.marked) || ""');
     expect(hookFns(app, "state")).toContain("syncOwnRow");
     expect(app).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');
     expect(app).toMatch(/if \(!current \|\| document\.hidden \|\| page === "settings"\) return false;/); // a hidden tab (or settings over the session) never marks seen

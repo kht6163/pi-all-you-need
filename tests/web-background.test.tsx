@@ -75,9 +75,9 @@ const close = () => act(() => S.closeBg(false));
 const task = (id: string, more: Record<string, unknown> = {}) => ({ id, sessionId: "5", command: `cmd ${id}`, status: "running", startedAt: Date.now() - 5000, pid: 42, ...more });
 
 describe("background tasks (React)", () => {
-  test("registered: the item type, hooks (state 193, sessionOpen 183, sessionClose 173, sessionRow 23, extCard 13, launcher 73), the streams' events, the overlay; openBg by name", () => {
+  test("registered: the item type, hooks (state 193, sessionOpen 183, sessionClose 173, extCard 13, launcher 73), the row mark in the sessionRow slot (23), the streams' events, the overlay; openBg by name", () => {
     expect(page.types.has("background")).toBe(true);
-    expect(page.hooks).toEqual([["state", 193], ["sessionOpen", 183], ["sessionClose", 173], ["sessionRow", 23], ["extCard", 13], ["launcher", 73]]);
+    expect(page.hooks).toEqual([["state", 193], ["sessionOpen", 183], ["sessionClose", 173], ["extCard", 13], ["launcher", 73]]);
     expect(page.sse).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
     expect(page.overlays).toEqual([["background", { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 }]]);
     expect(typeof B.install().provided.openBg).toBe("function");
@@ -113,11 +113,11 @@ describe("background tasks (React)", () => {
     holdApi(() => ({ tasks: [], enabled: true, limit: 4 }));
     act(() => { page.fns.get("state")!({ background: { running: 2, tasks: [task("a"), task("b")] } }); });
     expect([$("bg-pill").hidden, q("#bg-pill .bg-pill-text").textContent, $("bg-pill").getAttribute("aria-label")]).toEqual([false, tt("bg.pill", { count: 2 }), `${tt("bg.pill", { count: 2 })} · ${tt("bg.pillTitle")}`]);
-    const line = document.createElement("div");
-    page.fns.get("sessionRow")!({ id: "5" }, line);
+    // (Stage 8.5d) the row's mark: the sessionRow slot's part at 23 (the list's row draws it with the row's session)
+    const Mark = (await import("../web/core/slots.ts")).list<{ args: unknown[] }>("sessionRow").find((c) => c.order === 23)!.Component;
+    const line = W.render(<Mark args={[{ id: "5" }]} />).container;
     expect([line.querySelector(".s-bg-n")!.textContent, line.querySelector(".s-bg")!.getAttribute("aria-label")]).toEqual(["2", tt("bg.rowMark", { count: 2 })]);
-    const none = document.createElement("div");
-    page.fns.get("sessionRow")!({ id: "99" }, none);
+    const none = W.render(<Mark args={[{ id: "99" }]} />).container;
     expect(none.childNodes.length).toBe(0);
     await act(async () => { $("bg-pill").click(); });
     expect([S.panel.getState().open, S.panel.getState().view]).toEqual([true, "session"]);

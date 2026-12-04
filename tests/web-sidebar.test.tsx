@@ -1,0 +1,313 @@
+// The sidebar's session list (Stage 8.5d; web/features/sidebar): the list in #sessions, its view tabs, the search, the
+// session tree, a row's rename box, its right-click / long press and menu entries, the Priority view, the sessionRow
+// slot (vanilla handlers and React parts in one order), in happy-dom over the page's list store (web/core/list.ts) and
+// a stand-in vanilla hub (lib hookRegistry as app.js's App). Replaces the app.js / app.d source checks and fake-DOM
+// runs of tests/ui-session-tree.test.ts (the seam, refreshTimes, app.d/session-tree.js), tests/priority.test.ts (the
+// view's registrations), tests/session-ctx.test.ts (the row's handlers, the entries), tests/ui-hook-seams.test.ts
+// (sessionRow), tests/ui-projects.test.ts (projectHead, renderSessions). Chrome: tests/e2e.d/sidebar-tree.ts,
+// priority.ts, session-ctx.ts, teams.ts, core-menus.ts. Run: bun test tests/web-sidebar.test.tsx
+import { beforeEach, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, fireEvent } = W;
+const g = globalThis as any;
+const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+
+// the page's parts the list lives in
+const side = document.createElement("aside"), views = document.createElement("div"), nav = document.createElement("nav"), search = document.createElement("input"), text = document.createElement("textarea");
+side.id = "sidebar"; views.id = "side-view"; nav.id = "sessions"; search.id = "search"; text.id = "text";
+side.append(search, views, nav);
+document.body.append(side, text);
+
+const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "sessionRow", "sessionOpen", "sessionFilter"]);
+// a feature's filter (as session tags' hook sessionFilter 13) and two vanilla row parts (as teams' 12, progress' 32), on while a test says so
+const on = { filter: false, parts: false };
+const got: unknown[] = [];
+App.on("sessionFilter", () => (on.filter ? (s: { id: string }) => s.id === "2" : undefined), 13);
+App.on("sessionRow", (s: any, part: HTMLElement) => { if (!on.parts) return; got.push(["12", s.id]); const m = document.createElement("span"); m.className = "x12"; part.append(m); }, 12);
+App.on("sessionRow", (s: any, part: HTMLElement) => { if (!on.parts) return; got.push(["32", s.id]); if (s.n) { const m = document.createElement("span"); m.className = `x32-${s.n}`; part.append(m); } }, 32);
+const rec = { sse: [] as [string, string, number, (e: any) => void][], opened: [] as unknown[][], menus: [] as unknown[][], heads: [] as unknown[][], renamed: [] as unknown[][], refreshed: 0, copied: [] as string[], notices: [] as string[], news: [] as string[], synced: 0 };
+const V: Record<string, any> = {
+  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n), first: (n: string, ...a: unknown[]) => App.first(n, ...a),
+  onSse: (event: string, fn: (e: any) => void, o: { stream: string; order: number }) => rec.sse.push([event, o.stream, o.order, fn]),
+  openSession: (id: string, title: string) => rec.opened.push([id, title]), leaveSettings: () => {}, setDrawer: () => {},
+  openMenu: (s: any, btn: Element, at?: unknown) => rec.menus.push([s.id, btn, at]), openHeadMenu: (p: any, btn: Element) => rec.heads.push([p.id, btn]),
+  renderSessions: () => draw(), refreshSessions: async () => { rec.refreshed++; }, notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
+  newSession: (pid: string) => rec.news.push(pid), newBusy: (pid: string) => pid === "busy",
+  renameSession: async (id: string, title: string) => { rec.renamed.push([id, title]); }, syncRowStates: () => { rec.synced++; },
+  copyText: async (s: string) => { rec.copied.push(s); return true; },
+  askCardNode: (sid: string, card: { id: string; q: string }) => { const n = document.createElement("section"); n.className = "ask-card"; n.textContent = `${sid}:${card.q}`; return n; }, askSent: new Set<string>(),
+};
+g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
+const { pageStores, setStores, listInitial, sessionInitial } = await import("../web/core/store.ts");
+const { pageList } = await import("../web/core/list.ts");
+const mem = new Map<string, string>();
+const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)); }, removeItem: (k: string) => { mem.delete(k); } };
+let answers: Record<string, unknown> = {};
+const asked: string[] = [];
+const LIST = pageList({ api: async (p: string) => { asked.push(p); if (p in answers) return answers[p]; throw new Error("HTTP 404"); }, storage: () => storage as any });
+const { setApi } = await import("../web/core/api.ts");
+await act(async () => { await import("../web/features/sidebar/index.ts"); });
+const S = await import("../web/features/sidebar/List.tsx");
+const { list: slotList } = await import("../web/core/slots.ts");
+const { resetTree } = await import("../web/features/sidebar/tree.ts");
+const { resetPrio } = await import("../web/features/sidebar/priority.tsx");
+const { collect } = await import("../web/core/entries.ts");
+
+const L = () => pageStores().list, Sn = () => pageStores().session;
+function draw() { S.drawList(); }
+const rows = () => [...nav.querySelectorAll<HTMLElement>(":scope > .s-row")];
+const row = (id: string) => nav.querySelector<HTMLElement>(`:scope > .s-row[data-id="${id}"]`)!;
+const kids = () => [...nav.children].map((n) => (n.classList.contains("s-row") ? `row:${(n as HTMLElement).dataset.id}` : n.classList.contains("prio-group") ? `prio:${(n as HTMLElement).dataset.group}` : n.classList.contains("group") ? `group:${n.textContent}` : n.className));
+/** A row's line without the empty slot parts (the vanilla handlers that added nothing). */
+const lineKids = (r: Element) => [...r.querySelector(".s-line")!.children].filter((c) => c.className !== "host-part" || c.childElementCount).map((c) => c.getAttribute("class"));
+const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
+const now = Date.now();
+const set = (patch: Record<string, unknown>) => act(() => { L().setState(patch as any); draw(); });
+
+beforeEach(() => {
+  setStores(pageStores());
+  setApi(async (p: string) => { asked.push(p); if (p in answers) return answers[p]; throw new Error("HTTP 404"); });
+  act(() => { L().setState({ ...listInitial(), projects: [{ id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true } as any] }); Sn().setState(sessionInitial()); search.value = ""; resetTree(); resetPrio(); });
+  mem.clear(); localStorage.clear(); asked.length = 0; answers = {};
+  Object.assign(rec, { opened: [], menus: [], heads: [], renamed: [], refreshed: 0, copied: [], notices: [], news: [], synced: 0 });
+});
+
+describe("registrations (index.ts)", () => {
+  test("the entries, hooks and SSE at the deleted lines' numbers; the sessionRow slot's React parts; the islands mounted", () => {
+    const at = (h: string) => App.orders(h);
+    expect([at("sessionMenu"), at("sessionOpen"), rec.sse.map(([e, s, o]) => `${e} ${s} ${o}`)]).toEqual([[19, 49, 59], [66, 167, 197], ["sessions both 157"]]);
+    expect(slotList("sessionRow").map((c) => c.order)).toEqual([16, 17]);
+    expect(nav.childElementCount).toBe(0); // (an empty list: nothing; the island is there)
+    expect([...views.querySelectorAll("[data-side]")].map((b) => [(b as HTMLElement).dataset.side, b.getAttribute("role"), b.getAttribute("aria-checked")])).toEqual([["recent", "radio", "true"], ["projects", "radio", "false"], ["priority", "radio", "false"], ["archived", "radio", "false"]]);
+  });
+});
+
+describe("the list", () => {
+  const A = { id: "1", title: "First one", updatedAt: now - 1000, projectId: "p1" };
+  const B = { id: "2", title: "", updatedAt: now - 3 * 86_400_000, worktree: { branch: "wt-2" }, forkedFrom: { sessionId: "1" }, busy: true };
+  test("Recent: a heading per day, a row per session (link, its tooltip, the project's square, fork and branch icons, the status mark, the time, the ⋯)", async () => {
+    await set({ sessions: [A, B], loaded: true });
+    await act(() => { Sn().setState({ sid: "1" }); });
+    expect(kids()).toEqual([`group:${g.PiaynLib.dayGroup(A.updatedAt, now)}`, "row:1", `group:${g.PiaynLib.dayGroup(B.updatedAt, now)}`, "row:2"]);
+    const r1 = row("1"), a1 = r1.querySelector("a.session")!;
+    expect([r1.className, a1.className, a1.getAttribute("aria-current"), a1.getAttribute("href"), (a1 as HTMLElement).dataset.title]).toEqual(["s-row active", "session active", "page", "#1", "First one"]);
+    expect(a1.getAttribute("title")!.startsWith("First one · app · #1 · ")).toBe(true);
+    expect(lineKids(r1)).toEqual(["proj-sq", "s-title", "s-state"]);
+    expect(r1.querySelector(".proj-sq")!.getAttribute("data-color")).toBe("blue");
+    const r2 = row("2"), line2 = r2.querySelector(".s-line")!;
+    expect(lineKids(r2)).toEqual(["s-title", "i s-fork", "i s-wt", "s-state busy"]);
+    expect(r2.querySelector("a")!.getAttribute("title")!).toContain(` · wt-2 · ${T("fork.rowTitle", { title: "First one" })} · #2`);
+    expect([r2.dataset.state, line2.querySelector(".s-state")!.getAttribute("aria-label"), line2.querySelector(".s-state")!.getAttribute("role")]).toEqual(["busy", T("sessions.working"), "img"]);
+    expect(r2.querySelector(".s-time")!.textContent).toBe(g.PiaynLib.relTime(B.updatedAt, Date.now()));
+    expect([r1.lastElementChild!.className, r1.lastElementChild!.getAttribute("aria-label"), r1.lastElementChild!.getAttribute("aria-haspopup")]).toEqual(["s-more", T("menu.rowLabel", { title: "First one" }), "menu"]);
+    // a click opens the session; the ⋯ opens the session menu at it (web/core/menus.ts open)
+    fireEvent.click(r2.querySelector("a")!);
+    expect(rec.opened).toEqual([["2", g.PiaynLib.sessionTitle("")]]);
+    fireEvent.click(r1.querySelector(".s-more")!);
+    expect(rec.menus).toEqual([["1", r1.querySelector(".s-more"), undefined]]);
+  });
+
+  test("the search filters as typed (Enter opens the first match, Esc clears it); Archived; the empty lines", async () => {
+    await set({ sessions: [A, B], loaded: true });
+    search.value = "first";
+    await act(() => { search.dispatchEvent(new Event("input")); });
+    expect(kids()).toEqual([`group:${g.PiaynLib.dayGroup(A.updatedAt, now)}`, "row:1"]);
+    await act(() => { fireEvent.keyDown(search, { key: "Enter" }); });
+    expect(rec.opened.map((x) => x[0])).toEqual(["1"]);
+    search.value = "nothing like it";
+    await act(() => { search.dispatchEvent(new Event("input")); });
+    expect([nav.textContent]).toEqual([T("sessions.noMatch")]);
+    await act(() => { fireEvent.keyDown(search, { key: "Escape" }); });
+    expect([search.value, rows().length, document.activeElement]).toEqual(["", 2, text]);
+    await set({ view: "archived", archived: [] });
+    expect(nav.textContent).toBe(T("sessions.noArchived"));
+    await set({ archived: [{ ...A, archived: true }] });
+    expect(kids()).toEqual([`group:${T("group.archived")}`, "row:1"]);
+    // a feature's filter (hook sessionFilter: session tags) in every view
+    await set({ view: "recent" });
+    on.filter = true;
+    try {
+      await act(() => draw());
+      expect(rows().map((r) => r.dataset.id)).toEqual(["2"]);
+    } finally { on.filter = false; }
+  });
+
+  test("drawn again: the rows keep their nodes (the focus, an open menu's ⋯); only a row whose session changed is drawn again", async () => {
+    await set({ sessions: [A, { ...B }, { id: "3", title: "Third", updatedAt: now - 2000 }], loaded: true });
+    const link = row("3").querySelector("a")! as HTMLElement, more = row("1").querySelector(".s-more");
+    link.focus();
+    const before = S.rowDraws.n;
+    await act(() => draw());
+    expect([S.rowDraws.n - before, document.activeElement === link, row("1").querySelector(".s-more") === more]).toEqual([0, true, true]);
+    // an event patches a row in place (lib applyActivity), then touch: that row alone
+    const r = L().getState().sessions[2] as any;
+    await act(() => { r.busy = true; pageList().touch(); });
+    expect([S.rowDraws.n - before, row("3").dataset.state, document.activeElement === link]).toEqual([1, "busy", true]);
+    // the open session moves: its old row and its new one
+    await act(() => { Sn().setState({ sid: "3" }); });
+    expect([S.rowDraws.n - before, row("3").className]).toEqual([2, "s-row active"]);
+  });
+});
+
+describe("the sessionRow slot", () => {
+  test("vanilla handlers (s, part) and React parts in one order, inside the row's line before the status mark; made again when the row's session changed", async () => {
+    on.parts = true;
+    got.length = 0;
+    try {
+      await set({ sessions: [{ id: "5", title: "T", failed: "boom", n: 1 }], loaded: true });
+      const line = row("5").querySelector(".s-line")!;
+      expect([...line.querySelectorAll(".x12, .s-failed, [class^='x32'], .s-state")].map((n) => n.getAttribute("class"))).toEqual(["x12", "i s-failed", "x32-1", "s-state"]);
+      expect(line.querySelector(".s-failed")!.getAttribute("aria-label")).toBe(T("priority.failed", { why: "boom" }));
+      expect(got).toEqual([["12", "5"], ["32", "5"]]);
+      await act(() => draw());
+      expect(got.length).toBe(2); // (nothing changed: not again)
+      await act(() => { (L().getState().sessions[0] as any).n = 2; pageList().touch(); });
+      expect([got.length, line.querySelector("[class^='x32']")!.className, line.querySelectorAll(".x12").length]).toEqual([4, "x32-2", 1]);
+    } finally { on.parts = false; }
+  });
+});
+
+describe("the Projects view and the tree", () => {
+  const P2 = { id: "p2", name: "down", path: "/w/down", available: false, reason: "missing" };
+  const LEAD = { id: "10", title: "Lead team", updatedAt: now - 100, projectId: "p1" };
+  const M1 = { id: "11", title: "m1", updatedAt: now - 50, projectId: "p1", link: { kind: "team", sessionId: "10", name: "m1" } };
+  const M2 = { id: "12", title: "m2", updatedAt: now - 60, projectId: "p1", link: { kind: "team", sessionId: "10", name: "m2" } };
+  test("a header per project (the fold first, the folder in its color, name, +, ⋯ for a known project, the path); folding stores it; + and ⋯", async () => {
+    await set({ sessions: [LEAD], loaded: true, more: false, view: "projects", projects: [{ id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true }, P2] });
+    expect(nav.dataset.grouped).toBe("1");
+    const h = nav.querySelector<HTMLElement>('.proj-head[data-project="p1"]')!;
+    expect([...h.children].map((c) => c.getAttribute("class"))).toEqual(["proj-btn proj-fold", "proj-label", "proj-btn proj-plus", "proj-btn proj-more", "proj-path path-tail"]);
+    expect([h.querySelector(".proj-folder")!.getAttribute("data-color"), h.querySelector(".proj-path bdi")!.textContent, h.querySelector(".proj-path bdi")!.getAttribute("dir")]).toEqual(["blue", "~/app", "ltr"]);
+    const down = nav.querySelector<HTMLElement>('.proj-head[data-project="p2"]')!;
+    expect([down.className, down.querySelector(".proj-plus")!.getAttribute("aria-disabled"), down.textContent!.includes("down")]).toEqual(["proj-head unavailable", "true", true]);
+    expect(nav.querySelector('.proj-empty')!.textContent).toBe(T("project.noSessions"));
+    fireEvent.click(h.querySelector(".proj-plus")!);
+    fireEvent.click(down.querySelector(".proj-plus")!);
+    fireEvent.click(h.querySelector(".proj-more")!);
+    expect([rec.news, rec.heads.map((x) => x[0])]).toEqual([["p1"], ["p1"]]);
+    const fold = h.querySelector(".proj-fold") as HTMLElement;
+    await act(() => { fireEvent.click(fold); });
+    expect([fold.getAttribute("aria-expanded"), rows().length, JSON.parse(mem.get("piayn.closedProjects")!), nav.querySelector('.proj-head[data-project="p1"] .proj-fold') === fold]).toEqual(["false", 0, ["p1"], true]);
+    // a full active list: an expanded group asks its project's own list
+    await act(async () => { fireEvent.click(fold); L().setState({ more: true }); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
+    expect(asked).toContain("/api/sessions?project=p1");
+  });
+
+  test("a lead's fold button first in its row, its members under it (data-depth, tree lines); folded: the count; stored; a member opened unfolds its lead", async () => {
+    await set({ sessions: [M1, M2, LEAD], loaded: true, view: "recent" });
+    expect(rows().map((r) => [r.dataset.id, r.dataset.depth ?? ""])).toEqual([["10", ""], ["11", "1"], ["12", "1"]]);
+    const lead = row("10"), b = lead.firstElementChild as HTMLElement;
+    expect([b.className, b.getAttribute("aria-expanded"), b.getAttribute("aria-label")]).toEqual(["st-toggle", "true", T("tree.collapse", { title: "Lead team", count: 2 })]);
+    await act(() => { fireEvent.click(b); });
+    expect([rows().length, lead.querySelector(".st-count")!.textContent, b.getAttribute("aria-expanded"), localStorage.getItem("piayn.tree.collapsed")]).toEqual([1, "2", "false", '["10"]']);
+    // searching: nothing folded, the button disabled
+    search.value = "m"; // (all three: "Lead team", m1, m2)
+    await act(() => draw());
+    expect([rows().length, (row("10").firstElementChild as HTMLButtonElement).disabled]).toEqual([3, true]);
+    search.value = "";
+    await act(() => draw());
+    // a member opened (sessionOpen 66): its lead unfolds at the drawing that lists it
+    await act(async () => { Sn().setState({ sid: "12" }); App.emit("sessionOpen", "12"); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
+    expect([rows().length, row("12").className, localStorage.getItem("piayn.tree.collapsed")]).toEqual([3, "s-row active", null]);
+    // grouped: the rows' tree lines
+    await set({ view: "projects", more: false });
+    expect(rows().map((r) => r.dataset.tree)).toEqual(["l", "_t", "_l"]);
+  });
+});
+
+describe("a row's rename box, its right-click and long press, the menu's entries", () => {
+  const A = { id: "1", title: "Old", updatedAt: now, endedAt: now - 5 };
+  test("rename: the box in place of the link, its text selected; Enter saves a changed title, Esc does not; the focus back on the link", async () => {
+    await set({ sessions: [A], loaded: true });
+    const provided = (await import("../web/core/bridge.ts")).install().provided as any;
+    await act(() => { provided.renameRow("1"); });
+    const box = row("1").querySelector("input.s-rename") as HTMLInputElement;
+    expect([box.value, box.maxLength, document.activeElement === box, row("1").querySelector("a.session")]).toEqual(["Old", 80, true, null]);
+    box.value = "  New   name ";
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    await flush();
+    expect([rec.renamed, L().getState().renaming, document.activeElement === row("1").querySelector("a.session")]).toEqual([[["1", "New name"]], null, true]);
+    await act(() => { provided.renameRow("1"); });
+    const again = row("1").querySelector("input.s-rename") as HTMLInputElement;
+    again.value = "Other";
+    await act(async () => { fireEvent.keyDown(again, { key: "Escape" }); });
+    await flush();
+    expect([rec.renamed.length, row("1").querySelector("input")]).toEqual([1, null]);
+  });
+
+  test("right-click (Shift keeps the browser's), the context-menu key, a finger held 500 ms (its tap opens nothing): the session menu at the point, its ⋯ the opener", async () => {
+    await set({ sessions: [A], loaded: true });
+    const r = row("1"), more = r.querySelector(".s-more");
+    fireEvent.contextMenu(r.querySelector(".s-title")!, { clientX: 40.4, clientY: 12.6 });
+    fireEvent.contextMenu(r.querySelector(".s-title")!, { clientX: 1, clientY: 1, shiftKey: true });
+    expect(rec.menus).toEqual([["1", more, { x: 40, y: 13 }]]);
+    fireEvent.keyDown(r.querySelector("a")!, { key: "F10", shiftKey: true });
+    expect(rec.menus.length).toBe(2);
+    const real = g.setTimeout;
+    let held: (() => void) | null = null;
+    g.setTimeout = (f: () => void, ms: number) => (ms === 500 ? ((held = f), 1) : real(f, ms));
+    try { fireEvent.pointerDown(r, { pointerType: "touch", isPrimary: true, clientX: 5, clientY: 6 }); } finally { g.setTimeout = real; }
+    held!();
+    expect(rec.menus.at(-1)).toEqual(["1", more, { x: 5, y: 6 }]);
+    fireEvent.click(r.querySelector("a")!);
+    expect(rec.opened).toEqual([]); // (the tap that ended the press)
+    fireEvent.click(r.querySelector("a")!);
+    expect(rec.opened.length).toBe(1);
+  });
+
+  test("Mark unread / read (none on a card's ⋯), Copy link, Copy folder path (asked when the menu opens); a session opened loses its hand mark", async () => {
+    await set({ sessions: [A], loaded: true });
+    answers["/api/sessions/1/folder"] = { path: "/w/app/wt" };
+    const menu = collect("sessionMenu", A) as any[];
+    expect(menu.map((e) => [e.act, e.hidden])).toEqual([["unread", false], ["copy-link", false], ["copy-path", false]]);
+    expect((collect("sessionMenu", { ...A, rowless: true }) as any[])[0].hidden).toBe(true);
+    expect(menu[0].text).toBe(T("menu.markUnread"));
+    await act(() => menu[0].run(A));
+    expect([L().getState().marked.has("1"), row("1").dataset.state, rec.synced]).toEqual([true, "unread", 1]);
+    expect((collect("sessionMenu", A) as any[])[0].text).toBe(T("menu.markRead"));
+    await act(async () => { App.emit("sessionOpen", "1"); });
+    expect(L().getState().marked.has("1")).toBe(false);
+    await menu[1].run(A);
+    await menu[2].run(A);
+    expect([rec.copied, asked.filter((p) => p.endsWith("/folder")).length]).toEqual([[`${location.origin}${location.pathname}#1`, "/w/app/wt"], 3]); // (once per opening: three collected)
+  });
+});
+
+describe("the view tabs and the Priority view", () => {
+  test("a radio group: a click or the arrows pick (stored, not Archived); Archived asks the lists; Priority's count", async () => {
+    await set({ sessions: [{ id: "1", title: "a", failed: "x" }, { id: "2", title: "b", asking: true, busy: true }], loaded: true });
+    const btn = (v: string) => views.querySelector<HTMLElement>(`[data-side="${v}"]`)!;
+    expect([btn("priority").querySelector("#prio-count")!.textContent, btn("priority").getAttribute("aria-label")]).toEqual(["2", T("priority.tabCount", { count: 2 })]);
+    await act(() => { fireEvent.click(btn("projects")); });
+    expect([L().getState().view, localStorage.getItem("piayn.sideView"), btn("projects").getAttribute("aria-checked"), btn("projects").tabIndex, btn("recent").tabIndex]).toEqual(["projects", "projects", "true", 0, -1]);
+    btn("projects").focus();
+    await act(() => { fireEvent.keyDown(btn("projects"), { key: "ArrowRight" }); });
+    expect([L().getState().view, document.activeElement === btn("priority")]).toEqual(["priority", true]);
+    await act(async () => { fireEvent.keyDown(btn("priority"), { key: "ArrowRight" }); });
+    expect([L().getState().view, localStorage.getItem("piayn.sideView"), rec.refreshed]).toEqual(["archived", "priority", 1]);
+  });
+
+  test("groups (Needs you, Ready to read, Working, Quiet) with counts; a Needs-you line; Answer unfolds the cards (GET /ask); Mark all read", async () => {
+    await set({ view: "priority", loaded: true, since: 0, sessions: [
+      { id: "1", title: "quiet", updatedAt: 1 }, { id: "2", title: "asks", asking: true, busy: true, updatedAt: 9 },
+      { id: "3", title: "done", endedAt: 50, updatedAt: 8 }, { id: "4", title: "broke", failed: "boom", updatedAt: 7 },
+    ] });
+    expect(kids()).toEqual(["prio:needs", "row:2", "prio-sub", "row:4", "prio-sub", "prio:ready", "row:3", "prio:quiet", "row:1"]);
+    expect([...nav.querySelectorAll(".prio-group")].map((h) => [(h as HTMLElement).dataset.group, h.querySelector(".prio-n")!.textContent])).toEqual([["needs", "2"], ["ready", "1"], ["quiet", "1"]]);
+    expect(nav.querySelector('.prio-sub[data-for="4"] .prio-why')!.textContent).toBe(T("priority.failed", { why: "boom" }));
+    answers["/api/sessions/2/ask"] = { asks: [{ id: "a1", q: "Which?" }] };
+    const answer = nav.querySelector<HTMLElement>('.prio-sub[data-for="2"] .prio-answer')!;
+    await act(async () => { fireEvent.click(answer); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
+    expect([answer.getAttribute("aria-expanded"), nav.querySelector('.prio-ask[data-for="2"] .ask-card')!.textContent]).toEqual(["true", "2:Which?"]);
+    await act(() => { fireEvent.click(nav.querySelector(".prio-read")!); });
+    expect([L().getState().seen["3"], kids().includes("row:3")]).toEqual([50, true]);
+    expect([...nav.querySelectorAll(".prio-group")].map((h) => (h as HTMLElement).dataset.group)).toEqual(["needs", "quiet"]);
+    // a `sessions` event's stall watch: the row's mark comes in every view
+    await set({ view: "recent" });
+    const sse = rec.sse.find(([e]) => e === "sessions")![3];
+    await act(async () => { sse({ data: JSON.stringify({ stalled: { "1": 5 } }) }); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); }); // (an unfolded asking row asks again)
+    expect(row("1").querySelector(".s-failed.s-stalled")).not.toBe(null);
+  });
+});

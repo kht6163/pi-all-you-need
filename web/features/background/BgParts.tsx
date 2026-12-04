@@ -91,3 +91,12 @@ export function BgGroupHead({ host, item }: { host: HTMLElement; item: CardItem 
     </>
   );
 }
+
+/** A session row's running tasks (the list row's sessionRow slot, 23: its hook number until Stage 8.5d). */
+export function BgRowMark({ args }: { args: unknown[] }) {
+  const t = useT();
+  const k = useStore(bg, (x) => x.counts[(args[0] as { id: string }).id] ?? 0);
+  if (!(k > 0)) return null;
+  const title = t("bg.rowMark", { count: k });
+  return <span className="s-bg" title={title} role="img" aria-label={title}><Icon name="terminal" /><span className="s-bg-n">{String(k)}</span></span>;
+}
