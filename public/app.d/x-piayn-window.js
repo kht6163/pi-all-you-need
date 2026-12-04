@@ -102,7 +102,7 @@ window.__piayn = Object.freeze({
   // app.d/extensions.js
   get extSwitchesLoad() { return extSwitchesLoad; },
   get openExtension() { return openExtension; },
-  // app.d/files.js
+  // the Files tile (React since Stage 8.3f, web/features/files; the names: app.d/file-paths.js)
   get closeFiles() { return closeFiles; },
   get openFiles() { return openFiles; },
   // app.d/find.js

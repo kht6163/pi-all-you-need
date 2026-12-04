@@ -1,8 +1,8 @@
 // A session's side panels come back with it (Stage 5.0w, D272; lib.d/panels.js, app.d/panels.js): the record's shape
 // and its ring of PANELS_MAX sessions, a broken or foreign value dropped, the device keeping no empty value, the tab's
 // record first; pruneDrafts taking the Files tile's open folders of sessions that are gone (piayn.files.open.<id>, a leak
-// before); the hooks (sessionOpen 194, state 194, sessionForget 84) and the calls in files.js / design.js that record
-// only a person's open and close. The browser flow: tests/e2e.d/files.ts, tests/e2e.d/design.ts.
+// before); the hooks (sessionOpen 194, state 194, sessionForget 84) and the calls in design.js that record only a
+// person's open and close (the Files tile's, React since Stage 8.3f: tests/web-files.test.tsx). The browser flow: tests/e2e.d/files.ts, tests/e2e.d/design.ts.
 // Run: bun test tests/ui-panels.test.ts
 import { describe, expect, test } from "bun:test";
 import { appSource, fnBody, hooks, loadLib } from "./helpers/source.ts";
@@ -45,9 +45,8 @@ describe("lib.d/panels.js", () => {
 });
 
 describe("app.d/panels.js and its calls", () => {
-  test("the hooks: restored after files (65) and design (181), a waiting canvas on the state, forgotten with the session", () => {
+  test("the hooks: restored after files (65, web/features/files) and design (181), a waiting canvas on the state, forgotten with the session", () => {
     expect(hooks(app, "sessionOpen").find((h) => h.fn === "pnlRestore")?.order).toBe(194);
-    expect(hooks(app, "sessionOpen").find((h) => h.fn.includes("ftState(id, ft.opener)"))?.order).toBe(65);
     expect(hooks(app, "state").find((h) => h.fn === "pnlState")?.order).toBe(194);
     expect(hooks(app, "sessionForget").find((h) => h.fn.includes("panelsDrop"))?.order).toBe(84);
     const r = fnBody(app, "pnlRestore");
@@ -57,10 +56,8 @@ describe("app.d/panels.js and its calls", () => {
     expect(fnBody(app, "pnlDesign")).toContain("if (innerWidth < 900 ||");
     expect(fnBody(app, "pnlDesignOk")).toContain("if (dsnOn === true) return true;");
   });
-  test("only a person's open and close are recorded: Files (not quiet; close with refocus), Design (not quiet; Esc / Close / the pill, Back)", () => {
-    const of = fnBody(app, "openFiles");
-    expect(of).toContain("if (quiet) return;\n  focusFiles();\n  pnlNote(current, \"f\", 1);");
-    expect(fnBody(app, "closeFiles")).toContain('if (refocus === true) pnlNote(ft.sid, "f", 0);');
+  test("only a person's open and close are recorded: Design (not quiet; Esc / Close / the pill, Back); Files lends pnlNote", () => {
+    expect(app).toContain("pnlNote: (sid, k, v) => pnlNote(sid, k, v),"); // (the Files tile: tests/web-files.test.tsx)
     const show = fnBody(app, "dsnShow");
     expect(show).toContain('backStack.open("design", () => { pnlNote(sid, "d", 0); dsnClose(false); });');
     expect(show).toContain('if (!quiet) pnlNote(sid, "d", dsnMemOf(sid).sys ? "sys" : 1);');
@@ -68,7 +65,6 @@ describe("app.d/panels.js and its calls", () => {
     expect(fnBody(app, "dsnClose")).toContain('if (refocus) pnlNote(sid, "d", 0);');
     // the session switch, a login and a deleted session close without a record
     expect(app).toContain('App.on("sessionOpen", (id) => { if (dsn && dsn.sid !== id) dsnClose(false); dsnSyncPill(); }, 181);');
-    expect(app).toContain('App.overlay("files", { close: () => closeFiles(false),');
-    expect(app.split("pnlNote(").length - 1).toBe(6); // (its declaration; files.js 2, design.js 3: no other caller)
+    expect(app.split("pnlNote(").length - 1).toBe(5); // (its declaration; the bridge's lend 1, design.js 3: no other caller)
   });
 });

@@ -5,14 +5,13 @@
 // form and a hash change close it (overlay "viewer", the orders app.js had).
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";
-import { closeViewer, openViewer, viewer, viewerNow, viewerOpener } from "./store.ts";
+import { closeViewer, openViewer, viewer, viewerNow } from "./store.ts";
 import { ViewerHost } from "./ViewerHost.tsx";
 
 registerIsland("viewer", ViewerHost);
 provide("viewerOpen", openViewer);
 provide("viewerClose", closeViewer);
 provide("viewerNow", viewerNow);
-provide("viewerOpener", viewerOpener);
 provide("viewer", viewer);
 
 const host = typeof document !== "undefined" ? document.getElementById("viewer") : null;

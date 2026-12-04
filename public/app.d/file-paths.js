@@ -8,6 +8,9 @@ const PATH_TOOLS = new Set(["read", "write", "edit"]);
 /** Opens `path` of the open session in the viewer (`line` > 1: scrolled to it). */
 function openFileViewer(path, line = 0) { bridgeCall("viewerOpen", path, line); }
 function closeFileViewer() { bridgeCall("viewerClose"); }
+// (Stage 8.3f) the Files tile is React (web/features/files): panels.js and window.__piayn open and close it by these names
+function openFiles(o) { bridgeCall("filesOpen", o); }
+function closeFiles(refocus) { bridgeCall("filesClose", refocus); }
 /** A path in the transcript (an answer's inline code, a tool card's path): relative to the session's folder. */
 function openPathFrom(e, p) {
   e.preventDefault(); // a tool card's path is inside its <summary>: no toggle

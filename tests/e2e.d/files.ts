@@ -1,7 +1,7 @@
 // Stage 3.5i: the Files tile's file viewer gives the focus back to the file's row after Esc although the tree was drawn
 // again while the viewer was open (the root cause of the files tile e2e flake: under load the marks answer, git status
 // in bwrap, came after the file opened and its renderTree replaced every row, so the viewer's opener was a detached
-// row and the focus fell to <body>). Here the marks answer is held in the page until the viewer is open, so the redraw
+// row and the focus fell to <body>; since Stage 8.3f the rows are React's, keyed by path: the row stays). Here the marks answer is held in the page until the viewer is open, so the redraw
 // comes after it every time. Runs on the fragment server (the tile asks for marks in any folder, a git repository or
 // not), so the module also runs alone (`-t 'files:'`: ctx.srv had a project only after the main file's picker steps
 // before Stage 4.6g);
@@ -55,9 +55,9 @@ export default [
         await page.until(`${row("fdir-race/r.txt")} && ${row("fdir-race")}.getAttribute("aria-expanded") === "true"`, "the folder open");
         await page.eval(`(() => { const b = ${row("fdir-race/r.txt")}; window.__ftOld = b; b.focus(); b.click(); })()`);
         await page.until(`!document.getElementById("viewer").hidden && document.getElementById("fv-body").textContent.includes("files race e2e") && ${layers(2)}`, "the file in the viewer");
-        // the marks come now: the tree is drawn again behind the viewer, the old row is gone
+        // the marks come now: the tree is drawn again behind the viewer (Stage 8.3f: React keeps the row, keyed by its path)
         await page.eval(`window.__ftRelease()`);
-        await page.until(`window.__ftMarked && !window.__ftOld.isConnected && ${row("fdir-race/r.txt")}`, "the marks answered, the rows built again");
+        await page.until(`window.__ftMarked && window.__ftOld.isConnected && window.__ftOld === ${row("fdir-race/r.txt")}`, "the marks answered, the row kept");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("viewer").hidden && ${layers(1)}`, "the viewer closed");
         expect(await page.eval(`[document.activeElement.dataset.path, document.activeElement === ${row("fdir-race/r.txt")}, document.getElementById("files").hidden]`)).toEqual(["fdir-race/r.txt", true, false]);

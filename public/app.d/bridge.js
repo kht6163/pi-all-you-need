@@ -56,6 +56,8 @@ window.PiaynBridge = (() => {
     onViewportResize: (fn) => onViewportResize(fn), uuid: () => uuid(),
     // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
     renderRich: (root) => renderRich(root),
+    // (Stage 8.3f) the Files tile: a person's open and close recorded for the session's panels (app.d/panels.js)
+    pnlNote: (sid, k, v) => pnlNote(sid, k, v),
     // (Stage 8.3g) push: the session menu's entry follows the switch (placed again; a hidden focused entry hands the focus on)
     placeMenu: (m, btn) => placeMenu(m, btn), menuItems: () => menuItems(),
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)

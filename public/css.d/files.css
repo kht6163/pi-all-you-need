@@ -1,4 +1,4 @@
-/* ---------- the Files tile (Stage 3.1d, public/app.d/files.js): a panel on the right, over the chat; from 1200px it
+/* ---------- the Files tile (Stage 3.1d, web/features/files): a panel on the right, over the chat; from 1200px it
    docks (the app makes room beside it); below 600px a full-screen sheet. Above the sidebar drawer, under the menus,
    the viewer and the other modals (#viewer opens over it). Existing tokens only, light and dark. ---------- */
 .files{ position:fixed; top:0; right:0; bottom:0; z-index:30; width:min(360px, 100%); display:flex; flex-direction:column; min-height:0;
@@ -27,7 +27,7 @@
 .ft-tree[hidden], .ft-found[hidden]{ display:none; }
 .ft-row, .ft-hit{ display:flex; align-items:center; gap:6px; width:100%; min-height:30px; padding:0 var(--s-2) 0 calc(var(--s-2) + var(--depth, 0) * 14px);
   border:0; border-radius:var(--r-sm); background:none; color:var(--fg); font:13px/1.4 var(--font-mono); text-align:left; cursor:pointer; }
-/* the indent: data-depth 1..12 (app.d/files.js FT_DEPTH_MAX; CSP style-src 'self': no inline style) */
+/* the indent: data-depth 1..12 (web/features/files FilesPanel.tsx FT_DEPTH_MAX; CSP style-src 'self': no inline style) */
 .ft-tree [data-depth="1"]{ --depth:1; } .ft-tree [data-depth="2"]{ --depth:2; } .ft-tree [data-depth="3"]{ --depth:3; } .ft-tree [data-depth="4"]{ --depth:4; }
 .ft-tree [data-depth="5"]{ --depth:5; } .ft-tree [data-depth="6"]{ --depth:6; } .ft-tree [data-depth="7"]{ --depth:7; } .ft-tree [data-depth="8"]{ --depth:8; }
 .ft-tree [data-depth="9"]{ --depth:9; } .ft-tree [data-depth="10"]{ --depth:10; } .ft-tree [data-depth="11"]{ --depth:11; } .ft-tree [data-depth="12"]{ --depth:12; }

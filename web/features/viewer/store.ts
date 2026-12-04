@@ -79,17 +79,6 @@ export function toggleSource(): void {
   if (s.open) viewer.setState({ source: !s.source });
 }
 
-/**
- * The open viewer's opener (closed: null); given a node, it becomes the opener (app.d/files.js: the tree's row was built
- * again while the viewer showed its file, so the focus goes back to the new row).
- */
-export function viewerOpener(n?: Element): Element | null {
-  const s = viewer.getState();
-  if (!s.open) return null;
-  if (n) viewer.setState({ opener: n });
-  return viewer.getState().opener;
-}
-
 /** What the vanilla page reads of the open viewer (app.d/design.js's Open in Design): null while closed. */
 export function viewerNow(): { sid: string; view: FileView | null } | null {
   const s = viewer.getState();

@@ -1,7 +1,7 @@
 "use strict";
 // ---- a session's side panels come back with it (Stage 5.0w, D272, D86 in part reversed; after pi-pocket (MIT) f2f3e3c4,
 // 9f9488ab): what a person opened or closed in a session (the Files tile, the Design canvas and whether it showed the
-// System view) is kept for it (lib.d/panels.js: this tab first, then this device; files.js and design.js call pnlNote
+// System view) is kept for it (lib.d/panels.js: this tab first, then this device; web/features/files and design.js call pnlNote
 // when a person opens or closes one — never a close by a session switch, a login or a deleted session, nor an open
 // made here). Back in that session, or after a reload, sessionOpen (194, after files' 65 and design's 181) puts them as
 // they were: the Files tile without taking the focus (not under 600 px: it would cover the chat; the record stays), the
