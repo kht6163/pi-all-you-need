@@ -6,8 +6,9 @@ import { lazy, Suspense, useLayoutEffect, type ReactNode } from "react";
 import { useStore, stores } from "../../core/store.ts";
 import { askCardsOf, type AskCardData } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
-const AskCard = lazy(() => chunk(import("./AskCard.tsx")).then((m) => ({ default: m.AskCard })));
+const AskCard = lazy(() => chunk(withCss("ask", import("./AskCard.tsx"))).then((m) => ({ default: m.AskCard })));
 
 /** Session `sid`'s cards, each kept by its id (a push keeps the focus in its words). */
 export function AskCards({ sid, cards }: { sid: string; cards: AskCardData[] }): ReactNode {

@@ -7,6 +7,7 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { buttonState, pipStore, togglePip } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
 /** The header's PiP button: it follows the switch, the panel and PiP's work. */
 export function PipButton() {
@@ -26,7 +27,7 @@ export function PipButton() {
   );
 }
 
-const Panel = lazy(() => chunk(import("./Panel.tsx")));
+const Panel = lazy(() => chunk(withCss("pip", import("./Panel.tsx"))));
 
 /** The panel's box while its chunk is not drawn yet: hidden (a step or a part that reads #pip finds it closed). */
 const Closed = () => <aside className="pip" id="pip" hidden />;

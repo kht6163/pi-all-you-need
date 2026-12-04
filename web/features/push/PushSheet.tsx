@@ -9,8 +9,9 @@ import { useStore } from "../../core/store.ts";
 import { closePush, push } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { iconHref } from "../../core/icons.ts";
+import { withCss } from "../../core/css.ts";
 
-const Body = lazy(() => chunk(import("./Body.tsx")));
+const Body = lazy(() => chunk(withCss("push", import("./Body.tsx"))));
 const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;
 
 export function PushSheet() {

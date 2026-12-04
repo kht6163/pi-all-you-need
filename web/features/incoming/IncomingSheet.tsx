@@ -6,8 +6,9 @@ import { lazy, Suspense, useLayoutEffect, type ComponentType } from "react";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { closeIncoming, inc } from "./store.ts";
+import { withCss } from "../../core/css.ts";
 
-const load = () => import("./Body.tsx");
+const load = () => withCss("incoming", import("./Body.tsx"));
 const Body = lazy(load);
 /**
  * The inside once its chunk is here (asked for after the page loaded): drawn in the opening's own task then, so the

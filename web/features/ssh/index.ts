@@ -11,9 +11,10 @@ import { contribute } from "../../core/slots.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { bump, closeAsk, onAuth, onEvent, onStreamOpen, onSwitch, openSshHost, S, sshUi } from "./model.ts";
 import { Chip, PickerHosts, ProjNote } from "./Outside.tsx";
+import { withCss } from "../../core/css.ts";
 
-settingsPane("ssh", () => import("./SshPane.tsx"));
-registerIsland("ssh:ask", lazyPart(() => import("./AskDialog.tsx").then((m) => m.AskDialog)));
+settingsPane("ssh", () => withCss("ssh", import("./SshPane.tsx")));
+registerIsland("ssh:ask", lazyPart(() => withCss("ssh", import("./AskDialog.tsx")).then((m) => m.AskDialog)));
 registerIsland("ssh:chip", Chip);
 
 /** The dialog's box, made once at the end of the body (hidden); `draw`: its dialog mounted in it (once: the first question). */

@@ -18,12 +18,13 @@ import { sheetIsland } from "../../core/sheet.tsx";
 import { reload, spendStore, usage } from "./store.ts";
 import { closeSpendDialog, loadSpendSwitch, onSpendSwitch, openSpendDialog, spendClosed, spendCommand, spendFromExtList, spendOpened, syncSpend } from "./usage.ts";
 import { SpendChip, UsageSheet } from "./UsageSheet.tsx";
+import { withCss } from "../../core/css.ts";
 
 type Lent = { currentSession?: () => string; leaveSettings?: () => void };
 const L = () => legacy() as Lent;
 const cur = () => L().currentSession?.() || "";
 
-settingsPane("spend", () => import("./SpendPane.tsx"));
+settingsPane("spend", () => withCss("spend", import("./SpendPane.tsx")));
 sheetIsland("spend", () => createElement(UsageSheet));
 registerIsland("spend:chip", SpendChip);
 provide("spendTabReload", reload);

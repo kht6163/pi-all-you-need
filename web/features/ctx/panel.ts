@@ -13,6 +13,7 @@ import { legacy, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { compactDialog, editInstructions, resetDialog } from "./flows.ts";
+import { withCss } from "../../core/css.ts";
 
 const L = () => legacy() as Record<string, any>;
 const $ = (id: string) => document.getElementById(id);
@@ -40,7 +41,7 @@ function now(f: () => void): void {
 let drawn: Promise<void> | null = null;
 /** #cxp's inside (./Panel.tsx: its own chunk, loaded at the first opening — the panel is not on the first screen). */
 export function drawPanel(): Promise<void> {
-  return (drawn ??= import("./Panel.tsx").then((m) => {
+  return (drawn ??= withCss("ctx", import("./Panel.tsx")).then((m) => {
     const w = $("cxp");
     if (w) mountComponentNow(w, m.Panel);
   }));

@@ -8,8 +8,9 @@ import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { ad, closeAllDesigns } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
-const Body = lazy(() => chunk(import("./AdBody.tsx")));
+const Body = lazy(() => chunk(withCss("all-designs", import("./AdBody.tsx"))));
 export const SEARCH = '#all-designs [data-ui-key="ad-q"]';
 
 function onKey(e: KeyboardEvent<HTMLDivElement>): void {

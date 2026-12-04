@@ -7,10 +7,11 @@ import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { bp, closeBranchPicker } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
 const steps = () => import("./actions.ts");
 
-const Body = lazy(() => chunk(import("./Body.tsx")));
+const Body = lazy(() => chunk(withCss("branch", import("./Body.tsx"))));
 
 export function Picker() {
   const s = useStore(bp, (x) => x);

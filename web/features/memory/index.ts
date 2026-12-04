@@ -12,11 +12,12 @@ import type { CallItem } from "./CallPart.tsx";
 import { Chip } from "./Chip.tsx";
 import { hideChip, memCalls, memCallsLoad, memCallsRender, openMemory, resetCalls, syncMemChip, tabLink } from "./calls.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
+import { withCss } from "../../core/css.ts";
 
 // (Stage 8.8g, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
-const CallPart = lazyPart(() => import("./CallPart.tsx").then((m) => m.CallPart));
+const CallPart = lazyPart(() => withCss("memory", import("./CallPart.tsx")).then((m) => m.CallPart));
 
-settingsPane("memory", () => import("./MemoryPane.tsx"));
+settingsPane("memory", () => withCss("memory", import("./MemoryPane.tsx")));
 registerIsland("memory:chip", Chip);
 registerIsland("memory:call", CallPart);
 

@@ -5,9 +5,10 @@ import { useEffect, useState, type ComponentType } from "react";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { peekClose, peekStore, underShows } from "./store.ts";
+import { withCss } from "../../core/css.ts";
 
 let Body: ComponentType | null = null;
-const load = (): Promise<void> => import("./Body.tsx").then((m) => { Body = m.default; });
+const load = (): Promise<void> => withCss("peek", import("./Body.tsx")).then((m) => { Body = m.default; });
 // the preview's Tab stops (the log scrolls from the keyboard: tabindex 0)
 const STOPS = 'a[href], button:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
 

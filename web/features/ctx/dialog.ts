@@ -12,6 +12,7 @@ import { flushSync } from "react-dom";
 import { mountComponentNow } from "../../core/bridge.ts";
 import { createStore } from "zustand/vanilla";
 import { legacy, pageLib, type ApiError } from "../../core/globals.ts";
+import { withCss } from "../../core/css.ts";
 
 const L = () => legacy() as Record<string, any>;
 const $ = (id: string) => document.getElementById(id);
@@ -64,7 +65,7 @@ export const cxFailed = (err: ApiError) => (): string => pageLib().requestErrorT
 let drawn: Promise<void> | null = null;
 /** #ctx-dialog's inside, loaded and drawn once (its chunk at the first opening). */
 export function drawDialog(): Promise<void> {
-  return (drawn ??= import("./Dialog.tsx").then((m) => {
+  return (drawn ??= withCss("ctx", import("./Dialog.tsx")).then((m) => {
     const box = $("ctx-dialog");
     if (box) mountComponentNow(box, m.CtxDialog);
   }));

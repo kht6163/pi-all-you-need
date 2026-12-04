@@ -7,8 +7,9 @@ import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { closeSchedules, sch, schEditEnd } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
-const Body = lazy(() => chunk(import("./SchedBody.tsx")));
+const Body = lazy(() => chunk(withCss("schedules", import("./SchedBody.tsx"))));
 
 export function SchedSheet() {
   const s = useStore(sch, (x) => x);

@@ -9,8 +9,9 @@ import { onOpen, onState } from "../../core/lifecycle.ts";
 import { cur, resetPrc, syncPrcState } from "./calls.ts";
 import type { PrcItem } from "./CallPart.tsx";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
-const Part = lazy(() => chunk(import("./CallPart.tsx")));
+const Part = lazy(() => chunk(withCss("pr-comment", import("./CallPart.tsx"))));
 type Props = { n: HTMLElement; item: PrcItem; host: HTMLElement; nonce: number };
 registerIsland("prComment:call", (p: Props) => createElement(Suspense, { fallback: null }, createElement(Part, p)));
 

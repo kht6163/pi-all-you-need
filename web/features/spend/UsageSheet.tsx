@@ -13,8 +13,9 @@ import { usage } from "./store.ts";
 import { closeSpendDialog, openSpendDialog } from "./usage.ts";
 import { chunk } from "../../core/chunk.ts";
 import { iconHref } from "../../core/icons.ts";
+import { withCss } from "../../core/css.ts";
 
-const Body = lazy(() => chunk(import("./UsageBody.tsx")));
+const Body = lazy(() => chunk(withCss("spend", import("./UsageBody.tsx"))));
 const L = () => pageLib();
 const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;
 

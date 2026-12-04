@@ -13,8 +13,9 @@ import { cardChoice } from "../transcript/folds.ts";
 import type { RowView } from "../transcript/rows.tsx";
 import { bg, closeBg, L, lib, openBg, panel, pillCount } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
-const Body = lazy(() => chunk(import("./BgBody.tsx")));
+const Body = lazy(() => chunk(withCss("background", import("./BgBody.tsx"))));
 
 export function BgSheet() {
   const s = useStore(panel, (x) => x);

@@ -11,7 +11,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { loadStatic, SECURITY_HEADERS } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
-import { buildWeb, cssFiles, extraEntry, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { buildWeb, cssFiles, cssLoaders, extraEntry, specificity, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
@@ -239,6 +239,62 @@ describe("Stage 8.8l (D432): the stylesheet (web/styles/ and web/features/<f>/<f
     write(fy, "web/features/b/index.ts", `import "./b.css";\nconsole.log("feat-b");\n`);
     write(fy, "web/features/b/b.css", ".b{color:red}\n");
     await expect(buildWeb(fy)).rejects.toThrow("imports CSS");
+  });
+});
+
+describe("Stage 8.8w (D432): a feature's lazy stylesheet", () => {
+  const base = tmpHome("piayn-web-lazycss-");
+  const fx = fixture(join(base, "fx"));
+  write(fx, "web/styles/shell.css", ".s{color:red}\n");
+  // x: its pane (lazy, loaded withCss) draws .x-pane and .x-row; its chip (the first chunk) .x-chip
+  write(fx, "web/features/x/index.ts", `import { withCss } from "../../core/css.ts";\nexport const pane = () => withCss("x", import("./Pane.tsx"));\nconsole.log("x-chip");\n`);
+  write(fx, "web/features/x/Pane.tsx", `export default function Pane() { return <div className="x-pane"><i className="x-row" /><b className="x-late" /></div>; }\n`);
+  write(fx, "web/features/x/x.css", ".x-chip{color:blue}\n.x-pane{color:red;padding:1px}\n@media (max-width:600px){.x-pane .x-row{margin:0}}\n.x-late{color:pink}\n.x-pane .s{color:green}\n");
+  // y, later in the cascade order and in the first file: a rule of the same subject and specificity as x's .x-late
+  write(fx, "web/features/y/index.ts", `console.log("y");\n`);
+  write(fx, "web/features/y/y.css", ".x-late{color:black}\n.y{color:gray}\n");
+  write(fx, "web/core/css.ts", readFileSync(join(ROOT, "web/core/css.ts"), "utf8"));
+  test("specificity: ids, classes / attributes / pseudo-classes, types / pseudo-elements; :not / :is their most specific argument, :where none", () => {
+    expect([".a", ".a span", "#x .b:hover", ".a::before", ".a:not(.b, #c) > p", ":where(.a) b", "button[aria-checked=true]", "*"].map(specificity)).toEqual([1000, 1001, 1002000, 1001, 1001001, 1, 1001, 0]);
+  });
+  test("a feature whose code calls withCss(<f>) has its own file of the rules only its lazy chunks draw; the rest stays in the first file, in order; the first file names it; the manifest keeps it", async () => {
+    expect([...cssLoaders(fx)]).toEqual(["x"]);
+    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    const b = r.bundle!;
+    const own = b.css.features.x!;
+    expect([own, b.css.features.y]).toEqual([expect.stringMatching(/^css-x-[0-9a-z]+\.css$/), b.css.first]);
+    const first = text(b.files.find((f) => f.name === b.css.first)!.body), lazy = text(b.files.find((f) => f.name === own)!.body);
+    // .x-chip: the first chunk names it; .x-late: y's later rule of the same subject would win over it in a later file
+    expect([first.includes(".x-chip{"), first.includes(".x-late{color:pink"), first.includes(".x-pane"), first.includes(".x-row")]).toEqual([true, true, false, false]);
+    expect([lazy.includes(".x-pane{"), lazy.includes(".x-row"), lazy.includes("@media"), lazy.includes(".x-pane .s{"), lazy.includes(".x-chip"), lazy.includes("x-late")]).toEqual([true, true, true, true, false, false]);
+    expect(first).toContain(`--piayn-css-x:"1 ${own}"`); // (its place in cssFiles: shell, x, y)
+    expect(first.indexOf(".x-late{color:pink")).toBeLessThan(first.indexOf(".x-late{color:#000"));
+    const m = JSON.parse(readFileSync(join(base, "cache", b.hash, "manifest.json"), "utf8"));
+    expect([m.files.includes(own), m.css.features.x]).toEqual([true, own]);
+    const again = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    expect([again.from, again.bundle!.css]).toEqual(["cache", b.css]);
+  });
+  test("the checkout: the first stylesheet holds no lazy rule's class a pane or sheet body draws; each lazy file is in the manifest, named on :root, served under /assets/web/", async () => {
+    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const b = r.bundle!;
+    const first = text(b.files.find((f) => f.name === b.css.first)!.body);
+    const lazy = Object.entries(b.css.features).filter(([, n]) => n !== b.css.first);
+    expect(lazy.length).toBeGreaterThan(15);
+    for (const f of ["mcp", "ssh", "spend", "running", "webhooks"]) expect([f, b.css.features[f]]).toEqual([f, expect.stringMatching(new RegExp(`^css-${f}-[0-9a-z]+\\.css$`))]);
+    const serve = loadStatic(join(ROOT, "public"), { web: b });
+    for (const [f, n] of lazy) {
+      expect([f, b.files.some((x) => x.name === n), first.includes(`--piayn-css-${f}:"`), first.includes(n)]).toEqual([f, true, true, true]);
+      const body = text(b.files.find((x) => x.name === n)!.body);
+      // the classes this file's rules name that no rule of the first file names: not in the first file at all
+      const names = new Set([...body.replace(/\{[^{}]*\}/g, "{}").matchAll(/\.(-?[A-Za-z_][\w-]*)/g)].map((m) => m[1]!));
+      const only = [...names].filter((c) => !new RegExp(`\\.${c}(?![\\w-])`).test(first));
+      expect([f, only.length > 0]).toEqual([f, true]);
+      expect([f, (await serve(new Request(`http://x/assets/web/${n}`), `/assets/web/${n}`)!.text()).length > 0]).toEqual([f, true]);
+    }
+    // pane and sheet-body classes the first screen never draws
+    for (const c of ["smc-add-btn", "sme-list"]) expect([c, new RegExp(`\\.${c}(?![\\w-])`).test(first)]).toEqual([c, false]);
+    const page = await serve(new Request("http://x/"), "/")!.text();
+    expect([...page.matchAll(/rel="stylesheet"/g)].length).toBe(1); // (the page links the first one only)
   });
 });
 

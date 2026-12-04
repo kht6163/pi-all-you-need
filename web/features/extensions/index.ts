@@ -8,8 +8,9 @@ import { legacy } from "../../core/globals.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { extEventBody, extSwitches, extSwitchesLoad, openExtension, renderExtensions, startShared } from "./shared.ts";
 import { extStore, onEvent, onStreamOpen, want } from "./store.ts";
+import { withCss } from "../../core/css.ts";
 
-settingsPane("extensions", () => import("./ExtensionsPane.tsx"));
+settingsPane("extensions", () => withCss("extensions", import("./ExtensionsPane.tsx")));
 provide("extensions", extStore);
 provide("extensionsEvent", onEvent);
 provide("extensionsStreamOpen", onStreamOpen);

@@ -31,7 +31,7 @@ export function chunk<T>(p: Promise<T>): Promise<T> {
 
 /** Whether `reason` is a browser's failed dynamic import (Chrome, Firefox, Safari). */
 export const importFailed = (reason: unknown): boolean =>
-  /dynamically imported module|importing a module script failed|error loading dynamically imported module/i.test(String((reason as Error)?.message ?? reason ?? ""));
+  /dynamically imported module|importing a module script failed|error loading dynamically imported module|a stylesheet did not load/i.test(String((reason as Error)?.message ?? reason ?? ""));
 
 /** Test only: say it again. */
 export function resetStaleTab(): void { told = false; }

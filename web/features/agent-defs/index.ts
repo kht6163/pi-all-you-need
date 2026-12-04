@@ -9,6 +9,7 @@ import { onForget } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { agMentionItems, agMentionsClear, agMentionsForget } from "./mentions.ts";
 import { agStore, reload } from "./state.ts";
+import { withCss } from "../../core/css.ts";
 
 if (legacy().on) {
   hook("mentionItems", 100, agMentionItems);
@@ -16,6 +17,6 @@ if (legacy().on) {
   onForget(76, agMentionsForget);
 }
 
-settingsPane("agent-defs", () => import("./AgentDefsPane.tsx"));
+settingsPane("agent-defs", () => withCss("agent-defs", import("./AgentDefsPane.tsx")));
 provide("agentDefsReload", reload);
 provide("agentDefs", { get agScope() { return agStore.getState().scope; } }); // (the e2e's __piayn.agScope)

@@ -21,6 +21,7 @@ import type { ArcItem, DsgItem } from "./Cards.tsx";
 import { Pill } from "./Pill.tsx";
 import { close, compareOff, cv, dz, forget, lib, load, look, lookRead, memOf, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
@@ -31,7 +32,7 @@ const DesignToolCard = lazyPart(() => import("./Cards.tsx").then((m) => m.Design
 canvas.render = render;
 canvas.close = close;
 
-const Canvas = lazy(() => chunk(import("./Canvas.tsx")));
+const Canvas = lazy(() => chunk(withCss("design", import("./Canvas.tsx"))));
 registerIsland("design:canvas", (p: { box: HTMLElement; grip: HTMLElement }) => createElement(Suspense, { fallback: null }, createElement(Canvas, p)));
 registerIsland("design:pill", Pill);
 registerIsland("archify:card", ArchifyCard);

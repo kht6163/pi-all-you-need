@@ -6,7 +6,8 @@ import { provide } from "../../core/bridge.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { startOutside } from "./outside.ts";
 import { smlStore } from "./store.ts";
+import { withCss } from "../../core/css.ts";
 
-settingsPane("agent-models", () => import("./SubagentModelsPane.tsx"));
+settingsPane("agent-models", () => withCss("subagent-models", import("./SubagentModelsPane.tsx")));
 startOutside();
 provide("subagentModels", { store: smlStore, render: () => {} }); // (the e2e's __piayn.smlState; React draws itself)

@@ -13,10 +13,13 @@
 //   src/static.ts fragmentFiles orders fragments): a new feature adds its folder and edits no list.
 //   (3) (Stage 8.8l, D432) the stylesheet: cssFiles (web/styles/tokens.css, base.css, shell.css, then every
 //       web/features/<f>/<f>.css, folders in byte order: the cascade order, which was public/app.css then css.d/*.css)
-//       as one minified file styles-<hash>.css (a virtual CSS entry of @import lines). Never imported from JS: Bun
+//       as minified files: the first one styles-<hash>.css, given whole as text. Never imported from JS: Bun
 //       1.4.3 puts a lazy chunk's imported CSS into the entry's CSS too. The page links `css.first` in its head
-//       (src/static.ts {{WEB_CSS}}); `css.features` names the file that holds each feature's rules (all `first`
-//       until Stage 8.8w's lazy CSS).
+//       (src/static.ts {{WEB_CSS}}); `css.features` names the file that holds each feature's lazy rules (`first`
+//       when it has none).
+//   (Stage 8.8w, D432) a feature whose code calls loadCss("<f>") / withCss("<f>", …) (cssLoaders) gets a file of its
+//       own, css-<f>-<hash>.css, of its rules only its lazy chunks draw (cssSplit; the rest stays in the first file, in
+//       order); the first file names them on :root (cssVars), web/core/css.ts links one before its chunk draws.
 //   (4) (Stage 8.8n, D432) the UI's dictionaries (public/i18n/<locale>.js, which stay the source: the tests read them)
 //       in two parts per language, dict-<l>-<hash>.js (the first part) and dict-<l>-rest-<hash>.js (the rest), classic
 //       scripts that add to globalThis.PiaynLocales[<l>] (dictParts). The first part holds the keys of the first
@@ -37,7 +40,7 @@
 // without its modules: the plain scripts still run). /api/me says which (`webBuild`).
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import type { BunPlugin } from "bun";
 import { errLine } from "./mask.ts";
@@ -135,6 +138,160 @@ export function cssFiles(root: string, extra?: string): { feature: string; file:
   for (const n of names) { const f = join(dir, n, `${n}.css`); if (existsSync(f)) out.push({ feature: n, file: f }); }
   if (extra) for (const f of filesUnder(extra, ".")) if (f.endsWith(".css") && !f.includes("/")) out.push({ feature: extra.split("/").filter(Boolean).at(-1)!, file: join(extra, f) });
   return out;
+}
+
+/**
+ * (Stage 8.8w, D432) The features whose code loads its own stylesheet: a call `loadCss("<f>")` or `withCss("<f>", …)`
+ * (web/core/css.ts) in a source under web/features/<f>/ (the name is its own folder's). Their lazy rules (cssSplit) are
+ * a file of their own, linked by that call before what it loads shows; no list to edit.
+ */
+export function cssLoaders(root: string): Set<string> {
+  const out = new Set<string>();
+  for (const f of filesUnder(root, join("web", "features"))) {
+    if (!/\.tsx?$/.test(f)) continue;
+    const own = f.split("/")[2]!;
+    for (const m of readFileSync(join(root, f), "utf8").matchAll(/\b(?:loadCss|withCss)\(\s*"([\w-]+)"/g)) if (m[1] === own) out.add(own);
+  }
+  return out;
+}
+
+/** A stylesheet's parts (comments left out): a rule (`wrap`: its @media / @supports, or ""), or another at-rule whole. */
+export type CssPart = { wrap: string; sel: string; body: string } | { text: string };
+/** `src`'s parts in order (one level of @media / @supports; no nesting in web/'s CSS). */
+export function cssParts(src: string): CssPart[] {
+  const s = src.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out: CssPart[] = [];
+  const close = (from: number) => {
+    let d = 1, j = from, q = "";
+    for (; j < s.length && d; j++) {
+      const c = s[j];
+      if (q) { if (c === "\\") j++; else if (c === q) q = ""; } else if (c === '"' || c === "'") q = c; else if (c === "{") d++; else if (c === "}") d--;
+    }
+    return j;
+  };
+  const rules = (from: number, to: number, wrap: string) => {
+    let i = from;
+    while (i < to) {
+      const open = s.indexOf("{", i);
+      if (open < 0 || open >= to) break;
+      const pre = s.slice(i, open).trim();
+      const end = close(open + 1);
+      if (pre.startsWith("@")) {
+        if (!wrap && /^@(?:media|supports)\b/.test(pre)) rules(open + 1, end - 1, pre);
+        else out.push({ text: wrap ? `${wrap}{${s.slice(i, end).trim()}}` : s.slice(i, end).trim() });
+      } else out.push({ wrap, sel: pre, body: s.slice(open + 1, end - 1).trim() });
+      i = end;
+    }
+  };
+  rules(0, s.length, "");
+  return out;
+}
+const partText = (p: CssPart) => "text" in p ? `${p.text}\n` : p.wrap ? `${p.wrap}{${p.sel}{${p.body}}}\n` : `${p.sel}{${p.body}}\n`;
+
+/** `s` split at top-level `sep` (not inside brackets or parentheses). */
+function splitTop(s: string, sep: string): string[] {
+  const out: string[] = [];
+  let d = 0, at = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "(" || c === "[") d++; else if (c === ")" || c === "]") d--; else if (c === sep && !d) { out.push(s.slice(at, i)); at = i + 1; }
+  }
+  out.push(s.slice(at));
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+const unwrapped = (sel: string) => { let s = sel.replace(/\[[^\]]*\]/g, ""); for (let n = 0; n < 9 && /\([^()]*\)/.test(s); n++) s = s.replace(/\([^()]*\)/g, ""); return s; };
+/** The class and id names a selector names (".a", "#b"), its :not() / :is() arguments too. */
+const selNames = (sel: string) => [...sel.replace(/\[[^\]]*\]/g, "").matchAll(/[.#](-?[A-Za-z_][\w-]*)/g)].map((m) => m[0]);
+/** A selector's subject (its last compound): names and type. */
+function subject(sel: string): { names: string[]; tag: string; spec: number } {
+  const last = unwrapped(sel).trim().split(/\s*[>+~]\s*|\s+/).at(-1) ?? "";
+  const base = last.replace(/::?[\w-]+/g, "");
+  return { names: [...base.matchAll(/[.#](-?[A-Za-z_][\w-]*)/g)].map((m) => m[0]), tag: /^(?:[A-Za-z][\w-]*|\*)/.exec(base)?.[0] ?? "", spec: specificity(sel) };
+}
+/** A selector's specificity as one number (ids, then classes / attributes / pseudo-classes, then types / pseudo-elements). */
+export function specificity(sel: string): number {
+  let s = sel.replace(/\[[^\]]*\]/g, "[]"), a = 0, b = 0, c = 0;
+  // :not() / :is() / :has(): their most specific argument; :where(): none
+  for (let n = 0; n < 20; n++) {
+    const m = /:(not|is|has|matches|where)\(/.exec(s);
+    if (!m) break;
+    let d = 1, j = m.index + m[0].length;
+    for (; j < s.length && d; j++) { if (s[j] === "(") d++; else if (s[j] === ")") d--; }
+    const inner = s.slice(m.index + m[0].length, j - 1);
+    const best = m[1] === "where" ? 0 : Math.max(0, ...splitTop(inner, ",").map(specificity));
+    a += Math.floor(best / 1e6); b += Math.floor(best / 1e3) % 1e3; c += best % 1e3;
+    s = s.slice(0, m.index) + s.slice(j);
+  }
+  s = s.replace(/\([^()]*\)/g, "");
+  a += (s.match(/#-?[A-Za-z_][\w-]*/g) ?? []).length;
+  b += (s.match(/\.-?[A-Za-z_][\w-]*/g) ?? []).length + (s.match(/\[\]/g) ?? []).length;
+  const pe = (s.match(/::[\w-]+|:(?:before|after|first-line|first-letter)\b/g) ?? []).length;
+  b += (s.match(/(?<!:):(?!:)[\w-]+/g) ?? []).length - (s.match(/(?<!:):(?:before|after|first-line|first-letter)\b/g) ?? []).length;
+  c += pe + (s.match(/(?:^|[\s>+~])[A-Za-z][\w-]*/g) ?? []).length;
+  return a * 1e6 + b * 1e3 + c;
+}
+/** The properties a declaration block sets ("margin", "--x"). */
+const propsOf = (body: string) => body.split(";").map((d) => d.split(":")[0]!.trim().toLowerCase()).filter(Boolean);
+const FAMILY: Record<string, string> = { inset: "top right bottom left", gap: "row-gap column-gap", "place-items": "align-items justify-items", "place-content": "align-content justify-content", "place-self": "align-self justify-self" };
+const propsMeet = (a: string[], b: string[]) => a.some((p) => b.some((q) => p === "all" || q === "all" || p === q || p.startsWith(`${q}-`) || q.startsWith(`${p}-`) || (FAMILY[p] ?? "").split(" ").includes(q) || (FAMILY[q] ?? "").split(" ").includes(p)));
+
+/**
+ * (Stage 8.8w, D432) The stylesheets: the first one (`first`: an @import per source, `rest` the rules left of one with a
+ * lazy file: piayn-css:rest-<f>) and per
+ * feature of `lazy` its lazy rules (`files`). A rule is lazy when each of its selectors names a class or id that
+ * `seen(feature)` does not hold (no code but that feature's lazy chunks draws it: the build's other JS, lib.js, the
+ * page). A lazy file is linked after the first one, so a lazy rule that could meet a rule of the first file later in
+ * the cascade order (the same subject name — or a subject with none — and a property in common) stays in the first
+ * file: the order in which rules win is the one cssFiles gives.
+ */
+export function cssSplit(sources: { feature: string; file: string }[], lazy: Set<string>, seen: (feature: string) => (name: string) => boolean): { first: string; files: Map<string, string>; rest: Map<string, string> } {
+  type Item = { feature: string; part: CssPart; lazy: boolean; alts?: { names: string[]; tag: string; spec: number }[]; props?: string[] };
+  const items: Item[] = [];
+  const whole = new Map<string, string>();
+  for (const s of sources) {
+    const src = readFileSync(s.file, "utf8");
+    if (!lazy.has(s.feature)) { whole.set(s.file, src.endsWith("\n") ? src : `${src}\n`); continue; }
+    const has = seen(s.feature);
+    for (const part of cssParts(src)) {
+      if ("text" in part) { items.push({ feature: s.feature, part, lazy: false }); continue; }
+      const sels = splitTop(part.sel, ",");
+      const isLazy = sels.length > 0 && sels.every((x) => selNames(x).some((n) => !has(n)));
+      items.push({ feature: s.feature, part, lazy: isLazy, alts: sels.map(subject), props: propsOf(part.body) });
+    }
+  }
+  // the first file's rules in cascade order (the sources' order; a whole file's parsed only to check against)
+  const order: Item[] = [];
+  for (const s of sources) {
+    if (whole.has(s.file)) for (const part of cssParts(whole.get(s.file)!)) order.push("text" in part ? { feature: s.feature, part, lazy: false } : { feature: s.feature, part, lazy: false, alts: splitTop(part.sel, ",").map(subject), props: propsOf(part.body) });
+    else order.push(...items.filter((i) => i.feature === s.feature));
+  }
+  // (of equal specificity only: otherwise the more specific one wins wherever it is)
+  const meet = (r: Item, s: Item) => !!(r.alts && s.alts && propsMeet(r.props!, s.props!) && r.alts.some((a) => s.alts!.some((b) => a.spec === b.spec && (
+    a.names.some((n) => b.names.includes(n)) || ((!b.names.length || !a.names.length) && (!a.tag || !b.tag || a.tag === "*" || b.tag === "*" || a.tag === b.tag))))));
+  // (the rules a rule may meet: those with one of its subject names, and those whose subject has none)
+  const byName = new Map<string, number[]>(), plain: number[] = [];
+  order.forEach((it, j) => {
+    for (const a of it.alts ?? []) {
+      if (!a.names.length) { if (plain.at(-1) !== j) plain.push(j); continue; }
+      for (const n of a.names) { const l = byName.get(n) ?? []; if (l.at(-1) !== j) l.push(j); byName.set(n, l); }
+    }
+  });
+  const near = (r: Item) => (r.alts!.some((a) => !a.names.length) ? order.map((_, j) => j) : [...new Set([...plain, ...r.alts!.flatMap((a) => a.names.flatMap((n) => byName.get(n) ?? []))])]);
+  for (let changed = true, n = 0; changed && n < 50; n++) {
+    changed = false;
+    for (let i = 0; i < order.length; i++) {
+      const r = order[i]!;
+      if (!r.lazy) continue;
+      for (const j of near(r)) if (j > i && !order[j]!.lazy && meet(r, order[j]!)) { r.lazy = false; changed = true; break; }
+    }
+  }
+  const files = new Map<string, string>(), rest = new Map<string, string>();
+  for (const i of items) if (i.lazy) files.set(i.feature, (files.get(i.feature) ?? "") + partText(i.part));
+  for (const s of sources) if (files.has(s.feature)) rest.set(s.feature, items.filter((i) => i.feature === s.feature && !i.lazy).map((i) => partText(i.part)).join(""));
+  // (the first file: each source whole, or the rules left of a feature with a lazy file; one @import each, as Bun
+  // merges rules within a file but not across @imports)
+  const first = sources.map((s) => (rest.has(s.feature) ? `@import "piayn-css:rest-${s.feature}";\n` : `@import ${JSON.stringify(s.file)};\n`)).join("");
+  return { first, files, rest };
 }
 
 /**
@@ -344,14 +501,32 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
   const css: WebCss = { features: {} };
   const sources = cssFiles(root, extra);
   if (sources.length) {
-    const s = await Bun.build({ entrypoints: ["piayn:styles"], target: "browser", minify: true, naming: "styles-[hash].[ext]", plugins });
+    // (Stage 8.8w) the lazy features' own files first: the first one names them (cssVars)
+    const preloaded = new Set([main, ...staticChunks(main, text)]);
+    const { first, files: lazyTexts, rest } = cssSplit(sources, cssLoaders(root), seenBy(root, (built as any).metafile, text, preloaded, pageSources(root)));
+    const texts = new Map<string, string>([...lazyTexts].map(([f, t]) => [`css-${f}`, t]));
+    for (const [f, t] of rest) texts.set(`rest-${f}`, t);
+    const own = new Map<string, string>();
+    if (lazyTexts.size) {
+      const l = await Bun.build({ entrypoints: [...lazyTexts.keys()].map((f) => `piayn-css:css-${f}`), target: "browser", minify: true, naming: "[name]-[hash].[ext]", plugins: [cssPlugin(texts)] });
+      if (!l.success) throw new Error(l.logs.map(String).join("; ") || "a feature stylesheet's build failed");
+      for (const o of l.outputs) {
+        const name = o.path.replace(/^\.\//, "").replace(/^piayn-css:/, "");
+        const f = /^css-([\w-]+)-[0-9a-z]+\.css$/.exec(name)?.[1];
+        if (!f || !lazyTexts.has(f)) throw new Error(`unexpected stylesheet output ${o.path}`);
+        files.push({ name, body: new Uint8Array(await o.arrayBuffer()) });
+        own.set(f, name);
+      }
+    }
+    texts.set("styles", first + cssVars(sources, own));
+    const s = await Bun.build({ entrypoints: ["piayn-css:styles"], target: "browser", minify: true, naming: "[name]-[hash].[ext]", plugins: [cssPlugin(texts)] });
     if (!s.success) throw new Error(s.logs.map(String).join("; ") || "the stylesheet's build failed");
     const o = s.outputs.find((x) => x.path.endsWith(".css"));
-    const name = o?.path.replace(/^\.\//, "") ?? "";
+    const name = o?.path.replace(/^\.\//, "").replace(/^piayn-css:/, "") ?? "";
     if (!o || !/^styles-[0-9a-z]+\.css$/.test(name)) throw new Error(`unexpected stylesheet output ${o?.path}`);
     files.push({ name, body: new Uint8Array(await o.arrayBuffer()) });
     css.first = name;
-    for (const f of sources) if (f.feature) css.features[f.feature] = name;
+    for (const f of sources) if (f.feature) css.features[f.feature] = own.get(f.feature) ?? name;
   }
   let lib: WebFile | undefined;
   type Meta = { metafile?: { outputs: Record<string, { inputs: Record<string, unknown> }> } };
@@ -371,6 +546,74 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
   if (parts) files.push(...parts.files);
   return { hash, files, main, preload, css, lib, icons: iconsFile(root), ...(parts ? { dict: parts.dict } : {}) };
 }
+
+/** (Stage 8.8w) A plugin giving stylesheets as text: `piayn-css:<name>` is `texts.get(name)`. */
+const cssPlugin = (texts: Map<string, string>): BunPlugin => ({
+  name: "piayn-css",
+  setup(b) {
+    b.onResolve({ filter: /^piayn-css:/ }, (a) => ({ path: a.path.slice("piayn-css:".length), namespace: "piayn-css" }));
+    b.onLoad({ filter: /.*/, namespace: "piayn-css" }, (a) => ({ loader: "css", contents: texts.get(a.path) ?? "" }));
+  },
+});
+
+/**
+ * (Stage 8.8w) The first stylesheet's names of the lazy files: `:root{--piayn-css-<f>:"<its place in cssFiles> <file>"}`
+ * (web/core/css.ts loadCss reads it: no script on the page, no map in the JS that would make its hash the CSS's).
+ */
+export const cssVars = (sources: { feature: string }[], own: Map<string, string>): string =>
+  own.size ? `:root{${sources.map((s, i) => (own.has(s.feature) ? `--piayn-css-${s.feature}:"${i} ${own.get(s.feature)}";` : "")).join("")}}\n` : "";
+
+/** The page's own scripts and markup under public/ (what draws without the build). */
+function pageSources(root: string): string {
+  const pub = join(root, "public");
+  const names = ["index.html", "app.js", "theme.js", ...(existsSync(join(pub, "app.d")) ? readdirSync(join(pub, "app.d")).filter((n) => n.endsWith(".js")).map((n) => `app.d/${n}`) : [])];
+  return names.map((n) => (existsSync(join(pub, n)) ? readFileSync(join(pub, n), "utf8") : "")).join("\n");
+}
+
+/**
+ * (Stage 8.8w) Whether a class / id (".x", "#y") is named by code other than feature `f`'s lazy chunks that come with
+ * its stylesheet: the first chunks, every other chunk, lib.js's sources, the page. f's own chunks: those its
+ * `withCss("f", import("./X"))` loads (the chunk whose entry is X) and the chunks they import statically, when all
+ * their web/features inputs are f's (a chunk f loads without withCss — an actions.ts, a lazyPart without it — is
+ * not: its classes keep their rules in the first file). A word of the code, or one a word ending in "-" begins
+ * (`x-${state}`).
+ */
+function seenBy(root: string, meta: { outputs: Record<string, { entryPoint?: string; imports?: { path: string; kind: string }[]; inputs: Record<string, unknown> }> } | undefined, text: Map<string, string>, preloaded: Set<string>, page: string): (f: string) => (name: string) => boolean {
+  const words = (s: string) => new Set(s.split(/[^\w-]+/).filter(Boolean));
+  const outs = meta?.outputs ?? {};
+  const base = (k: string) => k.replace(/^\.\//, "").split("/").at(-1)!;
+  const featsOf = (k: string) => new Set(Object.keys(outs[k]?.inputs ?? {}).map((i) => /(?:^|\/)web\/features\/([^/]+)\//.exec(i)?.[1]).filter((x): x is string => !!x));
+  // the chunks each feature's withCss loads, with their static imports
+  const covered = new Map<string, string>();
+  for (const f of filesUnder(root, join("web", "features"))) {
+    if (!/\.tsx?$/.test(f)) continue;
+    const own = f.split("/")[2]!;
+    for (const m of readFileSync(join(root, f), "utf8").matchAll(/\bwithCss\(\s*"([\w-]+)"\s*,\s*import\(\s*"(\.{1,2}\/[^"]+)"\s*\)/g)) {
+      if (m[1] !== own) continue;
+      const target = join(dirname(f), m[2]!);
+      const visit = (k: string) => {
+        if (covered.has(k) || !outs[k] || preloaded.has(base(k))) return;
+        const feats = featsOf(k);
+        if (feats.size !== 1 || !feats.has(own)) return;
+        covered.set(k, own);
+        for (const i of outs[k]!.imports ?? []) if (i.kind === "import-statement") visit(Object.keys(outs).find((o) => base(o) === base(i.path)) ?? "");
+      };
+      for (const k of Object.keys(outs)) if ((outs[k]!.entryPoint ?? "").replace(/^\.\//, "").endsWith(target)) visit(k);
+    }
+  }
+  const chunks = [...text].map(([name, t]) => {
+    const k = Object.keys(outs).find((o) => base(o) === name) ?? "";
+    return { owner: covered.get(k) ?? "", words: words(t) };
+  });
+  const libSrc = filesUnder(root, join("web", "lib")).map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+  const common = words(`${page}\n${libSrc}`);
+  return (f) => {
+    const sets = [common, ...chunks.filter((c) => c.owner !== f).map((c) => c.words)];
+    const prefixes = sets.flatMap((s) => [...s].filter((w) => w.length >= 3 && /^[A-Za-z][\w-]*-$/.test(w)));
+    return (name) => { const n = name.slice(1); return sets.some((s) => s.has(n)) || prefixes.some((p) => n.startsWith(p)); };
+  };
+}
+
 
 type Manifest = { v: 1 | 2; hash: string; main: string; preload: string[]; css: WebCss | string[]; files: string[]; lib: boolean; icons?: string; dict?: WebDict };
 /** (Stage 8.8n) A manifest's dictionary parts when every one names a file of its list (else none: the page carries the whole dictionaries). */

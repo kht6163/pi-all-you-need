@@ -4,7 +4,8 @@
 import { provide } from "../../core/bridge.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { openWebhook, openWebhookNew } from "./want.ts";
+import { withCss } from "../../core/css.ts";
 
-settingsPane("webhooks", () => import("./WebhooksPane.tsx"));
+settingsPane("webhooks", () => withCss("webhooks", import("./WebhooksPane.tsx")));
 provide("openWebhook", openWebhook);
 provide("openWebhookNew", openWebhookNew);

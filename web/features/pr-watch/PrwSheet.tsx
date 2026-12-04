@@ -12,8 +12,9 @@ import { useStore } from "../../core/store.ts";
 import { closePrWatch, cur, openPrWatch, prw } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { iconHref } from "../../core/icons.ts";
+import { withCss } from "../../core/css.ts";
 
-const Body = lazy(() => chunk(import("./Body.tsx")));
+const Body = lazy(() => chunk(withCss("pr-watch", import("./Body.tsx"))));
 export const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;
 
 export function PrwSheet() {

@@ -10,8 +10,9 @@ import { settingsPane } from "../../core/settings.tsx";
 import { extEventBody } from "../extensions/shared.ts";
 import { mcpStore, onEvent, onStreamOpen, onSwitch, openMcp } from "./store.ts";
 import { mcpToolCard } from "./tool-card.tsx";
+import { withCss } from "../../core/css.ts";
 
-settingsPane("mcp", () => import("./McpPane.tsx"));
+settingsPane("mcp", () => withCss("mcp", import("./McpPane.tsx")));
 provide("mcp", mcpStore);
 // (Stage 8.6h) a session's MCP tool card (toolCard 57, was app.d/mcp.js mcpToolCard)
 type Menu = { item: (o: object) => void };
