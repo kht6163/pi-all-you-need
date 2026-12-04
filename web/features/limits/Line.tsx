@@ -2,7 +2,8 @@
 import { type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -10,7 +11,6 @@ import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 
 const L = () => pageLib() as Record<string, any>;
-const V = () => legacy() as Record<string, any>;
 /** The open session's limit (with the offset of this browser's clock), and Retry on its way. */
 export const limUi = createStore(() => ({ lim: null as any, busy: false }));
 
@@ -25,7 +25,7 @@ async function limRetry(): Promise<void> {
     if (stores().session.getState().sid === id && r && r.limit && now) limUi.setState({ lim: { ...r.limit, off: Number.isFinite(r.limit.now) ? clockNow() - r.limit.now : now.off } });
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(e)) V().notice?.(() => L().requestErrorText(e.code, e.message, e.params), "info");
+    if (!loggedOut(e)) page.notice(() => L().requestErrorText(e.code, e.message, e.params), "info");
   } finally { limUi.setState({ busy: false }); }
 }
 
@@ -45,7 +45,7 @@ export function LimitLine(): ReactNode {
         title={v.retryIn > 0 ? t("limits.retryIn", { seconds: v.retryIn }) : t("limits.retryHint")} onClick={() => void limRetry()}>
         <Icon name="rotate-ccw" /><span>{t("limits.retry")}</span>
       </button>
-      <button type="button" className="btn btn-outline live-retry live-stop" title={t("limits.stopHint")} onClick={() => V().stop?.()}>
+      <button type="button" className="btn btn-outline live-retry live-stop" title={t("limits.stopHint")} onClick={() => page.stop()}>
         <Icon name="square" /><span>{t("limits.stop")}</span>
       </button>
     </>
@@ -66,7 +66,7 @@ export function limState(state: any): void {
   const on = !!limUi.getState().lim && !!(state && state.busy);
   let moved = false;
   for (const r of pageList().knownSessions() as any[]) if (r.id === sid && !!r.limited !== on) { if (on) r.limited = true; else delete r.limited; moved = true; }
-  if (moved) V().syncRowStates?.();
+  if (moved) page.syncRowStates();
 }
 
 /** A long wait began somewhere (event: limit): one notice in this tab. */
@@ -76,5 +76,5 @@ export function onLimitEvent(ev: { data: unknown }): void {
   if (!d || typeof d.id !== "string") return;
   const row = (pageList().knownSessions() as any[]).find((s) => s.id === d.id);
   const title = row ? L().sessionTitle(row.title) : `#${d.id}`;
-  V().notice?.(() => L().limitNotice(d, title, clockNow()), "info");
+  page.notice(() => L().limitNotice(d, title, clockNow()), "info");
 }

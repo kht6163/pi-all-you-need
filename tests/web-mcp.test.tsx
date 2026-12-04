@@ -9,6 +9,7 @@
 // tests/e2e.d/mcp.ts and mcp-remote.ts click it in Chrome. Run: bun test tests/web-mcp.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, fireEvent } = W;
@@ -47,12 +48,12 @@ type Call = { path: string; method: string; body: any };
 /** The fake api (`answer` by path and init, may throw or return a promise), the fake vanilla side, the ui store on the tab. */
 function setup(answer: (path: string, init: { method?: string; body?: string }) => unknown, o: { projects?: any[]; page?: "chat" | "settings"; tab?: string } = {}) {
   const calls: Call[] = [], confirms: { title: string; body: any; ok: string }[] = [], opened: string[] = [], closed: string[] = [];
-  (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+  setPage({
     projects: () => o.projects ?? [{ id: PID, name: "piayn", path: "/w/piayn" }],
     confirmDanger: async (x: any) => { confirms.push({ title: x.title(), body: x.body(), ok: x.ok() }); return true; },
     openExtension: (id: string) => opened.push(id),
     closeOverlays: (occasion: string) => closed.push(occasion),
-  } };
+  });
   setApi(async (path, init = {}) => {
     calls.push({ path, method: (init as any).method || "GET", body: (init as any).body ? JSON.parse(String((init as any).body)) : undefined });
     return answer(path, init as any);
@@ -80,7 +81,7 @@ const hintOf = (n: HTMLElement) => n.closest(".smc-field")!.querySelector("p")!;
 /** Everything the pane shows or holds: its markup and every field's value. */
 const dump = () => [$("st-mcp").innerHTML, ...[...$("st-mcp").querySelectorAll<HTMLInputElement>("input, textarea")].map((x) => x.value)].join("\n");
 
-beforeEach(() => { S.mcpStore.setState(S.mcpInitial()); delete (globalThis as any).PiaynBridge; });
+beforeEach(() => { S.mcpStore.setState(S.mcpInitial()); setPage(null); });
 
 describe("Stage 8.2c: Settings > MCP (React)", () => {
   test("the head, the banners' places, the line and the list in index.html's old order; 'loading' before the tab shows; the first showing loads", async () => {

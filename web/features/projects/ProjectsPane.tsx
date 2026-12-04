@@ -5,7 +5,8 @@
 // session counts and status, default model; a color palette (arrows move, a click or Space chooses), the model list
 // (arrows move between the rows without choosing; a choice saves at once; locked under --model), delete.
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { list as slotList } from "../../core/slots.ts";
@@ -15,8 +16,6 @@ import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { deleteProject, loadSettingsProjects, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
 
 const L = () => pageLib();
-type Lent = { modelRows?: any[] | null; modelsLoading?: boolean; meDefault?: any; mePinned?: boolean; favoritesState?: unknown; loadModels?: () => Promise<void> };
-const lent = () => legacy() as Lent;
 const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 
 function Sq({ p, cls }: { p: { color?: string; [k: string]: unknown }; cls?: string }) {
@@ -26,7 +25,7 @@ function Sq({ p, cls }: { p: { color?: string; [k: string]: unknown }; cls?: str
 /** A project's default model list (Stage 2.4d): "Use the global default", GET /api/models' rows by provider, the levels. */
 function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery: (q: string) => void }) {
   const t = useT();
-  const x = lent(), rows: any[] = x.modelRows || [], locked = !!x.mePinned, d = p.defaultModel || null, def = x.meDefault;
+  const rows: any[] = page.modelRows || [], locked = !!page.mePinned, d = p.defaultModel || null, def = page.meDefault;
   const cur = d ? L().modelKey(d.provider, d.modelId) : "";
   const keep: Set<string> = L().filterModelRows(rows, query);
   const pick = (v: string) => {
@@ -39,7 +38,7 @@ function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery:
     void setProjectModel(p, { provider: m.provider, modelId: m.id, ...(k ? { thinkingLevel: lv } : {}) }, `m:${v}`, locked);
   };
   const groups: ReactNode[] = [];
-  for (const g of L().groupModelRows(rows, x.favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
+  for (const g of L().groupModelRows(rows, page.favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
     const ms = g.models.filter((m) => keep.has(L().modelKey(m.provider, m.id)));
     if (!ms.length) continue;
     groups.push(
@@ -64,7 +63,7 @@ function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery:
       <div className="pv-models sp-mlist" role="radiogroup" aria-label={t("project.model.label")} onKeyDown={modelKeys("sp-model")}>
         {!q ? <ModelRow name="sp-model" value="" label={t("project.model.globalOption", { model: def ? L().modelRefLabel(def, rows) : t("model.unset") })} sub="" on={!d} locked={locked} pick={pick} /> : null}
         {groups}
-        {!rows.length ? <p className="pv-empty">{x.modelsLoading ? "" : t("model.empty")}</p> : q && !keep.size ? <p className="pv-empty">{t("model.no_match", { query: q })}</p> : null}
+        {!rows.length ? <p className="pv-empty">{page.modelsLoading ? "" : t("model.empty")}</p> : q && !keep.size ? <p className="pv-empty">{t("model.no_match", { query: q })}</p> : null}
       </div>
       {d && levels.length > 1 ? (
         <>
@@ -126,7 +125,7 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
       sp.setState({ color: null, model: open });
       setQuery("");
       spFocus(p.id, open ? "m:" : "model");
-      if (open) lent().loadModels?.().then(() => { if (sp.getState().model === p.id) spFocus(p.id, "m:"); }).catch(() => {});
+      if (open) page.loadModels().then(() => { if (sp.getState().model === p.id) spFocus(p.id, "m:"); }).catch(() => {});
     } else if (a === "remove") { sp.setState({ color: null, model: null }); void deleteProject(p, "settings"); }
   };
   const btn = (cls: string, icon: string, label: string, a: string, more: Record<string, unknown> = {}) => (
@@ -145,7 +144,7 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
             {counts ? <><span>{counts}</span><span className="sp-dot">·</span></> : null}
             <span className={down ? "sp-status bad" : "sp-status ok"}>{down ? L().projectReasonText(p) : t("settings.projects.available")}</span>
           </span>
-          <span className={st ? "sp-model warn" : "sp-model"}>{t("project.model.current", { model: L().projectModelText(p, lent().modelRows) })}</span>
+          <span className={st ? "sp-model warn" : "sp-model"}>{t("project.model.current", { model: L().projectModelText(p, page.modelRows) })}</span>
         </div>
         <div className="sp-actions">
           <button type="button" className="btn btn-sm btn-ghost sp-color" data-act="color" aria-expanded={s.color === p.id} title={t("settings.projects.colorOf", { color: colorName })} aria-label={t("settings.projects.colorOf", { color: colorName })} onClick={() => act("color")}>

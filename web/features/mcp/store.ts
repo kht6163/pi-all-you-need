@@ -8,7 +8,8 @@
 // draws the pane again, and React keeps the caret and the focus (no "set the hint without a render" any more).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 
 export type Msg = { fn: () => string; kind: string } | null;
@@ -55,7 +56,7 @@ export const setMsg = (fn: (() => string) | null, kind = "") => set({ msg: fn ? 
 /** Whether Settings > MCP shows now. */
 export const shown = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "mcp"; };
 type Project = { id: string; path?: string; name?: string; host?: { id: string; name: string }; [k: string]: unknown };
-export const projects = (): Project[] => (legacy().projects?.() as Project[] | undefined) ?? [];
+export const projects = (): Project[] => (page.projects() as Project[] | undefined) ?? [];
 
 /** (wave 7.6) An SSH host's id (the host view's scope value; a project's id starts with p). */
 const HID = /^h[a-z0-9]{10}$/;

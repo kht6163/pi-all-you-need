@@ -5,7 +5,8 @@
 // vanilla tab put it (`focus`: selectors the pane tries in order after its render).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, legacyFn, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { currentProjectId, memCallsTake, openWant, tabLink } from "./calls.ts";
 
@@ -36,7 +37,7 @@ let seq = 0;
 export const setMsg = (fn: (() => string) | null, kind = "") => set({ msg: fn ? { fn, kind } : null });
 const failed = (err: ApiError) => () => (err.code ? pageLib().requestErrorText(err.code, err.message, err.params) : t("mem.saveFailed"));
 const view = (r: unknown): View => pageLib().memoryView(r);
-export const projects = () => legacy().projects?.() ?? [];
+export const projects = () => page.projects() ?? [];
 const focus = (...sel: string[]) => set({ focus: sel });
 const note = (id: number | string) => `#sme-list [data-note="${id}"]`;
 /** The focus on note `id`'s button `act` (or the first control of its card, or the project chooser). */
@@ -60,7 +61,7 @@ export async function load(): Promise<void> {
   const my = ++seq;
   try {
     // a page opened on #settings/memory: the project list may not be there yet
-    await (legacy().loadProjects as (() => Promise<void>) | undefined)?.().catch(() => {});
+    await page.loadProjects().catch(() => {});
     if (my !== seq) return;
     const all: any = await api("/api/memory");
     if (my !== seq) return;
@@ -110,7 +111,7 @@ const DONE: Record<string, string> = { reject: "mem.rejected.done", discard: "me
 
 export async function act(n: Note, what: "approve" | "reject" | "discard" | "delete"): Promise<void> {
   if (what === "delete") {
-    const yes = await legacyFn<(o: object) => Promise<boolean>>("confirmDanger")({ title: () => t("mem.deleteTitle"), body: () => [["", n.text]], ok: () => t("mem.delete"), cancel: () => t("mem.cancel") });
+    const yes = await page.confirmDanger({ title: () => t("mem.deleteTitle"), body: () => [["", n.text]], ok: () => t("mem.delete"), cancel: () => t("mem.cancel") });
     if (!yes) return;
   }
   const done = what === "approve" ? (n.change && n.change.forget ? "mem.change.removed" : "mem.approved.done") : DONE[what]!;

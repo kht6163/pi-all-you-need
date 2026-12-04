@@ -7,6 +7,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -31,27 +32,24 @@ document.body.append(pane);
 const newBtn = document.createElement("button");
 newBtn.id = "new";
 document.body.append(newBtn);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.set(`${name} ${order}`, fn); },
-    confirmDanger: async (o: any) => { page.confirms.push({ title: o.title(), body: o.body() }); return page.answer; },
-    notice: (fn: () => string, kind: string) => page.log.push(["notice", fn(), kind]),
-    renderSessions: () => page.log.push(["renderSessions"]),
-    refreshSessions: async () => { page.log.push(["refreshSessions"]); },
-    syncReady: () => page.log.push(["syncReady"]),
-    refreshSessionModel: () => page.log.push(["refreshSessionModel"]),
-    forgetSession: (id: string, render: boolean) => page.log.push(["forget", id, render]),
-    setDeleting: (id: string | null) => page.log.push(["deleting", id]),
-    deletingNow: () => (page.log.filter((x) => x[0] === "deleting").at(-1)?.[1] ?? null),
-    currentSession: () => page.current, currentProjectId: () => page.pid,
-    openSettings: (tab: string) => { page.log.push(["openSettings", tab]); act(() => { pageStores().ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 })); }); },
-    loadModels: async () => { page.log.push(["loadModels"]); },
-    get modelRows() { return MODELS; }, modelsLoading: false,
-    get meDefault() { return { provider: "stub", modelId: "c" }; }, get mePinned() { return page.pinned; }, favoritesState: null,
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.set(`${name} ${order}`, fn); },
+  confirmDanger: async (o: any) => { page.confirms.push({ title: o.title(), body: o.body() }); return page.answer; },
+  notice: (fn: () => string, kind: string) => page.log.push(["notice", fn(), kind]),
+  renderSessions: () => page.log.push(["renderSessions"]),
+  refreshSessions: async () => { page.log.push(["refreshSessions"]); },
+  syncReady: () => page.log.push(["syncReady"]),
+  refreshSessionModel: () => page.log.push(["refreshSessionModel"]),
+  forgetSession: (id: string, render: boolean) => page.log.push(["forget", id, render]),
+  setDeleting: (id: string | null) => page.log.push(["deleting", id]),
+  deletingNow: () => (page.log.filter((x) => x[0] === "deleting").at(-1)?.[1] ?? null),
+  currentSession: () => page.current, currentProjectId: () => page.pid,
+  openSettings: (tab: string) => { page.log.push(["openSettings", tab]); act(() => { pageStores().ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 })); }); },
+  loadModels: async () => { page.log.push(["loadModels"]); },
+  get modelRows() { return MODELS; }, modelsLoading: false,
+  get meDefault() { return { provider: "stub", modelId: "c" }; }, get mePinned() { return page.pinned; }, favoritesState: null,
+});
+afterAll(() => { setPage(null); });
 
 let answers: Record<string, unknown> = {};
 let calls: { path: string; method: string; body: any }[] = [];

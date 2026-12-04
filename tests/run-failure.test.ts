@@ -64,7 +64,7 @@ describe("pure parts", () => {
     // (the limit wait's Stop: web/features/limits since Stage 8.6h, tests/web-cards.test.tsx)
     const lim = readFileSync(join(ROOT, "web", "features", "limits", "Line.tsx"), "utf8");
     expect(lim).toContain('className="btn btn-outline live-retry live-stop"');
-    expect(lim).toContain("onClick={() => V().stop?.()}");
+    expect(lim).toContain("onClick={() => page.stop()}");
   });
 });
 

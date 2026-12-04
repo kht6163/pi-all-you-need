@@ -6,6 +6,7 @@
 // tab's source checks of tests/ui-providers.test.ts. The e2e: agent-models-tab. Run: bun test tests/web-models-tab.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage, pageOwn } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -29,11 +30,11 @@ const me = (def: any, pinned = false) => act(() => stores().me.setState({ me: { 
 beforeEach(() => {
   calls = []; did = [];
   M.mt.setState({ codeMode: null, codeBusy: null, autoTitles: null, titlesBusy: false, smBusy: false, smMsg: null, codeMsg: null, titlesMsg: null, smOpen: false, rev: 0 });
-  g.PiaynBridge = { legacy: {
+  setPage({
     modelRows: rows, favoritesState: ["q/c"], modelsLoading: null,
     loadModels: async () => { did.push("load"); M.modelsTaken({ codeMode: "on", codeModePinned: false, autoTitles: false }); return rows; },
     renderChip: () => did.push("chip"), refreshMe: async () => { did.push("me"); }, openSettings: (tab: string) => did.push(`open:${tab}`),
-  } };
+  });
   setApi(async (path, init) => {
     const c: Call = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(c);
@@ -105,7 +106,7 @@ describe("Stage 8.7h: Settings > Models (React)", () => {
   });
 
   test("session titles: unknown until loaded (off), arrows choose and save; a failure puts it back; the link opens Subagents & team", async () => {
-    g.PiaynBridge.legacy.loadModels = async () => { M.modelsTaken({ codeMode: "off" }); return rows; };
+    (pageOwn() as any).loadModels = async () => { M.modelsTaken({ codeMode: "off" }); return rows; };
     await pane();
     const opt = (v: string) => q<HTMLButtonElement>(`#sm-titles [data-titles-opt="${v}"]`)!;
     expect([opt("off").disabled, opt("on").disabled]).toEqual([true, true]);

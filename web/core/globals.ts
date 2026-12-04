@@ -1,6 +1,7 @@
 // The classic scripts' globals the web code reads (Stage 8.1d, D415): PiaynI18n (web/core/i18n.ts, made by lib.js since Stage 8.8n) and the vanilla
 // PiaynBridge (web/core/bridge.ts install; a test's stand-in with its legacy) and the page (web/core/page/app.ts). Read through these functions, never copied at import time (a test
 // installs them after the module loaded; the e2e wraps window functions).
+import { pageOwn } from "./page-ref.ts";
 
 export type I18nApi = {
   t(key: string, params?: Record<string, unknown>): string;
@@ -69,9 +70,10 @@ export const i18nApi = (): I18nApi | undefined => w().PiaynI18n;
 export const bridgeShell = (): BridgeShell | undefined => w().PiaynBridge;
 /**
  * (Stage 8.8m, D429) What the page lends by name: a test's stand-in (globalThis.PiaynBridge.legacy) first, else the
- * page's own (web/core/page/lent.ts, made with the page in lib.js), else nothing.
+ * page's own (web/core/page/lent.ts, made with the page in lib.js), else nothing. (Stage 8.8q) A test's web/core/page-ref.ts
+ * setPage stand-in counts as the first (the hub's hook / sse / overlay in web/core/bridge.ts read it here).
  */
-export const legacy = (): Legacy => bridgeShell()?.legacy ?? (globalThis as unknown as { __piaynPage?: { lent: Legacy } }).__piaynPage?.lent ?? {};
+export const legacy = (): Legacy => bridgeShell()?.legacy ?? (pageOwn() as Legacy | null) ?? (globalThis as unknown as { __piaynPage?: { lent: Legacy } }).__piaynPage?.lent ?? {};
 /**
  * (Stage 8.2a, D417) The page's lib (web/lib; Stage 8.8o, D433: the bundle's one copy, web/core/page-start.ts, with
  * early.ts's names on it, window.PiaynLib): a part reads it when called (a test installs its own). Wave 8.8's L2a·L2b

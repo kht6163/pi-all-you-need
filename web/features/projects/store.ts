@@ -5,7 +5,8 @@
 // after the #confirm dialog; never the default - there is none).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
@@ -36,14 +37,6 @@ export type SpState = {
 export const sp = createStore<SpState>(() => ({ rows: null, complete: true, msg: null, edit: null, color: null, model: null, modelBusy: false, query: "", focus: null }));
 
 const L = () => pageLib();
-type Lent = {
-  renderSessions?: () => void; refreshSessions?: () => Promise<void>; syncReady?: () => void; refreshSessionModel?: () => void;
-  forgetSession?: (id: string, render: boolean) => void; setDeleting?: (id: string | null) => void; deletingNow?: () => string | null;
-  confirmDanger?: (o: Record<string, unknown>) => Promise<boolean>; notice?: (fn: () => string, kind?: string) => void;
-  currentSession?: () => string; currentProjectId?: () => string; openSettings?: (tab: string) => void; loadModels?: (force?: boolean) => Promise<void>;
-  modelRows?: unknown[] | null;
-};
-const lent = () => legacy() as Lent;
 const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 export const pkErr = (err: ApiError): string => L().requestErrorText(err.code || "", err.message, err.params);
 const shownHere = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "projects"; };
@@ -56,7 +49,7 @@ export function spFocus(id: string, act: string): void { sp.setState({ focus: { 
 function takeProjects(rows: SpRow[], unreadable?: boolean): void {
   const st = stores().list;
   st.setState({ projects: rows as never, ...(unreadable === undefined ? {} : { projectsUnreadable: unreadable }), projectsLoaded: true });
-  lent().renderSessions?.();
+  page.renderSessions();
 }
 
 /** GET /api/projects?counts=1 (never under an open rename): the rows, and the page's project list with them. */
@@ -68,7 +61,7 @@ export async function loadSettingsProjects(): Promise<void> {
     const rows = Array.isArray(r.projects) ? r.projects : [];
     sp.setState({ rows, complete: r.countsComplete !== false });
     takeProjects(rows, !!r.unreadable);
-    lent().syncReady?.();
+    page.syncReady();
   } catch (err) {
     if (loggedOut(err)) return;
     setSpMsg(() => t("project.loadFailed", { error: pkErr(err as ApiError) }), "error");
@@ -86,15 +79,15 @@ export function patchProject(row: SpRow): void {
 export function projectAdded(id: string, added: SpRow | null): void {
   setSpMsg(() => t("settings.projects.added", { name: added ? L().projectLabel(added) : id }), "ok");
   void loadSettingsProjects();
-  lent().renderSessions?.();
+  page.renderSessions();
 }
 
 /** The project menu's "Default model": this tab with that project's model list open. */
 export function openProjectModel(p: SpRow): void {
   sp.setState({ color: null, model: p.id, query: "" });
-  lent().openSettings?.("projects");
+  page.openSettings("projects");
   spFocus(p.id, "m:");
-  lent().loadModels?.().then(() => { if (shownHere() && sp.getState().model === p.id) spFocus(p.id, "m:"); }).catch(() => {});
+  page.loadModels().then(() => { if (shownHere() && sp.getState().model === p.id) spFocus(p.id, "m:"); }).catch(() => {});
 }
 
 /**
@@ -108,10 +101,10 @@ export async function setProjectModel(p: SpRow, body: Record<string, unknown>, f
   try {
     const row = await api(`/api/projects/${encodeURIComponent(p.id)}/model`, { method: "POST", body: JSON.stringify(body) }) as SpRow;
     patchProject({ defaultModelState: undefined, ...row });
-    const d = row.defaultModel, rows = lent().modelRows;
+    const d = row.defaultModel, rows = page.modelRows;
     setSpMsg(() => (d ? t("project.model.saved", { name, model: L().modelRefLabel(d, rows) }) : t("project.model.cleared", { name })), "ok");
-    if (lent().currentSession?.() && lent().currentProjectId?.() === p.id) lent().refreshSessionModel?.();
-    lent().syncReady?.(); // with no session open, the chip and the send gate follow the target project's default
+    if (page.currentSession() && page.currentProjectId() === p.id) page.refreshSessionModel();
+    page.syncReady(); // with no session open, the chip and the send gate follow the target project's default
   } catch (err) {
     if (!loggedOut(err)) { const e = err as ApiError; setSpMsg(() => t("model.change_failed", { error: L().errText(e.code, e.message, e.params) }), "error"); }
   }
@@ -149,15 +142,15 @@ export async function renameProject(p: SpRow, name: string): Promise<void> {
  * deleted) with the fresh counts, and the confirmation is asked again with them.
  */
 export async function deleteProject(p: SpRow, from: "settings" | "sidebar"): Promise<void> {
-  const inSettings = from === "settings", name = L().projectLabel(p), x = lent();
-  const say = (fn: () => string, kind: string) => { if (inSettings) setSpMsg(fn, kind); else x.notice?.(fn, kind); };
+  const inSettings = from === "settings", name = L().projectLabel(p);
+  const say = (fn: () => string, kind: string) => { if (inSettings) setSpMsg(fn, kind); else page.notice(fn, kind); };
   const failed = (err: unknown) => { if (!loggedOut(err)) say(() => t("project.deleteFailed", { error: pkErr(err as ApiError) }), "error"); };
   let c: { active?: number; archived?: number };
   const wt = bridged("cleanupProjectAsk", p.id);
   try {
     const r = await api("/api/projects?counts=1") as { projects?: SpRow[] };
     const row = (Array.isArray(r.projects) ? r.projects : []).find((y) => y.id === p.id);
-    if (!row) { failed(Object.assign(new Error(""), { code: "no_such_project" })); x.refreshSessions?.().catch(() => {}); return; }
+    if (!row) { failed(Object.assign(new Error(""), { code: "no_such_project" })); page.refreshSessions().catch(() => {}); return; }
     c = row.sessions || { active: 0, archived: 0 };
   } catch (err) { failed(err); return; }
   if (wt) await bridged("cleanupSoon", wt);
@@ -165,7 +158,7 @@ export async function deleteProject(p: SpRow, from: "settings" | "sidebar"): Pro
   for (;;) {
     const active = Number(c.active) || 0, archived = Number(c.archived) || 0, total = active + archived;
     const was = changed;
-    const ok = await x.confirmDanger?.({
+    const ok = await page.confirmDanger({
       title: () => t("project.deleteTitle", { name }),
       body: () => [
         ...(was ? [["cf-warn", t("err.project_changed", { active, archived })]] : []),
@@ -176,28 +169,28 @@ export async function deleteProject(p: SpRow, from: "settings" | "sidebar"): Pro
       ok: () => t("project.deleteYes"),
       cancel: () => t("project.deleteCancel"),
     });
-    if (!ok) { if (changed) { x.refreshSessions?.().catch(() => {}); if (inSettings) void loadSettingsProjects(); } return; }
-    const cur = x.currentSession?.() || "";
-    const open = cur && x.currentProjectId?.() === p.id ? cur : null;
-    if (open) x.setDeleting?.(open);
+    if (!ok) { if (changed) { page.refreshSessions().catch(() => {}); if (inSettings) void loadSettingsProjects(); } return; }
+    const cur = page.currentSession() || "";
+    const open = cur && page.currentProjectId() === p.id ? cur : null;
+    if (open) page.setDeleting(open);
     try { r = await api(`/api/projects/${encodeURIComponent(p.id)}/remove`, { method: "POST", body: JSON.stringify({ sessions: "delete", expect: { active, archived } }) }) as { deleted?: unknown[] }; break; }
     catch (err) {
       const e = err as ApiError;
       if (e.code === "project_changed" && e.params) { c = e.params as typeof c; changed = true; continue; }
       failed(err);
-      x.refreshSessions?.().catch(() => {}); // project_delete_failed: the sessions deleted before the failure are gone
+      page.refreshSessions().catch(() => {}); // project_delete_failed: the sessions deleted before the failure are gone
       if (inSettings) void loadSettingsProjects();
       return;
-    } finally { if (open && x.deletingNow?.() === open) x.setDeleting?.(null); }
+    } finally { if (open && page.deletingNow() === open) page.setDeleting(null); }
   }
   const ids = Array.isArray(r.deleted) ? r.deleted.map(String) : [];
-  for (const id of ids) x.forgetSession?.(id, false);
+  for (const id of ids) page.forgetSession(id, false);
   pageList().dropProject(p.id); // (the list, its own list, its folded mark)
   const rows = sp.getState().rows;
   if (rows) sp.setState({ rows: rows.filter((y) => y.id !== p.id) });
-  x.renderSessions?.();
+  page.renderSessions();
   say(() => t("project.deleted", { name, count: ids.length }), inSettings ? "ok" : "info");
   if (inSettings) { document.getElementById("sp-add")?.focus(); void loadSettingsProjects(); }
   else { const n = document.getElementById("new"); if (n && n.getClientRects().length && !n.closest("[inert]")) n.focus(); } // its ⋯ is gone
-  await x.refreshSessions?.().catch(() => {});
+  await page.refreshSessions().catch(() => {});
 }

@@ -390,10 +390,10 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     for (const f of ["web/features/composer/commands.ts", "web/features/shell/index.ts"]) expect([f, readFileSync(join(ROOT, f), "utf8").includes("cp?.clearNotice();")]).toEqual([f, true]);
     expect(readFileSync(join(ROOT, "web/core/composer.ts"), "utf8")).toContain("c.clearNotice();"); // a message's send
     // a plan approval (web/features/plan since Stage 8.6h: legacy clearNotice)
-    expect(readFileSync(join(ROOT, "web/features/plan/Plan.tsx"), "utf8")).toContain("V().clearNotice?.();");
+    expect(readFileSync(join(ROOT, "web/features/plan/Plan.tsx"), "utf8")).toContain("page.clearNotice();");
     // the other plain notice("") callers: the link's click, the archive undo's timer (only its own notice, Stage 2.5q)
     expect(readFileSync(join(ROOT, "web/features/composer/Composer.tsx"), "utf8")).toContain('onClick={() => { const run = act.run; actions()?.notice(""); run(); }}');
-    expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (L().noticeAction?.() === action) L().notice("");'); // (Stage 8.5g)
+    expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (page.noticeAction() === action) page.notice("");'); // (Stage 8.5g)
     // (a language switch keeps the link: web/features/composer NoticeLine draws the text function and the action again)
     expect(me).toContain('if (!bridgeCall("flowActive")) afterProviderChange();');
   });

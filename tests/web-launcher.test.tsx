@@ -10,6 +10,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cssSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -26,30 +27,27 @@ const page = {
   overlays: new Map<string, [() => void, Record<string, number>]>(),
 };
 const App = g.PiaynLib.hookRegistry(["launcher", "sessionMenu", "headMenu"]);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
-    closeOverlays: (o: string) => { page.occasions.push(o); },
-    backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k), whenIdle: (f: () => void) => f() },
-    focusBack: (n: HTMLElement | null) => { if (!n || !n.isConnected) return false; n.focus(); return true; },
-    syncInert: () => page.log.push("syncInert"),
-    focusComposer: () => document.getElementById("text")!.focus(),
-    setDrawer: (open: boolean) => { page.log.push(`drawer ${open}`); document.body.classList.toggle("drawer-open", open); },
-    leaveSettings: () => page.log.push("leaveSettings"),
-    openSession: (id: string, title?: string) => page.log.push(`open ${id} ${title}`),
-    newSession: (pid?: string) => page.log.push(`new ${pid ?? "-"}`),
-    newTarget: () => "p1",
-    projectById: (id: string) => ({ p1: { id: "p1", name: "app", path: "/w/app" } } as Record<string, any>)[id],
-    projectLabel: (p: { name?: string; id: string }) => p.name ?? p.id,
-    projectOfSession: (s: { id: string }) => (s.id === "1" ? { id: "p1", name: "app", path: "/w/app" } : undefined),
-    openPicker: (mode: string) => page.log.push(`picker ${mode}`),
-    openSettings: (tab: string) => page.log.push(`settings ${tab}`),
-    showProject: (pid: string) => page.log.push(`show ${pid}`),
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
+  closeOverlays: (o: string) => { page.occasions.push(o); },
+  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k), whenIdle: (f: () => void) => f() },
+  focusBack: (n: HTMLElement | null) => { if (!n || !n.isConnected) return false; n.focus(); return true; },
+  syncInert: () => page.log.push("syncInert"),
+  focusComposer: () => document.getElementById("text")!.focus(),
+  setDrawer: (open: boolean) => { page.log.push(`drawer ${open}`); document.body.classList.toggle("drawer-open", open); },
+  leaveSettings: () => page.log.push("leaveSettings"),
+  openSession: (id: string, title?: string) => page.log.push(`open ${id} ${title}`),
+  newSession: (pid?: string) => page.log.push(`new ${pid ?? "-"}`),
+  newTarget: () => "p1",
+  projectById: (id: string) => ({ p1: { id: "p1", name: "app", path: "/w/app" } } as Record<string, any>)[id],
+  projectLabel: (p: { name?: string; id: string }) => p.name ?? p.id,
+  projectOfSession: (s: { id: string }) => (s.id === "1" ? { id: "p1", name: "app", path: "/w/app" } : undefined),
+  openPicker: (mode: string) => page.log.push(`picker ${mode}`),
+  openSettings: (tab: string) => page.log.push(`settings ${tab}`),
+  showProject: (pid: string) => page.log.push(`show ${pid}`),
+});
+afterAll(() => { setPage(null); });
 
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: async () => ({}), storage: () => null });

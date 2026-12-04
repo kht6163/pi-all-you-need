@@ -6,7 +6,8 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { collect, type LaunchEntry } from "../../core/entries.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 
 export type Row = { item: LaunchEntry; hits: number[] };
 export type LnState = { open: boolean; opener: Element | null; items: LaunchEntry[]; q: string; rows: Row[]; i: number; refocus: boolean };
@@ -14,8 +15,6 @@ export const ln = createStore<LnState>(() => ({ open: false, opener: null, items
 export type KeysState = { open: boolean; opener: Element | null };
 export const keys = createStore<KeysState>(() => ({ open: false, opener: null }));
 
-type Lent = { closeOverlays?: (o: string) => void; setDrawer?: (open: boolean) => void };
-const L = () => legacy() as Lent;
 const rank = (items: LaunchEntry[], q: string): Row[] => (pageLib().rankLauncher as (i: LaunchEntry[], q: string) => Row[])(items, q);
 
 /** A Mac (⌘ for Ctrl; the shortcuts' keys shown its way). */
@@ -33,9 +32,9 @@ function focused(): Element | null {
 /** Opens the launcher (open already: nothing): the "open:launcher" overlays close, then the drawer (a phone: its button is in it). */
 export function openLauncher(): void {
   if (ln.getState().open) return;
-  L().closeOverlays?.("open:launcher");
+  page.closeOverlays("open:launcher");
   const opener = focused();
-  if (document.body.classList.contains("drawer-open")) L().setDrawer?.(false);
+  if (document.body.classList.contains("drawer-open")) page.setDrawer(false);
   const items = collect("launcher");
   now(() => ln.setState({ open: true, opener, items, q: "", rows: rank(items, ""), i: 0, refocus: false }));
 }
@@ -69,7 +68,7 @@ export function runRow(i: number): void {
 /** Opens the shortcuts list (open already: nothing); the "open:overlay" overlays close first. */
 export function openKeys(): void {
   if (keys.getState().open) return;
-  L().closeOverlays?.("open:overlay");
+  page.closeOverlays("open:overlay");
   const opener = focused();
   now(() => keys.setState({ open: true, opener }));
 }

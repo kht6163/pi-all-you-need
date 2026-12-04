@@ -7,6 +7,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -28,24 +29,21 @@ host.id = "picker";
 host.className = "picker";
 host.hidden = true;
 document.body.append(app, host);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
-    backStack: {
-      open: (key: string) => { page.layers.push(key); },
-      close: async (key: string) => { page.log.push(["layer-", key]); page.layers = page.layers.filter((k) => k !== key); },
-      has: (key: string) => page.layers.includes(key),
-    },
-    focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (!n || !n.isConnected) return false; n.focus(); return true; },
-    syncInert: () => page.log.push(["syncInert"]),
-    newSession: async (pid: string) => { page.log.push(["newSession", pid, page.layers.includes("picker")]); page.current = "s9"; return "s9"; },
-    addFiles: (files: File[], pasted: boolean) => page.log.push(["addFiles", files.map((f) => f.name), pasted]),
-    currentSession: () => page.current,
+setPage({
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
+  backStack: {
+    open: (key: string) => { page.layers.push(key); },
+    close: async (key: string) => { page.log.push(["layer-", key]); page.layers = page.layers.filter((k) => k !== key); },
+    has: (key: string) => page.layers.includes(key),
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (!n || !n.isConnected) return false; n.focus(); return true; },
+  syncInert: () => page.log.push(["syncInert"]),
+  newSession: async (pid: string) => { page.log.push(["newSession", pid, page.layers.includes("picker")]); page.current = "s9"; return "s9"; },
+  addFiles: (files: File[], pasted: boolean) => page.log.push(["addFiles", files.map((f) => f.name), pasted]),
+  currentSession: () => page.current,
+});
+afterAll(() => { setPage(null); });
 
 type Ans = unknown | Error | ((path: string, init?: RequestInit) => unknown);
 let answers: Record<string, Ans> = {};

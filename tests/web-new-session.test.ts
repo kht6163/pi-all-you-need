@@ -7,6 +7,7 @@
 // Run: bun test tests/web-new-session.test.ts
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const g = globalThis as any;
@@ -23,25 +24,22 @@ for (const id of ["new", "new-top", "text", "wt-pill"]) { const b = document.cre
 document.body.append(app);
 const regs: string[] = [];
 const fns: Record<string, (...a: any[]) => any> = {};
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (h: string, fn: any, o: number) => { regs.push(`on ${h} ${o}`); fns[h] = fn; },
-    onSse: (e: string, fn: any, o: { stream: string; order: number }) => { regs.push(`sse ${e} ${o.order} ${o.stream}`); fns[`sse ${e}`] = fn; },
-    notice: (m: any, kind?: string) => { page.noticeMsg = m; page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]); },
-    get noticeMsg() { return page.noticeMsg; },
-    leaveSettings: () => page.log.push(["leaveSettings"]), closeProjectMenu: (r: boolean) => page.log.push(["closeProjectMenu", r]),
-    setDrawer: (open: boolean) => page.log.push(["drawer", open]), openSessionAs: (id: string, title: string) => { page.current = id; page.log.push(["open", id, title]); },
-    emit: (name: string, ...a: unknown[]) => page.log.push(["emit", name, ...a]),
-    refreshSessions: async () => { page.log.push(["refreshSessions"]); }, reloadProjects: () => page.log.push(["reloadProjects"]),
-    loadProjects: () => page.loadProjects!(), get sessionsLoading() { return page.sessionsLoading; },
-    currentSession: () => page.current, currentProjectId: () => page.pid,
-    sessionGone: () => page.log.push(["gone"]), syncHeader: () => page.log.push(["syncHeader"]),
-    get sessionProjects() { return page.sessionProjects; }, get sessionWorktrees() { return page.sessionWorktrees; }, get sessionPrepares() { return page.sessionPrepares; }, get wtHeard() { return page.wtHeard; },
-    get sending() { return page.sending; }, get sendHold() { return page.sendHold; },
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (h: string, fn: any, o: number) => { regs.push(`on ${h} ${o}`); fns[h] = fn; },
+  onSse: (e: string, fn: any, o: { stream: string; order: number }) => { regs.push(`sse ${e} ${o.order} ${o.stream}`); fns[`sse ${e}`] = fn; },
+  notice: (m: any, kind?: string) => { page.noticeMsg = m; page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]); },
+  get noticeMsg() { return page.noticeMsg; },
+  leaveSettings: () => page.log.push(["leaveSettings"]), closeProjectMenu: (r: boolean) => page.log.push(["closeProjectMenu", r]),
+  setDrawer: (open: boolean) => page.log.push(["drawer", open]), openSessionAs: (id: string, title: string) => { page.current = id; page.log.push(["open", id, title]); },
+  emit: (name: string, ...a: unknown[]) => page.log.push(["emit", name, ...a]),
+  refreshSessions: async () => { page.log.push(["refreshSessions"]); }, reloadProjects: () => page.log.push(["reloadProjects"]),
+  loadProjects: () => page.loadProjects!(), get sessionsLoading() { return page.sessionsLoading; },
+  currentSession: () => page.current, currentProjectId: () => page.pid,
+  sessionGone: () => page.log.push(["gone"]), syncHeader: () => page.log.push(["syncHeader"]),
+  get sessionProjects() { return page.sessionProjects; }, get sessionWorktrees() { return page.sessionWorktrees; }, get sessionPrepares() { return page.sessionPrepares; }, get wtHeard() { return page.wtHeard; },
+  get sending() { return page.sending; }, get sendHold() { return page.sendHold; },
+});
+afterAll(() => { setPage(null); });
 
 let answers: ((body: any) => unknown)[] = [];
 let posts: any[] = [];

@@ -5,7 +5,7 @@
 // tool card: tool-card.tsx. "mcp" is the store itself (window.__piayn, tests).
 import { hook, provide, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { extEventBody } from "../extensions/shared.ts";
 import { mcpStore, onEvent, onStreamOpen, onSwitch, openMcp } from "./store.ts";
@@ -16,11 +16,10 @@ settingsPane("mcp", () => withCss("mcp", import("./McpPane.tsx")));
 provide("mcp", mcpStore);
 // (Stage 8.6h) a session's MCP tool card (toolCard 57, was app.d/mcp.js mcpToolCard)
 type Menu = { item: (o: object) => void };
-const L = () => legacy() as { openSettings?: (tab: string) => void };
-if (legacy().on) {
+if (page.has("on")) {
   hook("toolCard", 57, mcpToolCard);
   // the project header's "MCP": that project's view
-  entry("headMenu", 27, (menu: Menu) => menu.item({ act: "mcp", icon: "server", label: "mcp.open", run: (p: { id: string }) => { openMcp(p.id); L().openSettings?.("mcp"); } }));
+  entry("headMenu", 27, (menu: Menu) => menu.item({ act: "mcp", icon: "server", label: "mcp.open", run: (p: { id: string }) => { openMcp(p.id); page.openSettings("mcp"); } }));
   sse("mcp", onEvent, 77); // a server's config or state changed (Stage 3.7h): the store merges it
   sse("extensions", (ev) => { const body = extEventBody(ev); if (body) onSwitch(body); }, 87); // the "mcp" switch (Stage 3.7h; the body parsed once)
   sse("open", () => onStreamOpen(), 97); // a stream (re)opened: an event sent while it was down is not replayed, so the tab, when it shows, loads again

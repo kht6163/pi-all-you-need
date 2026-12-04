@@ -157,7 +157,7 @@ describe("UI wiring (source checks)", () => {
     expect(wrap.slice(0, 600)).toContain('<button id="jump-latest" class="jump-latest" type="button"');
     // (Settings > General: React since Stage 8.7g, tests/web-general.test.tsx)
     const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
-    expect(pane).toContain('<Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => call("setShowThinking", v === "show")}');
+    expect(pane).toContain('<Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => page.setShowThinking(v === "show")}');
   });
 
   test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {

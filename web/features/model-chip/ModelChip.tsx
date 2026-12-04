@@ -13,7 +13,8 @@
 // click elsewhere that takes the focus) out of a menu closes it, a pointer down outside too; a null relatedTarget (a
 // rebuild removing the focused node, the window losing focus) keeps it open. While open each menu is a back-stack layer.
 import { Fragment, useEffect, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -245,7 +246,7 @@ export function ModelMenu(): ReactNode {
     // the button is hidden now (the session's model is the default): keep the keyboard in the menu
     if (chipMenus.getState().model && box && (a === document.getElementById("model-default") || !box.contains(a))) focusModelMenu();
   };
-  const manage = () => { closeModelMenu(false); (legacy().openSettings as ((tab: string) => void) | undefined)?.("providers"); };
+  const manage = () => { closeModelMenu(false); page.openSettings("providers"); };
   return (
     <div id="model-menu" className="model-menu" role="dialog" aria-label={t("model.chip_title")} hidden={!open} ref={ref} onKeyDown={menuKeys} onBlur={(e) => leaving(e, "model-chip", () => closeModelMenu(false))}>
       <div className="mm-head"><span className="mm-title">{t("model.chip_title")}</span><button type="button" id="model-manage" className="link-btn" onClick={manage}>{t("model.manage")}</button></div>

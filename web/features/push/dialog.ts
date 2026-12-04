@@ -5,7 +5,8 @@
 // mutable and replaced on each opening: an answer for an older one is dropped (`dlg !== d`). What it shows is drawn by
 // ./Body.tsx on each `draw()`.
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet } from "../../core/sheet.tsx";
 import { dlgLink, draw as drawPhase, push } from "./store.ts";
@@ -97,7 +98,7 @@ async function pshPush(): Promise<void> {
   const r = await pshPost(d, { action: "push", token: p.token, sha: p.sha, acks: p.needs.acks, ...(p.needs.retype === "branch" ? { retype: d.typed.trim() } : {}) });
   if (dlg !== d) { // closed while pushing: a refusal goes to the notice line (a push that landed: the conversation's note)
     const e = d.err;
-    if (!r && e) legacy().notice?.(() => t("push.closedFailed", { repo: p.repo, error: lib().pushErrorText(e.code, e.message, e.params) }));
+    if (!r && e) page.notice(() => t("push.closedFailed", { repo: p.repo, error: lib().pushErrorText(e.code, e.message, e.params) }));
     return;
   }
   if (r) {
@@ -120,7 +121,7 @@ export async function pshDo(act: string): Promise<void> {
   const d = dlg;
   if (!d) return;
   if (act === "close" || act === "cancel") { closePush(true); return; }
-  if (act === "extensions") { closePush(false); legacy().openExtension?.("push"); return; }
+  if (act === "extensions") { closePush(false); page.openExtension("push"); return; }
   if (pshBusy(d)) return;
   if (act === "continue" && d.preview && d.phase === "target" && lib().pushRetypeOk(d.preview, d.typed)) { await pshPreview({ token: d.preview.token, retype: d.typed.trim() }); return; }
   if (act === "push") { await pshPush(); return; }

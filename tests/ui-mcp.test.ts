@@ -496,7 +496,7 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     expect(app).not.toContain("mcpRelocalized");
     expect(app).not.toContain('App.settingsPane("mcp"');
     // (Stage 8.8j, D429: app.d/mcp.js is gone, its registrations are web/features/mcp/index.ts's; run in tests/web-mcp.test.tsx)
-    expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p: { id: string }) => { openMcp(p.id); L().openSettings?.("mcp"); }');
+    expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p: { id: string }) => { openMcp(p.id); page.openSettings("mcp"); }');
     const idx = readFileSync(join(ROOT, "web/features/mcp/index.ts"), "utf8");
     expect(idx).toMatch(/^  entry\("headMenu", 27, \(menu: Menu\) => menu\.item\(\{ act: "mcp", /m);
     for (const l of ['sse("mcp", onEvent, 77);', 'sse("extensions", (ev) => { const body = extEventBody(ev); if (body) onSwitch(body); }, 87);', 'sse("open", () => onStreamOpen(), 97);']) expect([l, idx.includes(l)]).toEqual([l, true]);

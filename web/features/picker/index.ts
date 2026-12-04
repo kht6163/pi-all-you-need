@@ -4,7 +4,7 @@
 // vanilla app opens it through bridgeCall("openPicker", mode, opts) (app.js openPicker) and reads `pk` (ui.picker).
 // A feature's places (SSH's hosts) are parts of slot "pickerPlaces" (props { args: [{ Place, Group }] }).
 import { mountById, overlay, provide, registerIsland } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { PickerFrame } from "./Frame.tsx";
 import { closePicker, openPicker, pickerOpen } from "./store.ts";
 
@@ -13,4 +13,4 @@ if (typeof document !== "undefined") { const el = document.getElementById("picke
 provide("openPicker", openPicker);
 provide("closePicker", closePicker);
 provide("pickerOpen", pickerOpen);
-if (legacy().overlay) overlay("picker", () => { void closePicker(); }, { login: 10, hashchange: 10 });
+if (page.has("overlay")) overlay("picker", () => { void closePicker(); }, { login: 10, hashchange: 10 });

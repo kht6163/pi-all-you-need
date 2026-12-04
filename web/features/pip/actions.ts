@@ -4,7 +4,8 @@
 // streamState here, never the page's render; the SSE hub comes in 8.5/8.6), the box and its send, the images on their
 // way, PiP's model and its menu, PiP's compactions, PiP's quotes. They write the store (store.ts); the panel draws it.
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { qrGet, qrGoing, qrLetGo, qrSet } from "../quote-reply/store.ts";
 import * as geo from "./geo.ts";
@@ -17,8 +18,6 @@ const DRAFT = "piayn.pip.draft";
 const get = () => pipStore.getState();
 const set = (p: Partial<PipState>) => pipStore.setState(p);
 const L = () => pageLib();
-/** What the vanilla page lends PiP (public/app.d/bridge.js legacy; typed loosely: the vanilla shapes). */
-const V = () => legacy() as any;
 const mobile = () => matchMedia("(max-width: 899px)");
 const coarse = () => matchMedia("(pointer: coarse)").matches;
 const byId = (id: string) => document.getElementById(id);
@@ -49,12 +48,12 @@ export async function openPip({ focus = true }: { focus?: boolean } = {}): Promi
     quotesReread();
   }
   const a = document.activeElement, sheet = mobile().matches;
-  V().closeOverlays?.("open:overlay"); // the session, project and fork menus (Alt+A leaves them open otherwise), as openFiles
+  page.closeOverlays("open:overlay"); // the session, project and fork menus (Alt+A leaves them open otherwise), as openFiles
   const box = byId("pip");
   set({ shown: { opener: a && a !== document.body && !(box && box.contains(a)) ? a : null, sheet, focus }, err: null });
   document.body.classList.toggle("pip-window", !sheet); // (the main column keeps its composer clear of it: pip.css)
-  if (sheet && document.body.classList.contains("drawer-open")) V().setDrawer?.(false); // (a row's ⋯ in the drawer opened it)
-  if (sheet) V().backStack?.open("pip", () => { void closePip(true); });
+  if (sheet && document.body.classList.contains("drawer-open")) page.setDrawer(false); // (a row's ⋯ in the drawer opened it)
+  if (sheet) page.backStack?.open("pip", () => { void closePip(true); });
   geo.riseWatch(!sheet);
   pipPut("session", OPEN, "1");
   seeNow();
@@ -78,11 +77,11 @@ export async function connect(): Promise<void> {
     set({ now: { ...get().now, id } });
     remember(id);
     if (atts.some((a) => a.sid !== id)) attsClear(); // (another PiP's)
-    V().unknownBusy?.(id);
+    page.unknownBusy(id);
   }
   if (source && source.id === id) return;
   if (source) source.close();
-  try { source = V().openAux("pip", id); }
+  try { source = page.openAux("pip", id); }
   catch (e) { const err = e as ApiError; source = null; setErr(() => t(err.code === "aux_full" ? "pip.full" : "pip.failed", { error: err.message })); }
 }
 /** Closes the panel; `refocus`: the focus goes back to what opened it. Resolves once the sheet's Back has landed. */
@@ -99,8 +98,8 @@ export function closePip(refocus: boolean): Promise<void> {
   document.body.classList.remove("pip-window");
   geo.riseWatch(false);
   pipPut("session", OPEN, null);
-  const done = V().backStack?.close("pip") ?? Promise.resolve();
-  if (refocus === true || had) V().focusBack?.(s.opener);
+  const done = page.backStack?.close("pip") ?? Promise.resolve();
+  if (refocus === true || had) page.focusBack(s.opener);
   return done;
 }
 
@@ -176,12 +175,12 @@ export async function send(textIn?: string): Promise<boolean> {
     if (cmd) { const err = await compact(cmd.focus); if (err) throw err; }
     else {
       const about = L().aboutSessions(qs);
-      const body: any = { text: qs.length ? L().withQuotes(qs.map((q) => q.text), value) : value, whenBusy: V().busyMode ?? "steer" };
+      const body: any = { text: qs.length ? L().withQuotes(qs.map((q) => q.text), value) : value, whenBusy: page.busyMode ?? "steer" };
       if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
       if (qs.length) body.about = { sessions: about }; // (Stage 5.6n: the server tells PiP's model where each comes from)
       // (Stage 4.9d, D248) one request id per message until it is known taken (lib.d/send-id.js), as the composer's
       // (Stage 5.0u: the quotes' sessions too: the same words about another session are another message)
-      body.requestId = L().sendIdFor(pipStorage("local"), sid, L().sendFingerprint(["pip", body.text, body.attachments || [], body.whenBusy, ...about]), () => V().uuid());
+      body.requestId = L().sendIdFor(pipStorage("local"), sid, L().sendFingerprint(["pip", body.text, body.attachments || [], body.whenBusy, ...about]), () => page.uuid());
       const res = (await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) })) as any;
       L().sendIdDrop(pipStorage("local"), sid, body.requestId);
       // (the sent ones leave while they are still the first: one added meanwhile stays, as the composer's)
@@ -222,7 +221,7 @@ export async function stop(): Promise<void> {
 /** Start fresh: PiP's context is cleared (POST /reset) after a confirmation; its transcript stays above the mark. */
 export async function fresh(): Promise<void> {
   if (!get().now.id) return;
-  const yes = await V().confirmDanger({ title: () => t("pip.freshTitle"), body: () => [["", t("pip.freshBody")]], ok: () => t("pip.fresh"), cancel: () => t("pip.cancel") });
+  const yes = await page.confirmDanger({ title: () => t("pip.freshTitle"), body: () => [["", t("pip.freshBody")]], ok: () => t("pip.fresh"), cancel: () => t("pip.cancel") });
   const id = get().now.id;
   if (!yes || !id) return;
   try { await api(`/api/sessions/${id}/reset`, { method: "POST", body: "{}" }); }
@@ -251,10 +250,10 @@ export async function addFiles(files: File[], pasted: boolean): Promise<void> {
   for (const file of images as File[]) {
     if (atts.length >= L().PIP_MAX_IMAGES) { setErr(() => t("pip.maxImages", { max: L().PIP_MAX_IMAGES }), "info"); break; }
     const name = pasted ? L().pasteName(file.name, file.type, new Date()) : file.name || "image";
-    const a: any = { key: V().nextAttKey(), sid, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
+    const a: any = { key: page.nextAttKey(), sid, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
     atts = [...atts, a];
-    if (file.size > (V().uploadMax ?? Infinity)) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
-    V().enqueueUpload(sid, a, attsTick);
+    if (file.size > (page.uploadMax ?? Infinity)) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
+    page.enqueueUpload(sid, a, attsTick);
   }
   attsTick();
 }
@@ -297,15 +296,15 @@ export function modelNow(s: PipState = get()): any {
  * (the `me` store, written by applyMe after its meSeq).
  */
 export function modelFollow(): void {
-  const s = get(), me = V().meSeq;
+  const s = get(), me = page.meSeq;
   if (s.shown && s.now.id && modelMeSeq !== null && me !== modelMeSeq) void modelLoad();
 }
 /** Reads PiP's next model (GET /model) and the models' names (the shared 30 s cache); the chip and an open menu follow. */
 export async function modelLoad(): Promise<void> {
   const id = get().now.id, gen = ++modelGen;
   if (!id) return;
-  modelMeSeq = V().meSeq ?? 0; // (an answer applied while this request runs: read again on the next check)
-  V().loadModels?.().then(() => modelRefill(), () => {}); // (the names only: the chip shows ids without them)
+  modelMeSeq = page.meSeq ?? 0; // (an answer applied while this request runs: read again on the next check)
+  page.loadModels().then(() => modelRefill(), () => {}); // (the names only: the chip shows ids without them)
   let r: any;
   try { r = await api(`/api/sessions/${id}/model`); }
   catch (e) {
@@ -326,7 +325,7 @@ export function modelMenu(): void {
   const s = get();
   if (s.modelOpen) { modelClose(true); return; }
   if (!s.shown || !s.now.id) return;
-  V().closeOverlays?.("open:menu");
+  page.closeOverlays("open:menu");
   set({ modelOpen: true, modelMsg: null, modelFocus: get().modelFocus + 1 });
   void modelLoad();
 }
@@ -383,13 +382,13 @@ function compactWatch(state: any): void {
 export function compactDialog(): void {
   if (!get().now.id) return;
   modelClose(false);
-  V().openCtxDialog({
+  page.openCtxDialog({
     title: () => t("pip.compactTitle"),
     lead: () => [["", t("pip.compactLead")], ["cf-note", t("ctx.compactNote")]],
     label: () => t("ctx.compactLabel"),
     placeholder: () => t("ctx.compactPlaceholder"),
     ok: () => t("ctx.compactOk"),
-    max: V().cxMax.compact, text: "",
+    max: page.cxMax.compact, text: "",
     submit: async (text: string) => { const err = await compact(text); return err ? () => errText(err) : undefined; },
   });
 }

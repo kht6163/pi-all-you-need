@@ -9,6 +9,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { appSource, htmlSource, missingKeys, withLocale, between } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor } = W;
@@ -23,7 +24,7 @@ const closeSettings = () => act(() => { stores().ui.setState({ page: "chat" }); 
 /** The page's vanilla side the pane borrows: the projects and notice() (app.d/bridge.js legacy). */
 function vanilla(projects: unknown[] = []) {
   const notices: [string, string | undefined][] = [];
-  (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: { projects: () => projects, notice: (m: any, k?: string) => notices.push([typeof m === "function" ? m() : m, k]) } };
+  setPage({ projects: () => projects, notice: (m: any, k?: string) => notices.push([typeof m === "function" ? m() : m, k]) });
   return notices;
 }
 function pane() {
@@ -211,7 +212,7 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
       await waitFor(() => expect(section.querySelector("#slsp-list")?.textContent).toBe(W.I18N.t("lsp.empty")));
       const { paneOf } = await import("../web/core/settings.tsx");
       expect(typeof paneOf("lsp")).toBe("object"); // (lazy)
-    } finally { act(() => resetBridge()); section.remove(); delete (globalThis as any).PiaynBridge; }
+    } finally { act(() => resetBridge()); section.remove(); setPage(null); }
   });
 
   test("the page: index.html keeps an empty panel; no vanilla fragment; app.js lends projects and notice; texts", () => {

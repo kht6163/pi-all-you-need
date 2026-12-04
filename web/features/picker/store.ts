@@ -3,7 +3,7 @@
 // open the page's `ui.picker` is true (app.js's store-backed `pk`: the vanilla keys that stand down under it), it is a
 // back-stack layer of its own (Back closes only the picker) and #app is inert behind it.
 import { createStore } from "zustand/vanilla";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 
 /** A folder of GET /api/fs's answer. */
@@ -53,14 +53,14 @@ const closed = (): PickerState => ({
 });
 export const pk = createStore<PickerState>(() => closed());
 
-const backStack = () => legacy().backStack;
+const backStack = () => page.backStack;
 
 /**
  * Opens the picker. opts.first: opened because a new session needs a project and none can take it (askForProject);
  * opts.files / opts.pasted: what was dropped or pasted meanwhile.
  */
 export function openPicker(mode: "new" | "add", opts: { first?: string; files?: File[]; pasted?: boolean } = {}): void {
-  legacy().closeOverlays?.("open:picker");
+  page.closeOverlays("open:picker");
   const a = document.activeElement;
   const was = pk.getState();
   pk.setState({

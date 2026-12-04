@@ -7,7 +7,8 @@
 // is actions.ts, a lazy chunk with the panel: loaded by the first open (`actions()`), then held in `A`.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
@@ -64,8 +65,6 @@ export const pipStore = createStore<PipState>(() => pipInitial());
 const get = () => pipStore.getState();
 const set = (p: Partial<PipState>) => pipStore.setState(p);
 const L = () => pageLib();
-/** What the vanilla page lends PiP (public/app.d/bridge.js legacy; typed loosely: the vanilla shapes). */
-const V = () => legacy() as any;
 const byId = (id: string) => document.getElementById(id);
 let syncSeq = 0, switchN = 0;
 
@@ -80,7 +79,7 @@ export const closePip = (refocus: boolean): Promise<void> => (A && get().shown ?
 /** The header button, Alt+A: opens it, or closes it when open. */
 export function togglePip(): void {
   if (get().shown) void closePip(true);
-  else { V().leaveSettings?.(); void openPip(); }
+  else { page.leaveSettings(); void openPip(); }
 }
 /** The line under PiP's log (e2e's pipSetErr): an error, or with kind "info" a status; null clears it. */
 export function setErr(fn: (() => string) | null, kind?: string): void {
@@ -112,27 +111,27 @@ export function activity(now: PipNow, a: any): PipNow {
  * answer the server made before them takes the button's dot or the switch back.
  */
 export async function sync(): Promise<void> {
-  const my = ++syncSeq, heard = V().listEvents ?? 0, sw = switchN;
+  const my = ++syncSeq, heard = page.listEvents ?? 0, sw = switchN;
   let r: PipNow;
   try { r = L().pipInfo(await api("/api/pip")); } catch { return; }
   if (my !== syncSeq) return; // (a newer answer is coming)
-  const last = V().lastActivity;
-  if (r.id && last && (V().listEvents ?? 0) > heard) r = activity(r, last);
+  const last = page.lastActivity;
+  if (r.id && last && (page.listEvents ?? 0) > heard) r = activity(r, last);
   if (switchN > sw) r = { ...r, enabled: get().now.enabled };
   const was = get().now.id;
   set({ now: r }); // (no id: none yet, or deleted elsewhere; an open in flight is connect's, guarded by seq)
   remember(r.id);
-  if (r.id) V().unknownBusy?.(r.id); // (its busy id is in no list: never a list refresh for it)
+  if (r.id) page.unknownBusy(r.id); // (its busy id is in no list: never a list refresh for it)
   if (was && r.id !== was) set({ last: null });
   if (!r.enabled) { void closePip(false); pipPut("session", OPEN, null); }
   else if (!get().shown && pipGet("session", OPEN) === "1") void openPip({ focus: false }); // (a reload keeps it open)
   else if (get().shown && r.id !== was) void A?.connect(); // (another PiP meanwhile: its stream)
-  notAPage(V().currentSession?.() || "");
+  notAPage(page.currentSession() || "");
 }
 /** `event: extensions`: the "pip" switch turned off hides the button and closes the panel; on shows the button. */
 export function onSwitch(ev: unknown): void {
   let on: boolean | undefined;
-  try { on = L().pipSwitch(V().extEventBody(ev)); } catch { return; }
+  try { on = L().pipSwitch(page.extEventBody(ev)); } catch { return; }
   if (on === undefined) return;
   switchN++;
   if (on === get().now.enabled) return;
@@ -147,7 +146,7 @@ export function onActivity(ev: { data: unknown }): void {
   set({ now: activity(get().now, a) });
   seeNow();
 }
-export const offerable = () => { const cur = V().currentSession?.() || ""; return get().now.enabled && !!cur && cur !== get().now.id ? cur : ""; };
+export const offerable = () => { const cur = page.currentSession() || ""; return get().now.enabled && !!cur && cur !== get().now.id ? cur : ""; };
 /** A Lucide icon from the page's sprite (as app.js icon). */
 export function iconNode(name: string, cls?: string): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -173,7 +172,7 @@ const PIP_PROJECT_ID = "pip";
 export function route(): void {
   const id = get().now.id;
   if (!id || location.hash !== `#${id}`) return;
-  V().syncHash?.();
+  page.syncHash();
   void openPip();
 }
 /**
@@ -193,9 +192,9 @@ export function notAPage(id: unknown): void {
   const pip = get().now.id;
   if (!pip || String(id) !== pip) return;
   queueMicrotask(() => {
-    const cur = V().currentSession?.() || "";
+    const cur = page.currentSession() || "";
     if (cur !== get().now.id) return;
-    V().emit?.("sessionClose", cur); // (as a deleted open session closes: no stream, no #id, the empty view)
+    page.emit("sessionClose", cur); // (as a deleted open session closes: no stream, no #id, the empty view)
     void openPip();
   });
 }
@@ -218,7 +217,7 @@ export function userCard(n: Element, item: { via?: string }): void {
 /** "/pip <text>": opens the panel and sends the text (a function: the composer's line when it did not go). */
 export async function command(arg: string): Promise<(() => string) | undefined> {
   if (!get().now.enabled) return () => t("err.pip_off");
-  V().leaveSettings?.();
+  page.leaveSettings();
   await openPip();
   if (arg && !(await A!.send(arg))) return () => t("pip.notSent");
   return undefined;
@@ -226,7 +225,7 @@ export async function command(arg: string): Promise<(() => string) | undefined> 
 /** Alt+A (lib.d pipShortcut): opens the panel, or closes it when open; nothing behind a modal or the picker. */
 export function shortcut(e: KeyboardEvent): void {
   const app = byId("app");
-  if (!app || app.hidden || app.inert || V().pickerOpen?.() || e.defaultPrevented || !get().now.enabled) return;
+  if (!app || app.hidden || app.inert || page.pickerOpen() || e.defaultPrevented || !get().now.enabled) return;
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   if (!L().pipShortcut(e, { mac: isMac, typing: L().isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
   e.preventDefault();

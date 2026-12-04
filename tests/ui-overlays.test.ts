@@ -122,10 +122,10 @@ describe("app.js registrations", () => {
     const code = `${app}\n${headSource()}\n${sessionsSource()}`.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join("\n"); // (comments left out)
     const called = new Set([...code.matchAll(/App\.closeOverlays\("([^"]+)"\)/g)].map((m) => m[1]!));
     // (Stage 8.5j) the picker opens from React: its occasion is called there
-    expect(readFileSync(join(ROOT, "web", "features", "picker", "store.ts"), "utf8")).toContain('legacy().closeOverlays?.("open:picker");');
+    expect(readFileSync(join(ROOT, "web", "features", "picker", "store.ts"), "utf8")).toContain('page.closeOverlays("open:picker");');
     called.add("open:picker");
     // (Stage 8.5h) the launcher opens from React too: web/features/launcher/store.ts
-    expect(readFileSync(join(ROOT, "web", "features", "launcher", "store.ts"), "utf8")).toContain('L().closeOverlays?.("open:launcher");');
+    expect(readFileSync(join(ROOT, "web", "features", "launcher", "store.ts"), "utf8")).toContain('page.closeOverlays("open:launcher");');
     called.add("open:launcher");
     // (Stage 8.6i) find opens from React too (the project chooser since 8.5i): web/features/find/logic.ts
     expect(readFileSync(join(ROOT, "web", "features", "find", "logic.ts"), "utf8")).toContain('L().closeOverlays?.("open:menu");');

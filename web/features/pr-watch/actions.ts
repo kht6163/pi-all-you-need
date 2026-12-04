@@ -2,7 +2,8 @@
 // switch, the limits, a subagent's refusal, the watches), POST {pr?} (start; "" the branch's PR), DELETE /watch/<id>
 // (stop or dismiss one), and /watch.
 import { api } from "../../core/api.ts";
-import { legacy, pageLib, type ApiError } from "../../core/globals.ts";
+import { pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { closePrWatch, cur, field, focus, openPrWatch, prw, type Dlg, type View } from "./store.ts";
 
@@ -40,7 +41,7 @@ const q = (s: string) => `#prw-body ${s}`;
 export async function prwDo(act: string, id = 0): Promise<void> {
   const d = prw.getState().dlg;
   if (!d || d.busy) return;
-  if (act === "extensions") { closePrWatch(false); legacy().openExtension?.("pr-watch"); return; } // (Stage 3.7w: its card in view)
+  if (act === "extensions") { closePrWatch(false); page.openExtension("pr-watch"); return; } // (Stage 3.7w: its card in view)
   if (act === "stop" || act === "keep") {
     focus.next = q(`[data-prw-act="${act === "stop" ? "keep" : "stop"}"][data-prw-id="${CSS.escape(String(id))}"]`);
     setDlg(d, { asking: act === "stop" ? id : 0, msg: null });
@@ -93,7 +94,6 @@ export function prwFind(ws: View[], a: { number?: number; repo?: string; host?: 
  */
 export async function watchCommand(arg: unknown, sid: string): Promise<unknown> {
   const a = lib().prWatchArg(arg);
-  const notice = legacy().notice;
   if (a.usage) return () => t("prw.cmdUsage");
   if (a.list) { openPrWatch(); return; }
   const ws = prw.getState().ws;
@@ -103,11 +103,11 @@ export async function watchCommand(arg: unknown, sid: string): Promise<unknown> 
     if (!f.w) return a.number && ws.length ? () => t("prw.notWatched", { number: a.number }) : () => t("prw.none");
     const n = f.w.number;
     const r = await prwRequest(sid, "DELETE", null, f.w.id);
-    notice?.(() => t(r.stopped ? "prw.stopped" : "prw.dismissed", { number: n }), "info");
+    page.notice(() => t(r.stopped ? "prw.stopped" : "prw.dismissed", { number: n }), "info");
     return;
   }
   const r = await prwRequest(sid, "POST", a.start ? { pr: a.start } : {});
   const w = (lib().prWatchViews(r) as View[]).find((v) => v.id === r.id);
-  if (w) notice?.(() => t("prw.started", { number: w.number }), "info");
+  if (w) page.notice(() => t("prw.started", { number: w.number }), "info");
 }
 

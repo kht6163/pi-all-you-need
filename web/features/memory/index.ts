@@ -5,7 +5,7 @@
 // extensions 83).
 import { hook, mount, provide, registerIsland, sse, unmount } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import type { CallItem } from "./CallPart.tsx";
@@ -46,7 +46,7 @@ let nonce = 0;
 type CardEl = HTMLElement & { __memHost?: HTMLElement };
 /** The part under a remember call (fillTool, again each time it fills the card: its body was rebuilt). */
 hook("toolCard", 53, (n: CardEl, item: CallItem, body: HTMLElement) => {
-  if (item.name !== "remember" || !item.memory || !legacy().currentSession?.() || !legacy().currentProjectId?.()) return;
+  if (item.name !== "remember" || !item.memory || !page.currentSession() || !page.currentProjectId()) return;
   n.dataset.memCall = String(item.memory.id);
   let host = body.querySelector<HTMLElement>(":scope > .mem-call-host");
   if (!host) {
@@ -61,7 +61,7 @@ hook("toolCard", 53, (n: CardEl, item: CallItem, body: HTMLElement) => {
 
 /** The "memory" switch changed anywhere (`event: extensions`, Stage 3.2e): the tab's "off" banner follows. */
 sse("extensions", (ev) => {
-  const body = legacy().extEventBody?.(ev);
+  const body = page.extEventBody(ev);
   const x = body && Array.isArray(body.extensions) ? body.extensions.find((e: { id?: string }) => e && e.id === "memory") : null;
   if (x && typeof x.on === "boolean") tabLink.switched?.(x.on);
 }, 83);

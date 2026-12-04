@@ -6,6 +6,7 @@
 // Run: bun test tests/web-providers.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -39,11 +40,11 @@ beforeEach(() => {
     { id: "ep-1", kind: "endpoint", name: "My endpoint", configured: true },
   ];
   P.pv.setState({ provider: null, rows: null, msg: null, pvError: "", pvLocal: "", pvMeta: null, modelMsg: null, busy: "", modelBusy: false, refocus: null, url: null, keyTyped: false, start: false, checking: false, flow: null, rev: 0 });
-  g.PiaynBridge = { legacy: {
+  setPage({
     confirmDanger: async (o: any) => { did.push(`confirm:${o.title()}`); return confirmAnswer; },
     refreshMe: async () => { did.push("me"); }, afterProviderChange: () => did.push("changed"), modelsStale: () => did.push("stale"),
     copyText: async (s: string) => { did.push(`copy:${s}`); return true; }, providerReady: true,
-  } };
+  });
   g.fetch = (u: string) => { did.push(`fetch:${u}`); return Promise.resolve(new Response("{}")); };
   setApi(async (path, init) => {
     const c: Call = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };

@@ -5,12 +5,12 @@
 // show stay, inert behind it, its box moves after them (it shows above), and #app stays inert when it closes while one of
 // them still shows.
 import { createStore } from "zustand/vanilla";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
 
 type Aux = { id: string; close(): void };
-const V = () => legacy() as any;
 const L = () => pageLib();
 
 export type PeekState = SheetState & {
@@ -43,7 +43,7 @@ const get = () => peekStore.getState();
 function start(): void {
   const s = get();
   let h: Aux | null = null, conn = "connecting", err: PeekState["err"] = null;
-  try { h = V().openAux("peek", s.id); }
+  try { h = page.openAux("peek", s.id); }
   catch (e) { const x = e as Error & { code?: string }; conn = ""; err = () => (x.code === "aux_full" ? t("pip.full") : t("peek.failed", { error: x.message })); }
   set({ h, conn, err });
 }
@@ -54,13 +54,13 @@ function start(): void {
  */
 export function peekOpen(id: unknown, o: { label?: string; kind?: string; opener?: Element | null } = {}): void {
   const sid = String(id || "");
-  if (!/^\d{1,15}$/.test(sid) || sid === V().currentSession?.()) return;
+  if (!/^\d{1,15}$/.test(sid) || sid === page.currentSession()) return;
   const s = get(), label = String(o.label || ""), kind = String(o.kind || "");
   if (s.open) { if (s.id !== sid) peekSwitch(sid, label, kind); return; }
   // over another sheet (a board): that one stays, inert behind this one; else what a sheet's opening closes closes
   const box = document.getElementById("peek");
   const under = [...document.querySelectorAll("body > .confirm:not([hidden])")].filter((b) => b !== box);
-  const was = under.length ? document.activeElement : V().sheetOpener?.() ?? null;
+  const was = under.length ? document.activeElement : page.sheetOpener() ?? null;
   for (const b of under) (b as HTMLElement).inert = true;
   if (box) document.body.append(box); // (after every sheet: it shows above the one it opened over)
   const opener = o.opener || (was && was !== document.body ? was : null);
@@ -88,8 +88,8 @@ export function peekClose(refocus: boolean): void {
 export const underShows = (): boolean => get().under.some((b) => !(b as HTMLElement).hidden);
 /** Go to session: the preview and the sheets under it close (the route changes), then, once their Back has landed, the session opens. */
 export function peekGo(id: string): void {
-  const done: Promise<void> = V().backStack?.close("peek") ?? Promise.resolve();
-  V().closeOverlays?.("hashchange");
+  const done: Promise<void> = page.backStack?.close("peek") ?? Promise.resolve();
+  page.closeOverlays("hashchange");
   void done.then(() => { location.hash = `#${id}`; });
 }
 
@@ -123,7 +123,7 @@ export function setText(v: string): void {
 /** A link's plain click opens the preview (any other click, a new tab: its href, the browser's). */
 export function linkClick(e: MouseEvent): void {
   const a = (e.target as Element | null)?.closest?.("a[data-peek]") as HTMLElement | null;
-  if (!a || e.defaultPrevented || !L().plainClick(e) || a.dataset.peek === V().currentSession?.()) return;
+  if (!a || e.defaultPrevented || !L().plainClick(e) || a.dataset.peek === page.currentSession()) return;
   e.preventDefault();
   peekOpen(a.dataset.peek, { label: a.dataset.peekName || "", kind: a.dataset.peekKind || "", opener: a });
 }

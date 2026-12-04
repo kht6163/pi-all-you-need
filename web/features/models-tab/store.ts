@@ -5,7 +5,8 @@
 // answer), with a count that draws the pane again after every answer (new rows). In the first chunk (app.js calls it).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { i18nApi, legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { i18nApi, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 
 export type Msg = { fn: () => string; kind: string } | null;
@@ -30,8 +31,6 @@ export const mt = createStore<MtState>(() => ({
 }));
 const set = (p: Partial<MtState>) => mt.setState(p);
 const get = () => mt.getState();
-type Lent = { loadModels?: (force?: boolean) => Promise<unknown>; renderChip?: () => void; refreshMe?: () => Promise<void> };
-const lent = () => legacy() as Lent;
 const errText = (e: ApiError) => pageLib().errText(e.code, e.message, e.params);
 
 /** An answer of GET /api/models (app.js loadModels). */
@@ -44,10 +43,10 @@ export function modelsTaken(r: { codeMode?: unknown; codeModePinned?: unknown; a
 
 /** The tab shows: /api/me again and the rows (the chip follows). */
 export function loadModelsTab(): void {
-  void lent().refreshMe?.();
-  const load = lent().loadModels;
+  void page.refreshMe();
+  const load = page.loadModels;
   if (!load) return;
-  load(true).then(() => { lent().renderChip?.(); set({ rev: get().rev + 1 }); })
+  load(true).then(() => { page.renderChip(); set({ rev: get().rev + 1 }); })
     .catch((err: ApiError) => { if (!loggedOut(err)) set({ smMsg: { fn: () => t("model.load_failed", { error: pageLib().errText(err.code, err.message) }), kind: "error" } }); });
 }
 
@@ -59,7 +58,7 @@ export async function saveDefault(body: Record<string, unknown>, okText: (d: any
     const r: any = await api("/api/models/default", { method: "POST", body: JSON.stringify(body) });
     const d = r.default || body;
     set({ smBusy: false, smMsg: { fn: () => okText(d), kind: "ok" } });
-    await lent().refreshMe?.(); // footer, chip, composer (the me store draws this tab again)
+    await page.refreshMe(); // footer, chip, composer (the me store draws this tab again)
   } catch (err) {
     set({ smBusy: false });
     if (loggedOut(err)) return;

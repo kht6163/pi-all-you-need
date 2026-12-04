@@ -4,7 +4,8 @@
 // and the folder picker reach (deleteProject for window.__piayn, projectAdded for the picker's "add").
 // A feature's part of the tab is a part of slot "settingsProjects" (props { args: [] }): order < 20 before the list
 // (SSH's line, 19), the rest after it (the cleanup card, 26).
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { entry } from "../../core/entries.ts";
 import { provide } from "../../core/bridge.ts";
 import { settingsPane } from "../../core/settings.tsx";
@@ -24,7 +25,7 @@ provide("openProjectModel", openProjectModel);
 provide("projectAdded", projectAdded);
 
 type Menu = { item(o: object): void };
-if (legacy().on) {
-  entry("headMenu", 10, (menu: Menu, p: SpRow) => menu.item({ act: "model", icon: "sparkle", labelClass: "hm-model", text: t("project.model.current", { model: pageLib().projectModelText(p, (legacy() as { modelRows?: unknown[] }).modelRows) }), run: (x: SpRow) => openProjectModel(x) }));
+if (page.has("on")) {
+  entry("headMenu", 10, (menu: Menu, p: SpRow) => menu.item({ act: "model", icon: "sparkle", labelClass: "hm-model", text: t("project.model.current", { model: pageLib().projectModelText(p, page.modelRows) }), run: (x: SpRow) => openProjectModel(x) }));
   entry("headMenu", 30, (menu: Menu) => menu.item({ act: "delete", icon: "trash", label: "project.delete", cls: "danger", run: (x: SpRow) => void deleteProject(x, "sidebar") }));
 }

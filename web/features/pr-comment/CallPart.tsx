@@ -10,14 +10,13 @@
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { cur, prcCalls, prcList, prcLoad, prcRender, prcTake, prcUi } from "./calls.ts";
 
 export type PrcItem = { id: string; name: string; prComment: { id: number; nonce: string } };
-type Lent = { openToolGroup?: (g: Element) => void; confirmDanger?: (o: Record<string, unknown>) => Promise<boolean> };
-const L = () => legacy() as Lent;
 const lib = () => pageLib();
 
 /** The focus on tool card `n`'s line when it was lost (app.js lineFocus; a button kept but disabled counts as lost). */
@@ -34,7 +33,7 @@ async function prcAct(n: HTMLElement, item: PrcItem, p: any, act: "post" | "reje
   if (act === "post") {
     // (every argument a function: a language switch while it is open draws it again; no `plain`: a red button for a
     // public write that cannot be taken back)
-    const yes = await L().confirmDanger?.({ title: () => t("prc.confirmTitle"), body: () => lib().prCommentConfirmRows(p), ok: () => t("prc.post"), cancel: () => t("prc.cancel") });
+    const yes = await page.confirmDanger({ title: () => t("prc.confirmTitle"), body: () => lib().prCommentConfirmRows(p), ok: () => t("prc.post"), cancel: () => t("prc.cancel") });
     if (!yes || cur() !== sid || prcCalls.busy) return;
   }
   prcCalls.busy = p.id;
@@ -97,7 +96,7 @@ export default function CallPart({ n, item, host }: { n: HTMLElement; item: PrcI
       // the decision waits: the card (and its tool group, unless the reader folded it) opens for it
       if (!n.dataset.user) (n as HTMLDetailsElement).open = true;
       const g = n.closest(".tool-group");
-      if (g) L().openToolGroup?.(g);
+      if (g) page.openToolGroup(g);
     }
   });
   if (st === "loading") return null;

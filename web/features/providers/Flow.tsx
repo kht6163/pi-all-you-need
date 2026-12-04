@@ -5,7 +5,8 @@
 // safeHref. A new step puts the keyboard on it (the answer field, else the recommended option); the same step keeps the
 // focus where it was (the card's nodes are kept across draws).
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -23,7 +24,7 @@ function CopyCode({ code }: { code: string }) {
   const [said, setSaid] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const copy = async () => {
-    const ok = await ((legacy().copyText as ((s: string) => Promise<boolean>) | undefined)?.(code) ?? Promise.resolve(false));
+    const ok = await (page.copyText(code) ?? Promise.resolve(false));
     setSaid(ok ? "code.copied" : "code.copyFailed");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setSaid(""), 1500);

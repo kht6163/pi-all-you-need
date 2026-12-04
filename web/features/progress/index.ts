@@ -5,7 +5,7 @@
 // SSE sessions 162, sessionRow 32, toolCard 52, overlay "progress" (login 12, the others 22); sessionOpen 42,
 // sessionClose 42 and relocalize 42 gone (the chip reads the session store, the texts useT).
 import { hook, mountComponentNow, mountNow, overlay, registerIsland, sse } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { ProgCall, ProgMark } from "./Parts.tsx";
@@ -30,7 +30,7 @@ function progCallCard(_n: HTMLElement, item: { name?: string; progress?: unknown
   mountComponentNow(host, ProgCall, { item });
 }
 
-if (legacy().on) {
+if (page.has("on")) {
   onState(42, progState);
   sse("sessions", onProgressActivity, 162); // (after the row status's, 10)
   hook("toolCard", 52, progCallCard);

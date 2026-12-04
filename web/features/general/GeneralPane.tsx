@@ -7,15 +7,14 @@
 // setAppearance, setShowThinking, setFoldActivity, setBusyMode) and the ui store holds them.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { i18nApi, legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { i18nApi, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { AboutCard } from "../about/AboutCard.tsx";
 
 type T = ReturnType<typeof useT>;
-const L = () => legacy() as Record<string, any>;
-const call = (name: string, ...a: unknown[]): any => { const f = L()[name]; return typeof f === "function" ? f(...a) : undefined; };
 
 /** A role="radio" row (app.js radioGroup + setRadio): `attr` is the data attribute naming each choice. */
 function Radios({ id, labelledBy, attr, choices, value, pick }: { id: string; labelledBy: string; attr: string; choices: { v: string; label: ReactNode; title?: string; icon?: string }[]; value: string; pick: (v: string) => void }) {
@@ -74,7 +73,7 @@ function RestartCard({ t }: { t: T }) {
   const [msg, setMsg] = useState<{ text: () => string; kind: string } | null>(null);
   const restart = async () => {
     if (busy) return;
-    const ok = await call("confirmDanger", {
+    const ok = await page.confirmDanger({
       title: () => t("settings.restart.title"),
       body: () => [["", t("settings.restart.confirm")]],
       ok: () => t("settings.restart.button"),
@@ -127,7 +126,7 @@ export default function GeneralPane() {
   const busyMode = useStore(stores().composer, (s) => s.busyMode); // (the composer's store since Stage 8.7a)
   const ap = (kind: string, opts: [string, string][]) => (
     <div className="ap-row"><span id={`sg-${kind}-h`} className="ap-label">{t(`appearance.${kind}`)}</span>
-      <Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => call("setAppearance", kind, v)}
+      <Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => page.setAppearance(kind, v)}
         choices={opts.map(([v, k]) => ({ v, label: t(k) }))} />
     </div>
   );
@@ -139,7 +138,7 @@ export default function GeneralPane() {
       </section>
       <section className="card st-card" aria-labelledby="sg-theme-h">
         <h3 id="sg-theme-h" className="card-title">{t("settings.theme")}</h3>
-        <Radios id="sg-theme" labelledBy="sg-theme-h" attr="theme-opt" value={theme} pick={(v) => call("setTheme", v)}
+        <Radios id="sg-theme" labelledBy="sg-theme-h" attr="theme-opt" value={theme} pick={(v) => page.setTheme(v)}
           choices={[{ v: "light", icon: "sun", label: t("theme.light") }, { v: "dark", icon: "moon", label: t("theme.dark") }, { v: "system", icon: "monitor", label: t("theme.system") }]} />
       </section>
       {/* appearance (Stage 2.5u): text size, content width, density; saved in this browser, applied by theme.js */}
@@ -153,11 +152,11 @@ export default function GeneralPane() {
       <section className="card st-card" aria-labelledby="sg-think-h">
         <h3 id="sg-think-h" className="card-title">{t("settings.thinking")}</h3>
         <p className="field-hint">{t("settings.thinkingHint")}</p>
-        <Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => call("setShowThinking", v === "show")}
+        <Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => page.setShowThinking(v === "show")}
           choices={[{ v: "show", label: t("settings.thinkingShow") }, { v: "hide", label: t("settings.thinkingHide") }]} />
         {/* Keep activity folded (Stage 3.9z2, D185): this browser only (localStorage piayn.foldActivity), off by default */}
         <label className="ui-check sg-fold">
-          <input id="sg-fold" className="ui-check-input" type="checkbox" checked={fold} onChange={(e) => call("setFoldActivity", e.currentTarget.checked)} />
+          <input id="sg-fold" className="ui-check-input" type="checkbox" checked={fold} onChange={(e) => page.setFoldActivity(e.currentTarget.checked)} />
           <span className="ui-check-box" aria-hidden="true"><Icon name="check" cls="ui-check-mark" /></span>
           <span className="ui-check-text"><span className="ui-check-label">{t("settings.foldActivity")}</span><span className="field-hint">{t("settings.foldActivityHint")}</span></span>
         </label>
@@ -165,7 +164,7 @@ export default function GeneralPane() {
       <section className="card st-card" aria-labelledby="sg-busy-h">
         <h3 id="sg-busy-h" className="card-title">{t("queue.groupLabel")}</h3>
         <p className="field-hint">{t("settings.busyHint")}</p>
-        <Radios id="sg-busy" labelledBy="sg-busy-h" attr="busy-opt" value={busyMode} pick={(v) => call("setBusyMode", v)}
+        <Radios id="sg-busy" labelledBy="sg-busy-h" attr="busy-opt" value={busyMode} pick={(v) => page.setBusyMode(v)}
           choices={[{ v: "steer", label: t("queue.steer"), title: t("queue.steerTitle") }, { v: "followUp", label: t("queue.followUp"), title: t("queue.followUpTitle") }]} />
       </section>
       <RestartCard t={t} />

@@ -4,7 +4,7 @@
 // the proposals' cache is ./calls.ts (state 198: another change loads them again; sessionOpen 198: another session).
 import { createElement, lazy, Suspense } from "react";
 import { hook, mount, registerIsland, unmount } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onOpen, onState } from "../../core/lifecycle.ts";
 import { cur, resetPrc, syncPrcState } from "./calls.ts";
 import type { PrcItem } from "./CallPart.tsx";
@@ -17,7 +17,7 @@ registerIsland("prComment:call", (p: Props) => createElement(Suspense, { fallbac
 
 let nonce = 0;
 type CardEl = HTMLElement & { __prcHost?: HTMLElement };
-if (legacy().on) {
+if (page.has("on")) {
   hook("toolCard", 58, (n: CardEl, item: PrcItem, body: HTMLElement) => {
     if (item.name !== "pr_comment" || !item.prComment || !cur()) return;
     n.dataset.prcCall = String(item.prComment.id);

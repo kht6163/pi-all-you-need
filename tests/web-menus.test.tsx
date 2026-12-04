@@ -11,6 +11,7 @@
 // Run: bun test tests/web-menus.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage, pageOwn } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -47,46 +48,43 @@ const page = {
   overlays: new Map<string, [() => void, Record<string, number>]>(),
 };
 const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm", "sessionOpen"]);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
-    closeOverlays: (occasion: string) => { page.occasions.push(occasion); for (const [, [close, on]] of page.overlays) if (on[occasion] !== undefined) close(); },
-    backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-    followOpener: (_b: unknown, place: () => void) => place(),
-    onViewportResize: () => {},
-    coarse: () => false,
-    api: async (path: string, init?: RequestInit) => {
-      page.calls.push([path, init?.body as string | undefined]);
-      const a = page.answers.get(path);
-      if (!a) throw Object.assign(new Error("HTTP 404"), { code: "nope" });
-      const v = a();
-      if (v instanceof Error) throw v;
-      return v;
-    },
-    notice: (m: string | (() => string), kind?: string, action?: unknown) => { page.notices.push([typeof m === "function" ? m() : m, kind, action]); page.noticeAction = m && action ? action : null; },
-    noticeAction: () => page.noticeAction,
-    refreshSessions: async () => { page.log.push("refresh"); },
-    renderSessions: () => page.log.push("render"),
-    forgetSession: (id: string) => page.log.push(`forget ${id}`),
-    confirmDanger: async (o: any) => { page.confirms.push(o); return page.confirmSay; },
-    setDeleting: (id: string | null) => page.log.push(`deleting ${id}`),
-    currentSession: () => page.current,
-    sessionBusy: () => page.busy,
-    dropWorktree: (id: string) => page.log.push(`dropWorktree ${id}`),
-    openSettings: (tab: string) => page.log.push(`settings ${tab}`),
-    leaveSettings: () => page.log.push("leaveSettings"),
-    currentRow: () => ({ id: page.current, title: "Open one" }),
-    knownSessions: () => [{ id: "1", title: "One (fresh)" }],
-    // (Stage 8.5i) the project chooser's and ssh-warm's
-    newTarget: () => "p2", newSession: (pid: string) => page.log.push(`new ${pid}`), newBusy: (pid: string) => pid === "p3",
-    syncNewTarget: () => page.log.push("syncNewTarget"), setDrawer: (o: boolean) => page.log.push(`drawer ${o}`), openPicker: (m: string) => page.log.push(`picker ${m}`),
-    fetchProjects: async () => { page.log.push("fetchProjects"); },
-    currentProjectId: () => "p1", projectById: (id: string) => (pageStores().list.getState().projects as any[]).find((p) => p.id === id),
+setPage({
+  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
+  closeOverlays: (occasion: string) => { page.occasions.push(occasion); for (const [, [close, on]] of page.overlays) if (on[occasion] !== undefined) close(); },
+  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
+  followOpener: (_b: unknown, place: () => void) => place(),
+  onViewportResize: () => {},
+  coarse: () => false,
+  api: async (path: string, init?: RequestInit) => {
+    page.calls.push([path, init?.body as string | undefined]);
+    const a = page.answers.get(path);
+    if (!a) throw Object.assign(new Error("HTTP 404"), { code: "nope" });
+    const v = a();
+    if (v instanceof Error) throw v;
+    return v;
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  notice: (m: string | (() => string), kind?: string, action?: unknown) => { page.notices.push([typeof m === "function" ? m() : m, kind, action]); page.noticeAction = m && action ? action : null; },
+  noticeAction: () => page.noticeAction,
+  refreshSessions: async () => { page.log.push("refresh"); },
+  renderSessions: () => page.log.push("render"),
+  forgetSession: (id: string) => page.log.push(`forget ${id}`),
+  confirmDanger: async (o: any) => { page.confirms.push(o); return page.confirmSay; },
+  setDeleting: (id: string | null) => page.log.push(`deleting ${id}`),
+  currentSession: () => page.current,
+  sessionBusy: () => page.busy,
+  dropWorktree: (id: string) => page.log.push(`dropWorktree ${id}`),
+  openSettings: (tab: string) => page.log.push(`settings ${tab}`),
+  leaveSettings: () => page.log.push("leaveSettings"),
+  currentRow: () => ({ id: page.current, title: "Open one" }),
+  knownSessions: () => [{ id: "1", title: "One (fresh)" }],
+  // (Stage 8.5i) the project chooser's and ssh-warm's
+  newTarget: () => "p2", newSession: (pid: string) => page.log.push(`new ${pid}`), newBusy: (pid: string) => pid === "p3",
+  syncNewTarget: () => page.log.push("syncNewTarget"), setDrawer: (o: boolean) => page.log.push(`drawer ${o}`), openPicker: (m: string) => page.log.push(`picker ${m}`),
+  fetchProjects: async () => { page.log.push("fetchProjects"); },
+  currentProjectId: () => "p1", projectById: (id: string) => (pageStores().list.getState().projects as any[]).find((p) => p.id === id),
+});
+afterAll(() => { setPage(null); });
 
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: async () => ({}), storage: () => null });
@@ -398,7 +396,7 @@ describe("deleteConfirm (Stage 3.4b, D104; moved from tests/ui-hook-seams.test.t
   function setup(hub: any, texts: Record<string, string> = {}) {
     const asked: any[] = [], timers: [number, () => void][] = [];
     const tr = { ...texts };
-    const L = g.PiaynBridge.legacy, was = { emit: L.emit, confirmDanger: L.confirmDanger };
+    const L = (pageOwn() as any), was = { emit: L.emit, confirmDanger: L.confirmDanger };
     L.emit = (n: string, ...a: unknown[]) => hub.emit(n, ...a);
     L.confirmDanger = (o: any) => { asked.push(o); return Promise.resolve(false); };
     const I = g.PiaynI18n, t0 = I.t;

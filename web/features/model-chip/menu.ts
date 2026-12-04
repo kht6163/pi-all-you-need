@@ -4,7 +4,8 @@
 // e2e, app.d/commands.js's `$("model-menu").hidden`, the focus moved into them).
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { legacy, loggedOut, pageLib } from "../../core/globals.ts";
+import { loggedOut, pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageModelsOf, type Models } from "../../core/models.ts";
 import { stores } from "../../core/store.ts";
@@ -80,7 +81,7 @@ export function openThinkMenu(): void {
   if (chipMenus.getState().think) { closeThinkMenu(true); return; }
   const c = stores().me.getState().chip.c;
   if (!c.ref || c.pinned) return;
-  (legacy().closeOverlays as ((o: string) => void) | undefined)?.("open:overlay");
+  page.closeOverlays("open:overlay");
   now(() => chipMenus.setState({ think: ++opened }));
   const menu = byId("think-menu");
   const on = menu && (menu.querySelector<HTMLElement>('[aria-checked="true"]') || menu.querySelector<HTMLElement>("button"));

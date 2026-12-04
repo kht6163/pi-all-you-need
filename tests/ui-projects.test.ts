@@ -334,10 +334,10 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(es).toContain('if ($("app").hidden) throw new Error("unauthorized");');
     expect(es).toContain("if (now) return now;");
     // every other new-session entry without a project goes through newSession()
-    // (Stage 8.5h: Alt N and the launcher's "New session" are web/features/launcher's: L().newSession?.() with no project)
+    // (Stage 8.5h: Alt N and the launcher's "New session" are web/features/launcher's: page.newSession() with no project)
     const ln = readFileSync(join(ROOT, "web", "features", "launcher", "index.ts"), "utf8");
-    expect(ln).toContain('if (act === "new") L().newSession?.();');
-    expect(ln).toContain('b.act(t("session.new"), "plus", () => L().newSession?.()');
+    expect(ln).toContain('if (act === "new") page.newSession();');
+    expect(ln).toContain('b.act(t("session.new"), "plus", () => page.newSession()');
   });
 
   test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {
@@ -345,7 +345,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // (newOnce, its busy marks and newSession through it: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
     expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
     expect(LIST_TSX).toContain("busy={!!V().newBusy?.(pid)}");
-    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('aria-busy={L().newBusy?.(p.id) ? "true" : undefined}'); // (Stage 8.5i: the chooser)
+    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('aria-busy={page.newBusy(p.id) ? "true" : undefined}'); // (Stage 8.5i: the chooser)
     expect(fnBody(sessionsSource(), "ensureSession")).toContain('return call("newOnce", pid, async () => {\n        const r = await call("postSession", pid), id = r.id;');
     // every POST of a new session goes through newOnce (postSession is called nowhere else)
     expect(app).not.toMatch(/\bpostSession\(/); // (Stage 8.8j: ensureSession, web/core/page/sessions.ts, asks web/features/new-session through the bridge)

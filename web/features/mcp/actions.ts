@@ -3,12 +3,13 @@
 // outside change, delete and install ask first in the #confirm dialog (app.js confirmDanger, lent through legacy):
 // approve shows the spec the server hashes, field by field (lib mcpApprovalBody), and POSTs the hash that dialog got.
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bumpSeq, fetchList, get, hostName, isHost, load, projectOf, projects, redraw, scopeNow, set, setMsg, shown } from "./store.ts";
 
 const L = () => pageLib();
-const confirm = (o: Record<string, unknown>): Promise<boolean> => (legacy().confirmDanger ?? (async () => false))(o);
+const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
 const enc = encodeURIComponent;
 const q = (key: string) => `#st-mcp [data-ui-key=${JSON.stringify(key)}]`;
 const errText = (err: ApiError) => () => (err.code ? L().requestErrorText(err.code, err.message, err.params) : t("mcp.failed"));

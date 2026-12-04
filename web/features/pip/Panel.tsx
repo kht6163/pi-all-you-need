@@ -8,7 +8,8 @@
 // Esc-Esc stop), or only its model menu while that shows, or only calls off a drag of the window; drops and pastes
 // inside it stay in it; the sheet keeps Tab inside it.
 import { useLayoutEffect, useMemo, useRef, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -22,7 +23,6 @@ import { ModelChip, ModelMenu } from "./ModelMenu.tsx";
 import { pipStore, type Quote } from "./store.ts";
 
 const L = () => pageLib();
-const V = () => legacy() as any;
 const mobile = () => matchMedia("(max-width: 899px)").matches;
 const coarse = () => matchMedia("(pointer: coarse)").matches;
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -94,7 +94,7 @@ function Atts({ text }: { text: RefObject<HTMLTextAreaElement | null> }) {
     <ul className="attachments pip-atts" id="pip-atts" hidden={!A.atts.length}>
       {A.atts.map((a: any) => (
         <AttChip key={a.key} a={a} sid={a.sid} meta={meta(a)} doneIcon="image" going={A.going.has(a)}
-          onRetry={a.status === "error" && canRetry(a) ? () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); V().enqueueUpload(a.sid, a, A.attsTick); A.attsTick(); } : undefined}
+          onRetry={a.status === "error" && canRetry(a) ? () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); page.enqueueUpload(a.sid, a, A.attsTick); A.attsTick(); } : undefined}
           onRemove={() => { if (A.going.has(a)) return; A.attRemove(a); if (!mobile()) text.current?.focus(); }} />
       ))}
     </ul>

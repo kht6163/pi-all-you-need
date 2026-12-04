@@ -5,7 +5,7 @@
 // sessionOpen 180 / sessionClose 140 is gone (web/features/progress reads the session store).
 import { mountNow, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { editGoal, postGoal } from "./goal.ts";
 import { planOn, setPlan } from "./store.ts";
@@ -23,7 +23,7 @@ provide("editGoal", editGoal);
 provide("postGoal", postGoal);
 
 type Menu = { item(o: object): void };
-if (legacy().on) {
+if (page.has("on")) {
   entry("sessionMenu", 90, (menu: Menu, s: { id: string }) => menu.item({ act: "plan", icon: "list-checks", text: t(planOn(s.id) ? "menu.planOff" : "menu.planOn"), run: (r: { id: string }) => { setPlan(r.id, !planOn(r.id)).catch(() => {}); } }));
   entry("sessionMenu", 100, (menu: Menu) => menu.item({ act: "goal", icon: "target", label: "menu.goal", run: (r: { id: string }) => { void editGoal(r.id); } }));
   const chip = document.getElementById("plan-chip-host"), bar = document.getElementById("plan-bar");

@@ -5,7 +5,8 @@
 // follow the default, the starred models, then by provider; the levels of the current reasoning model. The models'
 // list and the stars are app.js's (modelRows, favoritesState, loadModels), shared with the main menu.
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactElement } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -13,7 +14,6 @@ import { modelChoose, modelClose, modelMenu, modelNow } from "./actions.ts";
 import { pipStore } from "./store.ts";
 
 const L = () => pageLib();
-const V = () => legacy() as any;
 const mobile = () => matchMedia("(max-width: 899px)").matches;
 
 /** Tab (or a click elsewhere that takes the focus) out of the menu and the chip closes it; a null relatedTarget (a
@@ -30,7 +30,7 @@ export function ModelChip() {
   const info = useStore(pipStore, (s) => modelNow(s));
   const last = useStore(pipStore, (s) => s.last);
   const open = useStore(pipStore, (s) => s.modelOpen);
-  const rows: any[] = V().modelRows || [];
+  const rows: any[] = page.modelRows || [];
   const ref = info ? info.model : last && last.model ? last.model : null;
   const name = L().pipModelLabel(ref, rows) || t("model.unset");
   const full = !ref ? name : typeof ref === "string" ? ref : L().modelKey(ref.provider, ref.modelId);
@@ -66,12 +66,12 @@ export function ModelMenu() {
   const info = useStore(pipStore, (s) => modelNow(s)) || {};
   const [q, setQ] = useState("");
   const menuRef = useRef<HTMLDivElement>(null), listRef = useRef<HTMLDivElement>(null), qRef = useRef<HTMLInputElement>(null);
-  const rows: any[] = V().modelRows || [];
+  const rows: any[] = page.modelRows || [];
   const locked = info.pinned === true;
   const searchHidden = rows.length <= 8;
   const query = searchHidden ? "" : q;
   // "Follow the default": the default PiP follows now (GET /model's model while it follows), else the global one
-  const meDefault = V().meDefault;
+  const meDefault = page.meDefault;
   const def = info.model && info.modelSet !== true ? L().pipModelLabel(info.model, rows) : meDefault ? L().pipModelLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
   // the keyboard stays in the menu across a refill: a removed option's focus goes to the chosen one (focusIn)
   const a = typeof document !== "undefined" ? document.activeElement : null;
@@ -101,7 +101,7 @@ export function ModelMenu() {
   let group: { label: string; items: ReactElement[] } | null = null;
   let models = 0;
   if (open) {
-    for (const o of L().pipModelOptions(rows, info, V().favoritesState, query) as Opt[]) {
+    for (const o of L().pipModelOptions(rows, info, page.favoritesState, query) as Opt[]) {
       if (o.kind === "group") {
         group = { label: o.label, items: [] };
         kids.push(
@@ -149,7 +149,7 @@ export function ModelMenu() {
         );
       }
     }
-    if (!rows.length) kids.push(<p className="pip-model-empty" key="empty">{t(V().modelsLoading ? "pip.loading" : "model.empty")}</p>);
+    if (!rows.length) kids.push(<p className="pip-model-empty" key="empty">{t(page.modelsLoading ? "pip.loading" : "model.empty")}</p>);
     else if (query.trim() && !models) kids.push(<p className="pip-model-empty" key="empty">{t("model.no_match", { query: query.trim() })}</p>);
   }
 

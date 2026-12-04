@@ -8,7 +8,8 @@
 import { createElement } from "react";
 import { overlay, provide, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen } from "../../core/lifecycle.ts";
 import { openMenu, setHidden } from "../../core/menus.ts";
@@ -16,18 +17,10 @@ import { sheetIsland } from "../../core/sheet.tsx";
 import { PushSheet } from "./PushSheet.tsx";
 import { closePush, dlgLink, push, sw } from "./store.ts";
 
-type Lent = {
-  currentSession?: () => string;
-  lastState?: () => { prWatchRefused?: unknown; subagentOf?: unknown } | null;
-  command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void;
-  extSwitches?: () => Promise<unknown>;
-  extEventBody?: (ev: unknown) => any;
-};
-const L = () => legacy() as Lent;
-const cur = () => L().currentSession?.() || "";
+const cur = () => page.currentSession() || "";
 
 /** Whether the open session works for another one (a subagent, a team member: the server refuses: push_subagent). */
-const pushIsSub = (): boolean => { const s = L().lastState?.(); return !!(s && (s.prWatchRefused || s.subagentOf)); };
+const pushIsSub = (): boolean => { const s = page.lastState(); return !!(s && (s.prWatchRefused || s.subagentOf)); };
 /** Whether the session menu of `s` has Push: the open session's, not a subagent's, while the switch is on. */
 export const pushMenuShown = (s: { id?: string } | null | undefined): boolean => !!s && s.id === cur() && sw.on === true && !pushIsSub();
 
@@ -66,7 +59,7 @@ export function pushFromExtList(body: unknown): void {
 }
 /** The "push" switch changed anywhere (`event: extensions` {extensions, rev, boot}, Stage 3.2e). */
 export function onPushSwitch(ev: unknown): void {
-  const body = L().extEventBody?.(ev);
+  const body = page.extEventBody(ev);
   if (!body) return;
   sw.seq++;
   takePushSwitch(body);
@@ -79,7 +72,7 @@ export async function loadPushSwitch(): Promise<void> {
   const seq = ++sw.seq;
   sw.loading = seq;
   let r: unknown;
-  try { r = await L().extSwitches?.(); } catch { return; } finally { if (sw.loading === seq) sw.loading = 0; }
+  try { r = await page.extSwitches(); } catch { return; } finally { if (sw.loading === seq) sw.loading = 0; }
   if (seq === sw.seq) takePushSwitch(r);
 }
 /** (Stage 3.7w review) The switch not known yet: read it, joining the GET under way (one more would only throw that one's answer away). */
@@ -90,7 +83,7 @@ provide("pushFromExtList", pushFromExtList);
 // window.__piayn.pushOn (app.d/x-piayn-window.js; the e2e forgets it to see it read again)
 provide("push", { get on() { return sw.on; }, set on(v: boolean | null) { sw.on = v; } });
 
-if (legacy().on) {
+if (page.has("on")) {
   entry("sessionMenu", 68, (menu: { item: (o: object) => void }, s: { id?: string }) => { askPushSwitch(); menu.item({ act: "push", icon: "upload", label: "push.menu", hidden: !pushMenuShown(s), run: () => openPush() }); }); // the open session's (not a subagent's), while the switch is on; not known yet: asked now, the entry follows (pushMenuFollow)
   entry("launcher", 68, (l: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && sw.on === true && !pushIsSub()) l.act(t("push.menu"), "upload", () => openPush(), { keywords: "git push github upload branch" }); });
   // another session opened, or this one closed: the dialog goes (its preview cancelled); the switch read when not known yet
@@ -100,7 +93,7 @@ if (legacy().on) {
   sse("extensions", onPushSwitch as (ev: { data: unknown }) => unknown, 108); // the "push" switch (Stage 3.5e)
   sse("open", () => loadPushSwitch(), 118); // the "push" switch as it is now
   // "/push" (the folder's origin, else upstream), "/push origin", "/push upstream": the dialog
-  L().command?.("push", async (arg) => {
+  page.command("push", async (arg) => {
     const a = pageLib().pushArg(arg);
     if (a.usage) return () => t("push.cmdUsage");
     openPush(a.remote);

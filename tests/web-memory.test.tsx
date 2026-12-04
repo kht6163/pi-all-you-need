@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { cssSource, htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage, pageOwn } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -18,14 +19,14 @@ const sses: [string, number, string, (ev: any) => unknown][] = [];
 let did: string[] = [];
 let session = "7", projectId = "p1";
 const PROJECTS = [{ id: "p1", name: "one", path: "/w/one" }, { id: "p2", name: "two", path: "/w/two" }];
-(globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+setPage({
   on: (h: string, fn: any, o: number) => regs.push([h, o, fn]),
   onSse: (e: string, fn: any, o: { stream: string; order: number }) => sses.push([e, o.order, o.stream, fn]),
   currentSession: () => session, currentProjectId: () => projectId, projects: () => PROJECTS, loadProjects: async () => {},
   openSettings: (tab: string) => did.push(`settings:${tab}`),
   confirmDanger: async (o: any) => { did.push(`confirm:${o.title()}`); return true; },
   extEventBody: (ev: any) => JSON.parse(ev.data),
-} };
+});
 await import("../web/features/memory/index.ts");
 const { default: MemoryPane } = await import("../web/features/memory/MemoryPane.tsx");
 const C = await import("../web/features/memory/calls.ts");
@@ -50,7 +51,7 @@ beforeEach(() => {
   T.mem.setState(T.initial());
   C.resetCalls();
   C.memUi.setState({ rev: 0, chip: null, sig: "", changes: 0, sigPid: "" });
-  (globalThis as any).PiaynBridge.legacy.api = undefined;
+  (pageOwn() as any).api = undefined;
   setApi(async (path, init) => {
     const c = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(c);

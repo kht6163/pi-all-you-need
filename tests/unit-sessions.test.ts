@@ -369,8 +369,8 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(resize).toContain('const kb = !!keyboard && innerWidth === w && matchMedia("(pointer: coarse)").matches;');
     expect(resize).toContain("if (kb) keyboard!(); else fn();");
     // (Stage 8.5g: the session and project header menus' own: web/features/menus/MenuHost.tsx listen, the same lent helpers)
-    expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (L().coarse?.()) follow(); else close(false); }, { passive: true });\n  L().onViewportResize?.(() => close(false), follow);');
-    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('L().onViewportResize?.(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
+    expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });\n  page.onViewportResize(() => close(false), follow);'); // (Stage 8.8q: the page's names through web/core/page-ref.ts)
+    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('page.onViewportResize(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
     // (Stage 8.6i: the fork menu's, web/features/fork/ForkMenu.tsx listen)
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (L().coarse?.()) follow(); else closeForkMenu(false); }, { passive: true });\n  L().onViewportResize?.(() => closeForkMenu(false), follow);');
     expect(app).not.toMatch(/addEventListener\("resize", \(\) => close/); // (none closes on any resize)

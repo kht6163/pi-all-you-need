@@ -5,7 +5,7 @@
 // chip and menu section and app.d/think-chip.js (the hook "modelChip" is gone with it). The overlays close where they
 // closed (the same orders); app.js's openModelMenu / closeModelMenu call these (bridgeCall).
 import { mountNow, overlay, provide, registerIsland } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { chipMenus, closeAfterPick, closeModelMenu, closeThinkMenu, now, openModelMenu } from "./menu.ts";
 import { Chips, ModelMenu } from "./ModelChip.tsx";
 
@@ -17,7 +17,7 @@ provide("modelMenuPicked", () => closeAfterPick());
 provide("thinkMenuClose", (refocus?: boolean) => closeThinkMenu(!!refocus)); // (window.__piayn.tcClose)
 provide("modelMenuQuery", (q: string) => now(() => chipMenus.setState({ q }))); // (app.d/commands.js: "/model <several>")
 
-if (legacy().on) {
+if (page.has("on")) {
   for (const [id, name] of [["chip-host", "model-chip:chips"], ["model-menu-host", "model-chip:menu"]] as const) {
     const el = document.getElementById(id);
     if (el) mountNow(el, name);

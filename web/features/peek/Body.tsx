@@ -6,14 +6,14 @@
 // taken (lib.d/send-id.js). A deleted session says so and takes no message.
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t as tt, useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { PeekRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
 import { drafts, peekClose, peekGo, peekStore, setText } from "./store.ts";
 
-const V = () => legacy() as any;
 const L = () => pageLib();
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const coarse = () => matchMedia("(pointer: coarse)").matches;
@@ -23,7 +23,7 @@ const KIND_ICON: Record<string, string> = { team: "users", workflow: "activity",
 /** Its name in the head: what the link named it (a child's name), else its listed title, else its number. */
 function nameOf(id: string, label: string): string {
   if (label) return label;
-  const row = (V().knownSessions?.() ?? []).find((s: { id: string } | null) => s && s.id === id);
+  const row = (page.knownSessions() ?? []).find((s: { id: string } | null) => s && s.id === id);
   return row ? L().sessionTitle(row.title) : `#${id}`;
 }
 
@@ -39,9 +39,9 @@ export async function send(other: boolean): Promise<void> {
   const mine = () => { const s = peekStore.getState(); return s.open && s.id === sid; };
   peekStore.setState({ sending: true, err: null });
   try {
-    const busyMode = V().busyMode || "steer";
+    const busyMode = page.busyMode || "steer";
     const body: Record<string, unknown> = { text: value, whenBusy: other ? L().otherMode(busyMode) : busyMode };
-    body.requestId = L().sendIdFor(storage(), sid, L().sendFingerprint(["messages", body.text, [], body.whenBusy]), () => V().uuid());
+    body.requestId = L().sendIdFor(storage(), sid, L().sendFingerprint(["messages", body.text, [], body.whenBusy]), () => page.uuid());
     await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
     L().sendIdDrop(storage(), sid, body.requestId);
     L().rememberSent(storage(), value);
@@ -86,7 +86,7 @@ export default function Body() {
   const s = useStore(peekStore, (x) => x);
   const ta = useRef<HTMLTextAreaElement>(null), close = useRef<HTMLButtonElement>(null);
   // opened: the focus in its box (a phone's keyboard comes up only when asked for: there on Close)
-  useLayoutEffect(() => { ((V().desktop?.() ?? true) ? ta.current : close.current)?.focus(); }, []);
+  useLayoutEffect(() => { ((page.desktop() ?? true) ? ta.current : close.current)?.focus(); }, []);
   // a box that goes disabled drops the focus to the page: it stays in the preview (read before the box is disabled)
   const had = useRef(false);
   had.current = s.gone && !!ta.current && !ta.current.disabled && document.activeElement === ta.current;
@@ -94,7 +94,7 @@ export default function Body() {
   const name = nameOf(s.id, s.label);
   const busy = !!(s.last && s.last.busy);
   const word = s.conn === "reconnecting" ? t("status.reconnecting") : s.last && s.last.compacting ? t("status.compacting") : busy ? t("status.working") : "";
-  const mode = t(V().busyMode === "followUp" ? "queue.followUp" : "queue.steer");
+  const mode = t(page.busyMode === "followUp" ? "queue.followUp" : "queue.steer");
   const err = s.err ? s.err() : "";
   return (
     <>

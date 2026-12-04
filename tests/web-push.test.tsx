@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { cssFile, cssSource, htmlSource, publicSource, spriteSource, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -36,26 +37,23 @@ document.body.append(app);
 const opener = document.createElement("button");
 opener.id = "opener";
 document.body.append(opener);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, [order, fn]),
-    onSse: (e: string, fn: any, o: { stream: string; order: number }) => page.sses.push([e, o.order, o.stream, fn]),
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    command: (name: string, run: any) => page.commands.set(name, run),
-    backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-    // (app.js sheetOpener: the page's open:overlay overlays close first, this one's among them)
-    sheetOpener: () => { for (const [, on, close] of page.overlays) if (on["open:overlay"]) close(); const a = document.activeElement; return a && a !== document.body ? a : null; },
-    focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; },
-    currentSession: () => page.current,
-    lastState: () => page.last,
-    notice: (m: () => string) => page.notices.push(m()),
-    openExtension: (id: string) => page.ext.push(id),
-    extSwitches: () => new Promise((resolve, reject) => page.switches.push({ resolve, reject })),
-    extEventBody: (ev: any) => { try { return JSON.parse(ev.data); } catch { return null; } },
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, [order, fn]),
+  onSse: (e: string, fn: any, o: { stream: string; order: number }) => page.sses.push([e, o.order, o.stream, fn]),
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  command: (name: string, run: any) => page.commands.set(name, run),
+  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
+  // (app.js sheetOpener: the page's open:overlay overlays close first, this one's among them)
+  sheetOpener: () => { for (const [, on, close] of page.overlays) if (on["open:overlay"]) close(); const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; },
+  currentSession: () => page.current,
+  lastState: () => page.last,
+  notice: (m: () => string) => page.notices.push(m()),
+  openExtension: (id: string) => page.ext.push(id),
+  extSwitches: () => new Promise((resolve, reject) => page.switches.push({ resolve, reject })),
+  extEventBody: (ev: any) => { try { return JSON.parse(ev.data); } catch { return null; } },
+});
+afterAll(() => { setPage(null); });
 
 const P = await import("../web/features/push/index.ts");
 const S = await import("../web/features/push/store.ts");

@@ -6,22 +6,14 @@
 // changed in place here, as before.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 
 type Row = { id: string; projectId?: string; worktree?: { branch: string }; worktreePending?: boolean; skipped?: unknown[] };
 type Heard = { id: string; branch?: string; skipped?: number; failed?: { error: string; code: string; params?: Record<string, unknown> } };
 type Msg = (() => string) & { newFor?: string; wtWait?: string };
-type Lent = {
-  notice?: (m: Msg | string, kind?: string) => void; noticeMsg?: Msg | ""; leaveSettings?: () => void; closeProjectMenu?: (refocus: boolean) => void;
-  setDrawer?: (open: boolean) => void; openSessionAs?: (id: string, title: string) => void; emit?: (name: string, ...a: unknown[]) => void;
-  refreshSessions?: () => Promise<void>; reloadProjects?: () => void; loadProjects?: () => Promise<void>; sessionsLoading?: Promise<unknown> | null;
-  currentSession?: () => string; currentProjectId?: () => string; sessionGone?: () => void; syncHeader?: (s: unknown) => void;
-  sessionProjects?: Record<string, string>; sessionWorktrees?: Record<string, { branch: string }>; sessionPrepares?: Set<string>; wtHeard?: Map<string, Heard>;
-  sending?: boolean; sendHold?: { sid: string } | null;
-};
-const lent = () => legacy() as Lent;
 const L = () => pageLib();
 const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 const errText = (e: ApiError) => L().requestErrorText(e.code || "", e.message, e.params);
@@ -53,7 +45,7 @@ export async function postSession(pid: string): Promise<Row> {
   try { return await api("/api/sessions", { method: "POST", body: newSessionBody(pid) }) as Row; } catch (e) {
     const err = e as ApiError;
     if (!ownWorktree() || err.code !== "worktree_unavailable") throw err;
-    lent().notice?.(() => t("worktree.fallback", { error: errText(err) }), "info");
+    page.notice(() => t("worktree.fallback", { error: errText(err) }), "info");
     return await api("/api/sessions", { method: "POST", body: newSessionBody(pid, false) }) as Row;
   }
 }
@@ -63,13 +55,13 @@ export async function postSession(pid: string): Promise<Row> {
  * False when its worktree was not made after all (the event came first): the notice says why, and it is not opened.
  */
 export function tookSession(r: Row, pid: string): boolean {
-  const x = lent(), id = String(r.id), heard = x.wtHeard?.get(id);
-  if (x.sessionProjects) x.sessionProjects[id] = r.projectId || pid;
-  if (r.worktree && x.sessionWorktrees) x.sessionWorktrees[id] = r.worktree;
+  const id = String(r.id), heard = page.wtHeard?.get(id), projects = page.sessionProjects, worktrees = page.sessionWorktrees;
+  if (projects) projects[id] = r.projectId || pid;
+  if (r.worktree && worktrees) worktrees[id] = r.worktree;
   if (!r.worktreePending) return true;
-  if (!heard) x.sessionPrepares?.add(id);
-  else if (heard.failed) { const f = heard.failed; x.notice?.(() => t("worktree.prepareFailed", { error: L().requestErrorText(f.code, f.error, f.params) })); return false; }
-  else if (x.sessionWorktrees) x.sessionWorktrees[id] = { branch: heard.branch! };
+  if (!heard) page.sessionPrepares?.add(id);
+  else if (heard.failed) { const f = heard.failed; page.notice(() => t("worktree.prepareFailed", { error: L().requestErrorText(f.code, f.error, f.params) })); return false; }
+  else if (worktrees) worktrees[id] = { branch: heard.branch! };
   return true;
 }
 
@@ -78,7 +70,7 @@ function newSay(pid: string): void {
   if (!running.has(pid)) return;
   const msg: Msg = () => { const p = stores().list.getState().projects.find((y) => y.id === pid); return t("project.creating", { name: p ? L().projectLabel(p) : pid }); };
   msg.newFor = pid;
-  lent().notice?.(msg, "info");
+  page.notice(msg, "info");
 }
 function setPending(): void { ns.setState({ pending: new Set(running.keys()) }); syncNewBusy(); }
 
@@ -96,8 +88,8 @@ export function newOnce(pid: string, make: () => Promise<string | undefined>): P
     clearTimeout(say);
     running.delete(pid);
     setPending();
-    const m = lent().noticeMsg;
-    if (m && typeof m === "function" && m.newFor === pid) lent().notice?.("");
+    const m = page.noticeMsg;
+    if (m && typeof m === "function" && m.newFor === pid) page.notice("");
   });
   running.set(pid, run);
   setPending();
@@ -117,8 +109,8 @@ export function syncNewBusy(): void {
 
 /** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none). */
 export function newTarget(): string | null {
-  const x = lent(), l = stores().list.getState();
-  return L().newSessionTarget(x.currentSession?.() ? x.currentProjectId?.() || null : null, l.projects, l.sessions) ?? null;
+  const l = stores().list.getState();
+  return L().newSessionTarget(page.currentSession() ? page.currentProjectId() || null : null, l.projects, l.sessions) ?? null;
 }
 
 /**
@@ -128,7 +120,7 @@ export function newTarget(): string | null {
 export function targetReady(): Promise<unknown> | null {
   const l = stores().list.getState();
   if (l.projectsLoaded && l.loaded) return null;
-  return Promise.allSettled([l.projectsLoaded ? null : lent().loadProjects?.(), l.loaded ? null : lent().sessionsLoading]);
+  return Promise.allSettled([l.projectsLoaded ? null : page.loadProjects(), l.loaded ? null : page.sessionsLoading]);
 }
 
 /**
@@ -138,18 +130,17 @@ export function targetReady(): Promise<unknown> | null {
  */
 export function askForProject(opts: { files?: File[]; pasted?: boolean } = {}): void {
   const l = stores().list.getState(), why = L().projectAskReason(l.projects, l.projectsUnreadable);
-  if (why === "unreadable") { lent().notice?.(() => t("err.projects_unreadable")); return; }
-  lent().setDrawer?.(false); lent().leaveSettings?.();
+  if (why === "unreadable") { page.notice(() => t("err.projects_unreadable")); return; }
+  page.setDrawer(false); page.leaveSettings();
   bridged("openPicker", "new", { first: why, files: opts.files, pasted: !!opts.pasted });
 }
 
 let waiting = false;
 /** A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none). */
 export async function newSession(projectId?: string): Promise<string | undefined> {
-  const x = lent();
   // the drawer closes in the same task as openSession (below), as a row tap: its history entry then stays as the new
   // session's, and Back returns to the one before
-  x.leaveSettings?.(); x.closeProjectMenu?.(false);
+  page.leaveSettings(); page.closeProjectMenu(false);
   // no project named: the target needs the projects and the session list; a 401 meanwhile shows the login. Nothing
   // shows while they load, so a repeated click or Alt N meanwhile is dropped: one session, not one per call.
   const wait = typeof projectId === "string" ? null : targetReady();
@@ -159,26 +150,26 @@ export async function newSession(projectId?: string): Promise<string | undefined
     if ($("app")?.hidden) return;
   }
   const pid = typeof projectId === "string" ? projectId : newTarget();
-  if (!pid) { x.setDrawer?.(false); askForProject(); return; }
+  if (!pid) { page.setDrawer(false); askForProject(); return; }
   const first = !running.has(pid); // (Stage 6.8g) else the one on its way there: nothing is sent again
   try {
     return await newOnce(pid, async () => {
       const r = await postSession(pid);
       if (!tookSession(r, pid)) return undefined;
-      x.emit?.("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
-      x.setDrawer?.(false);
-      x.openSessionAs?.(String(r.id), t("session.new"));
-      if (Array.isArray(r.skipped) && r.skipped.length) { const n = r.skipped.length; x.notice?.(() => t("worktree.skipped", { count: n }), "info"); }
-      void x.refreshSessions?.();
+      page.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
+      page.setDrawer(false);
+      page.openSessionAs(String(r.id), t("session.new"));
+      if (Array.isArray(r.skipped) && r.skipped.length) { const n = r.skipped.length; page.notice(() => t("worktree.skipped", { count: n }), "info"); }
+      void page.refreshSessions();
       if (!matchMedia("(max-width: 899px)").matches) $("text")?.focus(); // (app.js mobile)
       return String(r.id);
     });
   } catch (err) {
     if (!first) return; // (the call that sent it says why)
-    x.setDrawer?.(false);
+    page.setDrawer(false);
     if (loggedOut(err)) return;
-    x.notice?.(() => t("project.openFailed", { error: errText(err as ApiError) }));
-    x.reloadProjects?.(); // a project gone or unusable meanwhile: show its state
+    page.notice(() => t("project.openFailed", { error: errText(err as ApiError) }));
+    page.reloadProjects(); // a project gone or unusable meanwhile: show its state
   }
 }
 
@@ -205,32 +196,33 @@ export function wtPrepEvent(ev: { data: unknown }): void {
   let b: Heard;
   try { b = JSON.parse(String(ev.data)); } catch { return; }
   if (!b || typeof b.id !== "string") return;
-  const x = lent(), id = b.id, mine = !!x.sessionPrepares?.has(id), cur = x.currentSession?.() || "";
-  const heard = x.wtHeard;
+  const id = b.id, mine = !!page.sessionPrepares?.has(id), cur = page.currentSession() || "";
+  const heard = page.wtHeard;
   if (heard) { heard.set(id, b); if (heard.size > WT_HEARD_MAX) heard.delete(heard.keys().next().value!); }
-  x.sessionPrepares?.delete(id);
+  page.sessionPrepares?.delete(id);
   if (b.failed && typeof b.failed === "object") {
     const f = b.failed, say = () => t("worktree.prepareFailed", { error: L().requestErrorText(f.code, f.error, f.params) });
-    if (cur === id) { x.sessionGone?.(); x.notice?.(say); } // (its stream ends: no `gone` after this one)
-    else if (mine) x.notice?.(say);
+    if (cur === id) { page.sessionGone(); page.notice(say); } // (its stream ends: no `gone` after this one)
+    else if (mine) page.notice(say);
   } else if (typeof b.branch === "string") {
-    if (x.sessionWorktrees) x.sessionWorktrees[id] = { branch: b.branch };
-    const m = x.noticeMsg;
-    if (m && typeof m === "function" && m.wtWait === id) x.notice?.(""); // (its message starts now)
+    const worktrees = page.sessionWorktrees;
+    if (worktrees) worktrees[id] = { branch: b.branch };
+    const m = page.noticeMsg;
+    if (m && typeof m === "function" && m.wtWait === id) page.notice(""); // (its message starts now)
     if (cur === id) {
-      x.syncHeader?.(null);
-      if (Number(b.skipped) > 0) x.notice?.(() => t("worktree.skipped", { count: Number(b.skipped) }), "info");
+      page.syncHeader(null);
+      if (Number(b.skipped) > 0) page.notice(() => t("worktree.skipped", { count: Number(b.skipped) }), "info");
     }
   }
-  x.refreshSessions?.().catch(() => {});
+  page.refreshSessions().catch(() => {});
 }
 /**
  * A message sent while the open session's folder is made: the server starts it after (the notice says so, once the send
  * is under way: the submit clears the notice line first, and a send it refuses says its own).
  */
 export function wtPrepSend(c: { phase: string; sid: string }): void {
-  if (c.phase !== "send" || !lent().currentSession?.() || !$("wt-pill")?.classList.contains("preparing")) return;
+  if (c.phase !== "send" || !page.currentSession() || !$("wt-pill")?.classList.contains("preparing")) return;
   const msg: Msg = () => t("worktree.sendWaits");
   msg.wtWait = c.sid;
-  queueMicrotask(() => { const x = lent(); if (x.sending && x.sendHold && x.sendHold.sid === c.sid) x.notice?.(msg, "info"); });
+  queueMicrotask(() => { const hold = page.sendHold; if (page.sending && hold && hold.sid === c.sid) page.notice(msg, "info"); });
 }

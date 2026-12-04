@@ -4,13 +4,14 @@
 // the card's part itself is a lazy chunk (./CallPart.tsx).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 
 /** The cards' cache (mutable; each change bumps prcUi.rev). busy: the proposal id under way; msg: a request's error line for item `id`. */
 export const prcCalls = { sid: "", list: null as unknown[] | null, loading: false, failed: false, seq: 0, rev: null as number | null, busy: 0, msg: null as null | { id: string; code: string; fn: () => string } };
 export const prcUi = createStore<{ rev: number }>(() => ({ rev: 0 }));
 export const prcRender = (): void => prcUi.setState((s) => ({ rev: s.rev + 1 }));
-export const cur = (): string => legacy().currentSession?.() || "";
+export const cur = (): string => page.currentSession() || "";
 
 /** The cached proposals of session `sid` (null: not loaded yet; starts the load). */
 export function prcList(sid: string): unknown[] | null {

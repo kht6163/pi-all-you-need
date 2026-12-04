@@ -9,7 +9,8 @@
 // no design: a state that tells this later opens it then, state 194). A session with no record keeps what shows (the
 // Files tile follows, D86). The records go with the session (sessionForget 84).
 import { provide } from "../../core/bridge.ts";
-import { bridgeShell, legacy, pageLib } from "../../core/globals.ts";
+import { bridgeShell, pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { stores } from "../../core/store.ts";
 
@@ -90,7 +91,7 @@ export function waitState(): void {
   if (ok) openDesign(w.sid, w.d);
 }
 
-if (legacy().on) { // (the page, or a test's stand-in hub)
+if (page.has("on")) { // (the page, or a test's stand-in hub)
   provide("pnlNote", pnlNote);
   onOpen(194, pnlRestore);
   onState(194, waitState);

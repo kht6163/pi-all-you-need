@@ -4,7 +4,8 @@
 // (Stage 6.5i, D354) A folder inside $PIAYN_HOME is refused (400, its error shows); a folder holding it (~, /) is warned
 // about first (409 project_holds_piayn_home) and a second Open of that same folder adds it (holdsHome: true).
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { closePicker, pk, type PkDir, type PkListing } from "./store.ts";
@@ -138,10 +139,9 @@ export async function pickerOpenTarget(): Promise<void> {
   const added = list.projectById(id) || row, mode = s.mode, pending = s.pending;
   list.setClosed(id, false);
   await closePicker();
-  const lent = legacy() as { newSession?: (pid: string) => Promise<string | undefined>; addFiles?: (f: File[], pasted: boolean) => void; currentSession?: () => string };
   if (mode === "add") { const f = (globalThis as any).PiaynBridge?.provided?.projectAdded; if (typeof f === "function") f(id, added); } // (web/features/projects)
   else {
-    const sid = await lent.newSession?.(id);
-    if (sid && pending && lent.currentSession?.() === sid) lent.addFiles?.(pending.files, pending.pasted); // dropped / pasted before there was a project
+    const sid = await page.newSession(id);
+    if (sid && pending && page.currentSession() === sid) page.addFiles(pending.files, pending.pasted); // dropped / pasted before there was a project
   }
 }

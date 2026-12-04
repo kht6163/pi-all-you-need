@@ -9,7 +9,8 @@
 // pipGeoCss: integers; no inline style, the CSP). The window's values every frame of a drag, the main column's room
 // (--pip-pw) only when it ends: the column never reflows under a drag. (Stage 5.0s, #22) While the window shows, the
 // px from the main composer's top to the viewport's bottom is written with the room as --pip-rise (lib.d pipRiseCss).
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { pipGet, pipPut } from "./storage.ts";
 
 export const PIP_GEO_KEY = "piayn.pip.geo";
@@ -187,9 +188,8 @@ export function geoStart(isWindow: () => boolean): void {
   write = sheets();
   rest = live = L().pipGeoRead(pipGet("local", PIP_GEO_KEY), null);
   apply(true);
-  const onResize = legacy().onViewportResize as ((f: () => void) => void) | undefined;
-  onResize?.(stop); // (Stage 4.8g: only a resize that changed the window's size, app.js D241)
-  onResize?.(() => { if (riseObs) riseFrame(); }); // (Stage 5.0s: the composer's top moves with the viewport's height)
+  page.onViewportResize(stop); // (Stage 4.8g: only a resize that changed the window's size, app.js D241)
+  page.onViewportResize(() => { if (riseObs) riseFrame(); }); // (Stage 5.0s: the composer's top moves with the viewport's height)
   // another tab moved or resized it (null: that tab cleared its storage); ignored while this tab holds a handle (its commit wins)
   addEventListener("storage", (e) => {
     if ((e.key !== PIP_GEO_KEY && e.key !== null) || grab) return;

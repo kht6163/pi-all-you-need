@@ -6,13 +6,13 @@
 // minutes or more is told once in every open tab (event: limit -> a notice). Registered at limits.js's numbers: state
 // 62, sessionClose 112, SSE limit 152 (relocalize 252 keeps only the card's part).
 import { sse } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onClose, onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { LimitBox, limState, onLimitEvent } from "./Line.tsx";
 
 contribute("workingRow", { order: 62, Component: LimitBox, id: "limits" }); // (the working row's line, Stage 8.6f)
-if (legacy().on) {
+if (page.has("on")) {
   onState(62, limState);
   onClose(112, () => limState(null));
   sse("limit", onLimitEvent, 152); // a wait of 10 minutes or more (Stage 3.9u)

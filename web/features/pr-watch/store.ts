@@ -3,7 +3,8 @@
 // In the first chunk: the pill's watches and the dialog's opening and closing; its requests (./actions.ts) and body
 // (./Body.tsx) are lazy chunks.
 import { createStore } from "zustand/vanilla";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 
 export type View = { id: number; number: number; repo: string; host?: string; url?: string; title?: string; status: string; checks?: string; sent: number; max: number; branch?: string; by?: string; unchecked?: boolean; ignored?: number; note?: string };
@@ -17,9 +18,9 @@ export type Dlg = {
 export const prw = createStore<SheetState & { ws: View[]; dlg: Dlg | null }>(() => ({ ...sheetClosed(), ws: [], dlg: null }));
 
 const lib = () => pageLib();
-export const cur = (): string => legacy().currentSession?.() || "";
+export const cur = (): string => page.currentSession() || "";
 /** Whether the open session works for another one (a subagent, a team member: its parent watches; the server refuses: prw_subagent). */
-export const prwIsSub = (): boolean => { const s = (legacy().lastState as (() => any) | undefined)?.(); return !!(s && (s.prWatchRefused || s.subagentOf)); };
+export const prwIsSub = (): boolean => { const s = page.lastState(); return !!(s && (s.prWatchRefused || s.subagentOf)); };
 
 /** Where the focus goes after the dialog's next draw: a selector in it, "first" (the first thing to use), or null. */
 export const focus = { next: null as string | null };

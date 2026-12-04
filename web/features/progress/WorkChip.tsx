@@ -8,7 +8,8 @@
 // wrapper #goal-chip (the header's pill, hidden without a list or a goal). Step names are the server's: text only.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT, t as tt } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -17,7 +18,6 @@ import { editGoal, postGoal } from "../plan/goal.ts";
 import { progUi } from "./store.ts";
 
 const L = () => pageLib() as Record<string, any>;
-const V = () => legacy() as Record<string, any>;
 const errText = (e: ApiError): string => L().requestErrorText(e.code, e.message, e.params);
 
 /** The goal part's words on the chip: alone the goal's own chip text, beside the progress its checks; ✓ / ✗ once it ended. */
@@ -46,7 +46,7 @@ function Pop({ p, w, busy, run, close }: { p: any; w: any; busy: boolean; run: (
       if (sid === stores().session.getState().sid) close(true);
     } catch (err) {
       const e = err as ApiError;
-      if (sid === stores().session.getState().sid && !loggedOut(e)) V().notice?.(() => tt("progress.failed", { error: errText(e) }));
+      if (sid === stores().session.getState().sid && !loggedOut(e)) page.notice(() => tt("progress.failed", { error: errText(e) }));
     }
   });
   const drop = () => run(async () => {
@@ -56,7 +56,7 @@ function Pop({ p, w, busy, run, close }: { p: any; w: any; busy: boolean; run: (
       if (sid === stores().session.getState().sid) close(true);
     } catch (err) {
       const e = err as ApiError;
-      if (sid === stores().session.getState().sid && !loggedOut(e)) V().notice?.(() => tt("progress.goalFailed", { error: errText(e) }));
+      if (sid === stores().session.getState().sid && !loggedOut(e)) page.notice(() => tt("progress.goalFailed", { error: errText(e) }));
     }
   });
   const edit = () => { if (!sid) return; close(false); void editGoal(sid); };
@@ -133,7 +133,7 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
     <>
       <button ref={chip} id="progress-chip" className="pill progress-chip" type="button" aria-haspopup="dialog" aria-expanded={open && !!w} aria-controls="progress-pop"
         data-state={w && p ? (!p.now ? "done" : p.nowBlocked ? "blocked" : "open") : undefined} title={label} aria-label={label}
-        onClick={() => { if (open) { close(true); return; } if (!w) return; V().closeOverlays?.("open:menu"); progUi.setState({ open: true }); }}>
+        onClick={() => { if (open) { close(true); return; } if (!w) return; page.closeOverlays("open:menu"); progUi.setState({ open: true }); }}>
         <span id="progress-chip-prog" className="progress-chip-prog" hidden={!(w && p)}>
           <Icon name="list-checks" /><span id="progress-chip-count" className="progress-chip-count">{count}</span>
           <span id="progress-chip-now" className="progress-chip-now" hidden={!!(w && (w.goal || w.end))}>{now}</span>

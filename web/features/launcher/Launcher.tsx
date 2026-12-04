@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { chunk } from "../../core/chunk.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
@@ -18,8 +18,6 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeKeys, closeLauncher, isMac, keys, ln, openLauncher, pick, relabel, runRow } from "./store.ts";
 
-type Lent = { focusBack?: (n: Element | null) => boolean; syncInert?: () => void; focusComposer?: () => void };
-const L = () => legacy() as Lent;
 const body = chunk(import("./LauncherBody.tsx"));
 const LnBody = lazyPart(() => body.then((m) => m.LnBody));
 const KeysBody = lazyPart(() => body.then((m) => m.KeysBody));
@@ -37,7 +35,7 @@ function useModal(open: boolean, onOpen: () => void, back: () => void): void {
     if (!was.current) return;
     was.current = false;
     if (app) app.inert = false;
-    L().syncInert?.();
+    page.syncInert();
     latest.current.back();
   }, [open]);
 }
@@ -51,8 +49,8 @@ function Launcher(): ReactNode {
   useModal(s.open, () => q.current?.focus(), () => {
     const { refocus, opener } = ln.getState();
     if (!refocus) return;
-    if (L().focusBack?.(opener)) return;
-    L().focusComposer?.();
+    if (page.focusBack(opener)) return;
+    page.focusComposer();
   });
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } relabel(); }, [loc]); // (the rows: the query stays)
@@ -87,7 +85,7 @@ function Keys(): ReactNode {
   const s = useStore(keys, (x) => x);
   const done = useRef<HTMLButtonElement>(null);
   useLayer(s.open, "keys", () => closeKeys());
-  useModal(s.open, () => done.current?.focus(), () => { L().focusBack?.(keys.getState().opener); });
+  useModal(s.open, () => done.current?.focus(), () => { page.focusBack(keys.getState().opener); });
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!s.open) return;
     if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); closeKeys(); }

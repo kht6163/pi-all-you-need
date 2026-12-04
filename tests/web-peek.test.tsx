@@ -6,6 +6,7 @@
 // Chrome: tests/e2e.d/peek.ts. Run: bun test tests/web-peek.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -36,8 +37,8 @@ const V: Record<string, any> = {
   busyMode: "steer", uuid: () => "u-1", desktop: () => true,
   copyText: async (s: string) => { rec.copied.push(s); return !s.includes("FAIL"); },
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
-afterAll(() => { delete g.PiaynBridge; });
+setPage(V);
+afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/peek/index.ts"); });
 const S = await import("../web/features/peek/store.ts");
 const Body = await import("../web/features/peek/Body.tsx");

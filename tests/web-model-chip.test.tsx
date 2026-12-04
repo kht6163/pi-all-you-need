@@ -14,6 +14,7 @@
 // Run: bun test tests/web-model-chip.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -44,8 +45,8 @@ const legacy: Record<string, unknown> = {
   backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); } },
   openSettings: (tab: string) => page.settings.push(tab),
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy };
-afterAll(() => { delete g.PiaynBridge; });
+setPage(legacy);
+afterAll(() => { setPage(null); });
 
 const { pageStores } = await import("../web/core/stores.ts");
 const M = await import("../web/core/models.ts");

@@ -7,7 +7,8 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, legacyFn, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 
 /** The cards' cache (a mutable object, as the e2e reads it: window.__piayn.memCalls). */
@@ -27,8 +28,8 @@ export type MemUi = {
 export const memUi = createStore<MemUi>(() => ({ rev: 0, chip: null, sig: "", changes: 0, sigPid: "" }));
 export const memCallsRender = () => memUi.setState((s) => ({ rev: s.rev + 1 }));
 
-const currentSession = () => legacy().currentSession?.() ?? "";
-export const currentProjectId = () => legacy().currentProjectId?.() ?? "";
+const currentSession = () => page.currentSession() ?? "";
+export const currentProjectId = () => page.currentProjectId() ?? "";
 
 /** The tab's hooks into a decision taken under a call (set by the lazy tab module once it loads). */
 export const tabLink: { take?: (pid: string, body: unknown) => void; open?: () => void; switched?: (on: boolean) => void } = {};
@@ -67,7 +68,7 @@ export const openWant: { pid: string; edit: number; n: number } = { pid: "", edi
 export function openMemory(pid: string, edit = 0): void {
   Object.assign(openWant, { pid: pid || "", edit, n: openWant.n + 1 });
   tabLink.open?.();
-  legacyFn<(tab: string) => void>("openSettings")("memory");
+  page.openSettings("memory");
 }
 
 /** Approve / Reject under the call: the same requests as the tab, saying what the owner saw (memoryExpect). */

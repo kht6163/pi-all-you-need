@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { MenuEntry, MenuItem } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { close, isHidden, menuStore, openMenu, type MenuKind, type OpenMenu } from "../../core/menus.ts";
@@ -17,12 +17,6 @@ import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { ProjectMenu } from "./ProjectMenu.tsx";
 import { iconHref } from "../../core/icons.ts";
 
-type Lent = {
-  followOpener?: (btn: Element | null, place: () => void, close: () => void) => void;
-  onViewportResize?: (fn: () => void, keyboard?: () => void) => void;
-  coarse?: () => boolean;
-};
-const L = () => legacy() as Lent;
 
 const ID: Record<MenuKind, string> = { session: "session-menu", head: "project-head-menu" };
 /** Where its opener was when it was placed at a point (followMenus moves the point with it). */
@@ -49,7 +43,7 @@ function follow(): void {
   const m = openMenu();
   const box = m && document.getElementById(ID[m.kind]);
   if (!m || !box) return;
-  L().followOpener?.(m.button, () => {
+  page.followOpener(m.button, () => {
     const cur = openMenu();
     if (cur !== m) return;
     if (m.at && atBtn && m.button) {
@@ -119,8 +113,8 @@ function listen(): void {
     if (m.button && (n === m.button || m.button.contains(n))) return;
     close(false);
   }, true);
-  document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (L().coarse?.()) follow(); else close(false); }, { passive: true });
-  L().onViewportResize?.(() => close(false), follow);
+  document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });
+  page.onViewportResize(() => close(false), follow);
 }
 
 /** Both menus, in their places (a page without them, a test: at the body's end). */

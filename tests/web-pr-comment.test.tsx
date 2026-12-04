@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { cssFile, cssSource, publicSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -18,16 +19,13 @@ const g = globalThis as any;
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 const page = { hooks: new Map<string, (...a: any[]) => any>(), current: "s1", confirms: [] as any[], yes: true, groups: 0 };
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, fn),
-    currentSession: () => page.current,
-    confirmDanger: async (o: any) => { page.confirms.push(o); return page.yes; },
-    openToolGroup: () => { page.groups++; },
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, fn),
+  currentSession: () => page.current,
+  confirmDanger: async (o: any) => { page.confirms.push(o); return page.yes; },
+  openToolGroup: () => { page.groups++; },
+});
+afterAll(() => { setPage(null); });
 await import("../web/features/pr-comment/index.ts");
 const C = await import("../web/features/pr-comment/calls.ts");
 const { unmountAll } = await import("../web/core/bridge.ts");

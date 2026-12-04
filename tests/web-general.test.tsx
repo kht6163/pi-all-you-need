@@ -8,6 +8,7 @@
 // Run: bun test tests/web-general.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage, pageOwn } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor } = W;
@@ -20,20 +21,20 @@ const g = globalThis as any;
 function vanilla(o: { confirm?: boolean } = {}) {
   const calls: string[] = [];
   const ui = () => stores().ui;
-  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, provided: { openKeys: () => calls.push("keys") }, legacy: {
+  g.PiaynBridge = { provided: { openKeys: () => calls.push("keys") } }, setPage({
     setTheme: (v: string) => { calls.push(`theme:${v}`); ui().setState({ themePref: v }); },
     setAppearance: (k: string, v: string) => { calls.push(`${k}:${v}`); ui().setState((u) => ({ appearance: { ...u.appearance, [k]: v } })); },
     setShowThinking: (on: boolean) => { calls.push(`thinking:${on}`); ui().setState({ showThinking: on }); },
     setFoldActivity: (on: boolean) => { calls.push(`fold:${on}`); ui().setState({ foldActivity: on }); },
     setBusyMode: (m: string) => { calls.push(`busy:${m}`); stores().composer.setState({ busyMode: m as "steer" }); }, // (the composer's store since Stage 8.7a)
     confirmDanger: async (c: any) => { calls.push(`confirm:${c.title()}`); return o.confirm ?? true; },
-  } };
+  });
   return calls;
 }
 const radios = (id: string) => [...document.querySelectorAll(`#${id} [role="radio"]`)] as HTMLButtonElement[];
 const checked = (id: string, attr: string) => radios(id).filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.getAttribute(`data-${attr}`));
 
-afterEach(() => { delete g.PiaynBridge; });
+afterEach(() => { (setPage(null), delete g.PiaynBridge); });
 
 describe("Stage 8.7g: Settings > General (web/features/general)", () => {
   test("the cards in order with the ids, data-*-opt and ARIA they had; the choices from the ui store", () => {
@@ -109,7 +110,7 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     await act(async () => { document.getElementById("sg-restart")!.click(); });
     expect([calls, posts]).toEqual([[`confirm:${W.I18N.t("settings.restart.title")}`], []]);
     // yes, refused: the line says why, the button back
-    g.PiaynBridge.legacy.confirmDanger = async () => true;
+    (pageOwn() as any).confirmDanger = async () => true;
     await act(async () => { document.getElementById("sg-restart")!.click(); });
     const line = document.getElementById("sg-restart-msg")!;
     expect([posts, line.hidden, line.className, line.textContent, (document.getElementById("sg-restart") as HTMLButtonElement).disabled]).toEqual([["/api/restart"], false, "pv-meta error", W.I18N.t("settings.restart.error", { error: "busy" }), false]);

@@ -4,12 +4,12 @@
 // the transcript's goal notes say how it went. The header's work chip shows it (web/features/progress) and its popover
 // opens the editor (#ctx-dialog: empty drops it), as do the session ⋯ menu (100) and /until [command]. Stop drops it.
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 
 const L = () => pageLib() as Record<string, any>;
-const V = () => legacy() as Record<string, any>;
 const errText = (e: ApiError): string => L().requestErrorText(e.code, e.message, e.params);
 export const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND
 
@@ -36,9 +36,9 @@ export async function postGoal(sid: string, body: { command?: string; clear?: bo
   if (r.goal) rememberGoal(r.session && r.session.projectId, r.goal.command);
   // the answer's goal until the stream's state brings it (a clear drops how the last one ended too)
   patchState(sid, ["goal", "goalEnd"], r.goal ? { goal: r.goal } : {});
-  if (body.clear) { if (r.changed) V().notice?.(() => t("goal.dropped"), "info"); }
-  else V().notice?.(() => t("goal.set", { command: r.goal ? r.goal.command : "" }), "info");
-  V().refreshSessions?.().catch?.(() => {});
+  if (body.clear) { if (r.changed) page.notice(() => t("goal.dropped"), "info"); }
+  else page.notice(() => t("goal.set", { command: r.goal ? r.goal.command : "" }), "info");
+  page.refreshSessions().catch?.(() => {});
   return r;
 }
 
@@ -53,10 +53,10 @@ export async function editGoal(id: string): Promise<void> {
   if (id === s.sid && s.state) g = s.state.goal || null;
   else {
     try { g = ((await api(`/api/sessions/${id}/state`)) as any).goal || null; }
-    catch (err) { const e = err as ApiError; if (!loggedOut(e)) V().notice?.(() => t("ctx.loadFailed", { error: errText(e) })); return; }
+    catch (err) { const e = err as ApiError; if (!loggedOut(e)) page.notice(() => t("ctx.loadFailed", { error: errText(e) })); return; }
   }
-  const name = V().sessionName?.(id) ?? "";
-  V().openCtxDialog?.({
+  const name = page.sessionName(id) ?? "";
+  page.openCtxDialog({
     title: () => t("goal.title", { title: name }),
     lead: () => [["", t("goal.lead")], ["cf-note", t(g ? "goal.leadDrop" : "goal.leadStop")]],
     label: () => t("goal.label"),
@@ -66,7 +66,7 @@ export async function editGoal(id: string): Promise<void> {
     submit: async (text: string) => {
       if (!text.trim() && !g) return () => t("err.bad_goal");
       if (g && text.trim() === g.command) return; // unchanged
-      try { await postGoal(id, text.trim() ? { command: text } : { clear: true }); } catch (err) { return V().cxFailed?.(err); }
+      try { await postGoal(id, text.trim() ? { command: text } : { clear: true }); } catch (err) { return page.cxFailed(err); }
     },
   });
 }

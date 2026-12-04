@@ -6,7 +6,8 @@
 // session's next message), session titles (POST /api/settings/titles) and the link to Settings > Subagents & team.
 // The rows come from GET /api/models (app.js's loadModels, shared with the chip's menu), the default from /api/me.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
@@ -16,8 +17,6 @@ import { smlStore, TAB as SML_TAB } from "../subagent-models/store.ts";
 import { loadModelsTab, mt, saveAutoTitles, saveCodeMode, saveDefault, type Msg } from "./store.ts";
 
 const L = () => pageLib();
-type Lent = { modelRows?: any[] | null; modelsLoading?: unknown; favoritesState?: unknown; openSettings?: (tab: string) => void };
-const lent = () => legacy() as Lent;
 const shown = (m: Msg) => (m ? { text: m.fn(), kind: m.kind } : null);
 
 function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: boolean }) {
@@ -47,7 +46,7 @@ function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: bo
     void saveDefault({ provider: m.provider, modelId: m.id, ...(keepLevel ? { thinkingLevel: lv } : {}) }, (d) => t("model.default_saved", { model: `${d.provider}/${d.modelId}` }));
   };
   const groups: ReactNode[] = [];
-  for (const g of L().groupModelRows(rows, lent().favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
+  for (const g of L().groupModelRows(rows, page.favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
     const ms = g.models.filter((m) => keep.has(L().modelKey(m.provider, m.id)));
     if (!ms.length) continue;
     groups.push(
@@ -74,7 +73,7 @@ function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: bo
             onKeyDown={(e) => { if (e.key === "Escape" && e.currentTarget.value) { e.preventDefault(); e.stopPropagation(); setQ(""); } }} /></label>
         <div id="sm-list" className="pv-models" role="radiogroup" aria-labelledby="sm-model-h" onKeyDown={modelKeys("sm-model")}>
           {groups}
-          {!rows.length ? <p className="pv-empty">{lent().modelsLoading ? "" : t("model.empty")}</p>
+          {!rows.length ? <p className="pv-empty">{page.modelsLoading ? "" : t("model.empty")}</p>
             : q.trim() && !keep.size ? <p className="pv-empty">{t("model.no_match", { query: q.trim() })}</p> : null}
         </div>
       </div>
@@ -167,7 +166,7 @@ export default function ModelsPane() {
   useStore(mt, (s) => s.rev); // (new rows)
   const me = useStore(stores().me, (s) => s.me) as any;
   const def = me && me.provider && me.provider.default ? me.provider.default : null, pinned = !!(me && me.provider && me.provider.pinned);
-  const rows: any[] = lent().modelRows || [];
+  const rows: any[] = page.modelRows || [];
   const cur = def ? L().modelKey(def.provider, def.modelId) : "";
   return (
     <div className="pv-col">
@@ -188,7 +187,7 @@ export function SmlLink() {
   const sml = useStore(smlStore, (s) => s);
   const count = sml.state.loaded ? (L().subagentModelChips?.(sml.rows, sml.state.list, sml.state.max)?.count ?? sml.state.list.length) : 0;
   return (
-    <button id="sml-link" type="button" className="sml-link" onClick={() => lent().openSettings?.(SML_TAB)}>
+    <button id="sml-link" type="button" className="sml-link" onClick={() => page.openSettings(SML_TAB)}>
       <Icon name="users" /><span id="sml-link-t">{sml.state.loaded ? t("sml.movedCount", { count }) : t("sml.moved")}</span><Icon name="chevron" /></button>
   );
 }

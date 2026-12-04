@@ -8,7 +8,8 @@
 // GET /login/<flow>?after=<seq> -> answers); closing the card, leaving the page or the tab cancels it, which frees its
 // callback port on the server. Typed answers stay in their input only until sent: never kept here.
 import { api } from "../../core/api.ts";
-import { legacy, legacyFn, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 
 import { bump, cancelFlowId, closeFlow, get, set, setMsg, type Flow, type FlowEv, type PvState } from "./state.ts";
@@ -17,8 +18,6 @@ export { closeFlow, flowActive, focusProviderButton, providersBusy, providersEsc
 export type { Flow, FlowEv, Msg, PvState, Txt } from "./state.ts";
 
 const L = () => pageLib();
-type Fn = (...a: any[]) => any;
-const lent = (name: string, ...a: unknown[]): any => { const f = (legacy() as Record<string, unknown>)[name]; return typeof f === "function" ? (f as Fn)(...a) : undefined; };
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errText = (err: ApiError) => L().errText(err.code, err.message, err.params);
 const pvErrText = (err: ApiError) => L().providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
@@ -40,7 +39,7 @@ export async function loadProvider(): Promise<void> {
     if ((err as Error).message !== "unauthorized") set({ pvError: () => L().providerErrorText("network") });
     return;
   }
-  await lent("refreshMe");
+  await page.refreshMe();
 }
 export const rowsLocked = (s: PvState = get()): boolean => !!s.busy || s.modelBusy || !!(s.provider && (s.provider.managedExternally || (s.provider.model && s.provider.model.pinned)));
 export const selectedModel = (s: PvState = get()): string | null => (s.provider && s.provider.model ? s.provider.model.current : null);
@@ -55,17 +54,17 @@ export const focused = () => set({ refocus: null });
 /** Save (the form) or refresh: `key` is the field (cleared once the server has it). */
 export async function pvRequest(path: string, body: Record<string, unknown>, which: "save" | "refresh", key: HTMLInputElement | null): Promise<void> {
   if (get().busy) return;
-  const wasReady = !!(legacy() as any).providerReady;
+  const wasReady = !!page.providerReady;
   set({ pvLocal: "", busy: which, pvError: "", pvMeta: { text: t("pv.loadingMeta"), level: "" } });
   try {
     const res: any = await api(path, { method: "POST", body: JSON.stringify(body) });
     if (key) key.value = ""; // the key is gone from the page once the server has it
     set({ provider: res, busy: "", url: null, keyTyped: false, pvMeta: null });
-    await lent("refreshMe");
-    lent("modelsStale"); void loadProviders(); // the CLIProxyAPI card's status line and the model menu
+    await page.refreshMe();
+    page.modelsStale(); void loadProviders(); // the CLIProxyAPI card's status line and the model menu
     const warning = L().providerWarningText(res), changed = L().listChangesText(res); // (what this fetch added / removed)
     set({ pvMeta: { text: t("pv.loaded", { count: Number(res.modelCount) || 0, model: L().modelLabel(res.model && res.model.current, res.models) }) + (changed ? ` · ${changed}` : "") + (warning ? ` · ${warning}` : ""), level: "ok" } });
-    if (!wasReady && (legacy() as any).providerReady) set({ start: true });
+    if (!wasReady && page.providerReady) set({ start: true });
     set({ refocus: "model" });
   } catch (err) {
     // the typed key stays, so a wrong address can be fixed without typing it again
@@ -84,7 +83,7 @@ export async function chooseModel(id: string): Promise<void> {
   const s0 = get(), prev = selectedModel(s0);
   const info = ((s0.provider && s0.provider.models) || []).find((m: any) => m.id === id);
   if (info && info.hidden) {
-    const ok = await legacyFn<(o: object) => Promise<boolean>>("confirmDanger")({
+    const ok = await page.confirmDanger({
       title: () => t("pv.hiddenTitle"),
       body: () => [["", t("pv.hiddenConfirm", { model: L().modelLabel(id, get().provider.models) })]],
       ok: () => t("pv.hiddenYes"),
@@ -102,7 +101,7 @@ export async function chooseModel(id: string): Promise<void> {
     if (p && p.model) set({ provider: { ...p, model: { ...p.model, current: res.model, saved: res.model, savedMissing: false, source: "saved" } } });
     const warning = L().providerWarningText(res), models = get().provider && get().provider.models;
     set({ modelBusy: false, modelMsg: { text: t("pv.modelChanged", { model: L().modelLabel(res.model, models) }) + (warning ? ` (${warning})` : "") + (info && info.hidden ? ` · ${t("pv.hiddenWarn")}` : ""), kind: info && info.hidden ? "warn" : "ok" } });
-    await lent("refreshMe");
+    await page.refreshMe();
   } catch (err) {
     const p = get().provider;
     set({ modelBusy: false, provider: p && p.model ? { ...p, model: { ...p.model, current: prev } } : p, modelMsg: { text: pvErrText(err as ApiError), kind: "error" } });
@@ -118,13 +117,13 @@ export async function checkAll(): Promise<void> {
     if (Array.isArray(r.providers)) set({ rows: r.providers });
     const late = !!(r.sweep && r.sweep.timedOut);
     setMsg(() => t(late ? "prov.check_timeout" : "prov.checked"), late ? "warn" : "ok");
-    void lent("refreshMe");
+    void page.refreshMe();
   } catch (err) {
     if (!loggedOut(err)) setMsg(() => t("prov.action_failed", { error: errText(err as ApiError) }), "error");
   } finally { set({ checking: false }); }
 }
 export async function logoutProvider(r: { id: string; name: string }): Promise<void> {
-  const ok = await legacyFn<(o: object) => Promise<boolean>>("confirmDanger")({
+  const ok = await page.confirmDanger({
     title: () => t("prov.logout_title", { name: r.name }),
     body: () => [["cf-warn", t("prov.logout_confirm", { name: r.name })]],
     ok: () => t("prov.logout"),
@@ -139,7 +138,7 @@ export async function logoutProvider(r: { id: string; name: string }): Promise<v
     if (loggedOut(err)) return;
     setMsg(() => t("prov.action_failed", { error: errText(err as ApiError) }), "error");
   }
-  lent("afterProviderChange");
+  page.afterProviderChange();
 }
 
 // -- the sign-in card
@@ -191,7 +190,7 @@ async function pollFlow(f: Flow): Promise<void> {
     if (!same) bump(); // an empty long-poll (about every 25 s) leaves the card, its focus and a "Copied" label alone
     if (same && Date.now() - t0 < 1000) await pause(1000); // never a tight loop
   }
-  if (get().flow === f && f.state === "done") lent("afterProviderChange");
+  if (get().flow === f && f.state === "done") page.afterProviderChange();
 }
 /** An answer to the open prompt (`input`: its field, cleared once the server has it). */
 export async function answerFlow(f: Flow, ev: FlowEv, value: string, shown: string, input?: HTMLInputElement | HTMLTextAreaElement | null): Promise<void> {

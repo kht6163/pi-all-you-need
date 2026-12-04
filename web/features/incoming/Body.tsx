@@ -5,14 +5,13 @@
 // Extensions at a switch that is off. A focused button keeps the focus across a redraw (its key); one that went hands it
 // to the panel, never the page behind.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { i18nApi, legacy, pageLib, type ApiError } from "../../core/globals.ts";
+import { i18nApi, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeIncoming, inc, incGo, provided } from "./store.ts";
 
-type Lent = { sessionName?: (id: string) => string; currentSession?: () => string; openExtension?: (id: string) => void };
-const L = () => legacy() as Lent;
 const lib = () => pageLib() as {
   incomingView: (o: object) => any; fullTime: (at: unknown) => string; requestErrorText: (c?: string, m?: string, p?: unknown) => string;
   prWatchStatusKey: (s: unknown) => string; prWatchChecksKey: (c: unknown) => string;
@@ -48,7 +47,7 @@ export default function IncomingBody(): ReactNode {
   return (
     <>
       <div className="inc-head">
-        <h2 className="cf-title inc-title" id="inc-title"><Icon name="log-in" /><span className="inc-title-text">{t("inc.title", { title: L().sessionName?.(sid) ?? `#${sid}` })}</span></h2>
+        <h2 className="cf-title inc-title" id="inc-title"><Icon name="log-in" /><span className="inc-title-text">{t("inc.title", { title: page.sessionName(sid) ?? `#${sid}` })}</span></h2>
         <button type="button" className="icon-btn inc-close" id="inc-close" aria-label={t("inc.close")} title={t("inc.close")} onClick={() => closeIncoming(true)}><Icon name="x" /></button>
       </div>
       <p className="inc-lead" id="inc-lead">{t("inc.lead")}</p>
@@ -94,13 +93,13 @@ export default function IncomingBody(): ReactNode {
                 : prw.mode === "off" ? (
                   <>
                     <Line text={t("inc.prw.off")} />
-                    <div className="inc-acts"><Btn k="prw-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => L().openExtension?.("pr-watch"))} /></div>
+                    <div className="inc-acts"><Btn k="prw-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => page.openExtension("pr-watch"))} /></div>
                   </>
                 ) : (
                   <>
                     {!prw.items.length ? <Line text={t("inc.prw.none")} /> : null}
                     {/* (the dialog is the open session's: another session's watches are changed from it) */}
-                    {sid === L().currentSession?.()
+                    {sid === page.currentSession()
                       ? <div className="inc-acts"><Btn k="prw-open" text={t(prw.items.length ? "inc.prw.manage" : "prw.menu")} run={() => incGo(true, () => provided("openPrWatch"))} /></div>
                       : <Line text={t("inc.prw.elsewhere")} />}
                   </>
@@ -124,7 +123,7 @@ export default function IncomingBody(): ReactNode {
               {hk.mode === "off" ? <Line text={t("inc.hooks.off")} /> : null}
               {hk.mode === "off" || !hk.items.length ? (
                 <div className="inc-acts">
-                  {hk.mode === "off" ? <Btn k="hooks-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => L().openExtension?.("webhooks"))} /> : null}
+                  {hk.mode === "off" ? <Btn k="hooks-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => page.openExtension("webhooks"))} /> : null}
                   {!hk.items.length ? <Btn k="hooks-new" text={t("inc.hooks.make")} run={() => incGo(false, () => provided("openWebhookNew", sid))} /> : null}
                 </div>
               ) : null}

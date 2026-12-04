@@ -4,7 +4,8 @@
 // row took from an event are kept as a row patch too (web/core/list.ts heard, as titles and tags, D243): a list the
 // server made before them and taken after gets them again instead of losing the row's mark until the next event.
 import { createStore } from "zustand/vanilla";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
 
@@ -13,7 +14,7 @@ export const progUi = createStore(() => ({ open: false }));
 
 /** The drawn rows of `ids` take their numbers as the rows hold them now (the list draws the rows whose session changed). */
 function progRows(ids: Set<string> | undefined): void {
-  if (ids && ids.size) (legacy().renderSessions as (() => void) | undefined)?.();
+  if (ids && ids.size) page.renderSessions();
 }
 /** A patch only when the numbers changed (every `sessions` event carries the recent ones; a state comes with each piece). */
 const heard: Record<"event" | "state", string> = { event: "", state: "" };

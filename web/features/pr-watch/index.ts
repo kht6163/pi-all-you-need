@@ -8,7 +8,7 @@
 import { createElement } from "react";
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -32,13 +32,12 @@ if (sched && !document.getElementById("prw-chip")) {
   mount(b, "pr-watch:chip", { el: b });
 }
 
-const lent = () => legacy() as { command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void };
-if (legacy().on) {
+if (page.has("on")) {
   onState(196, syncPrWatch);
   onOpen(196, resetPrWatch);
   onClose(166, resetPrWatch);
   // (Stage 5.6l, D295) not in the session ⋯ menu: its "Incoming automation…" sheet has the button
   entry("launcher", 66, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && !prwIsSub()) L.act(t("prw.menu"), "git-pull-request", () => openPrWatch(), { keywords: "github pull request pr watch ci review" }); });
   overlay("pr-watch", () => closePrWatch(), { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 });
-  lent().command?.("watch", (arg, sid) => import("./actions.ts").then((m) => m.watchCommand(arg, sid)));
+  page.command("watch", (arg, sid) => import("./actions.ts").then((m) => m.watchCommand(arg, sid)));
 }

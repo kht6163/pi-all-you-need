@@ -10,7 +10,7 @@
 // the page's click delegate; window.__piayn.peekOpen (provided).
 import { createElement } from "react";
 import { overlay, provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { PeekSheet } from "./Host.tsx";
 import { linkClick, onClosed, onConn, onState, peekClose, peekOpen, peekStore } from "./store.ts";
@@ -19,9 +19,8 @@ sheetIsland("peek", () => createElement(PeekSheet));
 provide("peek", { store: peekStore, open: peekOpen });
 provide("peekOpen", peekOpen); // (app.d/subagents-board.js: bridgeCall)
 
-const V = () => legacy() as any;
-if (V().on) {
+if (page.has("on")) {
   overlay("peek", () => peekClose(false), { login: 49, hashchange: 49, "open:overlay": 49, "open:launcher": 49, "open:settings": 49, settings: 59 });
-  V().auxStream("peek", { state: onState, open: () => onConn(""), down: () => onConn("reconnecting"), closed: onClosed });
+  page.auxStream("peek", { state: onState, open: () => onConn(""), down: () => onConn("reconnecting"), closed: onClosed });
   document.addEventListener("click", linkClick);
 }
