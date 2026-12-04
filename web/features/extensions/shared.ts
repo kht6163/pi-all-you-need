@@ -1,7 +1,7 @@
 // What the page shares about the switches (Stage 3.1a, 5.3k; was public/app.d/extensions.js until Stage 8.7g): the GET
 // of the switches everyone asks for while one is under way, an `event: extensions` body parsed once, openExtension, and
-// the tab's stream handlers. In the first chunk. The vanilla fragments that still call these by their bare names
-// (app.d/spend.js, mcp.js) go through public/app.d/bridge.js's one-line adapters (bridgeCall).
+// the tab's stream handlers. In the first chunk. Provided (extensions/index.ts): app.d/mcp.js asks bridgeCall, the
+// React features that read them through PiaynBridge.legacy get them from bridge.js's legacy (spend imports them, 8.7f).
 import { api } from "../../core/api.ts";
 import { sse } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";

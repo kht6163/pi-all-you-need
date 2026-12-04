@@ -204,8 +204,8 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     const reg = UI.commandRegistry();
     for (const r of regs) reg.command(r.name, () => {});
     // (Stage 8.2k) the React features' (web/features/<name>/index.ts: command?.("<name>", ...) through legacy App.command)
-    // and (Stage 8.7c) those that import command() (web/features/composer/commands.ts: /help)
-    const web = readdirSync(join(ROOT, "web/features")).flatMap((f) => { try { return [...readFileSync(join(ROOT, "web/features", f, "index.ts"), "utf8").matchAll(/\bcommand\?\.\("([\w-]+)"/g)].map((m) => m[1]!); } catch { return []; } })
+    // and (Stage 8.7c) those that import command() (web/features/composer/commands.ts: /help; 8.7f spend/index.ts: /spend)
+    const web = readdirSync(join(ROOT, "web/features")).flatMap((f) => { try { return [...readFileSync(join(ROOT, "web/features", f, "index.ts"), "utf8").matchAll(/\bcommand(?:\?\.)?\("([\w-]+)"/g)].map((m) => m[1]!); } catch { return []; } })
       .concat([...CMD.matchAll(/\bcommand\("([\w-]+)"/g)].map((m) => m[1]!));
     for (const n of web) reg.command(n, () => {});
     const entries = names(UI.COMMANDS), runners = [...regs.map((r) => r.name), ...web];

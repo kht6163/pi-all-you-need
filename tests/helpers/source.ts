@@ -151,24 +151,8 @@ export function fnBody(src: string, name: string): string {
   return src.slice(m.index, j);
 }
 
-/**
- * (Stage 5.3k) The shared GET of the switches and the `event: extensions` parser (extSwitches over the harness's own
- * `api`, extEventBody) as source, for a harness that runs a vanilla fragment's code calling them (app.d/spend.js): put it
- * before that code, with `api` in scope. Since Stage 8.7g the page's are web/features/extensions/shared.ts (its rules,
- * tests/web-extensions.test.tsx); this is the same rule in the fragment's language.
- */
-export function extSwitchSource(_src?: string): string {
-  return [
-    "let extSwitchesLoad = null;",
-    "function extSwitches() { if (!extSwitchesLoad) { const p = api(\"/api/extensions\"); extSwitchesLoad = p; const done = () => { if (extSwitchesLoad === p) extSwitchesLoad = null; }; p.then(done, done); } return extSwitchesLoad; }",
-    "const extEventBodies = new WeakMap();",
-    "function extEventBody(ev) { if (!extEventBodies.has(ev)) { let body = null; try { body = JSON.parse(ev.data); } catch {} extEventBodies.set(ev, body); } return extEventBodies.get(ev); }",
-    "",
-  ].join("\n");
-}
-
-/** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q keepFocus, lineFocus; 5.5u msgLine, errLine; 5.5v loggedOut), in the order they are defined. */
-export const UI_HELPERS = ["sheetFrame", "sheetOpener", "sheetShow", "sheetHide", "focusBack", "trapTab", "cycleTab", "keepFocus", "lineFocus", "msgLine", "errLine", "loggedOut"];
+/** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q lineFocus; 5.5u msgLine, errLine; 5.5v loggedOut), in the order they are defined (sheetFrame, sheetShow, sheetHide, trapTab and keepFocus went with the last vanilla sheet, Stage 8.7f). */
+export const UI_HELPERS = ["sheetOpener", "focusBack", "cycleTab", "lineFocus", "msgLine", "errLine", "loggedOut"];
 /**
  * (Stage 5.5o) app.js's shared UI helpers (UI_HELPERS) as source, for a harness that runs a fragment's code calling
  * them: put it before that code, with what they use in scope (el, App, setDrawer, backStack, $, syncInert, document, CSS).

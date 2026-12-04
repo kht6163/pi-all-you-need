@@ -1,5 +1,5 @@
 // Spend (Stage 3.4h; the ledger 3.4g src/spend.ts, the prices 3.4f src/prices.ts; docs/spend.md): the Settings > Spend
-// tab, the "/spend" command's entry, and the pure helpers public/app.d/spend.js renders with. Tokens are
+// tab, the "/spend" command's entry, and the pure helpers web/features/spend renders with. Tokens are
 // the measure; a dollar figure is an estimate at list prices ("≈$"), shown only where the cost is known, and "—" where
 // the model's price is unknown. Costs come from the server as integer micro-dollars. Stage 3.4i: token limits (a session's,
 // today's): "/spend <tokens>|off" and the helpers the header chip, the dialog and the tab use.
@@ -9,7 +9,7 @@ export function install(root: any): void {
   const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
   const has = (key: any) => !!(I18N() && I18N().has(key));
   api.registerSettingsTab("spend");
-  api.registerCommand({ name: "spend", args: true, session: true }); // its runner: App.command("spend", …) in app.d/spend.js (the Usage dialog; "<tokens>" / "off": the session's limit, Stage 3.4i)
+  api.registerCommand({ name: "spend", args: true, session: true }); // its runner: command("spend", …) in web/features/spend/index.ts (the Usage dialog; "<tokens>" / "off": the session's limit, Stage 3.4i)
 
   /** The ranges (days: 1 today, 7, 30, 0 everything kept) and groupings GET /api/spend takes, in the tab's order. */
   const SPEND_RANGES = [1, 7, 30, 0];

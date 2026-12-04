@@ -428,30 +428,9 @@ const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.Piay
 
 // (the form controls — uiSeg, uiCheck, uiInput — are web/ui/controls.tsx's: their last vanilla user, Settings > Providers'
 // limits card, became React in Stage 8.7h)
-// ---- modal sheets (Stage 5.5o, review F1): what the sheets over the app share (all designs, Running now with its
-// subagents board tab (Stage 5.6b), the subagents list, the SSH login question, push, usage, PR watch, the branch picker, background,
-// scheduled messages; public/app.d). A sheet is a <div class="confirm …"> in the body, outside #app: a backdrop and a
-// dialog panel; it shows as a back-stack layer with #app inert behind it, keeps Tab inside it and gives the focus back to
-// where it was opened from. Each keeps its own state, contents, keys, first focus and overlay line.
-/**
- * A sheet's frame: <div class="confirm {box}" id hidden> holding a .cf-backdrop (`backdrop`: its id) and a <{tag}
- * class="cf-panel {panel}" role=dialog aria-modal> labelled by the element `title` names; `focusable`: the panel takes
- * the focus of a click on its plain parts (tabIndex -1). The caller fills the panel and appends the box to the body.
- */
-function sheetFrame({ id, box: boxCls, panel: panelCls, tag = "div", title, backdrop, focusable = false }) {
-  const box = el("div", `confirm ${boxCls}`);
-  box.id = id;
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  if (backdrop) back.id = backdrop;
-  const panel = el(tag, `cf-panel ${panelCls}`);
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", title);
-  if (focusable) panel.tabIndex = -1;
-  box.append(back, panel);
-  return { box, back, panel };
-}
+// ---- modal sheets (Stage 5.5o, review F1): what the sheets over the app share. The sheets are React's (web/core/sheet.tsx
+// Sheet; the last vanilla one, Usage, Stage 8.7f): kept here what they call through PiaynBridge.legacy — where the focus
+// was when one opens, and the focus back on close.
 /** A sheet opens: what closes for one closes (occasion "open:overlay"), and the drawer; returns where the focus was (its opener), or null. */
 function sheetOpener() {
   App.closeOverlays("open:overlay");
@@ -459,32 +438,11 @@ function sheetOpener() {
   if (document.body.classList.contains("drawer-open")) setDrawer(false);
   return a && a !== document.body ? a : null;
 }
-/** The sheet `box` shows: back-stack layer `name` (Back runs `back`), #app inert behind it. */
-function sheetShow(box, name, back) {
-  box.hidden = false;
-  backStack.open(name, back);
-  $("app").inert = true;
-}
-/** It hides: its layer goes, `clean` empties what it showed, #app is not inert (`inert`: as it was, for one that may open over another modal). */
-function sheetHide(box, name, clean, inert = false) {
-  backStack.close(name);
-  box.hidden = true;
-  if (clean) clean();
-  $("app").inert = inert;
-  syncInert();
-}
 /** The focus goes back to `n` (where a layer was opened from) if it can still take it: in the page, not inert, shown; true if it did. */
 function focusBack(n) {
   if (!n || !n.isConnected || n.closest("[inert]") || !n.getClientRects().length) return false;
   n.focus();
   return true;
-}
-/** Tab in a modal (`stops`: its focus stops in order): past the last one to the first, Shift+Tab before the first to the last; between them the browser's own move. */
-function trapTab(e, stops) {
-  if (!stops.length) return;
-  const i = stops.indexOf(document.activeElement);
-  if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-  else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
 }
 /** Tab and Shift+Tab step through `stops` in a ring, every press (a full view: the file viewer, Changes, a phone's sheet). */
 function cycleTab(e, stops) {
@@ -494,33 +452,7 @@ function cycleTab(e, stops) {
   stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
 }
 
-// ---- the focus across a redraw (Stage 5.5q, review F2): replaceChildren takes a focused control out of the page and
-// the focus falls to the body (a keyboard user's place gone, Stage 5.0x); a part drawn again by its data keys finds the
-// same control in its new copy
-/**
- * The focused control in `box`, by its data-<attr> (a dataset name, e.g. "uiKey" for data-ui-key; several: all of them
- * name it), taken before `box` is drawn again; with `caret`, its selection too. Returns restore({scroll, enabled}): the
- * control with the same key in `box` now takes the focus (`scroll` false: without scrolling to it; `enabled`: not a
- * disabled one, which answers "disabled"), its selection put back; true if it did, false if there is none. restore.key:
- * the key taken ("" when the focus was elsewhere).
- */
-function keepFocus(box, attr, caret = false) {
-  const a = document.activeElement, names = Array.isArray(attr) ? attr : [attr];
-  const vals = names.map((k) => (a && box.contains(a) && a.dataset ? a.dataset[k] : undefined));
-  let from = null, to = null;
-  if (caret && vals.every(Boolean)) { try { from = a.selectionStart; to = a.selectionEnd; } catch {} }
-  const restore = (o = {}) => {
-    if (!restore.key) return false;
-    const n = box.querySelector(names.map((k, i) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${CSS.escape(vals[i])}"]`).join(""));
-    if (!n) return false;
-    if (o.enabled && n.disabled) return "disabled";
-    n.focus(o.scroll === false ? { preventScroll: true } : undefined);
-    if (typeof from === "number") { try { n.setSelectionRange(from, to); } catch {} }
-    return true;
-  };
-  restore.key = vals.every(Boolean) ? vals.join("\u0000") : "";
-  return restore;
-}
+// ---- the focus across a redraw (Stage 5.5q, review F2; keepFocus's last user, the Usage dialog, is React's since Stage 8.7f)
 /** The focus on tool card `n`'s line (its summary) when it was lost: on the page's body, or on a node a redraw removed (PR comment, memory: their buttons drawn again or gone). */
 function lineFocus(n) {
   const sm = n.isConnected && n.querySelector(":scope > summary");

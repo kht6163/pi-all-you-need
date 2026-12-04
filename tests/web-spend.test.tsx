@@ -1,11 +1,15 @@
 // Settings > Spend as a React settings tab (Stage 3.4h, limits 3.4i, teams 6.0q; React since Stage 8.2h, D417):
-// web/features/spend in happy-dom with a fake api and the vanilla switch (PiaynBridge.legacy spendOn, openExtension).
-// Replaces tests/ui-spend.test.ts's tab parts (the teams card on a fake DOM, the pane's registration, the limits card's
-// fields and POST, the price card's Refresh gate, syncSpend's "not while typing"): the same assertions on the component
-// and its store. The Usage dialog, the chip and the switch stay app.d/spend.js's (tests/ui-spend.test.ts).
+// web/features/spend in happy-dom with a fake api and the switch (the usage store's `on`; Settings > Extensions opened
+// through legacy openSettings). Replaces tests/ui-spend.test.ts's tab parts (the teams card on a fake DOM, the pane's
+// registration, the limits card's fields and POST, the price card's Refresh gate, syncSpend's "not while typing"): the
+// same assertions on the component and its store. The Usage dialog, the chip and the switch (React since Stage 8.7f):
+// tests/web-spend-usage.test.tsx.
 // Run: bun test tests/web-spend.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
-import { appSource, cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { appSource, cssSource, htmlSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -45,8 +49,9 @@ function fakeApi(answers: Record<string, unknown>) {
 }
 function host(spendOn: boolean | null = true) {
   const opened: string[] = [];
-  g.PiaynBridge = { legacy: { spendOn, openExtension: (id: string) => opened.push(id) } };
-  return { legacy: g.PiaynBridge.legacy, opened };
+  g.PiaynBridge = { legacy: { openSettings: (tab: string) => opened.push(tab) } };
+  S.usage.setState({ on: spendOn });
+  return { on: () => S.usage.getState().on, opened };
 }
 function pane() {
   const section = document.createElement("section");
@@ -80,7 +85,7 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
     showTab();
     await waitFor(() => expect(document.querySelector(".ssp-totals")).not.toBeNull());
     expect(calls.map((c) => c[0])).toEqual(["/api/spend?days=1&by=model", "/api/prices"]);
-    expect(h.legacy.spendOn).toBe(true); // (the answer's switch for the chip and the menu)
+    expect(h.on()).toBe(true); // (the answer's switch for the chip and the menu)
     withLocale(W.I18N.locale(), () => {
       expect(document.querySelector(".ssp-totals .ssp-big")!.textContent).toBe(`1.5k${tt("spend.tokens")}`);
       expect((document.querySelector(".ssp-big-n") as HTMLElement).title).toBe(tt("spend.tokensFull", { tokens: UI.spendCount(1500) }));
@@ -143,10 +148,10 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
     pane();
     showTab();
     await waitFor(() => expect(document.querySelector(".ssp-off")).not.toBeNull());
-    expect([document.querySelector(".ssp-off")!.className, document.querySelector(".ssp-off")!.textContent, key("ext").textContent, h.legacy.spendOn]).toEqual(["pv-banner ssp-off", tt("spend.off"), tt("spend.openExtensions"), false]);
+    expect([document.querySelector(".ssp-off")!.className, document.querySelector(".ssp-off")!.textContent, key("ext").textContent, h.on()]).toEqual(["pv-banner ssp-off", tt("spend.off"), tt("spend.openExtensions"), false]);
     expect(document.querySelector(".ssp-totals")).not.toBeNull();
     act(() => { key("ext").click(); });
-    expect(h.opened).toEqual(["spend"]);
+    expect(h.opened).toEqual(["extensions"]); // (openExtension: Settings > Extensions at the "spend" card)
   });
 
   test("the price switch: POST {on}, a message, the focus back on the chosen; Refresh: POST, its message, the list again; offered only while it can fetch", async () => {
@@ -202,7 +207,7 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
     expect([calls.filter((c) => c[0].startsWith("/api/spend/settings")).at(-1)![1], checked("cache"), document.activeElement === key("cache-exclude")]).toEqual([{ cacheReads: "exclude" }, ["count:false:-1", "exclude:true:0"], true]);
   });
 
-  test("the vanilla side's reload (spendTabReload): only while the tab shows; quiet: not over a save nor a field being typed in; a showing waits for a typed limit too", async () => {
+  test("the reload on new usage or the switch (spendTabReload): only while the tab shows; quiet: not over a save nor a field being typed in; a showing waits for a typed limit too", async () => {
     host();
     const calls = fakeApi({ "/api/spend": SPEND(), "/api/prices": PRICES });
     pane();
@@ -239,7 +244,7 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
     } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
   });
 
-  test("the feature: settings:spend (D417, nothing until the tab shows), spendTabReload and spendPrices for the vanilla dialog", async () => {
+  test("the feature: settings:spend (D417, nothing until the tab shows), spendTabReload, the price list the dialog's rows read", async () => {
     B.resetBridge();
     host();
     fakeApi({ "/api/spend": SPEND(), "/api/prices": PRICES });
@@ -250,20 +255,18 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
       await act(async () => { await import("../web/features/spend/index.ts"); });
       await W.mountPane("spend");
       const provided = B.install().provided as any;
-      expect([section.childElementCount, typeof provided.spendTabReload, provided.spendPrices()]).toEqual([0, "function", null]);
+      expect([section.childElementCount, typeof provided.spendTabReload, provided.spend.prices()]).toEqual([0, "function", null]);
       showTab();
       await waitFor(() => expect(section.querySelector(".ssp-totals")).not.toBeNull());
-      expect([...provided.spendPrices().of.keys()]).toEqual(["cliproxyapi/x", "cliproxyapi/tts"]);
+      expect([...provided.spend.prices().of.keys()]).toEqual(["cliproxyapi/x", "cliproxyapi/tts"]);
     } finally { act(() => B.resetBridge()); }
   });
 
-  test("the page: the empty pane, the tab's code gone from app.d/spend.js (which lends the switch and reloads it), the CSS", () => {
-    const html = htmlSource(), app = appSource(), frag = publicSource("app.d/spend.js");
+  test("the page: the empty pane, the tab's code (and since Stage 8.7f app.d/spend.js) gone from the vanilla page, the CSS", () => {
+    const html = htmlSource(), app = appSource();
+    expect(existsSync(join(ROOT, "public", "app.d", "spend.js"))).toBe(false);
     expect(html).not.toContain('id="st-spend"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     for (const gone of ["renderSpendTab", "loadSpend(", "spendLimitsCard", "spendPricesCard", "postSpendSettings", "sspDailyDraft", "spendTeamsNode", 'id="ssp-body"']) expect([gone, app.includes(gone) || html.includes(gone)]).toEqual([gone, false]);
-    expect(frag).toContain('Object.defineProperty(window.PiaynBridge.legacy, "spendOn", { get: () => spendOn, set: (v) => { spendOn = v; }, enumerable: true });');
-    expect(frag).toContain('bridgeCall("spendTabReload", true, false);');
-    expect(frag).toContain('const prices = bridgeCall("spendPrices");');
     const css = cssSource();
     for (const sel of [".ssp-big-n{", ".ssp-tag{", ".ssp-cost[data-kind=none]{", ".ssp-days{", ".ssp-lbar[data-level=over] .ssp-fill{", ".ssp-limit-input{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
   });

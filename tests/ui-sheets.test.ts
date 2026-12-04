@@ -1,15 +1,13 @@
-// The modal sheets' shared frame (Stage 5.5o, review F1): app.js's sheetFrame / sheetOpener / sheetShow / sheetHide /
-// focusBack / trapTab / cycleTab, run on stand-ins, and every sheet over the app built and opened and closed through
-// them (all designs, the subagents board, Running now, the subagents list, the SSH login question, push, usage, PR
-// watch, the branch picker, background, scheduled messages), with no copy of the focus-back guard or of a Tab loop left
-// in the page's code. That the sheets' DOM is what it was before: their own tests and the e2e modules. (Stage 5.5q,
-// review F2) keepFocus: the focused control's data key taken before a redraw, the same key's new control focused after.
+// The modal sheets' shared helpers (Stage 5.5o, review F1): app.js's sheetOpener / focusBack / cycleTab, run on
+// stand-ins, with no copy of the focus-back guard or of a Tab loop left in the page's code. Every sheet over the app is
+// React's (web/core/sheet.tsx Sheet; the last vanilla one, Usage, since Stage 8.7f — with it went sheetFrame,
+// sheetShow, sheetHide, trapTab and keepFocus: tests/web-spend-usage.test.tsx). lineFocus (Stage 5.5q).
 // Run: bun test tests/ui-sheets.test.ts
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { UI_HELPERS, appSource, fnBody, publicSource, uiHelperSource, uiSources } from "./helpers/source.ts";
+import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
+import { UI_HELPERS, appSource, fnBody, uiHelperSource, uiSources } from "./helpers/source.ts";
 
 type Log = unknown[][];
 /** The helpers over stand-ins that log what they are asked, in order. */
@@ -39,15 +37,6 @@ function target(log: Log, name: string, ok: { connected?: boolean; inert?: boole
 const key = (log: Log, shiftKey = false) => ({ key: "Tab", shiftKey, preventDefault: () => log.push(["preventDefault"]) });
 
 describe("app.js modal sheet helpers (Stage 5.5o)", () => {
-  test("sheetFrame: a hidden .confirm box in the body's order, a backdrop and a dialog panel labelled by its title", () => {
-    const h = helpers();
-    const a = h.sheetFrame({ id: "x-sheet", box: "launcher x-list", panel: "ln-panel x-panel", title: "x-title", backdrop: "x-backdrop" });
-    expect([a.box.nodeName, a.box.className, a.box.id, a.box.hidden, a.box.childNodes]).toEqual(["DIV", "confirm launcher x-list", "x-sheet", true, [a.back, a.panel]]);
-    expect([a.back.nodeName, a.back.className, a.back.id]).toEqual(["DIV", "cf-backdrop", "x-backdrop"]);
-    expect([a.panel.nodeName, a.panel.className, a.panel.attrs, a.panel.tabIndex]).toEqual(["DIV", "cf-panel ln-panel x-panel", { role: "dialog", "aria-modal": "true", "aria-labelledby": "x-title" }, undefined]);
-    const b = h.sheetFrame({ id: "y", box: "y-board", panel: "y-pnl", tag: "section", title: "y-title", focusable: true });
-    expect([b.panel.nodeName, b.panel.tabIndex, b.back.id]).toEqual(["SECTION", -1, undefined]);
-  });
   test("sheetOpener: the overlays of open:overlay close, then the drawer if it is open; the opener is where the focus was, never the body", () => {
     const btn = new FakeEl("BUTTON");
     for (const [active, drawer, want, log] of [
@@ -61,44 +50,12 @@ describe("app.js modal sheet helpers (Stage 5.5o)", () => {
       expect(h.log).toEqual(log);
     }
   });
-  test("sheetShow / sheetHide: shown as a back-stack layer with #app inert; hidden, the layer gone, emptied, #app as given, the sidebar synced", () => {
-    const h = helpers();
-    const box: any = { hidden: true };
-    const back = () => {};
-    h.sheetShow(box, "x", back);
-    expect([box.hidden, h.log]).toEqual([false, [["backStack.open", "x", back], ["app.inert", true]]]);
-    h.log.length = 0;
-    const seen: unknown[] = [];
-    h.sheetHide(box, "x", () => { seen.push(box.hidden); h.log.push(["clean"]); });
-    expect([box.hidden, seen, h.log]).toEqual([true, [true], [["backStack.close", "x"], ["clean"], ["app.inert", false], ["syncInert"]]]);
-    h.log.length = 0;
-    h.sheetHide(box, "y", undefined, true); // (one over another modal: #app as it was)
-    expect(h.log).toEqual([["backStack.close", "y"], ["app.inert", true], ["syncInert"]]);
-  });
   test("focusBack: only a node still in the page, not inert and shown takes the focus; true when it did", () => {
     const h = helpers();
     expect(h.focusBack(target(h.log, "a"))).toBe(true);
     for (const ok of [{ connected: false }, { inert: true }, { shown: false }]) expect(h.focusBack(target(h.log, "b", ok))).toBe(false);
     expect([h.focusBack(null), h.focusBack(undefined)]).toEqual([false, false]);
     expect(h.log).toEqual([["focus", "a"]]);
-  });
-  test("trapTab: past the last stop to the first, Shift+Tab before the first to the last; between them the browser moves", () => {
-    const [a, b, c] = ["a", "b", "c"].map((n) => ({ name: n }) as any);
-    const tab = (active: any, shift: boolean) => {
-      const g = helpers({ active });
-      for (const s of [a, b, c]) s.focus = () => g.log.push(["focus", s.name]);
-      g.trapTab(key(g.log, shift), [a, b, c]);
-      return g.log;
-    };
-    expect(tab(c, false)).toEqual([["preventDefault"], ["focus", "a"]]);
-    expect(tab(a, true)).toEqual([["preventDefault"], ["focus", "c"]]);
-    expect(tab(b, false)).toEqual([]);
-    expect(tab(b, true)).toEqual([]);
-    expect(tab(null, true)).toEqual([["preventDefault"], ["focus", "c"]]); // (from outside the stops: Shift+Tab to the last)
-    expect(tab(null, false)).toEqual([]);
-    const g = helpers({ active: a });
-    g.trapTab(key(g.log), []);
-    expect(g.log).toEqual([]);
   });
   test("cycleTab: every press moves one stop in a ring", () => {
     const [a, b, c] = ["a", "b", "c"].map((n) => ({ name: n }) as any);
@@ -117,45 +74,7 @@ describe("app.js modal sheet helpers (Stage 5.5o)", () => {
   });
 });
 
-describe("keepFocus (Stage 5.5q)", () => {
-  /** A box whose querySelector answers `found` for the selector it is asked (logged), and holds `inside`. */
-  const boxOf = (log: Log, inside: unknown[], found: Record<string, any>) => ({ contains: (n: unknown) => inside.includes(n), querySelector: (sel: string) => { log.push(["query", sel]); return found[sel] ?? null; } });
-  const control = (log: Log, name: string, data: Record<string, string>, more: Record<string, unknown> = {}) => ({ name, dataset: data, focus: (o?: unknown) => log.push(["focus", name, o ?? null]), setSelectionRange: (a: number, b: number) => log.push(["caret", name, a, b]), ...more });
-  test("the control of the same data key in the box's new copy takes the focus; none when the focus was elsewhere or it is gone", () => {
-    const log: Log = [];
-    const old = control(log, "old", { uiKey: 'a"b' }), now = control(log, "new", { uiKey: 'a"b' });
-    const h = helpers({ active: old });
-    const box = boxOf(log, [old], { '[data-ui-key="a\\"b"]': now });
-    const keep = h.keepFocus(box, "uiKey");
-    expect(keep.key).toBe('a"b');
-    expect(keep()).toBe(true);
-    expect(keep({ scroll: false })).toBe(true);
-    expect(log).toEqual([["query", '[data-ui-key="a\\"b"]'], ["focus", "new", null], ["query", '[data-ui-key="a\\"b"]'], ["focus", "new", { preventScroll: true }]]);
-    // the focus outside the box, or on a control without the key: nothing is asked
-    for (const active of [control(log, "out", { uiKey: "a" }), null]) {
-      const k = helpers({ active }).keepFocus(boxOf(log, [], {}), "uiKey");
-      expect([k.key, k()]).toEqual(["", false]);
-    }
-    const bare = control(log, "bare", {});
-    expect(helpers({ active: bare }).keepFocus(boxOf(log, [bare], {}), "uiKey")()).toBe(false);
-    log.length = 0;
-    expect(helpers({ active: old }).keepFocus(boxOf(log, [old], {}), "uiKey")()).toBe(false); // (gone from the new copy)
-    expect(log).toEqual([["query", '[data-ui-key="a\\"b"]']]);
-  });
-  test("several keys name it together; enabled: a disabled control answers \"disabled\" unfocused; caret: its selection comes back", () => {
-    const log: Log = [];
-    const old = control(log, "old", { hkey: "k1", hact: "send" }), now = control(log, "new", { hkey: "k1", hact: "send" });
-    const sel = '[data-hkey="k1"][data-hact="send"]';
-    expect(helpers({ active: old }).keepFocus(boxOf(log, [old], { [sel]: now }), ["hkey", "hact"])()).toBe(true);
-    const half = control(log, "half", { hkey: "k1" });
-    expect(helpers({ active: half }).keepFocus(boxOf(log, [half], { [sel]: now }), ["hkey", "hact"]).key).toBe("");
-    const field = control(log, "field", { uiKey: "q" }, { selectionStart: 2, selectionEnd: 5 }), off = control(log, "off", { uiKey: "q" }, { disabled: true });
-    expect(helpers({ active: field }).keepFocus(boxOf(log, [field], { '[data-ui-key="q"]': off }), "uiKey", true)({ enabled: true })).toBe("disabled");
-    const on = control(log, "on", { uiKey: "q" });
-    log.length = 0;
-    expect(helpers({ active: field }).keepFocus(boxOf(log, [field], { '[data-ui-key="q"]': on }), "uiKey", true)({ enabled: true })).toBe(true);
-    expect(log).toEqual([["query", '[data-ui-key="q"]'], ["focus", "on", null], ["caret", "on", 2, 5]]);
-  });
+describe("lineFocus (Stage 5.5q)", () => {
   test("lineFocus: a tool card's line takes the focus only when it was lost (on the body, nowhere, or on a node a redraw removed)", () => {
     for (const [active, want] of [["body", true], [null, true], [{ isConnected: false }, true], [{ isConnected: true }, false]] as const) {
       const h = helpers({ active });
@@ -167,12 +86,6 @@ describe("keepFocus (Stage 5.5q)", () => {
     h.lineFocus({ isConnected: false, querySelector: () => ({ focus: () => h.log.push(["focus"]) }) }); // (a card gone)
     expect(h.log).toEqual([]);
     // (its users are React's now, each with its own copy: memory's card 8.2e, tests/web-memory.test.tsx; PR comment's 8.3g, tests/web-pr-comment.test.tsx)
-  });
-  test("the parts drawn again by their data keys keep the focus through it", () => {
-    // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx; mcp: 8.2c, tests/web-mcp.test.tsx)
-    for (const [frag, line] of [/* (Stage 8.3j: all-designs' is React's; Stage 8.4b: Running now's and the subagents board's, keys keep the nodes) */ ["spend", 'keepFocus(body, "sspKey")']] /* (Stage 8.2f: ssh's is React's; Stage 8.6g: held's, keys keep the nodes: tests/web-queue.test.tsx) */) {
-      expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
-    }
   });
 });
 
@@ -233,34 +146,13 @@ describe("modelTags (Stage 5.5z; the attachment chip: tests/web-attachments.test
 });
 
 describe("the sheets over the app use them (Stage 5.5o)", () => {
-  const app = appSource();
-  // [fragment, build function, box id, open function, the line that shows it, close function, back-stack name]
-  const SHEETS: [string, string, string, string, string, string][] = [
-    // (Stage 8.3j: all designs is React's, tests/web-all-designs.test.tsx)
-    // (Stage 8.4b: Running now is React's, tests/web-running.test.tsx)
-    // (Stage 5.8v, D321: the subagents area's phone sheet; React since Stage 8.4c, tests/web-subagents.test.tsx)
-    // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx; Stage 8.3g: push's, PR watch's and the branch picker's, tests/web-{push,pr-watch,branch}.test.tsx)
-    ["spend", "buildSpendDialog", "spend-dialog", "openSpendDialog", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));', "closeSpendDialog"],
-  ];
-  test("each is framed by sheetFrame, shown by sheetShow, hidden by sheetHide, and gives the focus back by focusBack", () => {
-    for (const [frag, build, id, open, show, close] of SHEETS) {
-      const src = publicSource(`app.d/${frag}.js`);
-      expect([frag, fnBody(src, build).includes(`sheetFrame({ id: "${id}", `)]).toEqual([frag, true]);
-      expect([frag, fnBody(src, open).includes(show)]).toEqual([frag, true]);
-      const c = fnBody(src, close);
-      expect([frag, c.includes("sheetHide("), /if \(refocus(?: && [^)]*)?\) focusBack\(/.test(c)]).toEqual([frag, true, true]);
-      // the opener as one opens over the app (the SSH question opens over whatever shows: its own)
-      if (frag !== "ssh") expect([frag, fnBody(src, open).includes("sheetOpener()")]).toEqual([frag, true]);
-      // (Stage 5.5p, D289) every one keeps Tab inside it (the React sheets: web/core/sheet.tsx's Sheet)
-      expect([frag, src.includes("trapTab(e, ")]).toEqual([frag, true]);
-    }
-    expect(fnBody(app, "sheetFrame")).toContain('const box = el("div", `confirm ${boxCls}`);');
-  });
+  // (every sheet is React's since Stage 8.7f — all designs 8.3j, Running now and the subagents' sheets 8.4b–c, the SSH
+  // login question 8.2f, push, PR watch and the branch picker 8.3g, Usage 8.7f: web/core/sheet.tsx Sheet keeps Tab in)
   test("one copy: no other focus-back guard, Tab ring or Tab edge loop in the page's code", () => {
     const code = uiSources().filter((f) => f.name.endsWith(".js")).map((f) => [f.name, f.src] as const);
     const count = (re: RegExp) => code.flatMap(([name, src]) => [...src.matchAll(re)].map(() => name));
     expect(count(/\.closest\("\[inert\]"\) && [\w.$()"]+\.getClientRects\(\)\.length\) [\w.$()"]+\.focus\(\)/g)).toEqual([]);
     expect(count(/\(e\.shiftKey \? -1 : 1\) \+ \w+\.length\) % \w+\.length\]\.focus\(\)/g)).toEqual(["app.js"]); // (cycleTab)
-    expect(count(/e\.shiftKey && \(?i <= 0\)?\)/g)).toEqual(["app.js"]); // (trapTab)
+    expect(count(/e\.shiftKey && \(?i <= 0\)?\)/g)).toEqual([]); // (trapTab: gone with the last vanilla sheet, Stage 8.7f)
   });
 });

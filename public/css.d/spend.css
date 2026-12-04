@@ -1,4 +1,4 @@
-/* Spend (Stage 3.4h, public/app.d/spend.js): Settings > Spend (the range and grouping segments, the totals card with
+/* Spend (Stage 3.4h; web/features/spend since Stage 8.7f): Settings > Spend (the range and grouping segments, the totals card with
    tokens first and the estimate after them, a column per day, the rows with their bars, the price list card) and the
    Usage dialog (the confirmation's panel with the branch picker's head). Bars and columns take their length from a
    data-pct bucket of 5 (CSP: no inline style). Long names wrap or clip at phone width. */

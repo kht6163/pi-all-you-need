@@ -15,7 +15,7 @@ App.on("headMenu", (menu, p) => menu.item({ act: "mcp", icon: "server", label: "
 function onMcpEvent(ev) { bridgeCall("mcpEvent", ev); }
 App.onSse("mcp", onMcpEvent, { stream: "both", order: 77 }); // a server's config or state changed (Stage 3.7h)
 /** `event: extensions`: the "mcp" switch turned on or off (the store reads its row). */
-function onMcpSwitch(ev) { const body = extEventBody(ev); if (body) bridgeCall("mcpSwitch", body); }
+function onMcpSwitch(ev) { const body = bridgeCall("extEventBody", ev); if (body) bridgeCall("mcpSwitch", body); } // (the body parsed once: web/features/extensions/shared.ts)
 App.onSse("extensions", onMcpSwitch, { stream: "both", order: 87 }); // the "mcp" switch (Stage 3.7h)
 /** A stream (re)opened: an event sent while it was down is not replayed, so the tab, when it shows, loads again. */
 function onMcpStreamOpen() { bridgeCall("mcpStreamOpen"); }

@@ -27,12 +27,13 @@ window.PiaynBridge = (() => {
     refreshSessions: (pre) => refreshSessions(pre), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (projectsLoaded ? Promise.resolve() : loadProjects()),
-    extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
+    // (web/features/extensions/shared.ts since Stage 8.7g; the React features read them here until 8.8)
+    extEventBody: (ev) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id) => bridgeCall("openExtension", id),
     // (Stage 8.2b) a feature's own setting on its switch's card (Stage 3.9v); the switches that read a GET's or save's
-    // answer (spend: app.d/spend.js; push and session-tags: React) — were app.d/extensions.js's until Stage 8.7g
+    // answer (spend, push and session-tags: React) — were app.d/extensions.js's until Stage 8.7g
     extCard: (row, card) => App.emit("extCard", row, card),
     extListTaken: (body) => {
-      if (typeof spendFromExtList === "function") spendFromExtList(body); // the "spend" switch (Stage 3.5n; events reach spend.js itself)
+      bridgeCall("spendFromExtList", body); // the "spend" switch (Stage 3.5n; React since Stage 8.7f, web/features/spend)
       bridgeCall("pushFromExtList", body); // the "push" switch (Stage 3.7w; React since Stage 8.3g, web/features/push)
       bridgeCall("tagsFromExtList", body); // the "session-tags" switch (Stage 3.8h; React since Stage 8.5e, web/features/session-tags)
     },
@@ -130,11 +131,6 @@ function bridgeCall(name, ...args) {
   const f = window.PiaynBridge.provided && window.PiaynBridge.provided[name];
   return typeof f === "function" ? f(...args) : undefined;
 }
-// (Stage 8.7g) What app.d/extensions.js shared, now web/features/extensions/shared.ts: the names the vanilla fragments
-// still call (spend.js, mcp.js) — they go with those fragments.
-function extSwitches() { return bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")); }
-function extEventBody(ev) { return bridgeCall("extEventBody", ev) ?? null; }
-function openExtension(id) { bridgeCall("openExtension", id); }
 /** (Stage 8.3l) The design canvas's opening function for other parts and window.__piayn.App.design (web/features/design). */
 App.design = { open: (want, sid) => bridgeCall("designOpen", want, sid) };
 /** Writes to a React store once the bundle has made them (before that, and without the bundle: nothing). */

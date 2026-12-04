@@ -293,14 +293,16 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     } finally { act(() => resetBridge()); delete (globalThis as any).PiaynBridge; }
   });
 
-  test("the page: no panel in index.html (the settings dialog draws it); the vanilla fragments gone, bridge.js's adapters", () => {
+  test("the page: no panel in index.html (the settings dialog draws it); the vanilla fragments gone, bridge.js's adapters gone (8.7f)", () => {
     const html = htmlSource(), app = appSource(), bridge = publicSource("app.d/bridge.js");
     expect(html).not.toContain('id="st-extensions"');
     for (const f of ["extensions", "no-progress", "mcp-listbox"]) expect([f, existsSync(join(ROOT, "public", "app.d", `${f}.js`))]).toEqual([f, false]);
     for (const gone of ["se-msg", "extBusy = ", "extensionGroups", "extCards(", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
-    // the names the vanilla fragments still call (spend.js, mcp.js): one-line adapters to the React side
-    for (const s of ['function extSwitches() { return bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")); }', 'function extEventBody(ev) { return bridgeCall("extEventBody", ev) ?? null; }', 'function openExtension(id) { bridgeCall("openExtension", id); }',
-      'extCard: (row, card) => App.emit("extCard", row, card),', 'if (typeof spendFromExtList === "function") spendFromExtList(body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
+    // (Stage 8.7f) no vanilla adapters left (spend.js went; mcp.js asks bridgeCall itself): the React features borrow the provided ones through legacy
+    for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
+    for (const s of ['extEventBody: (ev) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id) => bridgeCall("openExtension", id),',
+      'extCard: (row, card) => App.emit("extCard", row, card),', 'bridgeCall("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
+    expect(publicSource("app.d/mcp.js")).toContain('const body = bridgeCall("extEventBody", ev);');
   });
 });
 

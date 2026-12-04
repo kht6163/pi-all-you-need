@@ -105,7 +105,7 @@ window.__piayn = Object.freeze({
   get dcTimers() { return DC.timers; },
   // app.d/extensions.js
   get extSwitchesLoad() { const f = window.PiaynBridge.provided && window.PiaynBridge.provided.extSwitchesLoad; return f ? f() : null; }, // (web/features/extensions/shared.ts since Stage 8.7g)
-  get openExtension() { return openExtension; },
+  get openExtension() { return window.PiaynBridge.provided.openExtension; }, // (web/features/extensions/shared.ts)
   // the Files tile (React since Stage 8.3f, web/features/files: what it provides)
   get closeFiles() { return window.PiaynBridge.provided.filesClose; },
   get openFiles() { return window.PiaynBridge.provided.filesOpen; },
@@ -142,9 +142,9 @@ window.__piayn = Object.freeze({
   get tagsOn() { return window.PiaynBridge.provided.sessionTags.store.getState().on; }, set tagsOn(v) { window.PiaynBridge.provided.sessionTags.store.setState({ on: v }); },
   // app.d/settings-projects.js
   get deleteProject() { return window.PiaynBridge.provided.deleteProject; }, // (web/features/projects since Stage 8.5k)
-  // app.d/spend.js
-  get spDlg() { return spDlg; },
-  get spendOn() { return spendOn; }, set spendOn(v) { spendOn = v; },
+  // web/features/spend (React since Stage 8.7f, was app.d/spend.js): the Usage dialog and the switch as last seen
+  get spDlg() { return window.PiaynBridge.provided.spend.store.getState().dlg; },
+  get spendOn() { return window.PiaynBridge.provided.spend.store.getState().on; }, set spendOn(v) { window.PiaynBridge.provided.spend.store.setState({ on: v }); },
   // web/features/ssh-warm (React side since Stage 8.5i): PiaynBridge.provided.sshWarm
   get sshWarmSession() { return window.PiaynBridge.provided.sshWarm.session; },
   get sshWarmedAt() { return window.PiaynBridge.provided.sshWarm.warmedAt; },

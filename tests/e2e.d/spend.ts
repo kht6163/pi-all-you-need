@@ -1,4 +1,4 @@
-// Stage 3.4h: Spend's UI (public/app.d/spend.js) in Chrome, on the fragment server (prices off: the helpers' NO_PRICES,
+// Stage 3.4h: Spend's UI (web/features/spend; app.d/spend.js until Stage 8.7f) in Chrome, on the fragment server (prices off: the helpers' NO_PRICES,
 // so the stub model has no price and the server does not fetch). A stub message is counted; Settings > Spend shows its
 // tokens first, the model row's "—" (unknown price) and no estimate, the ranges (7 days: a column per day) and
 // groupings (the session's row links to it), the price switch (Off, then On again: the module leaves it on as it found

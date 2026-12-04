@@ -6,17 +6,15 @@
 // last failure, Refresh, the models without a price). Tokens are the measure; dollars are estimates ("≈$", labelled).
 // Each showing of the tab loads it (not while a limit is being typed). Text only, never markup.
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
-import { editing, loadSpend, pickSpend, postSpendSettings, refreshPrices, setDailyLimit, setPricesOn, spendStore, TAB } from "./store.ts";
+import { openExtension } from "../extensions/shared.ts";
+import { Btn, Cost, fmtTok, L, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
+import { editing, loadSpend, pickSpend, postSpendSettings, refreshPrices, setDailyLimit, setPricesOn, spendStore, TAB, usage } from "./store.ts";
 
-type T = ReturnType<typeof useT>;
-const L = () => pageLib();
 const RANGE_KEYS: Record<string, string> = { 1: "spend.range.today", 7: "spend.range.week", 30: "spend.range.month", 0: "spend.range.all" };
 const GROUP_KEYS: Record<string, string> = { model: "spend.by.model", session: "spend.by.session", project: "spend.by.project" };
-const fmtTok = (n: number): string => L().fmtTokens(n);
 
 /** A local date "YYYY-MM-DD" as the language writes it (short). */
 function spendDate(ymd: string): string {
@@ -26,51 +24,6 @@ function spendDate(ymd: string): string {
   return I ? I.dateTime(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])), { month: "short", day: "numeric" }) : ymd;
 }
 
-/** A token count, compact ("1.2M"), with the full number as its tooltip. */
-function Tok({ cls, n, t }: { cls: string; n: number; t: T }) {
-  return <span className={cls} title={t("spend.tokensFull", { tokens: L().spendCount(n) })}>{fmtTok(n)}</span>;
-}
-/** The cost of a row or total: "≈$…", "—" (unknown price) or nothing; `tip`: where the price came from. */
-function Cost({ row, tip, t }: { row: any; tip?: string; t: T }) {
-  const c = L().spendCost(row);
-  let title = tip || (c.kind === "none" ? t("spend.priceNone") : c.kind === "partial" ? t("spend.partial", { tokens: fmtTok(row.unpriced) }) : c.kind === "billed" ? t("spend.billedHint") : "");
-  if (c.partBilled) title = `${title ? `${title}\n` : ""}${t("spend.billedPart", { cost: L().fmtBilled(row.billedMicro) })}`; // (Stage 4.7m)
-  return <span className="ssp-cost" data-kind={c.kind} title={title || undefined}>{c.text}</span>;
-}
-/** The totals: tokens first (big), the four kinds, then the estimate with its label and what it leaves out. */
-function Totals({ tot, t }: { tot: any; t: T }) {
-  const split = (f: (n: number) => string) => t("spend.split", { input: f(tot.input), output: f(tot.output), cacheRead: f(tot.cacheRead), cacheWrite: f(tot.cacheWrite) });
-  const out: ReactNode[] = [
-    <p key="big" className="ssp-big"><Tok cls="ssp-big-n" n={tot.tokens} t={t} /><span className="ssp-big-unit">{t("spend.tokens")}</span></p>,
-    <p key="split" className="ssp-split" title={split(L().spendCount)}>{split(fmtTok)}</p>,
-  ];
-  if (tot.costMicro) {
-    // (Stage 4.7m, D225) all of it billed by the provider: "$… billed"; else the estimate, with the part that was billed
-    const billed = L().allBilled(tot) && !tot.unpriced;
-    out.push(<p key="est" className="ssp-est" title={t(billed ? "spend.billedHint" : "spend.estimateHint")}><span className="ssp-est-n">{billed ? L().fmtBilled(tot.costMicro) : L().fmtEst(tot.costMicro)}</span><span className="ssp-tag">{t(billed ? "spend.billed" : "spend.estimate")}</span></p>);
-    if (!billed && tot.billedMicro) out.push(<p key="bp" className="ssp-unpriced">{t("spend.billedPart", { cost: L().fmtBilled(tot.billedMicro) })}</p>);
-    if (tot.unpriced) out.push(<p key="up" className="ssp-unpriced">{t("spend.unpriced", { tokens: fmtTok(tot.unpriced) })}</p>);
-  } else if (tot.tokens) out.push(<p key="no" className="ssp-unpriced">{t("spend.noEstimate")}</p>);
-  return <>{out}</>;
-}
-/** One row: its name (a session: a link to it), marks, tokens, cost, and a bar (its share of the largest row). */
-function Row({ row, by, prices, t }: { row: any; by: string; prices: any; t: T }) {
-  const lab = L().spendRowLabel(row, by);
-  const title = by === "model" || !lab.link ? lab.label : t("spend.openSession", { title: lab.label });
-  const tip = by === "model" && !row.other && prices ? L().priceSourceText(row.key, prices.of, L().spendCost(row)) : "";
-  return (
-    <li className="ssp-row" data-key={row.key}>
-      <div className="ssp-row-head">
-        {lab.link ? <a className="ssp-name" href={`#${lab.link}`} data-ssp-key={`row-${lab.link}`} title={title}>{lab.label}</a> : <span className="ssp-name" title={title}>{lab.label}</span>}
-        {lab.marks.map((m: string) => <span key={m} className="ssp-mark" data-mark={m.slice(6)}>{t(m)}</span>)}
-        {lab.folded ? <span className="ssp-mark">{t("spend.folded", { count: lab.folded })}</span> : null}
-        <Tok cls="ssp-tok" n={row.tokens} t={t} />
-        <Cost row={row} tip={tip} t={t} />
-      </div>
-      <div className="ssp-bar" aria-hidden="true"><span className="ssp-fill" data-pct={String(row.pct || 0)} /></div>
-    </li>
-  );
-}
 /** (Stage 6.0q, D336) By session, the teams: each team's total (its lead and members, each once) and its rows. */
 function Teams({ teams, prices, t }: { teams: any[]; prices: any; t: T }) {
   return (
@@ -119,20 +72,6 @@ function Seg({ label, opts, chosen, k, pick, disabled, t }: { label: string; opt
     </div>
   );
 }
-/** used / limit as a bar (data-pct bucket) and its words, with what a level means (80 %: warn, reached: over). */
-function LimitLines({ used, limit, k, levels, t }: { used: number; limit: number; k: string; levels: boolean; t: T }) {
-  const level = L().limitState(used, limit);
-  return (
-    <>
-      <p className="ssp-lline" title={t(k, { used: L().spendCount(used), limit: L().spendCount(limit) })} data-level={level}>{t(k, { used: fmtTok(used), limit: fmtTok(limit) })}</p>
-      <div className="ssp-bar ssp-lbar" data-level={level} aria-hidden="true"><span className="ssp-fill" data-pct={String(L().pctBucket(Math.min(used, limit), limit))} /></div>
-      {levels && (level === "warn" || level === "over") ? <p className="ssp-lwarn" data-level={level}>{t(level === "over" ? "spend.limit.over" : "spend.limit.warn")}</p> : null}
-    </>
-  );
-}
-function Btn({ k, label, cls, run, disabled, t }: { k: string; label: string; cls: string; run: () => void; disabled: boolean; t: T }) {
-  return <button className={`btn btn-sm ${cls}`} type="button" data-ssp-key={k} disabled={disabled} onClick={run}>{t(label)}</button>;
-}
 /** The daily limit and whether cache reads count. */
 function LimitsCard({ v, busy, draft, t }: { v: any; busy: boolean; draft: string | null; t: T }) {
   const daily = v.limits.daily, over = !!daily && v.limits.todayUsed >= daily;
@@ -144,10 +83,7 @@ function LimitsCard({ v, busy, draft, t }: { v: any; busy: boolean; draft: strin
       <h3 className="card-title" id="ssp-limits-h">{t("spend.daily.title")}</h3>
       <p className="field-hint">{t("spend.daily.lede")}</p>
       {daily ? <LimitLines used={v.limits.todayUsed} limit={daily} k="spend.daily.used" levels t={t} /> : <p className="field-hint ssp-lnone">{t("spend.daily.none")}</p>}
-      <label className="field-label" htmlFor="ssp-daily">{t("spend.daily.field")}</label>
-      <input className="input ssp-limit-input" id="ssp-daily" ref={field} type="text" inputMode="text" maxLength={24} autoComplete="off" spellCheck={false} placeholder={t("spend.limit.placeholder")} value={value} disabled={busy} data-ssp-key="ssp-daily"
-        onChange={(e) => spendStore.setState({ dailyDraft: (e.target as HTMLInputElement).value })}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); set(); } }} />
+      <LimitField id="ssp-daily" label="spend.daily.field" value={value} disabled={busy} field={field} t={t} onInput={(x) => spendStore.setState({ dailyDraft: x })} onEnter={set} />
       <div className="ssp-actions">
         <Btn k="daily-set" label={over ? "spend.limit.raise" : "spend.limit.set"} cls="btn-primary" run={set} disabled={busy} t={t} />
         {daily ? <Btn k="daily-none" label="spend.limit.remove" cls="btn-outline" run={() => void setDailyLimit("none", "")} disabled={busy} t={t} /> : null}
@@ -200,7 +136,7 @@ export default function SpendPane() {
     if (paneVisible()) body.current?.querySelector<HTMLElement>(sel)?.focus();
   }, [s.focus, s.busy]);
   const v = s.view;
-  const spendOn = (legacy() as { spendOn?: boolean | null }).spendOn;
+  const spendOn = useStore(usage, (x) => x.on);
   let content: ReactNode;
   if (!v) content = <p className="field-hint">{t(s.failed ? "spend.loadFailed" : "spend.loading")}</p>;
   else {
@@ -210,7 +146,7 @@ export default function SpendPane() {
         {spendOn === false || !v.enabled ? (
           <>
             <p className="pv-banner ssp-off">{t("spend.off")}</p>
-            <button className="btn btn-sm btn-outline" type="button" data-ssp-key="ext" onClick={() => (legacy().openExtension as ((id: string) => void) | undefined)?.("spend")}>{t("spend.openExtensions")}</button>
+            <button className="btn btn-sm btn-outline" type="button" data-ssp-key="ext" onClick={() => openExtension("spend")}>{t("spend.openExtensions")}</button>
           </>
         ) : null}
         <Seg label="spend.range" opts={L().SPEND_RANGES.map((d: number) => [String(d), RANGE_KEYS[d]])} chosen={String(s.days)} k="days" disabled={false} t={t} pick={(d) => pickSpend({ days: Number(d) })} />
