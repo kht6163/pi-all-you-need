@@ -6,7 +6,7 @@
 //   bun test tests/timing.serial.test.ts
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { cleanEnv } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
 
@@ -438,15 +438,29 @@ describe("Stage 5.3l (an asset's first gzip, src/static.ts loadStatic)", () => {
 });
 
 describe("Stage 5.7t1 (a script's first printing without whitespace, src/static.ts minifyScript)", () => {
-  test("the first request of app.js does not print it on the calling thread: its CPU is well under a synchronous printing of the same source", async () => {
+  const pub = tmpHome("piayn-print-");
+  test("a script asset's first request does not print it on the calling thread: its CPU is well under a synchronous printing of the same source", async () => {
     const { join } = await import("node:path");
-    const { loadStatic, minifyScript } = await import("../src/static.ts");
+    const { cpSync, rmSync, writeFileSync } = await import("node:fs");
+    const { FRAGMENT_DIRS, STATIC_ASSETS, assetHash, loadStatic, minifyScript } = await import("../src/static.ts");
     const { ROOT } = await import("./helpers/env.ts");
-    const { appSource } = await import("./helpers/source.ts");
-    // (Stage 8.7e) app.js is some 140 KB now (a printing 2-3 ms) and the thread's CPU clock moves in 1 ms ticks: one tick in
-    // the request path once failed a 0.67 ms bound. The least of three of each: a printing on the calling thread would
-    // cost it on every first request; a tick does not come every time.
-    const src = appSource();
+    // (Stage 8.8y3) A script asset of a size the test picks (4 MiB of plain functions and comments, in a copy of public/),
+    // not app.js: app.js shrank to 124 KB (a printing 1.5-2.5 ms, a bound under 1 ms) and the request path's own CPU (a
+    // 1 ms tick of the thread's clock) reached it under load (0.86 ms of 0.60, 0.69 of 0.64), and app.js goes in 8.8m.
+    // A printing of 4 MiB is tens of ms, so the bound is too while the request path stays near 0; with the printing made
+    // on the calling thread (transformSync in loadStatic's bodyFrom) served = a printing. The least of three of each.
+    const name = STATIC_ASSETS.find((n) => n.endsWith(".js") && n !== "lib.js" && !FRAGMENT_DIRS[n]);
+    expect(name).toBeDefined();
+    cpSync(join(ROOT, "public"), pub, { recursive: true });
+    const SIZE = 4 << 20;
+    const part = (i: number) => `/* part ${i}: a comment the printing leaves out */\nfunction part${i}(a, b) {\n  const list = [a, b, ${i}];\n  if (a > b) {\n    return list.map((x) => x * 2 + ${i});\n  }\n  return { a: a, b: b, text: "part ${i}" };\n}\n`;
+    const parts: string[] = [];
+    for (let i = 0, n = 0; n < SIZE; i++) { parts.push(part(i)); n += parts[i]!.length; }
+    const src = parts.join("");
+    rmSync(join(pub, name!), { force: true });
+    writeFileSync(join(pub, name!), src);
+    const dot = name!.lastIndexOf(".");
+    const url = `/assets/${name!.slice(0, dot)}.${assetHash(name!, new TextEncoder().encode(src))}${name!.slice(dot)}`;
     const sync = new Bun.Transpiler({ loader: "js", minifyWhitespace: true, deadCodeElimination: false });
     let printCpu = Infinity, served = Infinity, t = 0;
     for (let k = 0; k < 3; k++) {
@@ -456,15 +470,13 @@ describe("Stage 5.7t1 (a script's first printing without whitespace, src/static.
       printCpu = Math.min(printCpu, cpuNow() - t);
       // the request path of a fresh server's first request: the answer comes at once; its body is printed on the
       // transpiler's thread and read after
-      const serve = loadStatic(join(ROOT, "public"));
-      const page = await serve(new Request("http://x/"), "/")!.text();
-      const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(page)![0];
+      const serve = loadStatic(pub);
       t = cpuNow();
       const r = serve(new Request(`http://x${url}`), url)!;
       served = Math.min(served, cpuNow() - t);
       expect(await r.text()).toBe(await minifyScript(src));
     }
-    console.log(`5.7t1: app.js ${src.length} characters, a synchronous printing ${printCpu.toFixed(1)} ms of this thread's CPU, the first request ${served.toFixed(1)} ms`);
+    console.log(`5.7t1: ${name} of ${src.length} characters, a synchronous printing ${printCpu.toFixed(1)} ms of this thread's CPU, the first request ${served.toFixed(1)} ms`);
     expect(served).toBeLessThan(printCpu / 3);
   }, 30000);
 });
