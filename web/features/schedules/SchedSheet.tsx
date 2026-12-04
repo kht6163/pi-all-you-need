@@ -6,8 +6,9 @@ import { lazy, Suspense } from "react";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { closeSchedules, sch, schEditEnd } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Body = lazy(() => import("./SchedBody.tsx"));
+const Body = lazy(() => chunk(import("./SchedBody.tsx")));
 
 export function SchedSheet() {
   const s = useStore(sch, (x) => x);

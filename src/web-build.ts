@@ -28,7 +28,7 @@ export type WebFile = { name: string; body: Uint8Array; gz?: Uint8Array; br?: Ui
 /** A bundle: the files, the entry, the chunks it imports statically (modulepreload), its stylesheets, (2) when built. */
 export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: string[]; lib?: WebFile };
 /** What the server serves: the bundle (absent when none could be built or read), whether this source built, why not. */
-export type WebBuild = { ok: boolean; error?: string; bundle?: WebBundle; from: "cache" | "build" | "last" | "none"; ms: number; compressed: Promise<void> };
+export type WebBuild = { ok: boolean; error?: string; bundle?: WebBundle; from: "cache" | "build" | "last" | "none"; ms: number; compressed: Promise<void>; older?: Map<string, string> };
 
 /** Changes when this file's output changes in a way the hash of its own bytes would not show (it is hashed too). */
 const BUILD_MARK = "web1";
@@ -251,7 +251,7 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
   const done = (r: Omit<WebBuild, "ms" | "compressed">, dir?: string): WebBuild => {
     const ms = Math.round(performance.now() - t0);
     const compressed = r.bundle && dir ? compressMissing(dir, r.bundle).catch(() => {}) : Promise.resolve();
-    return { ...r, ms, compressed };
+    return { ...r, ms, compressed, ...(r.bundle ? { older: olderWebFiles(o.cacheRoot, r.bundle) } : {}) };
   };
   if (!existsSync(join(o.root, "web", "main.tsx"))) return done({ ok: true, from: "none" });
   let hash: string;
@@ -291,6 +291,29 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
   } finally {
     if (mine) try { unlinkSync(lock); } catch {}
   }
+}
+
+/**
+ * (Stage 8.8d, D435) The files of the other bundles the cache keeps (at most KEEP - 1 of them): a name not in `b`'s own
+ * list -> the folder that has it. A tab opened before a restart (its page names the old hash's files) asks for a lazy
+ * chunk of its own bundle later; src/static.ts serves it from here under /assets/web/ (the names carry their hash: no
+ * two bundles share a name with other bytes). A folder pruned meanwhile: that request is a 404, the page's import
+ * failure says "a new version" (web/core/chunk.ts).
+ */
+export function olderWebFiles(cacheRoot: string, b: WebBundle): Map<string, string> {
+  const out = new Map<string, string>();
+  const own = new Set(b.files.map((f) => f.name));
+  let names: string[];
+  try { names = readdirSync(cacheRoot); } catch { return out; }
+  for (const n of names.sort()) {
+    if (!/^[0-9a-f]{24}$/.test(n) || n === b.hash) continue;
+    try {
+      const m = JSON.parse(readFileSync(join(cacheRoot, n, "manifest.json"), "utf8")) as Manifest;
+      if (m.v !== 1 || !Array.isArray(m.files)) continue;
+      for (const f of m.files) if (typeof f === "string" && /^[\w-]+-[0-9a-z]+\.(?:js|css)$/.test(f) && !own.has(f) && !out.has(f)) out.set(f, join(cacheRoot, n));
+    } catch {}
+  }
+  return out;
 }
 
 /** The cache root of a server: PIAYN_WEB_CACHE when set, else <data>/cache/web. */

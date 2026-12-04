@@ -6,8 +6,9 @@ import { lazy, Suspense } from "react";
 import { useHostModal } from "../../core/host-modal.ts";
 import { useStore } from "../../core/store.ts";
 import { closeViewer, viewer } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Panel = lazy(() => import("./ViewerPanel.tsx"));
+const Panel = lazy(() => chunk(import("./ViewerPanel.tsx")));
 
 export function ViewerHost({ host }: { host: HTMLElement }) {
   const open = useStore(viewer, (s) => s.open);

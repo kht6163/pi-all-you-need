@@ -9,10 +9,8 @@ import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiInput, UiSeg } from "../../ui/controls.tsx";
-import {
-  addClose, addOpen, addSubmit, answerHost, approve, bump, cancelEdit, dis, errText, hostKey, installKey, loadSsh, remove,
-  S, saveEdit, sshUi, startEdit, test, verb, waiting, type AddDraft, type EditDraft, type FieldErr, type Host,
-} from "./model.ts";
+import { addClose, addOpen, addSubmit, approve, cancelEdit, hostKey, installKey, remove, saveEdit, startEdit, test, verb } from "./edits.ts";
+import { answerHost, bump, dis, errText, loadSsh, S, sshUi, waiting, type AddDraft, type EditDraft, type FieldErr, type Host } from "./model.ts";
 
 function Btn({ k, text, cls, run, disabled, icon }: { k: string; text: string; cls: string; run: () => unknown; disabled?: boolean; icon?: string }) {
   return (

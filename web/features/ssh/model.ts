@@ -2,9 +2,11 @@
 // React since Stage 8.2f — was app.d/ssh.js). In the first chunk: the host list also shows outside the tab (the
 // session's host chip, the picker's remote group, Settings > Projects' line) and the login question (`event:
 // ssh-auth`) may come at any time. The tab (SshPane.tsx) and the dialog (AskDialog.tsx) draw what this module keeps;
-// a change of it bump()s. Every string a server or a host sends stays text.
+// a change of it bump()s. Every string a server or a host sends stays text. (Stage 8.8d, D432) The tab's changes (add,
+// connect, key, approve, edit, remove) are ./edits.ts, the tab's chunk.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
+import { chunk } from "../../core/chunk.ts";
 import { legacy, legacyFn, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
@@ -39,7 +41,8 @@ export const sshUi = createStore<{ rev: number }>(() => ({ rev: 0 }));
 export const bump = () => sshUi.setState((s) => ({ rev: s.rev + 1 }));
 export const focus = (...sel: string[]) => { S.focus = sel; bump(); };
 
-let failCode = "", failParams: Record<string, unknown> | null = null;
+/** The last call()'s failure (its code and params; "" / null: none). */
+export const fail = { code: "", params: null as Record<string, unknown> | null };
 const L = () => pageLib();
 export const shown = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "ssh"; };
 export const hostById = (id: string) => (S.data && S.data.hosts.find((h) => h.id === id)) || null;
@@ -52,13 +55,12 @@ export const failed = (err: ApiError) => () => (err.code ? errText(err.code, err
 export const dis = (h: Host | null) => S.busy || (!!h && S.hostBusy.has(h.id));
 /** The login questions of a host that wait (the newest last). */
 export const waiting = (id: string) => [...S.prompts.values()].filter((q) => q.hostId === id);
-const confirm = (o: object) => legacyFn<(o: object) => Promise<boolean>>("confirmDanger")(o);
 
 /** One request of the tab: POST `body` (GET with opts.get) to `p`; `host`: only that card's buttons are off meanwhile. */
 export async function call(p: string, body: unknown, done: ((r: any) => string) | null, opts: { host?: Host; get?: boolean; quiet?: boolean } = {}): Promise<any> {
   const h = opts.host || null;
   if (h) S.hostBusy.add(h.id); else S.busy = true;
-  failCode = ""; failParams = null;
+  fail.code = ""; fail.params = null;
   bump();
   let r: any;
   try {
@@ -68,8 +70,8 @@ export async function call(p: string, body: unknown, done: ((r: any) => string) 
   } catch (err) {
     r = undefined;
     const e = err as ApiError;
-    failCode = e.code || "";
-    failParams = e.params && typeof e.params === "object" ? e.params : null;
+    fail.code = e.code || "";
+    fail.params = e.params && typeof e.params === "object" ? e.params : null;
     if (!loggedOut(err) && !opts.quiet) setMsg(failed(e), "error");
   }
   if (h) S.hostBusy.delete(h.id); else S.busy = false;
@@ -137,137 +139,10 @@ export function afterChange(changed: string[]): void {
     const h = hostById(id);
     if (!h || !S.autoKey.has(id)) continue;
     if (h.state === "ready") S.autoKey.delete(id);
-    else if (h.state === "latched" && h.reason === "host_key_unknown") { S.autoKey.delete(id); void hostKey(h); }
+    else if (h.state === "latched" && h.reason === "host_key_unknown") { S.autoKey.delete(id); void chunk(import("./edits.ts")).then((m) => m.hostKey(h)); }
   }
 }
 
-export function addOpen(): void {
-  if (!S.add) {
-    S.add = { dest: "", name: "", runtime: "", channels: "", idle: "", shell: "auto", adv: false, err: null };
-    if (S.aliases === null) void loadAliases();
-  }
-  focus('#st-ssh [data-ui-key="add-dest"]');
-}
-export function addClose(): void { S.add = null; focus("#ssh-add-btn"); }
-async function loadAliases(): Promise<void> {
-  S.aliases = [];
-  try {
-    const r: any = await api("/api/ssh/aliases");
-    const list = Array.isArray(r) ? r : r && Array.isArray(r.aliases) ? r.aliases : [];
-    S.aliases = list.filter((a: unknown) => typeof a === "string" && a.length <= 255 && !/[\p{Cc}\p{Cf}\s]/u.test(a)).slice(0, 500);
-  } catch {}
-  bump();
-}
-/** The field an error code belongs to (the add and edit forms). */
-export const fieldOf = (code: string) => ({ bad_dest: "dest", bad_user: "dest", bad_port: "dest", host_exists: "dest", bad_host_name: "name", bad_runtime: "runtime", bad_channels: "channels", bad_idle: "idle", bad_host_shell: "shell" } as Record<string, string>)[code] || "";
-
-/** Add: checked here first; resolved (no connection) and shown in #confirm; saved with the hash shown (409 ssh_stale: again). */
-export async function addSubmit(): Promise<void> {
-  const d = S.add;
-  if (!d || S.busy) return;
-  const r = L().sshDraftBody(d);
-  if (r.error) { d.err = r; focus(`#st-ssh [data-ui-key="add-${r.field}"]`); return; }
-  for (let tries = 0; tries < 3; tries++) {
-    const answer = await call("/api/ssh/resolve", r.resolve, null);
-    if (!answer) { if (fieldOf(failCode) && S.add === d) { d.err = { error: failCode, params: failParams, field: fieldOf(failCode) }; bump(); } return; }
-    const summary = L().sshSummaryOf(answer);
-    if (!summary) { setMsg(() => t("ssh.failed"), "error"); return; }
-    const shownDest = L().sshDestText({ ...r.body, user: r.body.user || null, port: r.body.port || null });
-    const yes = await confirm({
-      title: () => t("ssh.cf.titleAdd", { dest: L().sshVisible(shownDest) }),
-      body: () => L().sshSummaryBody(summary, { auth: S.data ? S.data.auth : "off" }),
-      ok: () => t("ssh.cf.add"), cancel: () => t("ssh.cancel"),
-    });
-    if (!yes || S.add !== d) return;
-    const made = await call("/api/ssh/hosts", { ...r.body, expect: summary.hash }, null);
-    if (!made && failCode === "ssh_stale") { setMsg(() => t("ssh.stale"), "warn"); continue; }
-    if (!made) { if (fieldOf(failCode)) { d.err = { error: failCode, params: failParams, field: fieldOf(failCode) }; bump(); } return; }
-    const id = typeof made.id === "string" ? made.id : made.host && typeof made.host.id === "string" ? made.host.id : "";
-    if (id) S.autoKey.add(id);
-    S.add = null;
-    const label = r.body.name || shownDest;
-    setMsg(() => t("ssh.added", { name: label }), "ok");
-    await fetchList();
-    focus("#ssh-add-btn");
-    return;
-  }
-}
-/** Connect / retry (POST .../test); a first-time key opens its check. */
-export async function test(h: Host, o: { noKey?: boolean } = {}): Promise<void> {
-  S.autoKey.add(h.id);
-  const r = await call(path(h.id, "test"), null, null, { host: h });
-  await fetchList();
-  const now = hostById(h.id);
-  if (!now) return;
-  if (now.state === "latched" && now.reason === "host_key_unknown" && !o.noKey && S.autoKey.has(h.id)) { S.autoKey.delete(h.id); await hostKey(now); return; }
-  if (r && now.state === "ready") { S.autoKey.delete(h.id); setMsg(() => t("ssh.connected", { name: now.name }), "ok"); }
-}
-export async function verb(h: Host, v: string, done: (r: any) => string, body?: unknown): Promise<void> {
-  const r = await call(path(h.id, v), body || null, done, { host: h });
-  if (r !== undefined) await fetchList();
-}
-/** The host-key check (design §9, Q8): scan, #confirm with every fingerprint, [Trust] sends the ones shown, then connect. */
-export async function hostKey(h: Host): Promise<void> {
-  for (let tries = 0; tries < 2; tries++) {
-    const scan = await call(path(h.id, "scan"), null, null, { host: h });
-    if (!scan) return;
-    const body = L().sshKeyBody(scan.keys, h.name);
-    if (body.blocked) { setMsg(() => t("ssh.key.ownerFix", { name: h.name }), "error"); return; }
-    if (body.nothing) { await test(h, { noKey: true }); return; }
-    const yes = await confirm({ title: () => t("ssh.key.title", { name: h.name }), body: () => body.rows, ok: () => t(body.replace ? "ssh.key.replace" : "ssh.key.trust"), cancel: () => t("ssh.cancel") });
-    if (!yes) return;
-    const ok = await call(path(h.id, "trust"), { keys: body.trust, ...(body.replace ? { replace: true } : {}) }, () => t("ssh.key.trusted", { name: h.name }), { host: h });
-    if (!ok && failCode === "ssh_stale") { setMsg(() => t("ssh.stale"), "warn"); continue; }
-    if (!ok) return;
-    await test(h, { noKey: true });
-    return;
-  }
-}
-/** config_changed (§5.3): the new summary with what moved since the approved one, then approve its hash. */
-export async function approve(h: Host): Promise<void> {
-  for (let tries = 0; tries < 3; tries++) {
-    const answer = await call("/api/ssh/resolve", { dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) }, null, { host: h });
-    const summary = L().sshSummaryOf(answer);
-    if (!summary) return;
-    const yes = await confirm({ title: () => t("ssh.cf.titleApprove", { name: h.name }), body: () => L().sshSummaryBody(summary, { auth: S.data ? S.data.auth : "off", before: h.summary }), ok: () => t("ssh.approveOk"), cancel: () => t("ssh.cancel") });
-    if (!yes) return;
-    const ok = await call(path(h.id, "approve"), { expect: summary.hash }, () => t("ssh.approved", { name: h.name }), { host: h });
-    if (!ok && failCode === "ssh_stale") { setMsg(() => t("ssh.stale"), "warn"); continue; }
-    if (ok) await test(h);
-    return;
-  }
-}
-/** A host that took a password: the server user's public key into the host's authorized_keys. */
-export async function installKey(h: Host): Promise<void> {
-  const pub = S.data && S.data.publicKey;
-  if (!pub) { setMsg(() => errText("no_public_key"), "error"); return; }
-  const yes = await confirm({ title: () => t("ssh.ik.title", { name: h.name }), body: () => L().sshInstallKeyBody(h, pub), ok: () => t("ssh.installKeyOk"), cancel: () => t("ssh.cancel"), plain: true });
-  if (!yes) return;
-  await verb(h, "install-key", () => t("ssh.ik.done", { name: h.name }), { expect: pub.sha256 });
-}
-export function startEdit(h: Host): void {
-  S.edit = { ...L().sshEditDraft(h), err: null };
-  focus(`#st-ssh [data-ui-key=${JSON.stringify(`edit-name:${h.id}`)}]`);
-}
-export function cancelEdit(): void { S.edit = null; bump(); }
-export async function saveEdit(h: Host): Promise<void> {
-  const d = S.edit;
-  if (!d || d.id !== h.id) return;
-  const r = L().sshEditBody(h, d);
-  if (r.error) { d.err = r; bump(); return; }
-  if (!Object.keys(r.body).length) { S.edit = null; bump(); return; }
-  const ok = await call(path(h.id), r.body, () => t("ssh.saved", { name: r.body.name || h.name }), { host: h });
-  if (!ok) { if (fieldOf(failCode) && S.edit === d) { d.err = { error: failCode, params: failParams, field: fieldOf(failCode) }; bump(); } return; }
-  S.edit = null;
-  await fetchList();
-}
-export async function remove(h: Host): Promise<void> {
-  const yes = await confirm({ title: () => t("ssh.removeTitle", { name: h.name }), body: () => [["", t(h.projects ? "ssh.removeInUse" : "ssh.removeBody", { count: h.projects })]], ok: () => t("ssh.remove"), cancel: () => t("ssh.cancel") });
-  if (!yes) return;
-  const r = await call(path(h.id, "remove"), null, () => t("ssh.removed", { name: h.name }), { host: h });
-  if (r !== undefined) { S.autoKey.delete(h.id); await fetchList(); }
-  focus("#ssh-add-btn");
-}
 /** Settings > SSH at one host's card (the session chip, the projects tab's line). */
 export function openSshHost(id: string | null): void {
   S.want = id || null;

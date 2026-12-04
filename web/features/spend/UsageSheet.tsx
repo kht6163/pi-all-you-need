@@ -11,8 +11,9 @@ import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { usage } from "./store.ts";
 import { closeSpendDialog, openSpendDialog } from "./usage.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Body = lazy(() => import("./UsageBody.tsx"));
+const Body = lazy(() => chunk(import("./UsageBody.tsx")));
 const L = () => pageLib();
 const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={`#i-${n}`} /></svg>;
 

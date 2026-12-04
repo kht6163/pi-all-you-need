@@ -1,0 +1,37 @@
+// A lazy chunk's import (Stage 8.8d, D435). After the server restarted with new web code, a tab opened before it still
+// names its own bundle's chunks: src/static.ts serves the cache's older bundles too, but one pruned meanwhile (or a
+// network failure) makes the import fail. That is not an error of the page: the notice line above the composer says
+// "a new version" with a Reload button (the page's language, public/i18n/*.js settings.newVersion*), once.
+//   const Body = lazy(() => chunk(import("./Body.tsx")));        // a component's chunk
+//   void chunk(import("./actions.ts")).then((m) => m.run());     // code's
+// A failed chunk() never settles (its Suspense keeps its fallback; a `.then` does not run). Every other dynamic import
+// that fails unhandled is seen too (the page's unhandledrejection: the browsers' "dynamically imported module" /
+// "module script" messages).
+import { legacy } from "./globals.ts";
+import { t } from "./i18n.ts";
+
+type Notice = (msg: () => string, kind?: string, action?: { label: () => string; run: () => void } | null) => void;
+let told = false;
+
+/** Says once that this tab is older than the server's code (the notice line, a Reload button). */
+export function staleTab(): void {
+  if (told) return;
+  told = true;
+  (legacy().notice as Notice | undefined)?.(() => t("settings.newVersion"), "info", { label: () => t("settings.newVersionReload"), run: () => location.reload() });
+}
+
+/** `p` (a dynamic import); failed: staleTab() and a promise that never settles. */
+export function chunk<T>(p: Promise<T>): Promise<T> {
+  return p.catch(() => { staleTab(); return new Promise<T>(() => {}); });
+}
+
+/** Whether `reason` is a browser's failed dynamic import (Chrome, Firefox, Safari). */
+export const importFailed = (reason: unknown): boolean =>
+  /dynamically imported module|importing a module script failed|error loading dynamically imported module/i.test(String((reason as Error)?.message ?? reason ?? ""));
+
+/** Test only: say it again. */
+export function resetStaleTab(): void { told = false; }
+
+if (typeof addEventListener === "function") {
+  addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => { if (importFailed(e.reason)) { e.preventDefault(); staleTab(); } });
+}

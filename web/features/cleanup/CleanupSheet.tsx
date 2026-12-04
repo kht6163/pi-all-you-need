@@ -5,8 +5,9 @@ import { lazy, Suspense } from "react";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { cleanup, closeCleanup, cuStep } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Body = lazy(() => import("./CleanupBody.tsx"));
+const Body = lazy(() => chunk(import("./CleanupBody.tsx")));
 
 export function CleanupSheet() {
   const s = useStore(cleanup, (x) => x);

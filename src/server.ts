@@ -624,7 +624,7 @@ export async function serve(opts: ServeOptions) {
   agent.activity.follow(await taskGraphState(agent.harness, context));
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
-  const serveStatic = loadStatic(paths.public, { log, web: web.bundle });
+  const serveStatic = loadStatic(paths.public, { log, web: web.bundle, webOlder: web.older });
   const serveVendor = loadVendor(paths.public); // (Stage 4.7p, D228: KaTeX, Mermaid and the render frame, src/vendor.ts)
   // Host allowlist (every request; DNS-rebinding guard) and Origin allowlist (state-changing requests, and any request
   // that carries an Origin): the bound host:port; with a loopback bind also localhost / 127.0.0.1 / [::1] on that port;

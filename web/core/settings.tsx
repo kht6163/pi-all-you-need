@@ -5,6 +5,7 @@
 // selected and when the page catches up (back to this browser tab) while it shows.
 //   settingsPane("lsp", () => import("./LspPane.tsx"));   // a feature's index.ts, one line (the pane: default export)
 import { createElement, lazy, Suspense, useState, type ComponentType } from "react";
+import { chunk } from "./chunk.ts";
 import { stores, useStore } from "./store.ts";
 
 /** While the settings dialog shows tab `tab`: the count of its showings (changes on each), else 0. */
@@ -18,7 +19,7 @@ const eager = new Set<string>();
 /** Registers tab `tab`'s pane (lazy): the settings dialog draws it in #st-<tab>. A tab registered twice throws. */
 export function settingsPane(tab: string, load: () => Promise<{ default: ComponentType<any> }>): void {
   if (panes.has(tab)) throw new Error(`settings tab ${tab} registered twice`);
-  panes.set(tab, lazy(load));
+  panes.set(tab, lazy(() => chunk(load())));
 }
 
 /**

@@ -2,6 +2,7 @@
 // feature (virtual:features, web/features/*/index.ts by name; their top level registers and mounts), then resolves
 // PiaynBridge.ready, which app.js's boot waits for before /api/me's answer is applied and the page shows.
 import { install } from "./bridge.ts";
+import "./chunk.ts"; // (Stage 8.8d, D435) a failed chunk import: "a new version" (its listener before any feature)
 import { hostSlotDom } from "./host-slot.tsx";
 import "virtual:features";
 

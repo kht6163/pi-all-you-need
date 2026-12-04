@@ -7,8 +7,9 @@ import { legacy } from "../../core/globals.ts";
 import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
 import { closeFiles, files } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Panel = lazy(() => import("./FilesPanel.tsx"));
+const Panel = lazy(() => chunk(import("./FilesPanel.tsx")));
 /** Phones: a full-screen sheet (css.d/files.css). */
 export const filesPhone = () => typeof matchMedia === "function" && matchMedia("(max-width: 599px)").matches;
 

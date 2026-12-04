@@ -7,8 +7,9 @@ import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { closePush, push } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Body = lazy(() => import("./Body.tsx"));
+const Body = lazy(() => chunk(import("./Body.tsx")));
 const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={`#i-${n}`} /></svg>;
 
 export function PushSheet() {

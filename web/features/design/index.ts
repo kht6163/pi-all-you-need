@@ -19,12 +19,13 @@ import { canvas, dssForget } from "../design-system/store.ts";
 import { closeViewer, viewerNow } from "../viewer/store.ts";
 import { ArchifyCard, DesignToolCard, Pill, type ArcItem, type DsgItem } from "./Cards.tsx";
 import { close, compareOff, cv, dz, forget, lib, load, look, lookRead, memOf, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
 // the System view draws the canvas again and closes it (Ask Pi to scan on a phone)
 canvas.render = render;
 canvas.close = close;
 
-const Canvas = lazy(() => import("./Canvas.tsx"));
+const Canvas = lazy(() => chunk(import("./Canvas.tsx")));
 registerIsland("design:canvas", (p: { box: HTMLElement; grip: HTMLElement }) => createElement(Suspense, { fallback: null }, createElement(Canvas, p)));
 registerIsland("design:pill", Pill);
 registerIsland("archify:card", ArchifyCard);

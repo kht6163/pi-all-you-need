@@ -7,8 +7,9 @@ import { pageLib } from "../../core/globals.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { ad, closeAllDesigns } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Body = lazy(() => import("./AdBody.tsx"));
+const Body = lazy(() => chunk(import("./AdBody.tsx")));
 export const SEARCH = '#all-designs [data-ui-key="ad-q"]';
 
 function onKey(e: KeyboardEvent<HTMLDivElement>): void {

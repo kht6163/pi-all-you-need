@@ -47,7 +47,7 @@ document.body.append(sched);
 } };
 await import("../web/features/ssh/index.ts");
 const { default: SshPane } = await import("../web/features/ssh/SshPane.tsx");
-const M = await import("../web/features/ssh/model.ts");
+const M = { ...(await import("../web/features/ssh/model.ts")), ...(await import("../web/features/ssh/edits.ts")) }; // (Stage 8.8d: the tab's changes are edits.ts)
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { unmountAll, mount } = await import("../web/core/bridge.ts");

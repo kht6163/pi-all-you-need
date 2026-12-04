@@ -3034,6 +3034,8 @@
     "settings.restart": "Restart server",
     "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
     "settings.restart.hintService": "Restarts piayn completely, its supervising process too: systemd starts its service afresh, so this is all it takes after piayn's files or its dependencies were updated (git pull, bun install). An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
+    "settings.newVersion": "A new version of piayn is running. Reload this page.",
+    "settings.newVersionReload": "Reload",
     "settings.about": "About",
     "about.version": "Version",
     "about.commit": "Commit",

@@ -11,7 +11,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { loadStatic } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
-import { buildWeb, featureEntries, KEEP, webBundle, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { buildWeb, featureEntries, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
@@ -274,5 +274,82 @@ describe("the first screen's size budget (gzip)", () => {
     expect(total).toBeLessThanOrEqual(FIRST_SCREEN_KB * 1024);
     expect(r.bundle ? first(r.bundle) : 0).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
     expect(first(fx)).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
+  });
+});
+
+describe("Stage 8.8d (D435): a tab opened before a restart", () => {
+  const base = tmpHome("piayn-web-older-");
+  const fx = fixture(join(base, "fx"));
+  const cache = join(base, "cache");
+  const req = (p: string, h: Record<string, string> = {}) => new Request(`http://x${p}`, { headers: h });
+  test("webBundle names the other kept bundles' files (not its own); static serves them under /assets/web/ (immutable, their gzip), a pruned one is a 404", async () => {
+    const a = await webBundle({ root: fx, cacheRoot: cache });
+    await a.compressed;
+    expect([...a.older!.keys()]).toEqual([]);
+    write(fx, "web/lazy.tsx", readFileSync(join(fx, "web/lazy.tsx"), "utf8").replace("<i>", "<i className=\"z\">"));
+    const b = await webBundle({ root: fx, cacheRoot: cache });
+    const old = a.bundle!.files.map((f) => f.name).filter((n) => !b.bundle!.files.some((f) => f.name === n));
+    expect(old.length).toBeGreaterThan(0); // (the lazy chunk and the entry naming it)
+    expect([...b.older!.keys()].sort()).toEqual(old.sort());
+    expect([...b.older!.values()].every((d) => d === join(cache, a.bundle!.hash))).toBe(true);
+    const serve = loadStatic(join(ROOT, "public"), { web: b.bundle, webOlder: b.older });
+    const name = old[0]!;
+    const r = serve(req(`/assets/web/${name}`, { "accept-encoding": "gzip" }), `/assets/web/${name}`)!;
+    expect([r.status, r.headers.get("cache-control"), r.headers.get("content-type"), r.headers.get("content-encoding")]).toEqual([200, "public, max-age=31536000, immutable", "text/javascript; charset=utf-8", "gzip"]);
+    expect(new Uint8Array(gunzipSync(new Uint8Array(await r.arrayBuffer())))).toEqual(a.bundle!.files.find((f) => f.name === name)!.body);
+    const page = await serve(req("/"), "/")!.text();
+    expect(page.includes(name)).toBe(false); // (the page names the new bundle only)
+    const { rmSync } = await import("node:fs");
+    rmSync(join(cache, a.bundle!.hash), { recursive: true });
+    const again = loadStatic(join(ROOT, "public"), { web: b.bundle, webOlder: b.older });
+    expect([again(req(`/assets/web/${name}`), `/assets/web/${name}`), again(req("/assets/web/x-1.js"), "/assets/web/x-1.js")]).toEqual([undefined, undefined]);
+  });
+});
+
+/**
+ * Registration calls (D432: an index.ts's, or a module it imports statically): a feature registers before boot, from the
+ * first chunk. Not provide(): a name lent to the test window (wave 8.8 decision 6) may come with its pane's chunk
+ * (webhooks/model.ts's, read once the tab is open).
+ */
+const REGISTERS = new Set(["entry", "hook", "sse", "overlay", "command", "onState", "onOpen", "onClose", "onForget", "registerIsland", "contribute", "settingsPane", "settingsPaneNow", "sheetIsland", "registerTranscriptView"]);
+/** The registration calls in a web/ source (TypeScript's AST): `name(` with an imported name of REGISTERS, and `legacy().overlay?.(` / `.on?.(`. */
+export function registersIn(file: string, src: string): string[] {
+  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const out: string[] = [];
+  // (an imported name only: a local `onOpen` prop is not the hub's)
+  const imported = new Set<string>();
+  for (const st of sf.statements) if (ts.isImportDeclaration(st)) { const b = st.importClause?.namedBindings; if (b && ts.isNamedImports(b)) for (const e of b.elements) imported.add(e.name.text); }
+  const visit = (n: ts.Node) => {
+    if (ts.isCallExpression(n)) {
+      const e = n.expression;
+      if (ts.isIdentifier(e) && REGISTERS.has(e.text) && imported.has(e.text)) out.push(e.text);
+      if (ts.isPropertyAccessExpression(e) && ["overlay", "on", "onSse"].includes(e.name.text) && ts.isCallExpression(e.expression) && ts.isIdentifier(e.expression.expression) && e.expression.expression.text === "legacy") out.push(e.name.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+describe("Stage 8.8d (D432): lazy chunks", () => {
+  test("every web/features module that registers (entry, hook, sse, overlay, command, ...) is in the first chunk (the entry or a chunk it preloads); the tab's and the dialog's own code is not", async () => {
+    expect(registersIn("x.ts", `import { entry, hook } from "./e.ts";\nhook("a", 1, f); legacy().overlay?.("x", {}); entry("m", 2, f); onOpen(); const sse = 1; x.command("y"); // sse("z")`)).toEqual(["hook", "overlay", "entry"]);
+    const built: any = await Bun.build({ entrypoints: [join(ROOT, "web", "main.tsx")], splitting: true, format: "esm", target: "browser", minify: true, define: { "process.env.NODE_ENV": '"production"' }, plugins: [webPlugin(ROOT)], metafile: true } as any);
+    expect(built.success).toBe(true);
+    const outputs = built.metafile.outputs as Record<string, { entryPoint?: string; imports: { path: string; kind: string }[]; inputs: Record<string, unknown> }>;
+    const entry = Object.keys(outputs).find((o) => outputs[o]!.entryPoint?.endsWith("main.tsx"))!;
+    const first = new Set<string>();
+    const visit = (o: string) => { if (first.has(o) || !outputs[o]) return; first.add(o); for (const i of outputs[o]!.imports) if (i.kind !== "dynamic-import") visit(i.path); };
+    visit(entry);
+    const eager = new Set<string>();
+    for (const o of first) for (const i of Object.keys(outputs[o]!.inputs)) eager.add(join(ROOT, i).replace(`${ROOT}/${ROOT}`, ROOT));
+    const inFirst = (f: string) => eager.has(f) || [...eager].some((e) => e.endsWith(`/${f.slice(ROOT.length + 1)}`));
+    const files: string[] = [];
+    const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(n)) files.push(p); } };
+    walk(join(ROOT, "web", "features"));
+    const registering = files.filter((f) => registersIn(f, readFileSync(f, "utf8")).length);
+    expect(registering.length).toBeGreaterThan(40);
+    for (const f of registering) expect([f, inFirst(f)]).toEqual([f, true]);
+    for (const f of ["web/features/ssh/edits.ts", "web/features/ssh/AskDialog.tsx", "web/features/ssh/SshPane.tsx"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, false]);
   });
 });

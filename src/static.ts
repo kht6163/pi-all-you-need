@@ -22,6 +22,9 @@
 // {{WEB_MODULES}} line (a modulepreload per chunk the entry imports statically, its stylesheets, the entry as a module
 // script; the line is empty without a build); and its lib.js (web/lib/index.ts as an IIFE) is the lib.js asset, in place
 // of public/lib.js and lib.d/ (served as built: already minified).
+// (Stage 8.8d, D435) A tab opened before a restart asks for its own bundle's lazy chunks later: the other bundles the
+// cache keeps (`webOlder`, src/web-build.ts olderWebFiles) are served under /assets/web/ too, read when first asked for
+// (with their .gz / .br when the cache made them), then kept; a folder gone meanwhile: a 404.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -194,7 +197,7 @@ export const WEB_MODULES = "{{WEB_MODULES}}";
 /** The URL of a web build file. */
 export const webUrl = (name: string) => `/assets/web/${name}`;
 
-export function loadStatic(publicDir: string, o: { log?: (line: string) => void; web?: WebBundle } = {}) {
+export function loadStatic(publicDir: string, o: { log?: (line: string) => void; web?: WebBundle; webOlder?: Map<string, string> } = {}) {
   const assets = new Map<string, Asset>();
   const hashed: Record<string, string> = {};
   const JS = "text/javascript; charset=utf-8";
@@ -271,9 +274,24 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
   const manifest = readFileSync(join(publicDir, "manifest.webmanifest"));
   assets.set("/manifest.webmanifest", { body: manifest, etag: `"${createHash("sha256").update(manifest).digest("hex").slice(0, 16)}"`, type: "application/manifest+json; charset=utf-8", cache: "no-cache" });
 
+  /** (D435) An older bundle's file (none: undefined), read once and kept. */
+  const older = (pathname: string): Asset | undefined => {
+    const name = pathname.startsWith("/assets/web/") ? pathname.slice(12) : "";
+    const dir = name ? o.webOlder?.get(name) : undefined;
+    if (!dir) return undefined;
+    try {
+      const body = new Uint8Array(readFileSync(join(dir, name)));
+      const z = (ext: string) => { try { return new Uint8Array(readFileSync(join(dir, `${name}.${ext}`))); } catch { return undefined; } };
+      const a: Asset = { body, gz: z("gz"), br: z("br"), zip: true, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`, type: name.endsWith(".css") ? "text/css; charset=utf-8" : JS, cache: IMMUTABLE };
+      assets.set(pathname, a);
+      return a;
+    } catch {
+      return undefined;
+    }
+  };
   return function serveStatic(req: Request, pathname: string): Response | undefined {
     const page = pathname === "/" || pathname === "/index.html";
-    const a = page ? pages.get(pageLocale(req.headers.get("cookie"), req.headers.get("accept-language"))) : assets.get(pathname);
+    const a = page ? pages.get(pageLocale(req.headers.get("cookie"), req.headers.get("accept-language"))) : assets.get(pathname) ?? older(pathname);
     if (!a || (req.method !== "GET" && req.method !== "HEAD")) return undefined;
     const ae = req.headers.get("accept-encoding") ?? "";
     const enc = a.zip && /\bbr\b/.test(ae) && brReady(a) ? "br" : a.zip && /\bgzip\b/.test(ae) ? "gzip" : undefined;

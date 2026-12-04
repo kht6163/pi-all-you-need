@@ -3032,6 +3032,8 @@
     "settings.restart": "サーバーを再起動",
     "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
     "settings.restart.hintService": "piayn を監視プロセスごと完全に再起動します。systemd がサービスを新しく起動し直すので、piayn のファイルや依存関係を更新したあと（git pull、bun install）もこれだけで済みます。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
+    "settings.newVersion": "新しいバージョンの piayn が動いています。この画面を再読み込みしてください。",
+    "settings.newVersionReload": "再読み込み",
     "settings.about": "このアプリについて",
     "about.version": "バージョン",
     "about.commit": "コミット",

@@ -6,8 +6,9 @@ import { lazy, Suspense, useLayoutEffect, useRef } from "react";
 import { legacy } from "../../core/globals.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { closePicker, pk } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Body = lazy(() => import("./Body.tsx"));
+const Body = lazy(() => chunk(import("./Body.tsx")));
 type Lent = { focusBack?: (n: Element | null) => boolean; syncInert?: () => void };
 
 export function PickerFrame({ el }: { el: HTMLElement }) {

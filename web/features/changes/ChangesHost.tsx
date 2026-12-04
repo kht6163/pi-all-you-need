@@ -8,8 +8,9 @@ import { useHostModal } from "../../core/host-modal.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { backToChangeList, changes, closeChanges, openChanges } from "./store.ts";
+import { chunk } from "../../core/chunk.ts";
 
-const Panel = lazy(() => import("./ChangesPanel.tsx"));
+const Panel = lazy(() => chunk(import("./ChangesPanel.tsx")));
 
 export function ChangesHost({ host }: { host: HTMLElement }) {
   const open = useStore(changes, (s) => s.open);
