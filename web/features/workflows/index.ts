@@ -9,7 +9,10 @@ import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { wfListGroups, wfReset, wfState } from "./store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
-import { WorkflowCard } from "./WorkflowCard.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
+
+// (Stage 8.8g, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
+const WorkflowCard = lazyPart(() => import("./WorkflowCard.tsx").then((m) => m.WorkflowCard));
 
 // the log row of item "workflow": div.wf-card (its run and status), the card in it
 registerTranscriptView("workflow", WorkflowCard);

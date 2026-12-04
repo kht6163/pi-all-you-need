@@ -52,6 +52,8 @@ async function card(item = { type: "workflow", run: "wf1", name: "auth" }, entry
   const draw = (list: unknown[]) => createElement(KeyedRows, { container: col, rows: list.map((it, i) => ({ key: `w${i}`, item: it, sig: JSON.stringify(it) })), views: (it: any) => transcriptView(it.type) });
   let r!: ReturnType<typeof W.render>;
   await act(async () => { r = W.render(draw([entryId === undefined ? item : { ...item, entryId }]), { container: document.createElement("div") }); });
+  // (Stage 8.8g, D432) the card is a lazy part: its first draw waits for its chunk
+  for (let i = 0; i < 50 && !col.firstElementChild; i++) await act(async () => { await new Promise((res) => setTimeout(res, 2)); });
   const d = { col, done: () => { r.unmount(); col.remove(); }, drop: () => act(() => { r.rerender(draw([])); }) };
   drawn.push(d);
   return Object.assign(col.firstElementChild as HTMLElement, { drop: d.drop });

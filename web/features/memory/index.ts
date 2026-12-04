@@ -8,9 +8,13 @@ import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
-import { CallPart, type CallItem } from "./CallPart.tsx";
+import type { CallItem } from "./CallPart.tsx";
 import { Chip } from "./Chip.tsx";
 import { hideChip, memCalls, memCallsLoad, memCallsRender, openMemory, resetCalls, syncMemChip, tabLink } from "./calls.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+
+// (Stage 8.8g, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
+const CallPart = lazyPart(() => import("./CallPart.tsx").then((m) => m.CallPart));
 
 settingsPane("memory", () => import("./MemoryPane.tsx"));
 registerIsland("memory:chip", Chip);

@@ -11,9 +11,11 @@ import { sheetIsland } from "../../core/sheet.tsx";
 import { contribute } from "../../core/slots.ts";
 import { ForkButton } from "./ForkButton.tsx";
 import { ForkMenuHost } from "./ForkMenu.tsx";
-import { Lineage } from "./Lineage.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
 import { closeForkMenu, openForkMenu, openResendMenu } from "./menu.ts";
 
+// (Stage 8.8g, D432: the lineage line is a lazy part; the menu stays: a sheet island's frame is in the page at load)
+const Lineage = lazyPart(() => import("./Lineage.tsx").then((m) => m.Lineage));
 const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
 
 provide("forkOpen", (btn: HTMLElement, entryId: unknown) => openForkMenu(btn, entryId));
