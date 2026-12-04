@@ -8,6 +8,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../../src/static.ts";
+import { domPrintOff, domPrintOn } from "./dom-print.ts";
 import { ROOT } from "./env.ts";
 
 type Answer = unknown | Error | (() => unknown);
@@ -53,6 +54,8 @@ export async function webEnv() {
     consoleError.apply(console, a as []);
   };
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
+  // (Stage 8.8y6) a failed expect with a node inside prints it short, not happy-dom's whole graph (tests/helpers/dom-print.ts)
+  domPrintOn();
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
   require("./i18n.ts");
@@ -88,6 +91,7 @@ export async function webEnv() {
     // React's scheduler may still hold a task of a last render outside act (an answer that came late): it runs now,
     // while the page's globals are still there
     await new Promise((r) => setTimeout(r, 30));
+    domPrintOff();
     await GlobalRegistrator.unregister();
     delete (globalThis as any).PiaynLib;
     (globalThis as any).PiaynI18n.setLocale(before, { persist: false });
