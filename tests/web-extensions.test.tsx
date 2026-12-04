@@ -79,7 +79,21 @@ async function inEnglish(f: () => Promise<void>) {
   try { await f(); } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
 }
 
-beforeEach(() => { S.extStore.setState(S.extInitial()); delete (globalThis as any).PiaynBridge; });
+/** The No progress card's two reads answered (its rows show their times): nothing of it lands after the test's last act. */
+const npRead = () => waitFor(() => expect(document.querySelector('#np-rows [data-ui-key="bg-quiet"] .smc-select-value')!.textContent).not.toBe("…"));
+
+// (Stage 8.7l) a test that sets no api of its own still answers the No progress card's two reads here: without it they
+// went to happy-dom's real fetch of http://localhost/api/… (setApi(null) after each test), whose failure came late under
+// load and set the card's line outside act (the act warning of "a stream's open loads again…"). Any other path throws.
+beforeEach(() => {
+  S.extStore.setState(S.extInitial());
+  delete (globalThis as any).PiaynBridge;
+  setApi(async (path) => {
+    if (path === "/api/subagents/settings") return { stalledMinutes: 30 };
+    if (path === "/api/background") return { quietMinutes: 60 };
+    throw new Error(`web-extensions: no fake api for ${path}`);
+  });
+});
 
 describe("Stage 8.2b: Settings > Extensions (React)", () => {
   test("before the tab shows: the lede, the No progress card, 'loading', a hidden line; nothing asked", async () => {
@@ -122,6 +136,7 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     expect(v.emitted.sort()).toEqual(["background", "context-files", "pr-comment", "pr-watch", "push"]);
     expect([...card("background").children].map((n) => n.className).at(-1)).toBe("bg-limit");
     expect(v.taken).toEqual([LIST()]);
+    await npRead();
   }));
 
   test("a choice is saved at once: POST, buttons disabled meanwhile, the saved line, the focus back on the chosen option", () => inEnglish(async () => {
@@ -208,6 +223,7 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     act(() => S.onStreamOpen());
     await waitFor(() => expect(list().textContent).toBe(W.I18N.t("ext.none")));
     expect(v.gets).toBe(2);
+    await npRead();
     act(() => { stores().ui.setState({ page: "chat" }); });
     S.onStreamOpen();
     await act(async () => {});
