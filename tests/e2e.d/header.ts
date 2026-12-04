@@ -11,7 +11,8 @@ const PARTS = ["proj-chip", "archived-pill", "wt-pill", "instr-chip", "goal-chip
 const MEASURE = `(() => {
   const bar = document.querySelector(".topbar"), t = document.getElementById("title-btn").getBoundingClientRect();
   const row = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }; // a row by its middle
-  const shown = [...bar.children].filter((e) => !e.hidden && e.getClientRects().length && getComputedStyle(e).display !== "none");
+  // (Stage 8.7j: the top bar's own parts are drawn in display-contents hosts, span.host-part: their children are the bar's items)
+  const shown = [...bar.children].flatMap((e) => e.classList.contains("host-part") ? [...e.children] : [e]).filter((e) => !e.hidden && e.getClientRects().length && getComputedStyle(e).display !== "none");
   const bad = shown.filter((e) => { const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return r.width < 1 || r.left < 0 || r.right > innerWidth + 0.5 || !hit || !(e === hit || e.contains(hit)); }).map((e) => e.id || e.className);
   return { title: Math.round(t.width), firstRow: [row("menu"), row("title-btn"), row("new-top")], belowTitle: row("wt-pill") > row("title-btn"),

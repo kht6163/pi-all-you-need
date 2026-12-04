@@ -31,7 +31,7 @@ describe("Stage 8.1d: stores", () => {
   test("me and ui start empty; useStore re-renders on its slice only", () => {
     const s = W.stores();
     expect(s.me.getState()).toEqual({ me: null });
-    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false, themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false });
+    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false, themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false, occasion: { name: "", n: 0 } });
     let renders = 0;
     function Tab() { renders++; return <i id="tab">{S.useStore(S.stores().ui, (u) => u.settingsTab)}</i>; }
     render(<Tab />);

@@ -6,7 +6,7 @@
 // Browser-less (tests/e2e.test.ts opens it in Chrome).
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, topbarSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -113,18 +113,14 @@ describe("lib.d/branch.js", () => {
 });
 
 describe("app.d/branch.js (the pill and the session lists; the picker is React since Stage 8.3g: tests/web-branch.test.tsx) and css.d/branch.css", () => {
-  test("the pill stays index.html's span and becomes a button for the picker; the lists' helpers are lent to it", () => {
-    expect(app).toContain("function openBranchPicker() { bridgeCall(\"openBranchPicker\"); }");
-    expect(htmlSource()).toMatch(/<span id="wt-pill" class="pill wt-pill" hidden>/);
-    const frag = publicSource("app.d/branch.js");
-    expect(frag).toContain('pill.setAttribute("role", "button")');
-    expect(frag).toContain("pill.tabIndex = 0");
-    expect(frag).toContain('pill.setAttribute("aria-haspopup", "dialog")');
-    expect(app).toContain('$("wt-pill").addEventListener("click", () => openBranchPicker());');
+  test("the pill is a button for the picker (web/features/topbar since Stage 8.7j); the lists' helpers are lent to it", () => {
+    // (its keys and click: tests/web-topbar.test.tsx)
+    const top = topbarSource();
+    for (const x of ['<span id="wt-pill" className={cls}', 'role="button" aria-haspopup="dialog" tabIndex={0} aria-describedby="bp-hint"', "onClick={() => openBranchPicker()}", '<span className="bp-hint" id="bp-hint" hidden>{t("branch.menu")}</span>']) expect([x, top.includes(x)]).toEqual([x, true]);
     expect(app).not.toMatch(/innerHTML/);
     expect(cssSource()).toContain(".bp-pill{ cursor:pointer; }");
     expect(hooks(app, "state").find((h) => h.fn === "syncBranchPicker")?.order).toBe(185);
-    expect(hooks(app, "relocalize").find((h) => h.fn.includes("bp-hint"))?.order).toBe(275);
+    expect(hooks(app, "relocalize").find((h) => h.fn.includes("bp-hint"))).toBeUndefined(); // (275: the hint is React's, useT)
     expect(fnBody(app, "openInWorktree")).toContain("e ? e.worktree : current && sessionWorktrees[current]"); // as the pill: a session older than the list too
     const lend = publicSource("app.d/bridge.js");
     for (const s of ["branchPickable: () => branchPickable()", "openInWorktree: () => openInWorktree()", "branchSwitched: (sid, res) => branchSwitched(sid, res)", "sessionBusy: () => !!busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);

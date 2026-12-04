@@ -1,29 +1,12 @@
-// ---- the branch pill and the session lists after a switch (Stage 3.1e, 3.2c, 3.2i, 3.3e; the picker itself is React
-// since Stage 8.3g: web/features/branch). The header's branch pill (index.html's #wt-pill, its text syncWorktreePill's)
-// becomes a button that opens the picker (Enter or Space too); what the picker needs of the page's session lists stays
-// here and is lent to it (app.d/bridge.js's legacy: this fragment runs before bridge.js): whether the open session's branch can be switched from here, whether it works
-// in its own worktree, and the lists following a switch's answer. The open session's state keeps its cached worktree on
-// the branch it is on and goes on to the picker (bridgeCall "branchState").
+// ---- the session lists after a branch switch (Stage 3.1e, 3.2c, 3.2i, 3.3e; the picker itself is React since Stage
+// 8.3g: web/features/branch; the header's branch pill, the button that opens it, since Stage 8.7j: web/features/topbar).
+// What the picker needs of the page's session lists stays here and is lent to it (app.d/bridge.js's legacy: this
+// fragment runs before bridge.js): whether the open session's branch can be switched from here, whether it works in its
+// own worktree, and the lists following a switch's answer. The open session's state keeps its cached worktree on the
+// branch it is on and goes on to the picker (bridgeCall "branchState").
 
-/** The pill becomes a button for the picker; its hint (the menu's words) is described by it. */
-(() => {
-  const pill = $("wt-pill");
-  pill.classList.add("bp-pill");
-  pill.setAttribute("role", "button");
-  pill.setAttribute("aria-haspopup", "dialog");
-  pill.tabIndex = 0;
-  const hint = el("span", "bp-hint");
-  hint.id = "bp-hint";
-  hint.hidden = true;
-  hint.textContent = t("branch.menu");
-  pill.append(hint);
-  pill.setAttribute("aria-describedby", "bp-hint");
-})();
-/** The branch picker for the open session (web/features/branch). */
-function openBranchPicker() { bridgeCall("openBranchPicker"); }
-
-/** Can the open session's branch be switched from here? (it shows a branch: its folder is in git; not while its worktree is made, Stage 6.8k) */
-const branchPickable = () => !!current && !$("wt-pill").hidden && !$("wt-pill").classList.contains("preparing");
+/** Can the open session's branch be switched from here? (the pill shows a branch: its folder is in git; not while its worktree is made, Stage 6.8k) */
+const branchPickable = () => TOPBAR.branchPickable();
 /** Does the open session work in its own worktree? (its list row, else what its creation or /state said, as the pill) */
 function openInWorktree() { const e = current ? knownSessions().find((s) => s.id === current) : undefined; return !!(e ? e.worktree : current && sessionWorktrees[current]); }
 
@@ -57,9 +40,3 @@ function syncBranchPicker(state) {
   bridgeCall("branchState", state, !!busy);
 }
 App.on("state", syncBranchPicker, 185);
-App.on("relocalize", () => { $("bp-hint").textContent = t("branch.menu"); }, 275);
-
-$("wt-pill").addEventListener("click", () => openBranchPicker());
-$("wt-pill").addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && !e.isComposing) { e.preventDefault(); openBranchPicker(); }
-});

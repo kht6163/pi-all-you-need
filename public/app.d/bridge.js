@@ -79,9 +79,9 @@ window.PiaynBridge = (() => {
     followOpener: (btn, place, close) => window.PiaynLib.followOpener(btn, place, close), coarse: () => coarse.matches,
     // (Stage 8.5h) the launcher's entries and its close (web/features/launcher); the open session's row from the lists
     // this tab has (a stand-in when it is in none)
-    newTarget: () => newTarget(), syncNewTarget: () => syncNewTarget(), fetchProjects: () => loadProjects(), projectLabel: (p) => projectLabel(p), openPicker: (mode, o) => openPicker(mode, o), showProject: (pid) => showProject(pid),
+    newTarget: () => newTarget(), syncNewTarget: () => syncNewTarget(), fetchProjects: () => loadProjects(), projectLabel: (p) => projectLabel(p), openPicker: (mode, o) => openPicker(mode, o), showProject: (pid) => bridgeCall("showProject", pid),
     focusComposer: () => { if (page !== "settings" && !mobile.matches) text.focus(); },
-    currentRow: () => knownSessions().find((s) => s.id === current) || { id: current, title: $("title").textContent },
+    currentRow: () => knownSessions().find((s) => s.id === current) || { id: current, title: TOPBAR.title() },
     noticeAction: () => noticeNow().action, dropWorktree: (id) => { delete sessionWorktrees[id]; }, showLogin: () => showLogin(),
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
     openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) groupChoice.set(groupChoiceKey(g), true); },
@@ -117,6 +117,8 @@ window.PiaynBridge = (() => {
     setTheme: (v) => window.PiaynLib.setTheme(v), setAppearance: (k, v) => window.PiaynLib.setAppearance(k, v), setShowThinking: (on) => window.PiaynLib.setShowThinking(on), setFoldActivity: (on) => window.PiaynLib.setFoldActivity(on),
     // (Stage 8.7i) the frame (web/features/frame): the login form ends the session's stream, then the list's feed follows
     closeStream: () => { if (events) events.close(); }, syncList: () => hub.syncList(),
+    // (Stage 8.7j) the top bar (web/features/topbar): its title button edits the title in place (#title-input stays this page's)
+    editTitle: () => editHeaderTitle(),
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };
   return { ready, resolve: () => resolve(), legacy };

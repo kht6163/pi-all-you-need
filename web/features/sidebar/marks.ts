@@ -9,6 +9,7 @@
 import { pageLib } from "../../core/globals.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
+import { pageTopbarOf } from "../../core/topbar.ts";
 
 const L = () => pageLib();
 
@@ -25,7 +26,9 @@ export function seeOpen(): boolean {
 export function syncTab(): void {
   const l = stores().list.getState(), sid = stores().session.getState().sid;
   const counts = L().activityCounts(pageList().knownSessions(), l.seen, l.since, l.marked);
-  const title: string = L().tabTitle(sid ? document.getElementById("title")?.textContent ?? "" : "", counts);
+  // (Stage 8.7j) the header's title from the top bar's store (React draws #title later than this runs)
+  const shown = pageTopbarOf()?.title() ?? document.getElementById("title")?.textContent ?? "";
+  const title: string = L().tabTitle(sid ? shown : "", counts);
   if (document.title !== title) document.title = title;
   const href: string = L().faviconFor(counts), link = document.getElementById("favicon");
   if (link && link.getAttribute("href") !== href) link.setAttribute("href", href);

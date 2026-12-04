@@ -1,0 +1,180 @@
+// The top bar (Stage 8.7j): web/core/topbar.ts (its data: the status word, the title and its tooltip, the project chip,
+// the archived and branch pills) and web/features/topbar (Topbar.tsx draws them; actions.ts showProject), and the
+// overlay occasions in the ui store (web/core/layers.ts useOccasion) — in happy-dom with a fake vanilla side. Replaces
+// the app.js source checks of tests/hooks.test.ts (relocalize 40 / 80, sessionClose 70, syncTitleTip), worktrees,
+// branch, ui-branch (the pill's wiring, relocalize 275), unit-sessions and ui-projects (the header's ids; they now read
+// the new files). The e2e (header, worktree-later, branch, touch-targets, session-gone, tests/e2e.test.ts's header and
+// title steps) run them in Chrome. Run: bun test tests/web-topbar.test.tsx
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { useState } from "react";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, render } = W;
+const T = await import("../web/core/topbar.ts");
+const { Pills, ProjectChip, Status, TitleButton } = await import("../web/features/topbar/Topbar.tsx");
+const { useOccasion } = await import("../web/core/layers.ts");
+const B = await import("../web/features/branch/store.ts");
+const { stores } = await import("../web/core/store.ts");
+const { pageList } = await import("../web/core/list.ts");
+const LIST = pageList({ api: async () => ({}), storage: () => null } as any); // (the page's list, on the page's stores)
+const g = globalThis as any;
+const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+
+/** The page's side: the open session, its row, its caches and the projects, as app.js hands them in. */
+function pageOf() {
+  const p = {
+    current: null as string | null, rows: [] as any[], last: null as any, titles: {} as Record<string, string>,
+    worktrees: {} as Record<string, { branch?: string }>, preparing: new Set<string>(), pid: null as string | null,
+    projects: [{ id: "p1", name: "alpha", path: "/x/alpha", display: "~/alpha" }] as any[], model: "", after: 0, calls: [] as string[],
+  };
+  const bar = T.createTopbar(stores().topbar, {
+    current: () => p.current, entry: (id) => p.rows.find((r) => r.id === id), lastState: () => p.last, setLastState: (s) => { p.last = s; },
+    extraTitle: (id) => p.titles[id], worktree: (id) => p.worktrees[id], preparing: (id) => p.preparing.has(id),
+    projectId: () => p.pid, project: (pid) => p.projects.find((x) => x.id === pid), lastModel: () => p.model, t: tt,
+    after: () => { p.after++; },
+  });
+  T.setPageTopbar(bar);
+  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, provided: {}, legacy: {
+    editTitle: () => p.calls.push("edit"), renderSessions: () => p.calls.push("render"), currentSession: () => p.current || "",
+    branchPickable: () => { p.calls.push("picker"); return false; }, // (the branch picker asked to open: web/features/branch, tests/web-branch.test.tsx)
+  } };
+  return { p, bar };
+}
+function Bar() {
+  return <header className="topbar"><span id="proj-chip-host" className="host-part"><ProjectChip /></span><h1 className="title"><span id="title-host" className="host-part"><TitleButton /></span><input id="title-input" hidden /></h1><span id="tb-pills" className="host-part"><Pills /></span><span className="status-pill"><Status /></span></header>;
+}
+
+beforeEach(() => { document.body.innerHTML = ""; });
+afterEach(() => { delete g.PiaynBridge; T.setPageTopbar(undefined); document.body.innerHTML = ""; });
+
+describe("Stage 8.7j: the top bar's data (web/core/topbar.ts) and parts (web/features/topbar)", () => {
+  test("with none open: New session, nothing to rename, no pill; the chip names where the next session goes", () => {
+    const { p, bar } = pageOf();
+    p.pid = "p1";
+    render(<Bar />);
+    act(() => bar.sync());
+    expect([$("title").textContent, ($("title-btn") as HTMLButtonElement).disabled, $("title").title, $("wt-pill").hidden, $("archived-pill").hidden]).toEqual([tt("session.new"), true, "", true, true]);
+    expect([$("proj-chip").hidden, $("proj-chip-name").textContent, $("proj-chip").getAttribute("aria-label"), $("proj-chip").title]).toEqual([false, "alpha", tt("project.chip", { name: "alpha" }), `${tt("project.chip", { name: "alpha" })} · ~/alpha`]);
+    expect([bar.title(), p.after]).toEqual([tt("session.new"), 1]); // (then the New session target and the tab's title)
+    // a project that cannot be used: its reason in the label, marked
+    p.projects[0].available = false; p.projects[0].reason = "missing";
+    act(() => bar.sync());
+    expect([$("proj-chip").classList.contains("warn"), $("proj-chip").getAttribute("aria-label")!.startsWith(`${tt("project.chip", { name: "alpha" })} · `)]).toEqual([true, true]);
+    p.pid = null;
+    act(() => bar.sync());
+    expect($("proj-chip").hidden).toBe(true);
+  });
+
+  test("an open session: its title (row, own title, state), the tooltip, archived, the branch pill and preparing", () => {
+    const { p, bar } = pageOf();
+    render(<Bar />);
+    p.current = "7"; p.rows = [{ id: "7", title: "Fix the tests" }];
+    act(() => bar.sync({ items: [], branch: "main" }));
+    expect([$("title").textContent, ($("title-btn") as HTMLButtonElement).disabled, $("wt-pill").hidden, $("wt-branch").textContent, p.last.branch]).toEqual(["Fix the tests", false, false, "main", "main"]);
+    expect([$("wt-pill").classList.contains("detached"), $("wt-pill").getAttribute("aria-busy"), $("wt-pill").getAttribute("role"), $("wt-pill").tabIndex]).toEqual([false, null, "button", 0]);
+    act(() => bar.tip({ model: "a/m" }));
+    expect($("title").title).toBe(`#7 · ${tt("session.lastModel", { model: "a/m" })}`);
+    p.model = "a/m"; // (the footer names the same: only the id)
+    act(() => bar.tip({ model: "a/m" }));
+    expect($("title").title).toBe("#7");
+    // archived; a detached commit (the state kept from before: none given)
+    p.rows = [{ id: "7", title: "Fix the tests", archived: true }]; p.last = { items: [], branch: "abc1234", detached: true };
+    act(() => bar.sync());
+    expect([$("archived-pill").hidden, $("archived-pill").textContent, $("wt-pill").classList.contains("detached")]).toEqual([false, tt("pill.archived"), true]);
+    // outside the lists: its own title; its worktree being made (Stage 6.8k): preparing, not pickable
+    p.current = "9"; p.rows = []; p.titles["9"] = "Own"; p.preparing.add("9"); p.last = { items: [], branch: "main" };
+    act(() => bar.sync());
+    expect([$("title").textContent, $("wt-branch").textContent, $("wt-pill").classList.contains("preparing"), $("wt-pill").getAttribute("aria-busy"), $("wt-pill").title, bar.branchPickable()]).toEqual(["Own", tt("worktree.preparing"), true, "true", tt("worktree.preparingTitle"), false]);
+    p.preparing.delete("9"); p.worktrees["9"] = { branch: "piayn/9" }; p.last = { items: [], branchPending: true };
+    act(() => bar.sync());
+    expect([$("wt-branch").textContent, bar.branchPickable()]).toEqual(["piayn/9", true]);
+    // none open again: New session
+    p.current = null;
+    act(() => bar.sync());
+    expect([$("title").textContent, $("wt-pill").hidden, bar.branchPickable()]).toEqual([tt("session.new"), true, false]);
+  });
+
+  test("the status word and its dot, in the page's language; none(): New session", () => {
+    const { bar } = pageOf();
+    render(<Bar />);
+    expect([$("status").textContent, $("status-dot").className]).toEqual([tt("status.idle"), "dot"]);
+    act(() => bar.status("status.compacting", true));
+    expect([$("status").textContent, $("status-dot").className]).toEqual([tt("status.compacting"), "dot dot-busy"]);
+    act(() => bar.status("status.reconnecting", false));
+    expect([$("status").textContent, $("status-dot").classList.contains("dot-busy")]).toEqual([tt("status.reconnecting"), false]);
+    const before = W.I18N.locale();
+    try {
+      act(() => { W.I18N.setLocale(before === "en" ? "ko" : "en", { persist: false }); });
+      expect($("status").textContent).toBe(tt("status.reconnecting")); // said again in the new language
+    } finally { act(() => { W.I18N.setLocale(before, { persist: false }); }); }
+    act(() => { stores().topbar.setState({ title: "x" }); bar.none(); });
+    expect($("title").textContent).toBe(tt("session.new"));
+    // a session opening (app.js openTitle): its title, else its id, until its state says more
+    act(() => bar.opening("12", "Hello"));
+    expect([$("title").textContent, $("title").title]).toEqual(["Hello", "#12"]);
+    act(() => bar.opening("13", ""));
+    expect([$("title").textContent, $("title").title, bar.title()]).toEqual(["#13", "#13", "#13"]);
+  });
+
+  test("the title's edit: the button hides while it is edited and takes the focus back when it ends with the focus nowhere", () => {
+    const { p, bar } = pageOf();
+    render(<Bar />);
+    p.current = "7"; p.rows = [{ id: "7", title: "T" }];
+    act(() => bar.sync());
+    act(() => { $("title-btn").click(); });
+    expect(p.calls).toEqual(["edit"]); // (app.js's editHeaderTitle: #title-input over it)
+    act(() => bar.editing(true));
+    expect($("title-btn").hidden).toBe(true);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    act(() => bar.editing(false));
+    expect([$("title-btn").hidden, document.activeElement]).toEqual([false, $("title-btn")]);
+    // the focus moved elsewhere meanwhile (a click on the list): it stays there
+    const other = document.createElement("button");
+    document.body.append(other);
+    act(() => bar.editing(true));
+    other.focus();
+    act(() => bar.editing(false));
+    expect(document.activeElement).toBe(other);
+  });
+
+  test("the branch pill opens the picker (a click, Enter, Space; not while composing); the chip shows its project", () => {
+    const { p, bar } = pageOf();
+    p.pid = "p1";
+    render(<Bar />);
+    p.current = "7"; p.rows = [{ id: "7", title: "T", worktree: { branch: "piayn/7" } }];
+    act(() => bar.sync());
+    const asked = () => p.calls.filter((c) => c === "picker").length;
+    const key = (k: string, isComposing = false) => act(() => { $("wt-pill").dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, isComposing })); });
+    act(() => { $("wt-pill").click(); });
+    key("Enter");
+    key(" ");
+    expect(asked()).toBe(3);
+    key("Enter", true); // (an IME's Enter)
+    key("a");
+    expect([asked(), B.bp.getState().open]).toEqual([3, false]);
+    // the chip: the Projects view (the lists drawn again, the sidebar opened)
+    act(() => { $("proj-chip").click(); });
+    expect([p.calls.includes("render"), (LIST as any).get?.().view ?? g.__piaynPageStores.list.getState().view]).toEqual([true, "projects"]);
+  });
+});
+
+describe("Stage 8.7j: the overlay occasions (ui.occasion, web/core/layers.ts useOccasion)", () => {
+  test("an open layer closes on an occasion it names, not on another; a closed one hears nothing", () => {
+    let closes = 0;
+    function Layer() {
+      const [open, setOpen] = useState(true);
+      useOccasion(open, ["login", "open:menu"], () => { closes++; setOpen(false); });
+      return <i id="layer" hidden={!open} />;
+    }
+    render(<Layer />);
+    const note = (name: string) => act(() => { const ui = stores().ui; ui.setState({ occasion: { name, n: ui.getState().occasion.n + 1 } }); });
+    note("hashchange");
+    expect([closes, $("layer").hidden]).toEqual([0, false]);
+    note("open:menu");
+    expect([closes, $("layer").hidden]).toEqual([1, true]);
+    note("login");
+    expect(closes).toBe(1);
+  });
+});

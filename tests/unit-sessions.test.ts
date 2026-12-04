@@ -12,7 +12,7 @@ import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns, topbarSource } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -332,9 +332,13 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
     const html = htmlSource();
     for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
-    for (const id of ["side-view", "title-btn", "title-input", "archived-pill"]) expect(html).toContain(`id="${id}"`);
-    expect(html).toMatch(/<span id="title"><\/span>/); // filled by app.js (t("session.new") until a session has a title)
-    expect(app).toContain('$("title").textContent = t("session.new")');
+    for (const id of ["side-view", "title-input"]) expect(html).toContain(`id="${id}"`);
+    // (Stage 8.7j) the title button and the archived pill: web/features/topbar ("New session" until a session has a title;
+    // behaviour: tests/web-topbar.test.tsx)
+    const top = topbarSource();
+    for (const id of ["title-btn", "title", "archived-pill"]) expect(top).toContain(`id="${id}"`);
+    expect(top).toContain('{title === null ? t("session.new") : title}');
+    expect(app).toContain("TOPBAR.none();");
   });
 
   // (Stage 8.5a, D421) the lists' order rules are web/core/list.ts's, run on held answers in tests/web-list.test.ts

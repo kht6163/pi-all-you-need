@@ -90,11 +90,11 @@ describe("app.js registrations", () => {
     expect(missingFrom(hookFns(app, "relocalize"), [
       // (syncLangPickers 10, renderConfirm 190, the login error 260: React since Stage 8.7i, web/features/frame — drawn in the language shown)
       // (syncSideView 20: the sidebar's view tabs follow the language themselves, web/features/sidebar, Stage 8.5d)
-      "() => setStatus(statusKey, busy)",
+      // (the status word 40: web/features/topbar says it in the page's language, Stage 8.7j)
       // (hideEscHint 50: the hint follows the composer's store, web/core/composer.ts, Stage 8.7a)
       "() => { if (lastMe) applyMe(lastMe); }",
       "renderSessions",
-      '() => { if (!current) $("title").textContent = t("session.new"); }',
+      // (the header's "New session" 80: web/features/topbar, Stage 8.7j)
       // (the attachment chips 90: web/features/composer, Stage 8.7b)
       "() => { if (current && lastState) render(lastState); }",
       "syncComposer",
@@ -125,7 +125,7 @@ describe("app.js registrations", () => {
       "(state) => renderMeter(state.usage)",
       '(state) => { $("instr-chip").hidden = !state.instructions; }',
       "watchCompaction",
-      "syncTitleTip",
+      "(state) => TOPBAR.tip(state)", // (the title's tooltip: web/core/topbar.ts, Stage 8.7j)
       // (syncComposer 180: Send and Stop follow the session store, web/features/composer, Stage 8.7a)
     ])).toEqual([]);
     // busy is set before what reads it (the Esc hint, the status word, the composer's Stop) and after what ran before
@@ -205,7 +205,7 @@ describe("app.js registrations", () => {
       // (hideEscHint 40: the session store's id, web/core/composer.ts, Stage 8.7a)
       '() => setStatus("status.idle", false)',
       // (renderAttachments 60: the session store's id, Stage 8.7b)
-      '() => { $("title").textContent = t("session.new"); }',
+      // (the header's title 70: syncHeader with none open says "New session", web/core/topbar.ts, Stage 8.7j)
       "() => resetEarlier(null)",
       "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
       '() => { $("meter").hidden = true; }',

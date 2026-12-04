@@ -153,6 +153,8 @@ App.onSse = (event, fn, opts) => hub.on(event, fn, opts);
 // route), "settings" (showSettings), "open:<what>" (an opener: "open:menu", "open:overlay", "open:ctx-dialog",
 // "open:launcher", "open:picker", "open:settings"). Back and Esc stay with backStack (the newest layer only).
 Object.assign(App, window.PiaynLib.overlayRegistry());
+// (Stage 8.7j) each occasion is noted in the ui store first (ui.occasion: a React layer's useOccasion, web/core/layers.ts)
+{ const closeAll = App.closeOverlays, ui = window.PiaynLib.pageStores().ui; App.closeOverlays = (o) => { ui.setState({ occasion: { name: o, n: ui.getState().occasion.n + 1 } }); return closeAll(o); }; }
 // Slash command runners (Stage 3.2b; lib.js commandRegistry): what "/<name>" does, registered once next to the command's
 // code with App.command("<name>", (arg, sid) => ...) at the top level, its first line at column 0 (the body may go on);
 // the command's entry (name, args, session; the popup's list) is lib's registerCommand. runCommand runs
@@ -286,6 +288,14 @@ App.on("sessionOpen", (id) => DC.show(id), 157); // (after 150's empty view)
 App.on("state", (state) => DC.saw(state), 197);
 App.on("sessionClose", () => DC.closed(), 187);
 App.on("sessionForget", (id) => DC.forget(id), 77);
+// The top bar's data (web/core/topbar.ts, Stage 8.7j): the status word, the open session's title and tooltip, its project
+// chip, the archived and branch pills, in the `topbar` store that web/features/topbar draws (functions read when called)
+const TOPBAR = window.PiaynLib.pageTopbar({
+  current: () => current, entry: (id) => knownSessions().find((s) => s.id === id), lastState: () => lastState, setLastState: (s) => { lastState = s; },
+  extraTitle: (id) => extraTitle[id], worktree: (id) => sessionWorktrees[id], preparing: (id) => sessionPrepares.has(id),
+  projectId: () => (current ? currentProjectId() : newTarget()), project: (pid) => projectById(pid), lastModel: () => lastModel, t,
+  after: () => { syncNewTarget(); syncTab(); },
+});
 App.overlay("device-cache", { close: () => DC.signedOut(), closeOn: { login: 87 } }); // (not a layer: what the login form ends, as aux-streams)
 App.onSse("open", () => { DC.ctx(); }, { stream: "both", order: 137 }); // a load's first stream: prune and warm up (or delete when off)
 addEventListener("pagehide", () => DC.flushAll(true));
@@ -683,45 +693,13 @@ function renderSessions() {
 }
 App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
 App.on("sessionClose", renderSessions, 180);
-/** Keep the header in step with the open session's title (list refresh, state updates), not only on openSession. */
-// (lastState: the open session's last state, store-backed, STORE_VARS, Stage 8.6a)
-function syncHeader(state) {
-  // before the early return: with no open session there is nothing to rename and nothing archived
-  $("title-btn").disabled = !current;
-  syncProjectChip();
-  syncNewTarget();
-  const entry = current ? knownSessions().find((s) => s.id === current) : undefined;
-  $("archived-pill").hidden = !isArchived(entry);
-  if (current && state) lastState = state;
-  syncWorktreePill(entry, current ? lastState : null);
-  if (!current) syncTab(); // the tab's title: piayn with no session open, else the header's (below)
-  if (!current) return;
-  const t = headerTitle(entry, state || lastState, extraTitle[current]);
-  if ($("title").textContent !== t) $("title").textContent = t;
-  syncTab();
-}
-App.on("state", syncHeader, 40);
-App.on("relocalize", () => { if (!current) $("title").textContent = t("session.new"); }, 80);
-App.on("sessionClose", () => { $("title").textContent = t("session.new"); }, 70);
 /**
- * The header's branch pill (Stage 2.5b): the open session's git branch, or its detached commit, for every session in a
- * repository (state.branch from /state and the SSE state, src/branch.ts); until the head is known (no state yet, or
- * state.branchPending), a worktree session's branch (its list row, else what its creation or /state said).
- * PiaynLib.branchPill picks the text and title.
+ * Keep the header in step with the open session (list refresh, state updates), not only on openSession: its title,
+ * project chip, archived and branch pills (web/core/topbar.ts sync, Stage 8.7j; then the New session target and the
+ * tab's title). (lastState: the open session's last state, store-backed, STORE_VARS, Stage 8.6a; a state given here is it.)
  */
-function syncWorktreePill(entry, state) {
-  const wt = current ? (entry ? entry.worktree : sessionWorktrees[current]) : null;
-  // (Stage 6.8k, D365) its worktree is being made: "Preparing its folder" (not the project folder's branch the state names)
-  const preparing = !!current && !(wt && wt.branch) && (sessionPrepares.has(current) || !!(entry && entry.worktreePending && !sessionWorktrees[current]));
-  const b = !current ? null : preparing ? { text: t("worktree.preparing"), title: t("worktree.preparingTitle") } : window.PiaynLib.branchPill(state, wt), text = b ? b.text : "";
-  const pill = $("wt-pill");
-  pill.hidden = !b;
-  pill.classList.toggle("detached", !!(b && b.detached));
-  pill.classList.toggle("preparing", preparing);
-  busyMark(pill, preparing);
-  if ($("wt-branch").textContent !== text) $("wt-branch").textContent = text;
-  if (b) { pill.title = b.title; pill.setAttribute("aria-label", b.title); }
-}
+function syncHeader(state) { TOPBAR.sync(state); }
+App.on("state", syncHeader, 40);
 const fetchState = (path) => fetch(path, { credentials: "same-origin" });
 // own titles ("" = none) of opened sessions outside the lists (older than the list's 200, or a subagent / team member):
 // the first message from their state when opened, then a rename, the model's title (event: title) or a child's own
@@ -792,7 +770,7 @@ async function refreshSessions(pre) {
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { COMPOSER.showNewDraft(); $("title").textContent = t("session.new"); SESSION.closed(); resetEarlier(null); liveSeen = undefined; $("meter").hidden = true; setView(true); }
+  if (!current) { COMPOSER.showNewDraft(); TOPBAR.none(); SESSION.closed(); resetEarlier(null); liveSeen = undefined; $("meter").hidden = true; setView(true); }
   if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
 
@@ -872,34 +850,7 @@ function syncNewTarget() { bridgeCall("syncNewTarget"); }
 
 // (the sidebar's views, Recent | Projects | Priority | Archived: web/features/sidebar SideView since Stage 8.5d)
 
-// ---- the topbar's project chip: the open session's project (with none open: where the next one goes). A click shows
-// that project's group in the Projects view.
-function syncProjectChip() {
-  const chip = $("proj-chip"), pid = current ? currentProjectId() : newTarget(), p = pid ? projectById(pid) : null;
-  chip.hidden = !p;
-  if (!p) return;
-  const name = projectLabel(p), down = p.available === false;
-  chip.querySelector(".proj-sq").dataset.color = projectColor(p);
-  if ($("proj-chip-name").textContent !== name) $("proj-chip-name").textContent = name;
-  const label = t("project.chip", { name }) + (down ? ` · ${projectReasonText(p)}` : "");
-  chip.title = `${label} · ${p.display || p.path}`;
-  chip.setAttribute("aria-label", label);
-  chip.classList.toggle("warn", down);
-}
-$("proj-chip").onclick = () => {
-  const pid = current ? currentProjectId() : newTarget();
-  if (pid) showProject(pid);
-};
-/** Shows project `pid`'s group in the sidebar's Projects view (unfolded, search cleared) with the focus on it. */
-function showProject(pid) {
-  LIST.setClosed(pid, false);
-  $("search").value = "";
-  if (sideView !== "projects") { sideView = "projects"; try { localStorage.setItem("piayn.sideView", "projects"); } catch {} }
-  renderSessions();
-  openSidebar();
-  const h = $("sessions").querySelector(`.proj-head[data-project="${CSS.escape(pid)}"]`);
-  if (h) { h.scrollIntoView({ block: "start" }); h.querySelector(".proj-fold").focus({ preventScroll: true }); }
-}
+// (the topbar's project chip and its click, showProject: web/features/topbar since Stage 8.7j)
 
 // ---- the project chooser (the chevron next to "New session"; React since Stage 8.5i: web/features/menus/ProjectMenu.tsx,
 // its state web/core/menus.ts chooserStore). This adapter stays for its callers here and in web/features/new-session.
@@ -945,19 +896,20 @@ function editTitle(input, old, save, finish, opts = {}) {
 /** A row's rename box (web/features/sidebar: list.renaming, Stage 8.5d); `row` its .s-row (none: nothing). */
 function renameInRow(s, row) { if (row) bridgeCall("renameRow", s.id); }
 const shownRow = (id) => { const r = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(id)}"]`); return r && !r.closest("[inert]") && r.getClientRects().length ? r : null; }; // a session's sidebar row while it can be used (not in the closed phone drawer)
-App.on("sessionMenu", (menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", hidden: !!s.rowless && s.id !== current && !shownRow(s.id), run: (x, row) => row ? renameInRow(x, row) : x.id === current ? $("title-btn").onclick() : renameInRow(x, shownRow(x.id)), refocus: false }), 10); // (renameInRow and the header's title focus their own input; a rowless menu — a card's ⋯, Stage 3.3e — renames the open session in the header, another in its sidebar row, else has no rename)
-$("title-btn").onclick = () => {
+App.on("sessionMenu", (menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", hidden: !!s.rowless && s.id !== current && !shownRow(s.id), run: (x, row) => row ? renameInRow(x, row) : x.id === current ? editHeaderTitle() : renameInRow(x, shownRow(x.id)), refocus: false }), 10); // (renameInRow and the header's title focus their own input; a rowless menu — a card's ⋯, Stage 3.3e — renames the open session in the header, another in its sidebar row, else has no rename)
+/** The header's title edited in place (its button, the session menu's Rename on a card): #title-input over the button
+ * (web/features/topbar hides it while TOPBAR's editing, and takes the focus back when the edit ends with it nowhere). */
+function editHeaderTitle() {
   if (!current) return;
-  const id = current, btn = $("title-btn"), input = $("title-input");
-  const shown = $("title").textContent, old = shown === t("session.new") ? "" : shown;
-  input.value = old;
-  btn.hidden = true;
-  input.hidden = false;
+  const id = current, input = $("title-input");
+  const shown = TOPBAR.title(), old = shown === t("session.new") ? "" : shown;
+  TOPBAR.editing(true);
   const fresh = input.cloneNode(false); // drop the listeners of an earlier edit
   input.replaceWith(fresh);
   fresh.value = old;
-  editTitle(fresh, old, (t) => renameSession(id, t), () => { fresh.hidden = true; btn.hidden = false; if (document.activeElement === fresh || document.activeElement === document.body) btn.focus(); });
-};
+  fresh.hidden = false;
+  editTitle(fresh, old, (t) => renameSession(id, t), () => { fresh.hidden = true; TOPBAR.editing(false); });
+}
 async function renameSession(id, t) {
   try {
     const { session } = await api(`/api/sessions/${id}/rename`, { method: "POST", body: JSON.stringify({ title: t }) });
@@ -997,8 +949,7 @@ App.on("sessionClose", () => SESSION.idle(), 30);
 function openSession(id, title) { SESSION.open(id, title); }
 function openTitle(id, title) {
   if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? sessionTitle(s.title) : extraTitle[id] || ""; }
-  $("title").textContent = title || `#${id}`;
-  $("title").title = `#${id}`;
+  TOPBAR.opening(id, title); // (the header: web/core/topbar.ts, Stage 8.7j)
 }
 /** The composer moves to session `id` (web/core/composer.ts park): whether it held another session's text (or none since the load). */
 function parkComposer(id) { return COMPOSER.park(id); }
@@ -1129,16 +1080,9 @@ function showFullOutput(b) { return typeof b.__load === "function" ? b.__load() 
 function syncJump() { bridgeCall("syncJump"); }
 function landLog(scroll) { bridgeCall("landLog", scroll); }
 function loadEarlier() { return bridgeCall("loadEarlier") || Promise.resolve(); }
-let statusKey = "status.idle";
-/** Status word in the top bar, by dictionary key (kept, so a language switch re-renders it). */
-function setStatus(key, working) {
-  statusKey = key;
-  $("status").textContent = t(key);
-  $("status-dot").classList.toggle("dot-busy", !!working);
-}
-App.on("relocalize", () => setStatus(statusKey, busy), 40);
+/** Status word in the top bar, by dictionary key (web/features/topbar says it in the page's language, Stage 8.7j). */
+function setStatus(key, working) { TOPBAR.status(key, working); }
 App.on("sessionClose", () => setStatus("status.idle", false), 50);
-setStatus("status.idle", false);
 /**
  * The working row (adapted from pi-pocket (MIT) LiveLine: at the end of the live turn while the agent works, and while
  * a compaction runs in an idle session, a manual one): what it does, for how long.
@@ -1208,12 +1152,9 @@ function syncBusy(state) {
   setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
 }
 App.on("state", syncBusy, 110);
-/** The header title's tooltip: the session's id and, when it differs, the model of its last answer. */
-function syncTitleTip(state) {
-  // the footer shows the server's default (the next message's model, /api/me), not this session's last one
-  $("title").title = current ? `#${current}${state.model && state.model !== lastModel ? ` · ${t("session.lastModel", { model: state.model })}` : ""}` : "";
-}
-App.on("state", syncTitleTip, 170);
+// The header title's tooltip: the session's id and, when it differs from the footer's (the server's default), the
+// model of its last answer (web/core/topbar.ts tip)
+App.on("state", (state) => TOPBAR.tip(state), 170);
 App.on("relocalize", () => { if (current && lastState) render(lastState); }, 100); // every item refilled in place (see render)
 
 // ---- composer (Stage 8.7a, D427): its box, Send and Stop, the notice line and the Esc hint are web/features/composer;

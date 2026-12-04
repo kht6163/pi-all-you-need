@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, uiCode, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -125,8 +125,9 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(seg).toContain('role="radiogroup"');
     // (its four radios - recent, projects, priority, archived - are React since Stage 8.5d: tests/web-sidebar.test.tsx)
     expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["priority", "priority.tab"], ["archived", "sidebar.archived"]];');
-    for (const id of ["new", "new-pick", "proj-chip", "proj-chip-name", "picker"]) expect(html).toContain(`id="${id}"`); // (the settings tab and pane: the React dialog's since Stage 8.7g)
-    expect(html.indexOf('id="proj-chip"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
+    for (const id of ["new", "new-pick", "proj-chip-host", "picker"]) expect(html).toContain(`id="${id}"`); // (the settings tab and pane: the React dialog's since Stage 8.7g)
+    for (const id of ["proj-chip", "proj-chip-name"]) expect(topbarSource()).toContain(`id="${id}"`); // (web/features/topbar since Stage 8.7j)
+    expect(html.indexOf('id="proj-chip-host"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
     // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
     for (const sym of ["i-folder", "i-folder-plus", "i-home", "i-hard-drive", "i-corner-left-up", "i-link"]) expect((html.match(new RegExp(`id="${sym}"`, "g")) ?? []).length).toBe(1);

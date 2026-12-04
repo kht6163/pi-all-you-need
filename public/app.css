@@ -580,7 +580,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   .topbar{ flex-wrap:wrap; row-gap:0; height:auto; min-height:calc(var(--topbar) + env(safe-area-inset-top));
     padding-top:calc(env(safe-area-inset-top) + var(--s-1)); padding-bottom:var(--s-1); }
   .topbar::after{ content:""; flex-basis:100%; order:-1; }
-  .topbar > :is(#menu, #proj-chip, .title, .status-pill, #new-top){ order:-2; }
+  .topbar > :is(#menu, .title, .status-pill, #new-top), #proj-chip-host > #proj-chip{ order:-2; } /* (the chip's host: display contents, Stage 8.7j) */
   .only-mobile{ display:inline-grid; }
   .hide-mobile{ display:none; }
   .status-pill{ border:0; padding:4px 6px; }
@@ -638,7 +638,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   /* (Stage 5.8w, D318; user's decision) the top bar is one row: its first row's parts only (the menu, the project, the
      title, the state, +); the row below it (the meter, Changes, PiP, the work and schedule chips, the pills) waits until
      the keyboard goes down: each has another way in (the session menu, the launcher, Alt+A, /compact) */
-  .topbar::after, .topbar > :not(:is(#menu, #proj-chip, .title, .status-pill, #new-top, .home-menu)){ display:none; }
+  .topbar::after, .topbar > :not(:is(#menu, #proj-chip-host, .title, .status-pill, #new-top, .home-menu)){ display:none; }
   /* (Stage 7.3b, D382) the drawer's search with the keyboard up (app.js .side-search: its focus, kept after a tap in the
      drawer until the keyboard is down): the head (the brand, Running now, close), the view tabs and the foot (settings)
      wait, New session and the search stay; the list has the room (360 x 320: 65 px and no row whole before, now about

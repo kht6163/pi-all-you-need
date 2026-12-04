@@ -17,7 +17,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -100,7 +100,8 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
   test("index.html: the branch icon, the hidden Remove worktree item, the header pill", () => {
     expect(html).toContain('<symbol id="i-git-branch"');
     // (the session menu's entry: an App.on("sessionMenu", ...) line, Stage 3.0o; app.js test below)
-    expect(html).toMatch(/<span id="wt-pill" class="pill wt-pill" hidden>.*<span id="wt-branch" class="wt-branch"><\/span><\/span>/);
+    expect(html).toContain('<span id="tb-pills" class="host-part"></span>'); // (the pill: web/features/topbar since Stage 8.7j)
+    expect(topbarSource()).toMatch(/<span id="wt-pill" className=\{cls\} hidden=\{!p\}[^]*<span id="wt-branch" className="wt-branch">\{p \? p\.text : ""\}<\/span>/);
     expect(css).toContain(".wt-pill{");
     expect(css).toContain(".s-wt{");
     expect(css).not.toMatch(/\.wt-branch\{ display:none/); // the branch shows on phones too (a title is not reachable by touch)
@@ -117,9 +118,11 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(checked))']) expect(fnBody(app, "worktreeItem")).toContain(x); // (the fork menu's)
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
     // (Stage 8.5g: the menu item only with a worktree and removeWorktree are web/features/menus', tests/web-menus.test.tsx)
-    const hdr = fnBody(app, "syncHeader");
-    expect(hdr.indexOf("syncWorktreePill(entry, current ? lastState : null)")).toBeLessThan(hdr.indexOf("if (!current) return;")); // hidden with no session open
-    expect(fnBody(app, "syncWorktreePill")).toContain("pill.hidden = !b;"); // (Stage 2.5b: the branch of every session, tests/branch.test.ts)
+    // (Stage 8.7j) the header's pill: web/core/topbar.ts (hidden with no session open; behaviour: tests/web-topbar.test.tsx)
+    expect(fnBody(app, "syncHeader")).toContain("TOPBAR.sync(state);");
+    const top = topbarSource();
+    expect(top).toContain("pill: pill(entry, last)");
+    expect(fnBody(top, "pill")).toContain("if (!cur) return null;");
   });
 
   test("error texts and keys in every locale", () => {
@@ -139,10 +142,13 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     // (tookSession, newSession, event worktree and the send's notice: web/features/new-session since Stage 8.5l,
     // tests/web-new-session.test.ts)
     expect(fnBody(app, "ensureSession")).toContain("if (!tookSession(r, pid)) throw");
-    const pill = fnBody(app, "syncWorktreePill");
-    for (const x of ['t("worktree.preparing")', 'pill.classList.toggle("preparing", preparing);', "busyMark(pill, preparing);"]) expect(pill).toContain(x);
+    // (Stage 8.7j) the pill: web/core/topbar.ts pill, drawn by web/features/topbar (its class and aria-busy)
+    const top = topbarSource(), pill = fnBody(top, "pill");
+    for (const x of ['env.t("worktree.preparing")', "preparing: true"]) expect(pill).toContain(x);
+    for (const x of ['p && p.preparing ? "preparing" : ""', 'aria-busy={p && p.preparing ? "true" : undefined}']) expect(top).toContain(x);
     expect(fnBody(app, "sessionUsable")).toContain("if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id);");
-    expect(app).toContain('const branchPickable = () => !!current && !$("wt-pill").hidden && !$("wt-pill").classList.contains("preparing");');
+    expect(publicSource("app.d/branch.js")).toContain("const branchPickable = () => TOPBAR.branchPickable();");
+    expect(top).toContain("return !!env.current() && !!p && !p.preparing;");
     expect(missingKeys(["worktree.preparing", "worktree.preparingTitle", "worktree.sendWaits", "worktree.prepareFailed"])).toEqual([]);
     expect(withLocale("en", () => I18N.t("worktree.prepareFailed", { error: "x" }))).toBe("Could not make the session's folder, so the session was deleted: x");
     expect(cssSource()).toContain(".wt-pill[aria-busy=true] > .i{");

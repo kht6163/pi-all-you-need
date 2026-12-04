@@ -111,7 +111,7 @@ describe("the page", () => {
     const calls: any[] = [];
     const entry = (current: string, s: any) => {
       let item: any;
-      new Function("current", "shownRow", "renameInRow", "$", `return ${menuEntry(app, "sessionMenu", "rename")};`)(current, shownRow, (x: any, r: any) => calls.push(["row", x.id, r]), () => ({ onclick: () => calls.push(["title"]) }))({ item: (i: any) => { item = i; } }, s);
+      new Function("current", "shownRow", "renameInRow", "editHeaderTitle", `return ${menuEntry(app, "sessionMenu", "rename")};`)(current, shownRow, (x: any, r: any) => calls.push(["row", x.id, r]), () => calls.push(["title"]))({ item: (i: any) => { item = i; } }, s);
       return item;
     };
     // a sidebar row's ⋯ (not rowless): always there, renames in that row

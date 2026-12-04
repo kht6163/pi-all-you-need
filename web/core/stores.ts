@@ -31,6 +31,30 @@ export type UiState = {
   appearance: Record<string, string>;
   /** (Stage 8.7i) A phone's sidebar drawer is open (web/features/frame/drawer.ts setDrawer). */
   drawer: boolean;
+  /** (Stage 8.7j) The last overlay occasion (App.closeOverlays: "login", "hashchange", "open:<what>", ...) and its count:
+   *  a React layer closes on one it names (web/core/layers.ts useOccasion). */
+  occasion: { name: string; n: number };
+};
+
+/**
+ * (Stage 8.7j) The top bar (web/core/topbar.ts has the actions; web/features/topbar draws it): the status word, the
+ * open session's title and its tooltip, the project chip, the archived and branch pills.
+ */
+export type TopbarState = {
+  /** The status word's dictionary key and whether its dot pulses (working, compacting). */
+  status: { key: string; working: boolean };
+  /** The open session's title (null: none open, "New session"). */
+  title: string | null;
+  tip: string;
+  /** A session is open (the title button renames it). */
+  canRename: boolean;
+  /** Its title is being edited (app.js's #title-input shows; the title button hides). */
+  editing: boolean;
+  archived: boolean;
+  /** The branch pill (null: hidden). */
+  pill: { text: string; title: string; detached: boolean; preparing: boolean } | null;
+  /** The project chip (null: hidden). */
+  chip: { pid: string; name: string; color: string; label: string; title: string; warn: boolean } | null;
 };
 
 /**
@@ -153,12 +177,12 @@ export type MentionPop = {
   list: { loading: boolean; failed: boolean; truncated: boolean; has: boolean };
 };
 
-export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState>; composer: StoreApi<ComposerState> };
+export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState>; composer: StoreApi<ComposerState>; topbar: StoreApi<TopbarState> };
 
 export const meInitial = (): MeState => ({ me: null });
 export const uiInitial = (): UiState => ({
   page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false,
-  themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false,
+  themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false, occasion: { name: "", n: 0 },
 });
 export const listInitial = (): ListState => ({
   sessions: [], more: undefined, loaded: false, archived: [], archivedMore: undefined,
@@ -178,6 +202,10 @@ export const composerInitial = (): ComposerState => ({
   notice: { msg: "", action: null }, escHint: "", atts: [], mention: null,
 });
 
+export const topbarInitial = (): TopbarState => ({
+  status: { key: "status.idle", working: false }, title: null, tip: "", canRename: false, editing: false, archived: false, pill: null, chip: null,
+});
+
 /** A fresh set of stores (the page has one; a test makes its own). */
 export function createStores(): Stores {
   return {
@@ -186,6 +214,7 @@ export function createStores(): Stores {
     list: createStore<ListState>(() => listInitial()),
     session: createStore<SessionState>(() => sessionInitial()),
     composer: createStore<ComposerState>(() => composerInitial()),
+    topbar: createStore<TopbarState>(() => topbarInitial()),
   };
 }
 

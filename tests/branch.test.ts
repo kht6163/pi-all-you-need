@@ -14,7 +14,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { pollState, sseState } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, htmlSource, loadLib, publicSource, serverSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, publicSource, serverSource, topbarSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -186,16 +186,18 @@ describe("PiaynLib.branchPill and the header wiring", () => {
     });
   });
   test("app.js / index.html / css: one pill for every session, fed by the state", () => {
-    const app = appSource();
-    expect(app).toContain("syncWorktreePill(entry, current ? lastState : null)");
-    expect(app).toContain("window.PiaynLib.branchPill(state, wt)");
-    expect(app).toContain('pill.classList.toggle("detached"');
+    // (Stage 8.7j) the pill's data: web/core/topbar.ts (from syncHeader: list refreshes and states), drawn by web/features/topbar
+    const app = appSource(), top = topbarSource();
+    expect(app).toContain("function syncHeader(state) { TOPBAR.sync(state); }");
+    expect(top).toContain("pill: pill(entry, last)");
+    expect(top).toContain("lib().branchPill(state, wt)");
+    expect(top).toContain('p && p.detached ? "detached" : ""');
     // /state and the hub's first state wait for the head at most HEAD_WAIT_MS (src/branch.ts headWithin)
     const server = serverSource();
     expect(server).toContain("await headWithin(headFor(conv))");
     expect(server).toContain("await headWithin(firstHead)");
     expect(server).not.toMatch(/branchField\(await headFor/);
-    expect(htmlSource()).toMatch(/<span id="wt-pill" class="pill wt-pill" hidden>/);
+    expect(top).toContain('<span id="wt-pill" className={cls} hidden={!p}');
     expect(cssSource()).toContain(".wt-pill.detached .wt-branch{");
     for (const l of I18N_LOCALES) {
       const src = publicSource(`i18n/${l}.js`);

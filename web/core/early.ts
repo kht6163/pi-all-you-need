@@ -11,6 +11,8 @@ export { pageDeviceCache } from "./device-cache.ts";
 export { pageComposer } from "./composer.ts";
 // (Stage 8.7b) the drafts' attachments over the `composer` store (app.js makes them: the send, a paste, PiP's images)
 export { pageAttachments } from "./attachments.ts";
+// (Stage 8.7j) the top bar's data: app.js makes the page's one while it loads (its status word is set then)
+export { pageTopbar } from "./topbar.ts";
 // (Stage 8.7i) this browser's display choices: app.js applies the saved ones while it loads (prefsInit); Settings > General
 // sets them through app.d/bridge.js's legacy names (setTheme …)
 export { prefsInit, setTheme, setShowThinking, setFoldActivity, setAppearance } from "./prefs.ts";
