@@ -96,7 +96,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
     expect(out.get("app.js")!.text).toContain("// piayn web UI");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toStartWith("static: app.js served as written (not minified: ");
-    expect(out.get("i18n.js")!.text.startsWith('"use strict";')).toBe(true); // the others still are
+    expect(out.get("i18n/ko.js")!.text.startsWith('"use strict";')).toBe(true); // the others still are
     expect(MINIFY_MARK).toBe(`min1 ${Bun.version}\0`);
     const b = Buffer.from("x");
     expect(assetHash("a.js", b)).not.toBe(assetHash("a.css", b));
@@ -105,7 +105,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
   test("the first request: its headers at once, its body when printed; requests meanwhile share the printing; a HEAD and a 304 wait for nothing", async () => {
     const serve = loadStatic(join(ROOT, "public"));
     const page = await serve(req("/"), "/")!.text();
-    const url = /\/assets\/i18n\.[0-9a-f]{12}\.js/.exec(page)![0];
+    const url = /\/assets\/theme\.[0-9a-f]{12}\.js/.exec(page)![0];
     const head = serve(req(url, {}, "HEAD"), url)!;
     expect([head.status, head.body]).toEqual([200, null]);
     const etag = head.headers.get("etag")!;
@@ -113,7 +113,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
     const a = serve(req(url), url)!, b = serve(req(url), url)!, gz = serve(req(url, { "accept-encoding": "gzip" }), url)!;
     for (const r of [a, b, gz]) expect([r.status, r.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
     const [ta, tb] = [await a.text(), await b.text()];
-    expect(ta).toBe(await minifyScript(publicSource("i18n.js")));
+    expect(ta).toBe(await minifyScript(publicSource("theme.js")));
     expect(tb).toBe(ta);
     expect(Bun.gunzipSync(new Uint8Array(await gz.arrayBuffer())).length).toBe(Buffer.byteLength(ta));
     // printed: a later answer carries it whole

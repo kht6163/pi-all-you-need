@@ -13,7 +13,7 @@ import { ROOT } from "./helpers/env.ts";
 import { cssSource, htmlSource, loadLib, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 /** (Stage 8.4b) Running now is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
 const frag = ["index.ts", "store.ts", "Host.tsx", "Body.tsx", "Sessions.tsx"].map((f) => readFileSync(join(ROOT, "web/features/running", f), "utf8")).join("\n");

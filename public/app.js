@@ -3,7 +3,7 @@
 "use strict";
 // The page's head (Stage 8.8e, D429): web/core/page-head.ts (lib.js) makes the back stack (Back closes the newest layer,
 // popstate before hashchange), the hub App (hooks, overlays, slash commands, aux streams), the SSE hub and the helpers;
-// this script and app.d read them by their bare names. $: an element by id; I18N, t: public/i18n.js; root: <html>.
+// this script and app.d read them by their bare names. $: an element by id; I18N, t: web/core/i18n.ts (lib.js makes it); root: <html>.
 // What it calls here (functions declared below) runs only once the page does.
 const { $, I18N, t, root, backStack, App, hub, api, loggedOut, el, icon, uuid, sheetOpener, focusBack } = window.PiaynLib.pageHead({
   current: () => current, resume: (id) => DC.stream(id), render: (s) => render(s), setStatus: (key, working) => setStatus(key, working),

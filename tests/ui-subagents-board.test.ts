@@ -11,7 +11,7 @@ import { ROOT } from "./helpers/env.ts";
 import { cssSource, missingKeys, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 /** (Stage 8.4b) the board is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
 const frag = ["store.ts", "Board.tsx"].map((f) => readFileSync(join(ROOT, "web/features/running", f), "utf8")).join("\n");

@@ -14,6 +14,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 import { runLibOn, webLibFiles } from "./helpers/web-lib.ts";
+import { installI18n } from "../web/core/i18n.ts";
 
 const UI = loadLib();
 const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
@@ -28,7 +29,8 @@ const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", n
 function freshLib(locale = "") {
   const root: any = locale ? { navigator: { languages: [locale] } } : {};
   if (locale) {
-    for (const f of [...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js"]) new Function("window", publicSource(f))(root);
+    for (const f of I18N_LOCALES.map((l) => `i18n/${l}.js`)) new Function("window", publicSource(f))(root);
+    installI18n(root);
     expect(root.PiaynI18n.init()).toBe(locale);
   }
   runLibOn(root, "root.inner = { REQUEST_ERRORS, UPLOAD_ERRORS, registerCommand, registerErrors, registerSettingsTab, registerShortcut };");

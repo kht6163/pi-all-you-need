@@ -12,7 +12,7 @@ import { ROOT } from "./helpers/env.ts";
 import { appSource, headSource, between, cssSource, fnBody, hookFns, hooks, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, uiSources, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 

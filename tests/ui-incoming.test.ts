@@ -11,7 +11,7 @@ import { appSource, cssSource, fnBody, hooks, loadLib, menuEntries, menuEntry, m
 import { I18N_LOCALES } from "../src/static.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 const app = appSource();

@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, state, wave: 1, dependsOn: [], attempt: 1, ...extra });
 const run = (nodes: any[], extra: Record<string, unknown> = {}) => UI.workflowRuns({ workflows: [{ id: "wf1", status: "running", waves: { total: 4, current: 2 }, nodes, ...extra }] })[0];

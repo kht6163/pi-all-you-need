@@ -55,7 +55,7 @@ export async function webEnv() {
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
-  require(join(ROOT, "public", "i18n.js"));
+  require("./i18n.ts");
   // (Stage 8.2a, D417) the page's lib (window.PiaynLib, read by web/core/globals.ts pageLib), as lib.js gives the page
   const lib = (await import("../../web/lib/index.ts")).PiaynLib;
   (globalThis as any).PiaynLib = lib;

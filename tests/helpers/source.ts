@@ -59,7 +59,7 @@ export function missingKeys(keys: readonly string[]): string[] {
  */
 export function withLocale<T>(loc: string, f: () => T): T {
   const I18N = (globalThis as any).PiaynI18n;
-  if (!I18N) throw new Error("withLocale: load public/i18n.js (and its dictionaries) first");
+  if (!I18N) throw new Error("withLocale: load tests/helpers/i18n.ts (and the dictionaries) first");
   const prev = I18N.locale();
   if (!I18N.setLocale(loc, { persist: false })) throw new Error(`withLocale: no locale ${loc}`);
   try {

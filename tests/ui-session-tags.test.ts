@@ -14,7 +14,7 @@ import { normalizeTags } from "../src/session-tags.ts";
 import { appSource, between, cssSource, fnBody, htmlSource, loadLib, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const dicts = (globalThis as any).PiaynLocales as Record<string, Record<string, string>>;
 const UI = loadLib();

@@ -10,7 +10,7 @@ import { fakeDoc } from "./helpers/fakedom.ts";
 import { appSource, fnBody, htmlSource, loadLib, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 const app = appSource();

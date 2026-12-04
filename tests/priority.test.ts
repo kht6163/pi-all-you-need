@@ -19,7 +19,7 @@ import { cssFile, loadLib, publicSource, withLocale } from "./helpers/source.ts"
 cleanEnv();
 const tmp = tmpHome("piayn-priority-");
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 
 describe("pure parts", () => {
   test("lastRunFailure (4.7l: pi.live.runFailure): why (masked, cut); not a stop, a reset, nothing to answer, a resent limit, a run going", () => {

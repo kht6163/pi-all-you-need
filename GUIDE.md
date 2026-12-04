@@ -1125,8 +1125,11 @@ The `codemode` tool is pi-durable's code mode extension (`@earendil-works/pi-dur
 Plain HTML/CSS/JS in `public/` (no build step, no framework, no external CDN or fonts; CSP stays `'self'` with no inline
 script or style). Multilingual UI: Korean (the source text), English, Japanese and Simplified Chinese, all four complete (see
 **Language** below). `index.html` loads `theme.js`
-(applies the saved theme before first paint), the dictionaries `i18n/<locale>.js`, the runtime `i18n.js`, `lib.js`
-(pure helpers, unit-tested under bun with a tiny fake DOM) and `app.js`; all are content-hashed `immutable` assets.
+(applies the saved theme before first paint), the page's language's dictionary, `lib.js` (pure helpers, unit-tested under
+bun with a tiny fake DOM, and the i18n runtime `web/core/i18n.ts`) and `app.js`; all are content-hashed `immutable`
+assets. With the web build each dictionary is served in two parts: the keys the first screen's code names (on the page)
+and the rest (fetched when the page is idle; a lazy part waits for it; a language picked switches once both its parts
+have come).
 `app.js` may have a fragment directory, `public/app.d/*.js`: the server serves the file with its fragments appended (sorted by the bytes of their names) as one
 asset under the same `{{APP_JS}}`-style placeholder, hash, ETag and compression; with no fragments the asset is the file
 as is. The stylesheet is the web build's (`web/styles/tokens.css`, `base.css`, `shell.css`, then each
@@ -1650,14 +1653,13 @@ To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
 
 1. Copy `public/i18n/en.js` to `public/i18n/fr.js`, change `.en =` / `["en"]` to `["fr"]`, set `lang.name` and
    translate the values.
-2. Add `"fr"` to `LOCALES` and to `normalize()` in `public/i18n.js`, to `I18N_LOCALES` in `src/static.ts`, and add
-   `<script src="{{I18N_FR_JS}}" defer></script>` before `{{I18N_JS}}` in `public/index.html` (the placeholder is the
-   path upper-cased with every other character as `_`: `i18n/zh-CN.js` → `{{I18N_ZH_CN_JS}}`).
+2. Add `"fr"` to `LOCALES`, `NAMES` and `normalize()` in `web/core/i18n.ts` and to `I18N_LOCALES` in `src/web-build.ts`
+   (the page names every language's dictionary by itself).
 3. Run `bun test tests/unit-ui-lib.test.ts`: the tests load every locale of `I18N_LOCALES`, check that the two lists agree,
    that the new dictionary has exactly ko's keys (as a set), the same sections with the same keys, no key written twice,
-   the same placeholders and an `other` form in every plural, and that `index.html` loads it in order. Run
-   `bun test tests/ui-sources.test.ts` too: it fails while `public/i18n/fr.js` is on disk but missing from
-   `I18N_LOCALES`, or while `index.html` does not load it (exactly once, before `{{I18N_JS}}`).
+   the same placeholders and an `other` form in every plural. Run `bun test tests/ui-sources.test.ts` and
+   `bun test tests/web-i18n-split.test.ts` too: the first fails while `public/i18n/fr.js` is on disk but missing from
+   `I18N_LOCALES`, the second checks its two parts.
 
 ## Agents, automation and extensions
 

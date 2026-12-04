@@ -1,8 +1,9 @@
 // Static files: content-hashed JS/CSS (immutable; index.html names them by {{NAME_EXT}} placeholders, e.g. {{APP_JS}},
 // {{I18N_ZH_CN_JS}} for i18n/zh-CN.js: every non-alphanumeric character becomes "_"), index.html (no-cache; one page
 // per language, carrying that language's dictionary only, picked by the piayn-lang cookie or Accept-Language: Stage
-// 5.7t3, D309, pageLocale; Vary: Cookie, Accept-Language too), favicon, manifest.webmanifest (no-cache). Strong ETags
-// (each page its own) + 304. br (preferred)
+// 5.7t3, D309, pageLocale; Vary: Cookie, Accept-Language too; Stage 8.8n, D432: with a web build the dictionary's
+// first part, the bundle's dict-<l>-<hash>.js, on {{I18N_DICT}}; every part's URL on {{I18N_META}}), favicon,
+// manifest.webmanifest (no-cache). Strong ETags (each page its own) + 304. br (preferred)
 // or gzip for JS/CSS and index.html (Stage 5.3l: a static template, one of four fixed pages, nothing secret or
 // from the request in it, so no BREACH-like guessing; 79 KB, 17.5 KB gzipped) — never SSE or API responses; Vary:
 // Accept-Encoding on everything compressible. Note: browsers advertise br only over https, so plain-http clients get gzip.
@@ -15,7 +16,7 @@
 // assetBody). No fragments: the asset is the file's bytes. (Stage 8.8l, D432) The stylesheet is the web build's
 // (web/styles/ and web/features/<f>/<f>.css, src/web-build.ts (3)): index.html's {{WEB_CSS}} line links its first file
 // in the head (the line is empty without a build); public/app.css and css.d/ are gone.
-// Every script asset (STATIC_ASSETS' .js: app.js and lib.js with their fragments, theme.js, i18n.js, the dictionaries)
+// Every script asset (STATIC_ASSETS' .js: app.js and lib.js with their fragments, theme.js, the whole dictionaries)
 // is served without its whitespace and comments (Stage 5.7t1, D308; minifyScript): names kept, the same program. Made
 // on its first request, off the request path (Bun.Transpiler's async transform, app.js about 30 ms), then kept, like the
 // compressed forms; a script it cannot make so is served as written.
@@ -35,7 +36,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import { errLine } from "./mask.ts";
-import { iconsFile, type WebBundle, type WebFile } from "./web-build.ts";
+import { I18N_LOCALES, iconsFile, type WebBundle, type WebFile } from "./web-build.ts";
 
 type Asset = Gzipped & { zip?: boolean; br?: Uint8Array; brMaking?: boolean; etag: string; type: string; cache: string };
 /**
@@ -114,18 +115,18 @@ const SECURITY_HEADERS = {
   "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 export { SECURITY_HEADERS };
-/** Locales of the web UI (public/i18n/<locale>.js); ko is the source dictionary. Same list as public/i18n.js LOCALES. */
-export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
+/** Locales of the web UI (public/i18n/<locale>.js); ko is the source dictionary. Same list as web/core/i18n.ts LOCALES. */
+export { I18N_LOCALES };
 export type I18nLocale = (typeof I18N_LOCALES)[number];
-/** One locale for a BCP 47 tag, as public/i18n.js normalize ("ko-KR" -> "ko", "zh-TW" -> "zh-CN"), or "" (Stage 5.7t3). */
+/** One locale for a BCP 47 tag, as web/core/i18n.ts normalize ("ko-KR" -> "ko", "zh-TW" -> "zh-CN"), or "" (Stage 5.7t3). */
 export function normalizeLocale(tag: string): I18nLocale | "" {
   const base = String(tag || "").trim().toLowerCase().split(/[-_]/)[0];
   return base === "ko" || base === "en" || base === "ja" ? base : base === "zh" ? "zh-CN" : "";
 }
 /**
- * The language of the page (Stage 5.7t3, D309): the piayn-lang cookie when it names one (public/i18n.js writes it on a
+ * The language of the page (Stage 5.7t3, D309): the piayn-lang cookie when it names one (web/core/i18n.ts writes it on a
  * pick and at load), else the first of the Accept-Language tags by q (a q of 0, a bad one and "*" skipped; the first 32
- * tags) that maps to one, else ko. The page then carries that dictionary only; public/i18n.js fetches another one when
+ * tags) that maps to one, else ko. The page then carries that dictionary only; web/core/i18n.ts fetches another one when
  * it is wanted.
  */
 export function pageLocale(cookie: string | null, acceptLanguage: string | null): I18nLocale {
@@ -149,7 +150,7 @@ export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").
  * new asset is linted without editing a test's list. A JS/CSS file under public/ that is neither one of these nor a
  * fragment of one fails tests/ui-sources.test.ts.
  */
-export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
+export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
 
 /**
  * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
@@ -203,6 +204,8 @@ export const WEB_MODULES = "{{WEB_MODULES}}";
 export const WEB_CSS = "{{WEB_CSS}}";
 /** The URL of a web build file. */
 export const webUrl = (name: string) => `/assets/web/${name}`;
+/** (Stage 8.8n) index.html's lines for the page's dictionary script and for every dictionary part's URL. */
+export const I18N_DICT = "{{I18N_DICT}}", I18N_META = "{{I18N_META}}";
 /** index.html's placeholder for the icons' sprite URL (Stage 8.8h). */
 export const ICONS_SVG = "{{ICONS_SVG}}";
 const SVG = "image/svg+xml";
@@ -253,17 +256,14 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
   if (!page.includes(WEB_CSS)) throw new Error(`public/index.html: no ${WEB_CSS} line`);
   const template = page.replace(`${WEB_MODULES}\n`, webTags ? `${webTags}\n` : "").replaceAll(WEB_MODULES, webTags)
     .replace(`${WEB_CSS}\n`, cssTag ? `${cssTag}\n` : "").replaceAll(WEB_CSS, cssTag);
-  // (Stage 5.7t3, D309) one page per language: the template's dictionary tags but that language's taken out (each
-  // dictionary stays named on i18n.js's tag, data-<locale>, for a later pick); pageLocale picks one per request
+  // (Stage 5.7t3, D309) one page per language: that language's dictionary script only (Stage 8.8n, D432: with a web
+  // build its first part), every part named on the meta (data-<locale>, data-<locale>-rest) for a later pick and the rest
+  const dictUrl = (l: I18nLocale) => (web?.dict ? webUrl(web.dict[l]!.first) : hashed[`i18n/${l}.js`]!);
+  const meta = `<meta id="i18n" ${I18N_LOCALES.map((l) => `data-${l.toLowerCase()}="${dictUrl(l)}"${web?.dict ? ` data-${l.toLowerCase()}-rest="${webUrl(web.dict[l]!.rest)}"` : ""}`).join(" ")}>`;
+  for (const m of [I18N_DICT, I18N_META]) if (!template.includes(`${m}\n`)) throw new Error(`public/index.html: no ${m} line`);
   const pages = new Map<I18nLocale, Asset>();
   for (const l of I18N_LOCALES) {
-    let html = template;
-    for (const o of I18N_LOCALES) {
-      const tag = `<script src="{{${placeholder(`i18n/${o}.js`)}}}" defer></script>\n`;
-      if (!html.includes(tag)) throw new Error(`public/index.html: no ${tag.trim()}`);
-      if (o !== l) html = html.replace(tag, "");
-    }
-    // (Stage 5.7t2) every place: a dictionary is named by its script tag and on i18n.js's tag
+    let html = template.replace(I18N_DICT, `<script src="${dictUrl(l)}" defer></script>`).replace(I18N_META, meta);
     for (const [name, url] of Object.entries(hashed)) html = html.replaceAll(`{{${placeholder(name)}}}`, url);
     html = html.replaceAll(ICONS_SVG, iconsUrl);
     const left = /\{\{[A-Z0-9_]+\}\}/.exec(html);

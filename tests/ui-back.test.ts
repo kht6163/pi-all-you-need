@@ -11,7 +11,7 @@ import { appSource, fnBody, headSource, htmlSource, loadLib, missingFrom, overla
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 
 /** A browser history in miniature: pushState drops the forward entries, go(n) lands later (run()) with a popstate. */

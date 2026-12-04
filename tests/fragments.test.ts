@@ -74,7 +74,7 @@ describe("serving (src/static.ts)", () => {
     symlinkSync(join(dir, "no-such-file"), join(dir, "app.d", "y.js")); // a dangling link
     symlinkSync(join(dir, "app.d", "9-y.js"), join(dir, "app.d", "9-z.js")); // a link to a file: read
     expect(fragmentFiles(dir, "app.js")).toEqual(["app.d/10-x.js", "app.d/9-y.js", "app.d/9-z.js", "app.d/B.js", "app.d/a.js"]);
-    for (const name of ["lib.js", "theme.js", "i18n.js", "i18n/ko.js", "index.html"]) expect(fragmentFiles(dir, name)).toEqual([]); // no fragment directory
+    for (const name of ["lib.js", "theme.js", "i18n/ko.js", "index.html"]) expect(fragmentFiles(dir, name)).toEqual([]); // no fragment directory
     const base = readFileSync(join(dir, "app.js"));
     const want = base.toString("utf8") + ";\n// 10-x, no newline at the end\n;\n// 9-y\n;\n// 9-y\n;\n// B (uppercase sorts first)\n;\n// a\n";
     expect(assetBody(dir, "app.js").toString("utf8")).toBe(want);
@@ -182,8 +182,7 @@ function problems(units: Unit[], parse: (src: string) => unknown = (src) => new 
 describe("guards", () => {
   test("public/: the page's scripts and their fragments parse, no top-level name twice (lib.js: web/lib, Stage 8.1g)", () => {
     const units = pageUnits();
-    expect(units.map((u) => u.name)).toEqual(["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js",
-      "app.js", ...fragmentFiles(PUBLIC, "app.js")]);
+    expect(units.map((u) => u.name)).toEqual(["theme.js", "app.js", ...fragmentFiles(PUBLIC, "app.js")]); // (the dictionaries: {{I18N_DICT}}, not a tag of the template)
     expect(problems(units)).toEqual([]);
     // the served (concatenated) app.js parses on its own too
     expect(() => new Function(appSource())).not.toThrow();

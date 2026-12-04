@@ -10,7 +10,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, fnBody, headSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 

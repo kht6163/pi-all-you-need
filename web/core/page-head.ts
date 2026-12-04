@@ -95,7 +95,7 @@ export function pageApi(showLogin: () => void) {
 
 function makeHead(env: PageHeadEnv) {
   const L = lib();
-  // UI texts: public/i18n.js (t(key, params), the active locale) with the dictionaries in public/i18n/*.js.
+  // UI texts: web/core/i18n.ts's window.PiaynI18n (t(key, params), the active locale) with the dictionaries in public/i18n/*.js.
   const I18N = g().PiaynI18n;
   const t = I18N.t;
   const root = document.documentElement;

@@ -13,7 +13,7 @@ let root: any = typeof window !== "undefined" ? window : globalThis;
 export type LibRoot = { PiaynI18n?: any; PiaynLib?: any };
 /** The exports (globalThis.PiaynLib), filled by install. */
 const api: any = {};
-// UI texts come from the i18n runtime (public/i18n.js + public/i18n/*.js), looked up at call time so a language
+// UI texts come from the i18n runtime (web/core/i18n.ts, window.PiaynI18n + public/i18n/*.js), looked up at call time so a language
 // switch applies to everything built afterwards. Without the runtime (never in the page) a key shows as itself.
 const t = (key: string, params?: object): string => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 const I18N = () => root.PiaynI18n;

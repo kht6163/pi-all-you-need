@@ -14,7 +14,7 @@ import { ROOT } from "./helpers/env.ts";
 import { appSource, cssFile, cssSource, fnBody, headSource, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const app = appSource();
 /** The panel's own code (Stage 8.3a): web/features/pip and the rows it shares (web/ui/pip-rows.tsx, Stage 8.4a). */

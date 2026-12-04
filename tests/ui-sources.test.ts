@@ -38,22 +38,23 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
 
   test("index.html loads every script asset exactly once and the web build's first stylesheet in its head ({{WEB_CSS}}, Stage 8.8l); app.js last", () => {
     const scripts = pageScripts();
-    const js = STATIC_ASSETS.filter((n) => n.endsWith(".js"));
+    // (the dictionaries: one per page, src/static.ts's {{I18N_DICT}} line, Stage 5.7t3 / 8.8n)
+    const js = STATIC_ASSETS.filter((n) => n.endsWith(".js") && !I18N_LOCALES.some((l) => n === `i18n/${l}.js`));
     expect([...scripts].sort()).toEqual([...js].sort()); // each once (a repeated or missing one differs)
     expect(scripts[0]).toBe("theme.js");
     expect(scripts.at(-1)).toBe("app.js");
-    // the dictionaries register before the runtime reads them, the runtime before lib.js / app.js look texts up
+    // the dictionary registers before lib.js's runtime (web/core/i18n.ts) reads it, lib.js before app.js looks texts up
     const at = (n: string) => scripts.indexOf(n);
-    for (const l of I18N_LOCALES) expect([l, at(`i18n/${l}.js`) < at("i18n.js")]).toEqual([l, true]);
-    expect(at("i18n.js") < at("lib.js") && at("lib.js") < at("app.js")).toBe(true);
     const html = htmlSource();
+    expect([html.indexOf("{{I18N_DICT}}\n") > 0, html.indexOf("{{I18N_DICT}}") < html.indexOf('<script src="{{LIB_JS}}"'), html.indexOf("{{I18N_META}}\n") > 0 && html.indexOf("{{I18N_META}}") < html.indexOf("</head>")]).toEqual([true, true, true]);
+    expect(at("lib.js") < at("app.js")).toBe(true);
     expect([html.includes('rel="stylesheet"'), html.indexOf("{{WEB_CSS}}") > 0, html.indexOf("{{WEB_CSS}}") < html.indexOf("</head>")]).toEqual([false, true, true]);
     expect(STATIC_ASSETS.filter((n) => !n.endsWith(".js"))).toEqual([]);
     // the lists the lints use: every asset, the stylesheet (web.css: tests/helpers/source.ts cssSource) and index.html;
     // uiCode leaves only the dictionaries out
     expect(uiSources().map((s) => s.name)).toEqual([...STATIC_ASSETS, "web.css", "index.html"]);
     expect(uiCode().map((s) => s.name)).toEqual([...STATIC_ASSETS.filter((n) => !n.startsWith("i18n/")), "web.css", "index.html"]);
-    expect(uiScripts().map((s) => s.name)).toEqual(js);
+    expect(uiScripts().map((s) => s.name)).toEqual(STATIC_ASSETS.filter((n) => n.endsWith(".js")));
   });
 
   test("a new fragment is in the lists without editing them; a stray script, a fragment subdirectory and an unknown <script> are caught", () => {

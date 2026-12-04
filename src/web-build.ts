@@ -17,6 +17,14 @@
 //       1.4.3 puts a lazy chunk's imported CSS into the entry's CSS too. The page links `css.first` in its head
 //       (src/static.ts {{WEB_CSS}}); `css.features` names the file that holds each feature's rules (all `first`
 //       until Stage 8.8w's lazy CSS).
+//   (4) (Stage 8.8n, D432) the UI's dictionaries (public/i18n/<locale>.js, which stay the source: the tests read them)
+//       in two parts per language, dict-<l>-<hash>.js (the first part) and dict-<l>-rest-<hash>.js (the rest), classic
+//       scripts that add to globalThis.PiaynLocales[<l>] (dictParts). The first part holds the keys of the first
+//       screen's code (firstScreenKeys over the inputs of (1)'s entry with the chunks it imports statically and of (2)
+//       (web/lib's declarations that code reaches: libReach), public/app.js with app.d/ and index.html): every string literal that is a key, every key a template literal of
+//       that code makes (`x.${y}` -> x.<a name>, `x.${y}.z` -> x.<a name>.z), and DICT_FIRST (err.*: a request's error
+//       right after boot, wave 8.8 decision 3; think.hint.*; lang.name). The page names its language's first part
+//       (D309); the runtime fetches the rest when the page is idle, a lazy chunk waits for it (web/core/i18n.ts).
 //   (Stage 8.8b, D431) `extra` (the server's PIAYN_WEB_EXTRA, read once when it starts; tests only: the e2e's fixture
 //   feature tests/fixtures/web-feature) is one more feature folder, imported last; production builds have none.
 // The cache: <cache root>/<source hash>/ holds the built files, their .gz (9) and .br (11) and manifest.json; the cache
@@ -29,7 +37,7 @@
 // without its modules: the plain scripts still run). /api/me says which (`webBuild`).
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import type { BunPlugin } from "bun";
 import { errLine } from "./mask.ts";
@@ -37,14 +45,16 @@ import { errLine } from "./mask.ts";
 /** One built file: its name (hashed already: "main-h3zrq4e0.js"; "lib.js" for (2)), its bytes and compressed forms. */
 export type WebFile = { name: string; body: Uint8Array; gz?: Uint8Array; br?: Uint8Array };
 /** A bundle: the files, the entry, the chunks it imports statically (modulepreload), its stylesheets, (2) when built. */
-export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: WebCss; lib?: WebFile; icons?: WebFile };
+export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: WebCss; lib?: WebFile; icons?: WebFile; dict?: WebDict };
+/** (Stage 8.8n) Each language's dictionary parts: file names of the bundle's `files`. */
+export type WebDict = Record<string, { first: string; rest: string }>;
 /** (Stage 8.8l) The bundle's stylesheets: the page's first one (none without CSS sources) and, per feature folder with a <f>.css, the file holding its rules. */
 export type WebCss = { first?: string; features: Record<string, string> };
 /** What the server serves: the bundle (absent when none could be built or read), whether this source built, why not. */
 export type WebBuild = { ok: boolean; error?: string; bundle?: WebBundle; from: "cache" | "build" | "last" | "none"; ms: number; compressed: Promise<void>; older?: Map<string, string> };
 
 /** Changes when this file's output changes in a way the hash of its own bytes would not show (it is hashed too). */
-const BUILD_MARK = "web2";
+const BUILD_MARK = "web3";
 /** Cache folders kept (the newest by use). */
 export const KEEP = 3;
 /** How long a server waits for another process making the same folder, ms. */
@@ -92,7 +102,9 @@ export function webSourceHash(root: string, extra?: string): string {
   }
   h.update(readFileSync(import.meta.path)).update("\0");
   for (const f of ["bun.lock"]) if (existsSync(join(root, f))) h.update(f).update("\0").update(readFileSync(join(root, f))).update("\0");
-  for (const f of [...filesUnder(root, "web"), ...filesUnder(root, join("src", "shared"))]) {
+  // (Stage 8.8n) (4)'s sources: the dictionaries and the page's classic scripts and markup it scans for keys
+  const page = PAGE_SOURCES.filter((f) => existsSync(join(root, f)));
+  for (const f of [...filesUnder(root, "web"), ...filesUnder(root, join("src", "shared")), ...filesUnder(root, join("public", "i18n")), ...filesUnder(root, join("public", "app.d")), ...page]) {
     const b = readFileSync(join(root, f));
     h.update(`${f}\0${b.length}\0`).update(b);
   }
@@ -144,10 +156,19 @@ export function webPlugin(root: string, extra?: string): BunPlugin {
         loader: "js",
         contents: a.path === "features"
           ? [...featureEntries(root), ...(extraFile ? [extraFile] : [])].map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n"
-          : `import * as m from ${JSON.stringify(join(root, "web", "lib", "index.ts"))};\nglobalThis.PiaynLib = m.default ?? { ...m };\n` + earlyPart(root),
+          : i18nPart(root) + `import * as m from ${JSON.stringify(join(root, "web", "lib", "index.ts"))};\nglobalThis.PiaynLib = m.default ?? { ...m };\n` + earlyPart(root),
       }));
     },
   };
+}
+
+/**
+ * (Stage 8.8n, D432) The lib entry's first import when there is web/core/i18n-page.ts: the page's i18n runtime
+ * (window.PiaynI18n) is made before web/lib, app.js and the module bundle run.
+ */
+function i18nPart(root: string): string {
+  const f = join(root, "web", "core", "i18n-page.ts");
+  return existsSync(f) ? `import ${JSON.stringify(f)};\n` : "";
 }
 
 /**
@@ -157,6 +178,114 @@ export function webPlugin(root: string, extra?: string): BunPlugin {
 function earlyPart(root: string): string {
   const f = join(root, "web", "core", "early.ts");
   return existsSync(f) ? `import * as early from ${JSON.stringify(f)};\nObject.assign(globalThis.PiaynLib, early);\n` : "";
+}
+
+/** The web UI's locales (public/i18n/<locale>.js; ko is the source dictionary), in picker order (= web/core/i18n.ts LOCALES). */
+export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
+/** (Stage 8.8n) The page's own files (4) scans besides the builds' inputs: the vanilla app and the markup. */
+const PAGE_SOURCES = [join("public", "app.js"), join("public", "index.html")];
+/** (Stage 8.8n) Keys always in a dictionary's first part: request errors (wave 8.8 decision 3), the thinking hints, the language's own name. */
+export const DICT_FIRST = [/^err\./, /^think\.hint\./, /^lang\.name$/];
+/** Checkout `root`'s dictionary of locale `l` (public/i18n/<l>.js run on an object of its own), keys in file order. */
+export function readDict(root: string, l: string): Record<string, string> {
+  const r: { PiaynLocales?: Record<string, Record<string, string>> } = {};
+  new Function("window", readFileSync(join(root, "public", "i18n", `${l}.js`), "utf8"))(r);
+  const d = r.PiaynLocales?.[l];
+  if (!d) throw new Error(`public/i18n/${l}.js registers no dictionary ${l}`);
+  return d;
+}
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * (Stage 8.8n, D432) The keys of `keys` the code `sources` (their texts) names: a string literal ('k', "k", `k`)
+ * that is a key, and a template literal whose text before its first ${...} starts like a key ("x.") made into a
+ * pattern (each ${...} one name: letters, digits, "_", "-"), plus DICT_FIRST.
+ */
+export function firstScreenKeys(keys: Iterable<string>, sources: Iterable<string>): Set<string> {
+  const all = [...keys], known = new Set(all), out = new Set<string>(), made: RegExp[] = [...DICT_FIRST];
+  const seen = new Set<string>();
+  for (const src of sources) {
+    for (const m of src.matchAll(/["'`]([\w.-]+)["'`]/g)) if (known.has(m[1]!)) out.add(m[1]!);
+    for (const m of src.matchAll(/`((?:[\w.-]|\$\{[^`{}]*\})*\$\{[^`{}]*\}(?:[\w.-]|\$\{[^`{}]*\})*)`|`([\w.-]*)\$\{/g)) {
+      const parts = m[1] !== undefined ? m[1].split(/\$\{[^`{}]*\}/) : [m[2]!];
+      if (!/^[A-Za-z][\w-]*\./.test(parts[0]!)) continue;
+      // (a whole template: its pattern; one this cannot read to its end (a ${...} with braces): what starts like it)
+      const re = parts.map(escapeRe).join("[\\w-]+") + (m[1] !== undefined ? "$" : "");
+      if (!seen.has(re)) { seen.add(re); made.push(new RegExp(`^${re}`)); }
+    }
+  }
+  for (const k of all) if (!out.has(k) && made.some((r) => r.test(k))) out.add(k);
+  return out;
+}
+/** A dictionary part as a classic script: adds `entries` to globalThis.PiaynLocales[l]. */
+export function dictScript(l: string, entries: [string, string][]): string {
+  return `"use strict";(function(r){var L=r.PiaynLocales=r.PiaynLocales||{};L[${JSON.stringify(l)}]=Object.assign(L[${JSON.stringify(l)}]||{},${JSON.stringify(Object.fromEntries(entries))})})(typeof window!=="undefined"?window:globalThis);\n`;
+}
+/** The source files of `outputs` (a build's metafile outputs, by name) `names` (paths relative to the build's cwd), virtual modules and packages left out. */
+function inputsOf(outputs: Record<string, { inputs: Record<string, unknown> }>, names: Iterable<string>): string[] {
+  const out = new Set<string>();
+  for (const n of names) for (const i of Object.keys(outputs[n]?.inputs ?? {})) if (!i.includes(":") && !i.includes("node_modules")) out.add(resolve(i));
+  return [...out];
+}
+/**
+ * (Stage 8.8n) The parts of web/lib's modules (`files`; lib.js holds them all) the first screen's code `others` can
+ * reach: a top-level declaration whose name that code or a module's top-level statements (install: its registrations,
+ * its Object.assign(api, { ... }) lists left out) name, then every declaration a reached one names (names across
+ * modules, by identifier: more is kept, never less); plus the top-level statements. A helper only a lazy chunk calls
+ * (a settings pane's) is not reached: its keys go to the rest, which the chunk waits for. TypeScript's parser; without
+ * it (never: a dependency) the whole files.
+ */
+async function libReach(files: string[], others: string[]): Promise<string[]> {
+  let ts: typeof import("typescript");
+  try { ts = (await import("typescript")).default; } catch { return files.map((f) => readFileSync(f, "utf8")); }
+  const ASSIGN = /Object\.assign\(api,\s*\{[^}]*\}\)/g;
+  const ident = (s: string) => s.match(/[A-Za-z_$][\w$]*/g) ?? [];
+  const decls = new Map<string, string[]>(), tops: string[] = [];
+  for (const f of files) {
+    const sf = ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    for (const st of sf.statements) {
+      const names: string[] = [];
+      if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name && st.name.text !== "install") names.push(st.name.text);
+      else if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) names.push(d.name.text);
+      const text = st.getText(sf);
+      if (!names.length) { tops.push(text.replace(ASSIGN, "")); continue; }
+      for (const n of names) decls.set(n, [...(decls.get(n) ?? []), text]);
+    }
+  }
+  const out = [...tops], done = new Set<string>();
+  const queue = [...new Set([...others, ...tops].flatMap(ident))].filter((n) => decls.has(n));
+  for (let n = queue.pop(); n !== undefined; n = queue.pop()) {
+    if (done.has(n)) continue;
+    done.add(n);
+    for (const text of decls.get(n)!) { out.push(text); for (const m of ident(text)) if (decls.has(m) && !done.has(m)) queue.push(m); }
+  }
+  return out;
+}
+/**
+ * (Stage 8.8n, D432) (4): each locale's dictionary split by firstScreenKeys over the first screen's code: the files
+ * `code` (the builds' inputs; web/lib's through libReach) and PAGE_SOURCES with app.d/*.js; the parts as bundle files.
+ * None without public/i18n/ko.js.
+ */
+export async function dictParts(root: string, code: string[]): Promise<{ files: WebFile[]; dict: WebDict } | undefined> {
+  if (!existsSync(join(root, "public", "i18n", "ko.js"))) return undefined;
+  const page = [...PAGE_SOURCES, ...filesUnder(root, join("public", "app.d")).filter((f) => f.endsWith(".js"))].map((f) => join(root, f));
+  const libDir = join(root, "web", "lib") + "/";
+  const all = [...new Set([...code, ...page])].filter((f) => existsSync(f));
+  const others = all.filter((f) => !f.startsWith(libDir)).map((f) => readFileSync(f, "utf8"));
+  const texts = [...others, ...(await libReach(all.filter((f) => f.startsWith(libDir)), others))];
+  const source = readDict(root, "ko");
+  const first = firstScreenKeys(Object.keys(source), texts);
+  const files: WebFile[] = [], dict: WebDict = {};
+  const file = (stem: string, s: string): string => {
+    const body = new TextEncoder().encode(s);
+    const name = `${stem}-${createHash("sha256").update(body).digest("hex").slice(0, 10)}.js`;
+    files.push({ name, body });
+    return name;
+  };
+  for (const l of I18N_LOCALES) {
+    const entries = Object.entries(l === "ko" ? source : readDict(root, l));
+    dict[l] = { first: file(`dict-${l}`, dictScript(l, entries.filter(([k]) => first.has(k)))), rest: file(`dict-${l}-rest`, dictScript(l, entries.filter(([k]) => !first.has(k)))) };
+  }
+  return { files, dict };
 }
 
 /** The icons' sprite file name of `body` (Stage 8.8h): icons.<sha256, 12 hex>.svg. */
@@ -197,7 +326,7 @@ function staticChunks(entry: string, text: Map<string, string>): string[] {
 export async function buildWeb(root: string, hash = webSourceHash(root), extra?: string): Promise<WebBundle> {
   const plugins = [webPlugin(root, extra)];
   const define = { "process.env.NODE_ENV": '"production"' };
-  const built = await Bun.build({ entrypoints: [join(root, "web", "main.tsx")], splitting: true, format: "esm", target: "browser", minify: true, naming: "[name]-[hash].[ext]", define, plugins });
+  const built = await Bun.build({ entrypoints: [join(root, "web", "main.tsx")], splitting: true, format: "esm", target: "browser", minify: true, naming: "[name]-[hash].[ext]", define, plugins, metafile: true } as Parameters<typeof Bun.build>[0]);
   if (!built.success) throw new Error(built.logs.map(String).join("; ") || "the build failed");
   const files: WebFile[] = [];
   const text = new Map<string, string>();
@@ -225,15 +354,32 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
     for (const f of sources) if (f.feature) css.features[f.feature] = name;
   }
   let lib: WebFile | undefined;
+  type Meta = { metafile?: { outputs: Record<string, { inputs: Record<string, unknown> }> } };
+  const preload = staticChunks(main, text);
+  // (Stage 8.8n) the first screen's code: the entry's and its static chunks' inputs (the metafile names outputs as the build's cwd sees them), then (2)'s
+  const outs = (built as Meta).metafile?.outputs ?? {};
+  const firstNames = new Set([main, ...preload]);
+  const code = inputsOf(outs, Object.keys(outs).filter((o) => firstNames.has(o.replace(/^.*\//, ""))));
   if (existsSync(join(root, "web", "lib", "index.ts"))) {
-    const l = await Bun.build({ entrypoints: ["piayn:lib-entry"], format: "iife", target: "browser", minify: true, define, plugins });
+    const l = await Bun.build({ entrypoints: ["piayn:lib-entry"], format: "iife", target: "browser", minify: true, define, plugins, metafile: true } as Parameters<typeof Bun.build>[0]);
     if (!l.success) throw new Error(l.logs.map(String).join("; ") || "the lib build failed");
     lib = { name: "lib.js", body: new Uint8Array(await l.outputs[0]!.arrayBuffer()) };
+    const lo = (l as Meta).metafile?.outputs ?? {};
+    code.push(...inputsOf(lo, Object.keys(lo)));
   }
-  return { hash, files, main, preload: staticChunks(main, text), css, lib, icons: iconsFile(root) };
+  const parts = await dictParts(root, code);
+  if (parts) files.push(...parts.files);
+  return { hash, files, main, preload, css, lib, icons: iconsFile(root), ...(parts ? { dict: parts.dict } : {}) };
 }
 
-type Manifest = { v: 1 | 2; hash: string; main: string; preload: string[]; css: WebCss | string[]; files: string[]; lib: boolean; icons?: string };
+type Manifest = { v: 1 | 2; hash: string; main: string; preload: string[]; css: WebCss | string[]; files: string[]; lib: boolean; icons?: string; dict?: WebDict };
+/** (Stage 8.8n) A manifest's dictionary parts when every one names a file of its list (else none: the page carries the whole dictionaries). */
+function manifestDict(m: Manifest): WebDict | undefined {
+  const d = m.dict;
+  if (!d || typeof d !== "object") return undefined;
+  const ok = I18N_LOCALES.every((l) => typeof d[l]?.first === "string" && typeof d[l]?.rest === "string" && m.files.includes(d[l].first) && m.files.includes(d[l].rest));
+  return ok ? Object.fromEntries(I18N_LOCALES.map((l) => [l, { first: d[l]!.first, rest: d[l]!.rest }])) : undefined;
+}
 /** A manifest's css (v1, before Stage 8.8l: the entry's imported stylesheets, a list). */
 const manifestCss = (c: Manifest["css"]): WebCss => Array.isArray(c) ? { first: c[0], features: {} } : { first: c?.first, features: { ...(c?.features ?? {}) } };
 /** A sprite file name of a manifest (anything else: none). */
@@ -252,7 +398,8 @@ function readCached(dir: string): WebBundle | undefined {
     const now = new Date();
     try { utimesSync(dir, now, now); } catch {} // (in use: pruned last)
     const icons = typeof m.icons === "string" && ICONS_NAME.test(m.icons) ? read(m.icons) : undefined;
-    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: manifestCss(m.css), lib: m.lib ? read("lib.js") : undefined, icons };
+    const dict = manifestDict(m);
+    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: manifestCss(m.css), lib: m.lib ? read("lib.js") : undefined, icons, ...(dict ? { dict } : {}) };
   } catch {
     return undefined;
   }
@@ -264,7 +411,7 @@ function writeCached(cacheRoot: string, dir: string, b: WebBundle): void {
   try {
     mkdirSync(tmp, { recursive: true, mode: 0o700 });
     for (const f of extras(b)) writeFileSync(join(tmp, f.name), f.body);
-    const m: Manifest = { v: 2, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib, ...(b.icons ? { icons: b.icons.name } : {}) };
+    const m: Manifest = { v: 2, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib, ...(b.icons ? { icons: b.icons.name } : {}), ...(b.dict ? { dict: b.dict } : {}) };
     writeFileSync(join(tmp, "manifest.json"), JSON.stringify(m));
     try { renameSync(tmp, dir); } catch { /* another process put it there first */ }
   } finally {

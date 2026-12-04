@@ -1,4 +1,4 @@
-// The classic scripts' globals the web code reads (Stage 8.1d, D415): public/i18n.js's PiaynI18n and the vanilla
+// The classic scripts' globals the web code reads (Stage 8.1d, D415): PiaynI18n (web/core/i18n.ts, made by lib.js since Stage 8.8n) and the vanilla
 // app's PiaynBridge shell (public/app.d/bridge.js). Read through these functions, never copied at import time (a test
 // installs them after the module loaded; the e2e wraps window functions).
 
@@ -8,6 +8,8 @@ export type I18nApi = {
   onChange(f: (locale: string) => void): void;
   /** (Stage 8.2e) A date in the page's language (Intl.DateTimeFormat options). */
   dateTime?(d: Date, opts?: Intl.DateTimeFormatOptions): string;
+  /** (Stage 8.8n) The rest of the active language's dictionary: true once it is here. */
+  rest?(): Promise<boolean>;
 };
 
 /** What app.js lends the React parts while both live (design 8.0 §4.3); the list shrinks wave by wave. */

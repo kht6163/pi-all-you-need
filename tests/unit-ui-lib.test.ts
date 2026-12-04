@@ -1,5 +1,5 @@
 // public/lib.js under a tiny fake DOM (keyed #log updates, markdown, relative time; syntax highlighting, folding,
-// usage meter) and the i18n runtime and dictionaries (public/i18n.js, public/i18n/<locale>.js).
+// usage meter) and the i18n runtime and dictionaries (web/core/i18n.ts, public/i18n/<locale>.js).
 // Run: bun test tests/unit-ui-lib.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
@@ -20,7 +20,7 @@ const tmp = tmpHome("piayn-qa-");
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 // the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 
@@ -590,7 +590,7 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
 });
 
 
-// i18n: public/i18n.js (runtime) + public/i18n/<locale>.js (dictionaries; ko is the source). Locale list: src/static.ts.
+// i18n: web/core/i18n.ts (runtime, Stage 8.8n) + public/i18n/<locale>.js (dictionaries; ko is the source). Locale list: src/static.ts.
 describe("i18n (web UI languages)", () => {
   const dicts = (globalThis as any).PiaynLocales as Record<string, Record<string, string>>;
   const KO = dicts.ko;
@@ -599,7 +599,7 @@ describe("i18n (web UI languages)", () => {
   /** Plural groups of a value: [variable, [categories]]. */
   const plurals = (v: string) => [...v.matchAll(/\{\s*(\w+)\s*,\s*plural\s*,((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => [m[1], [...m[2].matchAll(/(=\d+|zero|one|two|few|many|other)\s*\{/g)].map((c) => c[1])] as const);
 
-  test("locales: one list (src/static.ts = public/i18n.js), every dictionary registered, lang.name in its own script", () => {
+  test("locales: one list (src/static.ts = web/core/i18n.ts), every dictionary registered, lang.name in its own script", () => {
     expect([...I18N_LOCALES]).toEqual(I18N.LOCALES);
     expect(Object.keys(dicts).sort()).toEqual([...I18N_LOCALES].sort());
     expect(I18N_LOCALES.map((l) => I18N.nameOf(l))).toEqual(["한국어", "English", "日本語", "简体中文"]);
@@ -736,13 +736,13 @@ describe("i18n (web UI languages)", () => {
     // public/: every asset as served (fragments included) but i18n/<locale>.js, and index.html (helpers/source.ts uiCode);
     // server: every src/**/*.ts and bin/*.ts (derived: a new module is covered). The one exception: src/legacy.ts names
     // the old default project's Korean name in a comment (a comment line there; any other line still fails); and
-    // public/i18n.js's NAMES line (Stage 5.7t2: each language's own name, never translated = the dictionaries' lang.name).
+    // web/core/i18n.ts's NAMES line (Stage 5.7t2: each language's own name, never translated = the dictionaries' lang.name; public/i18n.js's until 8.8n).
     const server = [...(readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => `src/${f}`),
       ...readdirSync(join(ROOT, "bin")).filter((f) => f.endsWith(".ts")).map((f) => `bin/${f}`)].sort();
     expect(server).toEqual(expect.arrayContaining(["src/server.ts", ...serverFeatureFiles(), "src/provider.ts", "src/upload.ts", "src/agent.ts"]));
-    const files = [...uiCode().map((s) => ({ f: `public/${s.name}`, src: s.src })), ...server.map((f) => ({ f, src: readFileSync(join(ROOT, f), "utf8") }))];
+    const files = [...uiCode().map((s) => ({ f: `public/${s.name}`, src: s.src })), ...[...server, "web/core/i18n.ts"].map((f) => ({ f, src: readFileSync(join(ROOT, f), "utf8") }))];
     for (const { f, src } of files) {
-      const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l) && !(f === "src/legacy.ts" && /^\s*\/\//.test(l)) && !(f === "public/i18n.js" && /^ {2}const NAMES = /.test(l)));
+      const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l) && !(f === "src/legacy.ts" && /^\s*\/\//.test(l)) && !(f === "web/core/i18n.ts" && /^const NAMES: /.test(l)));
       expect([f, hits]).toEqual([f, []]);
     }
   });
@@ -792,8 +792,8 @@ describe("i18n (web UI languages)", () => {
     expect([b.textContent, p.kids[0], p.kids[1]]).toEqual(["로그인", "키는 이 서버의 ", code]);
   });
 
-  test("static: dictionaries and runtime are content-hashed immutable assets, in load order, with the CSP; no placeholder left", () => {
-    expect([placeholder("app.js"), placeholder("i18n/zh-CN.js"), placeholder("i18n.js")]).toEqual(["APP_JS", "I18N_ZH_CN_JS", "I18N_JS"]);
+  test("static: the dictionaries are content-hashed immutable assets, in load order, with the CSP; no placeholder left", () => {
+    expect([placeholder("app.js"), placeholder("i18n/zh-CN.js")]).toEqual(["APP_JS", "I18N_ZH_CN_JS"]);
     const serve = loadStatic(join(ROOT, "public"));
     const get = (path: string, enc = "") => serve(new Request(`http://x${path}`, { headers: enc ? { "accept-encoding": enc } : {} }), path)!;
     return (async () => {
@@ -801,17 +801,17 @@ describe("i18n (web UI languages)", () => {
       expect(page).not.toMatch(/\{\{|\}\}/);
       const scriptsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]!);
       const orderOf = (html: string) => scriptsOf(html).map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"));
-      // (Stage 5.7t3, D309) the page carries one dictionary: the cookie's, else Accept-Language's, else ko; i18n.js's tag
-      // names all four (a later pick fetches one)
+      // (Stage 5.7t3, D309) the page carries one dictionary: the cookie's, else Accept-Language's, else ko; the meta
+      // #i18n names all four (a later pick fetches one; Stage 8.8n: without a web build each whole, no -rest part)
       const pageFor = (headers: Record<string, string>) => serve(new Request("http://x/", { headers }), "/")!.text();
-      const order = (l: string) => ["/assets/theme.js", `/assets/i18n/${l}.js`, "/assets/i18n.js", "/assets/lib.js", "/assets/app.js"];
+      const order = (l: string) => ["/assets/theme.js", `/assets/i18n/${l}.js`, "/assets/lib.js", "/assets/app.js"];
       expect(orderOf(page)).toEqual(order("ko"));
       expect(orderOf(await pageFor({ cookie: "piayn-lang=en" }))).toEqual(order("en"));
       expect(orderOf(await pageFor({ "accept-language": "zh-TW,zh;q=0.9" }))).toEqual(order("zh-CN"));
       const scripts = scriptsOf(page);
-      const named = /<script src="([^"]+)" data-ko="([^"]+)" data-en="([^"]+)" data-ja="([^"]+)" data-zh-cn="([^"]+)" defer><\/script>/.exec(page)!;
-      expect(named.slice(2).map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"))).toEqual(I18N_LOCALES.map((l) => `/assets/i18n/${l}.js`));
-      for (const u of named.slice(2)) if (!scripts.includes(u)) scripts.push(u);
+      const named = /<meta id="i18n" data-ko="([^"]+)" data-en="([^"]+)" data-ja="([^"]+)" data-zh-cn="([^"]+)">/.exec(page)!;
+      expect(named.slice(1).map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"))).toEqual(I18N_LOCALES.map((l) => `/assets/i18n/${l}.js`));
+      for (const u of named.slice(1)) if (!scripts.includes(u)) scripts.push(u);
       for (const u of scripts) {
         const r = get(u, "gzip");
         expect([u, r.status, r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("content-encoding")]).toEqual([u, 200, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable", "gzip"]);

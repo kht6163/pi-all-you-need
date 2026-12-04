@@ -20,7 +20,7 @@ import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 

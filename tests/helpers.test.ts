@@ -230,7 +230,7 @@ describe("source", () => {
 
   test("withLocale (Stage 3.3k): the locale for f only, put back also when f throws, nested; no test file switches the locale itself", () => {
     for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-    require("../public/i18n.js");
+    require("./helpers/i18n.ts");
     const I18N = (globalThis as any).PiaynI18n;
     const was = I18N.locale();
     const other = I18N_LOCALES.find((l) => l !== was)!;
@@ -245,12 +245,12 @@ describe("source", () => {
     // the texts of every later file (3.3k: ui-extensions' "en" failed unit-sessions' Korean texts). Allowed: an unknown
     // tag, which setLocale refuses without switching (unit-ui-lib tests that). Not scanned: the browser e2e files
     // (e2e.test.ts, e2e.d/*), whose page code switches the page's own runtime, and tests/ui-i18n-load.test.ts (Stage
-    // 5.7t2), which runs public/i18n.js on roots of its own (never the global runtime).
+    // 5.7t2) and tests/web-i18n-split.test.ts (8.8n), which run the runtime (web/core/i18n.ts installI18n) on roots of their own (never the global runtime).
     const switches = (line: string) => /\.setLocale\(/.test(line) && !/\.setLocale\("fr", \{ persist: false \}\)\)\.toBe\(false\)/.test(line);
     for (const l of ['    I18N.setLocale("en");', "  I18N.setLocale(l, { persist: false }); try {", "PiaynI18n.setLocale(was)"]) expect([l, switches(l)]).toEqual([l, true]);
     for (const l of ['    expect(I18N.setLocale("fr", { persist: false })).toBe(false);', 'withLocale("en", () => I18N.t("k"))']) expect([l, switches(l)]).toEqual([l, false]);
     const bad: string[] = [];
-    for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e") && f !== "ui-i18n-load.test.ts")) {
+    for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e") && f !== "ui-i18n-load.test.ts" && f !== "web-i18n-split.test.ts")) {
       readFileSync(join(ROOT, "tests", f), "utf8").split("\n").forEach((line, i) => { if (switches(line)) bad.push(`${f}:${i + 1}`); });
     }
     expect(bad).toEqual([]);

@@ -20,7 +20,7 @@ import { ROOT } from "./helpers/env.ts";
 import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const DICTS = (globalThis as any).PiaynLocales as Record<string, Record<string, string>>;
 const UI = loadLib();

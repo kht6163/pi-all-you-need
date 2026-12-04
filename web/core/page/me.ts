@@ -53,7 +53,7 @@ export function bridgeCall(name: string, ...args: unknown[]): any {
   const p = g().PiaynBridge && g().PiaynBridge.provided, f = p && p[name];
   return typeof f === "function" ? f(...args) : undefined;
 }
-/** The element with id `id` (the page's static parts), and the UI's text (public/i18n.js): web/core/page's. */
+/** The element with id `id` (the page's static parts), and the UI's text (web/core/i18n.ts's PiaynI18n): web/core/page's. */
 export const $ = (id: string) => document.getElementById(id) as any;
 export const t = (k: string, p?: Record<string, unknown>): string => g().PiaynI18n.t(k, p);
 

@@ -3,6 +3,8 @@
 // (localStorage and the cookie say it); a reload then carries that one only. A saved choice the page did not come with
 // (localStorage ja, the cookie ko) is fetched before the app shows: when #app is shown the language is already ja (boot
 // waits for I18N.ready()). The module puts ko back (saved, the cookie too) for the modules after it.
+// (Stage 8.8n, D432) With the web build the page's dictionary is its language's first part (dict-<l>-<hash>.js); the
+// rest comes when the page is idle (once), and a pick fetches both parts of another language.
 // (Stage 5.8e) Chrome fetches the web app manifest after every load. A reload within that fetch cut it, and Chrome then
 // logged "Manifest: Line: 1, column: 1, Syntax error." (twice in full runs: the fragment server stalled between the
 // fetch and this step's reload): each reload here waits for the fetch of the page it leaves first (manifestFetched),
@@ -15,7 +17,10 @@ import { steady } from "../helpers/poll.ts";
 
 const DICTS = `Object.keys(window.PiaynLocales || {}).sort().join()`;
 const COOKIE = `(document.cookie.split("; ").find((c) => c.startsWith("piayn-lang=")) || "").slice(11)`;
-const TAGS = `[...document.querySelectorAll('script[src*="/assets/i18n/"]')].length`;
+/** The page's own dictionary scripts (the runtime's fetched parts have no defer). */
+const TAGS = `[...document.querySelectorAll('script[defer][src*="/assets/web/dict-"]')].length`;
+/** The rest scripts fetched, by language. */
+const RESTS = `[...document.querySelectorAll('script[src*="/assets/web/dict-"][src*="-rest-"]')].map((s) => s.src.split("/dict-")[1].split("-rest-")[0]).sort().join()`;
 const PICK = (l: string) => setValue("#lang-select", l, { events: ["change"] });
 const LOADED = `!window.__e2eLangStale && document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib`;
 /** A reload once the manifest fetch of the page it leaves is done (Stage 5.8e; since 5.9b the shared leave()). */
@@ -29,12 +34,16 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       expect(await page.eval<[string, string, number, string]>(`[${DICTS}, ${COOKIE}, ${TAGS}, document.documentElement.lang]`)).toEqual(["ko", "ko", 1, "ko"]);
+      // (Stage 8.8n) the rest of ko once (the idle load and rest() share it)
+      await page.eval(`window.PiaynI18n.rest().then((ok) => { window.__e2eRest = ok; })`);
+      await page.until(`window.__e2eRest === true`, "ko's rest");
+      expect(await page.eval<string>(RESTS)).toBe("ko");
       let watch: string | undefined, held: Hold | undefined;
       try {
         // a pick: en is fetched, then the switch
         await page.eval(PICK("en"));
         await page.until(`document.documentElement.lang === "en" && document.getElementById("st-title").textContent === "Settings"`, "English after its dictionary came");
-        expect(await page.eval<[string, string, string]>(`[${DICTS}, ${COOKIE}, localStorage.getItem("piayn-lang")]`)).toEqual(["en,ko", "en", "en"]);
+        expect(await page.eval<[string, string, string, string]>(`[${DICTS}, ${COOKIE}, localStorage.getItem("piayn-lang"), ${RESTS}]`)).toEqual(["en,ko", "en", "en", "en,ko"]);
         // a reload: the page carries en only (the new page's manifest fetch held back, for the second reload; this
         // page's is done before the hold)
         await manifestFetched(page);

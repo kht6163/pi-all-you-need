@@ -18,7 +18,7 @@ import { ROOT } from "./helpers/env.ts";
 import { appSource, cssSource, hooks, loadLib, missingKeys, publicSource, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const app = appSource();
 /** (Stage 8.6j) the team's own parts: web/features/teams (React; tests/web-teams.test.tsx). */

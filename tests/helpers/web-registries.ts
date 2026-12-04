@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   GlobalRegistrator.register({ url: "http://localhost/" });
   const g = globalThis as any;
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
-  require(join(ROOT, "public", "i18n.js"));
+  require("./i18n.ts");
   g.PiaynI18n.setLocale("en", { persist: false });
   // lib.js as the page has it (web/lib + early.ts: src/web-build.ts's lib entry)
   g.PiaynLib = Object.assign({ ...(await import("../../web/lib/index.ts")).PiaynLib }, await import("../../web/core/early.ts"));

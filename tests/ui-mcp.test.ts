@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { appSource, between, cssFile, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, spriteSource, sseRegs, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 const SECRET = "SENTINELsecret-37h-" + "q".repeat(20);

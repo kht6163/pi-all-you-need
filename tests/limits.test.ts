@@ -790,7 +790,7 @@ describe("a conversation's failure backs off alone (Stage 6.0b, D329)", () => {
 
   test("the waiting line's words for each kind, in every language (lib.d/limits.js limitLine); another kind reads as the rate", () => {
     for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-    require("../public/i18n.js");
+    require("./helpers/i18n.ts");
     const UI = loadLib();
     const kinds = ["usage", "rate", "overload", "restart", "server", "timeout", "conflict", "request"];
     expect(Object.keys(UI.LIMIT_WAIT_KEYS)).toEqual(kinds);

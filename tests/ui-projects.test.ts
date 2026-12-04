@@ -10,7 +10,7 @@ import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../
 import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, pageSource, spriteSource, topbarSource, uiCode, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 /** (Stage 8.5d) the sidebar's list, React: web/features/sidebar/List.tsx (drawn: tests/web-sidebar.test.tsx) */

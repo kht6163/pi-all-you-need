@@ -30,7 +30,7 @@ const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const { home, ws, helperJs, shell } = await testRunner(tmp);
 // the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 // Every server test home gets TEST_PROJECT (startServer seedProject) and sessions are created in it (PJ).
 const PJ = JSON.stringify({ projectId: TEST_PROJECT });

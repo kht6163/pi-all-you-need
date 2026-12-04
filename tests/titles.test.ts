@@ -21,7 +21,7 @@ import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 
 const ROOT = join(import.meta.dir, "..");

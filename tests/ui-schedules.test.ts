@@ -10,7 +10,7 @@ import { appSource, cssFile, cssSource, fnBody, htmlSource, itemsSource, loadLib
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 // English for one check, then the locale before it: bun runs every test file in one process, so a locale left set here

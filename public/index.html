@@ -15,12 +15,15 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script src="{{THEME_JS}}"></script>
 {{WEB_CSS}}
+<!-- (Stage 8.8n, D432) every language's dictionary: data-<locale> its first part (or whole), data-<locale>-rest the rest;
+     web/core/i18n.ts fetches the rest when the page is idle, and another language's parts when it is picked -->
+{{I18N_META}}
 <!-- the icons (Lucide; Stage 8.8h, D430): web/icons.svg, served as one immutable file; every icon refers to <this URL>#i-x (web/core/icons.ts iconHref) -->
 <link rel="preload" id="icons" href="{{ICONS_SVG}}" as="image" type="image/svg+xml">
 </head>
 <body>
 <!-- UI texts: elements carry data-i18n (text), data-i18n-placeholder / -title / -aria-label (attributes) with keys of
-     public/i18n/*.js; public/i18n.js fills them before #login / #app are shown and again on every language switch.
+     public/i18n/*.js; web/core/i18n.ts (in lib.js) fills them before #login / #app are shown and again on every language switch.
      Texts that app.js sets itself (status, title, send/stop labels, ...) have no attribute here. -->
 <!-- the login form (--auth token): drawn here by web/features/frame (Stage 8.7i) -->
 <div id="login" class="login" hidden></div>
@@ -182,12 +185,9 @@
      #confirm, full screen on phones, after it in the page so it opens over #confirm and the Changes view. React draws its
      inside (web/features/viewer, Stage 8.3d) -->
 <div id="viewer" class="confirm viewer" hidden></div>
-<!-- dictionaries before the runtime (it applies the texts as it loads), the runtime before lib.js / app.js -->
-<script src="{{I18N_KO_JS}}" defer></script>
-<script src="{{I18N_EN_JS}}" defer></script>
-<script src="{{I18N_JA_JS}}" defer></script>
-<script src="{{I18N_ZH_CN_JS}}" defer></script>
-<script src="{{I18N_JS}}" data-ko="{{I18N_KO_JS}}" data-en="{{I18N_EN_JS}}" data-ja="{{I18N_JA_JS}}" data-zh-cn="{{I18N_ZH_CN_JS}}" defer></script>
+<!-- the page's language's dictionary (its first part with a web build; Stage 5.7t3 D309, 8.8n D432) before lib.js, whose
+     i18n runtime (web/core/i18n.ts) applies the texts as it loads, before app.js -->
+{{I18N_DICT}}
 <script src="{{LIB_JS}}" defer></script>
 <script src="{{APP_JS}}" defer></script>
 {{WEB_MODULES}}

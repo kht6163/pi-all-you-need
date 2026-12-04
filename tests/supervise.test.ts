@@ -391,7 +391,7 @@ describe("POST /api/restart without --supervise", () => {
 
 describe("Settings > General > Restart server", () => {
   for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-  require("../public/i18n.js");
+  require("./helpers/i18n.ts");
   const UI = loadLib();
   const I18N = (globalThis as any).PiaynI18n;
 

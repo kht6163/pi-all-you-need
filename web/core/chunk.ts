@@ -6,9 +6,9 @@
 //   void chunk(import("./actions.ts")).then((m) => m.run());     // code's
 // A failed chunk() never settles (its Suspense keeps its fallback; a `.then` does not run). Every other dynamic import
 // that fails unhandled is seen too (the page's unhandledrejection: the browsers' "dynamically imported module" /
-// "module script" messages).
+// "module script" messages). (Stage 8.8n) It waits for the rest of the page's dictionary as well (web/core/i18n.ts dictRest).
 import { legacy } from "./globals.ts";
-import { t } from "./i18n.ts";
+import { dictRest, t } from "./i18n.ts";
 
 type Notice = (msg: () => string, kind?: string, action?: { label: () => string; run: () => void } | null) => void;
 let told = false;
@@ -20,9 +20,13 @@ export function staleTab(): void {
   (legacy().notice as Notice | undefined)?.(() => t("settings.newVersion"), "info", { label: () => t("settings.newVersionReload"), run: () => location.reload() });
 }
 
-/** `p` (a dynamic import); failed: staleTab() and a promise that never settles. */
+/**
+ * `p` (a dynamic import), once the rest of the page's dictionary is here too (Stage 8.8n, D432: a lazy chunk's texts
+ * are not in the dictionary's first part; dictRest settles when it could not be fetched too); failed: staleTab() and a
+ * promise that never settles.
+ */
 export function chunk<T>(p: Promise<T>): Promise<T> {
-  return p.catch(() => { staleTab(); return new Promise<T>(() => {}); });
+  return Promise.all([p, dictRest()]).then(([m]) => m, () => { staleTab(); return new Promise<T>(() => {}); });
 }
 
 /** Whether `reason` is a browser's failed dynamic import (Chrome, Firefox, Safari). */

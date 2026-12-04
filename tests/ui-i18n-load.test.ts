@@ -1,9 +1,11 @@
-// A language whose dictionary is not on the page (Stage 5.7t2, D309; public/i18n.js load / setLocale / init / ready,
-// public/app.js pickLang and boot): the runtime fetches its script (the URL on i18n.js's own tag, data-<locale>) and
+// A language whose dictionary is not on the page (Stage 5.7t2, D309; web/core/i18n.ts (public/i18n.js until Stage 8.8n)
+// load / setLocale / init / ready, public/app.js boot): the runtime fetches its script (the URL on the page's
+// <meta id="i18n">, data-<locale>; here whole dictionaries, as a page without a web build has them: the parts of a
+// built page are tests/web-i18n-split.test.ts's) and
 // switches when it has come; only the latest pick switches; one that fails leaves the language as it is and puts the
 // pickers back. The choice is kept in localStorage and in a cookie of the same name (Path=/, a year, SameSite=Lax),
 // which the server picks the page's dictionary by. The picker shows each language's own name before its dictionary is
-// loaded (NAMES = the dictionaries' "lang.name"). Each test runs public/i18n.js on a root of its own with a fake page.
+// loaded (NAMES = the dictionaries' "lang.name"). Each test runs the runtime (installI18n) on a root of its own with a fake page.
 // Run: bun test tests/ui-i18n-load.test.ts
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -11,17 +13,18 @@ import { I18N_LOCALES, loadStatic, normalizeLocale, pageLocale } from "../src/st
 import { ROOT } from "./helpers/env.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
 import { appSource, fnBody, publicSource } from "./helpers/source.ts";
+import { installI18n } from "../web/core/i18n.ts";
 
 type Script = { src: string; onload?: () => void; onerror?: () => void };
-/** A page with the dictionaries `have` loaded, i18n.js's tag naming every dictionary's URL, and the scripts added. */
+/** A page with the dictionaries `have` loaded, its meta naming every dictionary's URL, and the scripts added. */
 function page(have: string[], o: { stored?: string; languages?: string[]; cookie?: string } = {}) {
   const root: any = { localStorage: new MemStorage(), navigator: { languages: o.languages ?? ["ko-KR"] } };
   if (o.stored) root.localStorage.setItem("piayn-lang", o.stored);
   const added: Script[] = [], cookies: string[] = [];
   let jar = o.cookie ?? "";
-  const tag = { getAttribute: (a: string) => (/^data-(ko|en|ja|zh-cn)$/.test(a) ? `/assets/i18n/${a.slice(5)}.x.js` : null) };
+  const meta = { getAttribute: (a: string) => (/^data-(ko|en|ja|zh-cn)$/.test(a) ? `/assets/i18n/${a.slice(5)}.x.js` : null) };
   root.document = {
-    currentScript: tag,
+    getElementById: (id: string) => (id === "i18n" ? meta : null),
     documentElement: { lang: "" },
     querySelectorAll: () => [],
     createElement: () => ({}) as Script,
@@ -31,7 +34,7 @@ function page(have: string[], o: { stored?: string; languages?: string[]; cookie
   };
   const dict = (l: string) => new Function("window", publicSource(`i18n/${l}.js`))(root);
   for (const l of have) dict(l);
-  new Function("window", publicSource("i18n.js"))(root);
+  installI18n(root);
   const I18N = root.PiaynI18n;
   const changes: string[] = [];
   I18N.onChange((l: string) => changes.push(l));
@@ -147,10 +150,10 @@ describe("a dictionary fetched when picked (Stage 5.7t2, D309)", () => {
 });
 
 // The server's side (Stage 5.7t3, D309; src/static.ts pageLocale / loadStatic): one page per language, carrying that
-// language's dictionary only, picked by the piayn-lang cookie, else Accept-Language (by q, mapped as i18n.js normalize
+// language's dictionary only, picked by the piayn-lang cookie, else Accept-Language (by q, mapped as the runtime's normalize
 // maps), else ko; Vary: Accept-Encoding, Cookie, Accept-Language; each page its own ETag.
 describe("the page's dictionary (Stage 5.7t3, D309)", () => {
-  test("pageLocale: the cookie when it names a language, else Accept-Language by q, else ko; normalize as i18n.js's", () => {
+  test("pageLocale: the cookie when it names a language, else Accept-Language by q, else ko; normalize as the runtime's", () => {
     const cases: [string | null, string | null, string][] = [
       [null, null, "ko"], ["", "", "ko"],
       ["piayn-lang=en", "ja", "en"], ["a=1; piayn-lang=zh-CN; b=2", null, "zh-CN"], ["piayn_session=x;piayn-lang=ja", "en", "ja"],
@@ -161,12 +164,12 @@ describe("the page's dictionary (Stage 5.7t3, D309)", () => {
     ];
     for (const [cookie, al, want] of cases) expect([cookie, al, pageLocale(cookie, al)]).toEqual([cookie, al, want]);
     const root: any = {};
-    new Function("window", publicSource("i18n.js"))(root);
+    installI18n(root);
     for (const tag of ["ko-KR", "EN-gb", "ja", "zh-TW", "zh-Hans-CN", "zh", "fr", "", "  en  ", "en_US", "x-klingon", "*", "koko", "zh_CN"])
       expect([tag, normalizeLocale(tag)]).toEqual([tag, root.PiaynI18n.normalize(tag)]);
   });
 
-  test("one page per language: its own dictionary's tag only, all four on i18n.js's tag; Vary; each page its own ETag; a 304 for the page asked", async () => {
+  test("one page per language: its own dictionary's tag only, all four on the meta; Vary; each page its own ETag; a 304 for the page asked", async () => {
     const serve = loadStatic(join(ROOT, "public"));
     const get = (headers: Record<string, string>, path = "/") => serve(new Request(`http://x${path}`, { headers }), path)!;
     const etags = new Set<string>();
@@ -175,7 +178,7 @@ describe("the page's dictionary (Stage 5.7t3, D309)", () => {
       const html = await r.text();
       const dicts = [...html.matchAll(/<script src="\/assets\/i18n\/([\w-]+)\.[0-9a-f]{12}\.js" defer>/g)].map((m) => m[1]);
       expect([l, dicts]).toEqual([l, [l]]);
-      expect(html).toMatch(/<script src="\/assets\/i18n\.[0-9a-f]{12}\.js" data-ko="\/assets\/i18n\/ko\.[0-9a-f]{12}\.js" data-en="\/assets\/i18n\/en\.[0-9a-f]{12}\.js" data-ja="\/assets\/i18n\/ja\.[0-9a-f]{12}\.js" data-zh-cn="\/assets\/i18n\/zh-CN\.[0-9a-f]{12}\.js" defer>/);
+      expect(html).toMatch(/<meta id="i18n" data-ko="\/assets\/i18n\/ko\.[0-9a-f]{12}\.js" data-en="\/assets\/i18n\/en\.[0-9a-f]{12}\.js" data-ja="\/assets\/i18n\/ja\.[0-9a-f]{12}\.js" data-zh-cn="\/assets\/i18n\/zh-CN\.[0-9a-f]{12}\.js">/);
       expect([l, r.headers.get("vary"), r.headers.get("cache-control")]).toEqual([l, "Accept-Encoding, Cookie, Accept-Language", "no-cache"]);
       etags.add(r.headers.get("etag")!);
       // /index.html is the same page

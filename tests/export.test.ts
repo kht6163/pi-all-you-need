@@ -17,7 +17,7 @@ cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
-require("../public/i18n.js");
+require("./helpers/i18n.ts");
 const UI = loadLib();
 const LOCALES = (globalThis as any).PiaynLocales;
 const tmp = tmpHome("piayn-export-");
