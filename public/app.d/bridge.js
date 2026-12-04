@@ -64,6 +64,10 @@ window.PiaynBridge = (() => {
     openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) showGroup(g, true); },
     // (Stage 8.4a) PiP's and the session preview's rows (web/ui/pip-rows.tsx): every answer's renderer; the preview's focus on open
     fillMarkdown: (n, text, sid) => fillMarkdown(n, text, sid), desktop: () => desktop(),
+    // (Stage 8.4c) the subagents' cards, area and parent line: the session menu at a button (a rowless one), the open
+    // session's row, a child's own title in the header, a team's Continue
+    openMenu: (s, btn) => openMenu(s, btn), currentRow: () => currentRow(), teamResume: (b) => teamResume(b),
+    setOwnTitle: (id, raw) => { extraTitle[id] = rawTitle(raw); syncHeader(); },
     // (Stage 8.3g) the branch picker: app.d/branch.js's view of the open session and the session lists after a switch
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };

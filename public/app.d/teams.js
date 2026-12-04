@@ -3,7 +3,7 @@
 // card, not a user bubble: who sent it (a link to that session) and to whom, then the message as Markdown. While the
 // team is paused (state.team.relay.paused: 20 messages without a person), a bar above the composer says so with
 // Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too). The start cards, the
-// header pill, the list and a member's line under the header are public/app.d/subagents.js's (linked sessions).
+// area and a member's line under the header are web/features/subagents's (linked sessions; React since Stage 8.4c).
 // Stage 3.4w (D113): the team's icon (users, in index.html's sprite since 3.8k: this fragment's copy of it went in
 // 5.3a), the sidebar's marks on a member's row and a lead's (hook sessionRow), and what a lead's delete confirmation says
 // goes with it (hook deleteConfirm, GET /team).
@@ -11,7 +11,7 @@ const { teamPaused } = window.PiaynLib;
 
 /**
  * A team message's card: from (a link to the sender's session) -> to, the message, its time. Stage 5.8t (D319): its
- * Original (app.d/subagents.js saRawToggle) shows the whole text as the target's model got it (lib.d/report-view.js
+ * Original (saRawToggle, below) shows the whole text as the target's model got it (lib.d/report-view.js
  * teamRawText: the lines around its fence too) in place of the Markdown.
  */
 function fillTeamMessage(n, item) {
@@ -48,6 +48,15 @@ function fillTeamMessage(n, item) {
 }
 App.itemType("team-message", { fill: fillTeamMessage });
 
+/** (Stage 5.8t) The Original toggle of a team message (a report's: web/features/subagents since Stage 8.4c): pressed, the text as the model got it. */
+function saRawToggle(pressed, toggle) {
+  const b = el("button", "chip-btn sa-raw", t("report.raw"));
+  b.type = "button";
+  b.title = t("report.rawTitle");
+  b.setAttribute("aria-pressed", String(pressed));
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); toggle(); };
+  return b;
+}
 /** A Continue button: the team's relay count back to 0 (the open session's team: its lead's or a member's). */
 function teamResumeButton(cls) {
   const b = el("button", `btn btn-outline btn-sm ${cls}`, t("team.resume"));

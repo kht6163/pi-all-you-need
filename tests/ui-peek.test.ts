@@ -52,11 +52,7 @@ describe("lib.d/peek.js", () => {
 });
 
 describe("the preview's links", () => {
-  test("the card's Open carries the preview (data-peek, its name and kind) and keeps its href; its title says so", () => {
-    const sync = fnBody(app, "saSyncCard");
-    for (const s of ["open.href = `#${n.dataset.sid}`;", "open.dataset.peek = n.dataset.sid;", "open.dataset.peekName = n.dataset.name;", 'open.dataset.peekKind = team ? "team" : "subagent";', 'open.title = t("peek.openTitle");'])
-      expect([s, sync.includes(s)]).toEqual([s, true]);
-  });
+  // (the card's Open carries the preview: React since Stage 8.4c, tests/web-subagents.test.tsx)
 
   // (Stage 5.8u) a workflow node's open: the same preview (the boards' opens, React since Stage 8.4b: tests/web-running.test.tsx)
   test("(5.8u) a workflow node's open carries the preview", () => {

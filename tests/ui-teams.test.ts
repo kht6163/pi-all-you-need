@@ -11,6 +11,9 @@
 // Browser-less (tests/e2e.d/teams.ts runs it in Chrome).
 // Run: bun test tests/ui-teams.test.ts
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { appSource, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, missingKeys, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
@@ -19,7 +22,8 @@ require("../public/i18n.js");
 const UI = loadLib();
 const app = appSource();
 const frag = publicSource("app.d/teams.js");
-const sub = publicSource("app.d/subagents.js");
+/** (Stage 8.4c) the linked sessions' parts: web/features/subagents (React; tests/web-subagents.test.tsx). */
+const sub = readdirSync(join(ROOT, "web/features/subagents")).map((f) => readFileSync(join(ROOT, "web/features/subagents", f), "utf8")).join("\n");
 const libFrag = publicSource("lib.d/teams.js");
 
 const LEAD_STATE = { team: { role: "lead", members: [{ name: "rev", id: "5", status: "working", asked: "look" }, { name: "odd", id: "6", status: "weird" }, { name: "bad", id: "x" }, null], relay: { sent: 20, max: 20, paused: true } } };
@@ -76,12 +80,12 @@ describe("the page", () => {
 
   test("item types: the start card is the subagents' card; the team message has its own fill, right after it", () => {
     const regs = itemTypeRegs(app);
-    expect(regs.find((r) => r.type === "team-member")).toMatchObject({ fill: "fillSubagentCard" });
+    expect(sub).toContain('types("team-member", { fill: fillSubagentCard });'); // (React since Stage 8.4c)
     const msg = regs.find((r) => r.type === "team-message")!;
     expect(msg).toMatchObject({ fill: "fillTeamMessage" });
     expect(msg.make).toBeFalsy();
     expect(app).toContain(`${fnBody(app, "fillTeamMessage")}\n}\n${msg.line}\n`);
-    expect(fnBody(app, "fillSubagentCard")).toContain('n.dataset.kind = item.type === "team-member" ? "team" : "subagent";');
+    expect(sub).toContain('n.dataset.kind = item.type === "team-member" ? "team" : "subagent";');
   });
 
   test("hooks: orders ending in 2 (track 3.3-teams); the subagents' list, pill and entries take the team (no new overlay)", () => {
@@ -92,14 +96,9 @@ describe("the page", () => {
     }
     expect(hooks(frag, "state")[0]!.fn).toBe("syncTeam");
     expect(overlayRegs(frag)).toEqual([]);
-    expect(fnBody(app, "syncSubagents")).toContain("saChildren = current ? [...subagentList(state), ...teamMembers(state)] : [];");
-    expect(fnBody(app, "saSyncParent")).toContain("const p = current ? subagentParent(state) || teamParent(state) : null");
-    expect(menuEntry(app, "sessionMenu", "subagents")).toContain("text: saMenuText()");
-    expect(menuEntry(app, "headMenu", "subagents")).toContain("text: saMenuText()");
-    // the list's team group: the relay count, and Continue while paused
-    const render = fnBody(app, "renderSubagents");
-    expect(render).toContain('if (relay.paused) head.append(teamResumeButton("tm-resume tm-resume-list"));');
-    expect(render).toContain('if (subs.length && team.length) rows.push(el("li", "sa-group", t("sa.group")));');
+    // (the linked sessions' list, entries and parent line take the team: web/features/subagents, tests/web-subagents.test.tsx)
+    expect(sub).toContain("[...L().subagentList(state), ...L().teamMembers(state)]");
+    expect(sub).toContain("L().subagentParent(state) || L().teamParent(state)");
     // Continue posts the resume action for the open session; the bar sits above the notice (the shell bar's place)
     expect(fnBody(app, "teamResume")).toContain('await api(`/api/sessions/${sid}/team`, { method: "POST", body: JSON.stringify({ action: "resume" }) });');
     expect(fnBody(app, "tmBarNode")).toContain('$("notice").before(b);');
@@ -145,29 +144,7 @@ describe("on a fake DOM", () => {
     return new Function(...keys, "children", `"use strict";\nlet saChildren = children;\nlet saProgress = {};\nconst teamResume = () => {};\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}${extra}`)(...keys.map((k) => (env as any)[k]), children);
   };
 
-  test("the start card of a team member: the users icon (Stage 3.4w), its name, its live status, Open; no status when the state does not list it", () => {
-    const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "agCardLines", "saFocusIn", "saFocusBack", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "working", asked: "review it" }, { name: "rev", id: "17", status: "idle" }]);
-    const n = el("div");
-    f.fillSubagentCard(n, { type: "team-member", name: "rev", sessionId: "16" });
-    expect([n.className, n.dataset.kind, n.dataset.status]).toEqual(["sa-card", "team", "working"]);
-    expect(ser(n)).toContain('<div class="sa-head"><svg class="i users"></svg><span class="sa-label">Team member rev</span><span class="badge sa-badge">Working</span><a class="sa-open">Open</a>');
-    expect(ser(n)).not.toContain("sa-asked"); // (Stage 5.8v, D321: small; what it was asked is the area's row's)
-    // a subagent of the same session with another id is not this card's (kinds do not mix)
-    const m = el("div");
-    f.fillSubagentCard(m, { type: "team-member", name: "rev", sessionId: "17" });
-    expect(m.dataset.status).toBeUndefined();
-  });
 
-  test("a member on another model than the lead's (Stage 3.4t): the subagents' chip after its name, the key in its title", () => {
-    const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "saModelChip", "agCardLines", "saFocusIn", "saFocusBack", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "idle", model: { provider: "stub-key", modelId: "stub-key-model" } }, { kind: "team", name: "same", id: "17", status: "idle" }]);
-    const n = el("div");
-    f.fillSubagentCard(n, { type: "team-member", name: "rev", sessionId: "16" });
-    expect(ser(n)).toContain('<span class="sa-label">Team member rev</span><span class="chip sa-model">stub-key-model</span><span class="badge sa-badge">Idle</span>');
-    expect((n.querySelector(".sa-model") as any).title).toBe("Other model: stub-key/stub-key-model");
-    const m = el("div");
-    f.fillSubagentCard(m, { type: "team-member", name: "same", sessionId: "17" });
-    expect(ser(m)).not.toContain("sa-model");
-  });
 
   test("a team message: from (a link to the sender) and to, the message as Markdown in this session, the cut note", () => {
     const f = make(["saRawToggle", "fillTeamMessage"], "return { fillTeamMessage };");
@@ -219,17 +196,17 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
     expect(html).toContain('<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>');
     expect(frag).not.toMatch(/createElementNS|svg\.sprite/);
     // the kind's icon (cards, pill, list, menus), a member's line under the header and the paused bar
-    expect(fnBody(app, "saIcon")).toContain('return team ? "users" : "sparkle";');
-    expect(fnBody(app, "saSyncParent")).toContain('line.append(icon(team ? "users" : "corner-left-up"));');
+    expect(sub).toContain('export const saIcon = (team: boolean): string => (team ? "users" : "sparkle");');
+    expect(sub).toContain('<Icon name={team ? "users" : "corner-left-up"} />');
     expect(fnBody(app, "tmBarNode")).toContain('b.append(icon("users"), el("span", "tm-bar-text")');
     expect(`${frag}\n${sub}`).not.toMatch(/icon\([^)]*"link"/);
   });
 
-  test("hooks: sessionRow 12 (tmRowMark), deleteConfirm 12 (teams) and 22 (subagents), nobody else's numbers", () => {
+  test("hooks: sessionRow 12 (tmRowMark), deleteConfirm 12 (teams) and 22 (subagents', React), nobody else's numbers", () => {
     expect(hooks(frag, "sessionRow")).toEqual([{ fn: "tmRowMark", order: 12 }]);
     expect(hooks(frag, "deleteConfirm").map((h) => h.order)).toEqual([12]);
-    expect(hooks(sub, "deleteConfirm").map((h) => h.order)).toEqual([22]);
-    for (const [hook, order] of [["sessionRow", 12], ["deleteConfirm", 12], ["deleteConfirm", 22]] as const) expect([hook, order, hooks(app, hook).filter((x) => x.order === order).length]).toEqual([hook, order, 1]);
+    expect(sub).toContain('hook("deleteConfirm", 22, '); // (web/features/subagents: its run, tests/web-subagents.test.tsx)
+    for (const [hook, order] of [["sessionRow", 12], ["deleteConfirm", 12]] as const) expect([hook, order, hooks(app, hook).filter((x) => x.order === order).length]).toEqual([hook, order, 1]);
   });
 
   test("texts: there (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); ko in the -요 style", () => {
@@ -324,16 +301,4 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
     expect(maybe(null, null, LEAD)).toBe(true);
   });
 
-  test("deleteConfirm (subagents, 22): the open session's live subagents, not its team members, not another row", () => {
-    const reg = hooks(sub, "deleteConfirm")[0]!.fn;
-    const run = (current: string, children: any[], s: any) => {
-      const added: any[] = [];
-      new Function("current", "saChildren", "subagentCounts", "saTeam", "t", `"use strict";\n(${reg})(arguments[5], (p) => arguments[6].push(p));`)(current, children, UI.subagentCounts, (x: any) => x?.kind === "team", tt, s, added);
-      return added.map((p) => (typeof p === "function" ? p() : p));
-    };
-    const kids = [{ name: "x", id: "11", status: "idle" }, { name: "y", id: "12", status: "deleted" }, { name: "z", id: "13", status: "working" }, { kind: "team", name: "m", id: "14", status: "idle" }];
-    expect(run("4", kids, LEAD)).toEqual([["cf-warn", `sa.deleteChildren{"count":2}`]]);
-    expect(run("4", kids.slice(3), LEAD)).toEqual([]);
-    expect(run("9", kids, LEAD)).toEqual([]);
-  });
 });

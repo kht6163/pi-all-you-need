@@ -249,8 +249,7 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
   const SHEETS: [string, string, string, string, string, string][] = [
     // (Stage 8.3j: all designs is React's, tests/web-all-designs.test.tsx)
     // (Stage 8.4b: Running now is React's, tests/web-running.test.tsx)
-    // (Stage 5.8v, D321: the subagents list is the area's; a phone's sheet of it)
-    ["subagents", "buildSubagents", "lp-sheet", "saSheetOpen", 'sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));', "saSheetClose"],
+    // (Stage 5.8v, D321: the subagents area's phone sheet; React since Stage 8.4c, tests/web-subagents.test.tsx)
     // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx; Stage 8.3g: push's, PR watch's and the branch picker's, tests/web-{push,pr-watch,branch}.test.tsx)
     ["spend", "buildSpendDialog", "spend-dialog", "openSpendDialog", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));', "closeSpendDialog"],
   ];

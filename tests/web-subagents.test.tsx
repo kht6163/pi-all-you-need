@@ -1,0 +1,291 @@
+// The subagents' parts (Stage 3.2h; teams 3.3g; 3.4s, 3.4v, 5.2c, 5.8s, 5.8t, 5.8v; React since Stage 8.4c):
+// web/features/subagents in happy-dom with a fake vanilla side (the hub's hooks, item types and overlays, the fold card,
+// the session menu, the header, every answer's renderer). Replaces tests/ui-subagents.test.ts's source checks and
+// fake-DOM runs of app.d/subagents.js (item types, hooks and entries, the area and its sheet, the card, the group's head
+// and fold, the model and read-only chips, a row's ⋯, the reports, the parent's message), tests/ui-teams.test.ts's
+// (a member's start card, its model chip, deleteConfirm 22) and tests/ui-peek.test.ts's "the card's Open".
+// Chrome: tests/e2e.d/subagents.ts, tests/e2e.d/peek.ts. Run: bun test tests/web-subagents.test.tsx
+import { afterAll, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, fireEvent } = W;
+const g = globalThis as any;
+const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+const app = document.createElement("div"), log = document.createElement("section"), forked = document.createElement("div"), col = document.createElement("div");
+const bar = document.createElement("div"), title = document.createElement("h1");
+app.id = "app";
+forked.id = "forked";
+col.id = "col";
+bar.id = "queue-bar";
+title.id = "title";
+title.textContent = "Child";
+log.append(forked, col);
+app.append(log, bar);
+document.body.append(app, title);
+
+const rec = {
+  hooks: [] as [string, number, (...a: any[]) => any][], overlays: [] as [string, () => void, Record<string, number>][], types: new Map<string, any>(),
+  menus: [] as unknown[][], md: [] as [string, unknown][], own: [] as string[][], resumed: 0, stack: [] as string[],
+};
+let current = "9", known: any[] = [];
+const V: Record<string, any> = {
+  on: (name: string, fn: (...a: any[]) => any, order: number) => rec.hooks.push([name, order, fn]),
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => rec.overlays.push([name, o.close, o.closeOn]),
+  itemType: (type: string, spec: any) => rec.types.set(type, spec),
+  makeFoldCard: (item: unknown) => { const n = document.createElement("details"); rec.types.get("subagent-report").fill(n, item); return n; },
+  currentSession: () => current, currentProjectId: () => "p1", knownSessions: () => known, modelRows: null as any,
+  openMenu: (s: unknown, b: unknown) => rec.menus.push([s, b]), currentRow: () => ({ id: current, title: "Child" }),
+  setOwnTitle: (id: string, raw: string) => rec.own.push([id, raw]), teamResume: () => { rec.resumed++; },
+  fillMarkdown: (n: Element, text: string, sid: unknown) => { rec.md.push([text, sid]); n.textContent = text; },
+  backStack: { open: (k: string) => { rec.stack.push(k); }, close: async (k: string) => { rec.stack = rec.stack.filter((x) => x !== k); }, has: () => false, size: () => 0, idle: () => true },
+  sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; }, syncInert: () => {},
+};
+g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
+afterAll(() => { delete g.PiaynBridge; });
+await act(async () => { await import("../web/features/subagents/index.ts"); });
+const S = await import("../web/features/subagents/store.ts");
+
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+const hookFn = (name: string, order: number) => rec.hooks.find(([n, o]) => n === name && o === order)![2];
+/** The open session's state: its children (subagents), its team, their progress. */
+const sync = (state: unknown) => act(async () => { S.syncSubagents(state); });
+const kid = (id: string, status: string, more: Record<string, unknown> = {}) => ({ name: `n${id}`, id, status, ...more });
+/** A spawn card in the chat (the log's row, filled by the item type). */
+function card(sid: string, name: string, type = "subagent", agent?: unknown) {
+  const n = document.createElement("div");
+  col.append(n);
+  rec.types.get(type).fill(n, { type, sessionId: sid, name, agent });
+  return n;
+}
+const shown = (n: Element) => n.outerHTML.replace(/<use href="#i-(\w[\w-]*)"><\/use>/g, "$1").replace(/ (title|aria-hidden|href|data-peek[\w-]*|aria-label|type)="[^"]*"/g, "");
+async function fresh() {
+  current = "9";
+  known = [];
+  V.modelRows = null;
+  col.replaceChildren();
+  localStorage.clear();
+  await act(async () => { S.saSheetClose(false); S.saClear(); });
+  S.saUnfolded.clear();
+  Object.assign(rec, { menus: [], md: [], own: [], resumed: 0, stack: [] });
+}
+
+describe("registrations (index.ts)", () => {
+  test("the item types, the hooks (orders as before, no relocalize), the sheet's overlay, the hosts' places", () => {
+    expect([...rec.types.keys()]).toEqual(["subagent", "team-member", "subagent-report", "subagent-message"]);
+    expect([rec.types.get("subagent").make, typeof rec.types.get("subagent-report").make]).toEqual([undefined, "function"]);
+    expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["state 189", "sessionOpen 189", "sessionClose 159", "deleteConfirm 22", "launcher 69", "sessionMenu 69", "headMenu 19"]);
+    expect(rec.overlays.map(([n, , c]) => [n, c])).toEqual([["subagents", { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 }]]);
+    // the parent line right after #forked (a sibling of #col), the panel #app's last column, the line before #queue-bar
+    expect([forked.nextElementSibling?.id, $("sa-parent").className, $("sa-parent").hidden, $("lp").parentElement === app, $("lp").hidden, bar.previousElementSibling?.id, $("lp-line").hidden, $("lp-sheet").hidden])
+      .toEqual(["sa-parent", "col forked sa-parent", true, true, true, "lp-line", true, true]);
+  });
+
+  test("the entries (the launcher's, the open session's menu, the project header's) while it has live linked sessions; deleteConfirm 22: its live subagents, not its team", async () => {
+    await fresh();
+    const items: any[] = [], acts: string[] = [];
+    const entries = () => {
+      hookFn("launcher", 69)({ act: (label: string) => acts.push(label) });
+      hookFn("sessionMenu", 69)({ item: (o: any) => items.push(o) }, { id: "9" });
+      hookFn("headMenu", 19)({ item: (o: any) => items.push(o) }, { id: "p2" });
+    };
+    entries();
+    expect([acts, items.map((o) => o.hidden)]).toEqual([[], [true, true]]);
+    await sync({ subagents: [kid("11", "idle"), kid("12", "deleted"), kid("13", "working")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 1, max: 20 } } });
+    items.length = 0;
+    entries();
+    expect([acts, items.map((o) => [o.act, o.text, o.icon, o.hidden])]).toEqual([[T("team.listLinked")], [["subagents", T("team.listLinked"), "users", false], ["subagents", T("team.listLinked"), "users", true]]]);
+    const added: unknown[] = [];
+    hookFn("deleteConfirm", 22)({ id: "9" }, (f: () => unknown) => added.push(f()));
+    hookFn("deleteConfirm", 22)({ id: "4" }, (f: () => unknown) => added.push(f()));
+    expect(added).toEqual([["cf-warn", T("sa.deleteChildren", { count: 2 })]]);
+  });
+});
+
+describe("the chat's cards", () => {
+  test("a spawn's card: its name, live status, Open (its preview), its ⋯ (the session menu, rowless); small; a status change redraws it with the same ⋯; deleted: no Open, no ⋯; unlisted: no status", async () => {
+    await fresh();
+    await sync({ subagents: [kid("16", "working", { asked: "run the tests" })] });
+    const n = card("16", "helper");
+    expect([n.className, n.dataset.sid, n.dataset.kind, n.dataset.status]).toEqual(["sa-card", "16", "subagent", "working"]);
+    expect(shown(n)).toContain(`<div class="sa-head"><svg class="i">sparkle</svg><span class="sa-label">${T("sa.card", { name: "helper" })}</span><span class="badge sa-badge" data-status="working">${T("sa.status.working")}</span><a class="sa-open">${T("sa.open")}</a><button class="icon-btn sa-more" aria-haspopup="menu" aria-expanded="false"><svg class="i">more</svg></button></div>`);
+    const open = n.querySelector(".sa-open") as HTMLElement;
+    expect([open.getAttribute("href"), { ...open.dataset }, open.title]).toEqual(["#16", { peek: "16", peekName: "helper", peekKind: "subagent" }, T("peek.openTitle")]);
+    expect(n.textContent).not.toContain("run the tests"); // (Stage 5.8v: the area's rows have the task, error, progress)
+    const more = n.querySelector(".sa-more") as HTMLElement;
+    fireEvent.click(more);
+    expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "16", title: "helper" }, more]]);
+    more.focus();
+    await sync({ subagents: [kid("16", "failed", { error: "model gone" })] });
+    expect([n.dataset.status, n.querySelector(".sa-badge")!.textContent, n.querySelector(".sa-more") === more, document.activeElement === more, n.textContent!.includes("model gone")]).toEqual(["failed", T("sa.status.failed"), true, true, false]);
+    await sync({ subagents: [kid("16", "deleted")] });
+    expect([n.querySelector(".sa-open"), n.querySelector(".sa-more"), n.dataset.status]).toEqual([null, null, "deleted"]);
+    // a card whose child the state does not list (a fork's copy, no state yet): no status, no menu, its Open stays
+    const m = card("3", "x");
+    expect([m.dataset.status, !!m.querySelector(".sa-badge"), !!m.querySelector(".sa-more"), !!m.querySelector(".sa-open")]).toEqual([undefined, false, false, true]);
+  });
+
+  test("a team member's card (Stage 3.3g, 3.4w): users, its own words, its status; kinds do not mix; the agent definition's lines (3.9l)", async () => {
+    await fresh();
+    await sync({ subagents: [kid("17", "idle")], team: { role: "lead", members: [{ name: "rev", id: "16", status: "working" }], relay: { sent: 0, max: 20 } } });
+    const n = card("16", "rev", "team-member");
+    expect([n.dataset.kind, n.dataset.status, n.querySelector(".sa-head use")!.getAttribute("href"), n.querySelector(".sa-label")!.textContent, (n.querySelector(".sa-open") as HTMLElement).dataset.peekKind]).toEqual(["team", "working", "#i-users", T("team.card", { name: "rev" }), "team"]);
+    expect(card("17", "rev", "team-member").dataset.status).toBeUndefined(); // (a subagent with that id is not a member)
+    const a = card("18", "def", "subagent", { name: "reviewer", scope: "global", by: "agent", over: ["model"] });
+    expect([a.querySelector(".ag-def")!.textContent, a.querySelector(".ag-over .ag-chip-over")!.textContent]).toEqual([T("agents.card.def", { name: "reviewer", scope: T("agents.scope.global") }), T("agents.over.model")]);
+  });
+
+  test("the model chip (Stage 3.4s: the list's name once loaded, the key in its title) and the read-only chip (3.4v) after the name, before the badge; none when deleted", async () => {
+    await fresh();
+    await sync({ subagents: [kid("16", "idle", { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })] });
+    const n = card("16", "looker");
+    const order = () => [...n.querySelector(".sa-head")!.children].map((c) => c.classList[1] || c.classList[0]);
+    expect(order()).toEqual(["i", "sa-label", "sa-model", "sa-ro", "sa-badge", "sa-open", "sa-more"]);
+    expect([n.querySelector(".sa-model")!.textContent, (n.querySelector(".sa-model") as HTMLElement).title, (n.querySelector(".sa-ro") as HTMLElement).title, n.querySelector(".sa-ro .sa-ro-text")!.textContent])
+      .toEqual(["stub-key-model", T("sa.modelTitle", { model: "stub-key/stub-key-model" }), T("sa.readOnlyTitle"), T("sa.readOnly")]);
+    V.modelRows = [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }];
+    await act(async () => { S.saSyncCards(); });
+    expect(n.querySelector(".sa-model")!.textContent).toBe("Stub Key model");
+    await sync({ subagents: [kid("16", "deleted", { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })] });
+    expect([!!n.querySelector(".sa-model"), !!n.querySelector(".sa-ro")]).toEqual([false, false]);
+  });
+
+  test("(5.2c) a group of cards: its counts in its first card's head; a group of 7 folds its finished cards past the first, \"+K\" opens and closes it", async () => {
+    await fresh();
+    const sts = ["idle", "working", "idle", "queued", "failed", "stopped", "idle"];
+    await sync({ subagents: sts.map((s, i) => kid(String(900001 + i), s)) });
+    const cards = sts.map((_, i) => card(String(900001 + i), `n${i}`));
+    await act(async () => { S.saSyncCards(); });
+    expect([cards.map((c) => c.dataset.fold || "").join(","), cards[0]!.querySelectorAll(".sa-run-head").length, cards[1]!.querySelector(".sa-run-head")]).toEqual([",,1,,,1,1", 1, null]);
+    const head = cards[0]!.querySelector(".sa-run-head")!;
+    expect([head.querySelector(".sa-run-counts")!.textContent, head.querySelector(".sa-run-fold")!.textContent, head.querySelector(".sa-run-fold")!.getAttribute("aria-expanded")])
+      .toEqual([W.I18N.t ? (globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(sts.map((status) => ({ status })))) : "", T("sa.run.more", { count: 3 }), "false"]);
+    await act(async () => { (head.querySelector(".sa-run-fold") as HTMLElement).click(); });
+    expect([cards.map((c) => c.dataset.fold || "").join(","), cards[0]!.querySelector(".sa-run-fold")!.textContent, S.saUnfolded.has("900001")]).toEqual([",,,,,,", T("sa.run.fold"), true]);
+  });
+
+  test("the reports: who and how in the summary; each under its head (Open: the child's preview), its answer as Markdown in this session; Original and back, the focus kept; another shape as it is; cut", async () => {
+    await fresh();
+    const answer = "## Found\n- a.txt";
+    const text = `[subagent a answered, no reply needed]\n<subagent-answer>\n${answer}\n</subagent-answer>\n\n[subagent b failed: its model is not available here]`;
+    const n = V.makeFoldCard({ type: "subagent-report", reports: [{ name: "a", sessionId: "21", status: "answered" }, { name: "b", sessionId: "22", status: "failed" }], text }) as HTMLElement;
+    document.body.append(n);
+    expect([n.tagName, n.className, n.querySelector("summary")!.textContent]).toEqual(["DETAILS", "tool sa-report", `${T("sa.report", { count: 2 })}a · ${T("sa.reportStatus.answered")}b · ${T("sa.reportStatus.failed")}`]);
+    const parts = [...n.querySelectorAll(".sa-part")] as HTMLElement[];
+    expect(parts.map((p) => [p.dataset.kind, p.querySelector(".sa-report-who")!.textContent, (p.querySelector(".sa-open") as HTMLElement).dataset.peek])).toEqual([["answer", `a · ${T("sa.reportStatus.answered")}`, "21"], ["line", `b · ${T("sa.reportStatus.failed")}`, "22"]]);
+    expect([rec.md, parts[1]!.querySelector(".sa-part-line")!.textContent]).toEqual([[[answer, "9"]], "[subagent b failed: its model is not available here]"]);
+    const raw = n.querySelector(".sa-raw") as HTMLButtonElement;
+    await act(async () => { raw.click(); });
+    expect([raw.getAttribute("aria-pressed"), n.querySelector("pre.sa-report-text")!.textContent, n.querySelectorAll(".sa-part").length, document.activeElement === raw, n.querySelector(".sa-raw") === raw]).toEqual(["true", text, 0, true, true]);
+    await act(async () => { raw.click(); });
+    expect([raw.getAttribute("aria-pressed"), n.querySelectorAll(".sa-part").length]).toEqual(["false", 2]);
+    // a text in another shape (before Stage 5.3c's fence): as it is, no Original; the server clipped it: says so
+    const m = V.makeFoldCard({ type: "subagent-report", reports: [{ name: "a", status: "answered" }], text: "[subagent a answered] ok", clipped: true }) as HTMLElement;
+    expect([m.querySelector("pre.sa-report-text")!.textContent, !!m.querySelector(".sa-raw"), m.querySelector(".sa-cut")!.textContent]).toEqual(["[subagent a answered] ok", false, T("sa.reportCut")]);
+    n.remove();
+  });
+
+  test("the parent's message in a child (Stage 4.7n): from the parent session (a link), the message as Markdown in this session, the cut note", async () => {
+    await fresh();
+    const n = document.createElement("div");
+    rec.types.get("subagent-message").fill(n, { type: "subagent-message", fromId: "4", text: "**check** a.txt", clipped: true, at: 1 });
+    expect([n.className, n.dataset.from, n.querySelector("a.tm-from")!.getAttribute("href"), (n.querySelector(".tm-from") as HTMLElement).title, n.querySelector(".tm-body")!.textContent, n.querySelector(".tm-cut")!.textContent, rec.md])
+      .toEqual(["tm-msg sa-msg", "subagent", "#4", T("sa.fromParentTitle"), "**check** a.txt", T("sa.msgCut"), [["**check** a.txt", "9"]]]);
+    const m = document.createElement("div");
+    rec.types.get("subagent-message").fill(m, { type: "subagent-message", fromId: "", text: "go" });
+    expect([m.querySelector("span.tm-from")!.textContent, m.querySelector(".tm-cut")]).toEqual([T("sa.fromParent"), null]);
+  });
+});
+
+describe("the area (Stage 5.8v, D321)", () => {
+  test("none without live linked sessions; the panel (unfolded on a wide screen), its rows (groups, a working one's progress line ticking, a failure's error, a deleted one's), the counts, the team's relay and Continue; the fold kept per browser", async () => {
+    await fresh();
+    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+    await sync({
+      subagents: [kid("11", "working", { asked: "go" }), kid("12", "failed", { error: "model said no" }), kid("13", "deleted")],
+      team: { role: "lead", members: [{ name: "m", id: "14", status: "idle", asked: "look" }], relay: { sent: 20, max: 20, paused: true } },
+      linkedProgress: { 11: { turns: 3, tools: 5, since: Date.now() - 65_000, now: { tool: "bash", arg: "ls" } } },
+    });
+    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp, $("lp").getAttribute("aria-label"), $("lp-title").textContent]).toEqual([false, false, S.saFolded() ? "closed" : "open", T("team.chipTitle"), T("team.listLinked")]);
+    const rows = [...document.querySelectorAll("#sa-rows > li")] as HTMLElement[];
+    expect(rows.map((r) => r.className)).toEqual(["sa-group", "sa-row", "sa-row", "sa-row", "sa-group tm-group", "sa-row"]);
+    const work = rows[1]!.querySelector(".sa-row-link") as HTMLElement;
+    expect([work.getAttribute("href"), work.dataset.peekKind, work.querySelector(".sa-progress-now")!.textContent, (work.querySelector(".sa-progress-elapsed") as HTMLElement).dataset.since !== undefined, rows[1]!.querySelector(".sa-row-more")!.getAttribute("data-sid")]).toEqual(["#11", "subagent", "bash ls", true, "11"]);
+    expect([rows[2]!.querySelector(".ln-detail")!.textContent, rows[3]!.querySelector(".sa-row-link"), rows[3]!.querySelector(".sa-row-more"), !!rows[3]!.querySelector(".sa-badge")]).toEqual(["model said no", null, null, true]);
+    expect([rows[4]!.querySelector(".tm-relay-count")!.textContent, (rows[4]!.querySelector(".tm-relay-count") as HTMLElement).dataset.paused, (rows[5]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.relay", { sent: 20, max: 20 }), "true", "team"]);
+    await act(async () => { (rows[4]!.querySelector(".tm-resume") as HTMLElement).click(); });
+    expect(rec.resumed).toBe(1);
+    expect($("sa-counts").textContent).toBe((globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(S.saChildren())));
+    // the fold: this browser's choice, the focus on its button; the rail's badge says how many work
+    await act(async () => { S.saFold(false, false); });
+    expect([app.dataset.lp, $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual(["open", "true", "1"]);
+    await act(async () => { $("lp-fold").click(); });
+    expect([app.dataset.lp, localStorage.getItem("piayn.linkedPanel"), $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").title, document.activeElement === $("lp-fold")]).toEqual(["closed", "closed", "false", T("sa.panelShow"), true]);
+    // Subagents (an entry): unfolded, its first row focused; ↓ ↑ move between the rows' links
+    await act(async () => { S.openSubagents(); });
+    const links = [...document.querySelectorAll("#sa-rows a[href]")] as HTMLElement[];
+    expect([app.dataset.lp, document.activeElement === links[0]]).toEqual(["open", true]);
+    fireEvent.keyDown(links[0]!, { key: "ArrowDown" });
+    expect(document.activeElement === links[1]).toBe(true);
+    fireEvent.keyDown(links[1]!, { key: "ArrowUp" });
+    fireEvent.keyDown(links[0]!, { key: "ArrowUp" });
+    expect(document.activeElement === links.at(-1)).toBe(true);
+    // a row's ⋯ in the panel: the menu at it; the session closed: none
+    fireEvent.click(rows[1]!.querySelector(".sa-row-more")!);
+    expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "11", title: "n11" }, rows[1]!.querySelector(".sa-row-more")]]);
+    await act(async () => { hookFn("sessionClose", 159)(); });
+    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+  });
+
+  test("a phone: the line's counts and words; the sheet with the body (one layer, its row focused), a row's ⋯ closes it quietly and opens the menu at the line; Esc closes it, the body back in the panel", async () => {
+    await fresh();
+    await sync({ subagents: [kid("11", "working"), kid("12", "idle")] });
+    const words = T("sa.chipWorking", { working: 1, count: 2 });
+    expect([$("lp-line").querySelector(".lp-line-text")!.textContent, $("lp-line").getAttribute("aria-label"), $("lp-line").title]).toEqual([(globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(S.saChildren())), `${T("sa.list")}: ${words}`, T("sa.lineTitle")]);
+    const mm = g.matchMedia;
+    g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
+    try {
+      $("lp-line").focus();
+      await act(async () => { $("lp-line").click(); });
+      expect([$("lp-sheet").hidden, $("lp-sheet").contains($("lp-body")), $("lp").contains($("lp-body")), $("lp-line").getAttribute("aria-expanded"), rec.stack, (document.activeElement as HTMLElement).classList.contains("sa-row-link")]).toEqual([false, true, false, "true", ["subagents"], true]);
+      fireEvent.click(document.querySelector("#lp-sheet .sa-row-more")!);
+      await act(async () => {});
+      expect([$("lp-sheet").hidden, rec.menus.at(-1)]).toEqual([true, [{ archived: false, rowless: true, id: "11", title: "n11" }, $("lp-line")]]);
+      await act(async () => { S.openSubagents(); });
+      expect($("lp-sheet").hidden).toBe(false);
+      await act(async () => { fireEvent.keyDown($("sa-close"), { key: "Escape" }); });
+      expect([$("lp-sheet").hidden, $("lp").contains($("lp-body")), $("lp-line").getAttribute("aria-expanded"), rec.stack]).toEqual([true, true, "false", []]);
+    } finally { g.matchMedia = mm; }
+  });
+});
+
+describe("the child's parent line (#sa-parent)", () => {
+  test("whose subagent it is (a link that goes up), the read-only chip, its ⋯ (the open child's menu); its own title to the header once; a member's lead and the other members; none for a parent", async () => {
+    await fresh();
+    const state = { subagentOf: { name: "kid", sessionId: "4", title: "Parent", ownTitle: "kid", toolset: "read-only" } };
+    await sync(state);
+    const box = $("sa-parent");
+    const link = box.querySelector(".sa-parent-link") as HTMLAnchorElement;
+    expect([box.hidden, link.getAttribute("href"), link.textContent, !!box.querySelector(".sa-ro"), rec.own]).toEqual([false, "#4", T("sa.parent", { name: "kid", title: "Parent" }), true, [["9", "kid"]]]);
+    await sync(state);
+    expect(rec.own.length).toBe(1); // (once per title: a cached state never undoes a rename)
+    const more = box.querySelector(".sa-parent-more") as HTMLElement;
+    more.focus();
+    await act(async () => { S.saSyncParent({ subagentOf: { ...state.subagentOf, title: "Other" } }); });
+    expect([box.textContent!.includes("Other"), box.querySelector(".sa-parent-more") === more, document.activeElement === more]).toEqual([true, true, true]);
+    fireEvent.click(more);
+    expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "9", title: "Child" }, more]]);
+    // the link goes up: no parent's entry under this one, the parent takes the child's place
+    const replaced: string[] = [];
+    const real = location.replace;
+    (location as any).replace = (u: string) => replaced.push(u);
+    try { fireEvent.click(link); } finally { (location as any).replace = real; }
+    expect(replaced).toEqual(["#4"]);
+    // a member: its lead, the users icon, the other members (3 at most, then +N)
+    await sync({ team: { role: "member", name: "rev", lead: { id: "4", title: "Lead", gone: false }, members: [{ name: "a", id: "7", status: "idle" }, { name: "b", id: "8", status: "working" }, { name: "c", id: "10", status: "idle" }, { name: "d", id: "15", status: "idle" }], relay: { sent: 0, max: 20 } } });
+    expect([box.querySelector(".sa-parent-line")!.getAttribute("data-kind"), box.querySelector(".sa-parent-line use")!.getAttribute("href"), [...box.querySelectorAll(".tm-peer")].map((a) => a.textContent), box.querySelector(".tm-peer-more")!.textContent]).toEqual(["team", "#i-users", ["a", "b", "c"], T("team.more", { count: 1 })]);
+    await sync({ subagents: [kid("11", "idle")] });
+    expect([box.hidden, box.children.length]).toEqual([true, 0]);
+  });
+});

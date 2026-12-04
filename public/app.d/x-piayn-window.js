@@ -150,15 +150,15 @@ window.__piayn = Object.freeze({
   get smlState() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.subagentModels; return p && p.store.getState().state; }, set smlState(v) { window.PiaynBridge.provided.subagentModels.store.setState({ state: v }); },
   // web/features/running (React since Stage 8.4b): PiaynBridge.provided
   get openBoard() { return window.PiaynBridge.provided && window.PiaynBridge.provided.openBoard; },
-  // app.d/subagents.js
-  get lpRoomy() { return lpRoomy; },
-  get openSubagents() { return openSubagents; },
-  get saChildren() { return saChildren; }, set saChildren(v) { saChildren = v; },
-  get saFolded() { return saFolded; },
-  get saGroupCards() { return saGroupCards; },
-  get saSyncCards() { return saSyncCards; },
-  get saSyncParent() { return saSyncParent; },
-  get saUnfolded() { return saUnfolded; },
+  // web/features/subagents (React since Stage 8.4c): PiaynBridge.provided.subagents
+  get lpRoomy() { return window.PiaynBridge.provided.subagents.lpRoomy; },
+  get openSubagents() { return window.PiaynBridge.provided.subagents.openSubagents; },
+  get saChildren() { return window.PiaynBridge.provided.subagents.children; }, set saChildren(v) { window.PiaynBridge.provided.subagents.children = v; },
+  get saFolded() { return window.PiaynBridge.provided.subagents.saFolded; },
+  get saGroupCards() { return window.PiaynBridge.provided.subagents.saGroupCards; },
+  get saSyncCards() { return window.PiaynBridge.provided.subagents.saSyncCards; },
+  get saSyncParent() { return window.PiaynBridge.provided.subagents.saSyncParent; },
+  get saUnfolded() { return window.PiaynBridge.provided.subagents.saUnfolded; },
   // app.d/think-chip.js
   get tcClose() { return tcClose; },
   // app.d/file-paths.js (the viewer: web/features/viewer, React since Stage 8.3d)
