@@ -105,7 +105,7 @@ describe("web/features/ctx", () => {
     });
     for (const n of ["openCtxDialog", "closeCtxDialog", "renderCtxDialog", "cxFailed", "editInstructions", "compactDialog", "resetDialog", "runCompact", "runReset", "stopCompaction", "openCtxPanel"]) expect([n, typeof provided[n]]).toEqual([n, "function"]);
     expect(provided.cxMax).toEqual({ instructions: 8000, compact: 8000, reset: 20000 });
-    expect(collect("sessionMenu", { id: "1" }).map((e: any) => e.act)).toEqual(["instructions", "compact", "reset"]);
+    expect(collect("sessionMenu", { id: "1" }).map((e: any) => [e.act, e.icon, e.label])).toEqual([["instructions", "file", "menu.instructions"], ["compact", "shrink", "menu.compact"], ["reset", "rotate-ccw", "menu.reset"]]); // (Stage 8.9c: the icons were ui-context's source check)
   });
 
   test("the dialog: opened over the page with the field focused; the count against the cap; Esc (not while composing) gives the focus back", async () => {

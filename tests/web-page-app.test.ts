@@ -187,3 +187,65 @@ describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)",
     expect([...read].sort()).toEqual([...E2E_LIB].sort());
   });
 });
+
+// (Stage 8.9c, D439) The page's own hook handlers, run: what tests/ui-*.test.ts read as source lines (the source-text shims).
+describe("the page's hooks, run (Stage 8.9c)", () => {
+  test("sessionForget: a deleted session's kept attachment references and its draft go (was ui-attached's and ui-composer's hook lines)", () => {
+    const kept = JSON.stringify([{ name: "a.png", display: "a.png", size: 1, image: true }]);
+    for (const id of ["77", "78"]) { localStorage.setItem(`piayn.attached.${id}`, kept); g.PiaynLib.writeDraft(localStorage, id, "words"); }
+    P.App.emit("sessionForget", "77");
+    expect(["77", "78"].map((id) => [localStorage.getItem(`piayn.attached.${id}`), g.PiaynLib.readDraft(localStorage, id)])).toEqual([[null, ""], [kept, "words"]]);
+    localStorage.removeItem("piayn.attached.78"); g.PiaynLib.writeDraft(localStorage, "78", "");
+  });
+  test("state: the busy status (110) and the branch picker (185) follow every state (was ui-context's and ui-branch's hook lines)", () => {
+    const at = (o: number) => P.App.handlers("state").filter((h: { order: number }) => h.order === o).map((h: { fn: unknown }) => h.fn);
+    expect([at(110), at(185)]).toEqual([[P.syncBusy], [P.syncBranchPicker]]);
+  });
+  test("the device cache (was ui-device-cache's hook lines): open 157, close 187, a deleted session 77, a state 197, the login form; a hidden tab or pagehide stores", () => {
+    const DC = P.DC, seen: unknown[][] = [], real: Record<string, unknown> = {};
+    for (const m of ["show", "closed", "forget", "saw", "signedOut", "flushAll"]) { real[m] = DC[m]; DC[m] = (...a: unknown[]) => { seen.push([m, ...a]); }; }
+    const run = (hook: string, order: number, ...a: unknown[]) => P.App.handlers(hook).find((h: { order: number }) => h.order === order).fn(...a);
+    const hidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    try {
+      run("sessionOpen", 157, "5"); run("sessionClose", 187); run("sessionForget", 77, "6"); run("state", 197, { items: [] });
+      P.App.closeOverlays("login");
+      window.dispatchEvent(new Event("pagehide"));
+      document.dispatchEvent(new Event("visibilitychange")); // (shown: nothing)
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      Object.assign(DC, real);
+      if (hidden) Object.defineProperty(document, "hidden", hidden); else delete (document as any).hidden;
+    }
+    expect(seen).toEqual([["show", "5"], ["closed"], ["forget", "6"], ["saw", { items: [] }], ["signedOut"], ["flushAll", true], ["flushAll", true]]);
+  });
+  test("the lent object gives the settings panes the page's api, back stack, hooks, projects and notice (was web-lsp's source line)", () => {
+    expect([P.lent.api, P.lent.backStack, P.lent.on].map((x: unknown) => typeof x)).toEqual(["function", "object", "function"]);
+    expect([typeof P.lent.projects, typeof P.lent.notice]).toEqual(["function", "function"]);
+  });
+  test("the page's SSE handlers: sessions, providers, title (both), logout per stream, gone the session's = sessionGone (was web-sse's App.onSse lines)", () => {
+    const hub = g.__piaynPageHead.hub;
+    const at = (stream: string, event: string) => hub.handlers(stream).filter((h: { event: string; order: number }) => h.event === event && h.order <= 50);
+    for (const [event, order] of [["sessions", 10], ["providers", 20], ["title", 30], ["logout", 40]] as const) for (const stream of ["session", "list"]) expect([stream, event, at(stream, event).map((h: { order: number }) => h.order)]).toEqual([stream, event, [order]]);
+    expect([at("session", "gone").map((h: { fn: unknown; order: number }) => [h.fn === P.sessionGone, h.order]), at("list", "gone")]).toEqual([[[true, 50]], []]);
+    // logout: each stream closes its own, then the login form
+    const did: string[] = [], real = { closeList: hub.closeList, showLogin: P.lent.showLogin };
+    hub.closeList = () => did.push("closeList");
+    try { at("list", "logout")[0].fn(); } catch { /* (the login form's React part is not here) */ } finally { hub.closeList = real.closeList; }
+    expect(did[0]).toBe("closeList");
+  });
+  test("the hub's opens and closes: sessionOpen 81 after 80, sessionClose 11, the feed last (was web-sse's hook lines)", () => {
+    const hub = g.__piaynPageHead.hub, did: string[] = [], real: Record<string, unknown> = {};
+    for (const m of ["sessionOpened", "sessionClosed", "syncList"]) { real[m] = hub[m]; hub[m] = () => did.push(m); }
+    const run = (hook: string, order: number) => P.App.handlers(hook).find((h: { order: number }) => h.order === order).fn();
+    try { run("sessionOpen", 81); run("sessionClose", 11); P.App.handlers("sessionClose").at(-1).fn(); } finally { Object.assign(hub, real); }
+    expect(did).toEqual(["sessionOpened", "sessionClosed", "syncList"]);
+    expect([P.App.handlers("sessionOpen").some((h: { order: number }) => h.order === 80), P.App.handlers("sessionClose").at(-1).order]).toEqual([true, 190]);
+  });
+  test("login closes every aux stream (was ui-aux-streams' overlay line)", () => {
+    const real = P.App.closeAux, closed: unknown[] = [];
+    P.App.closeAux = (why: unknown) => closed.push(why);
+    try { P.App.closeOverlays("login"); } finally { P.App.closeAux = real; }
+    expect(closed).toEqual(["login"]);
+  });
+});

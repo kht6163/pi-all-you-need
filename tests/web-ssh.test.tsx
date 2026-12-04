@@ -1,7 +1,7 @@
 // SSH as React (Stage 3.9f, D166; 4.8g, 5.1p, 6.6u; React since Stage 8.2f): web/features/ssh in happy-dom with a fake
 // api and a fake vanilla hub (App.on / onSse / overlay captured, confirmDanger answering, the projects, the picker).
 // Replaces tests/ui-ssh.test.ts's "registrations at their orders" test and its "app.d/ssh.js on a fake DOM" tests (9),
-// and the fnBody part of its Stage 6.6u test. tests/e2e.d/ssh.ts drives it in Chrome against the fake ssh.
+// and the function-body part of its Stage 6.6u test. tests/e2e.d/ssh.ts drives it in Chrome against the fake ssh.
 // Run: bun test tests/web-ssh.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";

@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, fnBody, hookFns, loadLib, pageSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib, pageSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -125,28 +125,17 @@ describe("lib.js sent history", () => {
   });
 });
 
-describe("composer drafts in the page (source checks; the drafts, the history and the keys themselves: tests/web-composer.test.tsx since Stage 8.7a)", () => {
-  const app = appSource();
-  test("the page's part: flushed on pagehide and a hidden tab, dropped with a deleted or missing session, pruned once with complete lists; the desktop focus on open", () => {
+// (Stage 8.9c, D439) What this read as the page's source lines runs elsewhere: a deleted session's draft dropped:
+// tests/web-page-app.test.ts "sessionForget" (the page's hooks, run); parked per session and back on its open, the
+// desktop focus after the parts: tests/web-composer.test.tsx "a draft is written 400 ms after …", tests/web-session.test.ts
+// "the order: …, the composer, …, the focus, …", tests/e2e.d/page-scroll.ts (the box focused); a touch screen sending
+// by the button only: tests/web-composer.test.tsx "Enter is a new line, …"; a missing #id's composer text, the new
+// draft and the prune with complete lists: tests/web-page-sessions.test.ts "(was app.d/…)" and "pruneStaleDrafts prunes
+// only when …"; no storage written by the page itself: tests/ui-attached.test.ts "the page writes no storage of its own".
+describe("composer drafts in the page (the drafts, the history and the keys themselves: tests/web-composer.test.tsx since Stage 8.7a)", () => {
+  test("the page's part: flushed on pagehide and a hidden tab", () => {
     // (the composer's page listeners: web/core/page/composer.ts since Stage 8.8i)
     expect(pageSource()).toContain('addEventListener("pagehide", flushDraft);');
     expect(pageSource()).toContain('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });');
-    expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.dropDraft(id)"); // forgetSession (Stage 3.0p)
-    expect(app).toContain("park: (id: string) => parkComposer(id),");
-    expect(app).toContain("focus: (opened: boolean) => { if (opened && desktop()) $(\"text\")?.focus(); }"); // (web/core/session.ts open calls it after the parts)
-    // a #id that no longer exists: its composer text becomes the no-session one, its stored draft goes
-    // (Stage 8.8j: refreshSessions and pruneStaleDrafts are web/core/page/sessions.ts's)
-    const refresh = fnBody(sessionsSource(), "refreshSessions"), missing = refresh.slice(refresh.indexOf('usable === "missing"'));
-    expect(missing).toContain("COMPOSER().missing(checked!);");
-    expect(refresh).toContain("pruneStaleDrafts()");
-    expect(refresh).toContain("COMPOSER().showNewDraft();");
-    const prune = fnBody(sessionsSource(), "pruneStaleDrafts");
-    expect(prune).toContain("sessionListFull(L0.sessions, L0.more)");
-    expect(prune).toContain("sessionListFull(archived, more)");
-    expect(prune).toContain("const ids = [...list().sessions, ...archived].map((s: any) => s.id);\n  COMPOSER().pruneDrafts(ids);");
-    // drafts are stored through lib.js only (Stage 4.6b: a finished upload's reference too, tests/ui-attached.test.ts)
-    expect(app).not.toMatch(/localStorage\.setItem\([^)]*draft/i);
-    expect(app).toContain('const coarse = matchMedia("(pointer: coarse)");');
-    expect(app).toContain("mac: () => isMac, touch: () => coarse.matches,");
   });
 });

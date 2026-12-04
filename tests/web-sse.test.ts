@@ -11,10 +11,10 @@ import { sseHub } from "../web/core/sse.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, between, fnBody, headSource, hookFns, loadLib, overlayRegs, publicSource, sseRegs, sessionsSource } from "./helpers/source.ts";
+import { headSource, loadLib, publicSource } from "./helpers/source.ts";
+import { callCount, mentions, names, pageFiles } from "./helpers/ast-names.ts";
 
 const lib = loadLib();
-const app = appSource();
 
 type Src = {
   url: string; readyState: number; onmessage: ((ev: any) => void) | null; onerror: (() => unknown) | null;
@@ -354,10 +354,10 @@ describe("app.js: the page's one hub", () => {
     const head = headSource(), made = head.indexOf("\n  const hub = sseHub({\n");
     expect(made).toBeGreaterThan(head.indexOf("\n  const App: any = hookRegistry(["));
     expect(head.split("sseHub(").length).toBe(2);
-    expect(app.split("sseHub(").length).toBe(2); // (appSource holds the head since Stage 8.8m)
-    expect(app.indexOf("} = pageHead({")).toBeLessThan(app.indexOf("const S = pageSessions({")); // (web/core/page/app.ts: the head first)
+    // (Stage 8.9c, D439: the page's calls and names, parsed; the page made in order: tests/web-page-app.test.ts runs it)
+    expect(callCount(pageFiles(), /(^|\.)sseHub$/)).toBe(1);
     expect(head).toContain("    open: (url: string) => new EventSource(url),\n"); // (a page that replaced window.EventSource gets its own)
-    expect(app).toContain("resume: (id) => DC.stream(id),"); // (Stage 8.6b: the device cache, web/core/device-cache.ts)
+    // (the hub's resume, the device cache's DC.stream: tests/e2e.d/device-cache.ts, the stream naming the kept cursor)
     expect(head).toContain('Object.defineProperty(window, "events", { get: () => hub.session, configurable: true });');
     expect(head).toContain('Object.defineProperty(window, "listEvents", { get: () => hub.list, configurable: true });');
     expect(head).toContain("App.onSse = (event: string, fn: Function, opts: unknown) => hub.on(event, fn, opts);");
@@ -366,50 +366,23 @@ describe("app.js: the page's one hub", () => {
     expect(head).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
     expect(head).toContain('addEventListener("online", () => hub.online());');
     // nothing else makes a stream or assigns the two names
-    expect(app.split("new EventSource(").length).toBe(2); // (the head's one: appSource holds it since Stage 8.8m)
-    expect(app).not.toMatch(/\b(events|listEvents) = /);
-    expect(app).not.toMatch(/\b(events|listEvents)\.addEventListener\(/);
-    for (const gone of ["sseRegistry(", "attachSse", "streamWatch", "syncListFeed", "openStream", '"streamOpen"', "auxStreamRegistry("]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
+    const page = names(pageFiles());
+    expect(page.news.filter((x) => x === "EventSource")).toEqual(["EventSource"]); // (the head's one)
+    expect([...page.chains].filter((c) => /(^|\.)(events|listEvents)\.addEventListener$/.test(c) || /^(window\.)?(events|listEvents)$/.test(c))).toEqual([]); // (read through the getters only)
+    for (const gone of ["sseRegistry", "attachSse", "streamWatch", "syncListFeed", "openStream", "auxStreamRegistry"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]);
+    expect(page.strings.has("streamOpen")).toBe(false); // (the old hook's name)
     expect(() => publicSource("app.d/stream-watch.js")).toThrow();
     expect(() => publicSource("app.d/stream-park.js")).toThrow();
   });
 
-  test("every App.onSse( is a one-line top-level registration after the hub; one order per stream", () => {
-    const all = app.split("\n").filter((l) => l.includes("App.onSse(") && !/^\s*(\/\/|\/\*|\*)/.test(l));
-    expect(sseRegs(app).length).toBe(all.length);
-    for (const stream of ["session", "list"]) {
-      const orders = sseRegs(app).filter((r) => r.stream === stream || r.stream === "both").map((r) => r.order);
-      expect([stream, new Set(orders).size]).toEqual([stream, orders.length]);
-    }
-  });
-
-  test("the page's handlers: sessions, providers, title (both), logout per stream (each closes its own), gone (the session's)", () => {
-    const line = (event: string, stream: string) => sseRegs(app).filter((r) => r.event === event && r.stream === stream).map((r) => [r.fn, r.order]);
-    expect(line("sessions", "both")[0]).toEqual(["(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }", 10]);
-    expect(line("providers", "both")).toEqual([["(ev) => onSignInChange(ev.data)", 20]]);
-    expect(line("title", "both")).toEqual([["(ev) => onTitleEvent(ev.data)", 30]]);
-    expect(line("logout", "session")).toEqual([["() => { hub.session?.close(); showLogin(); }", 40]]);
-    expect(line("logout", "list")).toEqual([["() => { hub.closeList(); showLogin(); }", 40]]);
-    expect(line("gone", "session")).toEqual([["sessionGone", 50]]);
-    expect(line("gone", "list")).toEqual([]);
-    // (Stage 8.6a, D424: web/core/session.ts gone — the stream closed, forgotten or the feed, the lists: tests/web-session.test.ts)
-    expect(fnBody(sessionsSource(), "sessionGone")).toContain("SESSION().gone();"); // (Stage 8.8j: web/core/page/sessions.ts)
-    const env = between(app, "const SESSION: any = pageSession({", "\n  } as any);\n");
-    for (const w of ["closeStream: () => hub.closeSession(),", "forget: (id: string) => forgetSession(id),", 'goneNotice: (id: string) => { if (id !== deletingNow()) notice(() => I18N.t("session.deleted")); }', "syncList: () => hub.syncList(),"]) expect(env).toContain(w);
-  });
-
-  test("the page's opens and closes: openSession ends with the hub's stream; the rest at sessionOpen 81 (after 80 closes the old one), sessionClose 11; the feed at sessionClose 190, last", () => {
-    expect(between(app, "const SESSION: any = pageSession({", "\n  } as any);\n")).toContain("stream: (id: string) => hub.openSession(id),"); // (session.ts open: the stream last, tests/web-session.test.ts)
-    const open = hookFns(app, "sessionOpen");
-    expect(open.indexOf("() => hub.sessionOpened()")).toBeGreaterThan(open.findIndex((f) => f.startsWith("() => { hub.session?.close();")));
-    expect(app).toContain('  App.on("sessionOpen", () => hub.sessionOpened(), 81);');
-    expect(app).toContain('App.on("sessionClose", () => hub.sessionClosed(), 11);');
-    expect(hookFns(app, "sessionClose").at(-1)).toBe("() => hub.syncList()");
-    // (showLogin: web/features/frame/login.ts since Stage 8.7i — the stream, the login occasion, the app hidden, then the feed)
-    expect(fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "showLogin")).toMatch(/page\.closeStream\(\);\n  page\.closeOverlays\("login"\);\n  const app = \$\("app"\);\n  if \(app\) app\.hidden = true;\n  page\.syncList\(\);/);
-    expect(readFileSync(join(ROOT, "web", "core", "page", "lent.ts"), "utf8")).toContain("closeStream: () => { hub.session?.close(); }, syncList: () => hub.syncList(),");
-    const reg = overlayRegs(app).find((r) => r.name === "aux-streams");
-    expect(reg && [reg.close, reg.closeOn]).toEqual(['() => App.closeAux("login")', { login: 67 }]);
+  // (Stage 8.9c, D439) The page's registrations as they run, not their lines: one order per stream (with React's):
+  // tests/web-registries.test.ts; the page's handlers (sessions 10, providers 20, title 30 on both streams, logout 40 on
+  // each, gone 50 the session's = sessionGone) and its opens and closes (sessionOpen 81 after 80, sessionClose 11, the
+  // feed last at sessionClose 190): tests/web-page-app.test.ts "the page's SSE handlers …" and "the hub's opens and
+  // closes …"; SESSION's env (the stream last, closeStream, forget, goneNotice, syncList): tests/web-session.test.ts;
+  // showLogin (the stream, the login occasion, the app hidden, then the feed): tests/web-frame.test.tsx "a right token: …";
+  // the aux streams at login 67: tests/web-page-app.test.ts "login closes every aux stream".
+  test("the stream's rest after a minute hidden", () => {
     expect(lib.STREAM_PARK_MS).toBe(60000);
   });
 });

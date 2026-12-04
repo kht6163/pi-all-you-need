@@ -7,7 +7,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, hookFns, htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -124,11 +125,11 @@ describe("Stage 8.1d: the about card (React)", () => {
   });
 
   test("app.js draws nothing of it (the card after the restart card in General's pane); CSS and texts", () => {
-    const app = appSource(), css = cssSource();
+    const css = cssSource();
     const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
     expect(pane.indexOf('id="sg-about-card"')).toBeGreaterThan(pane.indexOf("<RestartCard t={t} />"));
-    for (const gone of ["function renderAbout(", "function loadAbout(", "aboutInfo", "sg-about"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
-    expect(hookFns(app, "relocalize")).not.toContain("renderAbout");
+    // (Stage 8.9c: the page's names, parsed - so no relocalize handler of its either)
+    for (const gone of ["renderAbout", "loadAbout", "aboutInfo", "sg-about"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]);
     expect(css).toContain(".about-list{");
     expect(missingKeys(["settings.about", "about.version", "about.commit", "about.bun", "about.noCommit", "about.loadFailed"])).toEqual([]);
     for (const loc of I18N_LOCALES) withLocale(loc, () => {

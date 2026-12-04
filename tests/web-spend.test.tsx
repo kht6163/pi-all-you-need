@@ -9,7 +9,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, htmlSource, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, withLocale } from "./helpers/source.ts";
+import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
@@ -264,10 +265,11 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
   });
 
   test("the page: the empty pane, the tab's code (and since Stage 8.7f app.d/spend.js) gone from the vanilla page, the CSS", () => {
-    const html = htmlSource(), app = appSource();
+    const html = htmlSource();
     expect(existsSync(join(ROOT, "public", "app.d", "spend.js"))).toBe(false);
     expect(html).not.toContain('id="st-spend"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    for (const gone of ["renderSpendTab", "loadSpend(", "spendLimitsCard", "spendPricesCard", "postSpendSettings", "sspDailyDraft", "spendTeamsNode", 'id="ssp-body"']) expect([gone, app.includes(gone) || html.includes(gone)]).toEqual([gone, false]);
+    // (Stage 8.9c: the page's names, parsed)
+    for (const gone of ["renderSpendTab", "loadSpend", "spendLimitsCard", "spendPricesCard", "postSpendSettings", "sspDailyDraft", "spendTeamsNode", "ssp-body"]) expect([gone, mentions(pageFiles(), gone) || html.includes(gone)]).toEqual([gone, false]);
     const css = cssSource();
     for (const sel of [".ssp-big-n{", ".ssp-tag{", ".ssp-cost[data-kind=none]{", ".ssp-days{", ".ssp-lbar[data-level=over] .ssp-fill{", ".ssp-limit-input{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
   });

@@ -1,7 +1,7 @@
 // Settings > Webhooks as React (Stage 3.2g, 3.4x, 3.4y, 3.5j, 5.6l; React since Stage 8.2d): web/features/webhooks in
 // happy-dom with a fake api and fake app.js functions (confirmDanger, openSettings, copyText, the open session). Replaces
 // tests/ui-webhooks.test.ts's index.html, "app.d/webhooks.js: its registrations; the requests; the secret shown once",
-// Stage 3.5j and openWebhook tests (source regexes and fnBody runs of the vanilla tab). tests/e2e.d/webhooks.ts drives
+// Stage 3.5j and openWebhook tests (source regexes and function-body runs of the vanilla tab). tests/e2e.d/webhooks.ts drives
 // it in Chrome.
 // Run: bun test tests/web-webhooks.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";

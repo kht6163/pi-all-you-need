@@ -7,7 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
-import { appSource, fnBody, headSource, htmlSource, loadLib, missingFrom, overlayNames, sessionsSource } from "./helpers/source.ts";
+import { headSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { callCount, callWith, names, pageFiles } from "./helpers/ast-names.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -209,70 +210,28 @@ describe("layerStack (lib.js)", () => {
   });
 });
 
-describe("app.js wiring", () => {
-  const app = appSource();
-
-  test("one stack, made before any close function runs; popstate goes to it", () => {
-    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it: app.js's first line takes it
-    const head = headSource(), made = app.indexOf("const { $, I18N, backStack, App: AppAny, hub, api,");
-    expect(made).toBeGreaterThan(-1);
-    expect(made).toBeLessThan(app.indexOf("function setDrawer(")); // (the drawer itself: web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
+// (Stage 8.9c, D439) The page's wiring, parsed (comments and strings do not count) or run elsewhere: every layer's open
+// and close is its React part's useLayer (tests/web-frame, web-menus, web-fork, web-find, web-model-chip, web-ctx,
+// web-picker); settings' route (its entry, the layer entry taken over, waiting for our go(-n), Back through it, a tab's
+// hash, syncHash keeping the entry's state and waiting too): tests/web-settings.test.tsx "openSettings: …", "a layer entry
+// just left is taken over …", "closing: … Back through our entry", "the tablist …"; the hashchange handler closing the
+// overlays first and a missing session's syncHash: tests/web-page-sessions.test.ts.
+describe("the page's back stack wiring", () => {
+  test("one stack, made in the page head before the hooks; popstate goes to it", () => {
+    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it
+    const head = headSource();
     expect(head.indexOf("const backStack = layerStack({")).toBeLessThan(head.indexOf("const App: any = hookRegistry(["));
     expect(head).toContain('addEventListener("popstate", () => backStack.onPop());');
-    expect(app.match(/addEventListener\("popstate"/g)!.length).toBe(1); // (appSource holds the head since Stage 8.8m)
+    expect(callWith(pageFiles(), "addEventListener", "popstate")).toBe(1);
     expect(head).toContain("go: (n: number) => history.go(n)");
-    expect(app).not.toContain("pickerPopWait");
+    expect(names(pageFiles()).ids.has("pickerPopWait")).toBe(false);
   });
 
-  test("every layer registers on open and comes off on close", () => {
-    const pairs: [string, string, string][] = [
-      // (Stage 8.7i: the drawer's layer "drawer" and the confirmation's "confirm", web/features/frame: tests/web-frame.test.tsx)
-      // (Stage 8.5g: the session and head menus' layers "session-menu" / "head-menu", web/features/menus useLayer: tests/web-menus.test.tsx)
-      // (Stage 8.6i: the fork menu's layer "fork-menu" and find's "find", web/features/fork and find useLayer: tests/web-fork.test.tsx, web-find.test.tsx)
-      // (Stage 8.7d: the model and thinking menus' layers "model-menu" / "think-menu", web/features/model-chip useLayer: tests/web-model-chip.test.tsx)
-      // (Stage 8.7e: the context dialog's layer "ctx-dialog" and the context panel's "cxp", web/features/ctx: tests/web-ctx.test.tsx)
-      // (the picker's layer: web/features/picker/store.ts since Stage 8.5j, tests/web-picker.test.tsx)
-    ];
-    for (const [name, code] of pairs) expect([name, fnBody(app, name).includes(code)]).toEqual([name, true]);
-    // (a close takes the layer off only when it was open: the model menu and the confirmation are React since Stage 8.7d / 8.7i, useLayer)
-    // (Stage 8.5i: the project chooser's layer "project-menu": web/features/menus/ProjectMenu.tsx useLayer, tests/web-menus.test.tsx)
-  });
-
-  test("settings stays a route: its entry carries the depth under it and takes over a layer entry just left", () => {
-    // (Stage 8.7g, D426) the dialog's moves are web/features/settings/frame.ts (behaviour: tests/web-settings.test.tsx)
-    const frame = readFileSync(join(ROOT, "web", "features", "settings", "frame.ts"), "utf8");
-    const f = fnBody(frame, "openSettings");
-    expect(f).toContain('call("closeOverlays", "open:settings");');
-    expect(missingFrom(overlayNames(app, "open:settings"), ["drawer", "model-menu"])).toEqual([]); // (Stage 3.0s; 8.5g: "session-menu" is web/features/menus')
-    expect(f).toContain("reuse = !!(st && st.piaynLayers > n) && (!stack || stack.idle());");
-    // the session route is written once our own go(-n) has landed (not onto the layer entry being left)
-    const hash = fnBody(frame, "syncHash");
-    expect(hash).toContain("if (location.hash !== want) history.replaceState(history.state, ");
-    expect(hash).toContain("if (stack?.whenIdle) stack.whenIdle(run); else run();");
-    expect(f).toContain("const entry = { piaynSettings: 1, piaynLayers: n };");
-    expect(f).toMatch(/if \(reuse\) history\.replaceState\(entry, "", `#settings\/\$\{tab\}`\); else history\.pushState\(entry, "", `#settings\/\$\{tab\}`\);/);
-    expect(fnBody(frame, "closeSettings")).toContain("if (history.state && history.state.piaynSettings) { history.back(); return; }");
-    // route rewrites keep the entry's state (its depth), never null
-    expect(app).not.toMatch(/replaceState\(null, "", location\.pathname/);
-    expect(sessionsSource()).toContain("else if (r === \"missing\" && current()) call(\"syncHash\"); // no such session"); // (the #hash route: web/core/page/sessions.ts onHashChange, Stage 8.8j)
-    // every route write after the load goes through syncHash (whenIdle) or openSettings (pushed only while idle): one
-    // made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
-    expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // the stack's push and replace (the page head) and the load's (web/core/boot.ts): appSource holds both since Stage 8.8m
-    expect(readFileSync(join(import.meta.dir, "..", "web/core/boot.ts"), "utf8").match(/history\.(replaceState|pushState)\(/g)!.length).toBe(1); // the load's (web/core/boot.ts)
-    expect(headSource().match(/history\.(replaceState|pushState)\(/g)!.length).toBe(2); // the stack's push and replace (the page head)
-    expect(frame.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // syncHash, openSettings (2)
-    expect(fnBody(frame, "selectTab")).toContain("syncHash();");
-    expect(fnBody(sessionsSource(), "refreshSessions")).not.toContain("history."); // (Stage 8.8j: web/core/page/sessions.ts)
-    expect(sessionsSource()).not.toContain("history.");
-    expect(f.indexOf("if (stack && !stack.idle()) { stack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf('call("closeOverlays", "open:settings");'));
-    expect(f.indexOf('call("closeOverlays", "open:settings");')).toBeLessThan(f.indexOf("const st = history.state"));
-    // the hashchange handler still closes the picker first (Stage 3.0s: its occasion, tests/ui-overlays.test.ts; the
-    // viewer's and the Changes view's registrations are React's since Stage 8.3d / 8.3e: tests/web-viewer.test.tsx,
-    // tests/web-changes.test.tsx)
-    // (Stage 8.8j: the handler is web/core/page/sessions.ts onHashChange, app.js adds it)
-    expect(app).toContain('addEventListener("hashchange", onHashChange);');
-    expect(fnBody(sessionsSource(), "onHashChange")).toMatch(/^function onHashChange\(\): void \{\n  head\(\)\.App\.closeOverlays\("hashchange"\);/);
-    // (the picker's hashchange 10: web/features/picker since Stage 8.5j, tests/web-picker.test.tsx)
+  test("route writes: only the stack's (the page head), the load's (the boot) and settings' (syncHash, openSettings); one hashchange listener", () => {
+    // one made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
+    const writes = (files: string[]) => callCount(files, /^history\.(replaceState|pushState)$/);
+    expect([writes(pageFiles()), writes(["web/core/boot.ts"]), writes(["web/core/page-head.ts"]), writes(["web/features/settings/frame.ts"])]).toEqual([3, 1, 2, 3]);
+    expect(callWith(pageFiles(), "addEventListener", "hashchange")).toBe(1);
   });
 });
 
@@ -308,7 +267,6 @@ describe("PWA manifest", () => {
     for (const s of ['<link rel="manifest" href="/manifest.webmanifest">', '<meta name="mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-title" content="piayn">', '<meta name="apple-mobile-web-app-status-bar-style" content="black">', '<link rel="apple-touch-icon" href="/apple-touch-icon.png">']) expect(head).toContain(s);
     const touch = get("/apple-touch-icon.png"); // a PNG (iOS ignores an SVG one), 180 x 180
     expect([touch.status, touch.headers.get("content-type")]).toEqual([200, "image/png"]);
-    const app = appSource();
-    expect(app).not.toContain("serviceWorker");
+    expect(names(pageFiles()).ids.has("serviceWorker")).toBe(false);
   });
 });

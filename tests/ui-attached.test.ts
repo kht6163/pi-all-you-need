@@ -6,7 +6,8 @@
 // browser steps are tests/e2e.d/attachments.ts.
 import { describe, expect, test } from "bun:test";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, cssSource, hookFns, loadLib } from "./helpers/source.ts";
+import { cssSource, loadLib } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
 
 const UI = loadLib();
 
@@ -67,19 +68,16 @@ describe("lib.js kept attachments", () => {
   });
 });
 
-describe("the page's wiring (source checks; the attachments themselves: tests/web-attachments.test.tsx since Stage 8.7b)", () => {
-  const app = appSource();
-
-  test("the session's first state puts the references back; a deleted session's go; through lib.js only", () => {
-    expect(hookFns(app, "state")).toContain("(state) => ATTS.restore(state)");
-    expect(hookFns(app, "sessionForget")).toContain("(id) => ATTS.forget(id)");
-    expect(app).not.toMatch(/localStorage\.setItem\([^)]*attached/i);
+describe("the page's wiring (the attachments themselves: tests/web-attachments.test.tsx since Stage 8.7b)", () => {
+  // (Stage 8.9c, D439) the session's first state putting the references back: tests/e2e.d/attachments.ts "finished uploads
+  // come back after a reload"; a deleted session's going: tests/web-page-app.test.ts "sessionForget" (the page's hooks, run)
+  test("the page writes no storage of its own: the references through lib.js only", () => {
+    expect(names(pageFiles()).calls.filter((c) => /(^|\.)setItem$/.test(c))).toEqual([]);
   });
 
   test("a message on its way: the box holds still in its session; its files dim and take no clicks (CSS)", () => {
-    // (the hold itself, its chips' data-going and Remove refused: tests/web-composer.test.tsx, tests/web-attachments.test.tsx)
-    const cm = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8") as string;
-    expect(cm).toContain('set({ sending: true, hold: { sid: sid(), going: new Set(done.map((a) => a.key)) } });');
+    // (the hold itself, its chips' data-going and Remove refused: tests/web-composer.test.tsx "while its message is on its
+    // way the box holds still", tests/web-attachments.test.tsx)
     const css = cssSource();
     expect(css).toContain(".composer[data-sending] #text, .att-chip[data-going]{ opacity:.5;");
     expect(css).toContain(".att-chip[data-going] .icon-btn{ pointer-events:none; }");

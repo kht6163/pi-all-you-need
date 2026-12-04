@@ -310,7 +310,7 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
 });
 
 // (Stage 8.9b, D439) what tests/{hooks,unit-sessions,unit-ui-lib,worktrees}.test.ts read from this module's source text
-// (fnBody / between), run instead
+// (a function body, the text between two marks), run instead
 describe("web/core/page/sessions.ts at run time (was source checks, Stage 8.9b)", () => {
   const { sessionUsable } = require("../web/core/page/sessions.ts");
   const stateFetch = (status: number, body: unknown = {}) => async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -391,5 +391,20 @@ describe("web/core/page/sessions.ts at run time (was source checks, Stage 8.9b)"
     const only42 = async (p: string) => (String(p).includes("/42/") ? stateFetch(404)() : stateFetch(200, { items: [] })());
     await withFetch(only42 as any, async () => { P.onHashChange(); await flush(); });
     expect([S.session.getState().sid, did.some((d) => d[0] === "open"), did.at(-1)]).toEqual(["40", false, ["syncHash"]]);
+  });
+});
+
+describe("Stage 8.9c (was ui-find's source check of resetEarlier)", () => {
+  test("resetEarlier: another session (or none) closes find, its matches not this one's; the same one keeps it", () => {
+    const before = S.session.getState().earlier;
+    S.session.setState({ earlier: { ...before, sid: "5" } } as any);
+    try {
+      (P as any).resetEarlier("5");
+      expect(did.filter((d) => d[0] === "findClose")).toEqual([]);
+      (P as any).resetEarlier("6");
+      (P as any).resetEarlier(null);
+      expect(did.filter((d) => d[0] === "findClose")).toEqual([["findClose", false], ["findClose", false]]);
+      expect(did.filter((d) => d[0] === "resetEarlier").map((d) => d[1])).toEqual(["5", "6", null]);
+    } finally { S.session.setState({ earlier: before } as any); }
   });
 });

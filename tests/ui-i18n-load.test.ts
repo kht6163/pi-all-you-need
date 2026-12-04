@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, normalizeLocale, pageLocale } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, fnBody, publicSource } from "./helpers/source.ts";
+import { publicSource } from "./helpers/source.ts";
 import { installI18n } from "../web/core/i18n.ts";
 
 type Script = { src: string; onload?: () => void; onerror?: () => void };
@@ -138,16 +138,9 @@ describe("a dictionary fetched when picked (Stage 5.7t2, D309)", () => {
     expect([await q.I18N.ready(), q.I18N.locale()]).toEqual([false, "ko"]);
   });
 
-  test("boot (web/core/boot.ts, Stage 8.8m) waits for ready()", () => {
-    const app = appSource();
-    // (the login card's picker: React since Stage 8.7i, tests/web-frame.test.tsx; Settings > General's: tests/web-general.test.tsx)
-    // the boot: /api/me asked first, the screen after the dictionary (or its failure)
-    const boot = app.slice(app.indexOf("async function boot(): Promise<void> {"));
-    const wait = "await P.I18N.ready();";
-    expect(boot.indexOf('fetch("/api/me"')).toBeLessThan(boot.indexOf(wait));
-    expect(boot.indexOf(wait)).toBeLessThan(boot.indexOf("P.showApp(pre)"));
-    expect(boot.indexOf(wait)).toBeLessThan(boot.indexOf("P.showLogin()"));
-  });
+  // (Stage 8.9c, D439) the boot (web/core/boot.ts) asking /api/me first and showing the screen only after the dictionary
+  // (or its failure): tests/e2e.d/lang-load.ts "… a saved choice the page lacks is there before the app shows" (the login
+  // card's picker: tests/web-frame.test.tsx; Settings > General's: tests/web-general.test.tsx)
 });
 
 // The server's side (Stage 5.7t3, D309; src/static.ts pageLocale / loadStatic): one page per language, carrying that

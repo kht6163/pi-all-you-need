@@ -5,7 +5,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
 import { FakeEl } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -161,7 +162,6 @@ describe("tool-call group texts and wiring", () => {
   });
 
   test("app.js: both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept", () => {
-    const app = appSource();
     // (Stage 8.6d) the live and earlier lists grouped: web/features/transcript (tests/web-transcript.test.tsx "live rows")
     const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8");
     expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("return groupItems(items, keys);"); // (the live rows: shown.ts since Stage 8.8g3)
@@ -172,7 +172,6 @@ describe("tool-call group texts and wiring", () => {
     expect(items).toContain("const open = groupOpen(item, groupChoice(rowKey), foldActivity());");
     expect(items).toContain("<MemoMember key={cut.keys[i]} rowKey={cut.keys[i]} item={m} sig={loc + JSON.stringify(m)} />");
     expect(items).toContain('t("toolGroup.interrupted", { count: sm.interrupted })');
-    expect(app.length).toBeGreaterThan(0);
     const css = cssSource();
     for (const s of [".tool-group{", ".tool-group-head{", ".tool-group-body{", ".tool-group.open > .tool-group-head .chev{"]) expect(css).toContain(s);
   });
@@ -318,13 +317,12 @@ describe("a long group draws its newest steps (Stage 3.8d: groupCut / groupHides
   });
 
   test("app.js: the cut on every group, the button's text and the jump (Find) showing a group whole", () => {
-    const app = appSource();
     const items = itemsSource(); // (Stage 8.6e: React, web/features/transcript)
     expect(items).toContain("const cut = groupCut(item, isWhole(rowKey));");
     expect(items).toContain('t("toolGroup.earlier", { count: cut.hidden })');
-    expect(app).toContain('groupHides(gr.__item, p.groupWhole.has(p.groupChoiceKey(gr)), eid)) p.showGroupWhole(gr, false);'); // (web/core/page/lent.ts, Stage 8.8m)
+    // (Stage 8.9c, D439) Find's jump showing a folded group whole: tests/e2e.d/group-fold.ts "… the button and Find show it whole"
     expect(items).toContain('<button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>');
-    expect(app).not.toMatch(/tool-group-earlier[^\n]*\.style\./);
+    expect(names(pageFiles()).strings.has("tool-group-earlier")).toBe(false); // (the page never styles the button: React's hidden)
     const css = cssSource();
     expect(css).toContain(".tool-group-earlier[hidden], .tool-group:not(.open) > .tool-group-earlier{ display:none; }");
   });

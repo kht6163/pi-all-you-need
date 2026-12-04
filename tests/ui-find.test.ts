@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry, missingKeys, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, menuEntries, menuEntry, missingKeys, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -65,7 +65,6 @@ describe("find texts and wiring", () => {
   });
 
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
   test("index.html: the bar's place between the top bar and the log (its row: web/features/find, tests/web-find.test.tsx)", () => {
@@ -74,9 +73,8 @@ describe("find texts and wiring", () => {
     expect(html.indexOf('id="find"')).toBeLessThan(html.indexOf('<section id="log"'));
   });
 
-  test("app.js: another session closes find (the rows' entry marks: items.tsx eidOf, tests/web-items.test.tsx)", () => {
-    expect(fnBody(sessionsSource(), "resetEarlier")).toContain('if (sid !== S().session.getState().earlier.sid) call("findClose", false);'); // (Stage 8.8j: web/core/page/sessions.ts)
-  });
+  // (Stage 8.9c, D439) another session closing find: tests/web-page-sessions.test.ts "resetEarlier: …" (run); the rows'
+  // entry marks: items.tsx eidOf, tests/web-items.test.tsx
 
   test("app.css: the marks (CSS Custom Highlight), the hidden bar", () => {
     expect(css).toContain("::highlight(piayn-find){");

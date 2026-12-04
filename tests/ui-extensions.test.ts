@@ -9,7 +9,9 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, headSource, between, cssSource, fnBody, hookFns, hooks, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, uiSources, withLocale } from "./helpers/source.ts";
+import { headSource, cssSource, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, uiSources, withLocale } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -108,12 +110,12 @@ describe("Settings > Extensions in the page", () => {
     const sources = uiSources();
     expect(sources.map((s) => s.name).filter((n) => /host-mode/.test(n))).toEqual([]);
     expect(["app.d/host-mode.js", "lib.d/host-mode.js", "css.d/host-mode.css"].filter((f) => existsSync(join(ROOT, "public", f)))).toEqual([]);
-    const app = appSource();
-    for (const h of ["projectRow", "projectChip", "pickerFoot"]) expect([h, hookFns(app, h)]).toEqual([h, []]);
+    // (Stage 8.9c: the page as it runs registers none of them - an unknown hook name throws there - and calls none)
+    expect(["projectRow", "projectChip", "pickerFoot"].filter((h) => pageRegistries().called.includes(h))).toEqual([]);
     // (Stage 6.6r) and the three seams themselves: not in the hooks' list, emitted nowhere in the page
     const declared: string[] = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!); // (the page head, Stage 8.8e)
     expect(["projectRow", "projectChip", "pickerFoot"].filter((h) => declared.includes(h) || sources.some((s) => s.src.includes(`emit("${h}"`)))).toEqual([]);
-    expect(sseRegs(app).filter((r) => /^hm[A-Z]/.test(r.fn)).map((r) => r.fn)).toEqual([]);
+    expect([...names(pageFiles()).ids].filter((n) => /^hm[A-Z]/.test(n))).toEqual([]);
     expect(["host-projects", "/sandbox`", "hostMode", "shield-off", "sp-sandbox", "hm-chip", "hm-pk-note"].filter((w) => sources.some((s) => !isDictionary(s.name) && s.src.includes(w)))).toEqual([]);
     expect(Object.keys(UI).filter((k) => /^hostMode/.test(k))).toEqual([]);
     for (const loc of I18N_LOCALES) {

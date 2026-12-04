@@ -16,7 +16,10 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssFile, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, spriteSource, sseRegs, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssFile, cssSource, hookFns, htmlSource, libSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, spriteSource, withLocale, sessionsSource } from "./helpers/source.ts";
+import ts from "typescript";
+import { names, pageFiles, tsFiles } from "./helpers/ast-names.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -212,9 +215,20 @@ describe("lib.d/mcp.js: pure helpers", () => {
   });
 
   test("MUST_BE_PLAIN in lib.d/mcp.js is src/mcp/config.ts's list, entry for entry (the paste never moves a plain-only name into a secret field)", () => {
-    const regexes = (src: string) => between(src, "const MUST_BE_PLAIN", "];").match(/\/(?:\\.|[^/\\\n])+\/[a-z]*/g) ?? [];
-    const server = regexes(readFileSync(join(import.meta.dir, "..", "src", "mcp", "config.ts"), "utf8"));
-    const lib = regexes(libSource());
+    // (Stage 8.9c: the two lists' regular expressions as the parser reads them, not the text between two marks)
+    const regexes = (file: string): string[] => {
+      const sf = ts.createSourceFile(file, readFileSync(join(ROOT, file), "utf8"), ts.ScriptTarget.Latest, true);
+      const out: string[] = [];
+      const visit = (n: ts.Node): void => {
+        if (ts.isVariableDeclaration(n) && n.name.getText(sf) === "MUST_BE_PLAIN" && n.initializer && ts.isArrayLiteralExpression(n.initializer)) for (const e of n.initializer.elements) out.push(ts.isRegularExpressionLiteral(e) ? e.text : `not a regex: ${e.getText(sf)}`);
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+      return out;
+    };
+    const server = regexes("src/mcp/config.ts");
+    // (web/lib's copy: in whichever web/lib module declares it - Stage 8.9a split mcp.ts by topic)
+    const lib = tsFiles("web/lib").flatMap(regexes);
     expect(server.length).toBeGreaterThan(30);
     expect(lib).toEqual(server);
   });
@@ -477,7 +491,7 @@ describe("lib.d/mcp.js: pure helpers", () => {
 });
 
 describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's, tests/web-mcp.test.tsx)", () => {
-  const html = htmlSource(), app = appSource(), css = cssSource();
+  const html = htmlSource(), css = cssSource(), page = names(pageFiles()); // (Stage 8.9c: the page's names, parsed)
   test("the tab button between extensions and memory, its empty panel (React draws it), the sprite's server icon; no native select, no markup from text", () => {
     expect(settingsTabIcon("mcp")).toBe("server"); // (Stage 8.7g, D426: the settings dialog draws the tab)
     expect(settingsTabs().indexOf("extensions")).toBeLessThan(settingsTabs().indexOf("mcp"));
@@ -492,27 +506,26 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
 
   test("registrations: headMenu 27, SSE mcp 77 / extensions 87 / open 97 on both streams (forwarded to the React store), the listbox overlay; no relocalize, no settingsPane", () => {
     // (a session's MCP tool card, toolCard 57: web/features/mcp/tool-card.tsx since Stage 8.6h, tests/web-cards.test.tsx)
-    expect(app).not.toContain("mcpToolCard");
-    expect(app).not.toContain("mcpRelocalized");
-    expect(app).not.toContain('App.settingsPane("mcp"');
+    for (const n of ["mcpToolCard", "mcpRelocalized", "settingsPane"]) expect([n, page.ids.has(n)]).toEqual([n, false]);
     // (Stage 8.8j, D429: app.d/mcp.js is gone, its registrations are web/features/mcp/index.ts's; run in tests/web-mcp.test.tsx)
-    expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p: { id: string }) => { openMcp(p.id); page.openSettings("mcp"); }');
+    // (Stage 8.9c) the entry in the menu the page builds; its click opening the tab: tests/e2e.d/mcp.ts
+    expect(pageRegistries().menus.headMenu).toContain("mcp");
     const idx = readFileSync(join(ROOT, "web/features/mcp/index.ts"), "utf8");
     expect(idx).toMatch(/^  entry\("headMenu", 27, \(menu: Menu\) => menu\.item\(\{ act: "mcp", /m);
     // (Stage 8.8w3) through state.ts's doors to the lazy store.ts's onEvent / onSwitch
     for (const l of ['sse("mcp", mcpEvent, 77);', 'sse("extensions", (ev) => { const body = extEventBody(ev); if (body) mcpSwitch(body); }, 87);', 'sse("open", () => onStreamOpen(), 97);']) expect([l, idx.includes(l)]).toEqual([l, true]);
-    expect(sseRegs(app).filter((r) => /^onMcp/.test(r.fn))).toEqual([]);
+    expect([...page.ids].filter((n) => /^onMcp/.test(n))).toEqual([]);
     // (Stage 8.7g) the vanilla listbox (app.d/mcp-listbox.js) is gone: the shared React one (web/ui/listbox.tsx) has the
     // overlay "mcp-listbox" at its numbers, registered by web/features/settings/index.ts (tests/web-settings.test.tsx)
-    expect(overlayRegs(app).find((r) => r.name === "mcp-listbox")).toBeUndefined();
+    expect(page.strings.has("mcp-listbox")).toBe(false);
     expect(readFileSync(join(ROOT, "web/features/settings/index.ts"), "utf8")).toContain('overlay("mcp-listbox", () => listboxCloser.f?.(), { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });');
-    for (const n of ["mcpSelect", "mcpListboxTake", "mcpListboxKeep"]) expect([n, app.includes(`function ${n}(`)]).toEqual([n, false]);
+    for (const n of ["mcpSelect", "mcpListboxTake", "mcpListboxKeep"]) expect([n, page.ids.has(n)]).toEqual([n, false]);
     for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".ui-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });
 
   test("the shared form controls (Stage 3.7s): web/ui/controls.tsx's UiSeg / UiCheck / UiInput (app.js's gone with their last vanilla user, Stage 8.7h); their styles are app.css's, none left in mcp.css; CSS for MCP's touch and listbox", () => {
     const mcpCss = cssFile("features/mcp/mcp.css"), appCss = ["tokens", "base", "shell"].map((n) => cssFile(`styles/${n}.css`)).join("");
-    for (const n of ["uiSeg", "uiCheck", "uiInput"]) expect([n, app.includes(`\nfunction ${n}(`)]).toEqual([n, false]);
+    for (const n of ["uiSeg", "uiCheck", "uiInput"]) expect([n, names(pageFiles()).ids.has(n)]).toEqual([n, false]);
     const controls = readFileSync(join(ROOT, "web/ui/controls.tsx"), "utf8");
     for (const n of ["UiSeg", "UiCheck", "UiInput"]) expect([n, controls.includes(`export function ${n}`)]).toEqual([n, true]);
     expect(mcpCss).not.toMatch(/\.smc-(input|check|eye|seg)\b/);
@@ -521,7 +534,7 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     expect(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }")).toBeGreaterThan(0);
     expect(css.indexOf("  .st-seg .seg-btn{ min-height:44px; }")).toBeGreaterThan(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }"));
     for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "@media (pointer: coarse){\n  #st-close{ width:44px; height:44px; }\n  .st-seg .seg-btn{ min-height:44px; }\n}", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
-    expect(between(css, ".menu.smc-listbox{", "}")).not.toContain("right:0");
+    // (the listbox's menu never pinned to the right: tests/web-mcp.test.tsx "the listbox's menu …", the parsed stylesheet)
   });
 });
 

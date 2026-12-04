@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
 import { readFileSync } from "node:fs";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, withLocale, itemsSource, pageSource, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingFrom, withLocale, itemsSource, pageSource, spriteSource } from "./helpers/source.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -18,14 +19,13 @@ const I18N = (globalThis as any).PiaynI18n;
 
 describe("the session's context in the UI", () => {
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
   test("index.html: menu entries before delete, the meter's and #ctx-dialog's places, the chip; the caps are the server's", () => {
     // the context group's entries (Stage 3.0o; web/features/ctx entry() lines since Stage 8.7e — the whole menu's order: tests/hooks.test.ts)
-    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(missingFrom(acts, ["-", "instructions", "compact", "reset", "-", "delete"])).toEqual([]);
-    expect(menuEntry(app, "sessionMenu", "compact")).toContain('icon: "shrink", label: "menu.compact"');
+    // (Stage 8.9c: the menu as the page and the features build it, tests/helpers/web-registries.ts; their icons and labels:
+    // tests/web-ctx.test.tsx "registered at app.d's numbers")
+    expect(missingFrom(pageRegistries().menus.sessionMenu, ["-", "instructions", "compact", "reset", "-", "delete"])).toEqual([]);
     expect(spriteSource()).toContain('<symbol id="i-shrink"');
     // (Stage 8.7e: #meter and #ctx-dialog's inside are React's, web/features/ctx: tests/web-ctx.test.tsx, web-ctx.test.tsx)
     expect(html).toContain('<button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>');
@@ -40,13 +40,12 @@ describe("the session's context in the UI", () => {
   });
 
   test("render: compacting status, the chip, the compaction's end; the reset note shows its handoff as text", () => {
-    expect(fnBody(sessionsSource(), "syncBusy")).toContain('TOPBAR().status(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting)'); // (Stage 8.8j)
+    // (Stage 8.9c, D439) the compacting status: tests/web-page-sessions.test.ts (syncBusy run); syncBusy on every state:
+    // tests/web-page-app.test.ts "state: the busy status (110) …"; take setting compacting: tests/web-session.test.ts
     // (the instructions chip, watchCompaction, compactEnded, runCompact's 202 and Stop's stopCompaction: web/features/ctx
     // since Stage 8.7e, tests/web-ctx.test.tsx)
-    expect(hookFns(app, "state")).toContain("syncBusy");
     expect(pageSource()).toContain('stopCompaction: (id) => bridgeCall("stopCompaction", id),'); // (the composer's env: web/core/page/composer.ts since Stage 8.8i)
     // Stop shows during a compaction of an idle session too (it is not busy)
-    expect(fnBody(sessionsSource(), "drawState")).toContain("const take = () => SESSION().take(state, !!cached);"); // (Stage 8.6a: take sets compacting, tests/web-session.test.ts)
     expect(require("node:fs").readFileSync(join(ROOT, "web", "features", "composer", "Composer.tsx"), "utf8")).toContain("hidden={!(busy || compacting)}");
     const fill = itemsSource(); // (Stage 8.6e: the note is React — text, never HTML)
     expect(fill).toContain('<div className="handoff">{item.handoff}</div>');

@@ -1,5 +1,5 @@
 // (Stage 8.9b, D439) A function's code as TypeScript's parser reads it, for the lints that replaced the source-text checks
-// (fnBody / between): the calls it makes in source order and the names it uses, comments and string contents left out.
+// (a function body, the text between two marks): the calls it makes in source order and the names it uses, comments and string contents left out.
 // A lint says what a function calls, in which order, or what it never uses — not how a line is written.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

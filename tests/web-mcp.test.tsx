@@ -9,6 +9,7 @@
 // tests/e2e.d/mcp.ts and mcp-remote.ts click it in Chrome. Run: bun test tests/web-mcp.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { cssValues } from "./helpers/css-rules.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
@@ -644,5 +645,12 @@ describe("servers of SSH hosts (wave 7.6)", () => {
       const post = h.posts()[0]!;
       expect([post.path, post.body.scope, post.body.hostId, post.body.projectId]).toEqual(["/api/mcp", want.scope, want.hostId, want.projectId]);
     }
+  });
+});
+
+describe("Stage 8.9c (was ui-mcp's text check of the stylesheet)", () => {
+  test("the listbox's menu is placed by its own rule, never pinned to the right", () => {
+    expect(cssValues(null, ".menu.smc-listbox", "position")).toEqual(["absolute"]);
+    expect(cssValues(null, ".menu.smc-listbox", "right")).toEqual([]);
   });
 });

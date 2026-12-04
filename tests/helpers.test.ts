@@ -1,5 +1,5 @@
 // The shared test helpers (Stage 3.0a, tests/helpers/): cleanEnv, tmpHome, the source readers (the same bytes
-// src/static.ts serves), fnBody / between, freePort, and startServer's port retry (a picked port taken before the
+// src/static.ts serves), freePort, and startServer's port retry (a picked port taken before the
 // server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testRunner (testSandbox until 6.6t) and the fake DOM (Stage 3.0b);
 // spawnServe's port retry and the parallel run's setup (Stage 3.0c: package.json "test", tests/timings.json, no test
 // file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h: no test file runs or reads
@@ -7,8 +7,8 @@
 // ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q); the
 // browser e2e step modules tests/e2e.d/*.ts and their loader (Stage 3.3b: their shape is checked here, without Chrome,
 // and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
-// serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits); fnBody
-// on a one-line function and Page.key's typed text (Stage 3.5x); launchBrowser's navigation-rate-limit flag (Stage 3.6c:
+// serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits);
+// Page.key's typed text (Stage 3.5x); launchBrowser's navigation-rate-limit flag (Stage 3.6c:
 // with Page.key, the two tests here that use Chrome, sharing one launch, skipped without it; Stage 3.7r: a TMPDIR too long
 // for Chrome's singleton socket, its own launch); NO_MCP (Stage 3.7a: every
 // test server's MCP runtimes do not exist, remote MCP loopback only, no registry; what a test may give instead);
@@ -23,6 +23,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
+import ts from "typescript";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
@@ -31,7 +32,7 @@ import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICE
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
-import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { commandRegs, commandRunner, cssSource, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { HOST_RUNNER_PROJECT, testHostRunner, testRunner } from "./helpers/runner.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
@@ -159,7 +160,7 @@ describe("source", () => {
     expect(page).not.toContain("{{");
   });
 
-  test("no test file requires public/lib.js or reads app.js / lib.js / app.css by path (loadLib / appSource / libSource / cssSource add the fragments)", () => {
+  test("no test file requires public/lib.js or reads app.js / lib.js / app.css by path (loadLib / libSource / cssSource add the fragments)", () => {
     // a path string ending in public/app.js (also "../public/app.js") as a call's last argument, or as its first one
     // (readFileSync("public/app.js", "utf8")); not a list of labels (["public/app.js", ...] read through publicSource)
     const byPath = (src: string) => /public\/(?:app\.js|lib\.js|app\.css)["'`]\s*\)/.test(src)
@@ -185,38 +186,19 @@ describe("source", () => {
     expect(bad).toEqual([]);
   });
 
-  test("fnBody: a function (also async) up to its closing brace at column 0; a missing function or brace throws", () => {
-    const src = 'x();\nfunction a(p) {\n  if (p) {\n  }\n  return 1;\n}\nasync function b() {\n  await c();\n}\nfunction $d() {\n}\n';
-    expect(fnBody(src, "a")).toBe("function a(p) {\n  if (p) {\n  }\n  return 1;");
-    expect(fnBody(src, "b")).toBe("async function b() {\n  await c();");
-    expect(fnBody(src, "$d")).toBe("function $d() {");
-    expect(() => fnBody(src, "missing")).toThrow("no function missing(");
-    expect(() => fnBody("function e() {\n  f();\n}", "e")).toThrow("no closing brace"); // no "\n}\n" after it
-    expect(() => fnBody("x = {\n  inner: function g() {\n  },\n};\n", "g")).toThrow("no closing brace"); // indented
-    expect(fnBody(appSource(), "relocalize")).toStartWith("function relocalize(");
-  });
-
-  test("fnBody (Stage 3.5x): a function that closes on its own line is that line alone; a line that does not balance takes the column-0 cut", () => {
-    const src = "function one(x) { return x; }\nfunction many() {\n  more();\n}\n";
-    expect(fnBody(src, "one")).toBe("function one(x) { return x;"); // not the whole of many() after it
-    expect(fnBody(src, "many")).toBe("function many() {\n  more();");
-    for (const tail of ["", ";", " // why", "; // why {"]) // a ";" and/or a comment after the brace (braces in it do not count)
-      expect([tail, fnBody(`async function t({ a }) { if (a) { b(); } }${tail}\nfunction z() {\n}\n`, "t")]).toEqual([tail, "async function t({ a }) { if (a) { b(); }"]);
-    expect(fnBody("function u() { if (a) { b(); }\n  c();\n}\n", "u")).toBe("function u() { if (a) { b(); }\n  c();"); // opens a block it closes later
-    expect(fnBody('function s() { return "}"; }\n  d();\n}\n', "s")).toBe('function s() { return "}"; }\n  d();'); // a brace in a string: unbalanced, the old cut
-    expect(fnBody("function v() { w(); } x();\n}\n", "v")).toBe("function v() { w(); } x();"); // code after the brace: the old cut
-    expect(fnBody("function e() { f(); }", "e")).toBe("function e() { f();"); // at the end of the source
-    const fn = new Function(`${fnBody(src, "one")}\n}\nreturn one(7);`); // the harness shape: body + "\n}\n" is the function
-    expect(fn()).toBe(7);
-  });
-
-  test("between: from the first start to the next end (default the closing brace at column 0); a missing start or end throws", () => {
-    const src = "a\nconst X = {\n  k: 1,\n};\nfunction f() {\n}\n";
-    expect(between(src, "const X", "\n};\n")).toBe("const X = {\n  k: 1,");
-    expect(between(src, "function f")).toBe("function f() {");
-    expect(() => between(src, "nope")).toThrow("not in the source");
-    expect(() => between(src, "const X", "\n];\n")).toThrow('no "\\n];\\n" after "const X"');
-    expect(() => between("a\nfunction h() {\n}", "function h")).toThrow("no "); // the last brace without a newline
+  test("(Stage 8.9c, D439) no test reads the page as source text: the three shims are gone, and no test file names them (the TypeScript parser's identifiers: comments and strings do not count)", async () => {
+    const S = await import("./helpers/source.ts");
+    const SHIMS = ["appSo" + "urce", "fnBo" + "dy", "betwe" + "en"]; // (spelled apart: `rg` over tests/ finds none, this file too)
+    expect(SHIMS.filter((n) => n in S)).toEqual([]);
+    const files = (readdirSync(join(ROOT, "tests"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !f.includes("node_modules"));
+    expect(files.length).toBeGreaterThan(300);
+    const used: string[] = [];
+    for (const f of files) {
+      const sf = ts.createSourceFile(f, readFileSync(join(ROOT, "tests", f), "utf8"), ts.ScriptTarget.Latest, false, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const visit = (n: ts.Node): void => { if (ts.isIdentifier(n) && SHIMS.includes(n.text)) used.push(`${f}: ${n.text}`); ts.forEachChild(n, visit); };
+      visit(sf);
+    }
+    expect(used).toEqual([]);
   });
 
   test("missingFrom: the wanted entries not found in order (an ordered subsequence: extras anywhere pass, a reorder or a removal fails)", () => {

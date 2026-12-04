@@ -21,7 +21,8 @@ const KEY = "sk-test-cliproxy-key-0123456789";
 type Call = { path: string; method: string; body: any };
 let calls: Call[] = [];
 let did: string[] = [];
-let confirmAnswer = true;
+let confirmAnswer: boolean | (() => boolean) = true;
+let lastConfirm: any;
 let provider: any;
 let rows: any[];
 let polls: any[];
@@ -41,7 +42,7 @@ beforeEach(() => {
   ];
   P.pv.setState({ provider: null, rows: null, msg: null, pvError: "", pvLocal: "", pvMeta: null, modelMsg: null, busy: "", modelBusy: false, refocus: null, url: null, keyTyped: false, start: false, checking: false, flow: null, rev: 0 });
   setPage({
-    confirmDanger: async (o: any) => { did.push(`confirm:${o.title()}`); return confirmAnswer; },
+    confirmDanger: async (o: any) => { did.push(`confirm:${o.title()}`); lastConfirm = o; return typeof confirmAnswer === "function" ? confirmAnswer() : confirmAnswer; },
     refreshMe: async () => { did.push("me"); }, afterProviderChange: () => did.push("changed"), modelsStale: () => did.push("stale"),
     copyText: async (s: string) => { did.push(`copy:${s}`); return true; }, providerReady: true,
   });
@@ -50,7 +51,7 @@ beforeEach(() => {
     const c: Call = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(c);
     if (path === "/api/provider" && c.method === "GET") return provider;
-    if (path === "/api/provider") { provider = { ...provider, baseUrl: c.body.baseUrl, keyStored: true, modelCount: 3, models: provider.models }; return provider; }
+    if (path === "/api/provider") { provider = { ...provider, baseUrl: c.body.baseUrl, keyStored: true, modelCount: 3, models: provider.models, added: 2, removed: 1 }; return provider; }
     if (path === "/api/provider/model") return { model: c.body.model };
     if (path === "/api/providers") return { providers: rows };
     if (path === "/api/providers/check") return { providers: rows, sweep: {} };
@@ -99,7 +100,8 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     await act(async () => { fireEvent.submit($("pv-form")); });
     await waitFor(() => expect($("pv-meta").className).toBe("pv-meta ok"));
     expect(calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body])).toEqual([["/api/provider", { baseUrl: "http://127.0.0.1:9999", apiKey: KEY }]]);
-    expect([key.value, $("pv-meta").textContent!.startsWith(t("pv.loaded", { count: 3, model: "A" })), did.includes("stale")]).toEqual(["", true, true]);
+    // (Stage 8.9c: was ui-about's source check of pvRequest) the line says what this fetch added and removed
+    expect([key.value, $("pv-meta").textContent!.startsWith(`${t("pv.loaded", { count: 3, model: "A" })} · ${t("pv.changes", { added: 2, removed: 1 })}`), did.includes("stale")]).toEqual(["", true, true]);
     expect(document.body.outerHTML).not.toContain(KEY);
     expect(JSON.stringify(P.pv.getState(), (_k, v) => (v instanceof Map ? [...v] : v))).not.toContain(KEY);
   });
@@ -124,7 +126,17 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     confirmAnswer = false;
     const n = calls.length;
     await act(async () => { fireEvent.click(q('#pv-models input[value="img"]')!); });
-    expect([did.at(-1), calls.length, $("pv-current-id").textContent]).toEqual([`confirm:${t("pv.hiddenTitle")}`, n, "b"]);
+    expect([did.at(-1), calls.length, $("pv-current-id").textContent, lastConfirm.plain]).toEqual([`confirm:${t("pv.hiddenTitle")}`, n, "b", true]);
+    // (Stage 8.9c: was ui-archive's source order of chooseModel) yes, but the model left the list while the dialog was
+    // open: checked again after it, nothing saved; then yes: saved
+    confirmAnswer = () => { P.pv.setState({ provider: { ...P.pv.getState().provider, models: P.pv.getState().provider.models.filter((x: any) => x.id !== "img") } }); return true; };
+    await act(async () => { fireEvent.click(q('#pv-models input[value="img"]')!); });
+    expect([calls.length, $("pv-current-id").textContent]).toEqual([n, "b"]);
+    act(() => P.pv.setState({ provider: { ...P.pv.getState().provider, models: [...P.pv.getState().provider.models, model("img", { hidden: true })] } }));
+    confirmAnswer = true;
+    await act(async () => { fireEvent.click(q('#pv-models input[value="img"]')!); });
+    await waitFor(() => expect($("pv-current-id").textContent).toBe("img"));
+    expect([calls.at(-1)!.path, calls.at(-1)!.body]).toEqual(["/api/provider/model", { model: "img" }]);
     // a search opens the fold that matches
     fireEvent.change($("pv-q"), { target: { value: "img" } });
     expect([q("#pv-models details.pv-hidden")!.hasAttribute("open"), q<HTMLElement>('#pv-models label[data-id="a"]')!.hidden]).toEqual([true, true]);

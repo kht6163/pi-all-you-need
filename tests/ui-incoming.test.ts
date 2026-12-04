@@ -6,15 +6,13 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hooks, loadLib, menuEntries, menuEntry, missingKeys, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
-const app = appSource();
 
 const NEXT = Date.UTC(2026, 10, 27, 9, 30);
 const sched = (id: number, extra: object = {}) => ({ id, text: `message ${id}\n second line`, next: NEXT + id * 60_000, zone: "UTC", createdAt: 1, runs: 0, ...extra });

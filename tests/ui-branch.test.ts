@@ -6,14 +6,14 @@
 // Browser-less (tests/e2e.test.ts opens it in Chrome).
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, topbarSource, withLocale, sessionsSource, lentSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, publicSource, topbarSource, withLocale, lentSource } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const LOCALES = (globalThis as any).PiaynLocales;
-const app = appSource();
 
 const LIST = {
   folder: "root", shared: 2, head: { branch: "main" }, more: 0, changed: 0,
@@ -117,13 +117,12 @@ describe("app.d/branch.js (the pill and the session lists; the picker is React s
     // (its keys and click: tests/web-topbar.test.tsx)
     const top = topbarSource();
     for (const x of ['<span id="wt-pill" className={cls}', 'role="button" aria-haspopup="dialog" tabIndex={0} aria-describedby="bp-hint"', "onClick={() => openBranchPicker()}", '<span className="bp-hint" id="bp-hint" hidden>{t("branch.menu")}</span>']) expect([x, top.includes(x)]).toEqual([x, true]);
-    expect(app).not.toMatch(/innerHTML/);
+    expect(names(pageFiles()).ids.has("innerHTML")).toBe(false); // (Stage 8.9c: the page's names, parsed)
     expect(cssSource()).toContain(".bp-pill{ cursor:pointer; }");
-    expect(hooks(app, "relocalize").find((h) => h.fn.includes("bp-hint"))).toBeUndefined(); // (275: the hint is React's, useT)
-    // (Stage 8.8j) app.d/branch.js is web/core/page/sessions.ts's: state 185 in app.js and the names the bridge lends, run
-    // in tests/web-page-sessions.test.ts (a switch's answer, the open session's state, openInWorktree)
-    expect(hooks(app, "state").find((h) => h.fn === "syncBranchPicker")?.order).toBe(185);
-    expect(fnBody(sessionsSource(), "openInWorktree")).toContain("e ? e.worktree : cur && sessionWorktrees[cur]"); // as the pill: a session older than the list too
+    expect(names(pageFiles()).strings.has("bp-hint")).toBe(false); // (the hint is React's, useT: no relocalize of the page's)
+    // (Stage 8.8j) app.d/branch.js is web/core/page/sessions.ts's, run in tests/web-page-sessions.test.ts (a switch's
+    // answer, the open session's state, openInWorktree - a session older than the list too); its state handler (185):
+    // tests/web-page-app.test.ts "state" (Stage 8.9c)
     const lend = lentSource();
     for (const s of ["branchPickable: p.branchPickable, openInWorktree: p.openInWorktree, branchSwitched: p.branchSwitched, sessionBusy: () => !!p.busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);
   });

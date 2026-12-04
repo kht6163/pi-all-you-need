@@ -7,14 +7,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { listChanges } from "../src/provider.ts";
-import { appSource, between, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const app = appSource();
 
 describe("Stage 2.5v: model list changes", () => {
   test("listChanges: counts against the list before; none without one", () => {
@@ -39,12 +38,7 @@ describe("Stage 2.5v: model list changes", () => {
       expect([loc, c.includes("7") && c.includes("9")]).toEqual([loc, true]);
     });
   });
-
-  test("pvRequest adds it to the loaded line", () => {
-    const body = between(readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8"), "export async function pvRequest("); // (React since Stage 8.7h)
-    expect(body).toContain("changed = listChangesText(res);");
-    expect(body).toContain('(changed ? ` · ${changed}` : "")');
-  });
+  // (Stage 8.9c) pvRequest adding it to the loaded line: tests/web-providers.test.tsx "the CLIProxyAPI card" (run, not read)
 });
 
 describe("Stage 2.5v: GET /api/version in the docs", () => {

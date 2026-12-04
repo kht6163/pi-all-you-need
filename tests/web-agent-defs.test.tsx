@@ -5,7 +5,8 @@
 // Run: bun test tests/web-agent-defs.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
-import { appSource, cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs, lentSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs, lentSource } from "./helpers/source.ts";
+import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -198,11 +199,12 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
   });
 
   test("the page: the empty pane; the @ list and the event are the feature's (app.d/agent-defs.js gone, Stage 8.7b); CSS", () => {
-    const html = htmlSource(), app = appSource(), idx = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "agent-defs", "index.ts"), "utf8") as string;
+    const html = htmlSource(), idx = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "agent-defs", "index.ts"), "utf8") as string;
     expect(html).not.toContain('id="st-agent-defs"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    for (const gone of ["renderAgents", "agRenderEditor", "agFetch", 'settingsPane("agent-defs"', 'id="sag-col"']) expect([gone, app.includes(gone) || html.includes(gone)]).toEqual([gone, false]);
+    // (Stage 8.9c: the page's names, parsed)
+    for (const gone of ["renderAgents", "agRenderEditor", "agFetch", "settingsPane", "sag-col"]) expect([gone, mentions(pageFiles(), gone) || html.includes(gone)]).toEqual([gone, false]);
     for (const kept of ['hook("mentionItems", 100, agMentionItems);', 'sse("agents", () => { agMentionsClear(); reload(); }, 174);', "onForget(76, agMentionsForget);"]) expect([kept, idx.includes(kept)]).toEqual([kept, true]);
-    expect(app).not.toContain("agMention");
+    expect(mentions(pageFiles(), "agMention")).toBe(false);
     expect(lentSource()).not.toContain("mcpSelect"); // (Stage 8.7g: the pickers are web/ui/listbox.tsx)
     for (const sel of [".ag-head{", ".ag-select-host{ display:contents; }"]) expect([sel, cssSource().includes(sel)]).toEqual([sel, true]);
   });

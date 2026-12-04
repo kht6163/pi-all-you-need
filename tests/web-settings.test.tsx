@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { between, cssSource, htmlSource, missingFrom } from "./helpers/source.ts";
+import { cssSource, htmlSource, missingFrom } from "./helpers/source.ts";
+import { cssValues } from "./helpers/css-rules.ts";
 import { webEnv } from "./helpers/web.ts";
 import { pageOwn, setPage } from "../web/core/page-ref.ts";
 
@@ -108,6 +109,13 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     expect([stores().ui.getState().page, b.calls]).toEqual(["chat", []]);
     act(() => { (pageOwn()!.backStack as any).idle = () => true; b.later.shift()!(); });
     expect(stores().ui.getState().page).toBe("settings");
+    // (Stage 8.9c: was ui-back's source check of syncHash) a route write waits for our go(-n) too, and keeps the entry's state
+    const c = vanilla({ idle: false });
+    history.replaceState({ piaynSettings: 1, piaynLayers: 1 }, "", "#5");
+    F.syncHash();
+    expect([location.hash, c.later.length]).toEqual(["#5", 1]);
+    c.later.shift()!();
+    expect([location.hash, history.state]).toEqual(["#settings/general", { piaynSettings: 1, piaynLayers: 1 }]);
     void a;
   });
 
@@ -260,8 +268,9 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
 
   test("the phone's tab bar (Stage 3.7k): scrolls on its own below 600px; the chosen tab kept in view (CSS kept)", () => {
     const css = cssSource();
-    const phone = between(css, "@media (max-width: 599px){\n  .st-tabs{", "}\n}");
-    for (const r of [".st-tabs{ overflow-x:auto;", ".st-tab{ flex:0 0 auto; }", ".st-tab:not([aria-selected=true]){ min-width:40px;"]) expect([r, phone.includes(r)]).toEqual([r, true]);
+    // (Stage 8.9c: the parsed stylesheet's phone block, not its text)
+    const phone = "(max-width: 599px)";
+    expect([cssValues(phone, ".st-tabs", "overflow-x"), cssValues(phone, ".st-tab", "flex"), cssValues(phone, ".st-tab:not([aria-selected=true])", "min-width")]).toEqual([["auto"], ["0 0 auto"], ["40px"]]);
     expect(css).toContain(".st-tab:not([aria-selected=true]){ min-width:44px; }");
     const frame = readFileSync(join(ROOT, "web", "features", "settings", "Frame.tsx"), "utf8");
     // a new tab only (catchUp announces the same one again: a bar a person scrolled stays), only when the bar overflows

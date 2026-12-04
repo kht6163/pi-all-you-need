@@ -12,7 +12,8 @@ import { DICT_FIRST, firstScreenKeys, readDict, webBundle, webPlugin, type WebBu
 import { installI18n } from "../web/core/i18n.ts";
 import { ROOT } from "./helpers/env.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, htmlSource } from "./helpers/source.ts";
+import { htmlSource } from "./helpers/source.ts";
+import { pageFiles } from "./helpers/ast-names.ts";
 import { TEST_WEB_CACHE } from "./helpers/server.ts";
 
 /** wave 8.8 decision 3: err.* in the first part, the dictionary's first part at most this, gzip KB (every language). */
@@ -67,7 +68,10 @@ describe("the build's parts", () => {
     // (Stage 8.8o, D433: web/lib is in the entry since lib.js went; its keys follow libReach, what the first screen's code
     // reaches, as when it was lib.js: a helper only a lazy chunk calls has its keys in the rest)
     const libDir = join(ROOT, "web", "lib") + "/";
-    const sources: [string, string][] = [...[...eager].filter((f) => !f.startsWith(libDir)).map((f) => [f, readFileSync(f, "utf8")] as [string, string]), ["app.js", appSource()], ["index.html", htmlSource()]];
+    const sources: [string, string][] = [...[...eager].filter((f) => !f.startsWith(libDir)).map((f) => [f, readFileSync(f, "utf8")] as [string, string]), ["index.html", htmlSource()]];
+    // (Stage 8.9c: what was app.js - web/core/page/*.ts, the head, the boot, window.__piayn - is in the first chunks
+    // itself, so read once there; it was read again as one source text)
+    for (const f of pageFiles()) expect([f, eager.has(join(ROOT, f))]).toEqual([f, true]);
     let n = 0;
     for (const [f, src] of sources) for (const k of literalKeys(src, keys)) { n++; expect([f, k, first.has(k)]).toEqual([f, k, true]); }
     expect(n).toBeGreaterThan(500);

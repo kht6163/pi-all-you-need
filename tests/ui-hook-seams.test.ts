@@ -1,25 +1,12 @@
 // Stage 3.4b (D104): the hooks settingsTab, sessionRow and deleteConfirm, seams for features that add to a built-in part
 // of the page (a card in Settings > Models, a mark on a list row, lines in the delete confirmation). No handler is
-// registered in this stage (nor pinned as none: wave B adds them in app.d fragments): these tests run app.js's own functions (removeSession, selectTab, catchUp, as
-// served) over stubs with the real hook registry (lib.js hookRegistry over app.js's declared names) and a sample
-// handler, and check that each emits with the documented arguments at the documented place, and that without a handler
-// nothing changes (the delete confirmation opens at once, with its one line).
+// registered in this stage (nor pinned as none: wave B adds them in app.d fragments). The functions that emit them are
+// React's now and run in their own tests (below); this file keeps the hook list's shape (Stage 8.9c: the source runs of
+// app.js's functions went with them).
 import { describe, expect, test } from "bun:test";
-import { appSource, fnBody, headSource, loadLib } from "./helpers/source.ts"; // (the hook list: the page head, web/core/page-head.ts, Stage 8.8e)
-import { fakeDoc, ser } from "./helpers/fakedom.ts";
+import { headSource } from "./helpers/source.ts"; // (the hook list: the page head, web/core/page-head.ts, Stage 8.8e)
 
-const app = appSource();
-const { hookRegistry } = loadLib();
 const declared: string[] = JSON.parse(/const App: any = hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!);
-const makeApp = () => hookRegistry(declared);
-/** Runs app.js's functions `names` in a scope holding `env` (as parameters) and `lets` (declared with let); returns `ret`. */
-function load(names: string[], env: Record<string, unknown>, ret: string, lets = "") {
-  const keys = Object.keys(env);
-  return new Function(...keys, `"use strict";\n${lets}\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}return ${ret};`)(...keys.map((k) => env[k]));
-}
-const el = (tag: string, cls?: string, text?: string) => { const n: any = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
-
 describe("the hook list (Stage 3.4b)", () => {
   test("one name per line, the three seams declared", () => {
     const list = /const App: any = hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!;

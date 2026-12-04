@@ -3,7 +3,7 @@
 // removeWorktree, Stage 2.2f-4.1k, 7.1b): web/core/menus.ts (the store, open, close, closeRow, keepRow, setHidden) and
 // web/features/menus (the host, the actions, their entries) in happy-dom on the vanilla hub's own registry (lib
 // hookRegistry) and the menus' own menuKeys / placeUnder (web/ui/menu-keys.ts since Stage 8.8e, imported).
-// Moved here: the fnBody / source checks of tests/hooks.test.ts (fillMenu, the click's close-then-run), ui-archive
+// Moved here: the source-text checks of tests/hooks.test.ts (fillMenu, the click's close-then-run), ui-archive
 // (archive's Undo notice and timer, delete's confirmation before the POST), ui-back (the two layers), ui-projects (the
 // head menu's toggle, aria-expanded, aria-disabled, Esc), session-ctx (the point kept on screen, never a toggle),
 // unit-ui-lib (closeRowMenu / keepRowMenu), export (the export request and file name), ui-menus (their placeUnder lines).

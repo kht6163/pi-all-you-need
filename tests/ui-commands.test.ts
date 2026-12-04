@@ -5,10 +5,11 @@
 // pinned as an ordered subsequence of it, and the ranking cases run on those only, so a feature that adds a command
 // (say /clear) edits none of these lines; its own test checks its entry. Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { COMMAND_LINE, appSource, headSource, pageSource, commandRegs, commandRunner, cssSource, htmlSource, itemsSource, loadLib, missingFrom, sessionsSource } from "./helpers/source.ts";
+import { pageSource, cssSource, htmlSource, itemsSource, loadLib, missingFrom, sessionsSource } from "./helpers/source.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -160,7 +161,6 @@ describe("slash command texts", () => {
 
 describe("slash command wiring (source checks; the popup, its keys, the run and the submit: tests/web-commands.test.tsx since Stage 8.7c)", () => {
   const html = htmlSource();
-  const app = appSource();
   // (Stage 8.7a, D427) the composer's keys and submit: web/core/composer.ts (their order: tests/web-composer.test.tsx)
   const comp = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
   const CMD = readFileSync(join(ROOT, "web", "features", "composer", "commands.ts"), "utf8");
@@ -193,25 +193,12 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     expect(CMD).not.toContain("rememberSent");
   });
   test("runners (Stage 3.2b): every COMMANDS entry has exactly one runner and every runner an entry (the page's registry: web/core/commands.ts)", () => {
-    // each vanilla registration starts at column 0 (the parser misses none: indented, a name not in quotes, ...), after
-    // App has the registry; names are unique (registering them in a real registry would throw on a second one)
-    const all = app.split("\n").filter((l) => l.includes("App.command(") && !l.includes("headMade()!.App.command(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out; page/commands.ts registers through its own helper)
-    const regs = commandRegs(app);
-    expect(regs.length).toBe(all.length);
-    // (Stage 8.8e, D429) App gets the registry in the page head (web/core/page-head.ts), before app.js's first line
-    const head = headSource(), made = head.indexOf("\n  Object.assign(App, pageCommands());\n");
-    expect(made).toBeGreaterThan(head.indexOf("\n  Object.assign(App, L.overlayRegistry());\n"));
-    // (Stage 8.8i) the page's model commands register on it from web/core/page/commands.ts, called after the head
-    expect(app.indexOf("= pageModelCommands(")).toBeGreaterThan(app.indexOf("} = pageHead({"));
-    const PAGE = readFileSync(join(ROOT, "web", "core", "page", "commands.ts"), "utf8");
-    const reg = UI.commandRegistry();
-    for (const r of regs) reg.command(r.name, () => {});
-    // (Stage 8.2k) the React features' (web/features/<name>/index.ts: command?.("<name>", ...) through legacy App.command)
-    // and (Stage 8.7c) those that import command() (web/features/composer/commands.ts: /help; 8.7f spend/index.ts: /spend)
-    const web = readdirSync(join(ROOT, "web/features")).flatMap((f) => { try { return [...readFileSync(join(ROOT, "web/features", f, "index.ts"), "utf8").matchAll(/\bcommand(?:\?\.)?\("([\w-]+)"/g)].map((m) => m[1]!); } catch { return []; } })
-      .concat([...CMD.matchAll(/\bcommand\("([\w-]+)"/g)].map((m) => m[1]!), [...PAGE.matchAll(/^  command\("([\w-]+)"/gm)].map((m) => m[1]!));
-    for (const n of web) reg.command(n, () => {});
-    const entries = names(UI.COMMANDS), runners = [...regs.map((r) => r.name), ...web];
+    // (Stage 8.9c, D439) the runners as the page and the features register them (tests/helpers/web-registries.ts: the
+    // page run, then virtual:features; a second runner for a name throws there, a registration before App has the
+    // registry too), not their source lines
+    const reg = pageRegistries();
+    expect(reg.error).toBeNull();
+    const entries = names(UI.COMMANDS), runners = reg.commands;
     for (const n of entries) expect([n, runners.filter((x) => x === n).length]).toEqual([n, 1]);
     for (const n of runners) expect([n, entries.filter((x) => x === n).length]).toEqual([n, 1]);
     for (const n of KNOWN) expect(runners).toContain(n);

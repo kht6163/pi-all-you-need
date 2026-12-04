@@ -5,7 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, itemsSource, libSource, loadLib, missingKeys, pageSource, spriteSource } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
+import { cssSource, htmlSource, itemsSource, libSource, loadLib, missingKeys, pageSource, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -43,7 +44,6 @@ describe("goals in the page", () => {
   });
 
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
   // (Stage 8.6h) the editor, its POST, the menu entry (100, after plan mode's 90) and the work chip: web/features/plan and
@@ -52,7 +52,7 @@ describe("goals in the page", () => {
     expect(html).toContain('<span id="goal-chip" class="work-wrap" hidden></span>');
     expect(spriteSource()).toContain('<symbol id="i-target"');
     expect(libSource()).toContain("const c = goalChip(state);"); // (Stage 8.8f: progress.ts imports core's goalChip)
-    expect(app).not.toContain("function syncGoal(");
+    expect(names(pageFiles()).ids.has("syncGoal")).toBe(false); // (Stage 8.9c: the page's names, parsed)
     expect(pageSource()).toContain('\n  command("until", async (arg, sid) => {\n'); // (web/core/page/commands.ts since Stage 8.8i)
     expect(pageSource()).toContain('if (!String(arg ?? "").trim()) { bridgeCall("editGoal", sid); return; }');
     // a check note's output is folded like a compaction's summary

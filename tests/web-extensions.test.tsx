@@ -3,7 +3,7 @@
 // extSwitches, extCard, extListTaken). Stage 8.7g (D426): the "No progress" card (NoProgressCard.tsx, was
 // app.d/no-progress.js: replaces tests/ui-no-progress.test.ts) and the shared parts (shared.ts, was app.d/extensions.js:
 // replaces tests/ui-extensions.test.ts's extSwitches / extEventBody harness and its source checks). Replaces tests/ui-extensions.test.ts's
-// "the tab's cards" (fnBody of extSwitchBlock / extGroupCard / extCards) and "GET to load, POST the choice, the old value
+// "the tab's cards" (the source runs of extSwitchBlock / extGroupCard / extCards) and "GET to load, POST the choice, the old value
 // back on a failure, relocalized while shown" (source regexes of loadExtensions / saveExtension / renderExtensions), and
 // that file's live checks of takeExtensions / onExtensionsEvent's body. tests/e2e.test.ts and tests/e2e.d/ext-switches.ts
 // click it in Chrome. Run: bun test tests/web-extensions.test.tsx
@@ -12,7 +12,8 @@ import { setPage } from "../web/core/page-ref.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, htmlSource, missingKeys, publicSource, withLocale, lentSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, missingKeys, publicSource, withLocale, lentSource } from "./helpers/source.ts";
+import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -295,10 +296,10 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
   });
 
   test("the page: no panel in index.html (the settings dialog draws it); the vanilla fragments gone, bridge.js's adapters gone (8.7f)", () => {
-    const html = htmlSource(), app = appSource(), bridge = lentSource();
+    const html = htmlSource(), bridge = lentSource();
     expect(html).not.toContain('id="st-extensions"');
     for (const f of ["extensions", "no-progress", "mcp-listbox"]) expect([f, existsSync(join(ROOT, "public", "app.d", `${f}.js`))]).toEqual([f, false]);
-    for (const gone of ["se-msg", "extBusy = ", "extensionGroups", "extCards(", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
+    for (const gone of ["se-msg", "extBusy", "extensionGroups", "extCards", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]); // (Stage 8.9c: the page's names, parsed)
     // (Stage 8.7f) no vanilla adapters left (spend.js went; mcp.js asks bridgeCall itself): the React features borrow the provided ones through legacy
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
     for (const s of ['extEventBody: (ev: unknown) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => bridgeCall("openExtension", id),',

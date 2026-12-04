@@ -10,7 +10,7 @@ import { generateDiffString } from "../node_modules/@earendil-works/pi-durable/d
 import { I18N_LOCALES } from "../src/static.ts";
 import { clipItems, MAX_EDIT_DIFF, summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { appSource, cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -185,7 +185,6 @@ describe("summarize: an edit's diff on its tool item", () => {
 });
 
 describe("app.js / app.css wiring", () => {
-  const app = appSource();
   const css = cssSource();
   test("the card rebuilds when the diff arrives; copy takes a diff fence's source; numbers and fold styled", () => {
     const items = itemsSource(); // (Stage 8.6e: the tool card is React, web/features/transcript/items.tsx)

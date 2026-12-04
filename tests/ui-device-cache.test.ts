@@ -14,7 +14,9 @@
 import { describe, expect, test } from "bun:test";
 import { createDeviceCache } from "../web/core/device-cache.ts";
 import { poll } from "./helpers/poll.ts";
-import { appSource, fnBody, hookFns, loadLib, overlayRegs, sseRegs, sessionsSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 const L = loadLib();
 const B = "0123456789abcdef", O = "0123456789abcdef0123456789abcdef", O2 = "f".repeat(32);
@@ -632,30 +634,14 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
   });
 });
 
-describe("registrations and app.js", () => {
-  const app = appSource();
-  test("hooks: shown after the empty view (sessionOpen 157), stored after the state (197), a deleted session (sessionForget 77); the hub's resume (Stage 8.6b: was the hook sessionStream 156)", () => {
-    expect(app).toContain('App.on("sessionOpen", (id) => DC.show(id), 157);');
-    expect(app).toContain('App.on("sessionOpen", () => { P.stick = true; setView(true); }, 150);');
-    expect(app).toContain('App.on("state", (state) => DC.saw(state), 197);');
-    expect(app).toContain('App.on("sessionForget", (id) => DC.forget(id), 77);');
-    expect(app).toContain('App.on("sessionClose", () => DC.closed(), 187);');
-    expect(overlayRegs(app).find((o) => o.name === "device-cache")).toMatchObject({ close: "() => DC.signedOut()", closeOn: { login: 87 } });
-    expect(sseRegs(app).find((r) => r.fn === "() => { DC.ctx(); }")).toMatchObject({ event: "open", stream: "both", order: 137 });
-    expect(app).toContain("resume: (id) => DC.stream(id),"); // (the page head's env, Stage 8.8e)
-    expect(app).toContain('addEventListener("pagehide", () => DC.flushAll(true));');
-    expect(app).toContain('document.addEventListener("visibilitychange", () => { if (document.hidden) DC.flushAll(true); });');
-    expect(hookFns(app, "sessionStream")).toEqual([]);
-  });
-  test("render(state, cached): a cached view reconciles the log and returns before the state hook", () => {
-    // (Stage 8.8j: app.js's render is the binding a test double replaces; its body is web/core/page/sessions.ts drawState)
-    expect(app).toContain("let render = (state: any, cached?: boolean): void => { drawState(state, cached); };"); // (web/core/page/app.ts, Stage 8.8m)
-    const r = fnBody(sessionsSource(), "drawState");
-    expect(r.indexOf("if (cached) return;")).toBeGreaterThan(r.indexOf('call("transcriptDraw", take)'));
-    expect(r.indexOf("if (cached) return;")).toBeLessThan(r.indexOf('App.emit("state", state);'));
-    // only the device cache's paint draws a cached view; the stream's states render as before, through its take
-    // (Stage 8.5c: the SSE hub's openSession takes them, tests/web-sse.test.ts)
-    expect(app).toContain("render: (s) => render(s),"); // (the page head's env: the hub's state, Stage 8.8e)
-    expect([...app.matchAll(/render\([^()]*, true\)/g)].map((m) => m[0])).toEqual(["render(state, true)"]);
+// (Stage 8.9c, D439) The page's registrations run, not read: its hooks (sessionOpen 157, sessionClose 187,
+// sessionForget 77, state 197), the login form's close and the tab's leaving (pagehide, a hidden tab):
+// tests/web-page-app.test.ts "the device cache"; their numbers (and the SSE open 137): tests/orders.test.ts; shown after
+// a reload, the stream's resume (?have=), the login form's drop: tests/e2e.d/device-cache.ts; drawState returning
+// after the log for a cached view: tests/web-page-sessions.test.ts "drawState (render's body) …".
+describe("registrations and the page", () => {
+  test("no sessionStream hook any more (Stage 8.6b: the hub's resume); only the device cache's paint draws a cached view", () => {
+    expect(pageRegistries().declared).not.toContain("sessionStream");
+    expect(names(pageFiles()).callTexts.filter((c) => /^render\(.*,true\)$/.test(c))).toEqual(["render(state,true)"]);
   });
 });

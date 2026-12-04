@@ -4,10 +4,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, loadLib, publicSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
 
 const lib = loadLib();
-const app = appSource();
 
 describe("itemTypeRegistry", () => {
   test("looks a type up; a type nobody registered (any value) gets the fallback's spec; none before the fallback is in", () => {
@@ -41,7 +41,9 @@ describe("the page", () => {
   // the DOM-island path (makeItem / fillItem / makeFoldCard, App.itemType, PiaynBridge.itemView) are gone
   test("no vanilla item type or island path left in app.js, app.d, the bridge or the React side", () => {
     const bridge = readFileSync(join(ROOT, "web/core/page/lent.ts"), "utf8"); // (was app.d/bridge.js, Stage 8.8m)
-    for (const name of ["itemTypeRegistry(", "App.itemType", "function makeItem(", "function fillItem(", "function makeFoldCard(", "function timeNode(", "PiaynBridge.itemView"]) expect([name, app.includes(name)]).toEqual([name, false]);
+    // (Stage 8.9c: the page's names, parsed - comments and strings do not count)
+    const page = names(pageFiles());
+    for (const name of ["itemTypeRegistry", "itemType", "makeItem", "fillItem", "makeFoldCard", "timeNode", "itemView"]) expect([name, page.ids.has(name)]).toEqual([name, false]);
     for (const name of ["makeItem", "fillItem", "makeFoldCard", "itemTypeKnown", "itemType:"]) expect([name, bridge.includes(name)]).toEqual([name, false]);
     expect(existsSync(join(ROOT, "web/core/item-views.ts"))).toBe(false);
     const web = readFileSync(join(ROOT, "web/features/transcript/rows.tsx"), "utf8") + readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8") + readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");

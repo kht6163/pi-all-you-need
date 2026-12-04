@@ -5,10 +5,10 @@
 // lines to the SSE hub's registry (Stage 8.5c, web/core/sse.ts; they touch nothing of the main view). Browser-less; tests/e2e.d/aux-streams.ts
 // streams a second session in Chrome.
 import { describe, expect, spyOn, test } from "bun:test";
-import { appSource, headSource, loadLib, overlayNames, overlayRegs } from "./helpers/source.ts";
+import { headSource, loadLib } from "./helpers/source.ts";
+import { names, pageFiles } from "./helpers/ast-names.ts";
 
 const lib = loadLib();
-const app = appSource();
 
 type Src = {
   url: string; readyState: number; closed: boolean; listeners: Map<string, Function[]>;
@@ -439,14 +439,11 @@ describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the r
   const code = (s: string) => s.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).map((l) => l.replace(/ \/\/ .*$/, "")).join("\n");
   // (Stage 8.8e, D429) the page head (web/core/page-head.ts) wires them; app.js keeps the login form's overlay line
   const head = headSource(), hs = head.indexOf("\n  App.auxStream = (kind: string, spec: unknown) => hub.aux.auxStream(kind, spec);\n"), he = head.indexOf("\n  const api = pageApi(");
-  const start = app.indexOf("} = pageHead({");
-  const end = app.indexOf("\n  // The session lists and the open session's way"); // (web/core/page/app.ts: the lists follow)
 
   test("one line each to the hub's registry, after the hub and before the main view's variables; the browser wired in", () => {
     expect(hs).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
     expect(he).toBeGreaterThan(hs);
-    expect(end).toBeGreaterThan(start);
-    expect(app).toContain('probe: (id) => checkSession(id, [], fetchState).then((r: any) => r.status, () => "error"),');
+    // (Stage 8.9c) the probe the page gives the hub (a session's GET /state): tests/e2e.d/aux-streams.ts "deleted, it ends with gone"
     const block = code(head.slice(hs, he));
     expect(block).toContain("App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);");
     expect(block).toContain("App.closeAux = (why: string, which?: unknown) => hub.aux.closeAux(why, which);");
@@ -456,12 +453,9 @@ describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the r
     for (const no of ["render(", "App.emit(", "events", "listEvents", "current", "lastState"]) expect([no, block.includes(no)]).toEqual([no, false]);
   });
 
-  test("the login form closes every aux stream (overlay aux-streams, login 67), there; none opens there", () => {
-    const reg = overlayRegs(app).find((r) => r.name === "aux-streams");
-    expect(reg && [reg.close, reg.closeOn]).toEqual(['() => App.closeAux("login")', { login: 67 }]);
-    expect(app.indexOf(reg!.line)).toBeGreaterThan(start);
-    expect(app.indexOf(reg!.line)).toBeLessThan(end);
-    expect(overlayNames(app, "login")).toContain("aux-streams");
-    expect(code(app.slice(start, end))).not.toContain("App.openAux("); // features open their own streams
+  // (Stage 8.9c, D439) the login form closing every aux stream: tests/web-page-app.test.ts "login closes every aux
+  // stream" (the page's overlay, run); its number (login 67): tests/orders.test.ts
+  test("none opens in the page: features open their own streams", () => {
+    expect(names(pageFiles()).calls.filter((c) => /openAux$/.test(c))).toEqual(["App.openAux", "hub.aux.openAux"]); // (only the lent pass-through for the features and App.openAux's own body)
   });
 });

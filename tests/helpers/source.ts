@@ -73,20 +73,6 @@ export function withLocale<T>(loc: string, f: () => T): T {
     return r;
   } finally { I18N.setLocale(prev, { persist: false }); }
 }
-/**
- * (Stage 8.8m, D429) What was app.js with its app.d fragments, for the source checks: a shim over the page's TypeScript —
- * the page itself (web/core/page/app.ts), what it lends (lent.ts), the head (web/core/page-head.ts: the hub, the hook
- * list), the other page modules (web/core/page/*.ts) the boot (web/core/boot.ts) and window.__piayn (web/core/test-window.ts), one text. Wave 8.9
- * (R2b) turns its readers into runtime checks.
- */
-export const appSource = () => {
-  let s = cache.get("@app");
-  if (s === undefined) {
-    const page = readdirSync(join(ROOT, "web/core/page")).filter((f) => f.endsWith(".ts") && !["app.ts", "lent.ts"].includes(f)).sort().map((f) => `web/core/page/${f}`);
-    cache.set("@app", (s = ["web/core/page/app.ts", "web/core/page/lent.ts", "web/core/page-head.ts", ...page, "web/core/boot.ts", "web/core/test-window.ts"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n")));
-  }
-  return s;
-};
 /** (Stage 8.8m, D429) What the page lends the React parts by name (was public/app.d/bridge.js): web/core/page/lent.ts. */
 export const lentSource = () => readFileSync(join(ROOT, "web/core/page/lent.ts"), "utf8");
 /** (Stage 8.8e, D429) The page's head, app.js's first names (the hook list, the hub, the back stack, api): web/core/page-head.ts. */
@@ -190,40 +176,9 @@ export const serverFeatureFiles = (): string[] => readdirSync(join(ROOT, "src", 
  */
 export const serverSource = (): string => ["src/server.ts", ...serverFeatureFiles()].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
 
-/**
- * The text of `function name(` (or `async function name(`) up to, not including, its closing brace. A function that
- * opens and closes on its own line (Stage 3.5x: `function f(x) { return x; }`, maybe with a trailing `;` and/or
- * `// comment`) is that line up to the `}` where its braces balance; any other function ends at the next "\n}\n" (a
- * top-level function: the brace at column 0). Either way the text has no closing brace, so `${fnBody(...)}\n}\n` is
- * the whole function. Throws when there is no such function, so a renamed function fails the test instead of checking
- * "", and when a multi-line one has no closing brace after it (an indented function), so it never checks the whole rest
- * of the file instead.
- */
-export function fnBody(src: string, name: string): string {
-  const m = new RegExp(`(async )?function ${name.replace(/[$]/g, "\\$")}\\(`).exec(src);
-  if (!m) throw new Error(`fnBody: no function ${name}( in the source`);
-  const eol = src.indexOf("\n", m.index);
-  const line = src.slice(m.index, eol < 0 ? src.length : eol);
-  // A one-line function: the first "}" on the line that balances the braces before it and is followed only by ";" and/or
-  // a comment. A line that never balances (it opens a block, or a brace sits in a string) takes the column-0 cut below.
-  for (let i = 0, depth = 0; i < line.length && depth >= 0; i++) {
-    if (line[i] === "{") depth++;
-    else if (line[i] === "}" && --depth === 0 && /^\s*;?\s*(\/\/.*)?$/.test(line.slice(i + 1))) return line.slice(0, i).trimEnd();
-  }
-  const j = src.indexOf("\n}\n", m.index);
-  if (j < 0) throw new Error(`fnBody: function ${name}( has no closing brace at column 0`);
-  return src.slice(m.index, j);
-}
-
-/** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q lineFocus; 5.5u msgLine, errLine; 5.5v loggedOut), in the order they are defined (sheetFrame, sheetShow, sheetHide, trapTab and keepFocus went with the last vanilla sheet, Stage 8.7f). */
-/** The text from the first `start` up to the next `end` (not included). Throws when `start` or that `end` is missing. */
-export function between(src: string, start: string, end = "\n}\n"): string {
-  const i = src.indexOf(start);
-  if (i < 0) throw new Error(`between: ${JSON.stringify(start.slice(0, 60))} not in the source`);
-  const j = src.indexOf(end, i);
-  if (j < 0) throw new Error(`between: no ${JSON.stringify(end.slice(0, 60))} after ${JSON.stringify(start.slice(0, 60))}`);
-  return src.slice(i, j);
-}
+// (Stage 8.9c, D439) The source-text shims (the page's whole text, a function's body, the text between two marks) went
+// with their last readers (wave 8.9 R2b): the page's checks run it (tests/web-page-*.test.ts,
+// tests/helpers/web-registries.ts) or parse it (tests/helpers/ast-names.ts); tests/helpers.test.ts keeps them out.
 
 /**
  * The top-level `App.on("<hook>", <fn>, <order>);` registrations in app.js's served text (Stage 3.0i hooks), in the order

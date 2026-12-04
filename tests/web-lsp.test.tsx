@@ -7,7 +7,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, htmlSource, missingKeys, withLocale, between } from "./helpers/source.ts";
+import { htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
@@ -216,11 +217,11 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
   });
 
   test("the page: index.html keeps an empty panel; no vanilla fragment; app.js lends projects and notice; texts", () => {
-    const html = htmlSource(), app = appSource();
+    const html = htmlSource();
     expect(html).not.toContain('id="st-lsp"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect(existsSync(join(ROOT, "public", "app.d", "lsp.js"))).toBe(false);
-    for (const gone of ["slsp-", "loadLsp", 'settingsPane("lsp"']) expect([gone, app.includes(gone)]).toEqual([gone, false]);
-    expect(app).toContain("api: p.api, backStack: p.backStack, on: App.on, projects: () => p.projects, notice: p.notice,"); // (web/core/page/lent.ts) // (Stage 8.2d: more lent after them)
+    for (const gone of ["slsp-", "loadLsp", "settingsPane"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]); // (Stage 8.9c: the page's names, parsed)
+    // (what the page lends the pane - api, backStack, on, projects, notice: tests/web-page-app.test.ts "the lent object …", run)
     const keys = ["settings.lsp", "settings.lsp.lede", "lsp.off", "lsp.empty", "lsp.loadFailed", "lsp.actFailed", "lsp.restart", "lsp.stop", "lsp.stderr", "lsp.memory", "lsp.uptime", "lsp.restarts", "lsp.openDocs", "lsp.pid", "lsp.typescript", "lsp.ageS", "lsp.ageM", "lsp.ageH"];
     expect(missingKeys(keys)).toEqual([]);
     for (const loc of I18N_LOCALES) withLocale(loc, () => { for (const k of keys) expect([loc, k, W.I18N.t(k, { n: 1 }) !== k]).toEqual([loc, k, true]); });

@@ -70,7 +70,7 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
 1. **Steps only.** A module calls no `test()` / `describe()` / `beforeAll()` (they would register outside the browser
    describe), imports only `expect` (and types) from `bun:test`, and does nothing at load: no servers (`startServer`,
    `spawnServe`, `freePort`), no `launchBrowser`, no `tmpHome`, no file writes, nothing that needs Chrome. It reads no
-   `public/` file by its path (`appSource()` and friends). (File writes and Chrome-only imports: by hand.)
+   `public/` file by its path (`publicSource()` and friends). (File writes and Chrome-only imports: by hand.)
 2. **Entry: each module's first step starts with `await freshSession(ctx)`** (or `freshSession(ctx, ctx.srv)`). It
    loads the server's app afresh, clicks New and returns the new session's id. A module never relies on where an
    earlier module left the page; steps inside one module may chain (they run in array order). `freshSession`

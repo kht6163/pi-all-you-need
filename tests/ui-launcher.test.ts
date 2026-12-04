@@ -7,14 +7,15 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, overlayNames, overlayRegs, publicSource, spriteSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingFrom, publicSource, spriteSource } from "./helpers/source.ts";
+import { callWith, pageFiles } from "./helpers/ast-names.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const DICT = (globalThis as any).PiaynLocales;
-const app = appSource();
 const html = htmlSource();
 const css = cssSource();
 const themeSrc = publicSource("theme.js");
@@ -72,11 +73,8 @@ describe("Stage 2.5u: appearance", () => {
     const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
     for (const k of ["font", "width", "density"]) expect(UI.APPEARANCE[k].every((v: string) => pane.includes(`["${v}", "appearance.`))).toBe(true);
     expect(pane).toContain('<Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => page.setAppearance(kind, v)}'); // (Stage 8.8q: web/core/page-ref.ts)
-    const set = between(readFileSync(join(ROOT, "web", "core", "prefs.ts"), "utf8"), "export function setAppearance(kind: string, v: string): void {"); // (Stage 8.7i: web/core/prefs.ts)
-    expect(set).toContain("c = appearanceChoice(kind, v);");
-    expect(set).toContain("ui().setState((u) => ({ appearance: { ...u.appearance, [kind]: c } }));"); // (the pane follows the ui store)
-    expect(set).toContain("if (c === APPEARANCE[kind][0]) delete html().dataset[kind]; else html().dataset[kind] = c;");
-    expect(set).toContain("write(`piayn.${kind}`, c);");
+    // (Stage 8.9c, D439) setAppearance (web/core/prefs.ts) applying and saving a choice, the default and a non-choice:
+    // tests/web-frame.test.tsx (P.setAppearance run: the ui store, html's dataset, localStorage)
     expect(pane).toContain('onClick={() => (window as any).PiaynBridge?.provided?.openKeys?.()}'); // (Stage 8.5h: web/features/launcher)
   });
 });
@@ -220,12 +218,12 @@ describe("Stage 2.5u: global shortcuts", () => {
 // their behaviour runs in tests/web-launcher.test.tsx; what is left here is the page's
 describe("Stage 2.5u: the page", () => {
   test("index.html: the launcher button replaces the search box's Ctrl K hint; the launcher and keys dialogs are drawn by React; the icons", () => {
-    expect(app).not.toContain('$("search").focus();\n  $("search").select();');
+    expect(callWith(pageFiles(), "$", "search")).toBe(0); // (Stage 8.9c: the page's calls, parsed)
     expect(html).not.toMatch(/enterkeyhint="go"><kbd/);
     expect(html).toContain('<button id="launch-btn" class="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher">');
     expect([html.includes('<div id="launcher"'), html.includes('<div id="keys"')]).toEqual([false, false]);
     for (const id of ["i-command", "i-keyboard", "i-message"]) expect(spriteSource()).toContain(`<symbol id="${id}"`);
-    expect(missingFrom(overlayNames(app, "login"), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
+    expect(missingFrom(pageRegistries().overlays.login!.map((h) => h.who), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
   });
   test("the new texts in all four locales", () => {
     const keys = ["settings.appearance", "appearance.font", "appearance.fontS", "appearance.fontM", "appearance.fontL", "appearance.width", "appearance.widthNormal", "appearance.widthWide", "appearance.widthFull", "appearance.density", "appearance.densityComfortable", "appearance.densityCompact", "launcher.title", "launcher.button", "launcher.placeholder", "launcher.results", "launcher.empty", "launcher.move", "launcher.open", "launcher.close", "launcher.prefixes", "launcher.kindSession", "launcher.kindProject", "launcher.kindAction", "launcher.settings", "launcher.archived", "keys.title", "keys.done"];
