@@ -64,6 +64,17 @@ describe("lib.js exports by section", () => {
     expect(src.match(/^ *Object\.assign\(api,/gm)!.length).toBe(src.match(/Object\.assign\(api, \{[^}]*\}\);/g)!.length);
   });
 
+  test("(Stage 8.8c, D433) core.ts: every name it puts on PiaynLib is also its named export, the same value; its install only collects them", async () => {
+    const file = join(ROOT, "web", "lib", "core.ts");
+    const core: any = await import(file);
+    const src = readFileSync(file, "utf8");
+    const names = assignedNames(src);
+    expect(names.length).toBeGreaterThan(200);
+    expect(names.filter((n) => !Object.hasOwn(core, n) || core[n] !== UI[n])).toEqual([]);
+    const body = src.slice(src.indexOf("\nexport function install("));
+    expect(body.split("\n").filter((l) => /^  \S/.test(l) && !/^  (Object\.assign\(api, |root = r;|root\.PiaynLib = api;|return api;)/.test(l))).toEqual([]);
+  });
+
   test("the names are only what the names say: plain identifiers of the closure, not renamed (`a: b`)", () => {
     for (const n of assignedNames(libSource())) expect([n, /^[A-Za-z_$][\w$]*$/.test(n)]).toEqual([n, true]);
   });
@@ -94,10 +105,10 @@ describe("lib.js registries (Stage 3.0e)", () => {
 
   test("REQUEST_ERRORS codes and COMMANDS names are unique: every code in the literal and in all registerErrors({…}) once (a merge of two branches registering one code would override silently)", () => {
     const src = libSource();
-    const head = /\n  const REQUEST_ERRORS(?:: [^=]+)? = \{/.exec(src);
+    const head = /\nconst REQUEST_ERRORS(?:: [^=]+)? = \{/.exec(src); // (top level since Stage 8.8c)
     expect(head).not.toBeNull();
     const start = head!.index;
-    const keys = literalKeys(src.slice(start + head![0].length, src.indexOf("\n  };\n", start)));
+    const keys = literalKeys(src.slice(start + head![0].length, src.indexOf("\n};\n", start)));
     const calls = [...src.matchAll(/registerErrors\(\{([^}]*)\}\);/g)];
     expect(calls.length).toBeGreaterThan(5);
     for (const m of calls) keys.push(...literalKeys(m[1]));

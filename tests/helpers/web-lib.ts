@@ -15,9 +15,10 @@ export function webLibFiles(dir = WEB_LIB): string[] {
 }
 /**
  * Runs a fresh copy of the lib on `root` (its own PiaynLib, the page's and the tests' untouched): each module of
- * webLibFiles with its types removed (Bun's transpiler), its install(root) called in order, the module's `window` being
- * `root`. `coreTail`: code run inside core's install right after it sets root.PiaynLib (it sees core's closure: the
- * tests take REQUEST_ERRORS and the register functions out so).
+ * webLibFiles with its types removed (Bun's transpiler) and its top-level `export`s dropped (Stage 8.8c: core's helpers
+ * are named exports), its install(root) called in order, the module's `window` being `root`. `coreTail`: code run inside
+ * core's install right after it sets root.PiaynLib (it sees core's module scope: the tests take REQUEST_ERRORS and the
+ * register functions out so).
  */
 export function runLibOn(root: any, coreTail = ""): any {
   const tr = new Bun.Transpiler({ loader: "ts" });
@@ -25,7 +26,10 @@ export function runLibOn(root: any, coreTail = ""): any {
   for (const f of webLibFiles()) {
     let js = tr.transformSync(readFileSync(f, "utf8"));
     if (js.split("export function install(").length !== 2) throw new Error(`${f}: not one export function install(`);
-    js = js.replace("export function install(", "function install(");
+    // (the printer puts a top-level statement at a line's start; none left afterwards)
+    js = js.replace(/^export (?=(?:async )?function[ *]|const |let |var |class )/gm, "");
+    const left = tr.scan(js).exports;
+    if (left.length) throw new Error(`${f}: exports left: ${left}`);
     if (coreTail && f.endsWith("/core.ts")) {
       if (js.split(anchor).length !== 2) throw new Error(`${f}: not one ${anchor}`);
       js = js.replace(anchor, () => `${anchor} ${coreTail}`);
