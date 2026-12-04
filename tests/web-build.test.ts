@@ -25,17 +25,35 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * the sidebar, the transcript, the composer) move to React next, so the web build's first JS grows while app.js
  * shrinks by more: WEB_FIRST_KB is now the goal's JS (200), and FIRST_SCREEN_KB comes down to 560 so the total keeps
  * shrinking.
+ *
+ * 8.8 end, measured and the road left (Stage 8.8x, wave 8.8 Z9, on 8.8w3 f56b148, ko page): the first screen 334.2 KB
+ * (8.7's end 474.6; +54.2 over the goal 280), the web build's first JS 264.5 KB (+64.5 over the goal 200), the first
+ * stylesheet 34.0 (budget 40), the first dictionary part 30.6 (budget 40). Each budget is now ceil(measured) + 5: it may
+ * not grow past where wave 8.8 left it. The road to the goals (Z1e's and Z1f's records): web/lib/core.ts (about 91 KB
+ * raw in the main chunk: every feature's helpers; its pane-only helpers in core-*.ts as X-first.ts did for 17 modules),
+ * react-dom (about 65 gzip, stays), the first screen's features (transcript about 24 raw, sidebar 19, composer 13,
+ * model-chip 11, ctx 10, background 9), the eager stores of ssh, background and design (as 8.8w3 did MCP's and Running's).
  */
-export const FIRST_SCREEN_KB = 560;
+export const FIRST_SCREEN_KB = 340;
 /**
  * The web build's own first-screen JS (entry + its static chunks), gzip KB. 8.8 interim budget (wave-8.8 decision 1):
  * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry
  * (177.9 -> 309.7) while the first screen went down (385.2 -> 384.1); wave 8.8's L2b (web/lib by named import, tree
- * shaken) brings it down and Z9 puts 200 back.
+ * shaken) brings it down. Stage 8.8x (wave 8.8's end): 264.5 measured, so ceil + 5; the goal 200 is WEB_FIRST_GOAL_KB
+ * (not reached: the road in FIRST_SCREEN_KB's note).
  */
-export const WEB_FIRST_KB = 320;
-/** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 32, page) the first screen's goal, gzip KB. */
+export const WEB_FIRST_KB = 270;
+/** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 40, page) the first screen's goal, gzip KB. */
 export const FIRST_SCREEN_GOAL_KB = 280;
+/** (wave 8.8) the goal of the web build's own first JS, gzip KB: a goal, not asserted (the test prints how far). */
+export const WEB_FIRST_GOAL_KB = 200;
+/**
+ * (Stage 8.8x, wave-8.8 decisions 3 and 10) the first stylesheet the page links and the first dictionary part it
+ * carries, each at most this, gzip KB (8.8 end: 34.0 and 32.6 in ko). The dictionary is 40, not 32: err.* is in its
+ * first part so an error right after boot reads in the page's language.
+ */
+export const FIRST_CSS_KB = 40;
+export const FIRST_DICT_KB = 40;
 
 const gz = (b: Uint8Array) => Bun.gzipSync(b, { level: 9 }).length;
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -445,10 +463,30 @@ describe("the first screen's size budget (gzip)", () => {
     const first = (b: WebBundle) => [b.main, ...b.preload].reduce((s, n) => s + gz(b.files.find((f) => f.name === n)!.body), 0);
     const fx = await buildWeb(fixture(join(base, "fx")));
     const kb = (n: number) => Math.round(n / 102.4) / 10;
-    console.log(`first screen ${kb(total)} KB gzip (budget ${FIRST_SCREEN_KB}, goal ${FIRST_SCREEN_GOAL_KB}); web first JS ${kb(r.bundle ? first(r.bundle) : 0)} KB, React fixture ${kb(first(fx))} KB (budget ${WEB_FIRST_KB})`);
+    const js = r.bundle ? first(r.bundle) : 0;
+    const off = (n: number, goal: number) => `${n > goal * 1024 ? "+" : ""}${kb(n - goal * 1024)} KB from the goal ${goal}`;
+    console.log(`first screen ${kb(total)} KB gzip (budget ${FIRST_SCREEN_KB}, ${off(total, FIRST_SCREEN_GOAL_KB)}); web first JS ${kb(js)} KB (budget ${WEB_FIRST_KB}, ${off(js, WEB_FIRST_GOAL_KB)}), React fixture ${kb(first(fx))} KB`);
     expect(total).toBeLessThanOrEqual(FIRST_SCREEN_KB * 1024);
     expect(r.bundle ? first(r.bundle) : 0).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
     expect(first(fx)).toBeLessThanOrEqual(WEB_FIRST_KB * 1024);
+  });
+  test(`(Stage 8.8x) the first stylesheet at most ${FIRST_CSS_KB} KB, the page's first dictionary part at most ${FIRST_DICT_KB} KB, in every language`, async () => {
+    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    expect(r.ok).toBe(true);
+    const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
+    const size = async (url: string) => gz(new Uint8Array(await serve(new Request(`http://x${url}`), url)!.arrayBuffer()));
+    const kb = (n: number) => Math.round(n / 102.4) / 10;
+    const seen: string[] = [];
+    for (const lang of ["ko", "en", "ja", "zh-CN"]) {
+      const page = await serve(new Request("http://x/", { headers: { cookie: `piayn-lang=${lang}` } }), "/")!.text();
+      const css = [...page.matchAll(/<link rel="stylesheet" href="(\/assets\/[^"]+\.css)">/g)].map((m) => m[1]!);
+      const dict = [...page.matchAll(/<script src="(\/assets\/web\/dict-[^"]+\.js)"/g)].map((m) => m[1]!);
+      expect([lang, css.length, dict.length, dict[0]?.includes(`dict-${lang}-`)]).toEqual([lang, 1, 1, true]);
+      const [c, d] = [await size(css[0]!), await size(dict[0]!)];
+      seen.push(`${lang} css ${kb(c)} dict ${kb(d)}`);
+      expect([lang, c <= FIRST_CSS_KB * 1024, d <= FIRST_DICT_KB * 1024]).toEqual([lang, true, true]);
+    }
+    console.log(`first stylesheet / dictionary part, KB gzip (budgets ${FIRST_CSS_KB} / ${FIRST_DICT_KB}): ${seen.join("; ")}`);
   });
 });
 
