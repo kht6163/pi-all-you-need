@@ -152,15 +152,15 @@ describe("Settings > Extensions in the page", () => {
     expect([first, h.extEventBody(ev) === first, h.extEventBody(ev) === first, reads]).toEqual([list, true, true, 1]);
     expect(h.extEventBody({ data: "{" })).toBeNull();
     // every reader of the switches uses them: no other GET of the list, no handler of the event parses it itself
-    for (const f of ["spend", "session-tags", "extensions"]) { // (ssh: React since Stage 8.2f; push: 8.3g, tests/web-push.test.tsx; design: 8.3l, tests/web-design.test.tsx)
+    for (const f of ["spend", "extensions"]) { // (ssh: React since Stage 8.2f; push: 8.3g, tests/web-push.test.tsx; design: 8.3l, tests/web-design.test.tsx; session tags: 8.5e, tests/web-session-tags.test.tsx)
       const src = publicSource(`app.d/${f}.js`);
       expect([f, [...src.matchAll(/api\("\/api\/extensions"\)/g)].length]).toEqual([f, f === "extensions" ? 1 : 0]);
     }
     const handlers = sseRegs(app).filter((r) => r.event === "extensions").map((r) => r.fn); // (memory's: React since Stage 8.2e, tests/web-memory.test.tsx; PiP's: 8.3a, tests/web-pip.test.tsx)
-    for (const fn of ["onExtensionsEvent", "onMcpSwitch", "onSpendSwitch", "onTagSwitch"]) expect(handlers).toContain(fn);
+    for (const fn of ["onExtensionsEvent", "onMcpSwitch", "onSpendSwitch"]) expect(handlers).toContain(fn);
     for (const fn of handlers.filter((f) => /^\w+$/.test(f))) expect([fn, fnBody(app, fn).includes("JSON.parse(ev.data)"), fnBody(app, fn).includes("extEventBody(ev)")]).toEqual([fn, false, true]);
     // a stream's open: the switch readers share it, also while Settings > Extensions shows (that tab's load joins it)
-    for (const fn of ["loadSpendSwitch", "loadTagSwitch"]) {
+    for (const fn of ["loadSpendSwitch"]) {
       expect([fn, fnBody(app, fn).includes("await extSwitches()"), fnBody(app, fn).includes('settingsTab === "extensions"')]).toEqual([fn, true, false]);
     }
   });

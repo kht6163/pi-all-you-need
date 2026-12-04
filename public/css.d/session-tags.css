@@ -7,6 +7,7 @@
 .s-tags .s-tag{ cursor:pointer; }
 .s-tags .s-tag:hover{ color:var(--fg); background:var(--surface-3); }
 .s-tag.on{ background:var(--accent-soft); color:var(--fg); }
+.tag-filter-slot{ display:contents; }
 .tag-filter-btn{ flex:none; position:relative; display:inline-flex; align-items:center; justify-content:center; gap:2px; height:36px; min-width:36px; padding:0 var(--s-2); border-radius:var(--r-md); color:var(--fg-muted); }
 .tag-filter-btn:hover, .tag-filter-btn[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
 .tag-filter-btn:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }

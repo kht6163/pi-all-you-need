@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
-import { appSource, between, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -88,7 +88,7 @@ describe("lib.d/session-tags.js", () => {
   });
 });
 
-describe("app.js seams and app.d/session-tags.js", () => {
+describe("app.js seams (the page part: web/features/session-tags)", () => {
   test("renderSessions asks sessionFilter once and filters every view with it; newSession / ensureSession emit sessionCreated", () => {
     // (the list: React since Stage 8.5d, web/features/sidebar/List.tsx; the filter run: tests/web-sidebar.test.tsx)
     const r = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
@@ -98,35 +98,21 @@ describe("app.js seams and app.d/session-tags.js", () => {
     expect(r).toContain('t("tags.noMatch")');
     expect(fnBody(app, "ensureSession")).toContain('App.emit("sessionCreated", String('); // (newSession's: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
   });
-  test("its registrations, with the stage's orders ending in 3", () => {
-    const one = (hook: string) => hooks(app, hook).filter((h) => /\btag/i.test(h.fn));
-    expect(one("sessionFilter")).toEqual([{ fn: "tagKeep", order: 13 }]);
-    expect(one("sessionCreated")).toEqual([{ fn: "tagNewSession", order: 13 }]);
-    expect(one("sessionRow")).toEqual([{ fn: "tagChips", order: 13 }]);
-    expect(hooks(app, "relocalize").find((h) => h.fn === "syncTagFilter")?.order).toBe(293);
-    expect(hooks(app, "launcher").find((h) => h.fn.includes("tags.launcher"))?.order).toBe(63);
-    expect(menuEntry(app, "sessionMenu", "tags")).toContain("hidden: tagsOn !== true || !tagRowOf(s.id)");
-    expect(hooks(app, "sessionMenu").find((h) => h.fn.includes('act: "tags"'))?.order).toBe(13);
-    const sse = sseRegs(app).filter((x) => /Tag|tag/.test(x.fn));
-    expect(sse.map((x) => [x.event, x.fn, x.stream, x.order])).toEqual([["tags", "onTagsEvent", "both", 143], ["extensions", "onTagSwitch", "both", 123], ["open", "loadTagSwitch", "both", 133]]);
-    // Settings > Extensions hands its list over (as spend / push)
-    expect(between(app, "extListTaken: (body) => {")).toContain('if (typeof tagsFromExtList === "function") tagsFromExtList(body);'); // (Stage 8.2b: the React tab's GET or save answer, app.d/extensions.js lends it)
-    // no overlay of its own: the shared #ctx-dialog
-    expect(fnBody(app, "editTags")).toContain("openCtxDialog(o);");
-    expect(app).not.toMatch(/App\.overlay\("tag/);
-    // a chip's tap filters instead of opening the session
-    expect(fnBody(app, "tagChips")).toContain("e.preventDefault(); e.stopPropagation(); setTagFilter(toggleTag(tagFilter, tg));");
-  });
-  test("index.html: the filter button beside the search (hidden until the switch is on), the strip, the tag icon; css.d", () => {
+  // (its registrations, the chips, the filter button and strip, the editor, the events and the switch: React since Stage
+  // 8.5e, web/features/session-tags, tests/web-session-tags.test.tsx)
+  test("index.html: the filter button's place beside the search, the strip, the tag icon; css.d", () => {
     const html = htmlSource();
-    expect(html).toContain('<button id="tag-filter-btn" class="tag-filter-btn" type="button" aria-expanded="false" aria-controls="tag-filter" hidden>');
+    expect(html).toContain('<span id="tag-filter-slot" class="tag-filter-slot"></span>');
     expect(html).toContain('<div id="tag-filter" class="tag-filter" role="group" hidden></div>');
     expect((html.match(/id="i-tag"/g) ?? []).length).toBe(1);
-    expect(html.indexOf('id="tag-filter-btn"')).toBeLessThan(html.indexOf('id="launch-btn"'));
-    expect(html.indexOf('id="tag-filter-btn"')).toBeGreaterThan(html.indexOf('id="search"'));
+    expect(html.indexOf('id="tag-filter-slot"')).toBeLessThan(html.indexOf('id="launch-btn"'));
+    expect(html.indexOf('id="tag-filter-slot"')).toBeGreaterThan(html.indexOf('id="search"'));
     const css = cssSource();
+    expect(css).toContain(".tag-filter-slot{ display:contents; }");
     expect(css).toContain(".s-line:has(> .s-tags){ flex-wrap:wrap;");
     expect(css).toContain(".tag-filter-btn{ min-width:44px; height:44px; }"); // (touch)
+    // Settings > Extensions hands its list over (as spend / push)
+    expect(between(app, "extListTaken: (body) => {")).toContain('bridgeCall("tagsFromExtList", body);');
   });
   test("the i18n section in four languages, translated", () => {
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("tags.") || k === "ext.session-tags.title" || k === "ext.session-tags.desc");

@@ -87,6 +87,8 @@ window.PiaynBridge = (() => {
     first: (name, ...a) => App.first(name, ...a), newSession: (pid) => newSession(pid), newBusy: (pid) => newPending.has(pid),
     renameSession: (id, title) => renameSession(id, title), syncRowStates: () => syncRowStates(),
     askCardNode: (sid, card) => askCardNode(sid, card), get askSent() { return askSent; },
+    // (Stage 8.5e) session tags' editor in the shared context dialog: drawn again after a Remove
+    renderCtxDialog: () => renderCtxDialog(),
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };
   return { ready, resolve: () => resolve(), legacy };

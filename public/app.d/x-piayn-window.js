@@ -135,9 +135,9 @@ window.__piayn = Object.freeze({
   get renderTheme() { return renderTheme; },
   // web/features/schedules
   get openSchedules() { return window.PiaynBridge.provided.openSchedules; }, // (React since Stage 8.2k)
-  // app.d/session-tags.js
-  get tagRowOf() { return tagRowOf; },
-  get tagsOn() { return tagsOn; }, set tagsOn(v) { tagsOn = v; },
+  // web/features/session-tags (React since Stage 8.5e): PiaynBridge.provided.sessionTags (the switch in its store)
+  get tagRowOf() { return window.PiaynBridge.provided.sessionTags.tagRowOf; },
+  get tagsOn() { return window.PiaynBridge.provided.sessionTags.store.getState().on; }, set tagsOn(v) { window.PiaynBridge.provided.sessionTags.store.setState({ on: v }); },
   // app.d/settings-projects.js
   get deleteProject() { return window.PiaynBridge.provided.deleteProject; }, // (web/features/projects since Stage 8.5k)
   // app.d/spend.js

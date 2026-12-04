@@ -36,7 +36,7 @@ Object.assign(window.PiaynBridge.legacy, {
   extListTaken: (body) => {
     if (typeof spendFromExtList === "function") spendFromExtList(body); // the "spend" switch (Stage 3.5n; events reach spend.js itself)
     bridgeCall("pushFromExtList", body); // the "push" switch (Stage 3.7w; React since Stage 8.3g, web/features/push; events reach it itself)
-    if (typeof tagsFromExtList === "function") tagsFromExtList(body); // the "session-tags" switch (Stage 3.8h; events reach session-tags.js itself)
+    bridgeCall("tagsFromExtList", body); // the "session-tags" switch (Stage 3.8h; React since Stage 8.5e, web/features/session-tags; events reach it itself)
   },
 });
 /**

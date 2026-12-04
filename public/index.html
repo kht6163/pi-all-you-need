@@ -132,9 +132,9 @@
       <div class="search-row">
         <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="search" type="search" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.placeholder" autocomplete="off" enterkeyhint="go"></label>
         <!-- the launcher (Ctrl+K / ⌘K, Stage 2.5u): sessions, projects and actions in one search box (#launcher) -->
-        <!-- session tags' filter (Stage 3.8h, D151; public/app.d/session-tags.js): shown while the "session-tags" switch is on;
-             it shows or hides #tag-filter, the tags to keep (every chosen one) -->
-        <button id="tag-filter-btn" class="tag-filter-btn" type="button" aria-expanded="false" aria-controls="tag-filter" hidden><svg class="i"><use href="#i-tag"/></svg><span id="tag-filter-count" class="tag-filter-count" hidden></span></button>
+        <!-- session tags' filter (Stage 3.8h, D151; web/features/session-tags since Stage 8.5e): #tag-filter-btn, shown while
+             the "session-tags" switch is on; it shows or hides #tag-filter, the tags to keep (every chosen one) -->
+        <span id="tag-filter-slot" class="tag-filter-slot"></span>
         <button id="launch-btn" class="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher"><svg class="i"><use href="#i-command"/></svg><kbd id="search-kbd">Ctrl K</kbd></button>
       </div>
       <div id="tag-filter" class="tag-filter" role="group" hidden></div>
