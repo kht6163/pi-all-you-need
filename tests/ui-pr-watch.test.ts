@@ -1,21 +1,24 @@
 // PR watch in the UI (Stage 3.3j; several PRs 3.4k): lib.d/pr-watch.js (the state's watches read safely, the pill's
 // summary of several, status and checks keys, /watch's argument, the PR address that may become a link, the error codes), the prw.* / note.prw_* / err.prw_* /
-// ext.pr-watch.* / cmd.watch texts in every language with the same placeholders, and app.d/pr-watch.js: its
-// registrations (state 196, sessionOpen 196, sessionClose 166, relocalize 286, launcher 66 (its session menu entry is the incoming sheet's since Stage 5.6l); the dialog
-// overlay "pr-watch"; the "/watch" command; the "pr-event" card), the dialog's open / close / keyboard, the pill and the
-// icon built by the fragment (no index.html edit), the card rendered on a fake DOM, CSS and no inline style.
+// ext.pr-watch.* / cmd.watch texts in every language with the same placeholders, and the "pr-event" transcript card
+// (app.d/pr-event.js) rendered on a fake DOM. The pill, the dialog, /watch and their registrations (app.d/pr-watch.js
+// until Stage 8.3g): tests/web-pr-watch.test.tsx.
 // Browser-less (tests/e2e.d/pr-watch.ts uses it in Chrome). Run: bun test tests/ui-pr-watch.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { isHost } from "../src/github.ts";
-import { appSource, commandRunner, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntries, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { appSource, fnBody, itemTypeRegs, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 const app = appSource();
-const frag = publicSource("app.d/pr-watch.js");
+// (the words the feature and the transcript card name: web/features/pr-watch since Stage 8.3g, app.d/pr-event.js)
+const frag = [publicSource("app.d/pr-event.js"), ...readdirSync(join(ROOT, "web/features/pr-watch")).map((f) => readFileSync(join(ROOT, "web/features/pr-watch", f), "utf8"))].join("\n");
 const CODES = ["prw_off", "prw_subagent", "prw_bad_pr", "prw_not_session_repo", "prw_no_remote", "prw_no_pr", "prw_ambiguous", "prw_not_open", "prw_no_access",
   "prw_too_many", "prw_gh_missing", "prw_gh_signed_out", "prw_gh_busy", "prw_gh_failed", "prw_unavailable", "gh_unsafe_project",
   "gh_unsafe_config", "gh_changed", "prw_host_signed_out", "prw_session_full", "prw_which"];
@@ -109,63 +112,6 @@ describe("the page", () => {
     for (const s of ["watching", "merged", "closed", "gave-up", "expired", "failed"]) expect(`prw.status.${s}` in dicts.en!).toBe(true);
     for (const s of ["pending", "passed", "failed", "none", "unknown"]) expect(`prw.checks.${s}` in dicts.en!).toBe(true);
   });
-
-  test("registrations: the track's orders (ending in 6), the dialog an overlay, /watch, the card after its fill", () => {
-    const mine: [string, string, number][] = [["state", "syncPrWatch", 196], ["sessionOpen", "() => { closePrWatch(); prwWatches = []; prwSyncChip(); }", 196],
-      ["sessionClose", "() => { closePrWatch(); prwWatches = []; prwSyncChip(); }", 166], ["relocalize", "() => { labelPrWatch(); prwSyncChip(); renderPrWatch(); }", 286]];
-    for (const [hook, fn, order] of mine) expect([hook, hooks(app, hook).find((x) => x.fn === fn)?.order]).toEqual([hook, order]);
-    expect(hooks(frag, "launcher").map((h) => h.order)).toEqual([66]);
-    // (Stage 5.6l, D295) the session menu's entry moved into its "Incoming automation…" sheet (tests/ui-incoming.test.ts)
-    expect([hooks(frag, "sessionMenu"), menuEntries(app, "sessionMenu").some((e) => e.act === "pr-watch")]).toEqual([[], false]);
-    const ov = overlayRegs(app).find((o) => o.name === "pr-watch");
-    expect(ov).toMatchObject({ close: "() => closePrWatch()", closeOn: { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 } });
-    const cmd = commandRunner(app, "watch");
-    for (const s of ["prWatchArg(arg)", 'prwRequest(sid, "DELETE", null, f.w.id)', 'prwRequest(sid, "POST", a.start ? { pr: a.start } : {})', 'return () => t("prw.cmdUsage");',
-      // Stage 3.4k: list opens the dialog; stop names one (several: say which); the started watch is the answer's id
-      "if (a.list) { openPrWatch(); return; }", 'if (f.which) return () => t("err.prw_which", { numbers: f.which });',
-      // (review) a number nothing matches while others are watched: that number is not watched (not "no PR is watched")
-      'if (!f.w) return a.number && prwWatches.length ? () => t("prw.notWatched", { number: a.number }) : () => t("prw.none");', "prWatchViews(r).find((v) => v.id === r.id)"]) expect([s, cmd.includes(s)]).toEqual([s, true]);
-    const card = itemTypeRegs(app).find((r) => r.type === "pr-event");
-    expect(card).toMatchObject({ make: "makeFoldCard", fill: "fillPrEvent" });
-    expect(app).toContain(`${fnBody(app, "fillPrEvent")}\n}\n${card!.line}\n`);
-    // opening: the menus close, Back closes it, the page behind goes inert; closing undoes both; Esc, Enter, Tab
-    const open = fnBody(app, "openPrWatch");
-    for (const s of ["prwDlg = { opener: sheetOpener(), ", 'sheetShow($("prw-dialog"), "pr-watch", () => closePrWatch(true));']) expect([s, open.includes(s)]).toEqual([s, true]);
-    const close = fnBody(app, "closePrWatch");
-    for (const s of ['sheetHide($("prw-dialog"), "pr-watch", ', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
-    const build = fnBody(app, "buildPrWatch");
-    for (const s of ['if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePrWatch(true); return; }', 'e.target.id === "prw-pr"', 'if (e.key === "Tab") trapTab(e, ', 'sheetFrame({ id: "prw-dialog", ']) expect([s, build.includes(s)]).toEqual([s, true]);
-    // Stop asks first, in the dialog (Cancel / Stop); the switch's button opens Settings > Extensions
-    const act = fnBody(app, "prwDo");
-    expect(act).toContain('if (act === "stop" || act === "keep") {');
-    // Stage 3.4k: a row per watch (data-prw-id), its own buttons carrying its id, the question in its row; DELETE goes to /watch/<id>
-    const row = fnBody(app, "prwRow");
-    for (const s of ['li.dataset.prwId = String(w.id);', 'if (w.status === "watching" && d.asking === w.id) {', 'row.append(prwButton("keep", "prw.cancel", "btn-outline", w.id), prwButton("stop-yes", "prw.stop", "sp-danger", w.id));',
-      'prwButton("stop", "prw.stop", "sp-danger", w.id) : prwButton("dismiss", "prw.dismiss", "btn-outline", w.id)']) expect([s, row.includes(s)]).toEqual([s, true]);
-    expect(fnBody(app, "prwButton")).toContain("if (id) b.dataset.prwId = String(id);");
-    expect(act).toContain('const r = await prwRequest(d.sid, "DELETE", null, id);');
-    expect(fnBody(app, "prwRequest")).toContain('`${prwPath(sid)}${id ? `/${encodeURIComponent(String(id))}` : ""}`');
-    const render = fnBody(app, "renderPrWatch");
-    for (const s of ["for (const w of ws) list.append(prwRow(w, d));", 'ws.filter((w) => w.status === "watching").length >= d.maxPerSession) kids.push(el("p", "field-hint prw-full", t("prw.sessionFull", { max: d.maxPerSession })));', 't(ws.length ? "prw.another" : "prw.prLabel")']) expect([s, render.includes(s)]).toEqual([s, true]);
-    // Stage 3.4j: an Enterprise watch's label names its host before o/n (the link: prWatchUrl's address on that host)
-    expect(row).toContain('t("prw.pr", { number: w.number, repo: w.host ? `${w.host}/${w.repo}` : w.repo })');
-    expect(act).toContain('if (act === "extensions") { closePrWatch(false); openExtension("pr-watch"); return; }'); // (Stage 3.7w: its card in view)
-  });
-
-  test("the pill and the icon are the fragment's own (no index.html edit); links open GitHub safely; CSS; no inline style", () => {
-    expect(fnBody(app, "prwChipNode")).toContain('$("sched-chip").before(b);');
-    expect(publicSource("index.html")).not.toContain("prw-");
-    expect(frag).toContain('sym.id = "i-git-pull-request";');
-    for (const f of ["prwRow", "fillPrEvent"]) {
-      const body = fnBody(app, f);
-      expect([f, body.includes('a.rel = "noopener noreferrer";'), body.includes('a.target = "_blank";')]).toEqual([f, true, true]);
-    }
-    expect(fnBody(app, "fillPrEvent")).toContain("const url = prWatchUrl(item.url);");
-    expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
-    expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);
-    const css = cssSource();
-    for (const sel of [".prw-chip{", ".prw-chip[data-checks=failed]::after{", ".prw-panel{", ".tool.prw-card .prw-card-text{", ".prw-facts{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
-  });
 });
 
 describe("the card on a fake DOM", () => {
@@ -188,6 +134,8 @@ describe("the card on a fake DOM", () => {
   const fill = new Function("el", "icon", "t", "timeNode", "prWatchUrl", `"use strict";\n${fnBody(app, "fillPrEvent")}\n}\nreturn fillPrEvent;`)(el, icon, t, () => null, UI.prWatchUrl);
 
   test("what was found in the summary, the PR link, the text folded, cut when clipped; a bad address is no link", () => {
+    expect(itemTypeRegs(app).find((r) => r.type === "pr-event")).toMatchObject({ make: "makeFoldCard", fill: "fillPrEvent" });
+    expect(publicSource("app.d/pr-event.js")).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
     const n = el("details");
     fill(n, { type: "pr-event", number: 12, url: "https://github.com/o/n/pull/12", failed: ["test", "lint"], conflict: true, remarks: 3, more: 2, text: "[via PR watch] PR #12 …", clipped: true });
     expect(n.className).toBe("tool prw-card");
@@ -207,18 +155,5 @@ describe("the card on a fake DOM", () => {
     const q = el("details");
     fill(q, { type: "pr-event", number: 12, url: "https://ghe.example.com:8443/o/n/pull/12", failed: [], text: "x" });
     expect(ser(q)).not.toContain("prw-card-link");
-  });
-});
-
-describe("Stage 3.4k: /watch stop <pr> among several (prwFind over the open session's watches)", () => {
-  const find = (ws: any[], arg: string) => new Function("prwWatches", `"use strict";\n${fnBody(app, "prwFind")}\n}\nreturn prwFind;`)(ws)(UI.prWatchArg(arg));
-  const w = (id: number, number: number, repo = "o/n", host = "") => ({ id, number, repo, host });
-  test("the only one, that one by number / repository / host, several: which, none: null", () => {
-    const one = [w(1, 7)], two = [w(1, 7), w(2, 8)], twins = [w(1, 7, "o/n"), w(2, 7, "up/n"), w(3, 7, "o/n", "ghe.example.com")];
-    expect([find(one, "stop"), find([], "stop"), find(two, "stop")]).toEqual([{ w: one[0] }, { w: null }, { which: "#7, #8" }]);
-    expect([find(two, "stop 8"), find(two, "stop #7"), find(two, "stop 9")]).toEqual([{ w: two[1] }, { w: two[0] }, { w: null }]);
-    expect(find(twins, "stop 7")).toEqual({ which: "#7, #7, #7" });
-    expect([find(twins, "stop UP/n#7"), find(twins, "stop ghe.example.com/o/n#7"), find(twins, "stop https://ghe.example.com/o/n/pull/7"), find(twins, "stop github.com/o/n#7")])
-      .toEqual([{ w: twins[1] }, { w: twins[2] }, { w: twins[2] }, { w: twins[0] }]);
   });
 });

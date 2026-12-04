@@ -269,10 +269,8 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
     ["running", "buildRunning", "rn-board", "openRunning", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "closeRunning"],
     // (Stage 5.8v, D321: the subagents list is the area's; a phone's sheet of it)
     ["subagents", "buildSubagents", "lp-sheet", "saSheetOpen", 'sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));', "saSheetClose"],
-    // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx; Stage 8.3g: push's, tests/web-push.test.tsx)
+    // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx; Stage 8.3g: push's, PR watch's and the branch picker's, tests/web-{push,pr-watch,branch}.test.tsx)
     ["spend", "buildSpendDialog", "spend-dialog", "openSpendDialog", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));', "closeSpendDialog"],
-    ["pr-watch", "buildPrWatch", "prw-dialog", "openPrWatch", 'sheetShow($("prw-dialog"), "pr-watch", () => closePrWatch(true));', "closePrWatch"],
-    ["branch", "buildBranchPicker", "branch-picker", "openBranchPicker", 'sheetShow($("branch-picker"), "branch", () => closeBranchPicker(true));', "closeBranchPicker"],
   ];
   test("each is framed by sheetFrame, shown by sheetShow, hidden by sheetHide, and gives the focus back by focusBack", () => {
     for (const [frag, build, id, open, show, close] of SHEETS) {
@@ -283,10 +281,8 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
       expect([frag, c.includes("sheetHide("), /if \(refocus(?: && [^)]*)?\) focusBack\(/.test(c)]).toEqual([frag, true, true]);
       // the opener as one opens over the app (the SSH question opens over whatever shows: its own)
       if (frag !== "ssh") expect([frag, fnBody(src, open).includes("sheetOpener()")]).toEqual([frag, true]);
-      // (Stage 5.5p, D289) every one keeps Tab inside it (background and scheduled messages had none; the branch picker's
-      // two stops, its field and Close, take turns)
-      const two = 'else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === $("bp-q") ? $("bp-close") : $("bp-q")).focus(); }';
-      expect([frag, src.includes(frag === "branch" ? two : "trapTab(e, ")]).toEqual([frag, true]);
+      // (Stage 5.5p, D289) every one keeps Tab inside it (the React sheets: web/core/sheet.tsx's Sheet)
+      expect([frag, src.includes("trapTab(e, ")]).toEqual([frag, true]);
     }
     expect(fnBody(app, "sheetFrame")).toContain('const box = el("div", `confirm ${boxCls}`);');
   });

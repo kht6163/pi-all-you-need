@@ -1,13 +1,12 @@
 // The branch picker in the web UI (Stage 3.1e, public/lib.d/branch.js, public/app.d/branch.js, public/css.d/branch.css):
 // lib helpers (branchesUrl, asBranchName, branchBlock, branchRows, branchStep), the error, note and picker texts in
-// every language, and source checks of its registrations (the overlay, the launcher / session menu / project header
-// menu entries, the state / sessionOpen / sessionClose / relocalize hooks) and of the pill it turns into a button.
-// Stage 3.2c: the "/branch [name | -c name]" slash command (branchCommandArg, its registration and runner) and the
-// current branch's upstream line (branchTrack).
+// every language, the pill app.d/branch.js turns into a button and the session lists after a switch. The picker, its
+// registrations and /branch's runner (app.d/branch.js until Stage 8.3g): tests/web-branch.test.tsx.
+// Stage 3.2c: the "/branch [name | -c name]" slash command (branchCommandArg) and the upstream line (branchTrack).
 // Browser-less (tests/e2e.test.ts opens it in Chrome).
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, commandRunner, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -113,84 +112,38 @@ describe("lib.d/branch.js", () => {
   });
 });
 
-describe("app.d/branch.js and css.d/branch.css (sources)", () => {
-  test("served with the app; the pill stays index.html's span and becomes a button for the picker", () => {
-    expect(app).toContain("function openBranchPicker()");
+describe("app.d/branch.js (the pill and the session lists; the picker is React since Stage 8.3g: tests/web-branch.test.tsx) and css.d/branch.css", () => {
+  test("the pill stays index.html's span and becomes a button for the picker; the lists' helpers are lent to it", () => {
+    expect(app).toContain("function openBranchPicker() { bridgeCall(\"openBranchPicker\"); }");
     expect(htmlSource()).toMatch(/<span id="wt-pill" class="pill wt-pill" hidden>/);
-    const build = fnBody(app, "buildBranchPicker");
-    expect(build).toContain('pill.setAttribute("role", "button")');
-    expect(build).toContain("pill.tabIndex = 0");
-    expect(build).toContain('pill.setAttribute("aria-haspopup", "dialog")');
-    expect(build).toContain("document.body.append(box)"); // outside #app, which the picker makes inert
+    const frag = publicSource("app.d/branch.js");
+    expect(frag).toContain('pill.setAttribute("role", "button")');
+    expect(frag).toContain("pill.tabIndex = 0");
+    expect(frag).toContain('pill.setAttribute("aria-haspopup", "dialog")');
     expect(app).toContain('$("wt-pill").addEventListener("click", () => openBranchPicker());');
     expect(app).not.toMatch(/innerHTML/);
     expect(cssSource()).toContain(".bp-pill{ cursor:pointer; }");
-  });
-  test("an overlay (login, hashchange, other overlays, the launcher, settings); its open closes the others and pushes Back", () => {
-    const reg = overlayRegs(app).find((o) => o.name === "branch-picker");
-    expect(reg).toMatchObject({ close: "() => closeBranchPicker()", closeOn: { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 } });
-    const open = fnBody(app, "openBranchPicker");
-    expect(open).toContain("const opener = sheetOpener();");
-    expect(open).toContain('sheetShow($("branch-picker"), "branch", () => closeBranchPicker(true))');
-    const close = fnBody(app, "closeBranchPicker");
-    expect(close.indexOf("if (!bp) return;")).toBeLessThan(close.indexOf('sheetHide($("branch-picker"), "branch", '));
-  });
-  test("entries: the launcher, the open session's menu, the project header menu (only for a session in the project folder)", () => {
-    expect(hooks(app, "launcher").find((h) => h.fn.includes("openBranchPicker"))?.order).toBe(65);
-    const sm = menuEntry(app, "sessionMenu", "branch");
-    expect(sm).toContain('label: "branch.menu"');
-    expect(sm).toContain("hidden: s.id !== current || !branchPickable()");
-    const hm = menuEntry(app, "headMenu", "branch");
-    expect(hm).toContain("currentProjectId() !== p.id");
-    expect(hm).toContain("openInWorktree()");
-    expect(fnBody(app, "openInWorktree")).toContain("e ? e.worktree : current && sessionWorktrees[current]"); // as the pill: a session older than the list too
-  });
-  test("hooks: the open state re-reads the list when the branch changes; another session or none closes it; a language switch relabels it", () => {
     expect(hooks(app, "state").find((h) => h.fn === "syncBranchPicker")?.order).toBe(185);
-    expect(hooks(app, "sessionOpen").find((h) => h.fn.includes("closeBranchPicker"))?.order).toBe(45);
-    expect(hooks(app, "sessionClose").find((h) => h.fn.includes("closeBranchPicker"))?.order).toBe(65);
-    expect(hooks(app, "relocalize").find((h) => h.fn.includes("labelBranchPicker"))?.order).toBe(275);
-    const sync = fnBody(app, "syncBranchPicker");
-    expect(sync).toContain("if (branch !== bp.branch)");
-    expect(sync).toContain("void loadBranches()");
-  });
-  test("picking: a blocked row says why, the current one closes, the rest POST {name, create?}; a refusal shows, stays and re-reads", () => {
-    const pick = fnBody(app, "pickBranch");
-    expect(pick).toContain("if (r.block) { bp.error = t(r.block.key, r.block.params);");
-    expect(pick).toContain('{ name: r.name, create: true }');
-    expect(pick).toContain("res = await postBranch(sid, body)");
-    expect(app).toContain('const postBranch = (sid, body) => api(window.PiaynLib.branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });');
-    expect(pick).toContain('t("branch.failed", { error: requestErrorText(err.code, err.message, err.params) })');
-    // the refusal stays while the list is read again (only typing or the next pick clears it)
-    expect(pick).toContain("void loadBranches({ keepError: true })");
-    const load = fnBody(app, "loadBranches");
-    expect(load).toContain("if (!keepError) bp.error = null;");
-    expect(load).not.toMatch(/^\s*bp\.error = null;/m);
-    // a branch past the list's first ones offered as new: branch_exists, so it is switched to
-    expect(pick).toContain('if (body.create && err.code === "branch_exists" && bp && bp.list && bp.list.more > 0) res = await postBranch(sid, { name: body.name });');
-    // a worktree session's answer carries its row: the lists name the branch its worktree is on now (the picker's and
-    // /branch's switches both)
-    expect(pick).toContain("branchSwitched(sid, res);");
+    expect(hooks(app, "relocalize").find((h) => h.fn.includes("bp-hint"))?.order).toBe(275);
+    expect(fnBody(app, "openInWorktree")).toContain("e ? e.worktree : current && sessionWorktrees[current]"); // as the pill: a session older than the list too
+    const lend = publicSource("app.d/bridge.js");
+    for (const s of ["branchPickable: () => branchPickable()", "openInWorktree: () => openInWorktree()", "branchSwitched: (sid, res) => branchSwitched(sid, res)", "sessionBusy: () => !!busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);
+    // a worktree session's answer carries its row: the lists name the branch its worktree is on now; a subagent's
+    // switch in its owner's worktree: the owner's row comes too (Stage 3.2i)
     const done = fnBody(app, "branchSwitched");
-    expect(done).toContain("if (res.session)");
-    expect(done).toContain("patchProjLists(sid, res.session)");
-    // a subagent's switch in its owner's worktree: the owner's row comes too (Stage 3.2i)
-    expect(done).toContain("sessionWorktrees[o.id] = o.worktree;");
-    expect(done).toContain("patchProjLists(o.id, o);");
-    // a worktree shared with subagents says how many share it, as the project folder does (GET shared)
-    expect(fnBody(app, "renderBranchPicker")).toContain('L.shared ? ["bp-shared", t("branch.sharedWorktree", { count: L.shared })] : ["bp-own", t("branch.ownWorktree")]');
-    expect(done).toContain('notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")');
+    for (const s of ["if (res.session)", "patchProjLists(sid, res.session)", "sessionWorktrees[o.id] = o.worktree;", "patchProjLists(o.id, o);", 'notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")']) expect([s, done.includes(s)]).toEqual([s, true]);
   });
   test("the cached worktrees of the other sessions in a switched worktree follow (Stage 3.3e): from the answer's sharers, and from the open session's state", () => {
-    const run = (cache: Record<string, any>, current: string, bp: any = null) => new Function("sessionWorktrees", "current", "bp", "sessionList", "archivedList", "patchProjLists", "renderSessions", "notice", "t", "busy", "loadBranches", "renderBranchPicker",
+    const told: unknown[] = [];
+    const run = (cache: Record<string, any>, current: string) => new Function("sessionWorktrees", "current", "sessionList", "archivedList", "patchProjLists", "renderSessions", "notice", "t", "busy", "bridgeCall",
       `"use strict";\n${fnBody(app, "branchSwitched")}\n}\n${fnBody(app, "syncBranchPicker")}\n}\nreturn { branchSwitched, syncBranchPicker };`)(
-      cache, current, bp, [], [], () => {}, () => {}, () => {}, (k: string) => k, false, () => {}, () => {});
+      cache, current, [], [], () => {}, () => {}, () => {}, (k: string) => k, false, (...a: unknown[]) => told.push(a));
     // the answer: a known sharer's cached worktree is replaced; an unknown one is not made up; one without a worktree is skipped
     const cache: Record<string, any> = { 5: { branch: "old" }, 7: { branch: "old" } };
     run(cache, "9").branchSwitched("9", { session: { id: "9", worktree: { branch: "new" } }, sharers: [{ id: "5", worktree: { branch: "new" } }, { id: "6", worktree: { branch: "new" } }, { id: "7" }], branch: "new" });
     expect(cache).toEqual({ 9: { branch: "new" }, 5: { branch: "new" }, 7: { branch: "old" } });
     // another tab: the open session's state names the branch its (shared) worktree is on now; not while the head is
-    // pending or detached; a session with no cached worktree gets none
+    // pending or detached; a session with no cached worktree gets none; the picker is told each time
     const c2: Record<string, any> = { 5: { branch: "old", shared: true } };
     const f = run(c2, "5");
     f.syncBranchPicker({ branch: "x", branchPending: true });
@@ -201,30 +154,12 @@ describe("app.d/branch.js and css.d/branch.css (sources)", () => {
     const c3: Record<string, any> = {};
     run(c3, "8").syncBranchPicker({ branch: "main" });
     expect(c3).toEqual({});
+    expect([told.length, told.at(-1)]).toEqual([4, ["branchState", { branch: "main" }, false]]);
   });
-  test("a long branch name shows whole: it wraps on a phone and has its title", () => {
-    expect(fnBody(app, "renderBranchPicker")).toContain("name.title = b.name;");
+  test("a long branch name and the upstream line wrap on a phone (css.d)", () => {
     expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");
-  });
-  test("/branch's runner (Stage 3.2c): usage and no branch here are info notices; no name opens the picker; a name POSTs through the picker's route", () => {
-    const run = commandRunner(app, "branch");
-    expect(run.startsWith('App.command("branch", async (arg, sid) => {')).toBe(true);
-    expect(run).toContain("const c = window.PiaynLib.branchCommandArg(arg);");
-    expect(run).toContain('if (c.usage) return () => t("branch.cmdUsage");');
-    expect(run).toContain('if (c.open) { if (!branchPickable()) return () => t("branch.cmdUnavailable"); openBranchPicker(); return; }');
-    expect(run).toContain("await postBranch(sid, c.create ? { name: c.name, create: true } : { name: c.name })");
-    // a typed name that is no branch says how to make it (never made implicitly)
-    expect(run).toContain('if (err.code === "no_such_branch") err.why = () => t("branch.cmdNoSuch", { name: c.name }); throw err;');
-    expect(run).toContain('if (!res.changed) return () => t("branch.cmdSame", { branch: res.branch });');
-    expect(run).toContain("branchSwitched(sid, res);");
-    // runCommand shows err.why for a refusal (cmd.failed)
-    expect(fnBody(app, "runCommand")).toContain("const why = err.why || ");
-  });
-  test("the upstream line (Stage 3.2c): only on the current branch's row, its own class that wraps, the hint as its title", () => {
-    const render = fnBody(app, "renderBranchPicker");
-    expect(render).toContain("const track = b.current ? window.PiaynLib.branchTrack(L) : null;");
-    expect(render).toContain('el("span", "ln-detail bp-track", t(track.key, track.params))');
-    expect(render).toContain('line.title = t("branch.trackHint")');
     expect(cssSource()).toContain(".bp-opt .bp-track{ white-space:normal; overflow-wrap:anywhere; }");
+    // runCommand shows err.why for a refusal (cmd.failed: /branch's "no such branch")
+    expect(fnBody(app, "runCommand")).toContain("const why = err.why || ");
   });
 });
