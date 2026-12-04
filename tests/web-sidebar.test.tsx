@@ -20,7 +20,11 @@ side.id = "sidebar"; views.id = "side-view"; nav.id = "sessions"; search.id = "s
 side.append(search, views, nav);
 document.body.append(side, text);
 
-const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "sessionRow", "sessionOpen", "sessionFilter"]);
+const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "sessionRow", "sessionOpen", "sessionFilter", "state"]);
+// the header's title and the favicon the tab's marks follow (Stage 8.5f)
+const title = document.createElement("h1"), icon = document.createElement("link");
+title.id = "title"; title.textContent = "Header"; icon.id = "favicon"; icon.setAttribute("href", "/favicon.svg");
+document.body.append(title, icon);
 // a feature's filter (as session tags' hook sessionFilter 13) and two vanilla row parts (as teams' 12, progress' 32), on while a test says so
 const on = { filter: false, parts: false };
 const got: unknown[] = [];
@@ -43,7 +47,7 @@ g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
 const { pageStores, setStores, listInitial, sessionInitial } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");
 const mem = new Map<string, string>();
-const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)); }, removeItem: (k: string) => { mem.delete(k); } };
+const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)); }, removeItem: (k: string) => { mem.delete(k); }, get length() { return mem.size; }, key: (i: number) => [...mem.keys()][i] ?? null };
 let answers: Record<string, unknown> = {};
 const asked: string[] = [];
 const LIST = pageList({ api: async (p: string) => { asked.push(p); if (p in answers) return answers[p]; throw new Error("HTTP 404"); }, storage: () => storage as any });
@@ -83,7 +87,7 @@ beforeEach(() => {
 describe("registrations (index.ts)", () => {
   test("the entries, hooks and SSE at the deleted lines' numbers; the sessionRow slot's React parts; the islands mounted", () => {
     const at = (h: string) => App.orders(h);
-    expect([at("sessionMenu"), at("sessionOpen"), rec.sse.map(([e, s, o]) => `${e} ${s} ${o}`)]).toEqual([[19, 49, 59], [66, 167, 197], ["sessions both 157"]]);
+    expect([at("sessionMenu"), at("sessionOpen"), at("state"), rec.sse.map(([e, s, o]) => `${e} ${s} ${o}`)]).toEqual([[19, 49, 59], [66, 70, 167, 197], [90], ["sessions both 157"]]);
     expect(slotList("sessionRow").map((c) => c.order)).toEqual([16, 17]);
     expect(nav.childElementCount).toBe(0); // (an empty list: nothing; the island is there)
     expect([...views.querySelectorAll("[data-side]")].map((b) => [(b as HTMLElement).dataset.side, b.getAttribute("role"), b.getAttribute("aria-checked")])).toEqual([["recent", "radio", "true"], ["projects", "radio", "false"], ["priority", "radio", "false"], ["archived", "radio", "false"]]);
@@ -315,5 +319,34 @@ describe("the view tabs and the Priority view", () => {
     const sse = rec.sse.find(([e]) => e === "sessions")![3];
     await act(async () => { sse({ data: JSON.stringify({ stalled: { "1": 5 } }) }); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); }); // (an unfolded asking row asks again)
     expect(row("1").querySelector(".s-failed.s-stalled")).not.toBe(null);
+  });
+});
+
+describe("the seen marks, the tab's title and favicon (Stage 8.5f, marks.ts)", () => {
+  const Lb = () => g.PiaynLib;
+  const want = (sid: string | null) => {
+    const l = L().getState(), c = Lb().activityCounts(pageList().knownSessions(), l.seen, l.since, l.marked);
+    return [Lb().tabTitle(sid ? "Header" : "", c), Lb().faviconFor(c)];
+  };
+  test("the tab follows the list store (a run ended unseen, one at work); opening a session sees its run, not under settings", async () => {
+    await act(async () => { L().setState({ sessions: [{ id: "1", title: "a", endedAt: 50 }, { id: "2", title: "b", busy: true }] as any, since: 0 }); await Promise.resolve(); });
+    const [t0, f0] = want(null);
+    expect([document.title, icon.getAttribute("href"), t0.startsWith("(1)")]).toEqual([t0, f0, true]);
+    await act(async () => { pageStores().ui.setState({ page: "settings" }); Sn().setState({ sid: "1" }); App.emit("sessionOpen", "1"); await Promise.resolve(); });
+    expect(L().getState().seen["1"]).toBeUndefined(); // (settings covers the session)
+    await act(async () => { pageStores().ui.setState({ page: "chat" }); App.emit("sessionOpen", "1"); await Promise.resolve(); });
+    expect([L().getState().seen["1"], document.title]).toEqual([50, want("1")[0]]);
+    expect(document.title.startsWith("(1)")).toBe(false);
+  });
+
+  test("the open session's state (state 90): its row works exactly while it says so; another tab's marks are read again", async () => {
+    await act(async () => { L().setState({ sessions: [{ id: "1", title: "a" }, { id: "2", title: "b" }] as any, since: 0 }); Sn().setState({ sid: "1" }); });
+    await act(async () => { App.emit("state", { busy: true }); await Promise.resolve(); });
+    expect([row("1").dataset.state, document.title, icon.getAttribute("href")]).toEqual(["busy", ...want("1")]);
+    await act(async () => { App.emit("state", { compacting: false }); await Promise.resolve(); });
+    expect(row("1").dataset.state).toBeUndefined();
+    Lb().markUnread(storage, new Set(), "2", true);
+    await act(async () => { dispatchEvent(Object.assign(new Event("storage"), { key: "piayn.unread.2" })); await Promise.resolve(); });
+    expect([L().getState().marked.has("2"), row("2").dataset.state]).toEqual([true, "unread"]);
   });
 });

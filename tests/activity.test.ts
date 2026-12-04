@@ -213,9 +213,11 @@ describe("row status helpers (lib.js)", () => {
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "sessions")).toContain("(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }");
     // (Stage 4.3b: rowStatus, linked sessions too; the row: React since Stage 8.5d, drawn in tests/web-sidebar.test.tsx)
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('mark: L().rowMark(s, l.seen, l.since, l.marked) || ""');
-    expect(hookFns(app, "state")).toContain("syncOwnRow");
-    expect(app).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');
-    expect(app).toMatch(/if \(!current \|\| document\.hidden \|\| page === "settings"\) return false;/); // a hidden tab (or settings over the session) never marks seen
+    // (the row's own state at 90, the tab shown again: web/features/sidebar since Stage 8.5f, tests/web-sidebar.test.tsx)
+    const side = readFileSync(join(ROOT, "web/features/sidebar/index.ts"), "utf8");
+    expect(side).toContain("onState(90, syncOwnRow);");
+    expect(side).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');
+    expect(readFileSync(join(ROOT, "web/features/sidebar/marks.ts"), "utf8")).toContain('if (!sid || document.hidden || stores().ui.getState().page === "settings") return false;'); // a hidden tab (or settings over the session) never marks seen
     // leaving settings takes the mark the covered session missed
     expect(/function hideSettings\(\) \{[\s\S]*?syncRowStates\(\);[\s\S]*?\n\}/.test(app)).toBe(true);
     // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides

@@ -125,7 +125,7 @@ describe("app.js registrations", () => {
       "syncLiveTimer",
       '() => { if (stick) $("log").scrollTop = $("log").scrollHeight; }',
       "syncJump",
-      "syncOwnRow",
+      // (syncOwnRow 90: web/features/sidebar/marks.ts since Stage 8.5f, the same list: tests/web-sidebar.test.tsx)
       "syncBusy",
       "(state) => renderMeter(state.usage)",
       '(state) => { $("instr-chip").hidden = !state.instructions; }',
@@ -149,7 +149,7 @@ describe("app.js registrations", () => {
       "(id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }",
       "syncHash",
       // (markOpenRow 60: the list's rows read the open session from the store, web/features/sidebar, Stage 8.5d)
-      "syncRowStates",
+      // (syncRowStates 70: web/features/sidebar/marks.ts since Stage 8.5f)
       "() => { if (events) events.close(); SESSION.opening(); setInterrupt(false); }", // (3.8b: an unused Interrupt goes; 8.6a: the state and queue, web/core/session.ts)
       "hideEscHint",
       "renderAttachments",

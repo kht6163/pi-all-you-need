@@ -1036,33 +1036,20 @@ setInterval(() => { if (!$("app").hidden && page === "settings" && settingsTab =
 // open session's own state patches its row first. The seen marks (PiaynLib.readSeen / markSeen, localStorage) say which
 // finished runs this browser has looked at: the open session is seen while the tab is visible, so a run that ends while
 // the tab is hidden (or in another session) leaves a dot on its row, "(N)" in the tab title and a dot on the favicon.
-const { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, rowMark, applyActivity, activityCounts, tabTitle, faviconFor } = window.PiaynLib;
+const { pruneSeen, markSeen, markUnread } = window.PiaynLib; // (pruneSeen: app.d/drafts.js; markSeen / markUnread: window.__piayn's names, the store's copy; the rest: web/core/list.ts, web/features/sidebar)
 // seen, since (null until the server's clock is known: first list) and marked (Stage 4.1f, D194: the sessions marked
 // unread by hand, app.d/session-ctx.js): store-backed (STORE_VARS), changed with LIST.markSeen / markUnread / readMarks
 let seenPruned = false;
 const unknownBusy = new Set(); // working sessions no list held: fetched once each (a subagent never shows up)
 let unknownTimer = 0;
+// (Stage 8.5f) The open session's last run seen, the tab's title and its favicon: web/features/sidebar/marks.ts (with
+// sessionOpen 70, state 90 syncOwnRow, the tab shown again, another tab's marks); the names here call it.
 /** The open session's row seen (its last run ended while the tab shows it). */
-function seeOpen() {
-  if (!current || document.hidden || page === "settings") return false; // (settings covers the session)
-  let moved = false;
-  for (const r of knownSessions()) if (r.id === current && typeof r.endedAt === "number") moved = LIST.markSeen(current, r.endedAt) || moved;
-  return moved;
-}
-/** The seen marks, the tab title and the favicon follow the rows as they are now (the rows' marks: the list, from the store). */
-function syncRowStates() {
-  seeOpen();
-  syncTab();
-}
-App.on("sessionOpen", syncRowStates, 70); // opening a session sees its last answer
+function seeOpen() { return bridgeCall("seeOpen"); }
+/** The seen marks, the tab title and the favicon follow the rows as they are now. */
+function syncRowStates() { bridgeCall("syncRowStates"); }
 /** The tab title ("(N) ● title") and the favicon's dot. */
-function syncTab() {
-  const counts = activityCounts(knownSessions(), seen, since, marked);
-  const title = tabTitle(current ? $("title").textContent : "", counts);
-  if (document.title !== title) document.title = title;
-  const href = faviconFor(counts), link = $("favicon");
-  if (link && link.getAttribute("href") !== href) link.setAttribute("href", href);
-}
+function syncTab() { bridgeCall("syncTab"); }
 /** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
 function onActivity(ev) {
   bridgeCall("noteServerClock", ev && ev.now); // (Stage 5.0n)
@@ -1087,21 +1074,10 @@ function onTitleEvent(data) {
   }
 }
 App.onSse("title", (ev) => onTitleEvent(ev.data), { stream: "both", order: 30 }); // the model wrote a session's title (Stage 2.5r)
-/** The open session's live state: its row works exactly while the state says so (before the `sessions` event lands). */
-function syncOwnRow(state) {
-  const b = working(state);
-  let changed = false;
-  for (const r of knownSessions()) if (r.id === current && !!r.busy !== b) { if (b) r.busy = true; else delete r.busy; changed = true; }
-  if (changed) { LIST.touch(); syncRowStates(); }
-}
-App.on("state", syncOwnRow, 90); // the sidebar row, tab title and favicon (Stage 2.5c)
-document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });
 // With no session open, no session stream carries the `sessions` events: the list's own feed does (GET
 // /api/sessions/events). It is open exactly while the app shows and no session stream exists (hub.syncList after each change).
 App.onSse("logout", () => { hub.closeList(); showLogin(); }, { stream: "list", order: 40 }); // the server ended the feed: logged out or token rotated
 App.on("sessionClose", () => hub.syncList(), 190); // its stream carried the list's events
-// another tab of this browser looked at a session (or the storage was cleared)
-addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { LIST.readMarks(); syncRowStates(); } });
 
 // (The session search: web/features/sidebar. Cmd+K / Ctrl+K opens the launcher since Stage 2.5u: web/features/launcher.)
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

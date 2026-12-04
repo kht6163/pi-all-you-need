@@ -4,8 +4,8 @@
 // Run: bun test tests/session-ctx.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { realpathSync } from "node:fs";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { readFileSync, realpathSync } from "node:fs";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -56,7 +56,7 @@ describe("the menu at a point (app.js; the row's part: web/features/sidebar/ctx.
   // run in tests/web-sidebar.test.tsx
   test("a row's link keeps the browser's own long-press callout off; the tab's counts pass the hand marks", () => {
     expect(cssSource()).toContain(".s-row a.session{ -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }");
-    expect(app).toContain("activityCounts(knownSessions(), seen, since, marked)");
+    expect(readFileSync(join(ROOT, "web/features/sidebar/marks.ts"), "utf8")).toContain("L().activityCounts(pageList().knownSessions(), l.seen, l.since, l.marked)"); // (Stage 8.5f)
   });
 });
 

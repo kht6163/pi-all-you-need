@@ -9,12 +9,13 @@ import { flushSync } from "react-dom";
 import { mountNow, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
-import { onOpen } from "../../core/lifecycle.ts";
+import { onOpen, onState } from "../../core/lifecycle.ts";
 import { pageList } from "../../core/list.ts";
 import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
 import { ctxLinkEntry, ctxPathEntry, ctxUnreadEntry } from "./ctx.ts";
 import { drawList, rowDraws, SessionList, setSideView, SideView, TreeCount } from "./List.tsx";
+import { onStorage, seeOpen, syncOwnRow, syncRowStates, syncTab, tabSoon } from "./marks.ts";
 import { PrioMark, prioOnActivity, prioOpened } from "./priority.tsx";
 import { revealOpened } from "./tree.ts";
 
@@ -26,6 +27,10 @@ provide("drawList", drawList);
 /** A row's rename box (the session menu's Rename on a row: app.js renameInRow). */
 provide("renameRow", (id: string) => flushSync(() => stores().list.setState({ renaming: id })));
 provide("sidebar", { rowDraws, setSideView });
+// (Stage 8.5f) the seen marks, the tab's title and favicon (marks.ts): app.js's seeOpen / syncRowStates / syncTab call these
+provide("seeOpen", seeOpen);
+provide("syncRowStates", syncRowStates);
+provide("syncTab", syncTab);
 
 contribute("sessionRow", { order: 16, Component: TreeCount });
 contribute("sessionRow", { order: 17, Component: PrioMark });
@@ -40,6 +45,11 @@ if (V().on) {
   // opening a session reads it: its hand mark goes (the session opened from another tab: that tab's mark stays until it opens it)
   onOpen(197, (id: string) => { if (pageList().markUnread(id, false)) V().syncRowStates?.(); });
   sse("sessions", prioOnActivity, 157); // (Stage 4.1e) after onActivity (10) patched the rows
+  onOpen(70, syncRowStates); // opening a session sees its last answer
+  onState(90, syncOwnRow); // the sidebar row, tab title and favicon (Stage 2.5c)
+  stores().list.subscribe(tabSoon); // (the rows or the marks changed)
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });
+  addEventListener("storage", onStorage);
 
   const nav = document.getElementById("sessions"), views = document.getElementById("side-view");
   if (nav) mountNow(nav, "sessionList");
