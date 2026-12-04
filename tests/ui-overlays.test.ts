@@ -91,8 +91,8 @@ const CLOSES: Record<string, string> = {
   "fork-menu": "() => closeForkMenu(false)",
   "ctx-dialog": "closeCtxDialog",
   confirm: "() => closeConfirm(false)",
-  launcher: "() => closeLauncher()",
-  keys: "closeKeys",
+  launcher: "() => closeLauncher(false)", // (Stage 8.5h: web/features/launcher, with keys)
+  keys: "() => closeKeys()",
 };
 
 describe("app.js registrations", () => {
@@ -123,6 +123,9 @@ describe("app.js registrations", () => {
     // (Stage 8.5j) the picker opens from React: its occasion is called there
     expect(readFileSync(join(ROOT, "web", "features", "picker", "store.ts"), "utf8")).toContain('legacy().closeOverlays?.("open:picker");');
     called.add("open:picker");
+    // (Stage 8.5h) the launcher opens from React too: web/features/launcher/store.ts
+    expect(readFileSync(join(ROOT, "web", "features", "launcher", "store.ts"), "utf8")).toContain('L().closeOverlays?.("open:launcher");');
+    called.add("open:launcher");
     const named = new Set(overlayRegs(app).flatMap((r) => Object.keys(r.closeOn)));
     expect([...named].filter((o) => !called.has(o))).toEqual([]);
     expect([...called].filter((o) => !named.has(o))).toEqual([]);
@@ -140,10 +143,8 @@ describe("app.js registrations", () => {
       ["openForkMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
       ["openResendMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
       ["confirmDanger", '  closeConfirm(false);\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
-      ["openKeys", '  if (keysOpen) return;\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
       ["openCtxDialog", '  closeCtxDialog();\n  App.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement;', "open:ctx-dialog"],
-      // (the opener is read after the menus close and before the drawer does, as before)
-      ["openLauncher", '  if (ln) return;\n  App.closeOverlays("open:launcher");\n  const a = document.activeElement;\n  if (document.body.classList.contains("drawer-open")) setDrawer(false);', "open:launcher"],
+      // (openKeys / openLauncher: web/features/launcher/store.ts since Stage 8.5h, tests/web-launcher.test.tsx)
     ];
     for (const [fn, text, occasion] of at) {
       const body = fnBody(app, fn);
@@ -154,7 +155,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    for (const fn of ["openForkMenu", "openResendMenu", "confirmDanger", "openKeys", "openCtxDialog", "openLauncher", "openSettings", "showSettings", "openProjectMenu", "openFind"]) {
+    for (const fn of ["openForkMenu", "openResendMenu", "confirmDanger", "openCtxDialog", "openSettings", "showSettings", "openProjectMenu", "openFind"]) {
       const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
@@ -166,8 +167,6 @@ describe("app.js registrations", () => {
     next("setDrawer", "drawer");
     next("closeCtxDialog", "ctx-dialog");
     next("closeConfirm", "confirm");
-    next("closeLauncher", "launcher");
-    next("closeKeys", "keys");
     next("closeProjectMenu", "project-menu");
     // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
     // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)

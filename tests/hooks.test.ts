@@ -6,7 +6,7 @@
 // menus, submit), Stage 3.0p the session's end (sessionForget, sessionClose); the login form's overlaysClose (3.0p) became
 // the overlay registry's "login" occasion in Stage 3.0s (tests/ui-overlays.test.ts).
 import { describe, expect, test } from "bun:test";
-import { HOOK_LINE, appSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom } from "./helpers/source.ts";
+import { HOOK_LINE, appSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, webEntries } from "./helpers/source.ts";
 
 const { hookRegistry } = loadLib();
 const app = appSource();
@@ -104,7 +104,6 @@ describe("app.js registrations", () => {
       "() => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }",
       "renderConfirm",
       "renderCtxDialog",
-      "() => { syncLaunchBtn(); relocalizeLauncher(); }",
       "() => { if (mention) renderMention(fileLists.get(mention.sid)); }",
       "() => { if (cmdPop) renderCommands(); }",
       "() => { if (loginErrorKey) setLoginError(loginErrorKey); }",
@@ -166,13 +165,11 @@ describe("app.js registrations", () => {
     ])).toEqual([]);
   });
 
-  test("launcher (Stage 3.0o): launcherItems only emits; the entries run in the old list's order", () => {
-    // (Stage 8.5b, D422: lib collectEntries builds them, vanilla and React entry() in one order: tests/web-entries.test.tsx)
-    expect(fnBody(app, "launcherItems")).toContain('return window.PiaynLib.collectEntries(App.emit, "launcher");');
+  test("launcher (Stage 3.0o): the entries run in the old list's order (Stage 8.5h: the launcher is web/features/launcher; its own entries are entry() lines there, one numbering with App.on)", () => {
     // (each as a piece of its handler; the open session's ones only with a session open)
-    const fns = hookFns(app, "launcher");
+    const fns = [...hooks(app, "launcher"), ...webEntries("launcher")].sort((a, b) => a.order - b.order).map((h) => h.fn);
     const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")',
-      'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "for (const tab of SETTINGS_TABS)", 't("keys.title")', 'kind: "project"'];
+      'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "SETTINGS_TABS", 't("keys.title")', 'kind: "project"'];
     expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
   });
 

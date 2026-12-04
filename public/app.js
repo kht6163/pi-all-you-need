@@ -25,7 +25,7 @@ addEventListener("popstate", () => backStack.onPop());
 // - "sessionOpen" (id): openSession, once the composer holds the new session's text: the old session's parts reset
 // - "relocalize" (): a language switch: every text built here is rebuilt in place
 // Stage 3.0o: the append-only lists are hooks too, each entry registered next to its feature:
-// - "launcher" (L): launcherItems, each time the launcher opens (or relocalizes): L.add(item), L.act(label, icon, run, more)
+// - "launcher" (L): each time the launcher opens (or relocalizes; web/features/launcher): L.add(item), L.act(label, icon, run, more)
 // - "sessionMenu" (menu, s) / "headMenu" (menu, p): the session's (a row's ⋯) and the project header's menu, collected
 //   each time they open (web/core/menus.ts, Stage 8.5g): menu.item({ act, icon, label | text, run, ... }), menu.sep()
 // - "submit" ({ value, full }): the composer's send, before the message path, through App.first: the first handler that
@@ -1103,37 +1103,9 @@ App.on("sessionClose", () => hub.syncList(), 190); // its stream carried the lis
 // another tab of this browser looked at a session (or the storage was cleared)
 addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { LIST.readMarks(); syncRowStates(); } });
 
-// (The session search: web/features/sidebar. Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see public/app.d/launcher.js.)
+// (The session search: web/features/sidebar. Cmd+K / Ctrl+K opens the launcher since Stage 2.5u: web/features/launcher.)
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-// Global shortcuts (Stage 2.5u; lib.js shortcutAction judges e.code, so the layout and Option/Alt characters do not
-// matter): Ctrl+K / ⌘K the launcher (again: closes it), Alt+1…9 the n-th session in the sidebar as it shows now (its
-// view and filter), Alt+N a new session, "?" while not typing the shortcuts list. Nothing behind the folder picker or
-// a modal (#app inert: a confirmation, a dialog, the viewer, Changes), except Ctrl+K over the shortcuts list.
-addEventListener("keydown", (e) => {
-  if ($("app").hidden || pk || e.defaultPrevented) return;
-  const act = shortcutAction(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) });
-  if (!act) return;
-  if (act === "launcher") {
-    e.preventDefault();
-    if (ln) { closeLauncher(true); return; }
-    if (keysOpen) closeKeys();
-    if (!$("app").inert) openLauncher();
-    return;
-  }
-  if ($("app").inert) return;
-  e.preventDefault();
-  if (act === "new") newSession();
-  else if (act === "help") openKeys();
-  else if (act.session) openNthSession(act.session);
-});
-/** Opens the n-th (1-based) session row the sidebar shows now, as a click on it would (none there: nothing). */
-function openNthSession(n) {
-  const a = [...$("sessions").querySelectorAll("a.session")][n - 1];
-  if (!a) return;
-  leaveSettings();
-  openSession(a.dataset.id, a.dataset.title);
-  setDrawer(false);
-}
+// (The global shortcuts: Ctrl+K / ⌘K, Alt+1…9, Alt+N, "?": web/features/launcher since Stage 8.5h.)
 // back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions), or
 // settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place)
 addEventListener("hashchange", () => {
@@ -4075,7 +4047,7 @@ function syncSettingsGeneral() {
 }
 radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
 for (const k of Object.keys(APPEARANCE)) radioGroup($(`sg-${k}`), (b) => setAppearance(k, b.getAttribute(`data-${k}-opt`)));
-$("sg-keys").onclick = () => openKeys();
+$("sg-keys").onclick = () => bridgeCall("openKeys"); // (the shortcuts list: web/features/launcher, Stage 8.5h)
 radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
 radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
 $("sg-fold").onchange = () => setFoldActivity($("sg-fold").checked);

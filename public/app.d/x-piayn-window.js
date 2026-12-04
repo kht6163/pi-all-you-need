@@ -112,11 +112,11 @@ window.__piayn = Object.freeze({
   get findGo() { return findGo; },
   get findNode() { return findNode; },
   get openFind() { return openFind; },
-  // app.d/launcher.js
-  get closeLauncher() { return closeLauncher; },
-  get launcherItems() { return launcherItems; },
-  get ln() { return ln; },
-  get openLauncher() { return openLauncher; },
+  // web/features/launcher (React since Stage 8.5h): PiaynBridge.provided.launcher
+  get closeLauncher() { return window.PiaynBridge.provided.launcher.close; },
+  get launcherItems() { return window.PiaynBridge.provided.launcher.items; },
+  get ln() { return window.PiaynBridge.provided.launcher.ln; },
+  get openLauncher() { return window.PiaynBridge.provided.launcher.open; },
   // web/features/menus (React since Stage 8.5g): the open session or project header menu { kind, arg, button, at } or null
   get menu() { const f = window.PiaynBridge.provided && window.PiaynBridge.provided.menuState; return f ? f() : null; },
   // web/features/peek (React since Stage 8.4a): PiaynBridge.provided.peek

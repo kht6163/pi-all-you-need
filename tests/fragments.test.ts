@@ -135,7 +135,7 @@ const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
 const MOVED: [string, string[]][] = [
   ["app.d/file-paths.js", ["openFileViewer", "openPathFrom"]], // (the viewer itself: web/features/viewer, Stage 8.3d)
   ["app.d/find.js", ["openFind", "closeFind", "runFind", "findNode", "findGo", "paintFind", "findMove"]],
-  ["app.d/launcher.js", ["syncLaunchBtn", "launcherItems", "launcherSessions", "renderLauncher", "openLauncher", "runLauncher", "renderKeys", "openKeys", "closeKeys"]],
+  // (app.d/launcher.js: web/features/launcher since Stage 8.5h)
   ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload", "insertPaste"]],
   // (app.d/settings-projects.js: web/features/projects since Stage 8.5k)
   ["app.d/fork.js", ["closeForkMenu", "openForkMenu", "forkFrom", "openResendMenu", "showResendModels", "resendFrom", "editAndResend", "lookupLineage", "syncForked"]],

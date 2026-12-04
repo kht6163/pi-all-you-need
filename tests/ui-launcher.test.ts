@@ -78,7 +78,7 @@ describe("Stage 2.5u: appearance", () => {
     expect(set).toContain("try { localStorage.setItem(`piayn.${kind}`, v); } catch {}");
     expect(between(app, "function syncSettingsGeneral() {")).toContain("for (const k of Object.keys(APPEARANCE)) for (const b of $(`sg-${k}`).querySelectorAll(`[data-${k}-opt]`)) setRadio(b, b.getAttribute(`data-${k}-opt`) === appearance[k]);");
     expect(app).toContain("for (const k of Object.keys(APPEARANCE)) radioGroup($(`sg-${k}`), (b) => setAppearance(k, b.getAttribute(`data-${k}-opt`)));");
-    expect(app).toContain('$("sg-keys").onclick = () => openKeys();');
+    expect(app).toContain('$("sg-keys").onclick = () => bridgeCall("openKeys");'); // (Stage 8.5h: web/features/launcher)
   });
 });
 
@@ -217,69 +217,16 @@ describe("Stage 2.5u: global shortcuts", () => {
   });
 });
 
-describe("Stage 2.5u: app.js wiring", () => {
-  test("Ctrl+K no longer focuses the session search; the global handler uses shortcutAction with e.code, isTyping and AltGraph", () => {
+// (Stage 8.5h) the launcher, the shortcuts list, the global keys and their entries are React (web/features/launcher):
+// their behaviour runs in tests/web-launcher.test.tsx; what is left here is the page's
+describe("Stage 2.5u: the page", () => {
+  test("index.html: the launcher button replaces the search box's Ctrl K hint; the launcher and keys dialogs are drawn by React; the icons", () => {
     expect(app).not.toContain('$("search").focus();\n  $("search").select();');
-    const h = between(app, "// Global shortcuts (Stage 2.5u;", "\n});\n");
-    expect(h).toContain("if ($(\"app\").hidden || pk || e.defaultPrevented) return;");
-    expect(h).toContain('const act = shortcutAction(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) });');
-    expect(h).toContain("if (ln) { closeLauncher(true); return; }");
-    expect(h).toContain("if (!$(\"app\").inert) openLauncher();");
-    // a modal blocks the other shortcuts; each one runs its action
-    expect(h.indexOf('if ($("app").inert) return;')).toBeLessThan(h.indexOf('if (act === "new") newSession();'));
-    expect(h).toContain('else if (act === "help") openKeys();');
-    expect(h).toContain("else if (act.session) openNthSession(act.session);");
-    const nth = between(app, "function openNthSession(n) {");
-    expect(nth).toContain('const a = [...$("sessions").querySelectorAll("a.session")][n - 1];');
-    expect(nth).toContain("openSession(a.dataset.id, a.dataset.title);");
-    // the shortcut handler comes after isMac (a const: an earlier use is a TDZ error at the first key)
-    expect(app.indexOf("const isMac =")).toBeLessThan(app.indexOf("// Global shortcuts (Stage 2.5u;"));
-  });
-  test("the launcher: a modal (#app inert, a back-stack layer, the focus back), Esc consumed, rows built with el(), rankLauncher", () => {
-    const open = between(app, "function openLauncher() {");
-    expect(open).toContain('backStack.open("launcher", () => closeLauncher(true));');
-    expect(open).toContain('$("app").inert = true;');
-    expect(open).toContain('$("ln-q").focus();');
-    const close = between(app, "function closeLauncher(refocus) {");
-    expect(close).toContain('backStack.close("launcher");');
-    expect(close).toContain('$("app").inert = false;');
-    expect(close).toContain("syncInert();");
-    expect(between(app, '$("launcher").addEventListener("keydown"', "\n});\n")).toContain('if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLauncher(true); }');
-    const render = between(app, "function renderLauncher() {");
-    expect(render).toContain('ln.rows = rankLauncher(ln.items, $("ln-q").value);');
-    expect(render).toContain('label.append(hit ? el("mark", "", text) : document.createTextNode(text));');
-    expect(render).toContain('li.setAttribute("role", "option");');
-    // a row runs after the launcher closed (its action places the focus and its own history entry)
-    const run = between(app, "function runLauncher(i) {");
-    expect(run.indexOf("closeLauncher(false);")).toBeLessThan(run.indexOf("r.item.run();"));
-    // sessions, projects and the actions
-    // (Stage 3.0o: launcherItems emits "launcher"; every entry is an App.on("launcher", ...) line next to its feature)
-    const items = hookFns(app, "launcher").map((f) => (/^\w+$/.test(f) ? fnBody(app, f) : f)).join("\n"); // (a named handler: its body)
-    for (const s of ['kind: "session"', 'kind: "project"', '"session.new"', '"project.newSession"', '"project.add"', '"find.open"', '"settings.appearance"', '"launcher.settings"', '"keys.title"', "showProject(p.id)"]) expect(items).toContain(s);
-    expect(items).toContain("backStack.whenIdle(() => { openSettings(\"general\");");
-    // the open session's actions leave settings first (openFind does nothing under settings)
-    for (const s of ["{ leaveSettings(); openFind(); }", "{ leaveSettings(); editInstructions(current); }"]) expect(items).toContain(s);
-    // the login screen closes both; a language switch re-renders them
-    expect(missingFrom(overlayNames(app, "login"), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
-    expect(overlayRegs(app).filter((r) => r.name === "launcher" || r.name === "keys").map((r) => r.close)).toEqual(["() => closeLauncher()", "closeKeys"]);
-    expect(app).toContain("syncLaunchBtn(); relocalizeLauncher();");
-  });
-  test("the shortcuts list: a modal with a back-stack layer; Esc consumed; built from SHORTCUTS", () => {
-    const open = between(app, "function openKeys() {");
-    expect(open).toContain('backStack.open("keys", closeKeys);');
-    expect(open).toContain('$("app").inert = true;');
-    expect(between(app, "function closeKeys() {")).toContain('backStack.close("keys");');
-    expect(between(app, "function renderKeys() {")).toContain("for (const [title, rows] of SHORTCUTS) {");
-    expect(app).toContain('if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeKeys(); }');
-  });
-  test("index.html: the launcher button replaces the search box's Ctrl K hint; the launcher and keys dialogs", () => {
     expect(html).not.toMatch(/enterkeyhint="go"><kbd/);
     expect(html).toContain('<button id="launch-btn" class="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher">');
-    expect(html).toContain('<div id="launcher" class="confirm launcher" hidden>');
-    expect(html).toContain('role="combobox" aria-expanded="true" aria-controls="ln-list"');
-    expect(html).toContain('<ul id="ln-list" class="ln-list" role="listbox"');
-    expect(html).toContain('<div id="keys" class="confirm" hidden>');
+    expect([html.includes('<div id="launcher"'), html.includes('<div id="keys"')]).toEqual([false, false]);
     for (const id of ["i-command", "i-keyboard", "i-message"]) expect(html).toContain(`<symbol id="${id}"`);
+    expect(missingFrom(overlayNames(app, "login"), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
   });
   test("the new texts in all four locales", () => {
     const keys = ["settings.appearance", "appearance.font", "appearance.fontS", "appearance.fontM", "appearance.fontL", "appearance.width", "appearance.widthNormal", "appearance.widthWide", "appearance.widthFull", "appearance.density", "appearance.densityComfortable", "appearance.densityCompact", "launcher.title", "launcher.button", "launcher.placeholder", "launcher.results", "launcher.empty", "launcher.move", "launcher.open", "launcher.close", "launcher.prefixes", "launcher.kindSession", "launcher.kindProject", "launcher.kindAction", "launcher.settings", "launcher.archived", "keys.title", "keys.done"];

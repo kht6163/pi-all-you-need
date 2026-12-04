@@ -561,25 +561,7 @@
     </div>
   </form>
 </div>
-<!-- the launcher (Ctrl+K / ⌘K, Stage 2.5u): one box for sessions, projects and actions; a modal like #confirm. The input
-     is a combobox over the listbox (aria-activedescendant); app.js fills the rows (renderLauncher) -->
-<div id="launcher" class="confirm launcher" hidden>
-  <div class="cf-backdrop" id="ln-backdrop"></div>
-  <div class="cf-panel ln-panel" role="dialog" aria-modal="true" data-i18n-aria-label="launcher.title">
-    <div class="ln-search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="ln-q" class="ln-q" type="search" role="combobox" aria-expanded="true" aria-controls="ln-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" enterkeyhint="go" data-i18n-placeholder="launcher.placeholder" data-i18n-aria-label="launcher.title"></div>
-    <ul id="ln-list" class="ln-list" role="listbox" data-i18n-aria-label="launcher.results"></ul>
-    <div class="ln-foot" aria-hidden="true"><span class="ln-key"><kbd>↑</kbd><kbd>↓</kbd><span data-i18n="launcher.move"></span></span><span class="ln-key"><kbd>Enter</kbd><span data-i18n="launcher.open"></span></span><span class="ln-key"><kbd>Esc</kbd><span data-i18n="launcher.close"></span></span><span data-i18n="launcher.prefixes"></span></div>
-  </div>
-</div>
-<!-- the keyboard shortcuts ("?" while not typing, Stage 2.5u): a list (lib.js SHORTCUTS) in a modal like #confirm -->
-<div id="keys" class="confirm" hidden>
-  <div class="cf-backdrop" id="keys-backdrop"></div>
-  <div class="cf-panel keys-panel" role="dialog" aria-modal="true" aria-labelledby="keys-title">
-    <h2 id="keys-title" class="cf-title" data-i18n="keys.title"></h2>
-    <div id="keys-body" class="cf-body"></div>
-    <div class="cf-actions"><button id="keys-close" type="button" class="btn btn-outline" data-i18n="keys.done"></button></div>
-  </div>
-</div>
+<!-- (#launcher and #keys, the launcher and the shortcuts list: drawn by web/features/launcher, Stage 8.5h) -->
 <!-- the file viewer (Stage 2.4a): a file, folder or image of the session (GET /api/sessions/:id/view, /raw); a modal like
      #confirm, full screen on phones, after it in the page so it opens over #confirm and the Changes view. React draws its
      inside (web/features/viewer, Stage 8.3d) -->

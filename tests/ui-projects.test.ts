@@ -337,8 +337,10 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(es).toContain('if ($("app").hidden) throw new Error("unauthorized");');
     expect(es).toContain("if (current) return current;");
     // every other new-session entry without a project goes through newSession()
-    expect(app).toContain('if (act === "new") newSession();');
-    expect(app).toContain('act(t("session.new"), "plus", () => newSession()');
+    // (Stage 8.5h: Alt N and the launcher's "New session" are web/features/launcher's: L().newSession?.() with no project)
+    const ln = readFileSync(join(ROOT, "web", "features", "launcher", "index.ts"), "utf8");
+    expect(ln).toContain('if (act === "new") L().newSession?.();');
+    expect(ln).toContain('b.act(t("session.new"), "plus", () => L().newSession?.()');
   });
 
   test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {

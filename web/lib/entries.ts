@@ -2,7 +2,7 @@
 // are lists of entries their features add at an order (App.on("sessionMenu" | "headMenu" | "launcher", fn, order) in a
 // vanilla fragment, entry(...) in a React feature: the same registry, one order). collectEntries runs the hook's
 // handlers with a builder and returns the entries as plain descriptions, in order: the host draws them (app.js
-// launcher.js and web/features/menus' MenuHost since Stage 8.5g), never a handler. A menu entry's act is its key:
+// web/features/menus' MenuHost and web/features/launcher since Stage 8.5g-h), never a handler. A menu entry's act is its key:
 // one twice throws (two features taking one act would override each other).
 export function install(root: any): void {
   const api = root.PiaynLib;

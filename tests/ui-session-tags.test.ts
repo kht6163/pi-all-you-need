@@ -77,7 +77,7 @@ describe("lib.d/session-tags.js", () => {
     expect(UI.filterSessions(list, "docs").map((s: any) => s.id)).toEqual(["2"]);
     expect(UI.sessionWords(list[0])).toBe("\nauth");
     expect(UI.sessionWords(list[1])).toBe("");
-    expect(fnBody(app, "launcherSessions")).toContain("keywords: (p ? p.path : \"\") + window.PiaynLib.sessionWords(s)");
+    expect(readFileSync(join(ROOT, "web", "features", "launcher", "index.ts"), "utf8")).toContain('keywords: (p ? p.path ?? "" : "") + lib().sessionWords(s)'); // (Stage 8.5h: the launcher's sessions, web/features/launcher)
     const ranked = UI.rankLauncher([{ kind: "session", label: "Fix login", detail: "#1", keywords: "/srv" + UI.sessionWords(list[0]) }, { kind: "session", label: "Docs", detail: "#2", keywords: "" }], "auth");
     expect(ranked.map((r: any) => r.item.detail)).toEqual(["#1"]);
   });

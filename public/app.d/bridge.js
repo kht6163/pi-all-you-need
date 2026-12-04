@@ -34,7 +34,7 @@ window.PiaynBridge = (() => {
     putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
     makeFoldCard: (item) => makeFoldCard(item), fillItem: (n, item) => fillItem(n, item), projectOfSession: (s) => projectOfSession(s),
-    knownSessions: () => knownSessions(), openSession: (id) => openSession(id),
+    knownSessions: () => knownSessions(), openSession: (id, title) => openSession(id, title),
     // (Stage 8.2k) scheduled messages
     command: App.command, sessionName: (id) => sessionName(id), lastState: () => lastState,
     setLastSchedules: (items) => { if (!lastState) return; const { schedules: _s, ...rest } = lastState; lastState = items.length ? { ...rest, schedules: items } : rest; },
@@ -70,6 +70,11 @@ window.PiaynBridge = (() => {
     // chooser, the fork and model menus use them), the notice's action, a removed worktree's cache, the login form
     menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),
     followOpener: (btn, place, close) => followOpener(btn, place, close), coarse: () => coarse.matches,
+    // (Stage 8.5h) the launcher's entries and its close (web/features/launcher); the open session's row from the lists
+    // this tab has (a stand-in when it is in none)
+    newTarget: () => newTarget(), projectLabel: (p) => projectLabel(p), openPicker: (mode, o) => openPicker(mode, o), showProject: (pid) => showProject(pid),
+    focusComposer: () => { if (page !== "settings" && !mobile.matches) text.focus(); },
+    currentRow: () => knownSessions().find((s) => s.id === current) || { id: current, title: $("title").textContent },
     noticeAction: () => noticeAction, dropWorktree: (id) => { delete sessionWorktrees[id]; }, showLogin: () => showLogin(),
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
     openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) showGroup(g, true); },
@@ -77,7 +82,7 @@ window.PiaynBridge = (() => {
     fillMarkdown: (n, text, sid) => fillMarkdown(n, text, sid), desktop: () => desktop(),
     // (Stage 8.4c) the subagents' cards, area and parent line: the session menu at a button (a rowless one), the open
     // session's row, a child's own title in the header, a team's Continue
-    openMenu: (s, btn, at) => openMenu(s, btn, at), currentRow: () => currentRow(), teamResume: (b) => teamResume(b),
+    openMenu: (s, btn, at) => openMenu(s, btn, at), teamResume: (b) => teamResume(b),
     // (Stage 8.5b, D422) web/core/menus.ts open: the project header's menu; web/core/host-slot.tsx: a hook's vanilla handlers
     openHeadMenu: (p, btn) => openHeadMenu(p, btn), handlers: (name) => App.handlers(name),
     setOwnTitle: (id, raw) => { LIST.setTitle(id, rawTitle(raw)); syncHeader(); },
