@@ -7,7 +7,7 @@
 // Run: bun test tests/ui-memory-call.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, fnBody, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, fnBody, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -92,9 +92,9 @@ describe("the toolCard hook and the part under the call", () => {
   test("app.js: toolCard is declared and fillTool emits it last (after the output and the full-output button)", () => {
     const names = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(names).toContain("toolCard");
-    const fill = fnBody(app, "fillTool");
-    expect(fill.trimEnd().split("\n").slice(-2).map((l) => l.trim())).toEqual(["syncFullButton(body, item);", 'hostSlot("toolCard", [n, item, body], body);']); // (fnBody ends before the closing brace)
-    expect(fill.indexOf('if (item.name === "codemode") { fillScript(body, item); return; }')).toBeGreaterThan(0); // (a script card has none)
+    // (Stage 8.6e) the tool card is React: its parts run after each draw of the card, on the card and its body
+    // (web/features/transcript/items.tsx; tests/web-items.test.tsx "toolCard")
+    expect(itemsSource()).toContain('useHostParts("toolCard", item, () => [ref.current, item, body.current], () => body.current);');
   });
   // (Stage 8.2e) the part under the call and its hooks: tests/web-memory.test.tsx (React)
 });

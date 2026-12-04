@@ -10,7 +10,7 @@ import { generateDiffString } from "../node_modules/@earendil-works/pi-durable/d
 import { I18N_LOCALES } from "../src/static.ts";
 import { clipItems, MAX_EDIT_DIFF, summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { appSource, cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -188,10 +188,11 @@ describe("app.js / app.css wiring", () => {
   const app = appSource();
   const css = cssSource();
   test("the card rebuilds when the diff arrives; copy takes a diff fence's source; numbers and fold styled", () => {
-    expect(app).toContain("toolHunks(item.name, item.args, item.diff, item.diffMore)");
-    expect(app).toMatch(/const argsSig = [^\n]*item\.diff/);
+    const items = itemsSource(); // (Stage 8.6e: the tool card is React, web/features/transcript/items.tsx)
+    expect(items).toContain("L().toolHunks(item.name, item.args, item.diff, item.diffMore)");
+    expect(items).toMatch(/const argsSig = [^\n]*item\.diff/);
     expect(app).toContain("wrap.__code");
-    expect(app).toContain("diffDom(document, hunks)");
+    expect(items).toContain("L().diffDom(document, hunks)");
     expect(css).toContain(".ln .no{");
     expect(css).toContain(".codeblock[data-fold=closed] .cb-diff{");
   });

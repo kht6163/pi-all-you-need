@@ -13,7 +13,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -201,16 +201,15 @@ describe("the page wiring (source checks)", () => {
   const css = cssSource();
   const html = htmlSource();
   test("answers and viewed Markdown resolve image paths (the session's folder / the file's folder); tool cards show thumbnails; keys open an image", () => {
-    expect(fnBody(app, "fillAnswer")).toContain("fillMarkdown(body, item.text, current)");
+    expect(itemsSource()).toContain("(el, item.text || \"\", sid);"); // (Stage 8.6e: the answer is React, its markdown app.js fillMarkdown)
     expect(fnBody(app, "fillMarkdown")).toContain("const image = sid ? (p) => viewUrl(sid, p, true) : undefined;");
     expect(fnBody(app, "fillMarkdown")).toContain("renderMarkdown(document, text, old.map((o) => o.__src), { image })");
     // a rebuilt block (streaming) keeps its images: no second request, no flicker
     expect(fnBody(app, "fillMarkdown")).toContain("carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b);");
     // (a viewed Markdown file's images: React since Stage 8.3d, tests/web-viewer.test.tsx)
-    expect(fnBody(app, "fillTool")).toContain("syncToolImages(body, item);");
-    expect(fnBody(app, "fillTool")).toContain('t("tool.images", { count: item.images })');
-    expect(fnBody(app, "syncToolImages")).toContain("toolImages(document, current, item)");
-    expect(fnBody(app, "toolOutput")).toContain('item.status === "pending" || item.images > 0 ? ""');
+    expect(itemsSource()).toContain("L().toolImages(document, sid, item)");
+    expect(itemsSource()).toContain('t("tool.images", { count: item.images })');
+    expect(itemsSource()).toContain('item.status === "pending" || item.images > 0 ? ""');
     // (Enter / Space on a path in a viewed Markdown file: React since Stage 8.3d, tests/web-viewer.test.tsx)
     expect(app).toContain('e.target.closest("code[data-path], img[data-path]")');
     expect(css).toContain(".md img.md-img{ display:block; max-width:100%;");

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale, itemsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -378,11 +378,11 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
     expect(html).toContain('id="st-codemode"');
     expect((html.match(/id="i-code"/g) ?? []).length).toBe(1);
     expect(app).toContain('api("/api/settings/codemode", { method: "POST"');
-    expect(app).toContain('if (item.name === "codemode") { fillScript(body, item); return; }');
+    const items = itemsSource(); // (Stage 8.6e: the script card is React, web/features/transcript/items.tsx)
+    expect(items).toContain('if (item.name === "codemode") {');
     // over 256 calls the "N more" line goes into the gap after the server's first rows, not after the list
-    expect(app).toContain(`const CALL_ROWS_HEAD = ${CALL_ROWS_HEAD};`);
-    expect(app).toContain("[...calls.slice(0, CALL_ROWS_HEAD), { gap: dropped }, ...calls.slice(CALL_ROWS_HEAD)]");
-    expect(app).not.toContain('el("p", "calls-more")');
+    expect(items).toContain(`const CALL_ROWS_HEAD = ${CALL_ROWS_HEAD};`);
+    expect(items).toContain("[...calls.slice(0, CALL_ROWS_HEAD), { gap: dropped }, ...calls.slice(CALL_ROWS_HEAD)]");
     const rows = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, name: "read", args: { path: `f${i}.txt` }, status: "ok" }));
     const r = codemodeCalls("x", undefined, { calls: rows }, true);
     expect([r.calls.length, r.callsDropped, r.calls[CALL_ROWS_HEAD - 1]!.target, r.calls[CALL_ROWS_HEAD]!.target]).toEqual([MAX_CALL_ROWS, 44, "f49.txt", "f94.txt"]);

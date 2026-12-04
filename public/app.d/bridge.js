@@ -33,7 +33,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.3k) the design canvas's System view: Ask Pi to scan's request
     putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
-    makeFoldCard: (item) => makeFoldCard(item), fillItem: (n, item) => fillItem(n, item), makeItem: (item, key, parent) => makeItem(item, key, parent), projectOfSession: (s) => projectOfSession(s),
+    makeFoldCard: (item) => makeFoldCard(item), fillItem: (n, item) => fillItem(n, item), makeItem: (item, key, parent) => makeItem(item, key, parent), itemTypeKnown: (type) => App.itemTypes().includes(type), projectOfSession: (s) => projectOfSession(s),
     knownSessions: () => knownSessions(), openSession: (id, title) => openSession(id, title),
     // (Stage 8.2k) scheduled messages
     command: App.command, sessionName: (id) => sessionName(id), lastState: () => lastState,
@@ -80,7 +80,8 @@ window.PiaynBridge = (() => {
     currentRow: () => knownSessions().find((s) => s.id === current) || { id: current, title: $("title").textContent },
     noticeAction: () => noticeAction, dropWorktree: (id) => { delete sessionWorktrees[id]; }, showLogin: () => showLogin(),
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
-    openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) showGroup(g, true); },
+    openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) groupChoice.set(groupChoiceKey(g), true); },
+    foldActivity: () => foldActivity,
     // (Stage 8.4a) PiP's and the session preview's rows (web/ui/pip-rows.tsx): every answer's renderer; the preview's focus on open
     fillMarkdown: (n, text, sid) => fillMarkdown(n, text, sid), desktop: () => desktop(),
     // (Stage 8.4c) the subagents' cards, area and parent line: the session menu at a button (a rowless one), the open

@@ -17,7 +17,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -304,8 +304,9 @@ describe("resend in the web UI (source checks of index.html / app.js / app.css; 
   const css = cssSource();
 
   test("app.js: user messages and retryable notes get the actions; the menu and the editor post /resend", () => {
-    for (const x of ["user-actions", "msg-resend", "msg-edit"]) expect(fnBody(app, "fillUser")).toContain(x);
-    for (const x of ["item.retryable", "note-retry"]) expect(fnBody(app, "fillNote")).toContain(x);
+    // (Stage 8.6e: stored messages and notes are React, web/features/transcript/items.tsx; tests/web-items.test.tsx)
+    for (const x of ["user-actions", "msg-resend", "msg-edit"]) expect(itemsSource()).toContain(x);
+    for (const x of ["item.retryable", "note-retry"]) expect(itemsSource()).toContain(x);
     const post = fnBody(app, "resendFrom");
     for (const x of ["`/api/sessions/${sid}/resend`", "requestId", 'err.code !== "worktree_unavailable"', "openSession(id)", "refreshSessions()", "sessionForks[id]"]) expect(post).toContain(x);
     const menu = fnBody(app, "openResendMenu");

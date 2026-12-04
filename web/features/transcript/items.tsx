@@ -1,0 +1,409 @@
+// The log's basic item views as React (Stage 8.6e; was app.js fillUser / fillNote / fillAnswer / fillThinking /
+// makeGroup / fillGroup / fillTool / fillScript / fillCall): each renders its row element itself (data-key, and
+// data-eid / data-itype for the stored entry it shows: find places a match by them) with the same classes, ARIA and
+// texts as before, and keeps the node's expandos the vanilla page reads (__entryId, __text, __item: find, the context
+// panel, Edit / Resend / Fork, drafts' ↑). What lib builds as DOM (an answer's markdown, a diff, a code block, a message's
+// attachments, a tool's images) is a DOM island in its element. A queued user message stays the vanilla one (its queue
+// actions are the queue's, wave 8.6 T2). The parts features add (toolCard, userCard) run after each draw of the card
+// (hostSlotDom: the hub's handlers and React's contribute() parts, in one order).
+import { memo, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { flushSync } from "react-dom";
+import { legacy, pageLib } from "../../core/globals.ts";
+import { hostSlotDom } from "../../core/host-slot.tsx";
+import { t, useLocale } from "../../core/i18n.ts";
+import { stores, useStore } from "../../core/store.ts";
+import { Icon } from "../../ui/controls.tsx";
+import { cardChoice, foldActivity, foldStore, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
+import type { RowView } from "./rows.tsx";
+
+const L = () => pageLib();
+const PATH_TOOLS = new Set(["read", "write", "edit"]);
+/** Rows of a script's calls the server keeps before the gap when it made over 256 calls (codemode.ts MAX_CALL_ROWS). */
+const CALL_ROWS_HEAD = 50;
+type ViewProps = { item: any; rowKey: string; rowRef: (n: HTMLElement | null) => void };
+type Expando = HTMLElement & Record<string, unknown>;
+
+const useSid = () => useStore(stores().session, (s) => s.sid);
+/** Re-render on a hand's fold change or Keep activity folded. */
+const useFolds = () => useStore(foldStore, (s) => s.rev);
+/** The stored entry a row shows (not a queued one). */
+const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "number" && !item.queued ? { "data-eid": String(item.entryId), "data-itype": item.type } : {});
+
+/** The row's ref: the list's, and the expandos set on the node after each render. */
+function useRow<E extends HTMLElement>(rowRef: ViewProps["rowRef"], expandos: Record<string, unknown>) {
+  const ref = useRef<E | null>(null);
+  const cb = useRef<((n: E | null) => void) | null>(null);
+  cb.current ??= (n) => { ref.current = n; rowRef(n); };
+  useLayoutEffect(() => { const n = ref.current as unknown as Expando | null; if (n) Object.assign(n, expandos, { __view: true }); });
+  return [ref, cb.current] as const;
+}
+
+/**
+ * A DOM island that takes over a lib-built node: its class, attributes, children and expandos go to this element (a
+ * React element of the same tag), rebuilt when `deps` change. `carry(old, built)` before (a code block's fold).
+ */
+function useAdopt<E extends HTMLElement>(build: () => HTMLElement | null, deps: unknown[], carry?: (old: E, built: HTMLElement) => void) {
+  const ref = useRef<E | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current as (E & Record<string, unknown>) | null;
+    if (!el) return;
+    const x = build() as (HTMLElement & Record<string, unknown>) | null;
+    if (!x) { el.replaceChildren(); return; }
+    if (el.childNodes.length) carry?.(el, x);
+    for (const a of [...el.attributes]) if (!x.hasAttribute(a.name)) el.removeAttribute(a.name);
+    for (const a of [...x.attributes]) el.setAttribute(a.name, a.value);
+    for (const k of Object.keys(x)) (el as Record<string, unknown>)[k] = x[k];
+    el.replaceChildren(...x.childNodes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return ref;
+}
+
+/** A host place's parts after each draw of a new item (the card's toolCard, the message's userCard). */
+function useHostParts(name: string, item: unknown, args: () => [HTMLElement | null, ...unknown[]], el: () => HTMLElement | null) {
+  useLayoutEffect(() => {
+    const a = args(), e = el();
+    if (a[0] && e) hostSlotDom(name, a, e);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item]);
+}
+
+/** A details element whose open state is `open` unless changed outside React (a hand, find): then it is kept by key. */
+function useFold(rowKey: string, open: boolean) {
+  const shown = useRef(open);
+  shown.current = open;
+  return (e: SyntheticEvent<HTMLDetailsElement>) => {
+    const d = e.currentTarget;
+    if (d.open !== shown.current) setCardChoice(rowKey, d.open);
+  };
+}
+
+/** A message's time (Stage 2.3c): a small <time> with the full date and time as its tooltip, or nothing. */
+export function MsgTime({ at }: { at: unknown }): ReactNode {
+  const d = new Date((at as number) || NaN);
+  if (!Number.isFinite(d.getTime())) return null; // (toISOString throws on an out-of-range time)
+  return <time className="msg-time" dateTime={d.toISOString()} title={L().fullTime(at)}>{L().msgTime(at)}</time>;
+}
+/** An answer's speed (Stage 2.5o: TTFT and tokens/s of its model call), every figure in the tooltip. */
+function Speed({ speed }: { speed: unknown }): ReactNode {
+  const v = L().speedView(speed);
+  return v ? <span className="msg-speed" title={v.title}>{v.text}</span> : null;
+}
+
+// ---- a user message (stored): its attachments, bubble (or the typed command), Edit / Resend and its time
+function Attachments({ sid, atts }: { sid: string | null; atts: unknown[] }): ReactNode {
+  const ref = useAdopt<HTMLDivElement>(() => L().attachmentList(document, sid, atts), [sid, JSON.stringify(atts)]);
+  return <div ref={ref} />;
+}
+/**
+ * A long message (Stage 2.5n, lib longMessage): folded to its first lines with Show more / Show less; a folded one that
+ * fits after all (a wide column) shows whole, without the fade or the button (re-checked as its width changes).
+ */
+function UserBubble({ rowKey, text }: { rowKey: string; text: string }): ReactNode {
+  useFolds();
+  const long = L().longMessage(text);
+  const open = unfoldedText(rowKey) === text;
+  const ref = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(false);
+  useLayoutEffect(() => {
+    const b = ref.current;
+    if (!long || open || !b || typeof ResizeObserver !== "function") return;
+    const check = () => { if (b.clientHeight) setFits(b.scrollHeight <= b.clientHeight + 2); };
+    const ro = new ResizeObserver(check);
+    ro.observe(b);
+    check();
+    return () => ro.disconnect();
+  }, [long, open, text]);
+  if (!long) return <div className="bubble">{text}</div>;
+  return <>
+    <div ref={ref} className={`bubble long${open ? "" : " folded"}${!open && fits ? " fits" : ""}`}>{text}</div>
+    <button type="button" className="link-btn msg-more" aria-expanded={open} hidden={!open && fits} onClick={(e) => { e.stopPropagation(); setUnfolded(rowKey, open ? null : text); }}>{t(open ? "chat.showLess" : "chat.showMore")}</button>
+  </>;
+}
+const UserView: RowView = ({ item, rowKey, rowRef }) => {
+  const sid = useSid();
+  useLocale();
+  const atts: unknown[] = Array.isArray(item.attachments) ? item.attachments : [];
+  const cmd = L().commandOfItem(item);
+  const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: cmd ? cmd.typed : item.text || "", __qitem: null });
+  useHostParts("userCard", item, () => [ref.current, item], () => ref.current);
+  const stored = typeof item.entryId === "number";
+  return <div ref={cb} className="msg-user" data-key={rowKey} {...eidOf(item)}>
+    {atts.length ? <Attachments sid={sid} atts={atts} /> : null}
+    {item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}
+    {cmd
+      ? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded"><summary>{t(cmd.kind === "skill" ? "cmd.expandedSkill" : "cmd.expandedTemplate", { name: cmd.name })}</summary><div className="cmd-expanded-text">{item.text || ""}</div></details></div>
+      : item.text || !atts.length ? <UserBubble rowKey={rowKey} text={item.text || ""} /> : null}
+    {stored
+      ? <div className="user-actions">
+        <button type="button" className="msg-edit" title={t("resend.edit")} aria-label={t("resend.edit")}><Icon name="pencil" /></button>
+        <button type="button" className="msg-resend" title={t("resend.menu")} aria-label={t("resend.menu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.action")}</span></button>
+        <MsgTime at={item.at} />
+      </div>
+      : <MsgTime at={item.at} />}
+  </div>;
+};
+
+// ---- a note: one quiet line (also every type nobody registered: its text), its own parts only for type "note"
+function Folded({ label, text, cls }: { label: string; text: string; cls: string }): ReactNode {
+  // a scroll box: focusable, so a long text scrolls from the keyboard
+  return <details className="summary"><summary>{label}</summary><div className={cls} tabIndex={0} role="region" aria-label={label}>{text}</div></details>;
+}
+export const NoteView: RowView = ({ item, rowKey, rowRef }) => {
+  useLocale();
+  const [, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId });
+  const note = item.type === "note";
+  // server notes carry a code (+ params): shown in the UI language; text is the server's English fallback
+  const key = note && typeof item.code === "string" ? `note.${item.code}` : "";
+  const I = (globalThis as any).PiaynI18n;
+  const shown = key && I?.has?.(key) ? t(key, item.params || {}) : item.text;
+  const title = item.at ? L().fullTime(item.at) : undefined;
+  let body: ReactNode = shown;
+  if (note && typeof item.handoff === "string" && item.handoff) body = <><div>{t("note.reset_handoff")}</div><div className="handoff">{item.handoff}</div></>;
+  else if (note && typeof item.summary === "string" && item.summary) body = <><div>{shown}</div><Folded label={t("note.compaction_summary")} text={item.summary} cls="summary-text" /></>;
+  else if (note && typeof item.output === "string" && item.output) body = <><div>{shown}</div><Folded label={t("note.goal_output")} text={item.output} cls="summary-text check-output" /></>;
+  else if (note && item.retryable && typeof item.entryId === "number") {
+    body = <><span>{shown}</span><button type="button" className="note-retry" title={t("resend.retryMenu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.retry")}</span></button></>;
+  }
+  return <div ref={cb} className="note" title={title} data-key={rowKey} {...eidOf(item)}>{body}</div>;
+};
+
+// ---- an answer: its markdown (lib renderMarkdown through app.js fillMarkdown: only changed blocks are replaced while it
+// streams), and once finished Copy (its Markdown source), Fork (a stored answer that called no tools), its time and speed
+const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
+  const sid = useSid();
+  const loc = useLocale();
+  const [, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: item.text });
+  const md = useRef<HTMLDivElement & { __locale?: string }>(null);
+  useLayoutEffect(() => {
+    const el = md.current;
+    if (!el) return;
+    if (el.__locale !== loc) { el.__locale = loc; el.replaceChildren(); } // (code blocks carry translated labels)
+    (legacy().fillMarkdown as (n: Element, text: string, sid: string | null) => void)(el, item.text || "", sid);
+  }, [item.text, sid, loc]);
+  const [copied, setCopied] = useState<"" | "ok" | "fail">("");
+  const timer = useRef(0);
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async (e: SyntheticEvent) => {
+    e.stopPropagation();
+    const ok = await (legacy().copyText as (s: string) => Promise<boolean>)(item.text || "");
+    setCopied(ok ? "ok" : "fail");
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(""), 1500);
+  };
+  const forkable = !!item.forkable && typeof item.entryId === "number";
+  return <div ref={cb} className={`msg-assistant${item.live ? " live" : ""}`} data-key={rowKey} {...eidOf(item)}>
+    <div className="md" ref={md} />
+    {item.live ? null : <div className="answer-actions">
+      <button type="button" className="ans-copy" title={t("answer.copy")} aria-label={t("answer.copy")} onClick={copy}>
+        <Icon name={copied === "ok" ? "check" : copied === "fail" ? "alert" : "copy"} /><span>{t(copied === "ok" ? "code.copied" : copied === "fail" ? "code.copyFailed" : "code.copy")}</span>
+      </button>
+      {forkable ? <button type="button" className="ans-fork" aria-haspopup="menu" aria-expanded="false" title={t("fork.menu")} aria-label={t("fork.menu")}><Icon name="git-fork" /><span>{t("fork.action")}</span></button> : null}
+      <MsgTime at={item.at || 0} />
+      <Speed speed={item.speed} />
+    </div>}
+  </div>;
+};
+
+// ---- reasoning: open while it streams with nothing after it yet (item.open), folded once the answer starts, unless the
+// reader toggled it; Settings > General > Thinking hides it (a root class), Keep activity folded keeps it folded
+const ThinkingView: RowView = ({ item, rowKey, rowRef }) => {
+  useFolds();
+  useLocale();
+  const [, cb] = useRow<HTMLDetailsElement>(rowRef, { __auto: !!item.open });
+  const choice = cardChoice(rowKey);
+  const open = choice ?? L().thinkingShown(item.open, foldActivity());
+  const toggle = useFold(rowKey, open);
+  return <details ref={cb} className={`reasoning${item.live ? " live" : ""}`} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
+    <summary><Icon name="chevron" cls="chev" /><span>{t(item.open ? "thinking.live" : "thinking.label")}</span></summary>
+    <div className="reasoning-text">{item.text}</div>
+  </details>;
+};
+
+// ---- a tool card: <details> folded once completed, open while running and on failure unless toggled; summary, diff and
+// output are separate nodes, so streaming output only rewrites the output text
+function Diff({ hunks, sig }: { hunks: unknown[]; sig: string }): ReactNode {
+  const ref = useAdopt<HTMLDivElement>(() => L().diffDom(document, hunks), [sig]);
+  return <div ref={ref} />;
+}
+function ToolImages({ sid, item }: { sid: string | null; item: any }): ReactNode {
+  const loc = useLocale();
+  const ref = useAdopt<HTMLDivElement>(() => L().toolImages(document, sid, item), [sid, item.resultEntryId, item.images, loc]);
+  return <div ref={ref} />;
+}
+function Target({ text, path }: { text: string; path?: string }): ReactNode {
+  // a path opens the viewer (file-paths.js: the log's click and Enter / Space)
+  return path
+    ? <code className="target" data-path={path} role="button" tabIndex={0} title={t("viewer.open", { path })}>{text}</code>
+    : <code className="target">{text}</code>;
+}
+function ScriptBlock({ code, pending }: { code: string; pending: boolean }): ReactNode {
+  const loc = useLocale();
+  const ref = useAdopt<HTMLDivElement>(() => {
+    const nb = L().codeBlock(document, "js", code, pending) as HTMLElement;
+    nb.classList.add("script");
+    const lang = nb.querySelector(".cb-lang");
+    if (lang) lang.textContent = t("tool.script");
+    return nb;
+  }, [code, pending, loc], (old, built) => L().carryFold(old, built));
+  return <div ref={ref} />;
+}
+function CallRow({ c }: { c: any }): ReactNode {
+  const tool = L().TOOL[c.name];
+  const verb = tool ? t(tool.verb) : c.name || t("tool.verb.generic");
+  const status = L().CALL_STATUS[c.status] ? c.status : "pending";
+  const word = status === "error" ? t("tool.badge.error") : t(`tool.call.${status}`);
+  const d = L().fmtDuration(c.durationMs);
+  // a read / write / edit call opens its whole path (codemode.ts callPath; the target may be cut), at a read's offset
+  const path = PATH_TOOLS.has(c.name) && typeof c.path === "string" && c.path ? (c.line > 1 ? `${c.path}:${c.line}` : c.path) : undefined;
+  const first = c.error ? String(c.error).split("\n")[0] : "";
+  return <li className="call" data-status={status} title={`${verb} ${c.target || ""} · ${word}${c.error ? `\n${c.error}` : ""}`}>
+    <div className="call-row">
+      <Icon name={L().CALL_STATUS[status]} cls="cst" /><Icon name={tool ? tool.icon : "wrench"} cls="cti" /><span className="verb">{verb}</span><Target text={c.target || ""} path={path} />
+      {d ? <span className="dur">{d}</span> : null}
+      {status === "error" || status === "cancelled" ? <span className={`badge badge-${status === "error" ? "danger" : "muted"}`}>{word}</span> : null}
+    </div>
+    {/* a short one-line error as is; a longer one folds behind its first line (it stays open across updates of the row) */}
+    {c.error ? (first === c.error && c.error.length <= 80 ? <div className="call-err">{c.error}</div> : <details className="call-err"><summary>{first}</summary><pre>{c.error}</pre></details>) : null}
+    {status === "running" && c.output && c.truncated ? <div className="call-cut">{t("tool.callCut")}</div> : null}
+    {status === "running" && c.output ? <pre className="term mini">{c.output}</pre> : null}
+  </li>;
+}
+const ToolView: RowView = ({ item, rowKey, rowRef }) => {
+  const sid = useSid();
+  useFolds();
+  const loc = useLocale();
+  const [full, setFull] = useState<{ id: number; text: string; cut: boolean } | null>(null);
+  const [ref, cb] = useRow<HTMLDetailsElement>(rowRef, { __item: item });
+  const body = useRef<HTMLDivElement>(null);
+  useHostParts("toolCard", item, () => [ref.current, item, body.current], () => body.current);
+  const choice = cardChoice(rowKey);
+  const open = choice ?? L().toolOpen(item.status, foldActivity());
+  const toggle = useFold(rowKey, open);
+  const sm = L().toolSummary(item);
+  const a = item.args || {};
+  const path = PATH_TOOLS.has(item.name) && typeof a.path === "string" && a.path && !a.path.includes("\n") ? a.path : undefined;
+  // a clipped output (the server keeps its last 8000 characters) loads in full from the result's entry (masked, ≤ 1 MiB)
+  const shownFull = full && full.id === item.resultEntryId ? full : null;
+  const out = shownFull ? (shownFull.cut ? `${shownFull.text}\n${t("tool.fullCut")}` : shownFull.text)
+    : item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" || item.images > 0 ? "" : t("tool.noOutput"));
+  const canFull = !!item.truncated && typeof item.resultEntryId === "number" && !shownFull;
+  const loading = useRef(false);
+  const loadFull = async (): Promise<void> => {
+    const id = item.resultEntryId as number, at = sid;
+    if (loading.current || !at) return;
+    loading.current = true;
+    try {
+      const r = await (legacy().api as (p: string) => Promise<any>)(`/api/sessions/${at}/entry/${id}`);
+      if (stores().session.getState().sid !== at) return;
+      flushSync(() => setFull({ id, text: String(r.text ?? ""), cut: !!r.truncated }));
+    } catch (err: any) {
+      legacy().notice?.(() => t("tool.showFullFailed", { error: L().requestErrorText(err.code, err.message, err.params) }));
+    } finally { loading.current = false; }
+  };
+  const fullRef = (b: (HTMLButtonElement & { __load?: () => Promise<void> }) | null) => { if (b) b.__load = loadFull; };
+  const fullBtn = canFull ? <button ref={fullRef} type="button" className="tool-full" data-entry={String(item.resultEntryId)} onClick={(e) => { e.stopPropagation(); void loadFull(); }}>{t("tool.showFull")}</button> : null;
+  const term = (label?: string) => <pre className="term" hidden={out === ""} aria-label={label}>{out}</pre>;
+  let inner: ReactNode;
+  if (item.name === "codemode") {
+    const calls: any[] = Array.isArray(item.calls) ? item.calls : [];
+    // over 256 calls the server keeps the first CALL_ROWS_HEAD rows and the last ones: "N more calls not shown" in the gap
+    const dropped = Number(item.callsDropped) || 0;
+    const rows = dropped ? [...calls.slice(0, CALL_ROWS_HEAD), { gap: dropped }, ...calls.slice(CALL_ROWS_HEAD)] : calls;
+    inner = <>
+      <ScriptBlock code={typeof a.code === "string" ? a.code : ""} pending={item.status === "pending"} />
+      <ol className="calls" hidden={!calls.length} aria-label={t("tool.callsLabel", { n: calls.length })}>
+        {rows.map((c) => (c.gap ? <li key="gap" className="calls-more">{t("tool.callsDropped", { count: c.gap })}</li> : <CallRow key={`c:${c.id}`} c={c} />))}
+      </ol>
+      {fullBtn}
+      {term(t("tool.output"))}
+    </>;
+  } else {
+    // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result
+    const hunks = L().toolHunks(item.name, item.args, item.diff, item.diffMore) as unknown[];
+    const argsSig = loc + JSON.stringify(item.args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : "");
+    inner = <>
+      {hunks.length ? <Diff hunks={hunks} sig={argsSig} /> : item.name === "bash" || item.name === "read" ? null : <pre className="args">{JSON.stringify(item.args ?? {}, null, 2)}</pre>}
+      {item.images > 0 && typeof item.resultEntryId === "number" ? <ToolImages sid={sid} item={item} /> : null}
+      {fullBtn}
+      {term()}
+    </>;
+  }
+  return <details ref={cb} className="tool" data-status={item.status} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
+    <summary title={sm.target}>
+      <Icon name={sm.statusIcon} cls="st" /><Icon name={sm.icon} cls="ti" /><span className="verb">{sm.verb}</span><Target text={sm.target} path={path} />
+      {sm.chip ? <span className="chip">{sm.chip}</span> : null}
+      {sm.count ? <span className="count"><span className="add">+{sm.count.add}</span> <span className="del">−{sm.count.del}</span></span> : null}
+      {sm.badge ? <span className={`badge badge-${sm.tone}`}>{sm.badge}</span> : null}
+      {/* images the tool returned (Stage 2.5m): counted on the summary, so a folded card says it has them */}
+      {item.images > 0 ? <span className="img-count"><Icon name="image" /><span>{t("tool.images", { count: item.images })}</span></span> : null}
+      <Icon name="chevron" cls="chev" />
+    </summary>
+    <div className="tool-body" ref={body}>{inner}</div>
+  </details>;
+};
+
+// ---- a tool-call group (Stage 2.5h; adapted from pi-pocket (MIT) transcript.js ActivityGroup): two or more calls in a
+// row under one line with a failed and an interrupted count; open while it runs and in the newest turn (groupOpen), else
+// folded; a click keeps the reader's choice. A long group draws its newest 24 steps (Stage 3.8d, groupCut) with "Show N
+// earlier steps"; while it runs the drawn part follows the newest steps, a reader who scrolled up keeps the place.
+const Member = ({ item, rowKey }: { item: any; rowKey: string; sig: string }): ReactNode => {
+  const V = item.type === "tool" ? ToolView : ThinkingView;
+  return <V item={item} rowKey={rowKey} rowRef={noRef} />;
+};
+const noRef = () => {};
+const GroupView: RowView = ({ item, rowKey, rowRef }) => {
+  useFolds();
+  const loc = useLocale();
+  const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __item: item });
+  const open = L().groupOpen(item, groupChoice(rowKey), foldActivity());
+  const cut = L().groupCut(item, isWhole(rowKey));
+  const sm = L().groupSummary(item.members);
+  const body = useRef<HTMLDivElement>(null);
+  // the steps that leave the drawn part: the first that stays, where it was (browsers without scroll anchoring)
+  const keep = useRef<{ n: Element; top: number } | null>(null);
+  const before = useRef<string[]>([]);
+  keep.current = null;
+  const log = typeof document !== "undefined" ? document.getElementById("log") : null;
+  if (!stores().session.getState().stick && open && ref.current?.isConnected && body.current && log && before.current.some((k) => !cut.keys.includes(k))) {
+    const want = new Set(cut.keys as string[]);
+    const anchor = [...body.current.children].find((c) => want.has((c as HTMLElement).dataset.key ?? ""));
+    if (anchor && anchor.getBoundingClientRect().top <= log.getBoundingClientRect().bottom) keep.current = { n: anchor, top: anchor.getBoundingClientRect().top };
+  }
+  before.current = cut.keys;
+  useLayoutEffect(() => {
+    const k = keep.current;
+    if (k && log) { const d = k.n.isConnected ? k.n.getBoundingClientRect().top - k.top : 0; if (d) log.scrollTop += d; }
+  });
+  const whole = () => {
+    flushSync(() => setWhole(rowKey));
+    const first = body.current?.firstElementChild, sm2 = first?.querySelector(":scope > summary") as HTMLElement | null;
+    (sm2 ?? (ref.current?.firstElementChild as HTMLElement | null))?.focus({ preventScroll: true });
+  };
+  return <div ref={cb} className={`tool-group${open ? " open" : ""}`} data-key={rowKey} data-live={item.live ? "1" : ""}>
+    <button type="button" className="tool-group-head" aria-expanded={open} title={sm.text} onClick={() => setGroupChoice(rowKey, !open)}>
+      <Icon name={item.live ? "loader" : "wrench"} cls="st" /><span className="tool-group-text">{sm.text}</span>
+      {sm.failed ? <span className="badge badge-danger">{t("toolGroup.failed", { count: sm.failed })}</span> : null}
+      {sm.interrupted ? <span className="badge badge-warning">{t("toolGroup.interrupted", { count: sm.interrupted })}</span> : null}
+      <Icon name="chevron" cls="chev" />
+    </button>
+    <button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>{cut.hidden ? t("toolGroup.earlier", { count: cut.hidden }) : ""}</button>
+    <div className="tool-group-body" ref={body} hidden={!open}>
+      {(cut.members as any[]).map((m, i) => <MemoMember key={cut.keys[i]} rowKey={cut.keys[i]} item={m} sig={loc + JSON.stringify(m)} />)}
+    </div>
+  </div>;
+};
+const MemoMember = memo(Member, (a, b) => a.sig === b.sig && a.rowKey === b.rowKey);
+
+/** The row views of the basic types (a queued user message: none, the vanilla one). */
+export function itemView(item: any): RowView | undefined {
+  switch (item?.type) {
+    case "user": return item.queued ? undefined : UserView;
+    case "note": return NoteView;
+    case "assistant": return AnswerView;
+    case "thinking": return ThinkingView;
+    case "tool": return ToolView;
+    case "group": return GroupView;
+    default: return undefined;
+  }
+}

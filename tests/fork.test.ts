@@ -15,7 +15,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -306,8 +306,8 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
   });
 
   test("app.js: the answer's Fork button only on forkable answers; the menu posts and opens the fork; lineage", () => {
-    const fill = fnBody(app, "fillAnswer");
-    expect(fill).toContain("item.forkable");
+    const fill = itemsSource(); // (Stage 8.6e: the answer is React, web/features/transcript/items.tsx)
+    expect(fill).toContain("const forkable = !!item.forkable && typeof item.entryId === \"number\";");
     expect(fill).toContain('t("fork.action")');
     const post = fnBody(app, "forkFrom");
     for (const x of ["`/api/sessions/${sid}/fork`", "entryId", "worktree: true", 'err.code !== "worktree_unavailable"', "openSession(r.id", "refreshSessions()"]) expect(post).toContain(x);

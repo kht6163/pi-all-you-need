@@ -13,7 +13,17 @@ import { stores, useStore } from "../../core/store.ts";
 import { fillEarlierGap } from "./earlier.ts";
 import { KeyedRows, type Island, type Row } from "./rows.tsx";
 import { transcriptStore } from "./store.ts";
+import { itemViewOf } from "../../core/item-views.ts";
+import { itemView, NoteView } from "./items.tsx";
 import { transcriptView } from "./views.ts";
+
+/** An item's React view: a basic type's (items.tsx), a registered one, or none (a DOM island). */
+const views = (item: any) => itemView(item) ?? (item ? transcriptView(item.type) ?? unknownView(item.type) : undefined);
+/** A type nobody registered (no vanilla App.itemType, no item view): one quiet line with its text, as a note. */
+function unknownView(type: string) {
+  const known = legacy().itemTypeKnown as ((t: string) => boolean) | undefined;
+  return !known || known(type) || itemViewOf(type) ? undefined : NoteView;
+}
 
 const L = () => pageLib();
 /** A vanilla item type's row (App.itemType through app.js's makeItem / fillItem). */
@@ -85,8 +95,8 @@ function Transcript({ col }: { col: HTMLElement }): ReactNode {
     if (box) box.hidden = !more && !hist.count;
   });
   return createElement(Fragment, null,
-    createElement(KeyedRows, { container: col, rows, island, views: transcriptView }),
-    histEl ? createElement(KeyedRows, { container: histEl, rows: hist.rows, island, views: transcriptView }) : null);
+    createElement(KeyedRows, { container: col, rows, island, views }),
+    histEl ? createElement(KeyedRows, { container: histEl, rows: hist.rows, island, views }) : null);
 }
 
 /** The root in #col: one Transcript per open session. */

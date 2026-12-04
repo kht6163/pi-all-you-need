@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 import { FakeEl } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -166,15 +166,13 @@ describe("tool-call group texts and wiring", () => {
     const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8");
     expect(tr).toContain("const shown = L().groupItems(items, keys);");
     expect(tr).toContain("L().groupItems(items, v.keys, { recent: false })");
-    expect(app).toContain("reconcile(n.lastChild, cut.keys, cut.members,");
-    expect(app).toContain("showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n)), foldActivity));");
-    // the log's cards move into a group's body before it is reconciled (a new group: from the log passed to make)
-    expect(app).toContain("function makeItem(item, key, parent) {");
-    expect(app).toContain('\nApp.itemType("group", { make: makeGroup, fill: fillGroup });'); // (makeItem passes the parent on)
-    expect(app).toContain("fillGroup(n, item, parent);");
-    expect(app.indexOf("adoptNodes(parent, cut.keys, n.lastChild);")).toBeGreaterThan(0);
-    expect(app.indexOf("adoptNodes(parent, cut.keys, n.lastChild);")).toBeLessThan(app.indexOf("reconcile(n.lastChild, cut.keys,"));
-    expect(app).toContain('t("toolGroup.interrupted", { count: sm.interrupted })');
+    // (Stage 8.6e) the group is a React view: its members keyed in its body, the reader's choice by key (folds.ts) — a
+    // card that joins a group is drawn again there with its fold kept (tests/web-items.test.tsx)
+    const items = itemsSource();
+    expect(items).toContain("const open = L().groupOpen(item, groupChoice(rowKey), foldActivity());");
+    expect(items).toContain("<MemoMember key={cut.keys[i]} rowKey={cut.keys[i]} item={m} sig={loc + JSON.stringify(m)} />");
+    expect(items).toContain('t("toolGroup.interrupted", { count: sm.interrupted })');
+    expect(app.length).toBeGreaterThan(0);
     const css = cssSource();
     for (const s of [".tool-group{", ".tool-group-head{", ".tool-group-body{", ".tool-group.open > .tool-group-head .chev{"]) expect(css).toContain(s);
   });
@@ -321,10 +319,11 @@ describe("a long group draws its newest steps (Stage 3.8d: groupCut / groupHides
 
   test("app.js: the cut on every group, the button's text and the jump (Find) showing a group whole", () => {
     const app = appSource();
-    expect(app).toContain('const cut = groupCut(item, groupWhole.has(groupChoiceKey(n)))');
-    expect(app).toContain('t("toolGroup.earlier", { count: cut.hidden })');
+    const items = itemsSource(); // (Stage 8.6e: React, web/features/transcript)
+    expect(items).toContain("const cut = L().groupCut(item, isWhole(rowKey));");
+    expect(items).toContain('t("toolGroup.earlier", { count: cut.hidden })');
     expect(app).toContain('groupHides(g.__item, groupWhole.has(groupChoiceKey(g)), eid)) showGroupWhole(g, false);');
-    expect(app).toContain('more.addEventListener("click", () => showGroupWhole(n, true));');
+    expect(items).toContain('<button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>');
     expect(app).not.toMatch(/tool-group-earlier[^\n]*\.style\./);
     const css = cssSource();
     expect(css).toContain(".tool-group-earlier[hidden], .tool-group:not(.open) > .tool-group-earlier{ display:none; }");

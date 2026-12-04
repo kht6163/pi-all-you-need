@@ -10,7 +10,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 import { registerSecret } from "../src/mask.ts";
-import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -104,13 +104,13 @@ describe("message times in the UI", () => {
     const tn = fnBody(app, "timeNode");
     for (const s of ['el("time", "msg-time", msgTime(at))', "n.dateTime = d.toISOString()", "n.title = fullTime(at)", "if (!Number.isFinite(d.getTime())) return null;"]) expect(tn).toContain(s);
     expect(fnBody(app, "fillUser")).toContain("const when = item.queued ? null : timeNode(item.at);"); // a queued input has no time yet
-    expect(fnBody(app, "fillNote")).toContain('if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");');
-    const ans = fnBody(app, "fillAnswer");
-    expect(ans.indexOf("if (item.live) { if (bar) bar.remove(); return; }")).toBeLessThan(ans.indexOf("timeNode(at)")); // only once finished
-    expect(ans).toContain("if (bar && (bar.__at !== at || bar.__fork !== forkable || bar.__speed !== speedSig)) { bar.remove(); bar = null; }");
-    // a new day relabels: the answer's time when its text changes, every item through the day in its signature and a
+    // (Stage 8.6e) stored messages, notes and answers are React (web/features/transcript/items.tsx, tests/web-items.test.tsx):
+    // a note's time as its title, an answer's only once finished; a new day relabels through the rows' signatures and a
     // re-render just after local midnight
-    expect(ans).toContain("if (old && (relabel || old.textContent !== msgTime(at))) {");
+    const items = itemsSource();
+    expect(items).toContain("const title = item.at ? L().fullTime(item.at) : undefined;");
+    expect(items).toContain("{item.live ? null : <div className=\"answer-actions\">");
+    expect(items).toContain('<time className="msg-time" dateTime={d.toISOString()} title={L().fullTime(at)}>{L().msgTime(at)}</time>');
     const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8"); // (Stage 8.6d: the log's rows)
     expect(tr).toContain("const loc = useLocale() + new Date().toDateString();");
     const day = fnBody(app, "syncDayTimer");

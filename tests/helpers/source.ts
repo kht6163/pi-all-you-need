@@ -71,6 +71,8 @@ export const libSource = () => publicSource("lib.js");
 export const cssSource = () => publicSource("app.css");
 /** public/index.html as written (placeholders not filled). */
 export const htmlSource = () => publicSource("index.html");
+/** (Stage 8.6e) The log's basic item views (React, web/features/transcript/items.tsx). */
+export const itemsSource = () => readFileSync(join(ROOT, "web/features/transcript/items.tsx"), "utf8");
 
 /**
  * Derived lists for the source checks (Stage 3.0t): a lint loops over one of these instead of naming files, so a new

@@ -647,7 +647,7 @@ try { foldActivity = window.PiaynLib.foldActivityChoice(localStorage.getItem("pi
 function setFoldActivity(on) {
   foldActivity = !!on;
   try { localStorage.setItem("piayn.foldActivity", foldActivity ? "1" : "0"); } catch {}
-  for (const g of $("log").querySelectorAll(".tool-group")) if (g.__item) showGroup(g, groupOpen(g.__item, groupChoice.get(groupChoiceKey(g)), foldActivity));
+  bridgeCall("foldsChanged"); // (the React rows: web/features/transcript; the vanilla cards below)
   for (const d of $("log").querySelectorAll("details.tool, details.reasoning")) {
     if (d.dataset.user) continue;
     if (d.classList.contains("tool")) { if (d.__item) d.open = toolOpen(d.__item.status, foldActivity); } else d.open = thinkingShown(d.__auto, foldActivity);
@@ -1245,7 +1245,7 @@ App.on("sessionClose", () => setView(true), 170);
 // #log is drawn by web/features/transcript (Stage 8.6d): keyed rows, only items whose content changed are drawn again, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
 // The item types below are its DOM islands until they move (makeItem / fillItem, lent to it).
-const { reconcile, oldestEntryId, toolSummary, adoptNodes, groupSummary, groupOpen, groupCut, groupHides, toolHunks, toolOpen, thinkingShown, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, exportFileName, msgTime } = window.PiaynLib;
+const { oldestEntryId, groupHides, toolOpen, thinkingShown, renderMarkdown, carryFold, carryImages, setFold, meterView, liveLine, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1254,15 +1254,6 @@ function timeNode(at) {
   const n = el("time", "msg-time", msgTime(at));
   n.dateTime = d.toISOString();
   n.title = fullTime(at);
-  return n;
-}
-// An answer's speed (Stage 2.5o, item.speed: TTFT and tokens/s of its model call; PiaynLib.speedView): small text beside
-// its time, every figure in the tooltip. null without one (older answers, errors, the live answer).
-function speedNode(speed) {
-  const v = speedView(speed);
-  if (!v) return null;
-  const n = el("span", "msg-speed", v.text);
-  n.title = v.title;
   return n;
 }
 // (Stage 8.6a, D424) A log item type's React view (web/core/item-views.ts registerItemView): looked up before App.itemType's
@@ -1332,6 +1323,7 @@ function foldFits(b) {
   if (more) more.hidden = fits;
 }
 function setUserFold(u, open) {
+  if (u.__view) { bridgeCall("userFold", u.dataset.key, open ? u.__text : null); return; } // (a stored one: React, Stage 8.6e)
   const b = u.querySelector(":scope > .bubble.long"), more = u.querySelector(":scope > .msg-more");
   if (!b || !more) return;
   u.__unfolded = open ? u.__text : null;
@@ -1386,129 +1378,6 @@ function fillUser(n, item) {
   hostSlot("userCard", [n, item], n);
 }
 App.itemType("user", { fill: fillUser });
-// A note: one quiet line (also every item type nobody registered: its text). A note's own parts (a server note's
-// translated code, a handoff, a compaction summary, a goal check's output, a Retry) only for type "note".
-function fillNote(n, item) {
-  n.className = "note";
-  // a note's time only as its tooltip: notes stay one quiet line
-  if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");
-  // server notes carry a code (+ params): shown in the UI language; text is the server's English fallback
-  const noteKey = item.type === "note" && typeof item.code === "string" ? `note.${item.code}` : "";
-  const shown = noteKey && I18N.has(noteKey) ? t(noteKey, item.params || {}) : item.text;
-  // a new context with a handoff note (POST /reset {handoff}): the note, then the handoff as plain text
-  if (item.type === "note" && typeof item.handoff === "string" && item.handoff) {
-    n.replaceChildren(el("div", "", t("note.reset_handoff")), el("div", "handoff", item.handoff));
-    return;
-  }
-  // a compaction: the note, then what the model now sees in place of the older messages, folded (plain text). The
-  // node is refilled only when the summary or the locale changes, so an opened summary stays open between states.
-  if (item.type === "note" && typeof item.summary === "string" && item.summary) {
-    const d = el("details", "summary");
-    // a scroll box: focusable, so a long summary scrolls from the keyboard
-    const body = el("div", "summary-text", item.summary);
-    body.tabIndex = 0;
-    body.setAttribute("role", "region");
-    body.setAttribute("aria-label", t("note.compaction_summary"));
-    d.append(el("summary", "", t("note.compaction_summary")), body);
-    n.replaceChildren(el("div", "", shown), d);
-    return;
-  }
-  // a goal check (Stage 2.5j): the note, then the end of the check's output, folded the same way (monospace)
-  if (item.type === "note" && typeof item.output === "string" && item.output) {
-    const d = el("details", "summary");
-    const body = el("div", "summary-text check-output", item.output);
-    body.tabIndex = 0;
-    body.setAttribute("role", "region");
-    body.setAttribute("aria-label", t("note.goal_output"));
-    d.append(el("summary", "", t("note.goal_output")), body);
-    n.replaceChildren(el("div", "", shown), d);
-    return;
-  }
-  // a stored answer's model error / cut-off note (item.retryable): Retry opens the resend menu for the message before it
-  if (item.type === "note" && item.retryable && typeof item.entryId === "number") {
-    const b = el("button", "note-retry");
-    b.type = "button";
-    b.title = t("resend.retryMenu");
-    b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
-    b.append(icon("rotate-ccw"), el("span", "", t("resend.retry")));
-    n.__entryId = item.entryId;
-    n.replaceChildren(el("span", "", shown), b);
-    return;
-  }
-  n.textContent = shown;
-}
-App.itemType("note", { fill: fillNote });
-
-// An answer: its markdown (.md, below) and, once finished, a Copy button under it that copies its Markdown source (the
-// display-masked text the log shows).
-function fillAnswer(n, item) {
-  n.className = `msg-assistant${item.live ? " live" : ""}`;
-  const body = n.__body || (n.__body = n.appendChild(el("div", "md")));
-  // after a language switch: rebuild every block (code blocks carry translated copy / fold labels)
-  const loc = I18N.locale(), relabel = n.__locale !== loc;
-  if (relabel) { n.__locale = loc; body.replaceChildren(); }
-  fillMarkdown(body, item.text, current);
-  n.__text = item.text;
-  let bar = n.querySelector(":scope > .answer-actions");
-  if (item.live) { if (bar) bar.remove(); return; }
-  // the answer's time sits in its action bar, after Copy (quiet like the bar); rebuilt when the time or locale changes
-  const at = item.at || 0, forkable = !!item.forkable && typeof item.entryId === "number";
-  const speedSig = item.speed ? JSON.stringify(item.speed) : "";
-  n.__entryId = item.entryId;
-  if (bar && (bar.__at !== at || bar.__fork !== forkable || bar.__speed !== speedSig)) { bar.remove(); bar = null; }
-  if (!bar) {
-    bar = el("div", "answer-actions");
-    bar.__at = at;
-    bar.__fork = forkable;
-    bar.__speed = speedSig;
-    const b = el("button", "ans-copy");
-    b.type = "button";
-    b.append(icon("copy"), el("span"));
-    bar.append(b);
-    // Fork (Stage 2.3e): a stored answer that called no tools; opens #fork-menu (the worktree option, Fork from here)
-    if (forkable) {
-      const f = el("button", "ans-fork");
-      f.type = "button";
-      f.setAttribute("aria-haspopup", "menu");
-      f.setAttribute("aria-expanded", "false");
-      f.append(icon("git-fork"), el("span"));
-      bar.append(f);
-    }
-    const when = timeNode(at);
-    if (when) bar.append(when);
-    const sp = speedNode(item.speed);
-    if (sp) bar.append(sp);
-    n.append(bar);
-  } else {
-    // a language switch or a new day ("8:05" becomes "yesterday at 8:05") relabels the time
-    const old = bar.querySelector(".msg-time");
-    if (old && (relabel || old.textContent !== msgTime(at))) { const when = timeNode(at); if (when) old.replaceWith(when); }
-    const oldSp = bar.querySelector(".msg-speed");
-    if (oldSp && relabel) { const sp = speedNode(item.speed); if (sp) oldSp.replaceWith(sp); }
-    if (!relabel) return;
-  }
-  const b = bar.firstChild;
-  b.title = t("answer.copy");
-  b.setAttribute("aria-label", t("answer.copy"));
-  b.querySelector("span").textContent = t("code.copy");
-  const f = bar.querySelector(".ans-fork");
-  if (f) { f.title = t("fork.menu"); f.setAttribute("aria-label", t("fork.menu")); f.querySelector("span").textContent = t("fork.action"); }
-}
-App.itemType("assistant", { fill: fillAnswer });
-// Reasoning: a <details> open while it streams with nothing after it yet (PiaynLib.thinkingOpen, as item.open), folded
-// once the answer starts, unless the user toggled it. Settings > General > Thinking hides it altogether (a root class),
-// or keeps it folded while it streams (Keep activity folded, 3.9z2).
-function fillThinking(n, item) {
-  n.className = `reasoning${item.live ? " live" : ""}`;
-  n.__auto = !!item.open; // (a switch of Keep activity folded opens it again)
-  if (!n.dataset.user) n.open = thinkingShown(item.open, foldActivity);
-  const s = n.querySelector("summary") || n.appendChild(el("summary"));
-  const label = t(item.open ? "thinking.live" : "thinking.label");
-  if (s.textContent !== label) s.replaceChildren(icon("chevron", "chev"), el("span", "", label));
-  const body = n.querySelector(".reasoning-text") || n.appendChild(el("div", "reasoning-text"));
-  if (body.textContent !== item.text) body.textContent = item.text;
-}
-App.itemType("thinking", { make: makeFoldCard, fill: fillThinking });
 
 // Answers are rendered as markdown built from DOM nodes (PiaynLib.renderMarkdown, no HTML string parsing). While an answer
 // streams, only blocks whose source changed are replaced, so finished paragraphs and code blocks stay untouched; code
@@ -1553,8 +1422,6 @@ async function copyText(s) {
 $("log").addEventListener("click", async (e) => {
   const fp = e.target.closest("[data-path]"); // a file path (Stage 2.4a): opens the viewer; inside a link, the link wins
   if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }
-  const full = e.target.closest(".tool-full");
-  if (full) { showFullOutput(full); return; }
   const fk = e.target.closest(".ans-fork");
   if (fk) { openForkMenu(fk, fk.closest(".msg-assistant").__entryId); return; }
   const mo = e.target.closest(".msg-more");
@@ -1563,16 +1430,6 @@ $("log").addEventListener("click", async (e) => {
   if (ed) { const u = ed.closest(".msg-user"); editAndResend(current, u.__entryId, u.__text); return; }
   const rs = e.target.closest(".msg-resend, .note-retry");
   if (rs) { openResendMenu(rs, rs.closest(".msg-user, .note").__entryId, rs.classList.contains("note-retry")); return; }
-  const a = e.target.closest(".ans-copy");
-  if (a) {
-    const ok = await copyText(a.closest(".msg-assistant").__text || "");
-    const label = a.querySelector("span");
-    a.replaceChildren(icon(ok ? "check" : "alert"), label);
-    label.textContent = t(ok ? "code.copied" : "code.copyFailed");
-    clearTimeout(a.__t);
-    a.__t = setTimeout(() => { a.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
-    return;
-  }
   const f = e.target.closest(".cb-fold");
   if (f) {
     const w = f.closest(".codeblock"), open = w.dataset.fold !== "open";
@@ -1592,254 +1449,16 @@ $("log").addEventListener("click", async (e) => {
   b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
 });
 
-// Tool-call group (Stage 2.5h; adapted from pi-pocket (MIT) transcript.js ActivityGroup): two or more tool calls in a
-// row (PiaynLib.groupItems) under one line, "Read 5 files, edited 2 files, ran 3 commands" (groupSummary), with a
-// failed-count badge (and an interrupted-count one: a stopped turn is a warning, as on the cards). Its calls (and the
-// thinking between them) are reconciled inside its body by their own keys, so open cards and streaming output behave as
-// in the log. Cards already in the log (the first call when a second arrives, thinking between steps) are moved into
-// the body first (adoptNodes), the same nodes: a card opened by hand stays open. Open while it runs and in the newest
-// turn (groupOpen), folded before; a click keeps the reader's choice for this session's group (groupChoice, by group
-// key) until a reload.
-// A long group draws only its newest steps (Stage 3.8d, D147, PiaynLib.groupCut: 24), open or folded, with "Show N
-// earlier steps" between its line and its body; a click on it, or a jump to a step it leaves out (Find: findNode),
-// shows it whole for as long as the page is open (groupWhole, by the same key as groupChoice). While it runs the drawn
-// part follows the newest steps; a reader who scrolled up keeps the place (groupKeepPlace).
-const groupChoice = new Map();
-const groupWhole = new Set();
+// The basic item types (user messages once stored, notes, answers, thinking, tool cards and scripts, tool-call groups)
+// are React views since Stage 8.6e (web/features/transcript/items.tsx). What the vanilla page still calls on them (find,
+// the context panel, Keep activity folded, PR comment's call): the reader's fold choices by the open session and row key,
+// in web/features/transcript/folds.ts; a group shown whole; a tool card's full output (its button's __load).
 const groupChoiceKey = (n) => `${current}\u0000${n.dataset.key}`;
-function makeGroup(item, key, parent) {
-  const n = el("div", "tool-group");
-  n.dataset.key = key; // (before it is filled: the reader's choice is looked up by it)
-  const head = el("button", "tool-group-head");
-  head.type = "button";
-  head.addEventListener("click", () => {
-    const open = !n.classList.contains("open");
-    groupChoice.set(groupChoiceKey(n), open);
-    showGroup(n, open);
-  });
-  const more = el("button", "link-btn tool-group-earlier");
-  more.type = "button";
-  more.hidden = true;
-  more.addEventListener("click", () => showGroupWhole(n, true));
-  n.append(head, more, el("div", "tool-group-body"));
-  fillGroup(n, item, parent);
-  return n;
-}
-/** Draw all of a group's steps from now on (the earlier-steps button; `focus`: then on its first step, for a keyboard). */
-function showGroupWhole(n, focus) {
-  groupWhole.add(groupChoiceKey(n));
-  if (n.__item) fillGroup(n, n.__item);
-  if (!focus) return;
-  const first = n.lastChild.firstElementChild, sm = first && first.querySelector(":scope > summary");
-  (sm || n.firstChild).focus({ preventScroll: true });
-}
-/**
- * Before a group's body drops its oldest drawn steps (a running group's drawn part moves on): when the reader scrolled
- * up (not following the end) and the group is open, the first step that stays is noted, and the returned function puts
- * the log back by however far it moved (browsers without scroll anchoring, iOS Safari, would jump by the dropped
- * height; where anchoring already held it, it moved 0). Nothing when the step is below the log's view. null: nothing to do.
- */
-function groupKeepPlace(n, body, keys) {
-  if (stick || !n.isConnected || !n.classList.contains("open")) return null;
-  const want = new Set(keys);
-  let drops = false, anchor = null;
-  for (const c of body.children) {
-    if (!want.has(c.dataset.key)) drops = true;
-    else if (!anchor) anchor = c;
-  }
-  if (!drops || !anchor) return null;
-  const log = $("log"), top = anchor.getBoundingClientRect().top;
-  if (top > log.getBoundingClientRect().bottom) return null;
-  return () => { const d = anchor.isConnected ? anchor.getBoundingClientRect().top - top : 0; if (d) log.scrollTop += d; };
-}
-function showGroup(n, open) {
-  n.classList.toggle("open", open);
-  n.firstChild.setAttribute("aria-expanded", String(open));
-  n.lastChild.hidden = !open;
-}
-function fillGroup(n, item, parent = n.parentNode) {
-  n.__item = item; // (the earlier-steps button and a jump fill it again whole)
-  const sm = groupSummary(item.members);
-  n.dataset.live = item.live ? "1" : "";
-  const head = n.firstChild, parts = [icon(item.live ? "loader" : "wrench", "st"), el("span", "tool-group-text", sm.text)];
-  if (sm.failed) parts.push(el("span", "badge badge-danger", t("toolGroup.failed", { count: sm.failed })));
-  if (sm.interrupted) parts.push(el("span", "badge badge-warning", t("toolGroup.interrupted", { count: sm.interrupted })));
-  parts.push(icon("chevron", "chev"));
-  head.replaceChildren(...parts);
-  head.title = sm.text;
-  showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n)), foldActivity));
-  const loc = I18N.locale() + new Date().toDateString();
-  // (a new group is not in the log yet: its reconcile passes the log as `parent`; the log's own reconcile then leaves
-  // the moved nodes where they went)
-  const cut = groupCut(item, groupWhole.has(groupChoiceKey(n))), more = n.firstChild.nextSibling;
-  more.hidden = !cut.hidden;
-  if (cut.hidden) more.textContent = t("toolGroup.earlier", { count: cut.hidden });
-  adoptNodes(parent, cut.keys, n.lastChild);
-  const back = groupKeepPlace(n, n.lastChild, cut.keys);
-  reconcile(n.lastChild, cut.keys, cut.members, cut.members.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
-  if (back) back();
-}
-App.itemType("group", { make: makeGroup, fill: fillGroup }); // (fill gets (n, item): the group's parent is its own)
-
-// Tool card: <details> collapsed once completed, expanded while running and on failure (error / interrupted) unless
-// the user toggled it. Summary, diff and output are separate nodes, so streaming output only rewrites the output text.
-function fillTool(n, item) {
-  n.__item = item; // (a "Show full output" refills the card with it)
-  n.className = "tool";
-  n.dataset.status = item.status;
-  if (!n.dataset.user) n.open = toolOpen(item.status, foldActivity);
-  const sm = toolSummary(item);
-  const s = n.querySelector("summary") || n.appendChild(el("summary"));
-  const target = el("code", "target", sm.target);
-  const a = item.args || {};
-  if (PATH_TOOLS.has(item.name) && typeof a.path === "string" && a.path && !a.path.includes("\n")) markPath(target, a.path); // opens the viewer
-  const parts = [icon(sm.statusIcon, "st"), icon(sm.icon, "ti"), el("span", "verb", sm.verb), target];
-  if (sm.chip) parts.push(el("span", "chip", sm.chip));
-  if (sm.count) { const c = el("span", "count"); c.append(el("span", "add", `+${sm.count.add}`), " ", el("span", "del", `−${sm.count.del}`)); parts.push(c); }
-  if (sm.badge) parts.push(el("span", `badge badge-${sm.tone}`, sm.badge));
-  // images the tool returned (Stage 2.5m): counted on the summary, so a folded card says it has them
-  if (item.images > 0) { const c = el("span", "img-count"); c.append(icon("image"), el("span", "", t("tool.images", { count: item.images }))); parts.push(c); }
-  parts.push(icon("chevron", "chev"));
-  s.replaceChildren(...parts);
-  s.title = sm.target;
-  const body = n.querySelector(".tool-body") || n.appendChild(el("div", "tool-body"));
-  if (item.name === "codemode") { fillScript(body, item); return; }
-  // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result, later
-  const argsSig = I18N.locale() + JSON.stringify(item.args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : "");
-  if (body.__args !== argsSig) { // arguments are final once the call streamed in; rebuild the diff only if they changed
-    body.__args = argsSig;
-    const hunks = toolHunks(item.name, item.args, item.diff, item.diffMore);
-    const pre = body.querySelector(".term");
-    const head = hunks.length ? [diffView(hunks)] : item.name === "bash" || item.name === "read" ? [] : [el("pre", "args", JSON.stringify(item.args ?? {}, null, 2))];
-    body.replaceChildren(...head, ...(pre ? [pre] : []));
-  }
-  syncToolImages(body, item);
-  const out = toolOutput(body, item);
-  let pre = body.querySelector(".term");
-  if (!pre) pre = body.appendChild(el("pre", "term"));
-  if (pre.textContent !== out) pre.textContent = out;
-  pre.hidden = out === "";
-  syncFullButton(body, item);
-  hostSlot("toolCard", [n, item, body], body);
-}
-App.itemType("tool", { make: makeFoldCard, fill: fillTool });
-// A clipped tool output (the server keeps its last 8000 characters: item.truncated) loads in full from the result's
-// entry (GET /api/sessions/:id/entry/<resultEntryId>, masked, at most 1 MiB) on "Show full output". The text is kept on
-// the card's body, so the state's ticks do not put the clipped one back.
-function toolOutput(body, item) {
-  const full = body.__full && body.__full.id === item.resultEntryId ? body.__full : null;
-  if (full) return full.cut ? `${full.text}\n${t("tool.fullCut")}` : full.text;
-  return item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" || item.images > 0 ? "" : t("tool.noOutput"));
-}
-// The images a tool returned (Stage 2.5m; item.images, GET /api/sessions/:id/image/<resultEntryId>/<n>): thumbnails
-// above the output (PiaynLib.toolImages), each opening the full image; rebuilt only when the result or the language changes.
-function syncToolImages(body, item) {
-  const sig = item.images > 0 && typeof item.resultEntryId === "number" ? `${current}:${item.resultEntryId}:${item.images}:${I18N.locale()}` : "";
-  let row = body.querySelector(":scope > .tool-images");
-  if (body.__imgs === sig && (!sig || row)) return;
-  body.__imgs = sig;
-  if (row) row.remove();
-  row = sig ? toolImages(document, current, item) : null;
-  if (!row) return;
-  const pre = body.querySelector(":scope > .term");
-  if (pre) pre.before(row); else body.append(row);
-}
-function syncFullButton(body, item) {
-  const can = !!item.truncated && typeof item.resultEntryId === "number" && !(body.__full && body.__full.id === item.resultEntryId);
-  let b = body.querySelector(":scope > .tool-full");
-  if (!can) { if (b) b.remove(); return; }
-  // above the output: what is missing is its start
-  if (!b) { b = el("button", "tool-full"); b.type = "button"; }
-  const pre = body.querySelector(":scope > .term");
-  if (pre && b.nextSibling !== pre) pre.before(b); else if (!pre && !b.isConnected) body.append(b);
-  b.dataset.entry = String(item.resultEntryId);
-  b.textContent = t("tool.showFull");
-}
-async function showFullOutput(b) {
-  const card = b.closest("details.tool"), body = b.closest(".tool-body"), sid = current, id = Number(b.dataset.entry);
-  if (!card || !body || !sid || b.disabled) return;
-  b.disabled = true;
-  try {
-    const r = await api(`/api/sessions/${sid}/entry/${id}`);
-    if (current !== sid || !body.isConnected) return;
-    body.__full = { id, text: String(r.text ?? ""), cut: !!r.truncated };
-    fillTool(card, card.__item);
-  } catch (err) {
-    notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
-  } finally { b.disabled = false; }
-}
-// Code mode card (a script): the highlighted script (the markdown code block: copy button, fold over 40 lines), the
-// script's tool calls (one row each, keyed by call id and updated in place: status, verb, target, duration, an error
-// badge with the text, a running bash call's output tail), then the script's output.
-/** Rows the server keeps before the gap when a script made over 256 calls (codemode.ts MAX_CALL_ROWS, first 50). */
-const CALL_ROWS_HEAD = 50;
-function fillScript(body, item) {
-  const code = typeof (item.args && item.args.code) === "string" ? item.args.code : "";
-  const sig = I18N.locale() + code + (item.status === "pending" ? "\u0000open" : "");
-  let block = body.querySelector(":scope > .codeblock");
-  if (body.__args !== sig) {
-    body.__args = sig;
-    const nb = codeBlock(document, "js", code, item.status === "pending");
-    nb.classList.add("script");
-    nb.querySelector(".cb-lang").textContent = t("tool.script");
-    if (block) { carryFold(block, nb); block.replaceWith(nb); } else body.prepend(nb);
-    block = nb;
-  }
-  const calls = Array.isArray(item.calls) ? item.calls : [];
-  let list = body.querySelector(":scope > .calls");
-  if (!list) { list = el("ol", "calls"); block.after(list); }
-  list.hidden = !calls.length;
-  list.setAttribute("aria-label", t("tool.callsLabel", { n: calls.length }));
-  const loc = I18N.locale();
-  // Over 256 calls the server keeps the first CALL_ROWS_HEAD rows and the last ones (codemode.ts codemodeCalls): the
-  // "N more calls not shown" line sits in the gap, where the missing calls were.
-  const dropped = Number(item.callsDropped) || 0;
-  const rows = dropped ? [...calls.slice(0, CALL_ROWS_HEAD), { gap: dropped }, ...calls.slice(CALL_ROWS_HEAD)] : calls;
-  const fillRow = (li, c) => { if (c.gap) li.textContent = t("tool.callsDropped", { count: c.gap }); else fillCall(li, c); };
-  reconcile(list, rows.map((c) => (c.gap ? "gap" : `c:${c.id}`)), rows, rows.map((c) => loc + JSON.stringify(c)), (c) => { const li = el("li", c.gap ? "calls-more" : "call"); fillRow(li, c); return li; }, fillRow);
-  const out = toolOutput(body, item);
-  let pre = body.querySelector(":scope > .term");
-  if (!pre) { pre = el("pre", "term"); body.append(pre); }
-  pre.setAttribute("aria-label", t("tool.output"));
-  if (pre.textContent !== out) pre.textContent = out;
-  pre.hidden = out === "";
-  syncFullButton(body, item);
-}
-function fillCall(li, c) {
-  const tool = TOOL[c.name];
-  const verb = tool ? t(tool.verb) : c.name || t("tool.verb.generic");
-  const status = CALL_STATUS[c.status] ? c.status : "pending";
-  li.dataset.status = status;
-  const word = status === "error" ? t("tool.badge.error") : t(`tool.call.${status}`);
-  const row = el("div", "call-row");
-  const target = el("code", "target", c.target || "");
-  // a read / write / edit call opens its whole path (codemode.ts callPath; the target may be cut), at a read's offset
-  if (PATH_TOOLS.has(c.name) && typeof c.path === "string" && c.path) markPath(target, c.line > 1 ? `${c.path}:${c.line}` : c.path);
-  row.append(icon(CALL_STATUS[status], "cst"), icon(tool ? tool.icon : "wrench", "cti"), el("span", "verb", verb), target);
-  const d = fmtDuration(c.durationMs);
-  if (d) row.append(el("span", "dur", d));
-  if (status === "error" || status === "cancelled") row.append(el("span", `badge badge-${status === "error" ? "danger" : "muted"}`, word));
-  li.title = `${verb} ${c.target || ""} · ${word}${c.error ? `\n${c.error}` : ""}`;
-  const kids = [row];
-  if (c.error) {
-    // a short one-line error is shown as is; a longer one folds behind its first line
-    const first = c.error.split("\n")[0];
-    if (first === c.error && c.error.length <= 80) kids.push(el("div", "call-err", c.error));
-    else {
-      const det = el("details", "call-err");
-      det.append(el("summary", "", first), el("pre", "", c.error));
-      kids.push(det);
-    }
-  }
-  // (the server keeps a running call's last 2000 characters: truncated; no full one exists to load)
-  if (status === "running" && c.output && c.truncated) kids.push(el("div", "call-cut", t("tool.callCut")));
-  if (status === "running" && c.output) kids.push(el("pre", "term mini", c.output));
-  // an open error stays open across updates of the row
-  const wasOpen = li.querySelector(".call-err") && li.querySelector(".call-err").open;
-  li.replaceChildren(...kids);
-  if (wasOpen && li.querySelector(".call-err")) li.querySelector(".call-err").open = true;
-}
-const diffView = (hunks) => diffDom(document, hunks); // (lib.js: also ```diff fences in answers)
+const groupChoice = { get: (k) => bridgeCall("groupChoiceGet", k), set: (k, open) => bridgeCall("groupChoiceSet", k, open) };
+const groupWhole = { has: (k) => !!bridgeCall("groupWholeHas", k) };
+function showGroup() {} // (a group shows its choice: React draws it from groupChoice)
+function showGroupWhole(n, focus) { bridgeCall("groupShowWhole", n.dataset.key, focus); }
+function showFullOutput(b) { return typeof b.__load === "function" ? b.__load() : Promise.resolve(); }
 
 // The log's end (stick, Jump to latest, a landing scroll) and its earlier pages: web/features/transcript (Stage 8.6d)
 function syncJump() { bridgeCall("syncJump"); }

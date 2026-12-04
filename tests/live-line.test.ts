@@ -9,7 +9,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -147,14 +147,13 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(hookFns(app, "sessionOpen")).toContain("() => { liveSeen = undefined; syncLiveTimer(); }");
   });
   test("the compaction note: the summary folded in a <details>", () => {
-    const f = fnBody(app, "fillNote");
-    expect(f).toContain('el("details", "summary")');
+    const f = itemsSource(); // (Stage 8.6e: React, web/features/transcript/items.tsx; tests/web-items.test.tsx)
+    expect(f).toContain('<details className="summary">');
     expect(f).toContain('t("note.compaction_summary")');
     expect(css).toContain(".note .summary-text{");
     // the summary scroll box takes keyboard focus
-    expect(f).toContain("body.tabIndex = 0");
-    expect(f).toContain('body.setAttribute("role", "region")');
-    expect(f).toContain('body.setAttribute("aria-label", t("note.compaction_summary"))');
+    expect(f).toContain('tabIndex={0} role="region"');
+    expect(f).toContain('<Folded label={t("note.compaction_summary")} text={item.summary} cls="summary-text" />'); // (its label is the box's aria-label)
     // the countdown and the elapsed time are told apart
     expect(css).toContain(".thinking .live-wait:not([hidden]) + .live-time:not([hidden])::before{");
     expect(css).toContain(".thinking .live-why{");

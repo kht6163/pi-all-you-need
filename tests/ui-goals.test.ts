@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, libSource, loadLib, missingKeys } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, itemsSource, libSource, loadLib, missingKeys } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -56,8 +56,7 @@ describe("goals in the page", () => {
     expect(app).toContain('\nApp.command("until", async (arg, sid) => {\n');
     expect(app).toContain('if (!String(arg ?? "").trim()) { bridgeCall("editGoal", sid); return; }');
     // a check note's output is folded like a compaction's summary
-    expect(app).toContain('if (item.type === "note" && typeof item.output === "string" && item.output) {');
-    expect(app).toContain('el("div", "summary-text check-output", item.output)');
+    expect(itemsSource()).toContain('else if (note && typeof item.output === "string" && item.output) body = <><div>{shown}</div><Folded label={t("note.goal_output")} text={item.output} cls="summary-text check-output" /></>;'); // (Stage 8.6e: React)
     expect(css).toContain(".goal-chip-text{");
     expect(css).toContain(".progress-chip-goal[data-goal=checking]");
     expect(css).not.toContain(".goal-chip{");

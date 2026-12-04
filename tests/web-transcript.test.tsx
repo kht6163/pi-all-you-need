@@ -84,7 +84,7 @@ describe("keyed rows (rows.tsx)", () => {
       views++;
       return <p ref={rowRef} data-key={rowKey} className="v">{item.text}</p>;
     }
-    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rowsOf(list), island: I, views: (t: string) => (t === "v" ? V : undefined) });
+    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rowsOf(list), island: I, views: (it: any) => (it?.type === "v" ? V : undefined) });
     const r = render(draw([["a", { type: "x" }], ["b", { type: "v", text: "B" }], ["c", { type: "x" }]]), { container: document.createElement("div") });
     expect([keysIn(col), views]).toEqual([["a", "b", "c"], 1]);
     r.rerender(draw([["c", { type: "x" }], ["a", { type: "x" }], ["b", { type: "v", text: "B" }], ["d", { type: "v", text: "D" }]]));
@@ -132,24 +132,25 @@ describe("the log's rows (Transcript.tsx)", () => {
     (globalThis as any).PiaynBridge = { legacy: {
       makeItem: (item: any, key: string) => { made.push(key); const n = document.createElement("div"); n.className = `it-${item.type}`; return n; },
       fillItem: (n: HTMLElement) => { filled.push(n.dataset.key!); },
+      itemTypeKnown: () => true,
     } };
     const S = stores().session;
     render(createElement(T.TranscriptHost, { col }), { container: document.createElement("div") });
-    const state = { items: [{ type: "user", text: "a" }, { type: "assistant", text: "b" }] };
+    const state = { items: [{ type: "x", text: "a" }, { type: "y", text: "b" }] }; // (vanilla types: islands)
     act(() => { S.setState({ sid: "1" }); });
     let seen: (string | undefined)[] = [];
     act(() => { drawNow(() => S.setState({ drawn: state })); seen = keysIn(col); });
-    expect(seen).toEqual(["s/0:user", "s/1:assistant"]);
+    expect(seen).toEqual(["s/0:x", "s/1:y"]);
     const first = col.firstElementChild;
     act(() => { drawNow(() => {}); });
-    expect([made, filled, col.firstElementChild === first, transcriptStore.getState().rev > 0]).toEqual([["s/0:user", "s/1:assistant"], [], true, true]);
-    act(() => { drawNow(() => S.setState({ drawn: { items: [state.items[0], { type: "assistant", text: "b2" }] } })); });
-    expect(filled).toEqual(["s/1:assistant"]);
+    expect([made, filled, col.firstElementChild === first, transcriptStore.getState().rev > 0]).toEqual([["s/0:x", "s/1:y"], [], true, true]);
+    act(() => { drawNow(() => S.setState({ drawn: { items: [state.items[0], { type: "y", text: "b2" }] } })); });
+    expect(filled).toEqual(["s/1:y"]);
     // another session: the old nodes go, the new one draws its own
     act(() => { S.setState({ sid: "2", drawn: null }); });
     expect(col.children.length).toBe(0);
     act(() => { drawNow(() => S.setState({ drawn: state })); });
-    expect([keysIn(col), col.firstElementChild === first]).toEqual([["s/0:user", "s/1:assistant"], false]);
+    expect([keysIn(col), col.firstElementChild === first]).toEqual([["s/0:x", "s/1:y"], false]);
     act(() => { S.setState({ sid: null, drawn: null }); });
     log.remove();
   });

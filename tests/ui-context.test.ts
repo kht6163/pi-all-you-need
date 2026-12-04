@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, overlayNames, overlayRegs, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, overlayNames, overlayRegs, withLocale, itemsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -101,8 +101,8 @@ describe("the session's context in the UI", () => {
     // Stop shows during a compaction of an idle session too (it is not busy)
     expect(fnBody(app, "render")).toContain("const take = () => SESSION.take(state, !!cached);"); // (Stage 8.6a: take sets compacting, tests/web-session.test.ts)
     expect(fnBody(app, "syncComposer")).toContain('$("stop").hidden = !(busy || compacting);');
-    const fill = fnBody(app, "fillNote");
-    expect(fill).toContain('el("div", "handoff", item.handoff)'); // textContent, never HTML
+    const fill = itemsSource(); // (Stage 8.6e: the note is React — text, never HTML)
+    expect(fill).toContain('<div className="handoff">{item.handoff}</div>');
     expect(fill).not.toMatch(/innerHTML/);
   });
 

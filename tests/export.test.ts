@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, itemsSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -160,12 +160,10 @@ describe("UI wiring (source checks)", () => {
   });
 
   test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {
-    const ans = fnBody(app, "fillAnswer");
-    for (const s of ['el("div", "md")', "fillMarkdown(body, item.text, current)", "n.__text = item.text", '"ans-copy"', 'if (item.live) { if (bar) bar.remove(); return; }']) expect(ans).toContain(s);
-    expect(app).toContain('const ok = await copyText(a.closest(".msg-assistant").__text || "");');
-    const th = fnBody(app, "fillThinking");
-    for (const s of ["if (!n.dataset.user) n.open = thinkingShown(item.open, foldActivity)", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(th).toContain(s);
-    expect(app).toContain('\nApp.itemType("thinking", { make: makeFoldCard, fill: fillThinking });\n'); // a <details> like a tool card (Stage 3.0n)
+    // (Stage 8.6e) the answer and thinking are React (web/features/transcript/items.tsx; tests/web-items.test.tsx)
+    const items = itemsSource();
+    for (const s of ['<div className="md" ref={md} />', "__text: item.text", '"ans-copy"', "(legacy().copyText as (s: string) => Promise<boolean>)(item.text || \"\")"]) expect(items).toContain(s);
+    for (const s of ["const open = choice ?? L().thinkingShown(item.open, foldActivity());", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(items).toContain(s);
     // (Stage 8.6d) a thinking item's open (thinkingOpen), stick and Jump to latest: web/features/transcript
     // (tests/web-transcript.test.tsx "live rows", "following the end")
     expect(fnBody(app, "setShowThinking")).toContain('localStorage.setItem("piayn.showThinking"');

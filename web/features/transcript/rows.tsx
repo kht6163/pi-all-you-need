@@ -50,10 +50,10 @@ const ViewRow = memo(function ViewRow({ rowKey, item, view, ctx }: { rowKey: str
 }, (a, b) => a.sig === b.sig && a.ctx === b.ctx && a.rowKey === b.rowKey && a.view === b.view);
 
 /**
- * The rows of `rows` in `container`, in their order. `views(type)`: a type's React view (none: a DOM island through
+ * The rows of `rows` in `container`, in their order. `views(item)`: its React view (none: a DOM island through
  * `island`). The React rows go into `container` through a portal (the log's root is #col itself; #hist is elsewhere).
  */
-export function KeyedRows({ container, rows, island, views }: { container: Element; rows: readonly Row[]; island: Island; views: (type: string) => RowView | undefined }): ReactNode {
+export function KeyedRows({ container, rows, island, views }: { container: Element; rows: readonly Row[]; island: Island; views: (item: any) => RowView | undefined }): ReactNode {
   const ctx = useRef<Ctx | null>(null);
   if (!ctx.current || ctx.current.container !== container) ctx.current = { container, nodes: new Map(), islands: new Set(), island };
   const c = ctx.current;
@@ -74,7 +74,7 @@ export function KeyedRows({ container, rows, island, views }: { container: Eleme
   // gone (another session, no session): its island nodes go with it
   useLayoutEffect(() => () => { for (const n of c.islands) if (n.parentNode === container) n.remove(); c.islands.clear(); c.nodes.clear(); }, [c, container]);
   return createPortal(rows.map((r) => {
-    const v = views(r.item?.type);
+    const v = views(r.item);
     return v
       ? createElement(ViewRow, { key: r.key, rowKey: r.key, item: r.item, sig: r.sig, view: v, ctx: c })
       : createElement(IslandRow, { key: r.key, rowKey: r.key, item: r.item, sig: r.sig, ctx: c });
