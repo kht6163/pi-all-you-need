@@ -47,10 +47,28 @@ export const STATE_CALL = /\b(?:registerState|sessionState\.register)/;
 export const SECTION_CALL = /\bprompt\.register/;
 export const GUARD_CALL = /\btoolGuards\.register/;
 
-/** Every registry's numbers in use (the UI's from the served app.js `app`). */
+/**
+ * (Stage 8.5b, D422) The React features' registrations on the vanilla hub's hooks and slots (web/features/**: one line
+ * each, `hook("<name>", N,`, `entry("<name>", N,`, `contribute("<name>", { order: N`), comment lines left out: they
+ * share the hooks' numbering with app.js's App.on lines (one list while the bridge lives, design 8.5 §3.5).
+ */
+export function webRegs(): { hook: string; order: number; who: string }[] {
+  const dir = join(ROOT, "web", "features"), out: { hook: string; order: number; who: string }[] = [];
+  const re = /\b(?:hook|entry)\("(\w+)", (\d+),|\bcontribute\("(\w+)", \{ order: (\d+)/g;
+  for (const f of (readdirSync(dir, { recursive: true }) as string[]).filter((x) => /\.tsx?$/.test(x)).sort()) {
+    for (const l of readFileSync(join(dir, f), "utf8").split("\n")) {
+      if (/^\s*(\/\/|\/\*|\*)/.test(l)) continue;
+      for (const m of l.matchAll(re)) out.push({ hook: m[1] ?? m[3]!, order: Number(m[2] ?? m[4]), who: `web/features/${f}` });
+    }
+  }
+  return out;
+}
+
+/** Every registry's numbers in use (the UI's from the served app.js `app` and, since Stage 8.5b, web/features). */
 export function orderTables(app = appSource()): OrderTable[] {
   const out: OrderTable[] = [];
-  for (const h of declaredHooks(app)) out.push({ registry: `hook ${h}`, kind: "order", used: sorted(hooks(app, h).map((x) => ({ order: x.order, who: x.fn }))) });
+  const web = webRegs();
+  for (const h of declaredHooks(app)) out.push({ registry: `hook ${h}`, kind: "order", used: sorted([...hooks(app, h).map((x) => ({ order: x.order, who: x.fn })), ...web.filter((w) => w.hook === h).map((w) => ({ order: w.order, who: w.who }))]) });
   const occasions = new Map<string, OrderUse[]>();
   for (const r of overlayRegs(app)) for (const [occ, n] of Object.entries(r.closeOn)) {
     if (!occasions.has(occ)) occasions.set(occ, []);

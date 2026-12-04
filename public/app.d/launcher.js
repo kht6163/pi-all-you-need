@@ -24,9 +24,7 @@ const currentRow = () => knownSessions().find((s) => s.id === current) || { id: 
  * The order with an empty query is the registration order (rankLauncher keeps it among equal ranks).
  */
 function launcherItems() {
-  const items = [];
-  App.emit("launcher", { add: (item) => items.push(item), act: (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more }) });
-  return items;
+  return window.PiaynLib.collectEntries(App.emit, "launcher"); // (Stage 8.5b, D422: the entries as descriptions, vanilla and React's entry() in one order)
 }
 /** The sessions of the lists this tab has, each once: the active list (newest first), the projects' own lists (older ones), the archived last. */
 function launcherSessions(L) {

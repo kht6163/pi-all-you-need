@@ -6,6 +6,7 @@
 // closes it. What the vanilla page calls through bridgeCall (app.d/file-paths.js): filesOpen, filesClose (panels.js's
 // panels put back, window.__piayn).
 import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
@@ -43,9 +44,9 @@ if (lent().on) {
   hook("sessionOpen", 65, filesSessionOpen);
   hook("sessionClose", 155, filesSessionClose);
   hook("sessionForget", 50, filesSessionForget);
-  hook("launcher", 45, (L: Launcher) => { if (cur()) L.act(t("files.open"), "folder", () => { lent().leaveSettings?.(); openFiles(); }, { keys: "Alt E", keywords: "files tree browse go to file" }); });
-  hook("sessionMenu", 55, (menu: Menu, s: { id: string }) => menu.item({ act: "files", icon: "folder", label: "files.open", hidden: s.id !== cur(), run: () => openFiles() })); // (the open session's folder)
-  hook("headMenu", 17, (menu: Menu, p: { id: string }) => menu.item({ act: "files", icon: "folder", label: "files.open", hidden: !cur() || lent().currentProjectId?.() !== p.id, run: () => openFiles() })); // (when the open session is in this project)
+  entry("launcher", 45, (L: Launcher) => { if (cur()) L.act(t("files.open"), "folder", () => { lent().leaveSettings?.(); openFiles(); }, { keys: "Alt E", keywords: "files tree browse go to file" }); });
+  entry("sessionMenu", 55, (menu: Menu, s: { id: string }) => menu.item({ act: "files", icon: "folder", label: "files.open", hidden: s.id !== cur(), run: () => openFiles() })); // (the open session's folder)
+  entry("headMenu", 17, (menu: Menu, p: { id: string }) => menu.item({ act: "files", icon: "folder", label: "files.open", hidden: !cur() || lent().currentProjectId?.() !== p.id, run: () => openFiles() })); // (when the open session is in this project)
   overlay("files", () => closeFiles(false), { login: 65, settings: 30, "open:settings": 40 });
   // Alt+E (lib filesShortcut): opens the tile, or closes it when open; nothing behind a modal or the folder picker
   addEventListener("keydown", (e) => {

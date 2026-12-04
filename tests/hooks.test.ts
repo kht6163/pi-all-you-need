@@ -169,7 +169,8 @@ describe("app.js registrations", () => {
   });
 
   test("launcher (Stage 3.0o): launcherItems only emits; the entries run in the old list's order", () => {
-    expect(fnBody(app, "launcherItems")).toContain('App.emit("launcher", { add: (item) => items.push(item), act: (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more }) });');
+    // (Stage 8.5b, D422: lib collectEntries builds them, vanilla and React entry() in one order: tests/web-entries.test.tsx)
+    expect(fnBody(app, "launcherItems")).toContain('return window.PiaynLib.collectEntries(App.emit, "launcher");');
     // (each as a piece of its handler; the open session's ones only with a session open)
     const fns = hookFns(app, "launcher");
     const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")', 'if (current) L.act(t("menu.export")',
@@ -201,7 +202,7 @@ describe("app.js registrations", () => {
     expect(click.indexOf("closeMenu(")).toBeLessThan(click.indexOf("r.run(s, row)"));
     const hclick = between(app, '$("project-head-menu").addEventListener("click"', "\n});\n");
     expect(hclick.indexOf("closeHeadMenu(true);")).toBeLessThan(hclick.indexOf("r.run(p)"));
-    expect(fnBody(app, "fillMenu")).toContain('if (runs.has(act)) throw new Error(`${hook}: ${act} twice`);');
+    expect(fnBody(app, "fillMenu")).toContain("for (const e of window.PiaynLib.collectEntries(App.emit, hook, arg)) {"); // (Stage 8.5b: an act twice throws there, tests/web-entries.test.tsx)
   });
 
   test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {

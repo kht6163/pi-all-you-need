@@ -5,6 +5,7 @@
 // (hook settingsTab 26) and the launcher (86).
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -36,6 +37,6 @@ function cuCard(tab: string): void {
 if (legacy().on) {
   hook("deleteConfirm", 6, cleanupDeleteLines);
   hook("settingsTab", 26, cuCard);
-  hook("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { (legacy().leaveSettings as () => void)?.(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space" }));
+  entry("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { (legacy().leaveSettings as () => void)?.(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space" }));
   overlay("cleanup", () => closeCleanup(), { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 });
 }

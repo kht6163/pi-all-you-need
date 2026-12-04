@@ -7,6 +7,7 @@
 // "branchState").
 import { createElement } from "react";
 import { hook, overlay, provide } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -20,11 +21,11 @@ provide("branchState", branchState);
 type Menu = { item: (o: object) => void };
 const lent = () => legacy() as { command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void };
 if (legacy().on) {
-  hook("launcher", 65, (l: { act: (label: string, icon: string, run: () => void) => void }) => { if (pickable()) l.act(t("branch.menu"), "git-branch", () => openBranchPicker()); });
+  entry("launcher", 65, (l: { act: (label: string, icon: string, run: () => void) => void }) => { if (pickable()) l.act(t("branch.menu"), "git-branch", () => openBranchPicker()); });
   // the open session's, while it shows a branch
-  hook("sessionMenu", 65, (menu: Menu, s: { id: string }) => menu.item({ act: "branch", icon: "git-branch", label: "branch.menu", hidden: s.id !== L().currentSession?.() || !pickable(), run: () => openBranchPicker() }));
+  entry("sessionMenu", 65, (menu: Menu, s: { id: string }) => menu.item({ act: "branch", icon: "git-branch", label: "branch.menu", hidden: s.id !== L().currentSession?.() || !pickable(), run: () => openBranchPicker() }));
   // the project folder's: the open session works in it (no worktree)
-  hook("headMenu", 15, (menu: Menu, p: { id: string }) => menu.item({ act: "branch", icon: "git-branch", label: "branch.menu", hidden: !pickable() || L().currentProjectId?.() !== p.id || !!L().openInWorktree?.(), run: () => openBranchPicker() }));
+  entry("headMenu", 15, (menu: Menu, p: { id: string }) => menu.item({ act: "branch", icon: "git-branch", label: "branch.menu", hidden: !pickable() || L().currentProjectId?.() !== p.id || !!L().openInWorktree?.(), run: () => openBranchPicker() }));
   hook("sessionOpen", 45, () => closeBranchPicker());
   hook("sessionClose", 65, () => closeBranchPicker());
   overlay("branch-picker", () => closeBranchPicker(), { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 });

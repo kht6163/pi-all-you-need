@@ -9,6 +9,7 @@
 // name) from the state. app.d/teams.js draws the team's own parts (message cards, the relay bar).
 import { createElement } from "react";
 import { hook, mount, mountNow, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -110,7 +111,7 @@ if (V().on) {
   // (the entries name what the list holds: subagents, a team, or both, Stage 3.3g)
   const menuText = () => t(saTitleKey() === "sa.list" ? "sa.menu" : saTitleKey());
   const menuIcon = () => saIcon(saTitleKey() !== "sa.list");
-  hook("launcher", 69, (Lr: { act: (label: string, icon: string, run: () => void) => void }) => { if (hasSubagents()) Lr.act(menuText(), menuIcon(), () => openSubagents()); });
-  hook("sessionMenu", 69, (menu: { item: (o: object) => void }, s: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: s.id !== V().currentSession?.() || !hasSubagents(), run: () => openSubagents() }));
-  hook("headMenu", 19, (menu: { item: (o: object) => void }, p: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: !hasSubagents() || V().currentProjectId?.() !== p.id, run: () => openSubagents() }));
+  entry("launcher", 69, (Lr: { act: (label: string, icon: string, run: () => void) => void }) => { if (hasSubagents()) Lr.act(menuText(), menuIcon(), () => openSubagents()); });
+  entry("sessionMenu", 69, (menu: { item: (o: object) => void }, s: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: s.id !== V().currentSession?.() || !hasSubagents(), run: () => openSubagents() }));
+  entry("headMenu", 19, (menu: { item: (o: object) => void }, p: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: !hasSubagents() || V().currentProjectId?.() !== p.id, run: () => openSubagents() }));
 }

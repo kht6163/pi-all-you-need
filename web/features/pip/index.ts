@@ -10,6 +10,7 @@
 // occasions, "/pip", Alt+A, the load's route check and old keys (their orders as before). The panel (Panel.tsx,
 // ModelMenu.tsx) and its actions (actions.ts, geo.ts) are lazy chunks, fetched on the first open.
 import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { PipButton, PipHost } from "./Host.tsx";
@@ -65,10 +66,10 @@ if (V().on) {
   hook("sessionOpen", 34, P.notAPage);
   hook("sessionForget", 54, P.forget); // PiP deleted here (its attachments too)
   hook("sessionForget", 83, (id: string) => { void P.actions().then((a) => a.quotesForget(id)); }); // (Stage 5.6n) a deleted session's quotes leave PiP's list
-  hook("launcher", 46, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => {
+  entry("launcher", 46, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => {
     if (P.pipStore.getState().now.enabled) L.act(t("pip.title"), "message", () => { V().leaveSettings?.(); void P.openPip(); }, { keys: "Alt A", keywords: "pip assistant pocket ask" });
   });
-  hook("sessionMenu", 56, (menu: { item: (o: object) => void }) => menu.item({ act: "pip", icon: "message", label: "pip.askAbout", hidden: !P.pipStore.getState().now.enabled, run: (s: { id: string }) => { void P.actions().then((a) => a.askAbout(s)); } }));
+  entry("sessionMenu", 56, (menu: { item: (o: object) => void }) => menu.item({ act: "pip", icon: "message", label: "pip.askAbout", hidden: !P.pipStore.getState().now.enabled, run: (s: { id: string }) => { void P.actions().then((a) => a.askAbout(s)); } }));
   hook("userCard", 54, P.userCard);
   V().command?.("pip", (arg: string) => P.command(arg));
   addEventListener("keydown", P.shortcut);

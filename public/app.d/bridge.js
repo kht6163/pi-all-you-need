@@ -64,7 +64,9 @@ window.PiaynBridge = (() => {
     fillMarkdown: (n, text, sid) => fillMarkdown(n, text, sid), desktop: () => desktop(),
     // (Stage 8.4c) the subagents' cards, area and parent line: the session menu at a button (a rowless one), the open
     // session's row, a child's own title in the header, a team's Continue
-    openMenu: (s, btn) => openMenu(s, btn), currentRow: () => currentRow(), teamResume: (b) => teamResume(b),
+    openMenu: (s, btn, at) => openMenu(s, btn, at), currentRow: () => currentRow(), teamResume: (b) => teamResume(b),
+    // (Stage 8.5b, D422) web/core/menus.ts open: the project header's menu; web/core/host-slot.tsx: a hook's vanilla handlers
+    openHeadMenu: (p, btn) => openHeadMenu(p, btn), handlers: (name) => App.handlers(name),
     setOwnTitle: (id, raw) => { LIST.setTitle(id, rawTitle(raw)); syncHeader(); },
     // (Stage 8.3g) the branch picker: app.d/branch.js's view of the open session and the session lists after a switch
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,

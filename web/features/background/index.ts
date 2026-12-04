@@ -8,6 +8,7 @@
 import { createElement } from "react";
 import { api } from "../../core/api.ts";
 import { hook, mount, mountNow, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -173,7 +174,7 @@ if (lent().on) {
   hook("sessionClose", 173, bgClosed);
   hook("sessionRow", 23, (s: { id: string }, line: HTMLElement) => { const k = bg.getState().counts[s.id]; if (k && k > 0) line.append(bgMark(k)); });
   hook("extCard", 13, bgLimitCard);
-  hook("launcher", 73, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("bg.menu"), "terminal", () => { lent().leaveSettings?.(); openBg(L().currentSession?.() ? "session" : "all"); }, { keywords: "background tasks running now dev server" }));
+  entry("launcher", 73, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("bg.menu"), "terminal", () => { lent().leaveSettings?.(); openBg(L().currentSession?.() ? "session" : "all"); }, { keywords: "background tasks running now dev server" }));
   sse("background", onBgEvent, 153, "both"); // a session's running tasks changed (Stage 3.9v)
   sse("open", () => { void bgLoadCounts(); const p = panel.getState(); if (p.open && p.selected && p.sid === L().currentSession?.()) void bgLoadOutput(); }, 173, "both"); // (events may have been missed)
   sse("bg-output", onBgOutput, 163, "session"); // a running task printed (Stage 3.9v)

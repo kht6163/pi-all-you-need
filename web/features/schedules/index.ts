@@ -5,6 +5,7 @@
 // vanilla page calls by name: openSchedules (app.d/incoming.js, window.__piayn), noteServerClock (app.js's lists).
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -34,8 +35,8 @@ if (lent().on) {
   hook("state", 150, syncSchedules);
   hook("sessionOpen", 190, hideChip);
   hook("sessionClose", 150, hideChip);
-  hook("sessionMenu", 110, (menu: { item: (o: object) => void }) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s: { id: string }) => openSchedules(String(s.id)) }));
-  hook("launcher", 113, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => {
+  entry("sessionMenu", 110, (menu: { item: (o: object) => void }) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s: { id: string }) => openSchedules(String(s.id)) }));
+  entry("launcher", 113, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => {
     const cur = lent().currentSession?.();
     if (cur) L.act(t("sched.launcher"), "clock", () => { lent().leaveSettings?.(); void openSchedules(cur); }, { keywords: "schedule scheduled messages later repeat pause resume" });
   });

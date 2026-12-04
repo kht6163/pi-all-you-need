@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extensions } from "../src/features/extensions.ts";
 import { ROOT } from "./helpers/env.ts";
-import { declaredHooks, freeBands, freeOrders, GUARD_CALL, orderTables, ordersReport, ranges, RETIRED, searchEnd, SECTION_CALL, serverCallCount, STATE_CALL } from "./helpers/orders.ts";
+import { declaredHooks, webRegs, freeBands, freeOrders, GUARD_CALL, orderTables, ordersReport, ranges, RETIRED, searchEnd, SECTION_CALL, serverCallCount, STATE_CALL } from "./helpers/orders.ts";
 import { appSource, HOOK_LINE, loadLib, overlayRegs, sseAttached } from "./helpers/source.ts";
 
 const app = appSource();
@@ -17,11 +17,14 @@ const table = (name: string) => tables.find((t) => t.registry === name)!;
 const nums = (name: string) => table(name).used.map((u) => u.order);
 
 describe("bun run orders (Stage 5.1d)", () => {
-  test("UI hooks: every App.on line, with the numbers lib.js hookRegistry runs them by", () => {
+  test("UI hooks: every App.on line and (Stage 8.5b) every React hook / entry line on a hub hook, with the numbers lib.js hookRegistry runs them by", () => {
     const declared = declaredHooks(app);
     const h = loadLib().hookRegistry(declared);
     let lines = 0;
     for (const m of app.matchAll(HOOK_LINE)) { h.on(m[1], () => {}, Number(m[3])); lines++; }
+    const web = webRegs().filter((w) => declared.includes(w.hook));
+    for (const w of web) { h.on(w.hook, () => {}, w.order); lines++; }
+    expect(web.filter((w) => w.hook === "sessionMenu").length).toBeGreaterThanOrEqual(7); // (the React features' menu entries: entry(...))
     expect(declared.reduce((n, d) => n + table(`hook ${d}`).used.length, 0)).toBe(lines);
     for (const d of declared) expect([d, nums(`hook ${d}`)]).toEqual([d, h.orders(d)]);
     expect(nums("hook relocalize")).toEqual(expect.arrayContaining([10, 291, 301])); // (a few known ones)

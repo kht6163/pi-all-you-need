@@ -10,6 +10,7 @@
 // (the count); relocalize 292 / 295 gone (useT). openBoard and openRunning provided (window.__piayn, app.d/subagents.js).
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -39,10 +40,10 @@ if (V().on) {
   sse("sessions", onBoardActivity, 135); // (Stage 3.8i)
   sse("open", onBoardActivity, 145);
   hook("sessionRow", 22, () => syncCount()); // (the list drawn again: the rows it counts)
-  hook("launcher", 72, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("rn.menu"), "activity", () => { V().leaveSettings?.(); openRunning(); }, { keywords: "running now at work busy stop scheduled schedules timeline" }));
-  hook("launcher", 85, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("sb.menu"), "sparkle", () => { V().leaveSettings?.(); openBoard(); }, { keys: "Alt B", keywords: "subagents board all sessions" }));
+  entry("launcher", 72, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("rn.menu"), "activity", () => { V().leaveSettings?.(); openRunning(); }, { keywords: "running now at work busy stop scheduled schedules timeline" }));
+  entry("launcher", 85, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("sb.menu"), "sparkle", () => { V().leaveSettings?.(); openBoard(); }, { keys: "Alt B", keywords: "subagents board all sessions" }));
   // the open session's menu, while it has subagents or is one
-  hook("sessionMenu", 85, (menu: { item: (o: object) => void }, s: { id: string }) => {
+  entry("sessionMenu", 85, (menu: { item: (o: object) => void }, s: { id: string }) => {
     const st = V().lastState?.();
     menu.item({ act: "subagents-board", icon: "sparkle", label: "sb.menu", hidden: s.id !== V().currentSession?.() || !(L().subagentList(st).length || L().subagentParent(st)), run: () => openBoard() });
   });

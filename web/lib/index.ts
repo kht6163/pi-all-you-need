@@ -18,6 +18,7 @@ import { install as designSystem } from "./design-system";
 import { install as design } from "./design";
 import { install as deviceCache } from "./device-cache";
 import { install as endpoints } from "./endpoints";
+import { install as entries } from "./entries";
 import { install as extensions } from "./extensions";
 import { install as files } from "./files";
 import { install as held } from "./held";
@@ -68,6 +69,7 @@ const FEATURES: ((root: any) => void)[] = [
   design,
   deviceCache,
   endpoints,
+  entries,
   extensions,
   files,
   held,

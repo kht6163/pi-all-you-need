@@ -7,6 +7,7 @@
 // sessionClose 168, the overlay's occasions. The upload icon is in index.html's sprite.
 import { createElement } from "react";
 import { hook, overlay, provide, sse } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -98,8 +99,8 @@ provide("pushFromExtList", pushFromExtList);
 provide("push", { get on() { return sw.on; }, set on(v: boolean | null) { sw.on = v; } });
 
 if (legacy().on) {
-  hook("sessionMenu", 68, (menu: { item: (o: object) => void }, s: { id?: string }) => { askPushSwitch(); menu.item({ act: "push", icon: "upload", label: "push.menu", hidden: !pushMenuShown(s), run: () => openPush() }); }); // the open session's (not a subagent's), while the switch is on; not known yet: asked now, the entry follows (pushMenuFollow)
-  hook("launcher", 68, (l: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && sw.on === true && !pushIsSub()) l.act(t("push.menu"), "upload", () => openPush(), { keywords: "git push github upload branch" }); });
+  entry("sessionMenu", 68, (menu: { item: (o: object) => void }, s: { id?: string }) => { askPushSwitch(); menu.item({ act: "push", icon: "upload", label: "push.menu", hidden: !pushMenuShown(s), run: () => openPush() }); }); // the open session's (not a subagent's), while the switch is on; not known yet: asked now, the entry follows (pushMenuFollow)
+  entry("launcher", 68, (l: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && sw.on === true && !pushIsSub()) l.act(t("push.menu"), "upload", () => openPush(), { keywords: "git push github upload branch" }); });
   // another session opened, or this one closed: the dialog goes (its preview cancelled); the switch read when not known yet
   hook("sessionOpen", 178, () => { closePush(false); askPushSwitch(); });
   hook("sessionClose", 168, () => closePush(false));

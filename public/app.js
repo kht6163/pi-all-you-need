@@ -1591,27 +1591,25 @@ onViewportResize(() => closeProjectMenu(false), followProjectMenu);
 // shown: the arrow keys skip it); run(s, row) / run(p) after the menu closed; refocus: false when run places the focus
 // itself (the menu's opener gets it back otherwise). menu.sep() is a separator line. An act taken twice throws.
 function fillMenu(m, hook, arg) {
+  // (Stage 8.5b, D422) the entries as descriptions (lib collectEntries: the hook's handlers, vanilla and React's entry(),
+  // in one order; an act twice throws), then drawn here
   const kids = [], runs = new Map();
-  const menu = {
-    item({ act, icon: name, label, text, cls, labelClass, hidden, run, refocus = true }) {
-      if (runs.has(act)) throw new Error(`${hook}: ${act} twice`);
-      const b = el("button");
-      b.type = "button";
-      b.setAttribute("role", "menuitem");
-      b.dataset.act = act;
-      if (hidden) b.hidden = true;
-      if (cls) b.className = cls;
-      const svg = icon(name);
-      svg.removeAttribute("aria-hidden"); // (as the entries were written in index.html before)
-      const span = el("span", labelClass, label ? t(label) : text);
-      if (label) span.dataset.i18n = label;
-      b.append(svg, span);
-      kids.push(b);
-      runs.set(act, { run, refocus });
-    },
-    sep() { const d = el("div", "menu-sep"); d.setAttribute("role", "separator"); kids.push(d); },
-  };
-  App.emit(hook, menu, arg);
+  for (const e of window.PiaynLib.collectEntries(App.emit, hook, arg)) {
+    if (e.sep) { const d = el("div", "menu-sep"); d.setAttribute("role", "separator"); kids.push(d); continue; }
+    const b = el("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.dataset.act = e.act;
+    if (e.hidden) b.hidden = true;
+    if (e.cls) b.className = e.cls;
+    const svg = icon(e.icon);
+    svg.removeAttribute("aria-hidden"); // (as the entries were written in index.html before)
+    const span = el("span", e.labelClass, e.label ? t(e.label) : e.text);
+    if (e.label) span.dataset.i18n = e.label;
+    b.append(svg, span);
+    kids.push(b);
+    runs.set(e.act, { run: e.run, refocus: e.refocus });
+  }
   m.replaceChildren(...kids);
   m.__runs = runs;
 }

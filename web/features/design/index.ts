@@ -11,6 +11,7 @@
 // overlays design (login 91) and design-compare (login 92). relocalize 281 went (useT).
 import { createElement, lazy, Suspense } from "react";
 import { hook, mount, overlay, provide, registerIsland, sse, unmount } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { canvas, dssForget } from "../design-system/store.ts";
@@ -132,8 +133,8 @@ if (lent().on) {
   hook("sessionOpen", 181, (id: string) => { pill(); if (cv && cv.sid !== id) close(false); render(); });
   hook("sessionClose", 181, () => { close(false); render(); });
   hook("sessionForget", 61, (id: string) => { forget(String(id)); dssForget(String(id)); });
-  hook("sessionMenu", 81, (menu: { item(o: object): void }, s: { id: string }) => menu.item({ act: "design", icon: "panel", label: "design.menuOpen", hidden: dz.getState().on !== true && !seen.get(String(s.id))?.count, run: (x: { id: string }) => openDesign(x.id, { mark: true }) }));
-  hook("launcher", 81, (L: { act(label: string, icon: string, run: () => void, more: object): void }) => {
+  entry("sessionMenu", 81, (menu: { item(o: object): void }, s: { id: string }) => menu.item({ act: "design", icon: "panel", label: "design.menuOpen", hidden: dz.getState().on !== true && !seen.get(String(s.id))?.count, run: (x: { id: string }) => openDesign(x.id, { mark: true }) }));
+  entry("launcher", 81, (L: { act(label: string, icon: string, run: () => void, more: object): void }) => {
     const sid = cur();
     if (sid && (dz.getState().on === true || seen.get(sid)?.count)) L.act(t("design.menuOpen"), "panel", () => { lent().leaveSettings?.(); void openDesign(sid, { mark: true }); }, { keywords: "design canvas html archify" });
   });

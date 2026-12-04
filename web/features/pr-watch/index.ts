@@ -7,6 +7,7 @@
 // message to the agent is a transcript card (item "pr-event": app.d/pr-event.js, vanilla with the transcript).
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -36,7 +37,7 @@ if (legacy().on) {
   hook("sessionOpen", 196, resetPrWatch);
   hook("sessionClose", 166, resetPrWatch);
   // (Stage 5.6l, D295) not in the session ⋯ menu: its "Incoming automation…" sheet has the button
-  hook("launcher", 66, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && !prwIsSub()) L.act(t("prw.menu"), "git-pull-request", () => openPrWatch(), { keywords: "github pull request pr watch ci review" }); });
+  entry("launcher", 66, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && !prwIsSub()) L.act(t("prw.menu"), "git-pull-request", () => openPrWatch(), { keywords: "github pull request pr watch ci review" }); });
   overlay("pr-watch", () => closePrWatch(), { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 });
   lent().command?.("watch", (arg, sid) => import("./actions.ts").then((m) => m.watchCommand(arg, sid)));
 }

@@ -4,6 +4,7 @@
 // the orders memory.js had (state 155, sessionOpen 193 / 195, sessionClose 157, headMenu 22, toolCard 53, SSE
 // extensions 83).
 import { hook, mount, provide, registerIsland, sse, unmount } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { CallPart, type CallItem } from "./CallPart.tsx";
@@ -33,7 +34,7 @@ hook("state", 155, (state) => { chip(); syncMemChip(state); });
 hook("sessionOpen", 195, () => { chip(); hideChip(); });
 hook("sessionClose", 157, () => { chip(); hideChip(); });
 hook("sessionOpen", 193, resetCalls);
-hook("headMenu", 22, (menu: { item(o: object): void }) => menu.item({ act: "memory", icon: "lightbulb", label: "mem.open", run: (p: { id: string }) => openMemory(p.id) }));
+entry("headMenu", 22, (menu: { item(o: object): void }) => menu.item({ act: "memory", icon: "lightbulb", label: "mem.open", run: (p: { id: string }) => openMemory(p.id) }));
 
 let nonce = 0;
 type CardEl = HTMLElement & { __memHost?: HTMLElement };

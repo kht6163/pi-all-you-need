@@ -3425,6 +3425,11 @@ export function install(root: any): any {
       },
       /** The orders of `name`'s handlers, as they run (tests). */
       orders: (name: any) => list(name).map((h: any) => h.order),
+      /**
+       * (Stage 8.5b, D422) `name`'s handlers as they run, [{ fn, order }] (a copy): a React host merges them with its
+       * own parts by order (web/core/host-slot.tsx HostSlot).
+       */
+      handlers: (name: any) => list(name).map((h: any) => ({ fn: h.fn, order: h.order })),
     };
   }
   Object.assign(api, { hookRegistry });

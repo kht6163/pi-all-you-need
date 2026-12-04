@@ -5,6 +5,7 @@
 // changesOpen (the /changes command, the Files tile's deleted count) and, for window.__piayn, changeLooks and
 // refreshChangeCount.
 import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { ChangesButton, ChangesHost } from "./ChangesHost.tsx";
@@ -33,7 +34,7 @@ if (lent().on) {
   hook("sessionOpen", 40, changesSessionOpen);
   hook("sessionClose", 160, changesSessionClose);
   hook("sessionForget", 41, changesSessionForget);
-  hook("sessionMenu", 50, (menu: Menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s: { id: string }) => openChanges(s.id) }));
-  hook("launcher", 40, (L: Launcher) => { if (lent().currentSession?.()) L.act(t("changes.open"), "file-diff", () => { lent().leaveSettings?.(); openChanges(); }, { keywords: "diff git" }); });
+  entry("sessionMenu", 50, (menu: Menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s: { id: string }) => openChanges(s.id) }));
+  entry("launcher", 40, (L: Launcher) => { if (lent().currentSession?.()) L.act(t("changes.open"), "file-diff", () => { lent().leaveSettings?.(); openChanges(); }, { keywords: "diff git" }); });
   overlay("changes", () => closeChanges(), { login: 70, hashchange: 30 });
 }
