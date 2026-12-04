@@ -114,8 +114,8 @@ describe("plan progress (Stage 5.2d)", () => {
     const v = UI.runningView({ sessions: [{ id: "1", title: "A", busy: true, checklist: { done: 1, total: 2, now: "b" } }, { id: "2", title: "B", busy: true, checklist: { done: 5, total: 2 } }] });
     expect(v.sessions[0].checklist).toEqual({ done: 1, total: 2, blocked: 0, now: "b", nowBlocked: false });
     expect("checklist" in v.sessions[1]).toBe(false);
-    const frag = readFileSync(join(ROOT, "public", "app.d", "running.js"), "utf8");
-    expect(frag).toContain('pill("checklist", t("progress.rn", { done: r.checklist.done, total: r.checklist.total }))');
+    const frag = readFileSync(join(ROOT, "web", "features", "running", "Sessions.tsx"), "utf8"); // (React since Stage 8.4b)
+    expect(frag).toContain('pills.push(["checklist", t("progress.rn", { done: r.checklist.done, total: r.checklist.total }),');
   });
 
   test("registrations, the chip before #sched-chip, the popover's overlay, text only, the error code", () => {

@@ -85,7 +85,7 @@ test("countsText (Stage 5.8l, D316): a group's line and Running now's agents say
   });
   expect(n).toBeGreaterThan(4 * 243);
   // one copy: the board's row asks countsText, no other page code builds a count.<state> key (countsText's own line)
-  expect(publicSource("app.d/subagents-board.js")).toContain('window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES)');
+  expect(readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8")).toContain("L().countsText(r.counts, L().BOARD_STATES)"); // (React since Stage 8.4b)
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   expect(code.split("count.${").length - 1).toBe(1);
 });

@@ -58,24 +58,10 @@ describe("the preview's links", () => {
       expect([s, sync.includes(s)]).toEqual([s, true]);
   });
 
-  // (Stage 5.8u) the boards' opens and a workflow node's: the same preview, over the board one layer more
-  test("(5.8u) the subagents board's, Running now's and a workflow node's opens carry the preview; a square's second click and Enter open it", () => {
-    const board = publicSource("app.d/subagents-board.js"), running = publicSource("app.d/running.js"), wf = readFileSync(join(ROOT, "web/features/workflows/WorkflowCard.tsx"), "utf8"); // (React since Stage 8.2j)
-    const main = fnBody(board, "renderBoardMain"), detail = fnBody(board, "renderBoardDetail");
-    expect(main).toContain('sbPeekLink(link, r.id, title, "session");');
-    expect(detail).toContain('sbPeekLink(session, a.sid, sessionTitle(row ? row.title : ""), "session");');
-    expect(detail).toContain('sbPeekLink(open, a.id, a.name, a.workflow ? "workflow" : "subagent");');
-    expect(fnBody(board, "sbPeekLink")).toContain("a.dataset.peek = id;");
-    const go = fnBody(board, "sbGo");
-    expect(go).toContain("if (id === current) { closeRunning(false); return; }");
-    expect(go).toContain('bridgeCall("peekOpen", id, { label: a ? a.name : "", kind: a && a.workflow ? "workflow" : "subagent", opener: document.activeElement });');
-    expect(go).not.toContain("location.hash");
-    const matrix = fnBody(running, "renderRunningMatrix");
-    for (const s of ["link.dataset.peek = r.id;", "link.dataset.peekName = title;", 'link.dataset.peekKind = "session";']) expect([s, matrix.includes(s)]).toEqual([s, true]);
+  // (Stage 5.8u) a workflow node's open: the same preview (the boards' opens, React since Stage 8.4b: tests/web-running.test.tsx)
+  test("(5.8u) a workflow node's open carries the preview", () => {
+    const wf = readFileSync(join(ROOT, "web/features/workflows/WorkflowCard.tsx"), "utf8"); // (React since Stage 8.2j)
     for (const s of ["data-peek={node.sessionId}", 'data-peek-kind="workflow"']) expect([s, wf.includes(s)]).toEqual([s, true]);
-    // the boards' own handlers leave another session's link to the preview's delegate (the open session's: the board closes)
-    expect(fnBody(board, "sbClick")).toContain("if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; }");
-    expect(fnBody(running, "rnClick")).toContain("if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; }");
   });
 
   test("its texts in the dictionaries; CSS, no inline style (web/features/peek, React since Stage 8.4a)", () => {

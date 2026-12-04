@@ -6,10 +6,11 @@
 // D216) the tab title's and the favicon's counts (activityCounts: working, and unread too when its answer is unread).
 // Run: bun test tests/priority.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionActivity } from "../src/activity.ts";
 import { FAILURE_TEXT, lastRunFailure, linkedAtWork, linkParent } from "../src/features/priority.ts";
-import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client, newSession, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -63,8 +64,8 @@ describe("pure parts", () => {
     const words = withLocale("en", () => [L.priorityStalledText({ stalled: at }), L.priorityStalledText({ stalledAgents: ["a", "b"] }), L.priorityStalledText({ stalled: at, stalledAgents: ["a"] }), L.priorityStalledText({ stalled: 0, stalledAgents: [] }), L.priorityStalledText(null), L.fmtClock(at)]);
     expect(words).toEqual([`No progress since ${words[5]}`, "2 subagents made no progress: a, b", `No progress since ${words[5]} · A subagent made no progress: a`, "", "", words[5]]);
     expect(withLocale("ko", () => L.priorityStalledText({ stalledAgents: ["a"] }))).toBe("서브에이전트 1개 진행 없음: a");
-    const prio = publicSource("app.d/priority.js"), board = publicSource("app.d/subagents-board.js");
-    expect([prio.includes("function prioStalledText"), prio.split("priorityStalledText(s)").length - 1, board.includes("window.PiaynLib.priorityStalledText({ stalled: a.stalled })")]).toEqual([false, 2, true]);
+    const prio = publicSource("app.d/priority.js"), board = readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8"); // (the board: React since Stage 8.4b)
+    expect([prio.includes("function prioStalledText"), prio.split("priorityStalledText(s)").length - 1, board.includes("L().priorityStalledText({ stalled: a.stalled })")]).toEqual([false, 2, true]);
     expect(L.sideViewChoice("priority")).toBe("priority");
     const r: any = { id: "9" };
     L.applyActivity([r], { busy: [], ended: {}, failed: { "9": "why" }, failedAgents: { "9": ["kid"] } });

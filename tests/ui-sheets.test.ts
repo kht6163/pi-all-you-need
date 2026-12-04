@@ -168,7 +168,7 @@ describe("keepFocus (Stage 5.5q)", () => {
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
     // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx; mcp: 8.2c, tests/web-mcp.test.tsx)
-    for (const [frag, line] of [/* (Stage 8.3j: all-designs' is React's) */ ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])']] /* (Stage 8.2f: ssh's is React's) */) {
+    for (const [frag, line] of [/* (Stage 8.3j: all-designs' is React's; Stage 8.4b: Running now's and the subagents board's, keys keep the nodes) */ ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])']] /* (Stage 8.2f: ssh's is React's) */) {
       expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
     }
   });
@@ -213,24 +213,7 @@ test("loggedOut (Stage 5.5v, 5.5w): api's 401 (\"unauthorized\" with no code), n
   expect([code.split('err.message === "unauthorized" && !err.code').length - 1, code.split('err.message !== "unauthorized" || err.code').length - 1]).toEqual([1, 0]);
 });
 
-test("pollLater / pollSoon (Stage 5.5y): the boards' timers are theirs; no board sets its own", () => {
-  const log: unknown[][] = [];
-  const env = { setTimeout: (f: unknown, ms: number) => { log.push(["set", ms]); return 7; }, clearTimeout: (id: number) => log.push(["clear", id]), Date: { now: () => 1000 } };
-  const h = new Function(...Object.keys(env), `${["pollLater", "pollSoon"].map((n) => `${fnBody(appSource(), n)}\n}\n`).join("")}return { pollLater, pollSoon };`)(...Object.values(env));
-  const load = () => {};
-  const p = { timer: 3, due: 0 };
-  h.pollLater(p, 15000, load);
-  expect([p, log]).toEqual([{ timer: 7, due: 16000 }, [["clear", 3], ["set", 15000]]]);
-  log.length = 0;
-  h.pollSoon(p, load); // (400 ms is sooner than 16000: asked in 400)
-  expect([p.due, log]).toEqual([1400, [["clear", 7], ["set", 400]]]);
-  log.length = 0;
-  h.pollSoon(p, load); // (one waiting already)
-  h.pollSoon(null, load);
-  expect(log).toEqual([]);
-  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
-  expect([code.includes("setTimeout(loadBoard"), code.includes("setTimeout(loadRunning")]).toEqual([false, false]);
-});
+// (pollLater / pollSoon, Stage 5.5y: the boards' timers moved with them to web/features/running/store.ts in Stage 8.4b: tests/web-running.test.tsx)
 
 describe("modelTags and attachmentChip (Stage 5.5z)", () => {
   const app = appSource();
@@ -265,8 +248,7 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
   // [fragment, build function, box id, open function, the line that shows it, close function, back-stack name]
   const SHEETS: [string, string, string, string, string, string][] = [
     // (Stage 8.3j: all designs is React's, tests/web-all-designs.test.tsx)
-    // (Stage 5.6b, D291: the subagents board is Running now's second tab, its pane: tests/ui-subagents-board.test.ts)
-    ["running", "buildRunning", "rn-board", "openRunning", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "closeRunning"],
+    // (Stage 8.4b: Running now is React's, tests/web-running.test.tsx)
     // (Stage 5.8v, D321: the subagents list is the area's; a phone's sheet of it)
     ["subagents", "buildSubagents", "lp-sheet", "saSheetOpen", 'sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));', "saSheetClose"],
     // (Stage 8.2f: the SSH login question is React's, tests/web-ssh.test.tsx; Stage 8.3g: push's, PR watch's and the branch picker's, tests/web-{push,pr-watch,branch}.test.tsx)

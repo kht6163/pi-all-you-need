@@ -485,7 +485,7 @@ function buildSubagents() {
   all.id = "sa-board-link";
   all.type = "button";
   all.append(icon("sparkle"), el("span", "sa-board-text"));
-  all.onclick = () => { saSheetClose(false); openBoard(); };
+  all.onclick = () => { saSheetClose(false); bridgeCall("openBoard"); }; // (web/features/running since Stage 8.4b)
   body.append(counts, list, all);
   panel.append(head, body);
   $("app").append(panel);

@@ -55,6 +55,8 @@ export type SheetProps = {
   backdrop?: string;
   /** (Stage 8.4a) Closed: whether #app stays inert (a sheet that opened over another one that still shows). */
   keepInert?: () => boolean;
+  /** (Stage 8.4b) data-* attributes on the box (Running now's data-tab, data-fresh); undefined: none. */
+  data?: Record<string, string | undefined>;
   /** The back-stack layer's name (app.js's: "cleanup", "schedules", ...). */
   layer: string;
   state: SheetState;
@@ -116,7 +118,7 @@ export function Sheet(p: SheetProps) {
   const Tag = p.tag ?? "section";
   // in the body, as the vanilla sheets (app.d/peek.js finds the open ones under it as `body > .confirm`)
   return createPortal(
-    <div className={`confirm ${p.box}`} id={p.id} hidden={!open} onKeyDown={key}>
+    <div className={`confirm ${p.box}`} id={p.id} hidden={!open} onKeyDown={key} {...Object.fromEntries(Object.entries(p.data ?? {}).map(([k, v]) => [`data-${k}`, v]))}>
       <div className="cf-backdrop" id={p.backdrop} onClick={() => { if (open) p.onBackdrop?.(); }} />
       <Tag ref={panel as never} className={`cf-panel ${p.panel}`} role="dialog" aria-modal="true" aria-labelledby={p.title} tabIndex={-1}>
         {open ? p.children : null}

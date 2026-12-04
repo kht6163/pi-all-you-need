@@ -128,46 +128,7 @@ describe("the session lists (app.js)", () => {
   });
 });
 
-describe("the boards (app.d/running.js, app.d/subagents-board.js)", () => {
-  test("Running now: an event while its request is on its way still asks again soon (not the 5-15 s timer)", async () => {
-    const h = holder(), tm = timers();
-    const env: Record<string, any> = {
-      rn: null, rnSeq: 0, rnKept: null, api: h.api, runningView: UI.runningView, runningTake: UI.runningTake, renderRunning: () => {},
-      requestErrorText: UI.requestErrorText, document: { hidden: false }, setTimeout: tm.setTimeout, clearTimeout: tm.clearTimeout,
-      RN_EVERY_MS: 5000, RN_IDLE_MS: 15000, RN_STALE_MS: 15000,
-    };
-    const p = run(fns("pollLater", "pollSoon", "loadRunning", "rnLater", "runningSoon"), env, "{ loadRunning, runningSoon }");
-    env.rn = { view: null, offset: 0, fresh: false, error: "", timer: 0, due: 0, asked: 0, inflight: 0, again: false, stopping: new Set() };
-    p.loadRunning();
-    p.runningSoon(); // the `sessions` event: #1 stopped working
-    expect(tm.delays()).toEqual([400]);
-    h.held[0].go({ sessions: [{ id: "1", busy: true }], schedules: [], now: 1 }); // made before it stopped
-    await flush();
-    expect(tm.delays()).toEqual([400]); // (the old code: [5000], the board said "at work" for 5 s more)
-    tm.fire(400);
-    expect(h.held.length).toBe(2);
-    h.held[1].go({ sessions: [{ id: "1" }], schedules: [], now: 2 });
-    await flush();
-    expect([env.rn.view.sessions[0].busy, tm.delays()]).toEqual([false, [15000]]);
-  });
-
-  test("the subagents board: the same (one waiting ask, no stray timer)", async () => {
-    const h = holder(), tm = timers();
-    const env: Record<string, any> = {
-      sb: null, api: h.api, boardView: UI.boardView, renderBoard: () => {}, requestErrorText: UI.requestErrorText, document: { hidden: false },
-      setTimeout: tm.setTimeout, clearTimeout: tm.clearTimeout,
-    };
-    const p = run(fns("pollLater", "pollSoon", "loadBoard", "boardSoon"), env, "{ loadBoard, boardSoon }");
-    env.sb = { view: null, offset: 0, error: "", timer: 0, due: 0, loading: false, again: false, dismissing: null };
-    p.loadBoard();
-    p.boardSoon();
-    h.held[0].go({ sessions: [], now: 1 });
-    await flush();
-    expect(tm.delays()).toEqual([400]);
-    tm.fire(400);
-    expect(h.held.length).toBe(2);
-  });
-});
+// (the boards, Running now and the subagents board: React since Stage 8.4b, tests/web-running.test.tsx "an event while a request is on its way")
 
 // (background counts: React since Stage 8.2l, tests/web-background.test.tsx "the counts")
 // (PiP's GET /api/pip: React since Stage 8.3a, tests/web-pip.test.tsx)

@@ -1,18 +1,20 @@
 // The subagents board in the UI (Stage 3.8i, D152): lib.d/subagents-board.js — the server's answer read safely, the
 // rows (sessions that need you first, then the most at work, then the most recent; squares by state, newest first),
 // the counts with the older finished ones, Needs you, the filter and the search, the sub-tiles (6, 3 on a phone, the
-// selected one, Show N more), the arrow moves, the bar's steps, Alt+B — and app.d/subagents-board.js's registrations
-// (orders ending in 5, the overlay's occasions, the SSE handlers, the launcher and session-menu entries, the shortcut),
-// the sb.* texts in every language, CSS and CSP. Browser-less (tests/e2e.d/subagents-board.ts opens it in Chrome).
+// selected one, Show N more), the arrow moves, the bar's steps, Alt+B — and the sb.* texts in every language, CSS. The
+// board is React since Stage 8.4b (web/features/running): tests/web-running.test.tsx; in Chrome tests/e2e.d/subagents-board.ts.
 // Run: bun test tests/ui-subagents-board.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, missingKeys, hooks, loadLib, menuEntry, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { cssSource, missingKeys, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
-const app = appSource();
-const frag = publicSource("app.d/subagents-board.js");
+/** (Stage 8.4b) the board is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
+const frag = ["store.ts", "Board.tsx"].map((f) => readFileSync(join(ROOT, "web/features/running", f), "utf8")).join("\n");
 
 const ag = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ name: `n${id}`, id, state, ...extra });
 const answer = {
@@ -63,9 +65,8 @@ describe("lib.d/subagents-board.js", () => {
     expect(UI.boardBar(UI.boardCounts(rows)).map((s: any) => s.state)).toEqual(["working", "queued", "done"]);
     expect(rows[0].agents.filter((a: any) => UI.boardMatches(a, "queued", "")).map((a: any) => a.id)).toEqual(["2"]);
     // the elapsed time and its tick count from the run's start (a steer moves askedAt, not that)
-    expect(fnBody(frag, "sbSince")).toContain("return (a.progress && a.progress.since) || a.askedAt;");
-    expect(fnBody(frag, "sbWhen")).toContain('if (a.state === "working") return sbSince(a) ? sbElapsed(sbServerNow() - sbSince(a)) : "";');
-    expect(frag).toContain('if (a.state === "working" && sbSince(a)) when.dataset.at = String(sbSince(a));');
+    expect(frag).toContain("const since = (a: any): number => (a.progress && a.progress.since) || a.askedAt;");
+    expect(frag).toContain("{working ? (since(a) ? <Elapsed at={since(a)} offset={s.offset} /> : \"—\")");
     expect(cssSource()).toContain('.sb-cell[data-state="queued"], .sb-mark[data-state="queued"], .sb-seg[data-state="queued"]{ background:var(--fg-muted); }');
   });
 
@@ -128,56 +129,8 @@ describe("lib.d/subagents-board.js", () => {
   });
 });
 
-describe("app.d/subagents-board.js", () => {
-  test("registrations: orders ending in 5 (track 3.8i), no overlay of its own (5.6b: Running now's tab), both streams' sessions and open events", () => {
-    for (const hook of ["relocalize", "launcher", "sessionMenu"]) {
-      const h = hooks(frag, hook);
-      expect([hook, h.length, h.every((x) => x.order % 10 === 5)]).toEqual([hook, 1, true]);
-    }
-    expect(hooks(frag, "relocalize")[0].order).toBe(295);
-    expect(hooks(frag, "launcher")[0]).toMatchObject({ order: 85 });
-    expect(hooks(frag, "launcher")[0].fn).toContain('keys: "Alt B"');
-    expect(menuEntry(app, "sessionMenu", "subagents-board")).toContain("hidden: s.id !== current || !(window.PiaynLib.subagentList(lastState).length || window.PiaynLib.subagentParent(lastState))");
-    // (Stage 5.6b, D291) Running now's second tab: its overlay and layer are the board's ("running-now"), it opens the board there
-    expect(overlayRegs(app).find((o) => o.name === "subagents-board")).toBeUndefined();
-    expect([frag.includes("sheetFrame("), frag.includes("sheetShow("), frag.includes("closeBoard")]).toEqual([false, false, false]);
-    expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["sessions", "onBoardActivity", "both", 135], ["open", "onBoardActivity", "both", 145]]);
-    expect(fnBody(app, "onBoardActivity")).toContain("if (sb && !sb.away) boardSoon();");
-    expect(fnBody(app, "openBoard")).toContain('openRunning("subagents");');
-    // the pane the host made, filled here; shown, left (nothing asked meanwhile, the rest kept), ended with the board
-    expect(fnBody(app, "buildBoard")).toContain('const pane = $("sb-board");');
-    const show = fnBody(app, "boardShow");
-    for (const s of ["if (!sb) {", "tick: App.tick(tickBoard)", "sb.away = false;", "renderBoard();", "loadBoard();"]) expect([s, show.includes(s)]).toEqual([s, true]);
-    expect(fnBody(app, "boardHide")).toContain("sb.away = true;\n  clearTimeout(sb.timer);");
-    const end = fnBody(app, "boardEnd");
-    for (const s of ["clearTimeout(sb.timer);", "sb.tick();", "sb = null;"]) expect([s, end.includes(s)]).toEqual([s, true]);
-    expect(fnBody(app, "loadBoard")).toContain("if (sb.away) { clearTimeout(sb.timer); sb.due = 0; return; }");
-    // Alt+B: closed, the board on this tab; the sessions tab, this tab; this tab, closed
-    expect(frag).toContain('if (tab === "subagents") { e.preventDefault(); closeRunning(true); return; }');
-    expect(frag).toContain('if (tab) { e.preventDefault(); rnShowTab("subagents"); $("rn-tab-subagents").focus(); return; }');
-    // its Esc in the search with words clears them; any other Esc and Tab are the board's (app.d/running.js rnKey)
-    const key = fnBody(app, "sbKey");
-    expect(key).toContain('if (typing && sbInput().value) { e.preventDefault(); e.stopPropagation(); sbInput().value = ""; sb.query = ""; renderBoard(); }');
-    expect([key.includes("trapTab("), key.includes("closeRunning")]).toEqual([false, false]);
-    // the subagents area links to it (Stage 5.8v: a phone's sheet of it closes first)
-    expect(publicSource("app.d/subagents.js")).toContain("all.onclick = () => { saSheetClose(false); openBoard(); };");
-  });
+describe("the board's texts and CSS", () => {
 
-  test("the fetch: one at a time, the timer 3 s while one works else 15 s; an event refetches soon; text only, no inline styles", () => {
-    const load = fnBody(app, "loadBoard");
-    expect(load).toContain('await api("/api/subagents/board")');
-    expect(load).toContain("if (sb.loading) { sb.again = true; return; }");
-    expect(load).toContain("pollLater(sb, working ? 3000 : 15000, loadBoard);"); // (Stage 5.5y: app.js pollLater / pollSoon)
-    expect(app).toContain("function boardSoon() { pollSoon(sb, loadBoard); }");
-    expect(fnBody(app, "boardDismiss")).toContain('api("/api/subagents/dismiss", { method: "POST", body: JSON.stringify({ parent: a.sid, name: a.name, at: a.answeredAt }) })');
-    expect(fnBody(app, "boardStop")).toContain("api(`/api/sessions/${a.id}/abort`, { method: \"POST\" })");
-    // (Stage 5.6c) a workflow node's Stop, which cancels the node, says so
-    const detail = fnBody(app, "renderBoardDetail");
-    expect(detail).toContain('const stop = el("button", "btn btn-outline sb-stop", t(a.workflow ? "wf.cancelNode" : "sb.stop"));');
-    expect(detail).toContain('if (a.workflow) stop.title = t("wf.cancelNodeTitle");');
-    expect(missingKeys(["wf.cancelNode", "wf.cancelNodeTitle"])).toEqual([]);
-    expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML|insertAdjacentHTML|fillMarkdown/);
-  });
 
   test("the sb.* texts in every language (the same keys), CSS: state colors by data-*, the bar's 20 steps, one column on a phone, 44 px on touch", () => {
     const keys = (loc: string) => Object.keys((globalThis as any).PiaynLocales[loc] ?? {}).filter((k) => k.startsWith("sb.") || k === "err.no_such_subagent" || k === "err.subagent_not_failed").sort();
@@ -201,7 +154,7 @@ describe("app.d/subagents-board.js", () => {
     withLocale("zh-CN", () => expect([UI.countsText({ done: 2, stopped: 1 }, UI.BOARD_STATES), UI.subagentGroupText([{ status: "done", count: 2 }])]).toEqual(["1 个已停止 · 2 个已完成", "2 个已完成"]));
     withLocale("ja", () => expect([(globalThis as any).PiaynI18n.t(UI.boardStateKey("stopped")), (globalThis as any).PiaynI18n.t(UI.subagentStatusKey("stopped"))]).toEqual(["停止済み", "停止済み"]));
     // the fragment asks for the words, it does not name the board's own keys
-    expect([frag.includes("sb.state.${"), frag.includes("sb.count"), frag.split("window.PiaynLib.boardStateKey(").length - 1]).toEqual([false, false, 2]);
-    expect(frag).toContain("window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES)");
+    expect([frag.includes("sb.state.${"), frag.includes("sb.count"), frag.split("L().boardStateKey(").length - 1]).toEqual([false, false, 2]);
+    expect(frag).toContain("L().countsText(r.counts, L().BOARD_STATES)");
   });
 });

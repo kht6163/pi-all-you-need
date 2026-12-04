@@ -3,17 +3,20 @@
 // counts (at work: not those with only a schedule), a repeat's times (every N minutes, a clock time in its own zone
 // across a daylight saving change, the cap), the timeline (lanes, whole-percent pins, ticks, what goes out next), the
 // snippet, the folder's end, the zone's name, the clock, how far ahead, the kept board (only a newer request's answer
-// replaces it) — and app.d/running.js: its registrations (orders ending in 2), the seq guard of the requests, the
-// sidebar's button, the rn.* texts in every language, CSS (the data-x steps, one column on a phone) and CSP.
+// replaces it) — and the rn.* texts in every language, CSS (the data-x steps, one column on a phone). The board itself
+// is React since Stage 8.4b (web/features/running): tests/web-running.test.tsx.
 // Browser-less (tests/e2e.d/running-now.ts opens it in Chrome). Run: bun test tests/ui-running.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { cssSource, htmlSource, loadLib } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
-const app = appSource();
-const frag = publicSource("app.d/running.js");
+/** (Stage 8.4b) Running now is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
+const frag = ["index.ts", "store.ts", "Host.tsx", "Body.tsx", "Sessions.tsx"].map((f) => readFileSync(join(ROOT, "web/features/running", f), "utf8")).join("\n");
 const H = 3_600_000;
 const NOW = Date.UTC(2026, 10, 2, 10, 0); // a Monday, 10:00 UTC (05:00 in New York, EST)
 
@@ -48,10 +51,9 @@ describe("lib.d/running.js", () => {
     ] });
     const [a, b, c] = v.sessions;
     expect([a.agents, a.progress, b.agents, b.progress, "agents" in c, "progress" in c]).toEqual([[{ status: "working", count: 1 }, { status: "done", count: 2 }], { turns: 2, tools: 3, more: false, since: 50, now: { tool: "bash" } }, [{ status: "queued", count: 2 }, { status: "stopped", count: 1 }], undefined, false, false]);
-    const m = fnBody(app, "renderRunningMatrix");
-    expect(m).toContain('} else if (r.linked && !r.agents) work.append(el("p", "rn-note", t("rn.linkedNote")));');
-    expect(m).toContain("const parts = window.PiaynLib.subagentProgressText(r.progress, now, { coarse: true });");
-    expect(m).toContain('a.append(el("span", "rn-label", t("rn.agents")), el("span", "rn-agents-text", window.PiaynLib.subagentGroupText(r.agents)));');
+    expect(frag).toContain(': r.linked && !r.agents ? <p className="rn-note" key="p">{t("rn.linkedNote")}</p> : null,');
+    expect(frag).toContain("L().subagentProgressText(r.progress, now, { coarse: true })");
+    expect(frag).toContain('<span className="rn-agents-text">{L().subagentGroupText(r.agents)}</span>');
     expect(cssSource()).toMatch(/\.rn-progress-now\{[^}]*text-overflow:ellipsis/);
   });
 
@@ -126,54 +128,8 @@ describe("lib.d/running.js", () => {
   });
 });
 
-describe("app.d/running.js", () => {
-  test("registrations: orders ending in 2 (track 4.5a), the overlay's occasions, both streams' sessions and open events", () => {
-    for (const [hook, order] of [["relocalize", 292], ["launcher", 72], ["sessionRow", 22]] as const) expect([hook, hooks(frag, hook).map((h) => h.order)]).toEqual([hook, [order]]);
-    expect(hooks(frag, "launcher")[0].fn).toContain('L.act(t("rn.menu"), "activity", () => { leaveSettings(); openRunning(); }');
-    const ov = overlayRegs(app).find((o) => o.name === "running-now");
-    expect(ov).toMatchObject({ close: "() => closeRunning()", closeOn: { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 } });
-    expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["sessions", "onRunningActivity", "both", 132], ["open", "onRunningActivity", "both", 142]]);
-    const open = fnBody(app, "openRunning");
-    for (const s of ["const opener = sheetOpener();", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "loadRunning();", "const kept = rnKept && rnKept.value;"]) expect([s, open.includes(s)]).toEqual([s, true]);
-    const close = fnBody(app, "closeRunning");
-    for (const s of ['sheetHide($("rn-board"), "running-now", ', "if (refocus) focusBack(opener);", "clearTimeout(rn.timer);", "clearInterval(rn.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
-    // (Stage 5.6b, D291) two tabs in one modal: a tablist, its panes (the subagents board fills #sb-board), one layer
-    expect(frag).toContain('const RN_TABS = [["sessions", "rn-pane-sessions", "rn.tabSessions"], ["subagents", "sb-board", "rn.tabSubagents"]];');
-    const build = fnBody(app, "buildRunning");
-    for (const s of ['tabs.setAttribute("role", "tablist");', 'b.setAttribute("role", "tab");', 'b.setAttribute("aria-controls", pane);', 'sessions.setAttribute("role", "tabpanel");', 'agents.id = "sb-board";', "panel.append(head, sessions, agents);"]) expect([s, build.includes(s)]).toEqual([s, true]);
-    expect(open).toContain("if (rn) { rnShowTab(tab); return; }");
-    const show = fnBody(app, "rnShowTab");
-    for (const s of ['b.setAttribute("aria-selected", String(on));', "b.tabIndex = on ? 0 : -1;", "$(pane).hidden = !on;", "rn.away = true;", "boardShow();", "boardHide();", "if (back) loadRunning();"]) expect([s, show.includes(s)]).toEqual([s, true]);
-    expect([show.includes("backStack"), show.includes("sheetShow"), show.includes("syncHash")]).toEqual([false, false, false]); // (no history)
-    expect(close).toContain("boardEnd();");
-    expect(fnBody(app, "loadRunning")).toContain("if (me.away) { clearTimeout(me.timer); me.due = 0; return; }");
-    expect(fnBody(app, "onRunningActivity")).toContain("if (rn && !rn.away) runningSoon();");
-    // the arrows, Home and End move between the tabs; Tab stays in the panel, the tab not chosen out of its order
-    const key = fnBody(app, "rnKey");
-    expect(key).toContain(':is(button:not([disabled]), a[href], input:not([disabled])):not([tabindex="-1"])');
-    expect(key).toContain("rnShowTab(to);");
-    // the tabs' counts: the sessions at work (the button's), the subagents that need you (every row's failedAgents)
-    const count = fnBody(app, "rnSyncCount");
-    expect(count).toContain("const needs = new Set(shown.flatMap((s) => (Array.isArray(s.failedAgents) ? s.failedAgents.map((a) => `${s.id}:${a}`) : []))).size;");
-    expect(count).toContain('rnTabCount("subagents", needs, ');
-    // the sidebar's button beside its close; the sprite's activity icon
-    expect(frag).toContain('$("side-close").before(b);');
-    expect((htmlSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);
-  });
+describe("web/features/running (texts, CSS)", () => {
 
-  test("the requests: numbered, a late answer neither shown nor kept over a newer one, one at a time unless the one on its way is stale", () => {
-    const load = fnBody(app, "loadRunning");
-    for (const s of [
-      'const seq = ++rnSeq;', "me.asked = seq;", 'await api("/api/running")',
-      "if (view) rnKept = runningTake(rnKept, seq, { view, offset: view.now ? view.now - Date.now() : 0 });",
-      "if (rn !== me || me.asked !== seq) return;", "if (me.inflight && Date.now() - me.inflight < RN_STALE_MS) { me.again = true; return; }",
-      "if (document.hidden) { rnLater(me, RN_IDLE_MS); return; }", "rnLater(me, me.view && me.view.sessions.some((s) => s.busy || s.linked) ? RN_EVERY_MS : RN_IDLE_MS);",
-    ]) expect([s, load.includes(s)]).toEqual([s, true]);
-    expect(fnBody(app, "rnStop")).toContain("api(`/api/sessions/${encodeURIComponent(id)}/abort`, { method: \"POST\" })");
-    expect(frag).toMatch(/const RN_EVERY_MS = 5000, RN_IDLE_MS = 15000, RN_STALE_MS = 15000;/);
-    // server strings as text only; no inline styles (the pins' places are data-x)
-    expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML|insertAdjacentHTML|fillMarkdown|adoptedStyleSheets|CSSStyleSheet/);
-  });
 
   test("the rn.* texts in every language (the same keys); CSS: the 101 data-x steps, one column on a phone, 44 px on touch", () => {
     const keys = (loc: string) => Object.keys((globalThis as any).PiaynLocales[loc] ?? {}).filter((k) => k.startsWith("rn.")).sort();
@@ -183,7 +139,8 @@ describe("app.d/running.js", () => {
     const used = [...frag.matchAll(/t\("(rn\.[\w.]+)"/g)].map((m) => m[1]);
     expect(used.filter((k) => !en.includes(k))).toEqual([]);
     // (Stage 5.6c, D291) the "No progress" pill says what the Priority view says (one text, lib.d/priority.js), no words of its own
-    expect(frag).toContain('if (r.stalled || r.stalledAgents.length) pill("stalled", t("rn.stalled")).title = window.PiaynLib.priorityStalledText(r);');
+    expect(frag).toContain('if (r.stalled || r.stalledAgents.length) pills.push(["stalled", t("rn.stalled"), L().priorityStalledText(r)]);');
+    expect((htmlSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);
     expect([en.includes("rn.stalledSince"), en.includes("rn.stalledAgents")]).toEqual([false, false]);
     const css = cssSource();
     for (const n of [0, 37, 100]) expect(css).toContain(`.rn-tl [data-x="${n}"]{ left:${n}%; }`);

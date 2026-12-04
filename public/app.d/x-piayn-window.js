@@ -148,8 +148,8 @@ window.__piayn = Object.freeze({
   // web/features/subagent-models (React since Stage 8.2g): its store (PiaynBridge.provided); render: a no-op, React draws on a change
   get smlRender() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.subagentModels; return p && p.render; },
   get smlState() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.subagentModels; return p && p.store.getState().state; }, set smlState(v) { window.PiaynBridge.provided.subagentModels.store.setState({ state: v }); },
-  // app.d/subagents-board.js
-  get openBoard() { return openBoard; },
+  // web/features/running (React since Stage 8.4b): PiaynBridge.provided
+  get openBoard() { return window.PiaynBridge.provided && window.PiaynBridge.provided.openBoard; },
   // app.d/subagents.js
   get lpRoomy() { return lpRoomy; },
   get openSubagents() { return openSubagents; },
