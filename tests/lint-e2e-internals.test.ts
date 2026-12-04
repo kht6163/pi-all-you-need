@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
+import { appSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 /** The files whose strings run in the page: the e2e modules and their helper. */
@@ -140,7 +141,9 @@ describe("e2e page code (D416)", () => {
     expect(KEYS.length).toBeGreaterThan(20);
     expect(KEYS.filter((k) => !used.has(k))).toEqual([]);
     expect([...used].filter((k) => !KEYS.includes(k))).toEqual([]);
-    const declared = new Set(appFiles().filter((f) => f !== WINDOW).flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))));
+    // (Stage 8.5a, D421) app.js STORE_VARS: window accessors over the stores, declared there by name, not by let
+    const storeVars = [...(/^const STORE_VARS = \{\n([\s\S]*?)\n\};$/m.exec(appSource())?.[1] ?? "").matchAll(/^  (\w+): \[/gm)].map((m) => m[1]!);
+    const declared = new Set([...appFiles().filter((f) => f !== WINDOW).flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...storeVars]);
     if (declared.size) expect(KEYS.filter((k) => !declared.has(k) && !PROVIDED.has(k))).toEqual([]);
   });
 

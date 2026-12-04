@@ -1,0 +1,6 @@
+// What lib.js gives the vanilla app besides web/lib (Stage 8.5a, D421; design 8.5 §2.2): src/web-build.ts's lib entry
+// puts these on window.PiaynLib after web/lib's modules, so they exist before app.js runs. pageStores: the page's one
+// set of stores (app.js's STORE_VARS read and write them; the module bundle's web/core/store.ts gets the same objects);
+// pageList: the sidebar's data actions over the `list` store (app.js makes it with its api). Gone with lib.js in 8.8.
+export { pageStores } from "./stores.ts";
+export { pageList } from "./list.ts";

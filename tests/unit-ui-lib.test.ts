@@ -282,7 +282,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     // (the browser proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open)
     const app = appSource();
     const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
-    expect(usable).toContain("if (r.state && !extraTitle[id]) extraTitle[id] = rawTitleFromState(r.state);");
+    expect(usable).toContain("if (r.state && !extraTitle[id]) LIST.setTitle(id, rawTitleFromState(r.state));"); // (Stage 8.5a: extraTitle is the list store's titles)
     const render = app.slice(app.indexOf("function renderSessions()"), app.indexOf("function sessionRow"));
     expect(render).toContain("const menuKept = closeRowMenu(); // its row is about to be replaced");
     expect(render).toMatch(/nav\.replaceChildren\(\.\.\.out\);\n  keepRowMenu\(menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)

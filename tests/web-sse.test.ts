@@ -348,7 +348,7 @@ describe("app.js: the page's one hub", () => {
   test("made once at the head, after the registries' App; events and listEvents read its streams; App.onSse / auxStream / openAux are one line each", () => {
     const made = app.indexOf("\nconst hub = window.PiaynLib.sseHub({\n");
     expect(made).toBeGreaterThan(app.indexOf("const App = window.PiaynLib.hookRegistry("));
-    expect(made).toBeLessThan(app.indexOf("\nlet current = null,"));
+    expect(made).toBeLessThan(app.indexOf("\n// Store-backed globals (Stage 8.5a")); // (the main view's variables: STORE_VARS, then lets)
     expect(app.split("sseHub(").length).toBe(2);
     expect(app).toContain('  open: (url) => new EventSource(url),\n'); // (a page that replaced window.EventSource gets its own)
     expect(app).toContain('  resume: (id) => App.first("sessionStream", id),');

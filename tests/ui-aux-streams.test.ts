@@ -438,7 +438,7 @@ describe("auxStreamRegistry: a stream gone quiet (Stage 6.0f)", () => {
 describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the registry)", () => {
   const code = (s: string) => s.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).map((l) => l.replace(/ \/\/ .*$/, "")).join("\n");
   const start = app.indexOf("\nApp.auxStream = (kind, spec) => hub.aux.auxStream(kind, spec);\n");
-  const end = app.indexOf("\nlet current = null,");
+  const end = app.indexOf("\n// Store-backed globals (Stage 8.5a"); // (the main view's variables follow: STORE_VARS, then `let busy = false, ...`)
 
   test("one line each to the hub's registry, after the hub and before the main view's variables; the browser wired in", () => {
     expect(start).toBeGreaterThan(app.indexOf("\nconst hub = window.PiaynLib.sseHub({\n"));

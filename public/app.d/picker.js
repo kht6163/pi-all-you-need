@@ -325,7 +325,7 @@ $("pk-open").onclick = async () => {
   if (pk !== p) return;
   await loadProjects().catch(() => {});
   const added = projectById(id) || row, mode = p.mode, pending = p.pending;
-  if (closedProjects.delete(id)) saveClosed();
+  LIST.setClosed(id, false);
   await closePicker();
   if (mode === "add") {
     setSpMsg(() => t("settings.projects.added", { name: added ? projectLabel(added) : id }), "ok");

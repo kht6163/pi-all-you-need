@@ -317,7 +317,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
     expect(refresh).toContain("const first = sessionList[0]; if (!current && first) openSession(first.id");
     expect(refresh).not.toMatch(/archivedList\[0\]/);
-    expect(refresh).toContain('api("/api/sessions?archived=1")');
+    expect(refresh).toContain("await LIST.loadArchived();"); // (Stage 8.5a: GET ?archived=1 in web/core/list.ts)
     expect(sseFns(app, "session", "gone")).toContain("sessionGone");
     expect(sseFns(app, "list", "gone")).toEqual([]);
     const gone = fnBody(app, "sessionGone");
@@ -337,36 +337,19 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(app).toContain('$("title").textContent = t("session.new")');
   });
 
-  test("4.8a (D237): refreshSessions takes the lists' answers in the order their requests started", () => {
-    // (the browser proof: tests/e2e.d/session-tags.ts step 2, an older list held until b's row and menu are there)
+  // (Stage 8.5a, D421) the lists' order rules are web/core/list.ts's, run on held answers in tests/web-list.test.ts
+  // (D237, D240, D242, D243); here, that app.js's refreshSessions and the session's end go through them, in this order
+  test("4.8a (D237), 4.8d (D240), 4.8f (D242): refreshSessions asks through the list (its ask when the request goes), takes its answer, then catches up before it draws", () => {
+    // (the browser proofs: tests/e2e.d/session-tags.ts step 2, limits.ts step 1, session-gone.ts)
     const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toMatch(/const ask = \+\+listOrder\.asked[^;\n]*;\n  const lp = api\("\/api\/sessions"\);/); // (asked before the request goes)
-    expect(refresh).toMatch(/if \(ask > listOrder\.taken\) \{[^}]*listOrder\.taken = ask;\n    sessionList = unforgotten\(listed\.sessions, mark\); sessionsLoaded = true;/);
-    expect(refresh).toMatch(/const aask = \+\+listOrder\.archivedAsked, amark = forgotten\.length, arch = await api\("\/api\/sessions\?archived=1"\);\n    if \(aask > listOrder\.archivedTaken\) \{ listOrder\.archivedTaken = aask; archivedList = unforgotten\(arch\.sessions, amark\);[^}\n]* \}/); // (5.0b: its \`more\` with it)
-    expect(refresh.indexOf("if (ask > listOrder.taken)")).toBeLessThan(refresh.indexOf("renderSessions();")); // (the refresh still draws the lists as they are)
-  });
-
-  test("4.8d (D240): a `sessions` event that landed while a list was on its way is applied to the lists again once taken", () => {
-    // (the browser proof: tests/e2e.d/limits.ts step 1, a list made before the wait held until the event said limited)
-    const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toMatch(/const ask = \+\+listOrder\.asked, heard = listOrder\.events[,;]/); // (counted when the request goes)
-    const again = refresh.indexOf("if (lastActivity && listOrder.events > heard) applyActivity(knownSessions(), lastActivity);");
-    expect(again).toBeGreaterThan(refresh.indexOf("if (ask > listOrder.taken)"));
-    expect(again).toBeGreaterThan(refresh.indexOf("archivedList = unforgotten(arch.sessions"));
-    expect(again).toBeLessThan(refresh.lastIndexOf("renderSessions();"));
-    const on = app.slice(app.indexOf("function onActivity(ev)"));
-    expect(on.slice(0, on.indexOf("applyActivity("))).toContain("lastActivity = ev; listOrder.events++;");
-  });
-
-  test("4.8f (D242): a list asked before a session was forgotten leaves its row out; a deleted session's changes look asks nothing again", () => {
-    // (the browser proof: tests/e2e.d/session-gone.ts, a list held until the deleted session is forgotten; a held look)
-    const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(app).toContain("App.on(\"sessionForget\", (id) => { forgotten.push(id); }, 11);");
-    expect(refresh.indexOf("mark = forgotten.length;")).toBeLessThan(refresh.indexOf('api("/api/sessions")')); // (marked when the request goes)
-    for (const take of ["sessionList = unforgotten(listed.sessions, mark)", "archivedList = unforgotten(arch.sessions, amark)"]) expect(refresh).toContain(take);
-    expect(refresh).toContain('if (usable === "missing") forgotten.push(checked);');
-    const proj = app.slice(app.indexOf("function ensureProjectList"), app.indexOf("function patchProjLists"));
-    expect(proj).toMatch(/rows(: | = )Array\.isArray\(r\.sessions\) \? unforgotten\(r\.sessions, mark\) : \[\]/); // (4.8g: `const rows = …`)
+    expect(refresh).toContain("const start = pre && pre.list ? pre.list : LIST.startActive(), ask = start.ask;");
+    const at = (s: string) => { const i = refresh.indexOf(s); expect([s, i >= 0]).toEqual([s, true]); return i; };
+    const order = [at("await lp;"), at("LIST.takeActive(ask, listed);"), at("await LIST.loadArchived();"), at("if (usable === \"missing\") LIST.forgotten(checked);"), at("LIST.catchUp(ask);"), at("renderSessions();")];
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
+    expect(app).toContain("App.on(\"sessionForget\", (id) => LIST.forget(id), 10);");
+    const on = fnBody(app, "onActivity");
+    expect(on).toContain("const r = LIST.applyActivity(ev);");
+    expect(fnBody(app, "ensureProjectList")).toContain("LIST.ensureProjectList(pid,");
     // (the deleted session's changes look: React since Stage 8.3e, tests/web-changes.test.tsx)
   });
 

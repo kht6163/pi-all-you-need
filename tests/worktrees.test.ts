@@ -130,7 +130,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(menuEntry(app, "sessionMenu", "worktree")).toBe('(menu, s) => menu.item({ act: "worktree", icon: "git-branch", label: "menu.removeWorktree", hidden: !(s.worktree && s.worktree.branch), run: (s) => removeWorktree(s) })');
     expect(fnBody(app, "menuItems")).toContain(".filter((b) => !b.hidden)");
     const rm = fnBody(app, "removeWorktree");
-    for (const x of ["confirmDanger({", "`/api/sessions/${s.id}/worktree`, { method: \"DELETE\" }", "patchProjLists(s.id, r.session)", "renderSessions()", 't("worktree.removed"']) expect(rm).toContain(x);
+    for (const x of ["confirmDanger({", "`/api/sessions/${s.id}/worktree`, { method: \"DELETE\" }", "LIST.patchRow(s.id, r.session)", "renderSessions()", 't("worktree.removed"']) expect(rm).toContain(x);
     const hdr = fnBody(app, "syncHeader");
     expect(hdr.indexOf("syncWorktreePill(entry, current ? lastState : null)")).toBeLessThan(hdr.indexOf("if (!current) return;")); // hidden with no session open
     expect(fnBody(app, "syncWorktreePill")).toContain("pill.hidden = !b;"); // (Stage 2.5b: the branch of every session, tests/branch.test.ts)

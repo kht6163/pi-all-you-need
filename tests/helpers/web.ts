@@ -12,11 +12,46 @@ import { ROOT } from "./env.ts";
 
 type Answer = unknown | Error | (() => unknown);
 
+/**
+ * (Stage 8.5a, D421; design 8.5 §6 "async render flake") React's "An update to X inside a test was not wrapped in
+ * act(...)" warning fails a test: a component test reads the page only after what it waits for has been drawn. The files
+ * that had such warnings when this began keep at most that many (a ratchet: lower a number when a file is fixed, delete
+ * its line at 0); any other file fails on its first. Counted per file over all its tests.
+ */
+export const ACT_WARNINGS_KNOWN: Readonly<Record<string, number>> = {
+  "web-agent-defs.test.tsx": 2,
+  "web-background.test.tsx": 6,
+  "web-cleanup.test.tsx": 4,
+  "web-endpoints.test.tsx": 1,
+  "web-files.test.tsx": 2,
+  "web-mcp.test.tsx": 1,
+  "web-pip.test.tsx": 14,
+  "web-pr-comment.test.tsx": 1,
+  "web-running.test.tsx": 3,
+  "web-ssh.test.tsx": 24,
+  "web-subagent-models.test.tsx": 7,
+  "web-subagents.test.tsx": 23,
+  "web-webhooks.test.tsx": 1,
+};
+const ACT_WARNING = "not wrapped in act(";
+/** The test file that called webEnv (its base name), from the call stack. */
+function callerFile(): string {
+  const m = /([\w.-]+\.test\.tsx?)/.exec(new Error().stack ?? "");
+  return m ? m[1]! : "";
+}
+
 export async function webEnv() {
   // The locale the process had before (a serial `bun test` shares the i18n runtime between files): when this file is
   // the first to load the runtime, it starts under happy-dom, whose navigator says en-US, so the locale would stay "en"
   // for every later file (Stage 8.1k: tests/unit-ui-lib.test.ts's Korean texts became English). afterAll puts it back.
   const before: string = (globalThis as any).PiaynI18n?.locale?.() ?? "ko";
+  const file = callerFile(), allowed = ACT_WARNINGS_KNOWN[file] ?? 0;
+  let actWarnings = 0, actSeen = 0;
+  const consoleError = console.error;
+  console.error = (...a: unknown[]) => {
+    if (a.some((x) => typeof x === "string" && x.includes(ACT_WARNING))) actWarnings++;
+    consoleError.apply(console, a as []);
+  };
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
@@ -34,6 +69,9 @@ export async function webEnv() {
     setApi(null);
     setStores(null);
     calls.length = 0;
+    // a file with no known warnings: this test fails on its own (one that came after the last test: afterAll below)
+    if (!allowed && actWarnings > actSeen) { const n = actWarnings - actSeen; actSeen = actWarnings; throw new Error(`${file}: ${n} React act(...) warning(s) in this test (tests/helpers/web.ts ACT_WARNINGS_KNOWN)`); }
+    actSeen = actWarnings;
   });
   afterAll(async () => {
     // (Stage 8.2j) the islands a feature mounted itself (a sheet's frame in the body) end before the page goes
@@ -45,6 +83,8 @@ export async function webEnv() {
     await GlobalRegistrator.unregister();
     delete (globalThis as any).PiaynLib;
     (globalThis as any).PiaynI18n.setLocale(before, { persist: false });
+    console.error = consoleError;
+    if (actWarnings > allowed) throw new Error(`${file}: ${actWarnings} React act(...) warning(s), at most ${allowed} allowed (tests/helpers/web.ts ACT_WARNINGS_KNOWN)`);
   });
   return {
     ...rtl,

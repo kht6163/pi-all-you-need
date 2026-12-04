@@ -216,7 +216,7 @@ describe("app.js registrations", () => {
     // the session's data goes for any session; the rest only when it was the open one (render false: the caller renders)
     expect(fnBody(app, "forgetSession").split("\n").slice(1).join("\n")).toBe('  App.emit("sessionForget", id);\n  if (current !== id) { if (render) renderSessions(); return; }\n  App.emit("sessionClose", id);');
     expect(missingFrom(hookFns(app, "sessionForget"), [
-      "(id) => { sessionList = sessionList.filter((x) => x.id !== id); archivedList = archivedList.filter((x) => x.id !== id); patchProjLists(id); delete extraTitle[id]; }",
+      "(id) => LIST.forget(id)", // (Stage 8.5a, D421: the lists, its own title and the left-out mark, web/core/list.ts)
       "(id) => { for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } drafts.delete(id); }",
       '(id) => { texts.delete(id); if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; } writeDraft(store(), id, ""); }',
       "(id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }",

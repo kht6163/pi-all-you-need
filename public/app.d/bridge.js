@@ -45,7 +45,7 @@ window.PiaynBridge = (() => {
     // upload queue and chips, the context dialog, the composer's quotes, the model list and the default
     auxStream: (kind, h) => App.auxStream(kind, h), openAux: (kind, id) => App.openAux(kind, id), closeOverlays: (o) => App.closeOverlays(o),
     emit: (name, ...a) => App.emit(name, ...a), syncHash: () => syncHash(), setDrawer: (open) => setDrawer(open),
-    unknownBusy: (id) => unknownBusy.add(id), get lastActivity() { return lastActivity; }, get listEvents() { return listOrder.events; },
+    unknownBusy: (id) => unknownBusy.add(id), get lastActivity() { return LIST.lastActivity; }, get listEvents() { return listOrder.events; },
     get busyMode() { return busyMode; }, get uploadMax() { return uploadMax; }, nextAttKey: () => ++attKey, retryable: (code) => RETRYABLE.has(code),
     enqueueUpload: (sid, a) => enqueueUpload(sid, a), attachmentChip: (a, o) => attachmentChip(a, o), attMeta: (a) => attMeta(a),
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
@@ -65,7 +65,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.4c) the subagents' cards, area and parent line: the session menu at a button (a rowless one), the open
     // session's row, a child's own title in the header, a team's Continue
     openMenu: (s, btn) => openMenu(s, btn), currentRow: () => currentRow(), teamResume: (b) => teamResume(b),
-    setOwnTitle: (id, raw) => { extraTitle[id] = rawTitle(raw); syncHeader(); },
+    setOwnTitle: (id, raw) => { LIST.setTitle(id, rawTitle(raw)); syncHeader(); },
     // (Stage 8.3g) the branch picker: app.d/branch.js's view of the open session and the session lists after a switch
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };

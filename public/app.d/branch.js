@@ -36,13 +36,11 @@ function openInWorktree() { const e = current ? knownSessions().find((s) => s.id
 function branchSwitched(sid, res) {
   if (res.session) {
     sessionWorktrees[sid] = res.session.worktree;
-    for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === sid); if (i >= 0) list[i] = res.session; }
-    patchProjLists(sid, res.session);
+    LIST.patchRow(sid, res.session); // (every list that holds it)
     const o = res.owner;
     if (o && o.id !== sid) {
       sessionWorktrees[o.id] = o.worktree;
-      for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === o.id); if (i >= 0) list[i] = o; }
-      patchProjLists(o.id, o);
+      LIST.patchRow(o.id, o);
     }
     for (const x of Array.isArray(res.sharers) ? res.sharers : []) if (x && x.worktree && sessionWorktrees[x.id]) sessionWorktrees[x.id] = x.worktree;
     renderSessions();

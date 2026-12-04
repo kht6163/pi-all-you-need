@@ -139,10 +139,10 @@ function tmIndex() {
   const key = [sessionList, archivedList, ...Object.values(projLists).map((e) => e.rows)];
   if (tmLeadsKey && key.length === tmLeadsKey.length && key.every((x, i) => x === tmLeadsKey[i])) return tmLeads;
   tmLeadsKey = key;
-  const count = new Map(), seen = new Set();
+  const count = new Map(), seenIds = new Set();
   for (const x of knownSessions()) {
-    if (!x || seen.has(x.id)) continue;
-    seen.add(x.id);
+    if (!x || seenIds.has(x.id)) continue;
+    seenIds.add(x.id);
     if (x.link && x.link.kind === "team") count.set(x.link.sessionId, (count.get(x.link.sessionId) || 0) + 1);
   }
   tmLeads = count;

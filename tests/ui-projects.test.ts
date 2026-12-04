@@ -2,7 +2,10 @@
 // app.css that a browser-less test can make: the sidebar's Recent | Projects | Archived switch, project groups, the
 // new-session target, the topbar chip, the folder picker and settings > projects.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
 import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, uiCode, withLocale } from "./helpers/source.ts";
 
@@ -195,7 +198,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(render).toContain("sessionListFull(sessionList, sessionMore)");
     expect(render).toContain("ensureProjectList(");
     expect(render).toContain("projectEmptyState(");
-    expect(fnBody(app, "ensureProjectList")).toContain("/api/sessions?project=");
+    expect(readFileSync(join(ROOT, "web", "core", "list.ts"), "utf8")).toContain("/api/sessions?project="); // (Stage 8.5a: the list's data actions; tests/web-list.test.ts)
     for (const k of ["project.loadingSessions", "project.sessionsFailed"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { error: "E1" })));
       for (const x of texts) expect(x).not.toBe(k);
@@ -203,9 +206,10 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
       if (k === "project.sessionsFailed") for (const x of texts) expect(x).toContain("E1");
     }
     // rename / archive / delete keep the loaded per-project lists in step
-    expect(fnBody(app, "renameSession")).toContain("patchProjLists(id, session)");
+    // (Stage 8.5a: LIST.patchRow / forget change every list that holds the row, tests/web-list.test.ts)
+    expect(fnBody(app, "renameSession")).toContain("LIST.patchRow(id, session)");
     expect(fnBody(app, "archive")).toContain("patchProjLists(s.id)");
-    expect(hookFns(app, "sessionForget").join("\n")).toContain("patchProjLists(id);"); // forgetSession (Stage 3.0p)
+    expect(hookFns(app, "sessionForget").join("\n")).toContain("LIST.forget(id)"); // forgetSession (Stage 3.0p)
   });
 
   test("a 401 closes the picker (and the project menu) before the login form shows; Back closes only the picker", () => {
@@ -375,7 +379,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(tr).toContain("Promise.allSettled([projectsLoaded ? null : loadProjects(), sessionsLoaded ? null : sessionsLoading])");
     const rs = fnBody(app, "refreshSessions");
     expect(rs).toContain("if (!sessionsLoaded) sessionsLoading = lp;");
-    expect(rs).toContain("sessionList = unforgotten(listed.sessions, mark); sessionsLoaded = true;");
+    expect(rs).toContain("LIST.takeActive(ask, listed);"); // (Stage 8.5a: sessions and loaded set there, tests/web-list.test.ts)
     expect(rs.indexOf("sessionsLoading = lp")).toBeLessThan(rs.indexOf("await lp"));
     // newSession with no project named (the buttons, Alt N, the launcher's "New session") waits before newTarget();
     // a named project does not wait; a 401 meanwhile (login shown) opens no picker
@@ -547,7 +551,7 @@ describe("per-project default model (Stage 2.4d)", () => {
     expect(gate).toContain("const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());");
     expect(gate).toContain('return projectModelRef(p) ? p.defaultModelState || "ok" : meState;');
     // the rows' defaultModelState stays in step: a projects reload re-syncs; a provider change reloads the projects
-    expect(fnBody(app, "loadProjects")).toContain("projectsLoaded = true; syncReady();");
+    expect(app).toContain("onProjects: () => syncReady()"); // (Stage 8.5a: LIST.loadProjects calls it once projectsLoaded is set, tests/web-list.test.ts)
     expect(fnBody(app, "afterProviderChange")).toContain("loadProjects().catch(() => {});");
     expect(fnBody(app, "setProjectModel")).toContain("syncReady();");
     expect(css).toMatch(/\.sp-mlist\{[^}]*overflow-y:auto/);

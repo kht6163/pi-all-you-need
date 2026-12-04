@@ -207,7 +207,39 @@ App.tick = (fn) => {
   return () => { tickFns.delete(fn); if (!tickFns.size) tickArm(); };
 };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && tickFns.size) tickRun(); else tickArm(); });
-let current = null, busy = false, compacting = false, sending = false;
+// Store-backed globals (Stage 8.5a, D421; design 8.5 §2.2): the vanilla names below read and write a field of the page's
+// stores (lib.js made them before this script: web/core/stores.ts; the React parts subscribe to the same ones), not a
+// `let` of their own: window accessors, so the code here and in app.d reads and assigns them by their bare names as
+// before. A change in place (x.push, x[k] = v, a Set's add, lib markSeen on `seen`) would bypass the store: the list's
+// actions (LIST, web/core/list.ts) do those, and tests/store-globals.test.ts fails on one in public/. One name per line
+// (tests/fragments.test.ts keeps app.d's names apart from these); the list grows wave by wave and goes in 8.8.
+const STORES = window.PiaynLib.pageStores();
+const STORE_VARS = {
+  current: ["session", "sid"],
+  sessionList: ["list", "sessions"],
+  archivedList: ["list", "archived"],
+  sessionMore: ["list", "more"],
+  archivedMore: ["list", "archivedMore"],
+  sessionsLoaded: ["list", "loaded"],
+  projects: ["list", "projects"],
+  projectsLoaded: ["list", "projectsLoaded"],
+  projectsUnreadable: ["list", "projectsUnreadable"],
+  projLists: ["list", "projLists"],
+  sideView: ["list", "view"],
+  closedProjects: ["list", "closed"],
+  extraTitle: ["list", "titles"],
+  seen: ["list", "seen"],
+  marked: ["list", "marked"],
+  since: ["list", "since"]
+};
+/** Makes window[name] read and write field `field` of store `st`. */
+function storeVar(name, st, field) {
+  Object.defineProperty(window, name, { get: () => st.getState()[field], set: (v) => st.setState({ [field]: v }), configurable: true, enumerable: false });
+}
+for (const [name, [s, field]] of Object.entries(STORE_VARS)) storeVar(name, STORES[s], field);
+// The sidebar's data actions (web/core/list.ts): the lists' order rules, the projects, the seen marks
+const LIST = window.PiaynLib.pageList({ api: (p) => api(p), storage: () => store(), onProjects: () => syncReady() });
+let busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // plan mode (see public/app.d/plan.js; here because syncHeader reads them and the fragment loads after app.js): the newest answer's time
@@ -717,9 +749,9 @@ App.on("relocalize", () => { if (loginErrorKey) setLoginError(loginErrorKey); },
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in). Each overlay
 // declares the "login" occasion next to its own code (App.overlay(..., { closeOn: { login: n } }), Stage 3.0s).
 function showLogin() { if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList(); $("login").hidden = false; $("token").focus(); }
-async function showApp() {
+async function showApp(pre) {
   $("login").hidden = true; $("app").hidden = false;
-  await refreshSessions();
+  await refreshSessions(pre); // (pre: boot's requests on their way)
   if (current && !$("app").hidden) openSession(current, ""); // still signed in (a 401 while refreshing shows the login)
 }
 
@@ -739,23 +771,20 @@ $("logout").onclick = async () => { await api("/api/logout", { method: "POST" })
 // ---- session list: title + relative time, grouped by day (today / yesterday / previous 7 days / older), filtered by the search box
 const { sessionTitle, rawTitle, rawTitleFromState, fullTime, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeTitle, isArchived } = window.PiaynLib;
 // sessionList: the server's active sessions (GET /api/sessions); archivedList: its archived ones (?archived=1), loaded
-// only while the Archived view is shown (and kept afterwards as a cache for titles and the archived pill).
-let sessionList = [], archivedList = [], archivedLookup = null;
-// (Stage 5.0b) the server's word on whether each list stopped short (GET /api/sessions `more`: its scan cap or 200 rows;
-// undefined from an older server: sessionListFull counts the rows as before)
-let sessionMore, archivedMore;
+// only while the Archived view is shown (and kept afterwards as a cache for titles and the archived pill). (Stage 5.0b)
+// sessionMore / archivedMore: the server's word on whether each list stopped short (its scan cap or 200 rows; undefined
+// from an older server: sessionListFull counts the rows as before). All store-backed (STORE_VARS, Stage 8.5a).
+let archivedLookup = null;
 // (projLists: the Projects view's per-project lists, loaded while the active list is full; see ensureProjectList)
-const knownSessions = () => [...sessionList, ...archivedList, ...Object.values(projLists).flatMap((e) => (Array.isArray(e.rows) ? e.rows : []))];
+const knownSessions = () => LIST.knownSessions();
 // Projects (GET /api/projects, refreshed with the session list). Every session belongs to one (rows and /state carry
 // projectId); there is no default project: with no usable project, "New session" asks for one (askForProject). The
 // sidebar has three views: "recent" (day groups), "projects" (one group per project, foldable: piayn.closedProjects) and
 // "archived"; recent / projects is remembered (piayn.sideView).
 const { projectColor, projectLabel, projectPlace, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice, displayPath, sessionListFull, mergeSessionLists, projectEmptyState } = window.PiaynLib;
-let projects = [], projectsLoaded = false, projectsUnreadable = false, projectsLoading = null;
-let sideView = "recent", closedProjects = new Set();
-try { sideView = sideViewChoice(localStorage.getItem("piayn.sideView")); } catch {}
-try { const v = JSON.parse(localStorage.getItem("piayn.closedProjects") || "[]"); if (Array.isArray(v)) closedProjects = new Set(v.filter((x) => typeof x === "string").slice(0, 500)); } catch {}
-const saveClosed = () => { try { localStorage.setItem("piayn.closedProjects", JSON.stringify([...closedProjects])); } catch {} };
+// (projects, projectsLoaded, projectsUnreadable, sideView, closedProjects: store-backed, STORE_VARS; read from storage
+// once here: the view, the folded projects - LIST.setClosed stores a change - and the seen marks)
+LIST.load();
 const sessionProjects = {}; // session id -> project id, for sessions not (yet) in a list: just created, or an #id older than the list
 const sessionWorktrees = {}; // session id -> its worktree {branch} (POST /api/sessions, /state), for sessions not (yet) in a list
 // (Stage 6.8k, D365) the new sessions whose worktree is being made (POST /api/sessions answered worktreePending, /state;
@@ -840,37 +869,12 @@ const projectById = (id) => projects.find((p) => p.id === id);
 // also loads its project's own list (GET /api/sessions?project=<id>, no scan cap), so a project whose sessions are all
 // older never claims "No sessions". projLists: project id -> { gen, rows (null until loaded), loading, failed, error };
 // projListGen grows with every list refresh, so each loaded list is fetched again once per refresh.
-let projLists = {}, projListGen = 0;
 // (Stage 4.8g, D243) As the active list (refreshSessions, D240): the events heard while a project's list was on its way
-// are applied to its rows again once taken (the answer the server made before them would take back a row's busy,
-// limited, title or tags), and an answer whose slot a newer request or a refresh took meanwhile is left out.
-function ensureProjectList(pid) {
-  const e = projLists[pid];
-  if (e && (e.loading || e.gen === projListGen)) return;
-  const gen = projListGen, heard = listOrder.events, rowsHeard = rowHeardN, mark = forgotten.length;
-  const slot = projLists[pid] = { gen: e ? e.gen : -1, rows: e ? e.rows : null, loading: true, failed: false, error: "" };
-  api(`/api/sessions?project=${encodeURIComponent(pid)}`).then((r) => {
-    if (projLists[pid] !== slot) return;
-    const rows = Array.isArray(r.sessions) ? unforgotten(r.sessions, mark) : [];
-    if (lastActivity && listOrder.events > heard) applyActivity(rows, lastActivity); // (an event newer than the ask)
-    replayRows(rows, rowsHeard);
-    projLists[pid] = { gen, rows, loading: false, failed: false, error: "" };
-  }, (err) => {
-    if (projLists[pid] !== slot) return;
-    // a removed project (404) has no sessions to show; any other failure is shown in its group (retried next refresh)
-    const gone = err.code === "no_such_project";
-    projLists[pid] = { gen, rows: gone ? [] : (e && e.rows) || null, loading: false, failed: !gone, error: requestErrorText(err.code || "", err.message, err.params) };
-  }).finally(() => { if (sideView === "projects") renderSessions(); });
-}
+// are applied to its rows again once taken, and an answer whose slot a newer request or a refresh took meanwhile is
+// left out (web/core/list.ts ensureProjectList since Stage 8.5a). Drawn again once it settled.
+function ensureProjectList(pid) { LIST.ensureProjectList(pid, () => { if (sideView === "projects") renderSessions(); }); }
 /** Keep the per-project lists in step with a rename / archive / delete done in this tab (until their next load). */
-function patchProjLists(id, row) {
-  for (const e of Object.values(projLists)) {
-    if (!Array.isArray(e.rows)) continue;
-    const i = e.rows.findIndex((x) => x.id === id);
-    if (i < 0) continue;
-    if (row) e.rows[i] = row; else e.rows.splice(i, 1);
-  }
-}
+const patchProjLists = (id, row) => LIST.patchProjLists(id, row);
 const projectOfSession = (s) => projectById(sessionProject(s));
 /** The open session's project id (its list row, else what its creation or /state said), or null. */
 function currentProjectId() {
@@ -886,7 +890,7 @@ const newTarget = () => newSessionTarget(currentProjectId(), projects, sessionLi
 // recent session, so the target is that session's project, as for a click after the load, and a first message
 // (ensureSession) goes into that session. sessionsLoaded: GET /api/sessions has answered once; sessionsLoading:
 // refreshSessions' request until then.
-let sessionsLoaded = false, sessionsLoading = null;
+let sessionsLoading = null; // (sessionsLoaded: store-backed)
 /**
  * Waits for whichever of the two lists has not arrived yet (the requests already in flight; a failure leaves what is
  * known). null when both are known: the caller goes on in the same task (newSession's history / drawer order).
@@ -910,12 +914,8 @@ function askForProject(opts = {}) {
 }
 /** ensureSession's error when it had to ask for a project instead: the caller shows nothing more. */
 const askedForProject = (err) => !!(err && err.askedForProject);
-function loadProjects() {
-  projectsLoading ??= api("/api/projects")
-    .then((r) => { projects = Array.isArray(r.projects) ? r.projects : []; projectsUnreadable = !!r.unreadable; projectsLoaded = true; syncReady(); })
-    .finally(() => { projectsLoading = null; });
-  return projectsLoading;
-}
+/** GET /api/projects (one at a time; syncReady after it: LIST's onProjects). `via`: boot's own api. */
+function loadProjects(via) { return LIST.loadProjects(via); }
 /** A project's color square (app.css maps data-color to its --proj-<name> token; no inline style: CSP). */
 function projSq(p, cls) {
   const n = el("span", cls ? `proj-sq ${cls}` : "proj-sq");
@@ -1126,8 +1126,7 @@ function projectHead(g) {
   return h;
 }
 function toggleProject(id, refocus) {
-  if (closedProjects.has(id)) closedProjects.delete(id); else closedProjects.add(id);
-  saveClosed();
+  LIST.setClosed(id, !closedProjects.has(id));
   renderSessions();
   if (refocus) { const b = $("sessions").querySelector(`.proj-head[data-project="${CSS.escape(id)}"] .proj-fold`); if (b) b.focus(); }
 }
@@ -1174,8 +1173,8 @@ function syncWorktreePill(entry, state) {
 const fetchState = (path) => fetch(path, { credentials: "same-origin" });
 // own titles ("" = none) of opened sessions outside the lists (older than the list's 200, or a subagent / team member):
 // the first message from their state when opened, then a rename, the model's title (event: title) or a child's own
-// name (app.d/subagents.js); a list refresh (sessionUsable) fills a missing one only, never undoes a kept one (Stage 3.7n)
-let extraTitle = {};
+// name (app.d/subagents.js); a list refresh (sessionUsable) fills a missing one only, never undoes a kept one (Stage 3.7n).
+// extraTitle: store-backed (STORE_VARS), set with LIST.setTitle
 /**
  * Can the session named by #id be opened? The list holds only the most recent 200, so an id outside it is checked
  * with its state endpoint (PiaynLib.checkSession): only a 404 drops it ("missing"); a 401 shows the login form and
@@ -1188,78 +1187,49 @@ async function sessionUsable(id) {
   // (Stage 4.7z, D236) a session another view shows (PiP: the panel), by the server's word: never opened as a page
   if (r.state && App.first("notAPage", id, r.state)) return "elsewhere";
   if (r.status === "error") notice(() => t("session.checkFailed", { id, error: r.error }));
-  if (r.state && !extraTitle[id]) extraTitle[id] = rawTitleFromState(r.state); // (a title kept already wins: see extraTitle)
+  if (r.state && !extraTitle[id]) LIST.setTitle(id, rawTitleFromState(r.state)); // (a title kept already wins: see extraTitle)
   if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
   if (r.state) { if (r.state.worktree) sessionWorktrees[id] = r.state.worktree; else delete sessionWorktrees[id]; } // the branch pill
   if (r.state) { if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id); } // (Stage 6.8k) its worktree being made
   return "ok";
 }
 /**
- * (Stage 4.8a, D237) The lists' answers are taken in the order their requests started: a refresh's answer that lands
- * after a newer refresh's was taken is left out (its list is older: e.g. asked before a session was made or its tags
- * changed, it drew the list without that row - an open row menu closed with it - or with the old tags). The refresh
- * still draws the lists as they are now. asked / taken: the newest request started, and the newest whose answer was used.
+ * The lists' order rules (web/core/list.ts since Stage 8.5a, D421; their reasons there): (4.8a, D237) an answer is
+ * taken only when no newer request's answer was (listOrder: asked / taken, the archived list's pair, the `sessions`
+ * events heard); (4.8d, D240) the newest `sessions` event heard while a list was on its way is applied to it again;
+ * (4.8f, D242) a session forgotten after a list was asked is left out of its answer; (4.8g, D243) the `title` / `tags`
+ * patches heard meanwhile are replayed on it (heardRows: app.d/session-tags.js, progress.js).
  */
-const listOrder = { asked: 0, taken: 0, archivedAsked: 0, archivedTaken: 0, events: 0 };
+const listOrder = LIST.order;
+const heardRows = (patch) => LIST.heard(patch);
 /**
- * (Stage 4.8d, D240) The newest `sessions` event (onActivity; listOrder.events counts them). A list answer the server
- * made before an event that landed while the list was on its way would take back what the event said (4.7v: the row's
- * "limited" lost to freshSession's list, and nothing pushes again while a run waits): that event is applied to the lists
- * again once they are taken. A change after the event has its own push on the way, so this is never older than a moment.
+ * The lists again (and the page after them: the open session checked, the first one opened when none is). `pre`: boot's
+ * requests already on their way ({ list: LIST.startActive(..), projects }), taken in place of new ones.
  */
-let lastActivity = null;
-/**
- * (Stage 4.8f, D242) The sessions this tab has forgotten (forgetSession: deleted here or elsewhere; a #id the server
- * does not know), in order. A list asked before one was forgotten may still hold its row (the server made the answer
- * before the delete, and under load it lands after the session's `gone`): `unforgotten` leaves such rows out. Taken as
- * it was, the newest list put the deleted session back and refreshSessions opened its first row - the deleted session -
- * again: its stream, /state, /changes, /model... answered 404 (console errors; 4.8c's e2e push step under load 75).
- */
-const forgotten = [];
-/** `rows` without the sessions forgotten since `mark` (forgotten.length when their list was asked). */
-const unforgotten = (rows, mark) => { if (mark >= forgotten.length || !Array.isArray(rows)) return rows; const gone = new Set(forgotten.slice(mark)); return rows.filter((s) => !gone.has(s.id)); };
-/**
- * (Stage 4.8g, D243) The other events that patch list rows in place (`title`; `tags`, app.d/session-tags.js), each kept as
- * its patch, numbered (rowHeardN): a list taken from a request asked before one of them was heard gets it again
- * (replayRows), as lastActivity above — else the answer the server made before the event takes back the row's
- * model-written title or new tags until the next event. Only the newest ROW_HEARD_MAX are kept (far more than are heard
- * while a list is on its way).
- */
-const ROW_HEARD_MAX = 100, rowHeard = [];
-let rowHeardN = 0;
-function heardRows(patch) { rowHeard.push({ n: ++rowHeardN, patch }); if (rowHeard.length > ROW_HEARD_MAX) rowHeard.shift(); }
-function replayRows(rows, since) { for (const h of rowHeard) if (h.n > since) h.patch(rows); }
-async function refreshSessions() {
-  const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
-  const ask = ++listOrder.asked, heard = listOrder.events, rowsHeard = rowHeardN, mark = forgotten.length;
-  const lp = api("/api/sessions");
+async function refreshSessions(pre) {
+  // in parallel; the list renders with whatever projects are known. (One step after the request, as targetReady's wait:
+  // a New session clicked while both load goes on after this refresh opened the most recent session, Stage 3.0l)
+  const pl = (pre && pre.projects ? pre.projects : loadProjects()).catch(() => {});
+  const start = pre && pre.list ? pre.list : LIST.startActive(), ask = start.ask;
+  const lp = pre && pre.list ? start.answer.catch(() => api("/api/sessions")) : start.answer;
   if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
   bridgeCall("noteServerClock", listed && listed.now); // (Stage 5.0n: the server's clock, web/features/schedules)
-  if (ask > listOrder.taken) { // (else a newer refresh's list was taken already: it stays)
-    listOrder.taken = ask;
-    sessionList = unforgotten(listed.sessions, mark); sessionsLoaded = true;
-    sessionMore = listed.more; // (Stage 5.0b: the server's word that the list stopped short)
-    if (since === null && typeof listed.now === "number") since = seenSince(store(), listed.now); // (rows render with it)
-    if (sessionListFull(sessionList, sessionMore)) projListGen++; else projLists = {}; // see ensureProjectList
-  }
+  LIST.takeActive(ask, listed); // (not when a newer refresh's list was taken already: it stays)
   await pl;
   // The archived list is loaded while it is shown, and also when the open session is in neither list (e.g. a reload on
   // the #id of an archived session): then its user-set title and the archived pill are known, and no /state check is needed.
   // Once per opened session: one outside both lists (older than the 200 most recent) does not reload it on every refresh.
   const lookup = current && current !== archivedLookup && !knownSessions().some((s) => s.id === current);
   if (lookup) archivedLookup = current;
-  if (sideView === "archived" || lookup) {
-    const aask = ++listOrder.archivedAsked, amark = forgotten.length, arch = await api("/api/sessions?archived=1");
-    if (aask > listOrder.archivedTaken) { listOrder.archivedTaken = aask; archivedList = unforgotten(arch.sessions, amark); archivedMore = arch.more; } // (the same order)
-  }
+  if (sideView === "archived" || lookup) await LIST.loadArchived(); // (the same order)
   // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
   // dead stream. A session merely older than the list (200 most recent) is kept.
   const checked = current, usable = current ? await sessionUsable(current) : "ok";
   if (usable === "login") return; // signed out: keep the #id and current; showApp() reopens it after the login
   // missing, or shown elsewhere ("notAPage": dropped as a missing one is, without a notice; its view opened it)
   if ((usable === "missing" || usable === "elsewhere") && current === checked) {
-    if (usable === "missing") forgotten.push(checked); // (an older list that still has it: left out, as a deleted one)
+    if (usable === "missing") LIST.forgotten(checked); // (an older list that still has it: left out, as a deleted one)
     hub.closeSession(); current = null;
     // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
     shownFor = null;
@@ -1269,8 +1239,7 @@ async function refreshSessions() {
     setPastes(null, pastesOf(checked)); setPastes(checked, {}); // its pastes go with the text (Stage 2.5n)
     syncHash(); // (written once the back stack's own go(-n) has landed, if one is under way)
   }
-  if (lastActivity && listOrder.events > heard) applyActivity(knownSessions(), lastActivity); // (an event newer than the ask)
-  replayRows(knownSessions(), rowsHeard); // (Stage 4.8g, D243: a title or tags event newer than the ask)
+  LIST.catchUp(ask); // (D240, D243: a sessions, title or tags event newer than the ask)
   renderSessions();
   syncForked(); // the lineage line follows the lists (a source deleted meanwhile: /state is asked, see syncForked)
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
@@ -1305,8 +1274,8 @@ setInterval(refreshTimes, 60000);
 // finished runs this browser has looked at: the open session is seen while the tab is visible, so a run that ends while
 // the tab is hidden (or in another session) leaves a dot on its row, "(N)" in the tab title and a dot on the favicon.
 const { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, rowMark, applyActivity, activityCounts, tabTitle, faviconFor } = window.PiaynLib;
-let seen = readSeen(store()), since = seenSince(store()); // since: null until the server's clock is known (first list)
-let marked = readUnread(store()); // (Stage 4.1f, D194) the sessions marked unread by hand (app.d/session-ctx.js)
+// seen, since (null until the server's clock is known: first list) and marked (Stage 4.1f, D194: the sessions marked
+// unread by hand, app.d/session-ctx.js): store-backed (STORE_VARS), changed with LIST.markSeen / markUnread / readMarks
 let seenPruned = false;
 const unknownBusy = new Set(); // working sessions no list held: fetched once each (a subagent never shows up)
 let unknownTimer = 0;
@@ -1314,7 +1283,7 @@ let unknownTimer = 0;
 function seeOpen() {
   if (!current || document.hidden || page === "settings") return false; // (settings covers the session)
   let moved = false;
-  for (const r of knownSessions()) if (r.id === current && typeof r.endedAt === "number") moved = markSeen(store(), seen, current, r.endedAt) || moved;
+  for (const r of knownSessions()) if (r.id === current && typeof r.endedAt === "number") moved = LIST.markSeen(current, r.endedAt) || moved;
   return moved;
 }
 /** Each row's status mark, the tab title and the favicon, from the rows as they are now (in place). */
@@ -1348,10 +1317,8 @@ function syncTab() {
 }
 /** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
 function onActivity(ev) {
-  lastActivity = ev; listOrder.events++;
   bridgeCall("noteServerClock", ev && ev.now); // (Stage 5.0n)
-  const r = applyActivity(knownSessions(), ev);
-  if (since === null && ev && typeof ev.now === "number") since = seenSince(store(), ev.now);
+  const r = LIST.applyActivity(ev); // (kept for the lists on their way, D240; since from the server's clock)
   const fresh = r.unknown.filter((id) => !unknownBusy.has(id));
   for (const id of fresh) unknownBusy.add(id);
   if (fresh.length && !unknownTimer) unknownTimer = setTimeout(() => { unknownTimer = 0; refreshSessions().catch(() => {}); }, 300);
@@ -1365,10 +1332,9 @@ App.onSse("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {
 function onTitleEvent(data) {
   let ev;
   try { ev = JSON.parse(data); } catch { return; }
-  if (ev && typeof ev.id === "string") heardRows((rows) => window.PiaynLib.applyTitle([rows], ev)); // (Stage 4.8g, D243)
-  if (window.PiaynLib.applyTitle([knownSessions()], ev)) { renderSessions(); return; } // (also the open session's header)
+  if (LIST.applyTitle(ev)) { renderSessions(); return; } // (also the open session's header; kept for the lists on their way, D243)
   if (ev && ev.id === current && typeof ev.title === "string" && ev.title && !knownSessions().some((s) => s.id === current)) {
-    extraTitle[current] = rawTitle(ev.title);
+    LIST.setTitle(current, rawTitle(ev.title));
     syncHeader();
   }
 }
@@ -1378,7 +1344,7 @@ function syncOwnRow(state) {
   const b = working(state);
   let changed = false;
   for (const r of knownSessions()) if (r.id === current && !!r.busy !== b) { if (b) r.busy = true; else delete r.busy; changed = true; }
-  if (changed) syncRowStates();
+  if (changed) { LIST.touch(); syncRowStates(); }
 }
 App.on("state", syncOwnRow, 90); // the sidebar row, tab title and favicon (Stage 2.5c)
 document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });
@@ -1387,7 +1353,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) sync
 App.onSse("logout", () => { hub.closeList(); showLogin(); }, { stream: "list", order: 40 }); // the server ended the feed: logged out or token rotated
 App.on("sessionClose", () => hub.syncList(), 190); // its stream carried the list's events
 // another tab of this browser looked at a session (or the storage was cleared)
-addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { seen = readSeen(store()); since = seenSince(store()) ?? since; marked = readUnread(store()); syncRowStates(); } });
+addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { LIST.readMarks(); syncRowStates(); } });
 
 // The session search filters the list as typed. In the search box: Enter opens the first match, Esc clears it and returns
 // to the composer. (Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see public/app.d/launcher.js.)
@@ -1527,7 +1493,7 @@ $("proj-chip").onclick = () => {
 };
 /** Shows project `pid`'s group in the sidebar's Projects view (unfolded, search cleared) with the focus on it. */
 function showProject(pid) {
-  if (closedProjects.delete(pid)) saveClosed();
+  LIST.setClosed(pid, false);
   $("search").value = "";
   if (sideView !== "projects") { sideView = "projects"; try { localStorage.setItem("piayn.sideView", "projects"); } catch {} syncSideView(); }
   renderSessions();
@@ -1854,14 +1820,9 @@ $("title-btn").onclick = () => {
 async function renameSession(id, t) {
   try {
     const { session } = await api(`/api/sessions/${id}/rename`, { method: "POST", body: JSON.stringify({ title: t }) });
-    let found = false;
-    for (const list of [sessionList, archivedList]) {
-      const i = list.findIndex((x) => x.id === id);
-      if (i >= 0) { list[i] = session; found = true; }
-    }
-    patchProjLists(id, session);
-    if (!found) extraTitle[id] = rawTitle(session.title); // opened via #id, outside the known lists
-    else delete extraTitle[id];
+    const found = sessionList.some((x) => x.id === id) || archivedList.some((x) => x.id === id);
+    LIST.patchRow(id, session); // (every list that holds it)
+    LIST.setTitle(id, found ? undefined : rawTitle(session.title)); // opened via #id, outside the known lists: its own title
     renderSessions();
     syncHeader();
   } catch (err) { notice(() => t("rename.failed", { error: requestErrorText(err.code, err.message, err.params) })); }
@@ -1947,8 +1908,7 @@ async function removeWorktree(s) {
   }
   delete sessionWorktrees[s.id];
   if (r.session) {
-    for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === s.id); if (i >= 0) list[i] = r.session; }
-    patchProjLists(s.id, r.session);
+    LIST.patchRow(s.id, r.session); // (every list that holds it)
   }
   renderSessions();
   notice(() => t("worktree.removed", { branch: r.branch || branch }), "info");
@@ -1965,8 +1925,9 @@ function forgetSession(id, render = true) {
   if (current !== id) { if (render) renderSessions(); return; }
   App.emit("sessionClose", id);
 }
-App.on("sessionForget", (id) => { sessionList = sessionList.filter((x) => x.id !== id); archivedList = archivedList.filter((x) => x.id !== id); patchProjLists(id); delete extraTitle[id]; }, 10);
-App.on("sessionForget", (id) => { forgotten.push(id); }, 11); // (Stage 4.8f) an older list that still has it leaves it out (unforgotten)
+// (Stage 8.5a, D421) out of every list, its own title gone, and (Stage 4.8f, D242) left out of a list asked before it
+// went that still has it (web/core/list.ts forget; was two handlers, 10 and 11)
+App.on("sessionForget", (id) => LIST.forget(id), 10);
 App.on("sessionClose", () => { hub.closeSession(); current = null; lastState = null; shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
 App.on("sessionClose", () => { busy = false; compacting = false; queuedCount = 0; }, 30);
 
@@ -4210,9 +4171,9 @@ function renderChip() {
   chip.setAttribute("aria-label", title);
   App.emit("modelChip", c, m); // (Stage 3.6i) the thinking chip beside it (app.d/think-chip.js)
 }
-function loadModels(force) {
+function loadModels(force, via = api) { // (via: boot's own api, Stage 8.5a)
   if (modelRows && !force && Date.now() - modelsAt < 30000) return Promise.resolve(modelRows);
-  modelsLoading ??= api("/api/models")
+  modelsLoading ??= via("/api/models")
     .then((r) => {
       modelRows = Array.isArray(r.models) ? r.models : []; modelsAt = Date.now();
       if (typeof r.codeMode === "string") codeModeState = { mode: r.codeMode, pinned: !!r.codeModePinned };
@@ -4860,6 +4821,14 @@ App.on("relocalize", relocalizeProviders, 130); // providers list, sign-in card,
 // (Stage 3.0h; before, boot started here and only its first await let the code after it load in time).
 queueMicrotask(async () => {
   const asked = fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
+  // (Stage 8.5a, D421) the session list, the projects and the models are asked at once with /api/me (one round trip less
+  // on a phone), through boot's own api, which shows no login on a 401. They are taken once /api/me said yes (showApp's
+  // refreshSessions takes boot's requests in place of new ones); after a 401 the list's and the projects' answers are
+  // dropped (LIST.drop) and showApp asks again after the sign-in. (The models' answer is only a cache: a 401 rejects it.)
+  const quiet = (p) => fetch(p, { credentials: "same-origin" }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status === 401 ? "unauthorized" : res.statusText))));
+  const pre = { list: LIST.startActive(quiet), projects: loadProjects(quiet) };
+  pre.list.answer.catch(() => {}); pre.projects.catch(() => {}); // (taken below, or dropped)
+  loadModels(false, quiet).catch(() => {});
   // (Stage 5.7t2, D309) the saved language's dictionary when the page came without it: shown once it has come (or failed);
   // (Stage 8.1d, D415) and the React parts registered (public/app.d/bridge.js)
   await Promise.all([I18N.ready(), window.PiaynBridge.ready]);
@@ -4874,8 +4843,8 @@ queueMicrotask(async () => {
     // #settings/<tab> (or the old #provider) opens that tab
     const tab = settingsRoute(h) || (!anyConfigured ? "providers" : null);
     if (tab) { history.replaceState(null, "", `#settings/${tab}`); showSettings(tab); }
-    await showApp();
+    await showApp(pre);
     if (page === "settings" && !$("app").hidden) $(`st-tab-${settingsTab}`).focus();
   }
-  else showLogin();
+  else { LIST.drop(); showLogin(); }
 });

@@ -90,11 +90,11 @@ async function ctxCopyFolder(s) {
 const ctxUnread = (s) => rowStatus(knownSessions().find((r) => r.id === s.id) || s, seen, since, marked) === "unread";
 /** Mark session `s` unread (by hand) or read (its last run seen and the hand mark gone). */
 function ctxSetUnread(s, on) {
-  if (on) markUnread(store(), marked, s.id, true);
+  if (on) LIST.markUnread(s.id, true);
   else {
-    markUnread(store(), marked, s.id, false);
+    LIST.markUnread(s.id, false);
     const r = knownSessions().find((x) => x.id === s.id);
-    if (r && typeof r.endedAt === "number") markSeen(store(), seen, s.id, r.endedAt);
+    if (r && typeof r.endedAt === "number") LIST.markSeen(s.id, r.endedAt);
   }
   syncRowStates();
   if (sideView === "priority") renderSessions(); // (Stage 4.6e) the row moves to or from Ready to read now, not at the next event
@@ -103,4 +103,4 @@ App.on("sessionMenu", (menu, s) => menu.item({ act: "unread", icon: ctxUnread(s)
 App.on("sessionMenu", (menu) => menu.item({ act: "copy-link", icon: "link", label: "menu.copyLink", run: (s) => ctxCopy(ctxLink(s), "sessions.linkCopied") }), 49);
 App.on("sessionMenu", (menu, s) => { ctxFolders.delete(s.id); ctxFolder(s.id).catch(() => {}); menu.item({ act: "copy-path", icon: "copy", label: "menu.copyPath", run: (s) => ctxCopyFolder(s) }); }, 59); // (asked now: the copy runs in the click)
 /** Opening a session reads it: its hand mark goes (the session opened from another tab: that tab's mark stays until it opens it). */
-App.on("sessionOpen", (id) => { if (markUnread(store(), marked, id, false)) syncRowStates(); }, 197);
+App.on("sessionOpen", (id) => { if (LIST.markUnread(id, false)) syncRowStates(); }, 197);

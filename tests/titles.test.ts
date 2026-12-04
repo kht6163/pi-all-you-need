@@ -299,8 +299,8 @@ describe("browser side", () => {
     expect(app).toContain('if (typeof r.autoTitles === "boolean" && !titlesBusy) autoTitlesState = r.autoTitles;');
     expect(app).toContain('radioGroup($("sm-titles"), (b) => saveAutoTitles(b.dataset.titlesOpt === "on"));');
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
-    expect(app).toContain("applyTitle([knownSessions()], ev)) { renderSessions(); return; }");
-    expect(app).toContain("extraTitle[current] = rawTitle(ev.title);");
+    expect(app).toContain("if (LIST.applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
+    expect(app).toContain("LIST.setTitle(current, rawTitle(ev.title));");
     // (Stage 4.9a) the title request carries the conversation's provider session: it stays out of its Anthropic thread (Pi 1.5.1)
     expect(readFileSync(join(ROOT, "src/agent.ts"), "utf8")).toContain('cacheRetention: "none", disableContinuation: true, signal: ac.signal');
   });

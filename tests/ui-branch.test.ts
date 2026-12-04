@@ -131,13 +131,13 @@ describe("app.d/branch.js (the pill and the session lists; the picker is React s
     // a worktree session's answer carries its row: the lists name the branch its worktree is on now; a subagent's
     // switch in its owner's worktree: the owner's row comes too (Stage 3.2i)
     const done = fnBody(app, "branchSwitched");
-    for (const s of ["if (res.session)", "patchProjLists(sid, res.session)", "sessionWorktrees[o.id] = o.worktree;", "patchProjLists(o.id, o);", 'notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")']) expect([s, done.includes(s)]).toEqual([s, true]);
+    for (const s of ["if (res.session)", "LIST.patchRow(sid, res.session)", "sessionWorktrees[o.id] = o.worktree;", "LIST.patchRow(o.id, o);", 'notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")']) expect([s, done.includes(s)]).toEqual([s, true]);
   });
   test("the cached worktrees of the other sessions in a switched worktree follow (Stage 3.3e): from the answer's sharers, and from the open session's state", () => {
     const told: unknown[] = [];
-    const run = (cache: Record<string, any>, current: string) => new Function("sessionWorktrees", "current", "sessionList", "archivedList", "patchProjLists", "renderSessions", "notice", "t", "busy", "bridgeCall",
+    const run = (cache: Record<string, any>, current: string) => new Function("sessionWorktrees", "current", "LIST", "archivedList", "patchProjLists", "renderSessions", "notice", "t", "busy", "bridgeCall",
       `"use strict";\n${fnBody(app, "branchSwitched")}\n}\n${fnBody(app, "syncBranchPicker")}\n}\nreturn { branchSwitched, syncBranchPicker };`)(
-      cache, current, [], [], () => {}, () => {}, () => {}, (k: string) => k, false, (...a: unknown[]) => told.push(a));
+      cache, current, { patchRow: () => {} }, [], () => {}, () => {}, () => {}, (k: string) => k, false, (...a: unknown[]) => told.push(a));
     // the answer: a known sharer's cached worktree is replaced; an unknown one is not made up; one without a worktree is skipped
     const cache: Record<string, any> = { 5: { branch: "old" }, 7: { branch: "old" } };
     run(cache, "9").branchSwitched("9", { session: { id: "9", worktree: { branch: "new" } }, sharers: [{ id: "5", worktree: { branch: "new" } }, { id: "6", worktree: { branch: "new" } }, { id: "7" }], branch: "new" });

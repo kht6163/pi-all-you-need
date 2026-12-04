@@ -112,8 +112,8 @@ function prioTyping() {
 function prioMarkAll(rows) {
   let moved = false;
   for (const r of rows) {
-    if (typeof r.endedAt === "number") moved = markSeen(store(), seen, r.id, r.endedAt) || moved;
-    if (markUnread(store(), marked, r.id, false)) moved = true; // (Stage 4.1f) one marked unread by hand too
+    if (typeof r.endedAt === "number") moved = LIST.markSeen(r.id, r.endedAt) || moved;
+    if (LIST.markUnread(r.id, false)) moved = true; // (Stage 4.1f) one marked unread by hand too
   }
   if (moved) { syncRowStates(); renderSessions(); }
 }

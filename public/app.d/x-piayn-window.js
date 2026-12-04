@@ -25,8 +25,9 @@ window.__piayn = Object.freeze({
   get listOrder() { return listOrder; },
   get loadProjects() { return loadProjects; },
   get logTouchedAt() { return logTouchedAt; }, set logTouchedAt(v) { logTouchedAt = v; },
-  get markSeen() { return markSeen; },
-  get markUnread() { return markUnread; },
+  // (Stage 8.5a, D421) the seen marks are in the list store: lib's signature kept for the steps, the store's copy changed
+  get markSeen() { return (_storage, _seen, id, at) => LIST.markSeen(id, at); },
+  get markUnread() { return (_storage, _marked, id, on) => LIST.markUnread(id, on); },
   get marked() { return marked; },
   get meDefault() { return meDefault; },
   get modelRows() { return modelRows; }, set modelRows(v) { modelRows = v; },

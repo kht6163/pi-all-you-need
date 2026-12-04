@@ -203,7 +203,8 @@ function renderSettingsProjects(focus) {
 }
 App.on("relocalize", () => { if (page === "settings" && settingsTab === "projects") renderSettingsProjects(); }, 150);
 function patchProject(row) {
-  for (const list of [spRows, projects]) { if (!list) continue; const i = list.findIndex((x) => x.id === row.id); if (i >= 0) list[i] = { ...list[i], ...row }; }
+  const patch = (list) => list && list.map((x) => (x.id === row.id ? { ...x, ...row } : x)); // (new arrays: projects is store-backed, Stage 8.5a)
+  spRows = patch(spRows); projects = patch(projects);
   renderSessions();
 }
 async function recolorProject(p, color) {
@@ -297,10 +298,8 @@ async function deleteProject(p, from) {
   }
   const ids = Array.isArray(r.deleted) ? r.deleted.map(String) : [];
   for (const id of ids) forgetSession(id, false);
-  projects = projects.filter((x) => x.id !== p.id);
+  LIST.dropProject(p.id); // (the list, its own list, its folded mark)
   if (spRows) spRows = spRows.filter((x) => x.id !== p.id);
-  delete projLists[p.id];
-  if (closedProjects.delete(p.id)) saveClosed();
   renderSessions();
   say(() => t("project.deleted", { name, count: ids.length }), inSettings ? "ok" : "info");
   if (inSettings) { renderSettingsProjects(); $("sp-add").focus(); loadSettingsProjects(); }

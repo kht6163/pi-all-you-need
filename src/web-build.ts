@@ -86,10 +86,19 @@ export function webPlugin(root: string): BunPlugin {
         loader: "js",
         contents: a.path === "features"
           ? featureEntries(root).map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n"
-          : `import * as m from ${JSON.stringify(join(root, "web", "lib", "index.ts"))};\nglobalThis.PiaynLib = m.default ?? { ...m };\n`,
+          : `import * as m from ${JSON.stringify(join(root, "web", "lib", "index.ts"))};\nglobalThis.PiaynLib = m.default ?? { ...m };\n` + earlyPart(root),
       }));
     },
   };
+}
+
+/**
+ * (Stage 8.5a, D421) The lib entry's second part when there is web/core/early.ts: its exports (the page's stores and
+ * list actions) on PiaynLib, so the vanilla app has them before it runs.
+ */
+function earlyPart(root: string): string {
+  const f = join(root, "web", "core", "early.ts");
+  return existsSync(f) ? `import * as early from ${JSON.stringify(f)};\nObject.assign(globalThis.PiaynLib, early);\n` : "";
 }
 
 /** A failed build's error, masked whole and cut (its first three messages: Bun.build throws an AggregateError). */
