@@ -787,7 +787,7 @@ describe("the window's geometry (Stage 3.6b, D126; geo.ts)", () => {
     expect(geo.split("replaceSync(").length).toBe(3);
     expect(geo.split("write.box(").length - 1 + geo.split("write.root(").length - 1).toBe(2); // (only apply writes, with pipGeoCss's text)
     expect(geo).toContain("write.box(css.box);");
-    expect(geo).toContain("if (commit) write.root(L().pipGeoCss(rest).root + L().pipRiseCss(rise));");
+    expect(geo).toContain("if (commit) write.root(pipGeoCss(rest).root + pipRiseCss(rise));");
     expect(geo).not.toMatch(/\.style\b/);
   });
 

@@ -4,7 +4,6 @@
 // as it is, then the new text or "forget"), and the form for the owner's own note. Editing a note: Ctrl+Enter saves,
 // Esc cancels (not settings). The same ids, classes, data-note / data-mem-act and texts as app.d/memory.js had.
 import { useEffect, useLayoutEffect, type FormEvent, type KeyboardEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { i18nApi } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
@@ -12,6 +11,8 @@ import { useStore } from "../../core/store.ts";
 import { MsgLine } from "../../ui/controls.tsx";
 import { memUi } from "./calls.ts";
 import { act, add, cancelEdit, load, mem, pickProject, projects, saveEdit, startEdit, type MemTab, type Note } from "./tab.ts";
+import { projectLabel } from "../../lib/core.ts";
+import { memoryNoteMeta, memoryProjectText } from "../../lib/memory.ts";
 
 type Btn = [act: string, key: string, cls: string, run: () => unknown];
 function Buttons({ list, busy }: { list: Btn[]; busy: boolean }) {
@@ -30,7 +31,6 @@ const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode =
 /** One note's card: its text (or the editor), who wrote it and when, its buttons. */
 function Card({ n, s }: { n: Note; s: MemTab }) {
   const t = useT();
-  const L = pageLib();
   if (s.editId === n.id) {
     const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
       if (composing(e)) return;
@@ -60,7 +60,7 @@ function Card({ n, s }: { n: Note; s: MemTab }) {
   return (
     <li className={`card st-card sme-note sme-${n.status}`} data-note={String(n.id)}>
       <p className="sme-text">{n.text}</p>
-      <p className="field-hint sme-meta">{L.memoryNoteMeta(n, when)}</p>
+      <p className="field-hint sme-meta">{memoryNoteMeta(n, when)}</p>
       <Buttons busy={s.busy} list={n.status === "pending"
         ? [["approve", "mem.approve", "btn-primary", () => act(n, "approve")], ["edit", "mem.edit", "btn-outline", () => startEdit(n)], ["reject", "mem.reject", "btn-outline", () => act(n, "reject")]]
         : [["edit", "mem.edit", "btn-outline", () => startEdit(n)], ["delete", "mem.delete", "btn-outline sp-danger", () => act(n, "delete")]]} />
@@ -101,8 +101,7 @@ export default function MemoryPane() {
     if (caret && n instanceof HTMLTextAreaElement) n.setSelectionRange(n.value.length, n.value.length);
   });
   const ps = projects();
-  const L = pageLib();
-  const name = (p: { id: string }) => L.projectLabel(p);
+  const name = (p: { id: string }) => projectLabel(p);
   const here = !!s.data && s.data.projectId === s.pid;
   const submit = (e: FormEvent) => { e.preventDefault(); void add(); };
   return (
@@ -110,7 +109,7 @@ export default function MemoryPane() {
       <p className="pv-lede">{t("settings.memory.lede")}</p>
       <label className="field"><span className="field-label">{t("mem.project")}</span>
         <select id="sme-project" className="input" value={s.pid} disabled={s.busy || !ps.length} onChange={(e) => pickProject(e.currentTarget.value)}>
-          {ps.map((p) => <option key={p.id} value={p.id}>{L.memoryProjectText(name(p), s.counts[p.id]?.pending || 0)}</option>)}
+          {ps.map((p) => <option key={p.id} value={p.id}>{memoryProjectText(name(p), s.counts[p.id]?.pending || 0)}</option>)}
         </select></label>
       <p id="sme-off" className="pv-banner" hidden={!(s.data && !s.data.enabled)}>{t("mem.off")}</p>
       <div id="sme-list" className="sme-list">

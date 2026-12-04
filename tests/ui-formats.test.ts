@@ -31,15 +31,15 @@ test("dayNames: exported, the names the schedule editor's day buttons had (Sunda
     const f = new Intl.DateTimeFormat(loc, { weekday: "short", timeZone: "UTC" });
     expect(UI.dayNames(loc)).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => f.format(new Date(Date.UTC(2026, 9, 4 + d)))));
   }
-  expect(readFileSync(join(ROOT, "web/features/schedules/SchedBody.tsx"), "utf8")).toContain("const names = lib().dayNames(lang());"); // (React since Stage 8.2k)
+  expect(readFileSync(join(ROOT, "web/features/schedules/SchedBody.tsx"), "utf8")).toContain("const names = dayNames(lang());"); // (React since Stage 8.2k)
 });
 
 test("one copy each: the short clock, the day names, the full date's options; MCP and webhooks ask fullTime", () => {
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   const count = (s: string) => code.split(s).length - 1;
   expect([count('timeStyle: "short" }) : d.toISOString().slice(11, 16)'), count("Date.UTC(2026, 9, 4 + d)"), count('dateStyle: "medium", timeStyle: "short"')]).toEqual([1, 1, 1]);
-  expect(readFileSync(join(ROOT, "web/features/mcp/Card.tsx"), "utf8")).toContain('t("mcp.toolsAt", { when: L().fullTime(s.tools.at) })'); // (React since Stage 8.2c)
-  expect(readFileSync(join(ROOT, "web/features/webhooks/WebhooksPane.tsx"), "utf8")).toContain("L.webhookMeta(h, L.fullTime(h.lastAt))"); // (React since Stage 8.2d)
+  expect(readFileSync(join(ROOT, "web/features/mcp/Card.tsx"), "utf8")).toContain('t("mcp.toolsAt", { when: fullTime(s.tools.at) })'); // (React since Stage 8.2c)
+  expect(readFileSync(join(ROOT, "web/features/webhooks/WebhooksPane.tsx"), "utf8")).toContain("webhookMeta(h, fullTime(h.lastAt))"); // (React since Stage 8.2d)
 });
 
 test("wfProgress: done, then at work and failed when there are; the card's head and Running now's line use it", () => {
@@ -85,7 +85,7 @@ test("countsText (Stage 5.8l, D316): a group's line and Running now's agents say
   });
   expect(n).toBeGreaterThan(4 * 243);
   // one copy: the board's row asks countsText, no other page code builds a count.<state> key (countsText's own line)
-  expect(readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8")).toContain("L().countsText(r.counts, L().BOARD_STATES)"); // (React since Stage 8.4b)
+  expect(readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8")).toContain("countsText(r.counts, BOARD_STATES)"); // (React since Stage 8.4b)
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   expect(code.split("count.${").length - 1).toBe(1);
 });

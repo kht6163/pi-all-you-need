@@ -9,16 +9,15 @@
 // when the menu opens, so the copy runs in the click).
 import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { pageList } from "../../core/list.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { syncRowStates } from "./marks.ts";
 import { t } from "../../core/i18n.ts";
 import { open } from "../../core/menus.ts";
 import { stores } from "../../core/store.ts";
 import { api } from "../../core/api.ts";
+import { requestErrorText, rowStatus } from "../../lib/core.ts";
 
 export const ROW_PRESS_MS = 500, ROW_PRESS_SLOP = 8;
-const L = () => pageLib();
 let quiet = false; // a long press or a key opened it: the contextmenu event the same gesture may raise stays quiet (the next pointer down ends it)
 const folders = new Map<string, Promise<string>>(); // session id -> the promise of its folder path (asked when its menu opened)
 const presses = new WeakMap<Element, { x: number; y: number; timer: ReturnType<typeof setTimeout> }>();
@@ -105,7 +104,7 @@ async function ctxCopyFolder(s: { id: string }): Promise<void> {
   let path: string;
   try { path = await ctxFolder(s.id); } catch (err) {
     const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    page.notice(() => t("sessions.copyFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    page.notice(() => t("sessions.copyFailed", { error: requestErrorText(e.code, e.message, e.params) }));
     return;
   }
   if (!path) { page.notice(() => t("sessions.copyFailed", { error: t("code.copyFailed") })); return; }
@@ -115,7 +114,7 @@ async function ctxCopyFolder(s: { id: string }): Promise<void> {
  * 4.6e, D216): the marks are about the session's own answer, which its linked sessions at work do not change. */
 export function ctxUnread(s: { id: string }): boolean {
   const l = stores().list.getState(), row = pageList().knownSessions().find((r) => r.id === s.id) ?? s;
-  return L().rowStatus(row, l.seen, l.since, l.marked) === "unread";
+  return rowStatus(row, l.seen, l.since, l.marked) === "unread";
 }
 /** Mark session `s` unread (by hand) or read (its last run seen and the hand mark gone). */
 export function ctxSetUnread(s: { id: string }, on: boolean): void {

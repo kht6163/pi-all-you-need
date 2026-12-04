@@ -3,15 +3,15 @@
 // values moved out of the text into their fields (lib mcpPastedSecrets), then the picked servers created (apply:true);
 // or one command line / URL typed. Where they go (the scope listbox) and where a stdio one runs (this computer, or an
 // SSH host with its account's rights) are said. A secret's field is a password input.
-import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import * as A from "./actions.ts";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { Btn, Field, Pill } from "./parts.tsx";
 import { redraw, type McpState } from "./store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { mcpVersionExact } from "../../lib/mcp.ts";
 
-const L = () => pageLib();
 const ch = (f: () => void) => { f(); redraw(); };
 const unattendedChoices = () => [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]] as [boolean, string][];
 const KIND_KEYS: Record<string, string> = { npm: "mcp.kind.npm", pypi: "mcp.kind.pypi", docker: "mcp.kind.docker", command: "mcp.kind.command" };
@@ -88,7 +88,7 @@ function Candidate({ a, c, i, st, options }: { a: any; c: any; i: number; st: Mc
   const taken = A.nameTaken(n, a.scope);
   const host = A.addWhere(a).host;
   const pkg = c.launch && (c.launch.kind === "npm" || c.launch.kind === "pypi");
-  const exact = pkg ? L().mcpVersionExact(c.launch.kind, p.version) : true;
+  const exact = pkg ? mcpVersionExact(c.launch.kind, p.version) : true;
   const what = c.launch ? (c.launch.kind === "docker" ? c.launch.image : c.launch.kind === "command" ? c.launch.display : c.launch.package) : "";
   return (
     <div className="smc-cand">
@@ -151,7 +151,7 @@ function Candidate({ a, c, i, st, options }: { a: any; c: any; i: number; st: Mc
           {c.launch.kind === "pypi" ? <UiCheck uiKey={`a:${i}:build`} label={t("mcp.opt.allowBuild")} hint={t("mcp.opt.allowBuildHint")} checked={!!p.allowBuild} onChange={(v) => ch(() => { p.allowBuild = v; })} disabled={busy} /> : null}
         </div>
       ) : null}
-      {(c.issues || []).map((is: any, j: number) => <p key={`i${j}`} className="pv-banner error">{L().requestErrorText(is.code, is.code, is.params)}</p>)}
+      {(c.issues || []).map((is: any, j: number) => <p key={`i${j}`} className="pv-banner error">{requestErrorText(is.code, is.code, is.params)}</p>)}
       {(c.warnings || []).map((w: string, j: number) => <p key={`w${j}`} className="field-hint smc-cand-warn">{t(`mcp.importWarn.${["shell_syntax", "legacy_sse", "relative_script"].includes(w) ? w : "other"}`)}</p>)}
       {/* (wave 7.6, D400) on an SSH host a package runs unlocked; (Stage 7.7e, D407) a docker image is installed there */}
       {host && pkg ? <p className="field-hint smc-cand-warn">{t("mcp.remoteNoLock")}</p> : null}
@@ -165,7 +165,7 @@ function Direct({ a, st, options }: { a: any; st: McpState; options: Option[] })
   const busy = st.busy, x = a.direct;
   const stdio = x.transport === "stdio";
   // (Stage 3.7r) a refused line is said under it (and the field marked); typing clears it
-  const lineErr = x.err ? L().requestErrorText(x.err.code, x.err.code, x.err.params) : "";
+  const lineErr = x.err ? requestErrorText(x.err.code, x.err.code, x.err.params) : "";
   const list = stdio ? x.env : x.headers;
   const nameKey = stdio ? "mcp.envName" : "mcp.headerName";
   return (

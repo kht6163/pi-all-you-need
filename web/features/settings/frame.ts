@@ -7,10 +7,10 @@
 //   Settings > Providers (web/features/providers) is asked here: whether a save or sign-in is under way (no catching up
 //   then), Esc (a running sign-in closes first) and the close (a running sign-in is cancelled).
 import { flushSync } from "react-dom";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { providersBusy, providersEscape, providersHidden } from "../providers/state.ts";
+import { SETTINGS_TABS } from "../../lib/core.ts";
 
 type Fn = (...a: any[]) => any;
 /** A name the page lends (web/core/page-ref.ts; one it does not lend does nothing). */
@@ -21,7 +21,7 @@ const $ = (id: string): HTMLElement | null => (typeof document === "undefined" ?
 export const phone = (): boolean => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
 
 /** The tabs in their order (lib SETTINGS_TABS: the built-in ones and those features registered). */
-export const tabs = (): string[] => (pageLib().SETTINGS_TABS as string[] | undefined) ?? ["providers", "models", "projects", "general"];
+export const tabs = (): string[] => (SETTINGS_TABS as string[] | undefined) ?? ["providers", "models", "projects", "general"];
 
 /** Store writes drawn at once (the dialog's tabs, a pane shown) — not from inside a React render. */
 function draw(patch: (u: ReturnType<ReturnType<typeof ui>["getState"]>) => object): void {

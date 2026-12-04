@@ -5,9 +5,10 @@
 // answer), with a count that draws the pane again after every answer (new rows). In the first chunk (app.js calls it).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { i18nApi, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { i18nApi, loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
+import { errText as libErrText } from "../../lib/core.ts";
 
 export type Msg = { fn: () => string; kind: string } | null;
 export type MtState = {
@@ -31,7 +32,7 @@ export const mt = createStore<MtState>(() => ({
 }));
 const set = (p: Partial<MtState>) => mt.setState(p);
 const get = () => mt.getState();
-const errText = (e: ApiError) => pageLib().errText(e.code, e.message, e.params);
+const errText = (e: ApiError) => libErrText(e.code, e.message, e.params);
 
 /** An answer of GET /api/models (app.js loadModels). */
 export function modelsTaken(r: { codeMode?: unknown; codeModePinned?: unknown; autoTitles?: unknown } | null | undefined): void {
@@ -47,7 +48,7 @@ export function loadModelsTab(): void {
   const load = page.loadModels;
   if (!load) return;
   load(true).then(() => { page.renderChip(); set({ rev: get().rev + 1 }); })
-    .catch((err: ApiError) => { if (!loggedOut(err)) set({ smMsg: { fn: () => t("model.load_failed", { error: pageLib().errText(err.code, err.message) }), kind: "error" } }); });
+    .catch((err: ApiError) => { if (!loggedOut(err)) set({ smMsg: { fn: () => t("model.load_failed", { error: libErrText(err.code, err.message) }), kind: "error" } }); });
 }
 
 /** The default model or its thinking level: saved; okText(d) says so. */

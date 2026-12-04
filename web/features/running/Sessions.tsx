@@ -6,35 +6,39 @@
 // (its title previews it over the board, app.d's peek since 5.8u; its folder, the message its run works on, its pills
 // and a Stop), then the idle ones that have schedules, each with its next three. Drawn again each 15 s (the clocks).
 import { useEffect, useState } from "react";
-import { i18nApi, pageLib } from "../../core/globals.ts";
+import { i18nApi } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeRunning, rnLight, rnStop, rnStore } from "./store.ts";
+import { scheduleWhen, sessionTitle } from "../../lib/core.ts";
+import { priorityStalledText } from "../../lib/priority.ts";
+import { runningClock, runningCounts, runningFolder, runningIn, runningRows, runningSnippet, runningTimeline, runningZoneName } from "../../lib/running.ts";
+import { subagentGroupText, subagentProgressText } from "../../lib/subagents.ts";
+import { runningWorkflowText } from "../../lib/workflows.ts";
 
-const L = () => pageLib();
 const I = () => i18nApi() as any;
 /** This browser's time zone: a schedule in another one says its zone's name. */
 const here = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
 /** "in 2 hours" (Intl.RelativeTimeFormat in the UI's language). */
-function rnIn(ms: number): string { const [n, unit] = L().runningIn(ms); return I().relative(n, unit); }
+function rnIn(ms: number): string { const [n, unit] = runningIn(ms); return I().relative(n, unit); }
 /** A schedule's time on its own clock, with its zone's name when that is not this browser's. */
 function rnWhen(at: number, zone: string, now: number): string {
-  const z = L().runningZoneName(zone, at, here);
-  return `${L().runningClock(at, zone, I().locale(), now)}${z ? ` ${z}` : ""}`;
+  const z = runningZoneName(zone, at, here);
+  return `${runningClock(at, zone, I().locale(), now)}${z ? ` ${z}` : ""}`;
 }
 /** A schedule's repeat in words (the schedules list's), or "once". */
 function rnRepeat(t: (k: string, p?: Record<string, unknown>) => string, s: unknown): string {
-  const w = L().scheduleWhen(s, I().locale());
+  const w = scheduleWhen(s, I().locale());
   return w.repeat ? t(w.repeat.key, w.repeat.params) : t("rn.once");
 }
-const title = (raw: unknown) => L().sessionTitle(raw);
+const title = (raw: unknown) => sessionTitle(raw);
 
 /** "Coming up": what goes out next, the axis (now, the 3-hour ticks on this browser's clock), a lane per session. */
 function Timeline({ rows, now }: { rows: any[]; now: number }) {
   const t = useT();
   const lit = useStore(rnStore, (s) => s.lit);
-  const tl = L().runningTimeline(rows, now);
+  const tl = runningTimeline(rows, now);
   return (
     <section className="rn-tl" id="rn-tl" aria-labelledby="rn-tl-title">
       <div className="rn-tl-head">
@@ -42,7 +46,7 @@ function Timeline({ rows, now }: { rows: any[]; now: number }) {
         {tl.next ? (
           <p className="rn-tl-next" title={tl.next.text}>
             <span className="rn-tl-when">{t("rn.next", { when: rnWhen(tl.next.at, tl.next.zone, now), in: rnIn(tl.next.at - now) })}</span>
-            <span className="rn-tl-text">{L().runningSnippet(tl.next.text, 120)}</span>
+            <span className="rn-tl-text">{runningSnippet(tl.next.text, 120)}</span>
           </p>
         ) : <p className="rn-tl-next">{t("rn.nextNone")}</p>}
       </div>
@@ -60,7 +64,7 @@ function Timeline({ rows, now }: { rows: any[]; now: number }) {
           <span className="rn-lane-name" key={`n:${lane.id}`} title={title(lane.title)}>{title(lane.title)}</span>,
           <div className="rn-track" key={`t:${lane.id}`} data-sid={lane.id} data-lit={lit === lane.id ? "1" : undefined} data-more={lane.more ? "1" : undefined} title={lane.more ? t("rn.goesOn") : undefined}>
             {lane.pins.map((p: any) => {
-              const label = t("rn.pin", { text: L().runningSnippet(p.text, 80), when: `${rnWhen(p.at, p.zone, now)} · ${rnIn(p.at - now)}` }) + (p.count > 1 ? ` (+${p.count - 1})` : "");
+              const label = t("rn.pin", { text: runningSnippet(p.text, 80), when: `${rnWhen(p.at, p.zone, now)} · ${rnIn(p.at - now)}` }) + (p.count > 1 ? ` (+${p.count - 1})` : "");
               return (
                 <button
                   className="rn-pin" type="button" key={`${p.key}:${p.x}`} data-x={String(p.x)} data-kind={p.repeat ? "repeat" : "once"} data-pin={p.sid}
@@ -90,22 +94,22 @@ function Row({ r, now }: { r: any; now: number }) {
   if (r.limited) pills.push(["limited", t("rn.limited")]);
   if (r.asking) pills.push(["asking", t("rn.asking")]);
   // (Stage 5.0j, D265) the stall watch's word; its stalled subagents (Stage 5.6c, D291: the Priority view's words)
-  if (r.stalled || r.stalledAgents.length) pills.push(["stalled", t("rn.stalled"), L().priorityStalledText(r)]);
+  if (r.stalled || r.stalledAgents.length) pills.push(["stalled", t("rn.stalled"), priorityStalledText(r)]);
   // (Stage 5.2d, D274) its plan progress: the numbers, the step now in the title
   if (r.checklist) pills.push(["checklist", t("progress.rn", { done: r.checklist.done, total: r.checklist.total }), r.checklist.now ? t(r.checklist.nowBlocked ? "progress.blockedNow" : "progress.now", { step: r.checklist.now }) : t("progress.allDone")]);
   if (!r.work) pills.push(["idle", t("rn.idle")]);
   if (r.archived) pills.push(["archived", t("rn.archived")]);
-  const parts = r.progress ? L().subagentProgressText(r.progress, now, { coarse: true }) as { kind: string; text: string }[] : [];
+  const parts = r.progress ? subagentProgressText(r.progress, now, { coarse: true }) as { kind: string; text: string }[] : [];
   const work = [
     r.prompt && r.prompt.text
-      ? <p className="rn-prompt" key="p" title={r.prompt.text}><span className="rn-label">{t("rn.workingOn")}</span><span className="rn-prompt-text">{L().runningSnippet(r.prompt.text, 160)}</span></p>
+      ? <p className="rn-prompt" key="p" title={r.prompt.text}><span className="rn-label">{t("rn.workingOn")}</span><span className="rn-prompt-text">{runningSnippet(r.prompt.text, 160)}</span></p>
       : r.linked && !r.agents ? <p className="rn-note" key="p">{t("rn.linkedNote")}</p> : null,
     // (Stage 5.2c, D273) its run so far
     parts.length ? <p className="rn-progress" key="g">{parts.map((part, i) => <span className={`rn-progress-${part.kind}`} key={i}>{part.text}</span>)}</p> : null,
     // its subagents and members by state, "3 working · 1 queued · 2 done"
-    r.agents ? <p className="rn-agents" key="a"><span className="rn-label">{t("rn.agents")}</span><span className="rn-agents-text">{L().subagentGroupText(r.agents)}</span></p> : null,
+    r.agents ? <p className="rn-agents" key="a"><span className="rn-label">{t("rn.agents")}</span><span className="rn-agents-text">{subagentGroupText(r.agents)}</span></p> : null,
     // (Stage 5.2l, D276) its workflows under way
-    ...(r.workflows || []).map((w: unknown, i: number) => <p className="rn-wf" key={`w${i}`}>{L().runningWorkflowText(w)}</p>),
+    ...(r.workflows || []).map((w: unknown, i: number) => <p className="rn-wf" key={`w${i}`}>{runningWorkflowText(w)}</p>),
   ].filter(Boolean);
   return (
     <div className="rn-row" role="listitem" data-sid={r.id} data-state={r.busy ? "busy" : r.linked ? "linked" : "idle"} data-lit={lit ? "1" : undefined}>
@@ -117,7 +121,7 @@ function Row({ r, now }: { r: any; now: number }) {
         >
           <span className="rn-name-text">{name}</span>
         </a>
-        {r.folder ? <span className="rn-folder" title={r.folder}>{L().runningFolder(r.folder, 56)}</span> : null}
+        {r.folder ? <span className="rn-folder" title={r.folder}>{runningFolder(r.folder, 56)}</span> : null}
         <div className="rn-pills">
           {pills.map(([kind, text, tip]) => <span className="rn-pill" key={kind} data-kind={kind} title={tip}>{text}</span>)}
           {r.busy ? (
@@ -138,7 +142,7 @@ function Row({ r, now }: { r: any; now: number }) {
               {s.skipped ? <span className="rn-skip" title={t("sched.skippedWhy")}>{t("rn.skipped", { count: s.skipped })}</span> : null}
               {/* (Stage 5.0l, D268) paused by a person: it sends nothing */}
               {s.paused ? <span className="rn-paused">{t("rn.paused")}</span> : null}
-              <span className="rn-text">{L().runningSnippet(s.text, 100)}</span>
+              <span className="rn-text">{runningSnippet(s.text, 100)}</span>
             </li>
           ))}
           {r.schedules.length > 3 ? <li className="rn-sched-more">{t("rn.schedMore", { count: r.schedules.length - 3 })}</li> : null}
@@ -164,8 +168,8 @@ export default function Sessions() {
   // a pin picked: its session's row brought into view
   useEffect(() => { if (lit) document.querySelector(`#rn-matrix .rn-row[data-sid="${CSS.escape(lit)}"]`)?.scrollIntoView({ block: "nearest" }); }, [lit]);
   const now = Date.now() + offset;
-  const rows: any[] = view ? L().runningRows(view) : [];
-  const c = L().runningCounts(rows, view);
+  const rows: any[] = view ? runningRows(view) : [];
+  const c = runningCounts(rows, view);
   const sub = !view ? "" : [t("rn.sub", { work: c.work, scheduled: c.scheduled }), ...(view.more.sessions ? [t("rn.moreSessions", { count: view.more.sessions })] : []), ...(fresh ? [] : [t("rn.refreshing")])].join(" · ");
   return (
     <div className="rn-pane" id="rn-pane-sessions" role="tabpanel" aria-labelledby="rn-tab-sessions" hidden={tab !== "sessions"}>

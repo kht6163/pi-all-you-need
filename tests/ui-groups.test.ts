@@ -164,12 +164,12 @@ describe("tool-call group texts and wiring", () => {
     const app = appSource();
     // (Stage 8.6d) the live and earlier lists grouped: web/features/transcript (tests/web-transcript.test.tsx "live rows")
     const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8");
-    expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("return L().groupItems(items, keys);"); // (the live rows: shown.ts since Stage 8.8g3)
-    expect(tr).toContain("L().groupItems(items, v.keys, { recent: false })");
+    expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("return groupItems(items, keys);"); // (the live rows: shown.ts since Stage 8.8g3)
+    expect(tr).toContain("groupItems(items, v.keys, { recent: false })");
     // (Stage 8.6e) the group is a React view: its members keyed in its body, the reader's choice by key (folds.ts) — a
     // card that joins a group is drawn again there with its fold kept (tests/web-items.test.tsx)
     const items = itemsSource();
-    expect(items).toContain("const open = L().groupOpen(item, groupChoice(rowKey), foldActivity());");
+    expect(items).toContain("const open = groupOpen(item, groupChoice(rowKey), foldActivity());");
     expect(items).toContain("<MemoMember key={cut.keys[i]} rowKey={cut.keys[i]} item={m} sig={loc + JSON.stringify(m)} />");
     expect(items).toContain('t("toolGroup.interrupted", { count: sm.interrupted })');
     expect(app.length).toBeGreaterThan(0);
@@ -320,7 +320,7 @@ describe("a long group draws its newest steps (Stage 3.8d: groupCut / groupHides
   test("app.js: the cut on every group, the button's text and the jump (Find) showing a group whole", () => {
     const app = appSource();
     const items = itemsSource(); // (Stage 8.6e: React, web/features/transcript)
-    expect(items).toContain("const cut = L().groupCut(item, isWhole(rowKey));");
+    expect(items).toContain("const cut = groupCut(item, isWhole(rowKey));");
     expect(items).toContain('t("toolGroup.earlier", { count: cut.hidden })');
     expect(app).toContain('groupHides(gr.__item, p.groupWhole.has(p.groupChoiceKey(gr)), eid)) p.showGroupWhole(gr, false);'); // (web/core/page/lent.ts, Stage 8.8m)
     expect(items).toContain('<button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>');

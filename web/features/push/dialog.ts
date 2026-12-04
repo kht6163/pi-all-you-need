@@ -5,11 +5,12 @@
 // mutable and replaced on each opening: an answer for an older one is dropped (`dlg !== d`). What it shows is drawn by
 // ./Body.tsx on each `draw()`.
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet } from "../../core/sheet.tsx";
 import { dlgLink, draw as drawPhase, push } from "./store.ts";
+import { pushErrorText, pushPreview, pushResult, pushRetypeOk } from "../../lib/push.ts";
 
 export type Phase = "loading" | "off" | "refused" | "checking" | "target" | "ready" | "pushing" | "done" | "error";
 export type Dlg = {
@@ -21,7 +22,6 @@ export let dlg: Dlg | null = null;
 /** The body moves the focus to the first thing to use after its next draw (pshFocus). */
 export const focusReq = { on: false };
 
-const lib = () => pageLib();
 /** Draws the dialog again (its phase on #psh-body). */
 const draw = (): void => drawPhase(dlg ? dlg.phase : "");
 const pshPath = (sid: string) => `/api/sessions/${encodeURIComponent(sid)}/push`;
@@ -30,7 +30,7 @@ export const pshBusy = (d: Dlg | null): boolean => !!d && (d.phase === "checking
 export function pshReadyOk(d: Dlg | null): boolean {
   const p = d && d.preview;
   if (!d || !p || p.stage !== "ready") return false;
-  return p.needs.acks.every((k: string) => d.acks.has(k)) && (p.needs.retype !== "branch" || lib().pushRetypeOk(p, d.typed));
+  return p.needs.acks.every((k: string) => d.acks.has(k)) && (p.needs.retype !== "branch" || pushRetypeOk(p, d.typed));
 }
 const pshFocus = (): void => { focusReq.on = true; };
 
@@ -70,13 +70,13 @@ async function pshPreview(extra: { remote?: string; token?: string; retype?: str
   if (dlg !== d || d.ctl !== ctl) return;
   d.ctl = null;
   if (r) {
-    const p = lib().pushPreview(r);
+    const p = pushPreview(r);
     if (!p) {
       const tok = r.preview && typeof r.preview.token === "string" && r.preview.token.length <= 64 ? r.preview.token : ""; // (an answer not read: its preview goes too)
       if (tok) void pshCancel(d.sid, tok);
       d.err = { code: "push_failed", message: "" };
       d.phase = "error";
-    } else { d.preview = p; d.phase = p.stage; d.typed = ""; if (p.stage === "ready") d.remote = p.remote; }
+    } else { d.preview = p; d.phase = p.stage; d.typed = ""; if (p.stage === "ready") d.remote = (p as any).remote; }
   }
   pshFocus();
   draw();
@@ -98,11 +98,11 @@ async function pshPush(): Promise<void> {
   const r = await pshPost(d, { action: "push", token: p.token, sha: p.sha, acks: p.needs.acks, ...(p.needs.retype === "branch" ? { retype: d.typed.trim() } : {}) });
   if (dlg !== d) { // closed while pushing: a refusal goes to the notice line (a push that landed: the conversation's note)
     const e = d.err;
-    if (!r && e) page.notice(() => t("push.closedFailed", { repo: p.repo, error: lib().pushErrorText(e.code, e.message, e.params) }));
+    if (!r && e) page.notice(() => t("push.closedFailed", { repo: p.repo, error: pushErrorText(e.code, e.message, e.params) }));
     return;
   }
   if (r) {
-    const done = lib().pushResult(r);
+    const done = pushResult(r);
     if (done) { d.done = done; d.phase = "done"; d.preview = null; }
     else { d.err = { code: "push_failed", message: "" }; d.phase = "error"; }
   }
@@ -123,7 +123,7 @@ export async function pshDo(act: string): Promise<void> {
   if (act === "close" || act === "cancel") { closePush(true); return; }
   if (act === "extensions") { closePush(false); page.openExtension("push"); return; }
   if (pshBusy(d)) return;
-  if (act === "continue" && d.preview && d.phase === "target" && lib().pushRetypeOk(d.preview, d.typed)) { await pshPreview({ token: d.preview.token, retype: d.typed.trim() }); return; }
+  if (act === "continue" && d.preview && d.phase === "target" && pushRetypeOk(d.preview, d.typed)) { await pshPreview({ token: d.preview.token, retype: d.typed.trim() }); return; }
   if (act === "push") { await pshPush(); return; }
   if (act === "again") await pshPreview(d.remote ? { remote: d.remote } : {});
 }

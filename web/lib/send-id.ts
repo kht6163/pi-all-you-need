@@ -49,7 +49,7 @@ export function sendIdFor(storage: any, sid: any, fp: any, mint: any) {
   return e.id;
 }
 /** Forget session `sid`'s kept id (only when it is `id`, if given): sent, or its words changed. */
-export function sendIdDrop(storage: any, sid: any, id: any) {
+export function sendIdDrop(storage: any, sid: any, id?: any) {
   const key = String(sid);
   const m = mem.get(key);
   if (m && (id === undefined || m.id === id)) mem.delete(key);

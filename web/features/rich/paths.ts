@@ -4,8 +4,8 @@
 // edit cards' paths (web/features/transcript items.tsx Target, lib markPath) open it, relative to the session's folder:
 // a click or Enter / Space. Inside a link, the link wins. Delegated on #log (the live rows in #col and the earlier ones
 // in #hist).
-import { pageLib } from "../../core/globals.ts";
 import { openViewer } from "../viewer/store.ts";
+import { splitLine } from "../../lib/core.ts";
 
 /** A path in the log (an answer's inline code or image, a tool card's path): opened in the viewer. */
 export function openPathFrom(e: Event, p: HTMLElement): void {
@@ -13,7 +13,7 @@ export function openPathFrom(e: Event, p: HTMLElement): void {
   const sel = getSelection();
   if (sel && sel.toString() && sel.containsNode(p, true)) return; // selecting the text, not opening it
   e.stopPropagation();
-  const { path, line } = pageLib().splitLine(p.dataset.path) as { path: string; line: number };
+  const { path, line } = splitLine(p.dataset.path) as { path: string; line: number };
   openViewer(path, line);
 }
 

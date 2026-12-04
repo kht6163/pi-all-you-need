@@ -4,16 +4,17 @@
 // request at a time. Every answer is followed by the next SSE state (the bubble or the list draws again from it).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
 export type QueueUi = { open: string | null; armed: string | null; moving: ReadonlySet<string>; heldBusy: boolean };
 export const queueUi = createStore<QueueUi>(() => ({ open: null, armed: null, moving: new Set(), heldBusy: false }));
 
 const sid = (): string | null => stores().session.getState().sid;
-const errText = (e: ApiError): string => (pageLib() as any).requestErrorText(e.code, e.message, e.params);
+const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);
 const notice = (f: () => string): void => page.notice(f);
 const putInComposer = (s: string, o: unknown): void => page.putInComposer(s, o);
 

@@ -4,16 +4,17 @@
 // tab's link with the count is web/features/models-tab's own since Stage 8.7h). Every other settings tab's showing loads the list for
 // them (the tab's own showing: the pane loads it with the model rows); a change of the list or of the language writes
 // them again. Plain code, no component: it runs with the first screen and stays small.
-import { i18nApi, pageLib } from "../../core/globals.ts";
+import { i18nApi } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { smlLoad, smlStore, TAB } from "./store.ts";
+import { subagentModelChips } from "../../lib/subagent-models.ts";
 
 /** Writes the badge, its words and the link from the store (only what changed). */
 export function writeOutside(): void {
   if (typeof document === "undefined") return; // (a test's page gone: its language put back after)
   const { state, rows } = smlStore.getState();
-  const count = state.loaded ? (pageLib().subagentModelChips?.(rows, state.list, state.max)?.count ?? state.list.length) : 0;
+  const count = state.loaded ? (subagentModelChips?.(rows, state.list, state.max)?.count ?? state.list.length) : 0;
   const set = (id: string, text: string) => { const n = document.getElementById(id); if (n && n.textContent !== text) n.textContent = text; };
   const badge = document.getElementById("sml-badge");
   if (badge) badge.hidden = !count;

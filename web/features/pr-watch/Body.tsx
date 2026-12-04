@@ -5,13 +5,13 @@
 // (a number, an address, or empty: the branch's PR) while the session has room, or why not (loading, failed, a
 // subagent's session, the switch off with a button to it, full). Every server string is text.
 import { useLayoutEffect } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { prwDo } from "./actions.ts";
 import { cur, field, focus, prw, type Dlg, type View } from "./store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { prWatchChecksKey, prWatchStatusKey } from "../../lib/pr-watch.ts";
 
-const lib = () => pageLib();
 
 function Btn({ act, k, cls, id, d }: { act: string; k: string; cls: string; id?: number; d: Dlg }) {
   const t = useT();
@@ -31,8 +31,8 @@ function Row({ w, d }: { w: View; d: Dlg }) {
       <div className="prw-pr-head">{w.url ? <a className="prw-link" href={w.url} target="_blank" rel="noopener noreferrer" title={t("prw.openPr")}>{label}</a> : <span className="prw-link">{label}</span>}</div>
       {w.title ? <p className="prw-pr-title">{w.title}</p> : null}
       <ul className="prw-facts">
-        <Fact cls="prw-status" text={t(lib().prWatchStatusKey(w.status))} data={{ status: w.status }} />
-        {w.status === "watching" ? <Fact cls="prw-checks" text={t(lib().prWatchChecksKey(w.checks))} data={{ checks: w.checks || "unknown" }} /> : null}
+        <Fact cls="prw-status" text={t(prWatchStatusKey(w.status))} data={{ status: w.status }} />
+        {w.status === "watching" ? <Fact cls="prw-checks" text={t(prWatchChecksKey(w.checks))} data={{ checks: w.checks || "unknown" }} /> : null}
         <Fact cls="prw-sent" text={t("prw.sent", { sent: w.sent, max: w.max })} />
         {w.branch ? <Fact cls="prw-branch" text={t("prw.branch", { branch: w.branch })} /> : null}
         {w.by === "agent" ? <Fact cls="prw-by" text={t("prw.byAgent")} /> : null}
@@ -54,7 +54,7 @@ function Start({ d, ws }: { d: Dlg; ws: View[] }) {
   const t = useT();
   if (d.loading) return ws.length ? null : <p className="field-hint">{t("prw.loading")}</p>;
   if (d.failed) return ws.length ? null : <p className="field-hint">{t("prw.loadFailed")}</p>;
-  if (d.refused) return <p className="prw-off">{lib().requestErrorText(d.refused, "")}</p>;
+  if (d.refused) return <p className="prw-off">{requestErrorText(d.refused, "")}</p>;
   if (!d.enabled) return <><p className="prw-off">{t("prw.off")}</p><div className="prw-actions"><Btn act="extensions" k="prw.openExtensions" cls="btn-outline" d={d} /></div></>;
   if (ws.filter((w) => w.status === "watching").length >= d.maxPerSession) return <p className="field-hint prw-full">{t("prw.sessionFull", { max: d.maxPerSession })}</p>;
   return (

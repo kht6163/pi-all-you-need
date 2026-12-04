@@ -5,15 +5,15 @@
 // follow the default, the starred models, then by provider; the levels of the current reasoning model. The models'
 // list and the stars are app.js's (modelRows, favoritesState, loadModels), shared with the main menu.
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactElement } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { modelChoose, modelClose, modelMenu, modelNow } from "./actions.ts";
 import { pipStore } from "./store.ts";
+import { modelKey, requestErrorText, stepIndex, thinkingLabel } from "../../lib/core.ts";
+import { pipModelLabel, pipModelOptions } from "../../lib/pip.ts";
 
-const L = () => pageLib();
 const mobile = () => matchMedia("(max-width: 899px)").matches;
 
 /** Tab (or a click elsewhere that takes the focus) out of the menu and the chip closes it; a null relatedTarget (a
@@ -32,14 +32,14 @@ export function ModelChip() {
   const open = useStore(pipStore, (s) => s.modelOpen);
   const rows: any[] = page.modelRows || [];
   const ref = info ? info.model : last && last.model ? last.model : null;
-  const name = L().pipModelLabel(ref, rows) || t("model.unset");
-  const full = !ref ? name : typeof ref === "string" ? ref : L().modelKey(ref.provider, ref.modelId);
-  const m = ref ? rows.find((x) => L().modelKey(x.provider, x.id) === full) : undefined;
+  const name = pipModelLabel(ref, rows) || t("model.unset");
+  const full = !ref ? name : typeof ref === "string" ? ref : modelKey(ref.provider, ref.modelId);
+  const m = ref ? rows.find((x) => modelKey(x.provider, x.id) === full) : undefined;
   const level = info ? info.thinkingLevel : last ? last.thinking : "";
   const lvHidden = !level || level === "off" || (m ? !m.reasoning : false);
   const warn = !!info && typeof info.state === "string" && info.state !== "ok";
   const own = !!info && info.modelSet === true;
-  const title = t("pip.model", { model: full }) + (info && info.modelSet !== true ? ` · ${t("model.following")}` : "") + (warn ? ` · ${L().requestErrorText(info.state)}` : "");
+  const title = t("pip.model", { model: full }) + (info && info.modelSet !== true ? ` · ${t("model.following")}` : "") + (warn ? ` · ${requestErrorText(info.state)}` : "");
   return (
     <button
       className={`pip-model${warn ? " warn" : ""}${own ? " own" : ""}`} id="pip-model" type="button" hidden={!info && !last}
@@ -48,7 +48,7 @@ export function ModelChip() {
     >
       <Icon name="box" />
       <span className="pip-model-label">{name}</span>
-      <span className="pip-model-lv" hidden={lvHidden}>{lvHidden ? "" : L().thinkingLabel(level)}</span>
+      <span className="pip-model-lv" hidden={lvHidden}>{lvHidden ? "" : thinkingLabel(level)}</span>
       <Icon name="chevron-down" />
     </button>
   );
@@ -72,7 +72,7 @@ export function ModelMenu() {
   const query = searchHidden ? "" : q;
   // "Follow the default": the default PiP follows now (GET /model's model while it follows), else the global one
   const meDefault = page.meDefault;
-  const def = info.model && info.modelSet !== true ? L().pipModelLabel(info.model, rows) : meDefault ? L().pipModelLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
+  const def = info.model && info.modelSet !== true ? pipModelLabel(info.model, rows) : meDefault ? pipModelLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
   // the keyboard stays in the menu across a refill: a removed option's focus goes to the chosen one (focusIn)
   const a = typeof document !== "undefined" ? document.activeElement : null;
   const had = !!menuRef.current && !!a && menuRef.current.contains(a) && a !== qRef.current;
@@ -101,7 +101,7 @@ export function ModelMenu() {
   let group: { label: string; items: ReactElement[] } | null = null;
   let models = 0;
   if (open) {
-    for (const o of L().pipModelOptions(rows, info, page.favoritesState, query) as Opt[]) {
+    for (const o of pipModelOptions(rows, info, page.favoritesState, query) as Opt[]) {
       if (o.kind === "group") {
         group = { label: o.label, items: [] };
         kids.push(
@@ -142,7 +142,7 @@ export function ModelMenu() {
             <span className="pip-model-think-h">{t("model.thinking")}</span>
             {o.levels.map((lv) => (
               <button type="button" className="seg-btn pip-model-level" data-level={lv} key={lv} aria-pressed={lv === (info.thinkingLevel || "off") ? "true" : "false"} disabled={!!o.locked}>
-                {L().thinkingLabel(lv)}
+                {thinkingLabel(lv)}
               </button>
             ))}
           </div>,
@@ -165,7 +165,7 @@ export function ModelMenu() {
     const o = target.closest(".pip-model-opt") as HTMLElement | null;
     if (!o || o.getAttribute("aria-disabled") === "true") return;
     if (o.dataset.follow) { void modelChoose({ follow: true }, true); return; }
-    const m = rows.find((x) => L().modelKey(x.provider, x.id) === o.dataset.key);
+    const m = rows.find((x) => modelKey(x.provider, x.id) === o.dataset.key);
     if (m) void modelChoose({ provider: m.provider, modelId: m.id }, true);
   };
   /** Esc closes it (a search text first: cleared), never the panel; arrows / Home / End move; Enter in the search picks the first model. */
@@ -181,7 +181,7 @@ export function ModelMenu() {
     const opts = [...(listRef.current?.querySelectorAll<HTMLElement>(".pip-model-opt") ?? [])], inSearch = e.target === qRef.current;
     if (e.key === "ArrowDown" || e.key === "ArrowUp" || (!inSearch && (e.key === "Home" || e.key === "End"))) {
       e.preventDefault();
-      const j = L().stepIndex(opts.length, opts.indexOf(document.activeElement as HTMLElement), e.key);
+      const j = stepIndex(opts.length, opts.indexOf(document.activeElement as HTMLElement), e.key);
       if (j >= 0) { opts[j]!.focus(); opts[j]!.scrollIntoView({ block: "nearest" }); }
     } else if (e.key === "Enter" && inSearch) {
       e.preventDefault();
@@ -192,7 +192,7 @@ export function ModelMenu() {
 
   return (
     <div className="pip-model-menu" id="pip-model-menu" hidden={!open} role="dialog" aria-label={t("pip.modelMenu")} ref={menuRef} onKeyDown={keys} onBlur={tabOut}>
-      <p className="pip-model-note" hidden={!locked}>{locked ? t("model.pinned", { model: info.model ? L().modelKey(info.model.provider, info.model.modelId) : "" }) : ""}</p>
+      <p className="pip-model-note" hidden={!locked}>{locked ? t("model.pinned", { model: info.model ? modelKey(info.model.provider, info.model.modelId) : "" }) : ""}</p>
       <label className="search pip-model-search" hidden={searchHidden}>
         <Icon name="search" />
         <input

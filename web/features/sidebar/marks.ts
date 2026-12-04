@@ -6,12 +6,11 @@
 // settings does not cover it (seeOpen), so a run that ends while the tab is hidden (or in another session) leaves a mark
 // on its row (List.tsx draws it from the store), "(N)" in the tab title and a dot on the favicon (syncTab: after each
 // change of the list store, and when the header's title changed: app.js syncHeader calls it).
-import { pageLib } from "../../core/globals.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
 import { pageTopbarOf } from "../../core/topbar.ts";
+import { activityCounts, faviconFor, tabTitle } from "../../lib/core.ts";
 
-const L = () => pageLib();
 
 /** The open session's last run seen (it ended while the tab shows it). Whether a mark moved. */
 export function seeOpen(): boolean {
@@ -25,12 +24,12 @@ export function seeOpen(): boolean {
 /** The tab title ("(N) ● title": the header's, piayn with none open) and the favicon's dot, from the rows as they are now. */
 export function syncTab(): void {
   const l = stores().list.getState(), sid = stores().session.getState().sid;
-  const counts = L().activityCounts(pageList().knownSessions(), l.seen, l.since, l.marked);
+  const counts = activityCounts(pageList().knownSessions(), l.seen, l.since, l.marked);
   // (Stage 8.7j) the header's title from the top bar's store (React draws #title later than this runs)
   const shown = pageTopbarOf()?.title() ?? document.getElementById("title")?.textContent ?? "";
-  const title: string = L().tabTitle(sid ? shown : "", counts);
+  const title: string = tabTitle(sid ? shown : "", counts);
   if (document.title !== title) document.title = title;
-  const href: string = L().faviconFor(counts), link = document.getElementById("favicon");
+  const href: string = faviconFor(counts), link = document.getElementById("favicon");
   if (link && link.getAttribute("href") !== href) link.setAttribute("href", href);
 }
 

@@ -1,17 +1,17 @@
 // The session menu's own actions (Stage 8.5g; were app.js archive / exportSession / removeSession / removeWorktree,
 // Stage 2.2f, 2.3b, 2.5q, 3.4b): archive (an info notice with Undo for ARCHIVE_UNDO_MS), export as a Markdown file,
 // delete after a confirmation (the deleteConfirm hook's lines), remove a session's own git worktree.
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { api } from "../../core/api.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { pageStores } from "../../core/stores.ts";
+import { exportFileName, requestErrorText, sessionTitle } from "../../lib/core.ts";
 
 export type Row = { id: string; title?: unknown; archived?: boolean; worktree?: { branch?: string } | null; [k: string]: unknown };
 type Action = { label: () => string; run: () => void };
-const lib = () => pageLib() as { sessionTitle: (raw: unknown) => string; requestErrorText: (code?: string, message?: string, params?: unknown) => string; exportFileName: (title: unknown, id: string) => string };
-const errText = (err: ApiError) => lib().requestErrorText(err.code, err.message, err.params);
+const errText = (err: ApiError) => requestErrorText(err.code, err.message, err.params);
 
 /** How long the archive notice (with its Undo) stays. */
 export const ARCHIVE_UNDO_MS = 6000;
@@ -29,7 +29,7 @@ export async function archive(s: Row, archived: boolean, undo = true): Promise<v
   await page.refreshSessions().catch(() => {}); // an archived current session stays open (the header shows the archived pill)
   if (!archived || !undo) return;
   const action: Action = { label: () => t("archive.undo"), run: () => { void archive(s, false, false); } };
-  page.notice(() => t("archive.done", { title: lib().sessionTitle(s.title) }), "info", action);
+  page.notice(() => t("archive.done", { title: sessionTitle(s.title) }), "info", action);
   clearTimeout(undoTimer);
   undoTimer = setTimeout(() => { if (page.noticeAction() === action) page.notice(""); }, ARCHIVE_UNDO_MS);
 }
@@ -46,7 +46,7 @@ export async function exportSession(s: Row): Promise<void> {
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = lib().exportFileName(s.title, s.id);
+    a.download = exportFileName(s.title, s.id);
     document.body.append(a);
     a.click();
     a.remove();
@@ -66,7 +66,7 @@ export async function removeSession(s: Row): Promise<void> {
   const extra = more.length ? (await Promise.all(more.map((p) => Promise.race([Promise.resolve(p), new Promise((r) => setTimeout(() => r(null), 1500))]).catch(() => null)))).filter((f): f is () => unknown => typeof f === "function") : [];
   const ok = await page.confirmDanger({
     title: () => t("delete.title"),
-    body: () => [["cf-warn", t(s.id === page.currentSession() && page.sessionBusy() ? "delete.confirmBusy" : "delete.confirm", { title: lib().sessionTitle(s.title) })], ...extra.flatMap((f) => { try { const l = f(); return Array.isArray(l) ? [l] : []; } catch { return []; } })],
+    body: () => [["cf-warn", t(s.id === page.currentSession() && page.sessionBusy() ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) })], ...extra.flatMap((f) => { try { const l = f(); return Array.isArray(l) ? [l] : []; } catch { return []; } })],
     ok: () => t("menu.delete"),
     cancel: () => t("ctx.cancel"),
   });
@@ -85,7 +85,7 @@ export async function removeWorktree(s: Row): Promise<void> {
   const branch = s.worktree && s.worktree.branch ? s.worktree.branch : "";
   const ok = await page.confirmDanger({
     title: () => t("worktree.removeTitle"),
-    body: () => [["cf-warn", t("worktree.removeConfirm", { title: lib().sessionTitle(s.title), branch })]],
+    body: () => [["cf-warn", t("worktree.removeConfirm", { title: sessionTitle(s.title), branch })]],
     ok: () => t("worktree.removeYes"),
     cancel: () => t("ctx.cancel"),
   });

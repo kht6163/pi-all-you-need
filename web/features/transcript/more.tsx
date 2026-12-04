@@ -4,7 +4,7 @@
 import { useRef, useSyncExternalStore, type ReactNode, type SyntheticEvent } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t, useLocale } from "../../core/i18n.ts";
 import { Slot } from "../../core/slots.ts";
@@ -14,8 +14,9 @@ import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldStore, setCardChoice } from "./folds.ts";
 import { MsgTime } from "./items.tsx";
 import type { RowView } from "./rows.tsx";
+import { liveLine, requestErrorText } from "../../lib/core.ts";
+import { prWatchUrl } from "../../lib/pr-watch.ts";
 
-const L = () => pageLib();
 const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "number" && !item.queued ? { "data-eid": String(item.entryId), "data-itype": item.type } : {});
 
 /**
@@ -31,7 +32,7 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
   const now = useNow();
   const S = stores().session;
   const liveNow = useStore(S, (s) => s.liveNow), compacting = useStore(S, (s) => s.compacting), active = useStore(S, (s) => s.liveActive);
-  const v = L().liveLine(liveNow, compacting, now, active);
+  const v = liveLine(liveNow, compacting, now, active);
   const wait = v.wait > 0 ? t("live.retryIn", { seconds: v.wait }) : "", speed = v.speed ? v.speed.text : "";
   return <div ref={rowRef} className="thinking live" data-key={rowKey}>
     <Icon name="sparkle" />
@@ -55,7 +56,7 @@ async function runContinue(): Promise<void> {
     await api(`/api/sessions/${encodeURIComponent(id)}/continue`, { method: "POST", body: JSON.stringify({ requestId: `continue:${crypto.randomUUID()}` }) });
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(e) && stores().session.getState().sid === id) page.notice(() => t("runfail.failed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    if (!loggedOut(e) && stores().session.getState().sid === id) page.notice(() => t("runfail.failed", { error: requestErrorText(e.code, e.message, e.params) }));
   } finally {
     if (rfStore.getState().busy === id) rfStore.setState({ busy: "" });
   }
@@ -85,7 +86,7 @@ const PrEventView: RowView = ({ item, rowKey, rowRef }) => {
   shown.current = open;
   const toggle = (e: SyntheticEvent<HTMLDetailsElement>) => { if (e.currentTarget.open !== shown.current) setCardChoice(rowKey, e.currentTarget.open); };
   const failed = Array.isArray(item.failed) ? item.failed.length : 0;
-  const url = L().prWatchUrl(item.url);
+  const url = prWatchUrl(item.url);
   return <details ref={rowRef as (n: HTMLDetailsElement | null) => void} className="tool prw-card" open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
     <summary>
       <Icon name="git-pull-request" cls="ti" /><span className="prw-card-title">{t("prw.card", { number: item.number })}</span>

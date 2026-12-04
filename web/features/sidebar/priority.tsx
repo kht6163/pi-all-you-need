@@ -10,7 +10,6 @@
 import { createElement, type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { syncRowStates } from "./marks.ts";
 import { pageList } from "../../core/list.ts";
 import { useT, t } from "../../core/i18n.ts";
@@ -19,8 +18,9 @@ import { Icon } from "../../ui/controls.tsx";
 import { AskCards } from "../ask/Dock.tsx";
 import { askSent } from "../ask/store.ts";
 import { iconHref } from "../../core/icons.ts";
+import { askSummary } from "../../lib/ask.ts";
+import { priorityCount, priorityGroups, priorityNeed, priorityStalled, priorityStalledText } from "../../lib/priority.ts";
 
-const L = () => pageLib();
 type Cards = { cards?: any[]; at?: number; loading?: number; failed?: boolean };
 
 /** Asking rows whose cards are unfolded, and each one's cards (GET /ask) or { loading: gen }. */
@@ -89,7 +89,7 @@ export function prioOnActivity(e: { data: unknown }): void {
   prio.setState({ open: nextOpen, cards: nextCards });
   for (const id of nextOpen) void prioLoad(id);
   // (Stage 4.7l) a failed run's mark comes and goes in every view's row, not only with the next drawing of the list
-  const now = JSON.stringify(known.filter((s) => typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length) || L().priorityStalled(s)).map((s) => [s.id, s.failed, s.failedAgents, s.stalled, s.stalledAgents]));
+  const now = JSON.stringify(known.filter((s) => typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length) || priorityStalled(s)).map((s) => [s.id, s.failed, s.failedAgents, s.stalled, s.stalledAgents]));
   if (now !== marks) { marks = now; pageList().touch(); }
 }
 /** A session opened (hook sessionOpen 167): it keeps the group it had (not Needs you). */
@@ -98,7 +98,7 @@ export function prioOpened(id: string): void {
 }
 /** The view tab's count: what needs the person (every view). */
 export function prioCount(l: { seen: any; since: any; marked: any }): number {
-  return L().priorityCount((pageList().knownSessions() as any[]).filter((s) => !s.archived), l.seen, l.since, l.marked);
+  return priorityCount((pageList().knownSessions() as any[]).filter((s) => !s.archived), l.seen, l.since, l.marked);
 }
 
 /** An asking row's cards (web/features/ask: the same card as above the composer, its draft shared). */
@@ -110,17 +110,17 @@ function AskBox({ sid, cards }: { sid: string; cards: any[] }): ReactNode {
 function Need({ s }: { s: any }): ReactNode {
   const t = useT();
   const open = useStore(prio, (p) => p.open.has(s.id)), c = useStore(prio, (p) => p.cards[s.id]);
-  const need = L().priorityNeed(s), cards: any[] = c && c.cards ? c.cards : [];
+  const need = priorityNeed(s), cards: any[] = c && c.cards ? c.cards : [];
   let body: ReactNode = null;
   if (need === "ask") {
     body = <>
       <Icon name="message" />
-      <span className="prio-why">{cards.length ? L().askSummary(cards[0]) : t("ask.row")}</span>
+      <span className="prio-why">{cards.length ? askSummary(cards[0]) : t("ask.row")}</span>
       <button className="btn btn-outline btn-sm prio-answer" type="button" aria-expanded={open} onClick={() => toggle(s.id)}>{t(open ? "priority.hide" : "priority.answer")}</button>
     </>;
   } else if (need === "failed") body = <><Icon name="triangle-alert" /><span className="prio-why">{t("priority.failed", { why: s.failed })}</span></>;
   else if (need === "agents") body = <><Icon name="triangle-alert" /><span className="prio-why">{t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length })}</span></>;
-  else if (need === "stalled") body = <><Icon name="triangle-alert" /><span className="prio-why">{L().priorityStalledText(s)}</span></>;
+  else if (need === "stalled") body = <><Icon name="triangle-alert" /><span className="prio-why">{priorityStalledText(s)}</span></>;
   const sub = <div className="prio-sub" data-for={s.id} data-need={need}>{body}</div>;
   if (need !== "ask" || !open) return sub;
   if (!c || (cards.length && cards.every((card) => askSent.has(`${s.id}\u0000${card.id}`)))) queueMicrotask(() => later(s.id));
@@ -132,7 +132,7 @@ function Need({ s }: { s: any }): ReactNode {
 
 /** The view's nodes: the groups (head, rows, Needs-you lines) or its empty line. `row(s)` draws one row. */
 export function priorityNodes(rows: any[], l: { seen: any; since: any; marked: any }, sid: string | null, row: (s: any) => ReactNode): ReactNode[] {
-  const groups: { group: string; rows: any[] }[] = L().priorityGroups(rows, l.seen, l.since, sid && hold[sid] ? { [sid]: hold[sid] } : {}, l.marked);
+  const groups: { group: string; rows: any[] }[] = priorityGroups(rows, l.seen, l.since, sid && hold[sid] ? { [sid]: hold[sid] } : {}, l.marked);
   const out: ReactNode[] = [];
   last = {};
   for (const { group, rows: rs } of groups) {
@@ -155,8 +155,8 @@ export function PrioMark({ args }: { args: unknown[] }): ReactNode {
   const t = useT();
   const s = args[0] as any;
   const failed = typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length);
-  if (!failed && !L().priorityStalled(s)) return null;
-  const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : failed ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : L().priorityStalledText(s);
+  if (!failed && !priorityStalled(s)) return null;
+  const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : failed ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : priorityStalledText(s);
   return <svg className={failed ? "i s-failed" : "i s-failed s-stalled"} aria-hidden="true" role="img" aria-label={l}><use href={iconHref("triangle-alert")} /></svg>;
 }
 

@@ -13,7 +13,7 @@
 // (mcpApprovalPending), an instance error's params (mcpErrorText prefers them). Every string a server sends is shown as
 // text by the caller (textContent), never parsed.
 import type { LibRoot } from "./core";
-import { fmtClock, requestErrorText } from "./core";
+import { fmtClock, registerErrors, registerSettingsTab, requestErrorText } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
@@ -708,14 +708,23 @@ export function mcpToolBadge(item: any) {
   };
 }
 
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  api.registerSettingsTab("mcp");
-  api.registerErrors({
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerSettingsTab("mcp");
+  registerErrors({
     secret_in_args: "err.mcp_secret_in_args",
     client_install_line: "err.mcp_client_install_line",
   });
+}
+
+export function install(r: any): void {
+  root = r;
+  const api = root.PiaynLib;
+  register();
   Object.assign(api, {
     mcpToolBadge,
     mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,

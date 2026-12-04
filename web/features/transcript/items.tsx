@@ -9,7 +9,6 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { hostSlotDom } from "../../core/host-slot.tsx";
 import { t, useLocale } from "../../core/i18n.ts";
@@ -20,8 +19,8 @@ import { fillMarkdown } from "../rich/markdown.ts";
 import { QueuedPart } from "../queue/Queued.tsx";
 import { moreView } from "./more.tsx";
 import type { RowView } from "./rows.tsx";
+import { attachmentList, CALL_STATUS, carryFold, codeBlock, commandOfItem, diffDom, fmtDuration, fullTime, groupCut, groupOpen, groupSummary, longMessage, msgTime, requestErrorText, speedView, thinkingShown, TOOL, toolHunks, toolImages, toolOpen, toolSummary } from "../../lib/core.ts";
 
-const L = () => pageLib();
 const PATH_TOOLS = new Set(["read", "write", "edit"]);
 /** Rows of a script's calls the server keeps before the gap when it made over 256 calls (codemode.ts MAX_CALL_ROWS). */
 const CALL_ROWS_HEAD = 50;
@@ -87,17 +86,17 @@ export function useFold(rowKey: string, open: boolean) {
 export function MsgTime({ at }: { at: unknown }): ReactNode {
   const d = new Date((at as number) || NaN);
   if (!Number.isFinite(d.getTime())) return null; // (toISOString throws on an out-of-range time)
-  return <time className="msg-time" dateTime={d.toISOString()} title={L().fullTime(at)}>{L().msgTime(at)}</time>;
+  return <time className="msg-time" dateTime={d.toISOString()} title={fullTime(at)}>{msgTime(at)}</time>;
 }
 /** An answer's speed (Stage 2.5o: TTFT and tokens/s of its model call), every figure in the tooltip. */
 function Speed({ speed }: { speed: unknown }): ReactNode {
-  const v = L().speedView(speed);
+  const v = speedView(speed);
   return v ? <span className="msg-speed" title={v.title}>{v.text}</span> : null;
 }
 
 // ---- a user message (stored): its attachments, bubble (or the typed command), Edit / Resend and its time
 function Attachments({ sid, atts }: { sid: string | null; atts: unknown[] }): ReactNode {
-  const ref = useAdopt<HTMLDivElement>(() => L().attachmentList(document, sid, atts), [sid, JSON.stringify(atts)]);
+  const ref = useAdopt<HTMLDivElement>(() => attachmentList(document, sid, atts), [sid, JSON.stringify(atts)]);
   return <div ref={ref} />;
 }
 /**
@@ -106,7 +105,7 @@ function Attachments({ sid, atts }: { sid: string | null; atts: unknown[] }): Re
  */
 function UserBubble({ rowKey, text }: { rowKey: string; text: string }): ReactNode {
   useFolds();
-  const long = L().longMessage(text);
+  const long = longMessage(text);
   const open = unfoldedText(rowKey) === text;
   const ref = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(false);
@@ -129,7 +128,7 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
   const sid = useSid();
   useLocale();
   const atts: unknown[] = Array.isArray(item.attachments) ? item.attachments : [];
-  const cmd = L().commandOfItem(item);
+  const cmd = commandOfItem(item);
   const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: cmd ? cmd.typed : item.text || "" });
   useHostParts("userCard", item, () => [ref.current, item], () => ref.current);
   const queued = !!item.queued, stored = !queued && typeof item.entryId === "number";
@@ -164,7 +163,7 @@ export const NoteView: RowView = ({ item, rowKey, rowRef }) => {
   const key = note && typeof item.code === "string" ? `note.${item.code}` : "";
   const I = (globalThis as any).PiaynI18n;
   const shown = key && I?.has?.(key) ? t(key, item.params || {}) : item.text;
-  const title = item.at ? L().fullTime(item.at) : undefined;
+  const title = item.at ? fullTime(item.at) : undefined;
   let body: ReactNode = shown;
   if (note && typeof item.handoff === "string" && item.handoff) body = <><div>{t("note.reset_handoff")}</div><div className="handoff">{item.handoff}</div></>;
   else if (note && typeof item.summary === "string" && item.summary) body = <><div>{shown}</div><Folded label={t("note.compaction_summary")} text={item.summary} cls="summary-text" /></>;
@@ -219,7 +218,7 @@ const ThinkingView: RowView = ({ item, rowKey, rowRef }) => {
   useLocale();
   const [, cb] = useRow<HTMLDetailsElement>(rowRef, { __auto: !!item.open });
   const choice = cardChoice(rowKey);
-  const open = choice ?? L().thinkingShown(item.open, foldActivity());
+  const open = choice ?? thinkingShown(item.open, foldActivity());
   const toggle = useFold(rowKey, open);
   return <details ref={cb} className={`reasoning${item.live ? " live" : ""}`} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
     <summary><Icon name="chevron" cls="chev" /><span>{t(item.open ? "thinking.live" : "thinking.label")}</span></summary>
@@ -230,12 +229,12 @@ const ThinkingView: RowView = ({ item, rowKey, rowRef }) => {
 // ---- a tool card: <details> folded once completed, open while running and on failure unless toggled; summary, diff and
 // output are separate nodes, so streaming output only rewrites the output text
 function Diff({ hunks, sig }: { hunks: unknown[]; sig: string }): ReactNode {
-  const ref = useAdopt<HTMLDivElement>(() => L().diffDom(document, hunks), [sig]);
+  const ref = useAdopt<HTMLDivElement>(() => diffDom(document, hunks), [sig]);
   return <div ref={ref} />;
 }
 function ToolImages({ sid, item }: { sid: string | null; item: any }): ReactNode {
   const loc = useLocale();
-  const ref = useAdopt<HTMLDivElement>(() => L().toolImages(document, sid, item), [sid, item.resultEntryId, item.images, loc]);
+  const ref = useAdopt<HTMLDivElement>(() => toolImages(document, sid, item), [sid, item.resultEntryId, item.images, loc]);
   return <div ref={ref} />;
 }
 function Target({ text, path }: { text: string; path?: string }): ReactNode {
@@ -247,26 +246,26 @@ function Target({ text, path }: { text: string; path?: string }): ReactNode {
 function ScriptBlock({ code, pending }: { code: string; pending: boolean }): ReactNode {
   const loc = useLocale();
   const ref = useAdopt<HTMLDivElement>(() => {
-    const nb = L().codeBlock(document, "js", code, pending) as HTMLElement;
+    const nb = codeBlock(document, "js", code, pending) as HTMLElement;
     nb.classList.add("script");
     const lang = nb.querySelector(".cb-lang");
     if (lang) lang.textContent = t("tool.script");
     return nb;
-  }, [code, pending, loc], (old, built) => L().carryFold(old, built));
+  }, [code, pending, loc], (old, built) => carryFold(old, built));
   return <div ref={ref} />;
 }
 function CallRow({ c }: { c: any }): ReactNode {
-  const tool = L().TOOL[c.name];
+  const tool = TOOL[c.name];
   const verb = tool ? t(tool.verb) : c.name || t("tool.verb.generic");
-  const status = L().CALL_STATUS[c.status] ? c.status : "pending";
+  const status = CALL_STATUS[c.status] ? c.status : "pending";
   const word = status === "error" ? t("tool.badge.error") : t(`tool.call.${status}`);
-  const d = L().fmtDuration(c.durationMs);
+  const d = fmtDuration(c.durationMs);
   // a read / write / edit call opens its whole path (codemode.ts callPath; the target may be cut), at a read's offset
   const path = PATH_TOOLS.has(c.name) && typeof c.path === "string" && c.path ? (c.line > 1 ? `${c.path}:${c.line}` : c.path) : undefined;
   const first = c.error ? String(c.error).split("\n")[0] : "";
   return <li className="call" data-status={status} title={`${verb} ${c.target || ""} · ${word}${c.error ? `\n${c.error}` : ""}`}>
     <div className="call-row">
-      <Icon name={L().CALL_STATUS[status]} cls="cst" /><Icon name={tool ? tool.icon : "wrench"} cls="cti" /><span className="verb">{verb}</span><Target text={c.target || ""} path={path} />
+      <Icon name={CALL_STATUS[status]} cls="cst" /><Icon name={tool ? tool.icon : "wrench"} cls="cti" /><span className="verb">{verb}</span><Target text={c.target || ""} path={path} />
       {d ? <span className="dur">{d}</span> : null}
       {status === "error" || status === "cancelled" ? <span className={`badge badge-${status === "error" ? "danger" : "muted"}`}>{word}</span> : null}
     </div>
@@ -285,9 +284,9 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   const body = useRef<HTMLDivElement>(null);
   useHostParts("toolCard", item, () => [ref.current, item, body.current], () => body.current);
   const choice = cardChoice(rowKey);
-  const open = choice ?? L().toolOpen(item.status, foldActivity());
+  const open = choice ?? toolOpen(item.status, foldActivity());
   const toggle = useFold(rowKey, open);
-  const sm = L().toolSummary(item);
+  const sm = toolSummary(item);
   const a = item.args || {};
   const path = PATH_TOOLS.has(item.name) && typeof a.path === "string" && a.path && !a.path.includes("\n") ? a.path : undefined;
   // a clipped output (the server keeps its last 8000 characters) loads in full from the result's entry (masked, ≤ 1 MiB)
@@ -305,7 +304,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       if (stores().session.getState().sid !== at) return;
       flushSync(() => setFull({ id, text: String(r.text ?? ""), cut: !!r.truncated }));
     } catch (err: any) {
-      page.notice(() => t("tool.showFullFailed", { error: L().requestErrorText(err.code, err.message, err.params) }));
+      page.notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     } finally { loading.current = false; }
   };
   const fullRef = (b: (HTMLButtonElement & { __load?: () => Promise<void> }) | null) => { if (b) b.__load = loadFull; };
@@ -327,7 +326,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
     </>;
   } else {
     // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result
-    const hunks = L().toolHunks(item.name, item.args, item.diff, item.diffMore) as unknown[];
+    const hunks = toolHunks(item.name, item.args, item.diff, item.diffMore) as unknown[];
     const argsSig = loc + JSON.stringify(item.args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : "");
     inner = <>
       {hunks.length ? <Diff hunks={hunks} sig={argsSig} /> : item.name === "bash" || item.name === "read" ? null : <pre className="args">{JSON.stringify(item.args ?? {}, null, 2)}</pre>}
@@ -363,9 +362,9 @@ const GroupView: RowView = ({ item, rowKey, rowRef }) => {
   useFolds();
   const loc = useLocale();
   const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __item: item });
-  const open = L().groupOpen(item, groupChoice(rowKey), foldActivity());
-  const cut = L().groupCut(item, isWhole(rowKey));
-  const sm = L().groupSummary(item.members);
+  const open = groupOpen(item, groupChoice(rowKey), foldActivity());
+  const cut = groupCut(item, isWhole(rowKey));
+  const sm = groupSummary(item.members);
   const body = useRef<HTMLDivElement>(null);
   // the steps that leave the drawn part: the first that stays, where it was (browsers without scroll anchoring)
   const keep = useRef<{ n: Element; top: number } | null>(null);

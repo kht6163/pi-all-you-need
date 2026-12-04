@@ -7,7 +7,6 @@
 // working row ("thinking live", what the agent does and for how long) goes before the queued bubbles (they wait for the
 // work it stands for: summarize puts queued items last); tool calls in a row fold under one group line (Stage 2.5h).
 import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { fillEarlierGap } from "./earlier.ts";
@@ -16,12 +15,12 @@ import { liveShown } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
 import { itemView, NoteView } from "./items.tsx";
 import { transcriptView } from "./views.ts";
+import { earlierView, groupItems, oldestEntryId } from "../../lib/core.ts";
 
 /** An item's React view: a basic type's (items.tsx), a feature's (registerTranscriptView), or — a type nobody
  * registered — one quiet line with its text, as a note. */
 const views = (item: any) => itemView(item) ?? transcriptView(item.type) ?? NoteView;
 
-const L = () => pageLib();
 const sign = (loc: string, items: any[], keys: string[]): Row[] => keys.map((key, i) => ({ key, item: items[i], sig: loc + JSON.stringify(items[i]) }));
 
 /** The open session's live rows (render's items: thinking open, the working row, the groups). */
@@ -34,9 +33,9 @@ export function liveRows(state: any, o: { compacting: boolean; liveActive: boole
 /** The loaded earlier rows (earlierView leaves out the live entries; earlier turns are folded unless opened). */
 export function histRows(earlier: any[], live: any[], loc: string): { rows: Row[]; count: number } {
   if (!earlier.length) return { rows: [], count: 0 };
-  const v = L().earlierView(earlier, live);
+  const v = earlierView(earlier, live);
   const items = v.items.map((it: any) => (it.type === "thinking" ? { ...it, open: false } : it));
-  const shown = L().groupItems(items, v.keys, { recent: false });
+  const shown = groupItems(items, v.keys, { recent: false });
   return { rows: sign(loc, shown.items, shown.keys), count: items.length };
 }
 
@@ -78,7 +77,7 @@ function Transcript({ col }: { col: HTMLElement }): ReactNode {
   // the button and the gap, after the rows are in (was app.js syncEarlier, state 10)
   useLayoutEffect(() => {
     if (cached) return;
-    const liveMin = L().oldestEntryId(live);
+    const liveMin = oldestEntryId(live);
     if (earlier.items.length && earlier.anchor !== undefined && liveMin !== undefined && liveMin > earlier.anchor && !earlier.loading) void fillEarlierGap(liveMin);
     // before anything is loaded, while the state says there is more; after, while the server said so
     const more = liveMin !== undefined && (earlier.items.length ? earlier.hasMore : !!(drawn && drawn.earlier));

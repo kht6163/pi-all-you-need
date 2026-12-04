@@ -6,16 +6,16 @@
 // which stay as sessions of their own (hook deleteConfirm 12, GET /team).
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { iconHref } from "../../core/icons.ts";
+import { sessionTitle } from "../../lib/core.ts";
+import { teamOf } from "../../lib/teams.ts";
 
 type Row = { id: string; title?: unknown; link?: { kind?: string; sessionId: string; name?: string } };
 const known = (): Row[] => ((page.knownSessions() as Row[] | undefined) ?? []);
-const lib = () => pageLib() as { sessionTitle: (raw: unknown) => string; teamOf: (state: unknown) => { role: string; members: { status: string }[] } | null };
 
 let leadsKey: unknown[] | null = null; // the lists the count was built from (the active and archived lists, the projects' rows)
 let leads = new Map<string, number>(); // lead id -> its listed members
@@ -50,7 +50,7 @@ export function TeamMark({ args }: { args: unknown[] }): ReactNode {
   if (link) {
     // the lead's row as the lists hold it now (as the fork mark does): its current title
     const lead = known().find((x) => x && x.id === link.sessionId);
-    text = t("team.rowMember", { name: link.name, lead: lead ? lib().sessionTitle(lead.title) : `#${link.sessionId}` });
+    text = t("team.rowMember", { name: link.name, lead: lead ? sessionTitle(lead.title) : `#${link.sessionId}` });
   } else if (count) text = t("team.rowLead", { count });
   // the row's link: its tooltip says what the mark means (after the row's own title)
   useLayoutEffect(() => {
@@ -65,8 +65,8 @@ export function TeamMark({ args }: { args: unknown[] }): ReactNode {
 export function maybeLead(s: Row): boolean {
   const sess = pageStores().session.getState();
   if (s.id === sess.sid && sess.state) {
-    const tm = lib().teamOf(sess.state);
-    return !!tm && tm.role === "lead" && tm.members.some((m) => m.status !== "deleted");
+    const tm = teamOf(sess.state);
+    return !!tm && tm.role === "lead" && tm.members.some((m: any) => m.status !== "deleted");
   }
   return teamIndex().has(s.id);
 }

@@ -19,9 +19,12 @@ schedule, `registerErrors`) stay next to their sections at the top level.
 
 The feature modules (Stage 8.8f, D433) have the same shape: helpers at the top level, each name of PiaynLib also a
 named export; a helper of core or of another feature is a named import (`import { fmtClock } from "./core"`; no
-import cycles: `runLibOn` refuses one). Their `install(root)` holds `const api = root.PiaynLib;`, the registry calls
-(`api.registerX(…)`) and the `Object.assign(api, { … })` lines, in the module's order — so the registries fill in
-install order, as before (a top-level call would fill them in import order). A module that reads `root` (its `t` /
+import cycles: `runLibOn` refuses one). Their `install(root)` holds `const api = root.PiaynLib;`, `register();` and the
+`Object.assign(api, { … })` lines. (Stage 8.8v) A module's registry calls are its `export function register()` (once
+per module copy): its install calls it, and the page, which no longer loads `index.ts` (every part imports the helpers
+it reads, so the bundle keeps only those), calls them all through `web/core/lib-setup.ts` in `index.ts`'s order, which
+also hands core the names it reads late (`lateLib`: mcp's badge, math) — so the registries fill in install order, as
+before (a top-level call would fill them in import order). `index.ts` is the tests' since. A module that reads `root` (its `t` /
 `I18N`) has core's `let root` and its install sets it. The registries take entries through `registerCommand`,
 `registerErrors`, `registerSettingsTab` and `registerShortcut`:
 

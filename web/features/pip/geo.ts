@@ -9,9 +9,9 @@
 // pipGeoCss: integers; no inline style, the CSP). The window's values every frame of a drag, the main column's room
 // (--pip-pw) only when it ends: the column never reflows under a drag. (Stage 5.0s, #22) While the window shows, the
 // px from the main composer's top to the viewport's bottom is written with the room as --pip-rise (lib.d pipRiseCss).
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { pipGet, pipPut } from "./storage.ts";
+import { PIP_GEO, pipGeoCss, pipGeoDrag, pipGeoKey, pipGeoRead, pipGeoText, pipRiseCss } from "../../lib/pip.ts";
 
 export const PIP_GEO_KEY = "piayn.pip.geo";
 type Geo = { w?: number; h?: number; x?: number; y?: number; ax?: string; ay?: string };
@@ -19,7 +19,6 @@ type Grab = { id: number; node: Element; kind: string; x: number; y: number; rec
 /** The panel's nodes the geometry reads (set while the panel is drawn) and whether the window form shows. */
 export type GeoDom = { box: HTMLElement; grip: HTMLElement; text: HTMLElement };
 
-const L = () => pageLib();
 let rest: Geo = {};
 let live: Geo = {};
 let grab: Grab | null = null;
@@ -45,14 +44,14 @@ function sheets(): typeof write {
 }
 /** <body>'s placement and the window's sheet follow `live`; `commit`: the main column's room follows `rest`. */
 function apply(commit: boolean): void {
-  const css = L().pipGeoCss(live), b = document.body.dataset;
+  const css = pipGeoCss(live), b = document.body.dataset;
   if (css.ax) { b.pipAx = css.ax; b.pipAy = css.ay; } else { delete b.pipAx; delete b.pipAy; }
   try {
     write.box(css.box);
-    if (commit) write.root(L().pipGeoCss(rest).root + L().pipRiseCss(rise));
+    if (commit) write.root(pipGeoCss(rest).root + pipRiseCss(rise));
   } catch {}
 }
-const save = () => pipPut("local", PIP_GEO_KEY, L().pipGeoText(rest));
+const save = () => pipPut("local", PIP_GEO_KEY, pipGeoText(rest));
 /** A new geometry kept and drawn at once (keys, double clicks, the dock button, another tab); `keep`: remembered. */
 function set(next: Geo, keep: boolean): void {
   rest = live = next;
@@ -69,7 +68,7 @@ function frame(): void {
 function riseMeasure(): void {
   const w = windowShown() ? document.querySelector(".main > .composer-wrap") : null;
   const next = w && w.getClientRects().length ? Math.max(0, Math.min(4000, Math.ceil(innerHeight - w.getBoundingClientRect().top))) : null;
-  if (L().pipRiseCss(next) === L().pipRiseCss(rise)) { rise = next; return; }
+  if (pipRiseCss(next) === pipRiseCss(rise)) { rise = next; return; }
   rise = next;
   apply(true);
 }
@@ -109,7 +108,7 @@ export function move(e: PointerEvent): void {
   const g = grab;
   if (!g || e.pointerId !== g.id) return;
   const dx = e.clientX - g.x, dy = e.clientY - g.y;
-  const G = L().PIP_GEO;
+  const G = PIP_GEO;
   if (!g.moved) {
     if (Math.hypot(dx, dy) < (g.kind === "move" && g.docked ? G.dockSlop : G.slop)) return;
     g.moved = true;
@@ -117,7 +116,7 @@ export function move(e: PointerEvent): void {
     if (g.docked) document.body.classList.add("pip-hold"); // (the main column keeps its room until the drag ends)
     document.body.dataset.pipDrag = g.kind;
   }
-  live = L().pipGeoDrag({ rect: g.rect, geo: g.geo }, g.kind, dx, dy, view());
+  live = pipGeoDrag({ rect: g.rect, geo: g.geo }, g.kind, dx, dy, view());
   frame();
 }
 function end(g: Grab): void {
@@ -156,11 +155,11 @@ export function pointerEnd(e: PointerEvent, cancelled: boolean): void {
 /** The grip's keys (lib.d pipGeoKey): arrows move the free edge, Shift+arrows the window, Home all back. Esc goes on to the panel. */
 export function keyDown(e: KeyboardEvent): void {
   if (!shownWindow() || grab) return;
-  const k = L().pipGeoKey(e, rest);
+  const k = pipGeoKey(e, rest);
   if (!k) return;
   e.preventDefault();
   if (k === "reset") { set({}, true); return; }
-  set(L().pipGeoDrag({ rect: rectOf(dom!.box), geo: rest }, k.kind, k.dx, k.dy, view()), true);
+  set(pipGeoDrag({ rect: rectOf(dom!.box), geo: rest }, k.kind, k.dx, k.dy, view()), true);
 }
 /** A double click: on the grip the default size (the place kept), on the head (not its buttons) back in place. */
 export function dbl(e: MouseEvent): void {
@@ -186,14 +185,14 @@ export function bind(d: GeoDom | null): void { dom = d; }
 export function geoStart(isWindow: () => boolean): void {
   windowShown = isWindow;
   write = sheets();
-  rest = live = L().pipGeoRead(pipGet("local", PIP_GEO_KEY), null);
+  rest = live = pipGeoRead(pipGet("local", PIP_GEO_KEY), null);
   apply(true);
   page.onViewportResize(stop); // (Stage 4.8g: only a resize that changed the window's size, app.js D241)
   page.onViewportResize(() => { if (riseObs) riseFrame(); }); // (Stage 5.0s: the composer's top moves with the viewport's height)
   // another tab moved or resized it (null: that tab cleared its storage); ignored while this tab holds a handle (its commit wins)
   addEventListener("storage", (e) => {
     if ((e.key !== PIP_GEO_KEY && e.key !== null) || grab) return;
-    set(L().pipGeoRead(pipGet("local", PIP_GEO_KEY), null), false);
+    set(pipGeoRead(pipGet("local", PIP_GEO_KEY), null), false);
   });
 }
 /** Test only: the stylesheet writers (a test records them), the window form or not, and this module's state from `start`. */

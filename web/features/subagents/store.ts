@@ -4,13 +4,13 @@
 // piayn.linkedPanel "closed" / "open"; with no choice folded below 1200 px) and a phone's sheet of it.
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { liveShown } from "../transcript/shown.ts";
+import { linkedProgressOf, subagentCounts, subagentGroupCounts, subagentGroupText, subagentList, subagentParent, subagentRunFold } from "../../lib/subagents.ts";
+import { teamMembers, teamOf, teamParent } from "../../lib/teams.ts";
 
-const L = () => pageLib();
 
 /** A linked session of the open one (lib subagentList / teamMembers). */
 export type Child = { name: string; id: string; status: string; kind?: string; asked?: string; error?: string; model?: { provider: string; modelId: string }; toolset?: string };
@@ -45,7 +45,7 @@ export function saTitleKey(children: Child[] = get().children): string {
 }
 const cur = (): string => stores().session.getState().sid || "";
 /** The open session has a live linked session. */
-export const hasSubagents = (): boolean => !!cur() && !!L().subagentCounts(get().children);
+export const hasSubagents = (): boolean => !!cur() && !!subagentCounts(get().children);
 
 const LP_KEY = "piayn.linkedPanel";
 /** A screen wide enough for the panel beside the sidebar and a chat whose header stays one row (else it starts folded). */
@@ -60,7 +60,7 @@ export function saFolded(): boolean {
 /** #app's column for the panel: open, closed (its rail), none. */
 export function saSyncArea(): void {
   const app = document.getElementById("app");
-  const n = cur() ? L().subagentCounts(get().children) : null;
+  const n = cur() ? subagentCounts(get().children) : null;
   if (!n) { if (app) delete app.dataset.lp; saSheetClose(false); return; }
   if (app) app.dataset.lp = saFolded() ? "closed" : "open";
 }
@@ -96,9 +96,9 @@ export function saSheetClose(refocus = false): void {
 /** The open session's state: its children (cards, the area) and, for a child, its parent's line. Drawn before it returns. */
 export function syncSubagents(state: unknown): void {
   const on = !!cur();
-  const children: Child[] = on ? [...L().subagentList(state), ...L().teamMembers(state)] : [];
-  const progress = on ? L().linkedProgressOf(state) : {};
-  const tm = on && state ? L().teamOf(state) : null;
+  const children: Child[] = on ? [...subagentList(state), ...teamMembers(state)] : [];
+  const progress = on ? linkedProgressOf(state) : {};
+  const tm = on && state ? teamOf(state) : null;
   flushSync(() => saStore.setState({ children, progress, relay: tm && tm.role === "lead" ? tm.relay : null }));
   saSyncCards(on ? state : null);
   saSyncArea();
@@ -122,7 +122,7 @@ let saOwn = ""; // the child's own title the header took last ("<id>\n<title>"):
  */
 export function saSyncParent(state: unknown): void {
   const id = cur();
-  const p = id ? L().subagentParent(state) || L().teamParent(state) : null;
+  const p: any = id ? subagentParent(state) || teamParent(state) : null;
   if (!p) saOwn = "";
   else {
     const own = `${id}\n${p.ownTitle}`;
@@ -152,10 +152,10 @@ export function saOf(n: { sid: string; kind: string }, children: Child[] = get()
  */
 function groupRuns(g: CardRef[]): CardRun[] {
   const items = g.map((c) => { const s = saOf(c); return { id: c.sid, status: s ? s.status : "" }; });
-  const fold = new Set(L().subagentRunFold(items));
+  const fold = new Set(subagentRunFold(items));
   const key = g[0]!.sid, open = saUnfolded.has(key);
   return g.map((c, i) => ({
-    run: g.length > 1 && i === 0 ? { key, text: L().subagentGroupText(L().subagentGroupCounts(items.filter((x) => x.status))), fold: fold.size, open } : null,
+    run: g.length > 1 && i === 0 ? { key, text: subagentGroupText(subagentGroupCounts(items.filter((x) => x.status))), fold: fold.size, open } : null,
     fold: fold.has(c.sid) && !open,
   }));
 }

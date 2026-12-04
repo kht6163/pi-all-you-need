@@ -3,6 +3,7 @@
 // an Archify card's diagram, the request error codes and /design-open. web/features/design draws the canvas; the
 // server is src/features/design.ts.
 import type { LibRoot } from "./core";
+import { registerCommand, registerErrors } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
@@ -233,17 +234,26 @@ export function designLabels(c: any) {
 }
 export const designLabelDiff = (a: any, b: any) => designTextDiff(designLabels(a), designLabels(b));
 
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  api.registerErrors({
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerErrors({
     design_off: "design.err.off", design_full: "design.err.full", no_such_design: "design.err.noSuch", bad_design: "design.err.bad",
     bad_design_name: "design.err.badName", not_a_frame: "design.err.notFrame", secret_in_file: "design.err.secret",
     bad_target: "design.err.badTarget", bad_comment: "design.err.badComment", no_such_comment: "design.err.noComment",
     gate_failed: "design.err.gateFailed", restore_unavailable: "design.err.restoreUnavailable",
     bad_edit: "design.err.badEdit", edit_conflict: "design.err.editConflict", edit_unavailable: "design.err.editUnavailable",
   });
-  api.registerCommand({ name: "design-open", args: true, session: true }); // its runner: web/features/design/index.ts
+  registerCommand({ name: "design-open", args: true, session: true }); // its runner: web/features/design/index.ts
+}
+
+export function install(r: any): void {
+  root = r;
+  const api = root.PiaynLib;
+  register();
   Object.assign(api, {
     DESIGN_SIZES, DESIGN_SPLIT, DESIGN_SCALE_MIN, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit,
     designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designOrigin, designCheck, designVersionLine, designOptions,

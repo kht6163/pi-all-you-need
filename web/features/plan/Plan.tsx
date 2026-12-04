@@ -7,15 +7,15 @@
 // per session). The composer's #plan-chip turns plan mode on and off.
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput } from "../../ui/controls.tsx";
 import { goalLastKey, rememberGoal } from "./goal.ts";
 import { planGoal, planUi, setPlan } from "./store.ts";
+import { latestAnswerAt, planProposed, requestErrorText } from "../../lib/core.ts";
 
-const L = () => pageLib() as Record<string, any>;
 
 export function PlanChip(): ReactNode {
   const t = useT();
@@ -56,7 +56,7 @@ export function PlanBar({ host }: { host: HTMLElement }): ReactNode {
   const on = !!(st && st.plan && st.plan.on);
   useLayoutEffect(() => { host.hidden = !on; }, [host, on]);
   if (!on || !sid) return null;
-  const ready = !!L().planProposed(st, kept);
+  const ready = !!planProposed(st, kept);
   const goalRow = ready && !st.goal;
   const approve = async () => {
     if (planUi.getState().approving) return;
@@ -73,11 +73,11 @@ export function PlanBar({ host }: { host: HTMLElement }): ReactNode {
     } catch (err) {
       const e = err as ApiError;
       // plan_off: it is off already (an earlier approval went through, or it was turned off elsewhere; the state shows it)
-      if (e.code !== "plan_off" && !loggedOut(e)) page.notice(() => t("plan.approveFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+      if (e.code !== "plan_off" && !loggedOut(e)) page.notice(() => t("plan.approveFailed", { error: requestErrorText(e.code, e.message, e.params) }));
     } finally { planUi.setState({ approving: false }); }
   };
   const keep = () => {
-    planUi.setState((s) => ({ kept: { ...s.kept, [sid]: L().latestAnswerAt(st.items) } }));
+    planUi.setState((s) => ({ kept: { ...s.kept, [sid]: latestAnswerAt(st.items) } }));
     page.notice(() => t("plan.keepHint"), "info");
     document.getElementById("text")?.focus();
   };

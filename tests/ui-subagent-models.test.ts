@@ -24,7 +24,7 @@ describe("lib.d/subagent-models.js", () => {
   test("the tab: right after models (registerSettingsTab's after), its route", () => {
     const tabs = UI.SETTINGS_TABS;
     expect([tabs[tabs.indexOf("models") + 1], tabs.at(-1), UI.settingsRoute("settings/agent-models")]).toEqual(["agent-models", "general", "agent-models"]);
-    expect(libFrag).toContain('api.registerSettingsTab("agent-models", "models");');
+    expect(libFrag).toContain('  registerSettingsTab("agent-models", "models");') // (Stage 8.8v: its register());
   });
 
   test("subagentModelRows: provider groups (no Favorites group), checked rows, gone keys apart, the query, a full list locks the rest", () => {
@@ -74,7 +74,7 @@ describe("lib.d/subagent-models.js", () => {
         expect(UI.requestErrorText("unknown_model", "x", {})).toBe(I18N.t("err.unknown_model"));
       });
     }
-    expect(libFrag).toContain('api.registerErrors({ bad_subagent_models: "sml.err.bad" });');
+    expect(libFrag).toContain('  registerErrors({ bad_subagent_models: "sml.err.bad" });');
   });
 });
 

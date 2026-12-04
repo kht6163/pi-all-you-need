@@ -87,8 +87,8 @@ describe("fillMarkdown", () => {
   test("source: no HTML parsing; images only with a session; carryFold and carryImages before a replace; renderRich last", () => {
     const md = src("web/features/rich/markdown.ts");
     expect(md).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|DOMParser|createContextualFragment|document\.write|dangerouslySetInnerHTML/);
-    expect(md).toContain("const image = sid ? (p: string) => L.viewUrl(sid, p, true) : undefined;");
-    expect(md).toContain("L.carryFold(old[i], b); L.carryImages(old[i], b); old[i]!.replaceWith(b);");
+    expect(md).toContain("const image = sid ? (p: string) => viewUrl(sid, p, true) : undefined;");
+    expect(md).toContain("carryFold(old[i], b); carryImages(old[i], b); old[i]!.replaceWith(b);");
     expect(md).toMatch(/renderRich\(n\);[^\n]*\n\}\n?$/);
   });
 });
@@ -162,8 +162,9 @@ describe("renderRich: math (KaTeX)", () => {
 describe("renderRich: diagrams (Mermaid in the render frame)", () => {
   test("the sandboxed frame (scripts only) draws it; the SVG is an <img> of a data: URL; once per source and theme; kept on the device for the log's session; a failure leaves the code", async () => {
     const kept: [string, string, string][] = [];
-    const L = g.PiaynLib, had = L.pageDeviceCache;
-    L.pageDeviceCache = () => ({ diagram: async () => undefined, diagramKeep: async (k: string, svg: string, sid: string) => { kept.push([k, svg, sid]); } });
+    // (Stage 8.8v) the page's device cache (web/core/device-cache.ts pageDeviceCache's one, imported by render.ts)
+    const had = g.__piaynPageDeviceCache;
+    g.__piaynPageDeviceCache = { diagram: async () => undefined, diagramKeep: async (k: string, svg: string, sid: string) => { kept.push([k, svg, sid]); } };
     const { stores } = await import("../web/core/store.ts");
     stores().session.setState({ sid: "7" }); // (the open session: a block in its log is kept for it)
     const log = document.createElement("div");
@@ -195,7 +196,7 @@ describe("renderRich: diagrams (Mermaid in the render frame)", () => {
     const m = document.createElement("div");
     fillMarkdown(m, "```mermaid\ngraph TD; A-->B\n```", null);
     expect([!!m.querySelector(".cb-render img"), posted.length, document.querySelectorAll("iframe.render-frame").length]).toEqual([true, 2, 1]);
-    L.pageDeviceCache = had;
+    g.__piaynPageDeviceCache = had;
     log.remove();
   });
 

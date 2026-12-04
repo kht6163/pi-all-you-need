@@ -13,8 +13,9 @@ import { Icon } from "../../ui/controls.tsx";
 import { eidOf, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { wf, wfAskOff, wfAskOn, wfToggleWhole, type WfNode, type WfRun } from "./store.ts";
+import { fmtElapsed, requestErrorText } from "../../lib/core.ts";
+import { WF_SYMBOL, wfAttempt, wfEnded, wfHead, wfNodeLine, wfOrder, wfRows } from "../../lib/workflows.ts";
 
-const lib = (): any => (globalThis as any).PiaynLib ?? {};
 type Part = { kind: string; text: string; since?: number; wrap?: string };
 const cur = (): string => stores().session.getState().sid || "";
 
@@ -26,7 +27,7 @@ async function wfAsk(run: WfRun, verb: "retry" | "cancel", nodes?: string[]): Pr
   try { await api(`/api/sessions/${sid}/workflows/${run.id}/${verb}`, { method: "POST", body: JSON.stringify(nodes ? { nodes } : {}) }); }
   catch (err) {
     const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    if (cur() === sid) page.notice(() => tNow(verb === "retry" ? "wf.retryFailedMsg" : "wf.cancelFailedMsg", { error: lib().requestErrorText(e.code || "", e.message, e.params) }));
+    if (cur() === sid) page.notice(() => tNow(verb === "retry" ? "wf.retryFailedMsg" : "wf.cancelFailedMsg", { error: requestErrorText(e.code || "", e.message, e.params) }));
   } finally { wfAskOff(key); }
 }
 async function wfCancel(run: WfRun): Promise<void> {
@@ -40,7 +41,7 @@ async function wfCancel(run: WfRun): Promise<void> {
 function Since({ part }: { part: Part }) {
   const t = useT();
   const now = useNow();
-  const v = lib().fmtElapsed(Math.max(0, now - Number(part.since)));
+  const v = fmtElapsed(Math.max(0, now - Number(part.since)));
   return <span className={`wf-line-${part.kind}`} data-since={String(part.since)} data-wrap={part.wrap}>{part.wrap ? t(part.wrap, { time: v }) : v}</span>;
 }
 function LinePart({ part }: { part: Part }) {
@@ -51,12 +52,11 @@ function LinePart({ part }: { part: Part }) {
 
 function NodeRow({ run, node, prog, asking }: { run: WfRun; node: WfNode; prog: unknown; asking: string[] }) {
   const t = useT();
-  const L2 = lib();
-  const mark = L2.wfAttempt(node);
-  const parts: Part[] = L2.wfNodeLine(node, run, Date.now(), prog);
+  const mark = wfAttempt(node);
+  const parts: Part[] = wfNodeLine(node, run, Date.now(), prog);
   return (
     <li className="wf-node" data-state={node.state} data-node={node.id}>
-      <span className="wf-sym" aria-hidden="true">{L2.WF_SYMBOL[node.state] || "·"}</span>
+      <span className="wf-sym" aria-hidden="true">{WF_SYMBOL[node.state] || "·"}</span>
       <span className="wf-sr">{t(`wf.state.${node.state}`)}</span>
       <span className="wf-id">{node.id}</span>
       <span className="wf-line">{parts.map((p, i) => <LinePart key={i} part={p} />)}</span>
@@ -85,13 +85,12 @@ export const WorkflowCard: RowView = ({ item, rowKey, rowRef }) => {
   const asking = allAsking.filter((k) => k === id || k.startsWith(`${id}/`));
   const status = run ? run.status : "";
   const name = run && run.name ? run.name : item.name || "";
-  const L2 = lib();
   let body = null;
   if (run) {
-    const ended = L2.wfEnded(run);
+    const ended = wfEnded(run);
     let rows: WfNode[], more: number;
-    if (ended && !whole) { rows = L2.wfOrder(run.nodes).filter((x: WfNode) => x.state === "failed" || x.state === "stopped"); more = run.nodes.length - rows.length; }
-    else ({ rows, more } = L2.wfRows(run, whole));
+    if (ended && !whole) { rows = wfOrder(run.nodes).filter((x: WfNode) => x.state === "failed" || x.state === "stopped"); more = run.nodes.length - rows.length; }
+    else ({ rows, more } = wfRows(run, whole));
     const retryAll = run.nodes.some((x) => x.retryable && x.state !== "skipped");
     const foot = more || whole || retryAll || !ended;
     body = (
@@ -112,7 +111,7 @@ export const WorkflowCard: RowView = ({ item, rowKey, rowRef }) => {
       <div className="wf-head">
         <Icon name="activity" />
         <span className="wf-title">{name ? t("wf.card", { name }) : t("wf.cardRun", { run: id })}</span>
-        {run ? <><span className="badge wf-badge" data-status={run.status}>{t(`wf.status.${run.status}`)}</span><span className="wf-sum">{L2.wfHead(run)}</span></> : null}
+        {run ? <><span className="badge wf-badge" data-status={run.status}>{t(`wf.status.${run.status}`)}</span><span className="wf-sum">{wfHead(run)}</span></> : null}
       </div>
       {body}
     </div>

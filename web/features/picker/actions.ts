@@ -4,18 +4,18 @@
 // (Stage 6.5i, D354) A folder inside $PIAYN_HOME is refused (400, its error shows); a folder holding it (~, /) is warned
 // about first (409 project_holds_piayn_home) and a second Open of that same folder adds it (holdsHome: true).
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { closePicker, pk, type PkDir, type PkListing } from "./store.ts";
+import { pushRecent, requestErrorText } from "../../lib/core.ts";
 
 export const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
-const L = () => pageLib();
 const ls = (): Storage | null => { try { return localStorage; } catch { return null; } };
 /** The recent folders (this machine's; newest first). */
 export function pkRecent(): string[] {
-  try { return L().pushRecent(JSON.parse(ls()?.getItem(PK_RECENT) || "[]"), ""); } catch { return []; }
+  try { return pushRecent(JSON.parse(ls()?.getItem(PK_RECENT) || "[]"), ""); } catch { return []; }
 }
 export const hiddenShown = (): boolean => ls()?.getItem(PK_HIDDEN) === "1";
 export function setHiddenShown(on: boolean): void {
@@ -23,13 +23,13 @@ export function setHiddenShown(on: boolean): void {
   const L0 = pk.getState().listing;
   if (L0) void pickerGo(L0.path);
 }
-export const pkErr = (err: ApiError): string => L().requestErrorText(err.code || "", err.message, err.params);
+export const pkErr = (err: ApiError): string => requestErrorText(err.code || "", err.message, err.params);
 const setMsg = (fn: (() => string) | null, kind = "", create?: string) => pk.setState({ msg: fn ? { fn, kind, create } : null });
 
 /** Shows `r` (an answer for the open picker): the selection and the typed text start over; a typed path's field closes. */
 function showListing(r: PkListing, typed: boolean, focus = typed): void {
   const s = pk.getState();
-  if (!s.host) { try { ls()?.setItem(PK_RECENT, JSON.stringify(L().pushRecent(pkRecent(), r.path))); } catch {} }
+  if (!s.host) { try { ls()?.setItem(PK_RECENT, JSON.stringify(pushRecent(pkRecent(), r.path))); } catch {} }
   pk.setState({ listing: r, sel: null, msg: null, loading: false, home: s.host ? s.home : r.home || s.home, ...(typed ? { pathOpen: false } : {}), ...(focus ? { focusList: s.focusList + 1 } : {}) });
 }
 

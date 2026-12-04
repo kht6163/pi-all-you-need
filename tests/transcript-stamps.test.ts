@@ -107,15 +107,15 @@ describe("message times in the UI", () => {
     // a note's time as its title, an answer's only once finished; a new day relabels through the rows' signatures and a
     // re-render just after local midnight
     const items = itemsSource();
-    expect(items).toContain("const title = item.at ? L().fullTime(item.at) : undefined;");
+    expect(items).toContain("const title = item.at ? fullTime(item.at) : undefined;");
     expect(items).toContain("{item.live ? null : <div className=\"answer-actions\">");
-    expect(items).toContain('<time className="msg-time" dateTime={d.toISOString()} title={L().fullTime(at)}>{L().msgTime(at)}</time>');
+    expect(items).toContain('<time className="msg-time" dateTime={d.toISOString()} title={fullTime(at)}>{msgTime(at)}</time>');
     const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8"); // (Stage 8.6d: the log's rows)
     expect(tr).toContain("const day = new Date().toDateString();");
     expect(tr).toContain("const loc = useLocale() + day;");
     // (the redraw just after midnight: Transcript.tsx useNewDay since Stage 8.6k, tests/web-transcript.test.tsx)
     // keys stay as they were: itemKeys is not given entry ids (the live rows' order: shown.ts since Stage 8.8g3)
-    expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("const keys: string[] = L().itemKeys(all);");
+    expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("const keys: string[] = itemKeys(all);");
     for (const s of [".msg-time{", ".msg-user > .msg-time{", ".msg-user:hover > .msg-time{ opacity:1; }"]) expect(css).toContain(s);
   });
 });

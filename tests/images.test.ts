@@ -205,7 +205,7 @@ describe("the page wiring (source checks)", () => {
     // (its markdown: web/features/rich fillMarkdown since Stage 8.6k — the session's folder, a rebuilt block keeping its
     // images: tests/web-rich.test.tsx)
     // (a viewed Markdown file's images: React since Stage 8.3d, tests/web-viewer.test.tsx)
-    expect(itemsSource()).toContain("L().toolImages(document, sid, item)");
+    expect(itemsSource()).toContain("toolImages(document, sid, item)");
     expect(itemsSource()).toContain('t("tool.images", { count: item.images })');
     expect(itemsSource()).toContain('item.status === "pending" || item.images > 0 ? ""');
     // (Enter / Space on a path in a viewed Markdown file: React since Stage 8.3d, tests/web-viewer.test.tsx; in the log:

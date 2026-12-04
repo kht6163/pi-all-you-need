@@ -10,7 +10,8 @@
 // fillTool's (rebuilt on each fill), so the hook changes it in place; the badge's words are a small React part in its pill. Text only.
 import type { ReactNode } from "react";
 import { mountComponentNow } from "../../core/bridge.ts";
-import { pageLib } from "../../core/globals.ts";
+import { icon } from "../../lib/core.ts";
+import { mcpToolBadge } from "../../lib/mcp.ts";
 
 type Badge = { head: string; tail?: string; title: string; host: boolean; tool?: string };
 
@@ -24,10 +25,10 @@ export function mcpToolCard(n: HTMLElement, item: { name?: unknown; mcp?: unknow
   if (!s) return;
   const verb = s.querySelector<HTMLElement>(".verb");
   if (verb && typeof item?.name === "string" && item.name.startsWith("mcp__")) verb.classList.add("smc-tc-verb");
-  const b = (pageLib() as any).mcpToolBadge(item) as Badge | null;
+  const b = mcpToolBadge(item) as Badge | null;
   if (!b || s.querySelector(".smc-tc")) return;
   const ti = s.querySelector(".ti");
-  if (ti) ti.replaceWith((pageLib() as any).icon(document, "server", "ti"));
+  if (ti) ti.replaceWith(icon(document, "server", "ti"));
   if (verb && b.tool) { verb.textContent = b.tool; verb.classList.add("smc-tc-verb"); verb.title = b.tool; }
   // (the pill is the summary's own flex item, right after the verb: the React part draws its words inside it)
   const pill = document.createElement("span");

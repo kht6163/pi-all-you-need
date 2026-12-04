@@ -6,7 +6,6 @@
 // into its form (Stage 3.4x); a GitHub hook's events filter (Stage 3.4y). The same ids, classes, data-wh-act and texts
 // as app.d/webhooks.js had. Every string a server sends is text, never markup.
 import { Fragment, useEffect, useLayoutEffect, type FormEvent, type KeyboardEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
@@ -16,6 +15,8 @@ import {
   type Hook, type Session, type WhState,
 } from "./model.ts";
 import { want } from "./want.ts";
+import { fullTime, projectLabel } from "../../lib/core.ts";
+import { webhookAddress, webhookMeta, webhookSessionName } from "../../lib/webhooks.ts";
 
 type Btn = [act: string, key: string, cls: string, run: () => unknown];
 
@@ -33,8 +34,7 @@ function Buttons({ list, busy }: { list: Btn[]; busy: boolean }) {
 /** One <option> per session (named as the cards name it), grouped by project; `extra` first; none: "no sessions". */
 function SessionOptions({ s, extra }: { s: WhState; extra: { id: string; label: string } | null }) {
   const t = useT();
-  const L = pageLib();
-  const opt = (x: Session) => <option key={x.id} value={x.id}>{L.webhookSessionName(x.title, x.id)}</option>;
+  const opt = (x: Session) => <option key={x.id} value={x.id}>{webhookSessionName(x.title, x.id)}</option>;
   const known = new Set(s.projects.map((p) => p.id));
   const groups = s.projects.map((p) => [p, s.sessions.filter((x) => x.projectId === p.id)] as const).filter(([, mine]) => mine.length);
   const loose = s.sessions.filter((x) => !known.has(x.projectId));
@@ -42,7 +42,7 @@ function SessionOptions({ s, extra }: { s: WhState; extra: { id: string; label: 
     <>
       {extra ? <option value={extra.id}>{extra.label}</option> : null}
       {loose.map(opt)}
-      {groups.map(([p, mine]) => <optgroup key={p.id} label={L.projectLabel(p)}>{mine.map(opt)}</optgroup>)}
+      {groups.map(([p, mine]) => <optgroup key={p.id} label={projectLabel(p)}>{mine.map(opt)}</optgroup>)}
       {!extra && !loose.length && !groups.length ? <option value="">{t("hook.noSessions")}</option> : null}
     </>
   );
@@ -60,7 +60,7 @@ function EditForm({ h, s }: { h: Hook; s: WhState }) {
   const t = useT();
   const d = s.draft!, data = s.data!;
   const listed = s.sessions.some((x) => x.id === h.session);
-  const extra = h.sessionGone ? { id: "", label: t("hook.chooseSession") } : listed ? null : { id: h.session, label: pageLib().webhookSessionName(h.sessionTitle, h.session) };
+  const extra = h.sessionGone ? { id: "", label: t("hook.chooseSession") } : listed ? null : { id: h.session, label: webhookSessionName(h.sessionTitle, h.session) };
   // a chosen session no longer listed (deleted meanwhile): the hook's own one again, and the draft follows what the
   // select shows, so Save never sends a session other than the one on screen
   const session = pickSession(s.sessions, d.session, h.sessionGone ? "" : h.session, extra);
@@ -97,13 +97,12 @@ function EditForm({ h, s }: { h: Hook; s: WhState }) {
 
 /** One hook's card: its name, what it is, its address, its instructions, its buttons (the one being edited: its form). */
 function Card({ h, s }: { h: Hook; s: WhState }) {
-  const L = pageLib();
   if (s.draft && s.draft.id === h.id) return <EditForm h={h} s={s} />;
   return (
     <li className="card st-card swh-hook" data-hook={h.id}>
       <h3 className="card-title swh-name">{h.name}</h3>
-      <p className="field-hint swh-meta">{L.webhookMeta(h, L.fullTime(h.lastAt))}</p>
-      <code className="swh-addr">{L.webhookAddress(location.origin, h)}</code>
+      <p className="field-hint swh-meta">{webhookMeta(h, fullTime(h.lastAt))}</p>
+      <code className="swh-addr">{webhookAddress(location.origin, h)}</code>
       {h.instructions ? <p className="swh-instr-text">{h.instructions}</p> : null}
       <Buttons busy={s.busy} list={[
         ["edit", "hook.edit", "btn-outline", () => startEdit(h)],

@@ -7,7 +7,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib } from "../../core/globals.ts";
+import { loggedOut } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -16,9 +16,10 @@ import { Icon } from "../../ui/controls.tsx";
 import { cardChoice } from "../transcript/folds.ts";
 import { eidOf, MsgTime, useFold, useFolds, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
+import { fmtDuration, fmtElapsed, requestErrorText } from "../../lib/core.ts";
+import { shellBadge } from "../../lib/shell.ts";
 
-const L = () => pageLib();
-const errText = (err: any) => L().requestErrorText(err.code, err.message, err.params);
+const errText = (err: any) => requestErrorText(err.code, err.message, err.params);
 
 function Copy({ text }: { text: () => string }): ReactNode {
   const tt = useT();
@@ -47,9 +48,9 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   const [full, setFull] = useState<{ id: number; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const shown = full && full.id === item.entryId ? full : null;
-  const badge = L().shellBadge(item);
+  const badge = shellBadge(item);
   const out = shown ? shown.text : item.status === "failed" ? item.error || "" : item.output || "";
-  const ms = L().fmtDuration(item.ms);
+  const ms = fmtDuration(item.ms);
   const loadFull = async () => {
     const sid = stores().session.getState().sid;
     if (!sid || loading) return;
@@ -103,7 +104,7 @@ export function ShellBar(): ReactNode {
       <Icon name="loader" cls="shell-spin" />
       <span className="shell-bar-label">{run ? tt(run.context ? "shell.running" : "shell.runningLocal") : ""}</span>
       <code className="shell-bar-cmd" title={run ? run.command : undefined}>{run ? run.command : ""}</code>
-      <span className="shell-bar-time">{run ? L().fmtElapsed(now - (Number(run.at) || now)) : ""}</span>
+      <span className="shell-bar-time">{run ? fmtElapsed(now - (Number(run.at) || now)) : ""}</span>
       <button type="button" id="shell-stop" className="btn btn-outline btn-sm shell-stop" disabled={busy} title={tt("shell.stopTitle")} aria-label={tt("shell.stopTitle")} onClick={() => void stop()}>
         <Icon name="square" /><span>{tt("shell.stop")}</span>
       </button>

@@ -4,7 +4,8 @@
 // places, kinds; the request error codes push_*, bad_push and PR watch's gh_* read their err.<code> texts, Stage 5.8l).
 // The dialog: public/app.d/push.js.
 import type { LibRoot } from "./core";
-import { requestErrorText } from "./core";
+import { registerCommand, requestErrorText } from "./core";
+import { registerExtensionGroup } from "./extensions";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
@@ -89,7 +90,7 @@ export function pushArg(arg: any) {
   return { usage: true };
 }
 /** A refusal's text: its params made flat first (paths, places and kinds are lists; push_rejected's reason a word). */
-export function pushErrorText(code: any, message: any, params: any) {
+export function pushErrorText(code: any, message?: any, params?: any) {
   const p = params && typeof params === "object" && !Array.isArray(params) ? params : {};
   const flat: any = {};
   for (const [k, v] of Object.entries(p)) if (/^[a-z][A-Za-z0-9]{0,19}$/.test(k) && (typeof v === "string" || Number.isSafeInteger(v)) && k !== "reason") flat[k] = typeof v === "string" ? v.slice(0, 300) : v;
@@ -103,10 +104,19 @@ export function pushErrorText(code: any, message: any, params: any) {
   return requestErrorText(code, message, flat);
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerCommand({ name: "push", args: "[origin|upstream]", session: true });
+  registerExtensionGroup("github", "push"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  api.registerCommand({ name: "push", args: "[origin|upstream]", session: true });
-  api.registerExtensionGroup("github", "push"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
+  register();
   Object.assign(api, { pushPreview, pushResult, pushWarningGroups, pushRetypeOk, pushArg, pushErrorText, pushCompareUrl });
 }

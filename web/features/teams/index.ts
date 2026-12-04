@@ -5,7 +5,6 @@
 // subagents' list), the sidebar's marks (slot sessionRow 12) and a lead's delete confirmation (hook deleteConfirm 12,
 // ./marks.tsx). A member of the open session's team that no list holds brings the list again, once per id (state 192).
 import { hook, mountComponentNow, provide } from "../../core/bridge.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
@@ -13,6 +12,7 @@ import { pageStores } from "../../core/stores.ts";
 import { deleteConfirm, TeamMark } from "./marks.tsx";
 import { registerTranscriptView } from "../transcript/views.ts";
 import { TeamBar, TeamMessageRow, teamResume } from "./Team.tsx";
+import { teamOf } from "../../lib/teams.ts";
 
 type Team = { members: { id: string; status: string }[]; lead?: { id: string; gone?: boolean } | null };
 
@@ -27,7 +27,7 @@ provide("teamResume", (b?: HTMLButtonElement | null) => teamResume(b));
  */
 const listed = new Set<string>();
 export function listMembers(state: unknown): void {
-  const tm = pageStores().session.getState().sid ? (pageLib().teamOf as (s: unknown) => Team | null)(state) : null;
+  const tm = pageStores().session.getState().sid ? (teamOf as (s: unknown) => Team | null)(state) : null;
   if (!tm) return;
   const known = new Set(((page.knownSessions() as { id: string }[] | undefined) ?? []).map((s) => s.id));
   const fresh = tm.members.filter((m) => m.status !== "deleted" && !known.has(m.id) && !listed.has(m.id)).map((m) => m.id);

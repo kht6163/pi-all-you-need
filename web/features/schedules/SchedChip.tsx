@@ -6,18 +6,19 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { chip, lib, serverNow } from "./store.ts";
+import { chip, serverNow } from "./store.ts";
+import { schedCountdown, schedSoonest } from "../../lib/schedules.ts";
 
 function Count({ soon }: { soon: number }) {
   useNow();
-  return <span id="sched-chip-count" className="sched-chip-count">{lib().schedCountdown(soon - serverNow())}</span>;
+  return <span id="sched-chip-count" className="sched-chip-count">{schedCountdown(soon - serverNow())}</span>;
 }
 
 export function SchedChip({ host }: { host: HTMLElement }) {
   const t = useT();
   const list = useStore(chip, (c) => c.list);
   const n = list.length;
-  const soon: number | null = n ? lib().schedSoonest(list) : null;
+  const soon: number | null = n ? schedSoonest(list) : null;
   const title = n ? t("sched.chipTitle", { count: n }) : "";
   useLayoutEffect(() => {
     host.hidden = !n;

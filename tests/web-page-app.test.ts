@@ -96,17 +96,18 @@ describe("web/core/page/app.ts and window.__piayn (Stage 8.8m)", () => {
 });
 
 describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)", () => {
-  test("boot's order: the i18n runtime first, then the page (web/lib, early.ts's names, pageApp), then the features", () => {
+  test("boot's order: the i18n runtime first, then the page (web/lib's registrations, pageApp), then the features", () => {
     const imports = (f: string) => new Bun.Transpiler({ loader: f.endsWith(".tsx") ? "tsx" : "ts" }).scanImports(readFileSync(join(ROOT, f), "utf8")).map((i) => i.path);
     expect(imports("web/main.tsx")).toEqual(["./core/boot"]);
     const boot = imports("web/core/boot.ts");
     expect(boot.slice(0, 3)).toEqual(["./i18n-page.ts", "./shell-start.ts", "./page-start.ts"]); // (Stage 8.8t: the frame before the page)
     expect(boot.indexOf("virtual:features")).toBeGreaterThan(2);
-    expect(imports("web/core/page-start.ts")).toEqual(["../lib/index.ts", "./early.ts"]);
-    // (one runtime: only boot imports i18n-page; the page modules are early.ts's, nothing but page-start imports early)
+    // (Stage 8.8v) web/lib's registrations (web/core/lib-setup.ts), not web/lib/index.ts; early.ts is the tests' since
+    expect(imports("web/core/page-start.ts")).toEqual(["./lib-setup.ts", "./page/app.ts"]);
+    // (one runtime: only boot imports i18n-page; nothing in web/ imports early.ts)
     const web = (readdirSync(join(ROOT, "web"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/${f}`);
     const by = (re: RegExp) => web.filter((f) => imports(f).some((p) => re.test(p))).sort();
-    expect([by(/i18n-page(\.ts)?$/), by(/\/early(\.ts)?$/)]).toEqual([["web/core/boot.ts"], ["web/core/page-start.ts"]]);
+    expect([by(/i18n-page(\.ts)?$/), by(/\/early(\.ts)?$/)]).toEqual([["web/core/boot.ts"], []]);
   });
   test("window.PiaynLib has every name the e2e steps read (test-window.ts E2E_LIB)", async () => {
     const { E2E_LIB } = await import("../web/core/test-window.ts");

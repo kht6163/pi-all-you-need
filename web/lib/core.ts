@@ -13,6 +13,12 @@ let root: any = typeof window !== "undefined" ? window : globalThis;
 export type LibRoot = { PiaynI18n?: any; PiaynLib?: any };
 /** The exports (globalThis.PiaynLib), filled by install. */
 const api: any = {};
+/**
+ * (Stage 8.8v, D433) What core reads late of other modules when they are there (mcp's mcpToolBadge, math's mathAt /
+ * blockMath / renderKind): their installs put them on the export object; the page, which installs nothing
+ * (web/core/lib-setup.ts), hands them in here.
+ */
+export function lateLib(o: Record<string, unknown>): void { Object.assign(api, o); }
 // UI texts come from the i18n runtime (web/core/i18n.ts, window.PiaynI18n + public/i18n/*.js), looked up at call time so a language
 // switch applies to everything built afterwards. Without the runtime (never in the page) a key shows as itself.
 const t = (key: string, params?: object): string => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
@@ -92,7 +98,7 @@ export const TOOL: Record<string, any> = {
   codemode: { icon: "code", verb: "tool.verb.codemode" },
 };
 /** A script's call rows: status icons (a cancelled call: stopped). */
-export const CALL_STATUS = { pending: "clock", running: "loader", ok: "check", error: "alert", cancelled: "circle-stop" };
+export const CALL_STATUS: Record<string, string> = { pending: "clock", running: "loader", ok: "check", error: "alert", cancelled: "circle-stop" };
 const STATUS: Record<string, any> = {
   pending: { icon: "clock" }, running: { icon: "loader" }, done: { icon: "check" },
   error: { icon: "alert", badge: "tool.badge.error", tone: "danger" },
@@ -423,7 +429,7 @@ export const GROUP_MIN = 2;
  * would take it in anyway), and goes on alone once text or a note follows (it leads into the answer); so it leaves
  * the group's body once per run, not once per step. Returns {items, keys}.
  */
-export function groupItems(items: any, keys: any, opts: any) {
+export function groupItems(items: any, keys: any, opts?: any) {
   const allowRecent = !(opts && opts.recent === false);
   let lastUser = -1;
   items.forEach((it: any, i: any) => { if (it && it.type === "user" && !it.queued) lastUser = i; });
@@ -1792,7 +1798,7 @@ export const registerErrors = (codes: any) => Object.assign(REQUEST_ERRORS, code
  * only for a code whose text is another key), else the server's message. params pass through; params.reason (a
  * deny.<code> key) is localized.
  */
-export function requestErrorText(code: any, message: any, params: any) {
+export function requestErrorText(code: any, message?: any, params?: any) {
   const own = typeof code === "string" && Object.prototype.hasOwnProperty.call(REQUEST_ERRORS, code);
   if (!own && typeof code === "string" && UPLOAD_ERRORS.has(code)) return t(`upload.err.${code}`);
   const key = own ? REQUEST_ERRORS[code] : typeof code === "string" && /^[a-z_]{1,40}$/.test(code) && I18N() && I18N().has(`err.${code}`) ? `err.${code}` : "";
@@ -1842,7 +1848,7 @@ const PROVIDER_ERRORS = new Set(["invalid_url", "key_required", "bad_key", "unre
  * Text for a provider error: the code's localized text (params: {status} for http_error, {seconds} for timeout,
  * {baseChanged} for key_required, {model} for model_pinned), else the server's message, else a generic line naming the code.
  */
-export function providerErrorText(code: any, message: any, params: any) {
+export function providerErrorText(code: any, message?: any, params?: any) {
   const p = params && typeof params === "object" ? params : {};
   if (typeof code === "string" && PROVIDER_ERRORS.has(code)) {
     if (code === "http_error" && p.status) return t("pv.err.http_error_status", { status: String(p.status) });
@@ -1908,7 +1914,7 @@ export function groupModels(models: any) {
 /** Ids of the models matching every word of the query (id, name, owner; case-insensitive); "" keeps all. Linear. */
 export function filterModels(models: any, query: any) {
   const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-  const keep = new Set();
+  const keep = new Set<string>();
   for (const m of models || []) {
     const hay = `${m.id} ${m.name || ""} ${m.ownedBy || ""}`.toLowerCase();
     if (words.every((w) => hay.includes(w))) keep.add(m.id);
@@ -2063,7 +2069,7 @@ const compactWord = (s: any) => String(s).replace(/[^\p{L}\p{N}]+/gu, "");
  */
 export function filterModelRows(models: any, query: any) {
   const words = lower(query).split(/\s+/).filter(Boolean).map((w) => [w, compactWord(w)]);
-  const keep = new Set();
+  const keep = new Set<string>();
   for (const m of models || []) {
     const fields = [m.provider, m.providerName || "", m.id, m.name || ""].map(lower);
     const hay = fields.join(" "), tight = fields.map(compactWord).join(" ");
@@ -2166,7 +2172,7 @@ export const SETTINGS_TABS = ["providers", "models", "projects", "general"];
  * this one): before "general", always the last. `after` (Stage 3.8k, optional): right after that tab instead, when it
  * is listed (the Subagents & team tab after "models"); never after "general".
  */
-export function registerSettingsTab(tab: any, after: any) {
+export function registerSettingsTab(tab: any, after?: any) {
   if (SETTINGS_TABS.includes(tab)) return;
   const a = after && after !== "general" ? SETTINGS_TABS.indexOf(after) : -1;
   const i = a >= 0 ? a + 1 : SETTINGS_TABS.indexOf("general");
@@ -2260,7 +2266,7 @@ export const isMarkdown = (lang: any) => lang === "md" || lang === "markdown" ||
 /** The viewer's GET /view and /raw URLs for a path. */
 // raw: true -> an image's bytes (/raw); "html" -> an HTML file for the sandboxed preview frame (/html, Stage 3.8o)
 // (Stage 5.0p) "download" -> the file's bytes as an attachment (/download, D269)
-export const viewUrl = (sid: any, path: any, raw: any) => `/api/sessions/${encodeURIComponent(sid)}/${raw === "html" ? "html" : raw === "download" ? "download" : raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
+export const viewUrl = (sid: any, path: any, raw?: any) => `/api/sessions/${encodeURIComponent(sid)}/${raw === "html" ? "html" : raw === "download" ? "download" : raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
 
 
 // ---- the Changes view (Stage 2.5a; after pi-pocket (MIT) web/diff.js DiffReview) ---------------------------------

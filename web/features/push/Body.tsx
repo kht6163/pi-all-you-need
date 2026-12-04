@@ -6,14 +6,13 @@
 // colours by data-*. Push is a click or its own keys only (the frame drops Enter in a field); nothing is focused by
 // itself but Close (a ready preview opens at its top) or the first thing to use after a step.
 import { useLayoutEffect, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import { dlg, focusReq, pshAck, pshBusy, pshDo, pshPreviewAgain, pshReadyOk, pshType, type Dlg } from "./dialog.ts";
 import { push } from "./store.ts";
+import { pushErrorText, pushRetypeOk, pushWarningGroups } from "../../lib/push.ts";
 
-const lib = () => pageLib();
 
 /** A button of the dialog: `act` (pshDo), its text `k` (params), class `cls`. */
 function Btn({ act, k, cls, params, disabled }: { act: string; k: string; cls: string; params?: Record<string, unknown>; disabled?: boolean }) {
@@ -49,7 +48,7 @@ function Target({ d }: { d: Dlg }) {
       <UiInput uiKey="psh-retype" value={d.typed} mono label={label} disabled={busy} onInput={pshType} />
       <Actions>
         <Btn act="cancel" k="push.cancel" cls="btn-outline" />
-        <Btn act="continue" k="push.continue" cls="btn-primary" disabled={busy || !lib().pushRetypeOk(p, d.typed)} />
+        <Btn act="continue" k="push.continue" cls="btn-primary" disabled={busy || !pushRetypeOk(p, d.typed)} />
       </Actions>
     </>
   );
@@ -58,7 +57,7 @@ function Target({ d }: { d: Dlg }) {
 function Ready({ d }: { d: Dlg }) {
   const t = useT();
   const p = d.preview, busy = pshBusy(d);
-  const groups: { kind: string; places: string[]; more: number }[] = lib().pushWarningGroups(p);
+  const groups: { kind: string; places: string[]; more: number }[] = pushWarningGroups(p);
   return (
     <>
       <Row name="push.target"><Repo p={p} /></Row>
@@ -132,7 +131,7 @@ function Failed({ d }: { d: Dlg }) {
   const info = e.code === "push_up_to_date" || e.code === "push_behind" || e.code === "push_no_commits"; // (not a mistake: a neutral line)
   return (
     <>
-      <p className="psh-error" role={info ? "status" : "alert"} data-tone={info ? "info" : undefined}>{lib().pushErrorText(e.code, e.message, e.params)}</p>
+      <p className="psh-error" role={info ? "status" : "alert"} data-tone={info ? "info" : undefined}>{pushErrorText(e.code, e.message, e.params)}</p>
       {/* (a stale branch: rebase, not a terminal push of the old workflows) */}
       {e.code === "push_ci_files" && e.params?.stale !== 1 ? <p className="field-hint">{t("push.terminalHintCi")}</p> : e.code === "push_lfs" ? <p className="field-hint">{t("push.terminalHintLfs")}</p> : null}
       <Actions>
@@ -148,7 +147,7 @@ function Phase({ d }: { d: Dlg }) {
   switch (d.phase) {
     case "loading": return <p className="field-hint">{t("push.loading")}</p>;
     case "off": return <><p className="psh-off">{t("push.off")}</p><Actions><Btn act="extensions" k="push.openExtensions" cls="btn-outline" /><Btn act="close" k="push.close" cls="btn-outline" /></Actions></>;
-    case "refused": return <><p className="psh-off">{lib().pushErrorText(d.refused, "")}</p><Actions><Btn act="close" k="push.close" cls="btn-outline" /></Actions></>;
+    case "refused": return <><p className="psh-off">{pushErrorText(d.refused, "")}</p><Actions><Btn act="close" k="push.close" cls="btn-outline" /></Actions></>;
     case "checking": return <><Wait k="push.checking" /><p className="field-hint">{t("push.checkingHint")}</p><Actions><Btn act="cancel" k="push.cancel" cls="btn-outline" /></Actions></>;
     case "target": return <Target d={d} />;
     case "ready": return <Ready d={d} />;

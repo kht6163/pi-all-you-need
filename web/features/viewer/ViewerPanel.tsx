@@ -9,13 +9,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useDomIsland } from "../../core/dom-island.ts";
 import { revealHost } from "../../core/host-modal.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { renderRich } from "../rich/render.ts";
 import { closeViewer, openViewer, toggleSource, viewer, type FileView } from "./store.ts";
+import { appendSegs, dirOf, formatBytes, fromBase, highlightFile, isMarkdown, renderMarkdown, requestErrorText, splitLine, viewerLang, viewUrl } from "../../lib/core.ts";
 
 /** The access codes (Stage 4.7r / 4.7w, D230 / D233) the image and the frame show as text; other failures stay as they were. */
 export const FV_ACCESS = new Set(["file_no_access", "folder_no_access"]);
@@ -32,7 +32,7 @@ export async function fvFailCode(url: string): Promise<string> {
 
 function AccessError({ code }: { code: string }) {
   const t = useT();
-  return <p className="fv-error">{t("viewer.failed", { error: pageLib().requestErrorText(code) })}</p>;
+  return <p className="fv-error">{t("viewer.failed", { error: requestErrorText(code) })}</p>;
 }
 
 /** (Stage 4.7w, D233) an <img> does not say why it failed: asked again, a file the server may not read says so. */
@@ -64,19 +64,18 @@ function FvMarkdown({ sid, v, text }: { sid: string; v: FileView; text: string }
   const locale = useLocale();
   // an image path in it is relative to the file's folder, like a path in it (the body's click)
   const ref = useDomIsland<HTMLDivElement>(() => {
-    const L = pageLib(), base = L.dirOf(v.path);
-    return L.renderMarkdown(document, text, undefined, { image: (p: string) => L.viewUrl(sid, L.fromBase(base, p), true) });
+    const base = dirOf(v.path);
+    return renderMarkdown(document, text, undefined, { image: (p: string) => viewUrl(sid, fromBase(base, p), true) }) as unknown as Node[];
   }, [sid, v, text, locale], (el) => renderRich(el)); // (Stage 4.7p, web/features/rich render.ts)
   return <div className="md fv-md" ref={ref} />;
 }
 
 function FvCode({ v, text }: { v: FileView; text: string }) {
   const ref = useDomIsland<HTMLElement>(() => {
-    const L = pageLib();
-    const segs = L.highlightFile(L.viewerLang(v.lang, v.path), text); // a bigger budget than a chat block's (lib.js)
+    const segs = highlightFile(viewerLang(v.lang, v.path), text); // a bigger budget than a chat block's (lib.js)
     if (!segs) return [document.createTextNode(text)];
     const tmp = document.createElement("code");
-    L.appendSegs(document, tmp, segs);
+    appendSegs(document, tmp, segs);
     return [...tmp.childNodes];
   }, [v, text]);
   return <pre className="fv-code"><code ref={ref} /></pre>;
@@ -84,7 +83,6 @@ function FvCode({ v, text }: { v: FileView; text: string }) {
 
 function FvBody({ sid, v, source }: { sid: string; v: FileView; source: boolean }) {
   const t = useT();
-  const L = pageLib();
   if (v.kind === "dir") {
     const entries = v.entries ?? [];
     if (!entries.length) return <p className="fv-note">{t("viewer.emptyDir")}</p>;
@@ -104,13 +102,13 @@ function FvBody({ sid, v, source }: { sid: string; v: FileView; source: boolean 
       </>
     );
   }
-  if (v.kind === "image") return <FvImage v={v} src={L.viewUrl(sid, v.path, true)} />;
-  if (v.preview && !source) return <FvFrame v={v} src={L.viewUrl(sid, v.path, "html")} />;
-  if (v.kind === "binary") return <p className="fv-note">{t("viewer.binary", { size: L.formatBytes(v.size) })}</p>;
-  if (v.kind === "too_large") return <p className="fv-note">{t("viewer.tooLarge", { size: L.formatBytes(v.size) })}</p>;
+  if (v.kind === "image") return <FvImage v={v} src={viewUrl(sid, v.path, true)} />;
+  if (v.preview && !source) return <FvFrame v={v} src={viewUrl(sid, v.path, "html")} />;
+  if (v.kind === "binary") return <p className="fv-note">{t("viewer.binary", { size: formatBytes(v.size) })}</p>;
+  if (v.kind === "too_large") return <p className="fv-note">{t("viewer.tooLarge", { size: formatBytes(v.size) })}</p>;
   const text = String(v.text ?? "");
   if (!text) return <p className="fv-note">{t("viewer.emptyFile")}</p>;
-  if (L.isMarkdown(v.lang) && !source) return <FvMarkdown sid={sid} v={v} text={text} />;
+  if (isMarkdown(v.lang) && !source) return <FvMarkdown sid={sid} v={v} text={text} />;
   return <FvCode v={v} text={text} />;
 }
 
@@ -151,7 +149,7 @@ function DownloadLink({ href }: { href: string | null }) {
           const r = await fetch(`${href}&check=1`, { credentials: "same-origin" });
           if (r.status === 204) { const n = a.current; if (n && n.isConnected && n.getAttribute("href") === href) { checked.current = href; n.click(); } return; }
           const j = (await r.json().catch(() => ({}))) as { code?: string; error?: string; params?: Record<string, unknown> };
-          failed(pageLib().requestErrorText(j.code, j.error || String(r.status), j.params));
+          failed(requestErrorText(j.code, j.error || String(r.status), j.params));
         } catch (err) { failed(String((err as Error)?.message || err)); }
         finally { busy.current = false; }
       }}>
@@ -164,7 +162,6 @@ export default function ViewerPanel() {
   const t = useT();
   const locale = useLocale();
   const s = useStore(viewer, (x) => x);
-  const L = pageLib();
   const v = s.view;
   const head = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
@@ -182,17 +179,17 @@ export default function ViewerPanel() {
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   // (Stage 4.0b) a feature's button in the head: after each draw, as renderFileViewer emitted it
   useLayoutEffect(() => { page.emit("fileViewer", s.error ? null : v, head.current); });
-  const md = !!v && ((v.kind === "text" && L.isMarkdown(v.lang) && !!v.text) || !!v.preview);
-  const dl = v && v.download ? L.viewUrl(s.sid, v.path, "download") : null;
-  const meta = s.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : L.formatBytes(v.size);
+  const md = !!v && ((v.kind === "text" && isMarkdown(v.lang) && !!v.text) || !!v.preview);
+  const dl = v && v.download ? viewUrl(s.sid, v.path, "download") : null;
+  const meta = s.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : formatBytes(v.size);
   // an entry of a folder, or a path in a viewed Markdown file (relative to that file's folder; a link stays a link)
   const bodyClick = (e: MouseEvent<HTMLDivElement>) => {
     const p = (e.target as HTMLElement).closest<HTMLElement>("[data-path]");
     if (!p || !v || p.closest("a")) return;
     e.preventDefault();
     if (p.classList.contains("fv-entry")) { openViewer(p.dataset.path!); return; }
-    const { path, line } = L.splitLine(p.dataset.path);
-    openViewer(L.fromBase(L.dirOf(v.path), path), line);
+    const { path, line } = splitLine(p.dataset.path);
+    openViewer(fromBase(dirOf(v.path), path), line);
   };
   void locale;
   return (
@@ -201,7 +198,7 @@ export default function ViewerPanel() {
       <div id="fv-panel" className="cf-panel fv-panel" role="dialog" aria-modal="true" aria-labelledby="fv-title" aria-describedby="fv-meta">
         <div className="fv-head" ref={head}>
           <button id="fv-up" className="icon-btn" type="button" aria-label={t("viewer.up")} title={t("viewer.up")} hidden={!v || (v.kind === "dir" && !v.parent)}
-            onClick={() => { if (v) openViewer(v.kind === "dir" ? v.parent! : L.dirOf(v.path)); }}><Icon name="corner-left-up" /></button>
+            onClick={() => { if (v) openViewer(v.kind === "dir" ? v.parent! : dirOf(v.path)); }}><Icon name="corner-left-up" /></button>
           <h2 id="fv-title" className="fv-title" title={v ? v.path : s.path}>{v ? v.display : s.path}</h2>
           <button id="fv-mode" className="btn btn-outline fv-mode" type="button" hidden={!md} onClick={() => toggleSource()}>{md ? t(s.source ? "viewer.rendered" : "viewer.source") : ""}</button>
           <DownloadLink href={dl} />

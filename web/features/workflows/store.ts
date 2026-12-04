@@ -4,6 +4,8 @@
 // (hook state 183) and empties it when another session opens or none shows (sessionOpen 173, sessionClose 183) until the
 // session store comes (design 8.0 §3.4, wave 8.6).
 import { createStore } from "zustand/vanilla";
+import { linkedProgressOf } from "../../lib/subagents.ts";
+import { wfHead, workflowRuns } from "../../lib/workflows.ts";
 
 export type WfNode = {
   id: string; state: string; wave: number; dependsOn: string[]; attempt: number; sessionId?: string; queuedAt: number; startedAt: number;
@@ -13,11 +15,10 @@ export type WfRun = { id: string; name: string; status: string; createdAt: numbe
 export type WfState = { runs: WfRun[]; prog: Record<string, unknown>; whole: string[]; asking: string[] };
 
 export const wf = createStore<WfState>(() => ({ runs: [], prog: {}, whole: [], asking: [] }));
-const lib = (): any => (globalThis as any).PiaynLib ?? {};
 
 /** The open session's state (none open: no runs). */
 export function wfState(state: unknown, open: boolean): void {
-  wf.setState({ runs: open ? lib().workflowRuns(state) : [], prog: open ? lib().linkedProgressOf(state) : {} });
+  wf.setState({ runs: open ? (workflowRuns(state) as WfRun[]) : [], prog: open ? linkedProgressOf(state) : {} });
 }
 /** Another session opens or none shows: nothing of the last one's. */
 export function wfReset(): void { wf.setState({ runs: [], prog: {}, whole: [], asking: [] }); }
@@ -37,7 +38,7 @@ export function wfListGroups(children: { id: string }[] | null, t: (k: string, p
   const have = new Set((children || []).map((c) => c.id)), out: { head: string; ids: string[] }[] = [];
   for (const run of wf.getState().runs) {
     const ids = run.nodes.map((x) => x.sessionId).filter((id): id is string => !!id && have.has(id));
-    if (ids.length) out.push({ head: `${run.name ? t("wf.card", { name: run.name }) : t("wf.cardRun", { run: run.id })} · ${lib().wfHead(run)}`, ids });
+    if (ids.length) out.push({ head: `${run.name ? t("wf.card", { name: run.name }) : t("wf.cardRun", { run: run.id })} · ${wfHead(run)}`, ids });
   }
   return out;
 }

@@ -14,7 +14,9 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon, UiCheck } from "../../ui/controls.tsx";
-import { browserZone, closeSchedules, errText, focus, lang, lib, postSchedule, sch, schEditEnd, serverNow, takeSchedules, type Draft, type Edit, type Sched } from "./store.ts";
+import { browserZone, closeSchedules, errText, focus, lang, postSchedule, sch, schEditEnd, serverNow, takeSchedules, type Draft, type Edit, type Sched } from "./store.ts";
+import { dayNames, scheduleWhen } from "../../lib/core.ts";
+import { SCHED_TEXT_MAX, schedCountdown, schedDraft, schedDraftTime, schedPreview, schedQuickParts, schedTimeKey } from "../../lib/schedules.ts";
 
 const SCHED_MAX = 4100; // schedules.ts MAX_SCHEDULE_TEXT, plus the time in front (quick add)
 const setEdit = (p: Partial<Edit>) => { const e = sch.getState().edit; if (e) sch.setState({ edit: { ...e, ...p } }); };
@@ -51,9 +53,9 @@ function edit(id: string): void {
   if (!s.open || (s.edit && s.edit.busy)) return;
   const base = id ? s.items.find((x) => String(x.id) === id) : undefined;
   if (id && !base) return;
-  const draft = lib().schedDraft(base, serverNow()) as Draft;
+  const draft = schedDraft(base, serverNow()) as Draft;
   focus.next = "#sch-list .sch-editing .sch-ed-text";
-  sch.setState({ edit: { id, base: base ? { ...base } : null, draft, key0: base ? lib().schedTimeKey(draft) : "", busy: false, del: false, msg: null } });
+  sch.setState({ edit: { id, base: base ? { ...base } : null, draft, key0: base ? schedTimeKey(draft) : "", busy: false, del: false, msg: null } });
 }
 /** The editor's schedule now, and whether it changed elsewhere (another revision) or went. */
 function editNow(e: Edit, items: Sched[]): { cur: Sched | null; state: "" | "gone" | "changed" } {
@@ -65,7 +67,7 @@ async function save(): Promise<void> {
   const s = sch.getState(), e = s.edit;
   if (!s.open || !e || e.busy) return;
   const sid = s.sid, d = e.draft, text = d.text.trim();
-  const time = !e.id || lib().schedTimeKey(d) !== e.key0 ? lib().schedDraftTime(d) : null;
+  const time = !e.id || schedTimeKey(d) !== e.key0 ? schedDraftTime(d) : null;
   if (time && time.error) { setEdit({ msg: () => tr(time.error) }); return; }
   const zone = browserZone();
   let body: Record<string, unknown>;
@@ -120,13 +122,13 @@ async function del(): Promise<void> {
 /** A countdown to `next` on the server's clock, each second. */
 function Count({ next, cls, id, title }: { next: number; cls: string; id?: string; title?: string }) {
   useNow();
-  return <span id={id} className={cls} data-next={String(next)} title={title}>{lib().schedCountdown(next - serverNow())}</span>;
+  return <span id={id} className={cls} data-next={String(next)} title={title}>{schedCountdown(next - serverNow())}</span>;
 }
 
 /** One card: when (and how it repeats), skipped, Paused, the message; Pause / Resume beside it. */
 function Card({ s }: { s: Sched }) {
   const t = useT();
-  const w = lib().scheduleWhen(s, lang());
+  const w = scheduleWhen(s, lang());
   // (D268, plan #11) a paused one-time message whose time passed goes out as soon as it is resumed: said beside Resume
   const late = !!s.paused && !s.every && Number(s.next) <= serverNow();
   const busy = useRef(false);
@@ -165,7 +167,7 @@ function Toggle({ text, pressed, onClick, cls, uiKey }: { text: string; pressed:
 /** The day toggles (0 Sunday … 6 Saturday, in the UI language, Monday first). */
 function Days({ k, picked, onChange }: { k: string; picked: number[]; onChange: (v: number[]) => void }) {
   const t = useT();
-  const names = lib().dayNames(lang());
+  const names = dayNames(lang());
   return (
     <div className="seg sch-days" role="group" aria-label={t("sched.ed.dayList")}>
       {[1, 2, 3, 4, 5, 6, 0].map((d) => (
@@ -190,14 +192,14 @@ function Editor({ e, items }: { e: Edit; items: Sched[] }) {
   const t = useT();
   const d = e.draft;
   const { cur, state } = editNow(e, items);
-  const time = lib().schedDraftTime(d);
+  const time = schedDraftTime(d);
   // its own zone while its time is as it was (a clock time means that zone's clock), else this browser's (Save sends it)
-  const zone = e.id && cur && cur.zone && lib().schedTimeKey(d) === e.key0 ? cur.zone : browserZone();
-  const times: number[] = lib().schedPreview(time, serverNow(), zone, 3);
-  const preview = time.error ? t(time.error) : times.length ? t("sched.ed.preview", { times: times.map((at) => lib().scheduleWhen({ next: at, zone }, lang()).next).join(" · ") }) : t("sched.ed.previewNone");
+  const zone = e.id && cur && cur.zone && schedTimeKey(d) === e.key0 ? cur.zone : browserZone();
+  const times: number[] = schedPreview(time, serverNow(), zone, 3);
+  const preview = time.error ? t(time.error) : times.length ? t("sched.ed.preview", { times: times.map((at) => scheduleWhen({ next: at, zone }, lang()).next).join(" · ") }) : t("sched.ed.previewNone");
   const late = !!cur && !!cur.paused && !cur.every && Number(cur.next) <= serverNow();
   const warn = state === "gone" ? t("sched.ed.gone") : state === "changed" ? t("sched.ed.changed") : cur && cur.paused ? `${t("sched.ed.pausedNote")}${late ? ` ${t("sched.resumeSendsNow")}` : ""}` : "";
-  const timeBad = !!time.error && (!e.id || lib().schedTimeKey(d) !== e.key0);
+  const timeBad = !!time.error && (!e.id || schedTimeKey(d) !== e.key0);
   let body: ReactNode;
   if (d.kind === "once") {
     body = (
@@ -208,7 +210,7 @@ function Editor({ e, items }: { e: Edit; items: Sched[] }) {
         </div>
         <div className="sch-chips">
           {["in30m", "in2h", "tomorrow9"].map((q) => (
-            <button key={q} className="btn btn-outline btn-sm sch-chip" type="button" data-ui-key={`sch-q:${q}`} onClick={() => setDraft(lib().schedQuickParts(q, serverNow()))}>{t(`sched.ed.${q}`)}</button>
+            <button key={q} className="btn btn-outline btn-sm sch-chip" type="button" data-ui-key={`sch-q:${q}`} onClick={() => setDraft(schedQuickParts(q, serverNow()))}>{t(`sched.ed.${q}`)}</button>
           ))}
         </div>
       </>
@@ -246,7 +248,7 @@ function Editor({ e, items }: { e: Edit; items: Sched[] }) {
   }
   return (
     <li className="sch-card sch-editing">
-      <textarea className="input sch-ed-text" rows={6} maxLength={lib().SCHED_TEXT_MAX} value={d.text} data-ui-key="sch-text" aria-label={t("sched.ed.text")} placeholder={t("sched.ed.textPlaceholder")} onChange={(ev) => setDraft({ text: ev.currentTarget.value })} />
+      <textarea className="input sch-ed-text" rows={6} maxLength={SCHED_TEXT_MAX} value={d.text} data-ui-key="sch-text" aria-label={t("sched.ed.text")} placeholder={t("sched.ed.textPlaceholder")} onChange={(ev) => setDraft({ text: ev.currentTarget.value })} />
       <div className="sch-ed-row">
         <span className="sch-ed-label">{t("sched.ed.when")}</span>
         <div className="seg sch-kind" role="group" aria-label={t("sched.ed.when")}>

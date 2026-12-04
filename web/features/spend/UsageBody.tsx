@@ -7,21 +7,23 @@ import { useLayoutEffect } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { openExtension } from "../extensions/shared.ts";
-import { Btn, fmtTok, L, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
+import { Btn, fmtTok, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
 import { spendStore, usage, type Dlg } from "./store.ts";
 import { closeSpendDialog, focus, openSpendDialog, openSpendTab, setSessionLimit } from "./usage.ts";
+import { sessionTitle } from "../../lib/core.ts";
+import { raiseLimit } from "../../lib/spend.ts";
 
 /** The session's name as the list shows it ("#<id>" when it is not listed). */
 function sessionName(sid: string): string {
   const s = stores().list.getState().sessions.find((x) => x.id === sid);
-  return s ? L().sessionTitle(s.title) : `#${sid}`;
+  return s ? sessionTitle(s.title) : `#${sid}`;
 }
 
 /** The limit: the session's own (Set / Raise / No limit), the session it works for, today's. */
 function LimitSection({ d, t }: { d: Dlg; t: T }) {
   const v = d.view, own = v.limit, over = !!own && v.limitUsed >= own;
   const ls = v.limits.session;
-  const value = d.draft !== null ? d.draft : over ? fmtTok(L().raiseLimit(own, v.limitUsed)) : "";
+  const value = d.draft !== null ? d.draft : over ? fmtTok(raiseLimit(own, v.limitUsed)) : "";
   return (
     <section className="spd-limit">
       <h3 className="spd-h">{t("spend.limit.title")}</h3>

@@ -2,12 +2,13 @@
 // switch, the limits, a subagent's refusal, the watches), POST {pr?} (start; "" the branch's PR), DELETE /watch/<id>
 // (stop or dismiss one), and /watch.
 import { api } from "../../core/api.ts";
-import { pageLib, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { closePrWatch, cur, field, focus, openPrWatch, prw, type Dlg, type View } from "./store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { prWatchArg, prWatchViews } from "../../lib/pr-watch.ts";
 
-const lib = () => pageLib();
 const prwPath = (sid: string) => `/api/sessions/${encodeURIComponent(sid)}/watch`;
 const fieldEl = () => document.getElementById("prw-pr") as HTMLInputElement | null;
 
@@ -21,7 +22,7 @@ export async function prwLoad(d: Dlg): Promise<void> {
     const patch: Partial<Dlg> = { enabled: r.enabled === true, refused: r.prWatchRefused === "prw_subagent" ? "prw_subagent" : "", failed: false, loading: false };
     if (Number.isSafeInteger(r.maxSent) && r.maxSent > 0) patch.maxSent = r.maxSent;
     if (Number.isSafeInteger(r.maxPerSession) && r.maxPerSession > 0) patch.maxPerSession = r.maxPerSession;
-    if (d.sid === cur()) prw.setState({ ws: lib().prWatchViews(r) });
+    if (d.sid === cur()) prw.setState({ ws: prWatchViews(r) });
     setDlg(d, patch);
   } catch (err) {
     if ((err as Error).message === "unauthorized" || !live(d)) return;
@@ -33,7 +34,7 @@ export async function prwLoad(d: Dlg): Promise<void> {
 /** Start (`pr`: "" for the branch's PR), stop or dismiss (`id`: that watch) one of session `sid`'s watches; the answer's watches taken at once. */
 export async function prwRequest(sid: string, method: string, body: object | null, id?: number): Promise<any> {
   const r = (await api(`${prwPath(sid)}${id ? `/${encodeURIComponent(String(id))}` : ""}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) })) as any;
-  if (sid === cur()) prw.setState({ ws: lib().prWatchViews(r) });
+  if (sid === cur()) prw.setState({ ws: prWatchViews(r) });
   return r;
 }
 const q = (s: string) => `#prw-body ${s}`;
@@ -53,7 +54,7 @@ export async function prwDo(act: string, id = 0): Promise<void> {
     if (act === "start") {
       const pr = (fieldEl()?.value ?? field.typed).trim();
       const r = await prwRequest(d.sid, "POST", pr ? { pr } : {});
-      const w = (lib().prWatchViews(r) as View[]).find((v) => v.id === r.id);
+      const w = (prWatchViews(r) as View[]).find((v) => v.id === r.id);
       if (live(d) && w) {
         msg = { fn: () => t("prw.started", { number: w.number }) };
         field.typed = "";
@@ -68,7 +69,7 @@ export async function prwDo(act: string, id = 0): Promise<void> {
   } catch (err) {
     const e = err as ApiError;
     if (e.message === "unauthorized") return;
-    msg = { fn: () => lib().requestErrorText(e.code, e.message, e.params), kind: "error" };
+    msg = { fn: () => requestErrorText(e.code, e.message, e.params), kind: "error" };
   }
   if (!live(d)) return;
   const a = document.activeElement, box = document.getElementById("prw-dialog");
@@ -93,7 +94,7 @@ export function prwFind(ws: View[], a: { number?: number; repo?: string; host?: 
  * watched says prw.notWatched (prw.none would claim no PR is watched at all).
  */
 export async function watchCommand(arg: unknown, sid: string): Promise<unknown> {
-  const a = lib().prWatchArg(arg);
+  const a: any = prWatchArg(arg);
   if (a.usage) return () => t("prw.cmdUsage");
   if (a.list) { openPrWatch(); return; }
   const ws = prw.getState().ws;
@@ -107,7 +108,7 @@ export async function watchCommand(arg: unknown, sid: string): Promise<unknown> 
     return;
   }
   const r = await prwRequest(sid, "POST", a.start ? { pr: a.start } : {});
-  const w = (lib().prWatchViews(r) as View[]).find((v) => v.id === r.id);
+  const w = (prWatchViews(r) as View[]).find((v) => v.id === r.id);
   if (w) page.notice(() => t("prw.started", { number: w.number }), "info");
 }
 

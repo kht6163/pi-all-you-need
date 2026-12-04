@@ -5,7 +5,6 @@
 // id="prw-chip"> (made by index.ts right before #sched-chip): "PR #7", or "PR #7 +1" for several; its dot says the
 // checks (the worst among the watching ones).
 import { lazy, Suspense, useLayoutEffect } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
@@ -13,6 +12,7 @@ import { closePrWatch, cur, openPrWatch, prw } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { iconHref } from "../../core/icons.ts";
 import { withCss } from "../../core/css.ts";
+import { prWatchChecksKey, prWatchStatusKey, prWatchSummary } from "../../lib/pr-watch.ts";
 
 const Body = lazy(() => chunk(withCss("pr-watch", import("./Body.tsx"))));
 export const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;
@@ -40,9 +40,8 @@ export function PrwSheet() {
 export function PrwChip({ el }: { el: HTMLButtonElement }) {
   const t = useT();
   const ws = useStore(prw, (x) => x.ws);
-  const lib = pageLib();
   const shown = cur() ? ws : [];
-  const sum = lib.prWatchSummary?.(shown);
+  const sum = prWatchSummary?.(shown);
   // one: "PR #7"; several (Stage 3.4k): the first watching one and how many more, the worst checks among the watching
   const checks = sum ? (sum.more ? sum.checks : shown[0]!.checks) : "";
   const txt = !sum ? "" : sum.more ? t("prw.chipMore", { number: sum.number, more: sum.more }) : t("prw.chip", { number: sum.number });
@@ -52,7 +51,7 @@ export function PrwChip({ el }: { el: HTMLButtonElement }) {
     if (!sum) return;
     el.dataset.status = sum.status;
     el.dataset.checks = checks || "unknown";
-    el.title = sum.more ? t("prw.chipTitleMany", { count: shown.length }) : t("prw.chipTitle", { number: sum.number, status: t(lib.prWatchStatusKey(sum.status)), checks: t(lib.prWatchChecksKey(checks)) });
+    el.title = sum.more ? t("prw.chipTitleMany", { count: shown.length }) : t("prw.chipTitle", { number: sum.number, status: t(prWatchStatusKey(sum.status)), checks: t(prWatchChecksKey(checks)) });
     el.setAttribute("aria-label", el.title);
   });
   return <><I n="git-pull-request" /><span className="prw-chip-text">{txt}</span></>;

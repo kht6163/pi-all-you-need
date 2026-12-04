@@ -3,26 +3,25 @@
 // the number chosen) and the strip of tags to choose from (#tag-filter: every tag the lists hold and the chosen ones,
 // sorted, then Clear).
 import { useLayoutEffect, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { setFilter, tags, toggleStrip } from "./store.ts";
+import { knownTags, rowTags, toggleTag } from "../../lib/session-tags.ts";
 
-const L = () => pageLib();
 
 /** A row's chips (sessionRow slot 13): one per tag, a line of their own under the title (web/features/session-tags/session-tags.css). */
 export function TagChips({ args }: { args: unknown[] }): ReactNode {
   const t = useT();
   const on = useStore(tags, (s) => s.on), filter = useStore(tags, (s) => s.filter);
   if (on !== true) return null;
-  const list: string[] = L().rowTags(args[0]);
+  const list: string[] = rowTags(args[0]);
   if (!list.length) return null;
   return <span className="s-tags">{list.map((tg) => {
     const chosen = filter.includes(tg);
     // (inside the row's link: the tap filters instead of opening the session; keyboard users have the filter button)
     return <span key={tg} className={chosen ? "s-tag on" : "s-tag"} title={t(chosen ? "tags.chipOff" : "tags.chipOn", { tag: tg })}
-      onClick={(e) => { e.preventDefault(); e.stopPropagation(); setFilter(L().toggleTag(filter, tg)); }}>{tg}</span>;
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); setFilter(toggleTag(filter, tg)); }}>{tg}</span>;
   })}</span>;
 }
 
@@ -51,11 +50,11 @@ export function FilterStrip(): ReactNode {
     if (show) box.setAttribute("aria-label", t("tags.filterGroup"));
   });
   if (!show) return null;
-  const all: string[] = [...new Set([...L().knownTags([l.sessions, l.archived, ...Object.values(l.projLists).map((e: any) => e.rows)]), ...s.filter])].sort();
+  const all: string[] = [...new Set([...knownTags([l.sessions, l.archived, ...Object.values(l.projLists).map((e: any) => e.rows)]), ...s.filter])].sort();
   const clear = () => { setFilter([]); (document.getElementById("tag-filter-btn") as HTMLElement | null)?.focus(); };
   return <>
     {all.length ? null : <span className="tag-filter-none">{t("tags.none")}</span>}
-    {all.map((tg) => <button key={tg} className="tag-pick" type="button" data-tag={tg} aria-pressed={s.filter.includes(tg)} onClick={() => setFilter(L().toggleTag(s.filter, tg))}>{tg}</button>)}
+    {all.map((tg) => <button key={tg} className="tag-pick" type="button" data-tag={tg} aria-pressed={s.filter.includes(tg)} onClick={() => setFilter(toggleTag(s.filter, tg))}>{tg}</button>)}
     {s.filter.length ? <button className="tag-clear" type="button" data-tag="" onClick={clear}>{t("tags.clear")}</button> : null}
   </>;
 }

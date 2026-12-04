@@ -4,11 +4,12 @@
 // e2e, app.d/commands.js's `$("model-menu").hidden`, the focus moved into them).
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { loggedOut, pageLib } from "../../core/globals.ts";
+import { loggedOut } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageModelsOf, type Models } from "../../core/models.ts";
 import { stores } from "../../core/store.ts";
+import { errText } from "../../lib/core.ts";
 
 export type ChipMenus = {
   /** The model menu: 0 closed, else one more per opening (the host focuses into it once each). */
@@ -59,7 +60,7 @@ export function openModelMenu(): void {
     const menu = byId("model-menu");
     if (menu && !menu.contains(document.activeElement)) focusModelMenu();
   }).catch((err: any) => {
-    if (chipMenus.getState().model && !loggedOut(err)) M.setMsg(() => t("model.load_failed", { error: pageLib().errText(err.code, err.message) }), "error");
+    if (chipMenus.getState().model && !loggedOut(err)) M.setMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error");
   });
 }
 

@@ -190,7 +190,7 @@ describe("PiaynLib.branchPill and the header wiring", () => {
     const app = appSource(), top = topbarSource();
     expect(sessionsSource()).toContain("function syncHeader(state?: unknown): void { TOPBAR().sync(state as any); }"); // (Stage 8.8j: web/core/page/sessions.ts)
     expect(top).toContain("pill: pill(entry, last)");
-    expect(top).toContain("lib().branchPill(state, wt)");
+    expect(top).toContain("branchPill(state, wt)");
     expect(top).toContain('p && p.detached ? "detached" : ""');
     // /state and the hub's first state wait for the head at most HEAD_WAIT_MS (src/branch.ts headWithin)
     const server = serverSource();

@@ -4,13 +4,13 @@
 // the transcript's goal notes say how it went. The header's work chip shows it (web/features/progress) and its popover
 // opens the editor (#ctx-dialog: empty drops it), as do the session ⋯ menu (100) and /until [command]. Stop drops it.
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
-const L = () => pageLib() as Record<string, any>;
-const errText = (e: ApiError): string => L().requestErrorText(e.code, e.message, e.params);
+const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);
 export const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND
 
 /** Where the last goal a person set in project `pid` is kept (the plan bar offers it): localStorage. */

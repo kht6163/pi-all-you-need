@@ -12,15 +12,17 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { peekOpen } from "../peek/store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { runningTake, runningView } from "../../lib/running.ts";
+import { boardGrid, boardMove, boardNeeds, boardNeedsList, boardRows, boardView } from "../../lib/subagents-board.ts";
 
-const L = () => pageLib();
-const errText = (e: unknown) => { const x = e as ApiError; return L().requestErrorText(x.code || "", x.message, x.params); };
+const errText = (e: unknown) => { const x = e as ApiError; return requestErrorText(x.code || "", x.message, x.params); };
 
 /** How often Running now asks again while one works / otherwise; how long an answer may take before the next ask goes anyway. */
 export const RN_EVERY_MS = 5000, RN_IDLE_MS = 15000, RN_STALE_MS = 15000;
@@ -143,8 +145,8 @@ export async function loadRunning(): Promise<void> {
   me.asked = seq;
   me.inflight = Date.now();
   let view: any = null, failed: unknown = null;
-  try { view = L().runningView(await api("/api/running")); } catch (err) { failed = err; }
-  if (view) rnKept = L().runningTake(rnKept, seq, { view, offset: view.now ? view.now - Date.now() : 0 });
+  try { view = runningView(await api("/api/running")); } catch (err) { failed = err; }
+  if (view) rnKept = runningTake(rnKept, seq, { view, offset: view.now ? view.now - Date.now() : 0 });
   if (rp !== me || me.asked !== seq) return; // the board closed, or a newer request of it passed this one
   me.inflight = 0;
   if (view) {
@@ -224,7 +226,7 @@ let bp: SbPoll | null = null;
 let lastClick: { id: string; at: number } | null = null;
 
 /** The board's rows (lib boardRows). */
-export const sbRows = (s: SbState = ss()): any[] => (s.view ? L().boardRows(s.view) : []);
+export const sbRows = (s: SbState = ss()): any[] => (s.view ? boardRows(s.view) : []);
 /** The selected subagent (null when none, or it left the board). */
 export function sbChosen(s: SbState = ss()): any {
   for (const r of sbRows(s)) for (const a of r.agents) if (a.id === s.selected) return a;
@@ -234,7 +236,7 @@ export function sbChosen(s: SbState = ss()): any {
 function autoPick(): void {
   const s = ss();
   if (!s.view || s.unpicked || sbChosen(s)) return;
-  const rows = sbRows(s), first = L().boardNeedsList(rows)[0] || (rows[0] && rows[0].agents[0]);
+  const rows = sbRows(s), first = boardNeedsList(rows)[0] || (rows[0] && rows[0].agents[0]);
   sset({ selected: first ? first.id : null });
 }
 
@@ -273,7 +275,7 @@ export async function loadBoard(): Promise<void> {
   try {
     const data = await api("/api/subagents/board");
     if (bp !== me) return;
-    const view = L().boardView(data);
+    const view = boardView(data);
     sset((s) => ({ view, offset: view.now ? view.now - Date.now() : 0, error: "", dismissing: s.dismissing ? null : s.dismissing }));
     autoPick();
   } catch (err) {
@@ -302,7 +304,7 @@ export function sbPick(id: string): void {
 /** Moves the selection by an arrow key (the focus goes with it); false when the key moves nothing. */
 export function sbMove(key: string): boolean {
   const s = ss();
-  const to = L().boardMove(L().boardGrid(L().boardRows(s.view || { sessions: [] })), s.selected, key);
+  const to = boardMove(boardGrid(boardRows(s.view || { sessions: [] })), s.selected, key);
   if (!to) return false;
   sset((x) => ({ selected: to, unpicked: false, msg: "", focusCell: { seq: x.focusCell.seq + 1, id: to } }));
   return true;
@@ -340,7 +342,7 @@ export async function boardStop(): Promise<void> {
 /** The card's Dismiss: a failure nobody needs to see again (a newer failure meanwhile: it stays, and says so). */
 export async function boardDismiss(): Promise<void> {
   const a = sbChosen();
-  if (!a || !L().boardNeeds(a)) return;
+  if (!a || !boardNeeds(a)) return;
   sset({ dismissing: `${a.id}:${a.answeredAt}` });
   let r: any;
   try { r = await api("/api/subagents/dismiss", { method: "POST", body: JSON.stringify({ parent: a.sid, name: a.name, at: a.answeredAt }) }); }

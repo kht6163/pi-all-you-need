@@ -1,6 +1,7 @@
 // OpenAI-compatible endpoints (Stage 4.7q, D229; src/endpoints.ts, public/app.d/endpoints.js): the error codes of
 // /api/endpoints, the typed model ids, the body a save sends and an endpoint's one-line status.
 import type { LibRoot } from "./core";
+import { registerErrors } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
@@ -107,10 +108,13 @@ export function endpointWindow(n: any) {
   return Number.isFinite(n) && n > 0 ? t("ep.ctx", { k: n >= 1000 ? `${Math.round(n / 1000)}K` : String(n) }) : "";
 }
 
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  api.registerErrors({
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerErrors({
     ep_bad_url: "ep.err.ep_bad_url", ep_url_scheme: "ep.err.ep_url_scheme", ep_url_userinfo: "ep.err.ep_url_userinfo", ep_bad_name: "ep.err.ep_bad_name",
     ep_bad_models: "ep.err.ep_bad_models", ep_no_models: "ep.err.ep_no_models", ep_bad_key: "ep.err.ep_bad_key", ep_key_required: "ep.err.ep_key_required",
     ep_too_many: "ep.err.ep_too_many", ep_not_found: "ep.err.ep_not_found", ep_address_denied: "ep.err.ep_address_denied", ep_address_mixed: "ep.err.ep_address_mixed",
@@ -120,6 +124,12 @@ export function install(r: any): void {
     ep_invalid: "ep.err.ep_invalid", ep_confirm_local: "ep.err.ep_confirm_local", ep_protocol: "ep.err.ep_protocol",
     ep_bad_model_meta: "ep.err.ep_bad_model_meta", // (Stage 5.0e: a model's window, output, thinking or price)
   });
+}
+
+export function install(r: any): void {
+  root = r;
+  const api = root.PiaynLib;
+  register();
   Object.assign(api, { ENDPOINT_MAX_MODELS, endpointTypedIds, endpointModels, endpointBody, endpointDiscoverBody, endpointStatus, endpointWindow });
   Object.assign(api, { ENDPOINT_LEVELS, endpointMetaDraft, endpointThinkingOn, endpointMetaOf, endpointMetaSummary });
 }

@@ -8,6 +8,11 @@
 // 8.7b-c, the provider's gate, the new session) and the page's attachments (web/core/attachments.ts). A test makes its own with createComposer.
 import type { StoreApi } from "zustand/vanilla";
 import type { ComposerState, SessionState } from "./stores";
+import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core.ts";
+import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
+import { otherMode, sendKey } from "../lib/send-other.ts";
+/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
+const LIB: Record<string, any> = { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, otherMode, pasteLabel, pruneDrafts: libPruneDrafts, readDraft, readPastes, readSent, rememberSent, sendFingerprint, sendIdDrop, sendIdFor, sendKey, writeDraft, writePastes };
 
 export type Msg = string | (() => string);
 export type NoticeAction = { label: () => string; run: () => void };
@@ -27,7 +32,7 @@ export type ComposerEnv = {
   el: () => HTMLTextAreaElement | null;
   form: () => HTMLFormElement | null;
   storage: () => Storage | null;
-  /** web/lib; default globalThis.PiaynLib. */
+  /** web/lib; default its named imports, LIB (Stage 8.8v). */
   lib?: () => Record<string, any>;
   t: (key: string, params?: Record<string, unknown>) => string;
   /** The send keys' environment (lib sendKey): a Mac, a touch screen. */
@@ -87,7 +92,7 @@ export const ESC_MS = 1000;
 const MODE_KEY = "piayn-busy-mode";
 
 export function createComposer(store: StoreApi<ComposerState>, session: StoreApi<SessionState>, env: ComposerEnv) {
-  const L = () => (env.lib ? env.lib() : (globalThis as any).PiaynLib) as Record<string, any>;
+  const L = () => (env.lib ? env.lib() : LIB) as Record<string, any>;
   const later = env.later ?? ((f: () => void, ms: number) => setTimeout(f, ms));
   const clear = env.clear ?? ((id: unknown) => clearTimeout(id as number));
   const now = env.now ?? (() => performance.now());

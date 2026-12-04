@@ -52,8 +52,8 @@ describe("lib.d/running.js", () => {
     const [a, b, c] = v.sessions;
     expect([a.agents, a.progress, b.agents, b.progress, "agents" in c, "progress" in c]).toEqual([[{ status: "working", count: 1 }, { status: "done", count: 2 }], { turns: 2, tools: 3, more: false, since: 50, now: { tool: "bash" } }, [{ status: "queued", count: 2 }, { status: "stopped", count: 1 }], undefined, false, false]);
     expect(frag).toContain(': r.linked && !r.agents ? <p className="rn-note" key="p">{t("rn.linkedNote")}</p> : null,');
-    expect(frag).toContain("L().subagentProgressText(r.progress, now, { coarse: true })");
-    expect(frag).toContain('<span className="rn-agents-text">{L().subagentGroupText(r.agents)}</span>');
+    expect(frag).toContain("subagentProgressText(r.progress, now, { coarse: true })");
+    expect(frag).toContain('<span className="rn-agents-text">{subagentGroupText(r.agents)}</span>');
     expect(cssSource()).toMatch(/\.rn-progress-now\{[^}]*text-overflow:ellipsis/);
   });
 
@@ -139,7 +139,7 @@ describe("web/features/running (texts, CSS)", () => {
     const used = [...frag.matchAll(/t\("(rn\.[\w.]+)"/g)].map((m) => m[1]);
     expect(used.filter((k) => !en.includes(k))).toEqual([]);
     // (Stage 5.6c, D291) the "No progress" pill says what the Priority view says (one text, lib.d/priority.js), no words of its own
-    expect(frag).toContain('if (r.stalled || r.stalledAgents.length) pills.push(["stalled", t("rn.stalled"), L().priorityStalledText(r)]);');
+    expect(frag).toContain('if (r.stalled || r.stalledAgents.length) pills.push(["stalled", t("rn.stalled"), priorityStalledText(r)]);');
     expect((spriteSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);
     expect([en.includes("rn.stalledSince"), en.includes("rn.stalledAgents")]).toEqual([false, false]);
     const css = cssSource();

@@ -10,9 +10,11 @@ import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { openExtension } from "../extensions/shared.ts";
-import { Btn, Cost, fmtTok, L, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
+import { Btn, Cost, fmtTok, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
 import { editing, spendStore, TAB, usage } from "./store.ts";
 import { loadSpend, pickSpend, postSpendSettings, refreshPrices, setDailyLimit, setPricesOn } from "./tab.ts";
+import { fullTime, relTime, stepIndex } from "../../lib/core.ts";
+import { allBilled, fmtBilled, fmtEst, priceStatusView, raiseLimit, SPEND_GROUPS, SPEND_RANGES } from "../../lib/spend.ts";
 
 const RANGE_KEYS: Record<string, string> = { 1: "spend.range.today", 7: "spend.range.week", 30: "spend.range.month", 0: "spend.range.all" };
 const GROUP_KEYS: Record<string, string> = { model: "spend.by.model", session: "spend.by.session", project: "spend.by.project" };
@@ -59,7 +61,7 @@ function Seg({ label, opts, chosen, k, pick, disabled, t }: { label: string; opt
     const i = bs.indexOf(document.activeElement as HTMLButtonElement);
     if (i < 0 || !step || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    const b = bs[L().stepIndex(bs.length, i, step)]!;
+    const b = bs[stepIndex(bs.length, i, step)]!;
     b.focus();
     pick(b.dataset.v!);
   };
@@ -76,7 +78,7 @@ function Seg({ label, opts, chosen, k, pick, disabled, t }: { label: string; opt
 /** The daily limit and whether cache reads count. */
 function LimitsCard({ v, busy, draft, t }: { v: any; busy: boolean; draft: string | null; t: T }) {
   const daily = v.limits.daily, over = !!daily && v.limits.todayUsed >= daily;
-  const value = draft !== null ? draft : over ? fmtTok(L().raiseLimit(daily, v.limits.todayUsed)) : "";
+  const value = draft !== null ? draft : over ? fmtTok(raiseLimit(daily, v.limits.todayUsed)) : "";
   const field = useRef<HTMLInputElement>(null);
   const set = () => void setDailyLimit("set", field.current?.value ?? draft ?? "");
   return (
@@ -100,7 +102,7 @@ function LimitsCard({ v, busy, draft, t }: { v: any; busy: boolean; draft: strin
 function PricesCard({ t }: { t: T }) {
   const s = useStore(spendStore, (x) => x);
   const st = s.status || (s.prices && s.prices.status) || (s.view && s.view.prices);
-  const sv = L().priceStatusView(st, (ms: number) => L().relTime(ms));
+  const sv = priceStatusView(st, (ms: number) => relTime(ms));
   const pl = s.prices;
   return (
     <section className="card st-card ssp-prices" aria-labelledby="ssp-prices-h">
@@ -150,16 +152,16 @@ export default function SpendPane() {
             <button className="btn btn-sm btn-outline" type="button" data-ssp-key="ext" onClick={() => openExtension("spend")}>{t("spend.openExtensions")}</button>
           </>
         ) : null}
-        <Seg label="spend.range" opts={L().SPEND_RANGES.map((d: number) => [String(d), RANGE_KEYS[d]])} chosen={String(s.days)} k="days" disabled={false} t={t} pick={(d) => pickSpend({ days: Number(d) })} />
+        <Seg label="spend.range" opts={SPEND_RANGES.map((d: number) => [String(d), RANGE_KEYS[d]])} chosen={String(s.days)} k="days" disabled={false} t={t} pick={(d) => pickSpend({ days: Number(d) })} />
         <section className="card st-card ssp-totals">
           <h3 className="card-title">{range}</h3>
           <Totals tot={v.totals} t={t} />
-          {v.before ? <p className="field-hint ssp-before">{t("spend.before", { date: v.before.since ? L().fullTime(v.before.since) : "", tokens: fmtTok(v.before.tokens) })}</p> : null}
+          {v.before ? <p className="field-hint ssp-before">{t("spend.before", { date: v.before.since ? fullTime(v.before.since) : "", tokens: fmtTok(v.before.tokens) })}</p> : null}
           {!v.loaded ? <p className="field-hint">{t("spend.counting")}</p> : null}
           {(v.days === 7 || v.days === 30) && v.series.length > 1 ? (
             <ol className="ssp-days" aria-label={t("spend.perDay")}>
               {v.series.map((d: any) => {
-                const est = L().allBilled(d) ? L().fmtBilled(d.costMicro) : L().fmtEst(d.costMicro);
+                const est = allBilled(d) ? fmtBilled(d.costMicro) : fmtEst(d.costMicro);
                 const title = t(est ? "spend.dayCost" : "spend.day", { date: spendDate(d.date), tokens: fmtTok(d.tokens), cost: est });
                 return <li key={d.date} className="ssp-day" title={title} aria-label={title}><span className="ssp-col" data-pct={String(d.pct || 0)} /></li>;
               })}
@@ -167,7 +169,7 @@ export default function SpendPane() {
           ) : null}
         </section>
         <LimitsCard v={v} busy={s.busy} draft={s.dailyDraft} t={t} />
-        <Seg label="spend.by" opts={L().SPEND_GROUPS.map((g: string) => [g, GROUP_KEYS[g]])} chosen={s.by} k="by" disabled={false} t={t} pick={(g) => pickSpend({ by: g })} />
+        <Seg label="spend.by" opts={SPEND_GROUPS.map((g: string) => [g, GROUP_KEYS[g]])} chosen={s.by} k="by" disabled={false} t={t} pick={(g) => pickSpend({ by: g })} />
         {v.by === "session" && v.teams.length ? <Teams teams={v.teams} prices={s.prices} t={t} /> : null}
         <ul className="ssp-rows" aria-label={t(GROUP_KEYS[v.by]!)}>
           {v.rows.length ? v.rows.map((r: any) => <Row key={r.key} row={r} by={v.by} prices={s.prices} t={t} />) : <li className="field-hint ssp-empty">{t("spend.empty")}</li>}

@@ -6,7 +6,6 @@
 // session's next message), session titles (POST /api/settings/titles) and the link to Settings > Subagents & team.
 // The rows come from GET /api/models (app.js's loadModels, shared with the chip's menu), the default from /api/me.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
@@ -15,8 +14,9 @@ import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { smlStore, TAB as SML_TAB } from "../subagent-models/store.ts";
 import { loadModelsTab, mt, saveAutoTitles, saveCodeMode, saveDefault, type Msg } from "./store.ts";
+import { CODE_MODES, filterModelRows, groupModelRows, modelKey, modelRefLabel, thinkingLabel } from "../../lib/core.ts";
+import { subagentModelChips } from "../../lib/subagent-models.ts";
 
-const L = () => pageLib();
 const shown = (m: Msg) => (m ? { text: m.fn(), kind: m.kind } : null);
 
 function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: boolean }) {
@@ -26,9 +26,9 @@ function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: bo
   const pick = useRef<HTMLDivElement>(null);
   const [into, setInto] = useState(0);
   const ref = def ? { provider: def.provider, modelId: def.modelId } : null;
-  const cur = ref ? L().modelKey(ref.provider, ref.modelId) : "";
+  const cur = ref ? modelKey(ref.provider, ref.modelId) : "";
   const unfolded = open && !pinned;
-  const keep: Set<string> = L().filterModelRows(rows, q);
+  const keep: Set<string> = filterModelRows(rows, q);
   const search = rows.length > 8;
   // into the list once unfolded: the search when it shows, else the chosen row (or the first)
   useLayoutEffect(() => {
@@ -38,7 +38,7 @@ function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: bo
     if (to) { to.focus(); to.scrollIntoView?.({ block: "nearest" }); }
   }, [into]);
   const choose = (v: string) => {
-    const m = rows.find((x) => L().modelKey(x.provider, x.id) === v);
+    const m = rows.find((x) => modelKey(x.provider, x.id) === v);
     if (!m || pinned) return;
     // keep the current thinking level when the new model has it (else the server's default for that model applies)
     const lv = def && def.thinkingLevel;
@@ -46,13 +46,13 @@ function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: bo
     void saveDefault({ provider: m.provider, modelId: m.id, ...(keepLevel ? { thinkingLevel: lv } : {}) }, (d) => t("model.default_saved", { model: `${d.provider}/${d.modelId}` }));
   };
   const groups: ReactNode[] = [];
-  for (const g of L().groupModelRows(rows, page.favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
-    const ms = g.models.filter((m) => keep.has(L().modelKey(m.provider, m.id)));
+  for (const g of groupModelRows(rows, page.favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
+    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
     if (!ms.length) continue;
     groups.push(
       <div key={g.label} className={g.favorites ? "pv-group fav" : "pv-group"} role="group" aria-label={g.label}>
         <div className="pv-group-h">{g.label}</div>
-        {ms.map((m) => { const k = L().modelKey(m.provider, m.id); return <ModelRow key={k} name="sm-model" value={k} label={m.name || m.id} sub={k} on={k === cur} locked={pinned} m={m} pick={choose} />; })}
+        {ms.map((m) => { const k = modelKey(m.provider, m.id); return <ModelRow key={k} name="sm-model" value={k} label={m.name || m.id} sub={k} on={k === cur} locked={pinned} m={m} pick={choose} />; })}
       </div>,
     );
   }
@@ -60,7 +60,7 @@ function DefaultModel({ rows, def, pinned }: { rows: any[]; def: any; pinned: bo
     <section className="card st-card" aria-labelledby="sm-model-h">
       <h3 id="sm-model-h" className="card-title">{t("settings.models.default")}</h3>
       <div className="sm-cur-row">
-        <div className="pv-current"><span id="sm-current-name" className="pv-name">{ref ? L().modelRefLabel(ref, rows) : t("settings.models.none")}</span><span id="sm-current-id" className="pv-id">{ref ? cur : ""}</span></div>
+        <div className="pv-current"><span id="sm-current-name" className="pv-name">{ref ? modelRefLabel(ref, rows) : t("settings.models.none")}</span><span id="sm-current-id" className="pv-id">{ref ? cur : ""}</span></div>
         <button id="sm-change" type="button" className="btn btn-outline sm-change" aria-expanded={unfolded ? "true" : "false"} aria-controls="sm-pick" disabled={pinned}
           onClick={() => { const on = !open; mt.setState({ smOpen: on }); if (on && !pinned) setInto(into + 1); }}>
           <Icon name="pencil" /><span id="sm-change-t">{t(unfolded ? "settings.models.fold" : "settings.models.change")}</span></button>
@@ -90,7 +90,7 @@ function Thinking({ rows, def, pinned }: { rows: any[]; def: any; pinned: boolea
   const level = (def && def.thinkingLevel) || "off";
   const pick = (lv: string) => {
     if (!ref || lv === level || pinned) return;
-    void saveDefault({ ...ref, thinkingLevel: lv }, (d) => t("settings.models.thinkingSaved", { level: L().thinkingLabel(d.thinkingLevel || lv) }));
+    void saveDefault({ ...ref, thinkingLevel: lv }, (d) => t("settings.models.thinkingSaved", { level: thinkingLabel(d.thinkingLevel || lv) }));
   };
   const any = levels.length > 1, on = levels.includes(level) ? level : levels[0];
   return (
@@ -100,7 +100,7 @@ function Thinking({ rows, def, pinned }: { rows: any[]; def: any; pinned: boolea
       <div id="sm-think" className="seg st-seg" role="radiogroup" aria-labelledby="sm-think-h" hidden={!any} onKeyDown={radioKeys}>
         {any ? levels.map((lv) => (
           <button key={lv} type="button" className="seg-btn" role="radio" data-level={lv} aria-checked={lv === level ? "true" : "false"} tabIndex={lv === on ? 0 : -1}
-            disabled={pinned} onClick={() => pick(lv)}>{L().thinkingLabel(lv)}</button>
+            disabled={pinned} onClick={() => pick(lv)}>{thinkingLabel(lv)}</button>
         )) : null}
       </div>
     </section>
@@ -111,7 +111,7 @@ function CodeMode({ rows, def }: { rows: any[]; def: any }) {
   const t = useT();
   const s = useStore(mt, (x) => x);
   const st = s.codeMode || { mode: "off", pinned: false };
-  const modes: string[] = L().CODE_MODES;
+  const modes: string[] = CODE_MODES;
   const want = s.codeBusy ?? st.mode, value = modes.includes(want) ? want : "off";
   // the default model's provider hint (CLIProxyAPI tool_mode)
   const m = def && rows.find((r) => r.provider === def.provider && r.id === def.modelId), tm = m && m.toolMode;
@@ -167,7 +167,7 @@ export default function ModelsPane() {
   const me = useStore(stores().me, (s) => s.me) as any;
   const def = me && me.provider && me.provider.default ? me.provider.default : null, pinned = !!(me && me.provider && me.provider.pinned);
   const rows: any[] = page.modelRows || [];
-  const cur = def ? L().modelKey(def.provider, def.modelId) : "";
+  const cur = def ? modelKey(def.provider, def.modelId) : "";
   return (
     <div className="pv-col">
       <p className="pv-lede">{t("settings.models.lede")}</p>
@@ -185,7 +185,7 @@ export default function ModelsPane() {
 export function SmlLink() {
   const t = useT();
   const sml = useStore(smlStore, (s) => s);
-  const count = sml.state.loaded ? (L().subagentModelChips?.(sml.rows, sml.state.list, sml.state.max)?.count ?? sml.state.list.length) : 0;
+  const count = sml.state.loaded ? (subagentModelChips?.(sml.rows, sml.state.list, sml.state.max)?.count ?? sml.state.list.length) : 0;
   return (
     <button id="sml-link" type="button" className="sml-link" onClick={() => page.openSettings(SML_TAB)}>
       <Icon name="users" /><span id="sml-link-t">{sml.state.loaded ? t("sml.movedCount", { count }) : t("sml.moved")}</span><Icon name="chevron" /></button>

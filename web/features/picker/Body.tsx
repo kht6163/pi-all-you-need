@@ -7,19 +7,18 @@
 // field "/" "~" or Ctrl+L type a path, Backspace or Alt+Up goes up, Ctrl+Enter opens, letters jump to the first
 // subfolder whose name starts with what was typed within TYPE_AHEAD_MS (lib typeAhead: moves the focus, not the selection).
 import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { Slot } from "../../core/slots.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { hiddenShown, newFolderPath, pickerAt, pickerGo, pickerMkdir, pickerOpenTarget, pickerSelect, pickerTarget, pkRecent, setHiddenShown } from "./actions.ts";
 import { closePicker, pk } from "./store.ts";
+import { displayPath, pathCrumbs, projectColor, projectLabel, stepIndex, typeAhead } from "../../lib/core.ts";
 
 type Proj = { id: string; path?: string; name?: string; color?: string; host?: { id: string; name: string } | null; available?: boolean; [k: string]: unknown };
-const L = () => pageLib();
 
 export function ProjSq({ p, cls }: { p: Proj; cls?: string }) {
-  return <span className={cls ? `proj-sq ${cls}` : "proj-sq"} data-color={L().projectColor(p)} aria-hidden="true" />;
+  return <span className={cls ? `proj-sq ${cls}` : "proj-sq"} data-color={projectColor(p)} aria-hidden="true" />;
 }
 
 /** A place: a folder on this machine, or (`host`: {id, name}) on an SSH host (Stage 3.9f). */
@@ -53,7 +52,7 @@ function Places() {
   return (
     <nav id="pk-places" className="pk-places" aria-label={t("picker.places")}>
       <Group title={t("picker.places")}>{[<Place key="h" label={t("picker.home")} path={home} icon="home" />, <Place key="c" label={t("picker.computer")} path="/" icon="hard-drive" />]}</Group>
-      <Group title={t("picker.projects")}>{projects.filter((p) => p.available !== false && p.path).map((p) => <Place key={p.id} label={L().projectLabel(p)} path={p.path!} project={p} host={p.host || null} />)}</Group>
+      <Group title={t("picker.projects")}>{projects.filter((p) => p.available !== false && p.path).map((p) => <Place key={p.id} label={projectLabel(p)} path={p.path!} project={p} host={p.host || null} />)}</Group>
       <Slot name="pickerPlaces" props={{ args: [PLACES] }} />
       {/* recent folders by name (the full path in the tooltip); home and / are places of their own */}
       <Group title={t("picker.recent")}>{pkRecent().filter((x) => x !== "/" && x !== home).map((x) => <Place key={x} label={base(x)} path={x} icon="clock" />)}</Group>
@@ -137,7 +136,7 @@ export default function Body() {
       const all = items(list.current);
       if (!all.length) return;
       e.preventDefault();
-      const st = L().typeAhead(typed.current, e.key, Date.now(), all.map((b) => b.querySelector(".pk-item-name")!.textContent));
+      const st = typeAhead(typed.current, e.key, Date.now(), all.map((b) => b.querySelector(".pk-item-name")!.textContent));
       typed.current = st;
       moveTo(all[st.index]);
     }
@@ -146,7 +145,7 @@ export default function Body() {
     const b = (e.target as HTMLElement).closest<HTMLElement>(".pk-item");
     if (!b || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
     const all = items(list.current), i = all.indexOf(b);
-    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) { e.preventDefault(); moveTo(all[L().stepIndex(all.length, i, e.key)]); }
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) { e.preventDefault(); moveTo(all[stepIndex(all.length, i, e.key)]); }
     else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void pickerGo(b.dataset.path!, { focus: true }); }
     else if (e.key === " ") { e.preventDefault(); e.stopPropagation(); setRoving(b.dataset.path!); pickerSelect(b.dataset.path!); }
   };
@@ -164,8 +163,8 @@ export default function Body() {
 
   // the footer: shown right-to-left so a long path is cut at its start, never at the folder's own name; LRMs keep the slashes in place
   const tg = pickerTarget(), proj = byId(tg?.projectId), on = s.host ? `${s.hostName}:` : ""; // (Stage 3.9f) "devbox:~/proj"
-  const why = !tg ? "" : proj ? t("picker.isProject", { name: L().projectLabel(proj) }) : tg.writable === false ? t("picker.readOnly") : "";
-  const cr: { label: string; path: string }[] = Lst ? L().pathCrumbs(Lst.path, Lst.home) : [];
+  const why = !tg ? "" : proj ? t("picker.isProject", { name: projectLabel(proj) }) : tg.writable === false ? t("picker.readOnly") : "";
+  const cr: { label: string; path: string }[] = Lst ? pathCrumbs(Lst.path, Lst.home) : [];
   const parts: ReactNode[] = [];
   if (Lst && s.host) parts.push(<span key="h" className="pk-crumb-host">{`${s.hostName}:`}</span>); // (Stage 3.9f) the host's folders
   if (Lst && s.host && !cr.length) parts.push(<span key="p" className="pk-crumb">{Lst.path}</span>); // (a Windows host's path: no crumbs)
@@ -219,7 +218,7 @@ export default function Body() {
                   title={d.writable === false && !p ? `${d.path} · ${t("picker.readOnly")}` : d.path}>
                   {p ? <ProjSq p={p} cls="pk-item-sq" /> : <Icon name={d.link ? "link" : "folder"} />}
                   <span className="pk-item-name">{d.name}</span>
-                  {p ? <span className="pk-item-tag">{L().projectLabel(p)}</span> : null}
+                  {p ? <span className="pk-item-tag">{projectLabel(p)}</span> : null}
                 </button>
               );
             }) : <p className="pk-empty">{t("picker.empty")}</p>}
@@ -229,8 +228,8 @@ export default function Body() {
       </div>
       <footer className="pk-foot">
         <div className="pk-sel">
-          <span className="proj-sq" id="pk-sel-sq" aria-hidden="true" hidden={!proj} data-color={proj ? L().projectColor(proj) : undefined} />
-          <span id="pk-sel-path" className="pk-sel-path" title={tg ? `${on}${tg.path}` : ""}>{tg ? `\u200e${on}${L().displayPath(tg.path, Lst ? Lst.home : "")}\u200e` : ""}</span>
+          <span className="proj-sq" id="pk-sel-sq" aria-hidden="true" hidden={!proj} data-color={proj ? projectColor(proj) : undefined} />
+          <span id="pk-sel-path" className="pk-sel-path" title={tg ? `${on}${tg.path}` : ""}>{tg ? `\u200e${on}${displayPath(tg.path, Lst ? Lst.home : "")}\u200e` : ""}</span>
           <span id="pk-sel-why" className="pk-sel-why">{why}</span>
         </div>
         <div className="pk-actions">

@@ -11,13 +11,16 @@
 import type { StoreApi } from "zustand/vanilla";
 import type { ListAnswer, ListProject, ListRow, ProjectListEntry, ProjectsAnswer } from "../../src/shared/list.ts";
 import { pageStores, type ListState } from "./stores";
+import { applyActivity as libApplyActivity, applyTitle as libApplyTitle, markSeen as libMarkSeen, markUnread as libMarkUnread, readSeen, readUnread, requestErrorText, seenSince, sessionListFull, sideViewChoice } from "../lib/core.ts";
+/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
+const LIB: Record<string, any> = { applyActivity: libApplyActivity, applyTitle: libApplyTitle, markSeen: libMarkSeen, markUnread: libMarkUnread, readSeen, readUnread, requestErrorText, seenSince, sessionListFull, sideViewChoice };
 
 export type ListDeps = {
   /** A server call: the parsed JSON, or a thrown Error with .code / .params (app.js api: a 401 shows the login). */
   api: (path: string) => Promise<unknown>;
   /** localStorage, or null when refused. */
   storage: () => Storage | null;
-  /** web/lib (the page's PiaynLib): readSeen, markSeen, applyActivity, ... (default: globalThis.PiaynLib). */
+  /** web/lib: readSeen, markSeen, applyActivity, ... (default: its named imports, LIB, Stage 8.8v). */
   lib?: () => Record<string, any>;
   /** After the project list was taken (app.js syncReady). */
   onProjects?: () => void;
@@ -29,7 +32,7 @@ export type ListAsk = { n: number; heard: number; rowsHeard: number; mark: numbe
 const ROW_HEARD_MAX = 100;
 
 export function createList(store: StoreApi<ListState>, deps: ListDeps) {
-  const L = () => (deps.lib ? deps.lib() : (globalThis as any).PiaynLib) as Record<string, any>;
+  const L = () => (deps.lib ? deps.lib() : LIB) as Record<string, any>;
   const get = () => store.getState();
   const set = (p: Partial<ListState>) => store.setState(p);
   // D237: the newest request started, the newest whose answer was used (the archived list's own pair); events: the

@@ -94,8 +94,8 @@ describe("the page", () => {
     for (const [hook, order] of [["state", 192], ["sessionRow", 12], ["deleteConfirm", 12]] as const) expect([hook, order, hooks(app, hook).filter((x) => x.order === order).length]).toEqual([hook, order, 0]); // (nobody else's)
     expect(frag).not.toMatch(/overlay\(/);
     // (the linked sessions' list, entries and parent line take the team: web/features/subagents, tests/web-subagents.test.tsx)
-    expect(sub).toContain("[...L().subagentList(state), ...L().teamMembers(state)]");
-    expect(sub).toContain("L().subagentParent(state) || L().teamParent(state)");
+    expect(sub).toContain("[...subagentList(state), ...teamMembers(state)]");
+    expect(sub).toContain("subagentParent(state) || teamParent(state)");
     expect(sub).toContain('hook("deleteConfirm", 22, '); // (web/features/subagents: its run, tests/web-subagents.test.tsx)
   });
 

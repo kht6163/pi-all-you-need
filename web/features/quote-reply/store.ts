@@ -4,10 +4,10 @@
 // ./QuoteBox.tsx and PiP's panel draw from `qr`.
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
+import { addQuote, cleanQuotes, quoteBlocks, quoteCut, QUOTES_MAX, quotesAfterSend, readQuotes, splitQuotes, withQuotes, writeQuotes } from "../../lib/quote-reply.ts";
 
 type Lib = {
   withQuotes: (list: string[], text: string) => string; splitQuotes: (text: string) => { passages: string[]; rest: string } | null;
@@ -15,7 +15,6 @@ type Lib = {
   writeQuotes: (st: Storage | null, sid: string, list: string[]) => void; addQuote: (list: string[], p: string) => { list: string[]; why?: string };
   quotesAfterSend: (now: string[], sent: string[]) => string[]; cleanQuotes: (list: string[]) => string[]; QUOTES_MAX: number;
 };
-const lib = () => pageLib() as Lib;
 const storage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 
 /** `rev`: one more per change of a session's quotes; `sel`: the passage Reply offers ("" none); `going`: a message is on its way (#form[data-sending]). */
@@ -31,14 +30,14 @@ export const current = (): string | null => pageStores().session.getState().sid;
 
 /** Session `sid`'s waiting passages. */
 export function qrGet(sid: string): string[] {
-  if (!quotes.has(sid)) quotes.set(sid, lib().readQuotes(storage(), sid));
+  if (!quotes.has(sid)) quotes.set(sid, readQuotes(storage(), sid));
   return quotes.get(sid)!;
 }
 /** Session `sid`'s waiting passages are now `list` (kept in this tab and in localStorage). */
 export function qrSet(sid: string, list: string[]): void {
-  const c = lib().cleanQuotes(list);
+  const c = cleanQuotes(list);
   quotes.set(sid, c);
-  lib().writeQuotes(storage(), sid, c);
+  writeQuotes(storage(), sid, c);
   bump();
 }
 /** A message is on its way from the composer (app.js syncComposer's #form[data-sending]): its quotes stay as they are. */
@@ -46,7 +45,7 @@ export const qrGoing = (): boolean => !!document.getElementById("form")?.hasAttr
 /** A session forgotten: its quotes go (here and in localStorage). */
 export function qrForget(id: string): void {
   quotes.delete(id);
-  lib().writeQuotes(storage(), id, []);
+  writeQuotes(storage(), id, []);
   bump();
 }
 /** (Stage 5.6n) Another tab changed a session's quotes (or cleared the storage): read again. */
@@ -104,8 +103,8 @@ export function qrLetGo(): void {
 export function qrTake(): void {
   const sid = current(), sel = qr.getState().sel;
   if (!sid || !sel) return;
-  const r = lib().addQuote(qrGet(sid), sel);
-  if (r.why === "full") page.notice(() => t("quote.full", { n: lib().QUOTES_MAX }), "info");
+  const r = addQuote(qrGet(sid), sel);
+  if (r.why === "full") page.notice(() => t("quote.full", { n: QUOTES_MAX }), "info");
   else if (!r.why) qrSet(sid, r.list);
   qrLetGo();
   if (!coarse()) composerBox()?.focus();
@@ -122,13 +121,13 @@ export function qrCompose(x: Compose): void {
   if (x.phase === "send") {
     const sent = [...qrGet(x.sid)];
     if (!sent.length) return;
-    x.text = lib().withQuotes(sent, x.text);
-    x.sent.push((sid) => qrSet(sid, lib().quotesAfterSend(qrGet(sid), sent)));
+    x.text = withQuotes(sent, x.text);
+    x.sent.push((sid) => qrSet(sid, quotesAfterSend(qrGet(sid), sent)));
   } else if (x.phase === "put") {
-    const parts = lib().splitQuotes(x.text);
+    const parts = splitQuotes(x.text);
     if (!parts) return;
-    const all = [...parts.passages.map(lib().quoteCut), ...qrGet(x.sid)].filter(Boolean), list = all.filter((p, i) => all.indexOf(p) === i);
-    if (!list.length || list.length > lib().QUOTES_MAX) return;
+    const all = [...parts.passages.map(quoteCut), ...qrGet(x.sid)].filter(Boolean), list = all.filter((p, i) => all.indexOf(p) === i);
+    if (!list.length || list.length > QUOTES_MAX) return;
     qrSet(x.sid, list);
     x.text = parts.rest;
   }
@@ -136,14 +135,14 @@ export function qrCompose(x: Compose): void {
 /** A command with a quote waiting (hook submit 49, before the shell's 60): not run, not sent; the quote and the text stay. */
 export function qrSubmit({ value, full }: { value: string; full?: string }): boolean {
   const sid = current();
-  if (!sid || !qrGet(sid).length || !lib().quoteBlocks(full ?? value)) return false;
+  if (!sid || !qrGet(sid).length || !quoteBlocks(full ?? value)) return false;
   page.notice(() => t("quote.noCommand"), "info");
   return true;
 }
 /** A user message that starts with quote lines (hook userCard 19): each passage a quote block over the words (text only). */
 export function qrUserCard(n: Element, item: { text?: unknown }): void {
   const b = n.querySelector(":scope > .bubble");
-  const parts = b && typeof item.text === "string" ? lib().splitQuotes(item.text) : null;
+  const parts = b && typeof item.text === "string" ? splitQuotes(item.text) : null;
   if (!b || !parts) return;
   const div = (cls: string, text: string) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; return d; };
   b.replaceChildren(...parts.passages.map((p) => div("qr-quote", p)));

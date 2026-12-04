@@ -6,12 +6,12 @@
 // pane (web/core/settings.tsx settingsPane) is drawn in its section the first time the tab shows (lazy). (Until Stage
 // 8.7h the providers and models tabs' sections were app.js's, moved in here from index.html's #st-vanilla.)
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { paneEager, paneOf } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeSettings, phone, selectTab, tabs } from "./frame.ts";
+import { stepIndex } from "../../lib/core.ts";
 
 /** Each tab's icon (a tab a feature registered without one here: the gear). */
 const ICONS: Record<string, string> = {
@@ -84,7 +84,7 @@ export function SettingsFrame() {
     const k = ({ ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" } as Record<string, string>)[e.key];
     if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    selectTab(bs[pageLib().stepIndex(bs.length, i, k)]!.dataset.tab!, true);
+    selectTab(bs[stepIndex(bs.length, i, k)]!.dataset.tab!, true);
   };
   return (
     <>

@@ -93,7 +93,7 @@ describe("app.js seams (the page part: web/features/session-tags)", () => {
     // (the list: React since Stage 8.5d, web/features/sidebar/List.tsx; the filter run: tests/web-sidebar.test.tsx)
     const r = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
     expect(r).toContain('try { const f = page.first("sessionFilter"); if (typeof f === "function") keep = f as (s: any) => boolean; } catch {}');
-    expect(r).toContain("L().groupByProject(keep ? all.filter(keep) : all, l.projects)");
+    expect(r).toContain("groupByProject(keep ? all.filter(keep) : all, l.projects)");
     expect(r).toContain("shown = keep ? found.filter(keep) : found;");
     expect(r).toContain('t("tags.noMatch")');
     expect(fnBody(sessionsSource(), "ensureSession")).toContain('head().App.emit("sessionCreated", String('); // (Stage 8.8j: web/core/page/sessions.ts) // (newSession's: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)

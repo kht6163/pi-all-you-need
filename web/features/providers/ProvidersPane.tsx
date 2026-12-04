@@ -4,7 +4,6 @@
 // endpoints' card (web/features/endpoints), one row per built-in provider (legacy ones in a fold) with the sign-in card
 // in its row, and the "Wait for a limit" card (web/features/limits). Every server string goes in as text.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
@@ -17,8 +16,8 @@ import {
   checkAll, chooseModel, focused, loadProvider, localError, logoutProvider, pv, pvRequest, rowsLocked, selectedModel, startFlow,
   txt, typeKey, typeUrl, type PvState,
 } from "./store.ts";
+import { filterModels, filterProviders, groupModels, lockText, modelLabel, modelTags, normalizeBaseUrl, providerErrorText, providerRowStatus, providerStatus, signInText, sortProviders } from "../../lib/core.ts";
 
-const L = () => pageLib();
 /** Esc in a filled search box clears it (and nothing else: settings stays open). */
 const clearOnEsc = (set: (v: string) => void) => (e: KeyboardEvent<HTMLInputElement>) => {
   if (e.key === "Escape" && e.currentTarget.value) { e.preventDefault(); e.stopPropagation(); set(""); }
@@ -43,8 +42,8 @@ function ModelList({ s, q }: { s: PvState; q: string }) {
   const t = useT();
   const models: any[] = (s.provider && s.provider.models) || [];
   const sel = selectedModel(s), locked = rowsLocked(s);
-  const keep: Set<string> = L().filterModels(models, q);
-  const groups: { label: string; models: any[]; hidden: boolean }[] = L().groupModels(models);
+  const keep: Set<string> = filterModels(models, q);
+  const groups: { label: string; models: any[]; hidden: boolean }[] = groupModels(models);
   // the non-chat group: open while a search matches in it; with no search as the person left it (at first: open when it
   // holds the selected model)
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
@@ -68,7 +67,7 @@ function ModelList({ s, q }: { s: PvState; q: string }) {
       <input type="radio" name="pv-model" value={m.id} checked={m.id === sel} aria-disabled={locked ? "true" : undefined}
         onChange={() => { if (!rowsLocked()) void chooseModel(m.id); }} />
       <span className="pv-text"><span className="pv-name">{m.name || m.id}</span><span className="pv-id">{m.id}</span></span>
-      <span className="pv-tags">{(L().modelTags(m) as string[]).map((tg, i) => <span key={i} className="tag">{tg}</span>)}</span>
+      <span className="pv-tags">{(modelTags(m) as string[]).map((tg, i) => <span key={i} className="tag">{tg}</span>)}</span>
     </label>
   );
   return (
@@ -101,17 +100,17 @@ function CustomCard({ s, custom, hidden }: { s: PvState; custom: any; hidden: bo
   useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 60000); return () => clearInterval(id); }, []);
   useEffect(() => { try { if (card.current) card.current.open = localStorage.getItem("piayn-pv-card") === "1"; } catch {} }, []);
   const p = s.provider || {};
-  const st = L().providerStatus(p, Date.now());
+  const st = providerStatus(p, Date.now());
   const locked = !!p.managedExternally, dirty = s.url !== null || s.keyTyped;
   const url = s.url ?? (p.baseUrl || (p.modelCount ? "" : "http://127.0.0.1:8317"));
-  const serverErr = p.lastError ? L().providerErrorText(p.lastError.code, p.lastError.message, p.lastError.params) : p.status === "error" && p.error ? t("pv.configUnusable", { error: p.error }) : "";
+  const serverErr = p.lastError ? providerErrorText(p.lastError.code, p.lastError.message, p.lastError.params) : p.status === "error" && p.error ? t("pv.configUnusable", { error: p.error }) : "";
   const err = s.busy ? "" : txt(s.pvLocal) || txt(s.pvError) || serverErr;
   const meta = s.pvMeta ?? { text: st.meta, level: st.level === "ok" ? "" : st.level };
   const m = p.model || {}, models: any[] = Array.isArray(p.models) ? p.models : [];
-  const lock = m.pinned ? L().lockText(m.source, m.current) : "";
-  const modelMsg = s.modelMsg ?? (m.savedMissing && m.saved ? { text: t("pv.savedMissing", { saved: m.saved, current: L().modelLabel(m.current, models) }), kind: "warn" } : null);
-  const keep: Set<string> = L().filterModels(models, q);
-  const cStatus = custom ? L().providerRowStatus(custom) : null;
+  const lock = m.pinned ? lockText(m.source, m.current) : "";
+  const modelMsg = s.modelMsg ?? (m.savedMissing && m.saved ? { text: t("pv.savedMissing", { saved: m.saved, current: modelLabel(m.current, models) }), kind: "warn" } : null);
+  const keep: Set<string> = filterModels(models, q);
+  const cStatus = custom ? providerRowStatus(custom) : null;
   const [p1a, p1b] = t("pv.help.p1").split("{path}");
   // after a save or refresh (the inputs were disabled, so the focus fell to <body>): where the keyboard continues
   useLayoutEffect(() => {
@@ -129,13 +128,13 @@ function CustomCard({ s, custom, hidden }: { s: PvState; custom: any; hidden: bo
   });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const n = L().normalizeBaseUrl(url);
-    if (!n.ok) { localError(() => L().providerErrorText(n.code)); document.getElementById("pv-url")?.focus(); return; }
+    const n: any = normalizeBaseUrl(url);
+    if (!n.ok) { localError(() => providerErrorText(n.code)); document.getElementById("pv-url")?.focus(); return; }
     const k = (key.current?.value || "").trim();
     const sameBase = p.baseUrl === n.url;
     if (!k && !(p.keyStored && sameBase)) {
       const baseChanged = !!p.keyStored;
-      localError(() => L().providerErrorText("key_required", "", { baseChanged }));
+      localError(() => providerErrorText("key_required", "", { baseChanged }));
       key.current?.focus();
       return;
     }
@@ -176,7 +175,7 @@ function CustomCard({ s, custom, hidden }: { s: PvState; custom: any; hidden: bo
         <section className="card pv-sub" aria-labelledby="pv-model-h">
           <h3 id="pv-model-h" className="card-title">{t("pv.modelTitle")}</h3>
           <p className="field-hint">{t("pv.modelHint")}</p>
-          <div id="pv-current" className="pv-current"><span id="pv-current-name" className="pv-name">{m.current ? L().modelLabel(m.current, models) : t("model.unset")}</span><span id="pv-current-id" className="pv-id">{m.current || ""}</span></div>
+          <div id="pv-current" className="pv-current"><span id="pv-current-name" className="pv-name">{m.current ? modelLabel(m.current, models) : t("model.unset")}</span><span id="pv-current-id" className="pv-id">{m.current || ""}</span></div>
           <p id="pv-model-msg" className={`pv-meta ${modelMsg ? modelMsg.kind : ""}`.trim()} role="status" hidden={!modelMsg}>{modelMsg ? modelMsg.text : ""}</p>
           <p id="pv-lock" className="pv-banner" hidden={!lock}>{lock}</p>
           <Search id="pv-q" cls="pv-search" value={q} set={setQ} label={t("pv.searchLabel")} placeholder={t("pv.searchPlaceholder")} />
@@ -198,7 +197,7 @@ function provButton(label: string, icon: string, onClick: () => void, cls?: stri
 
 function ProviderRow({ r, s }: { r: any; s: PvState }) {
   const t = useT();
-  const st = L().providerRowStatus(r);
+  const st = providerRowStatus(r);
   const hint = st.envManaged ? t("prov.env_hint") : r.extra && !r.configured ? t(`prov.extra.${r.extra}`) : "";
   return (
     <div className="prov-row" role="listitem" data-id={r.id}>
@@ -209,7 +208,7 @@ function ProviderRow({ r, s }: { r: any; s: PvState }) {
           {hint ? <span className="prov-hint">{hint}</span> : null}
         </div>
         <div className="prov-actions">
-          {r.oauth ? provButton(L().signInText(r), "log-in", () => void startFlow(r, "oauth"), !r.configured || r.needsSignIn ? "btn-primary" : "btn-outline") : null}
+          {r.oauth ? provButton(signInText(r), "log-in", () => void startFlow(r, "oauth"), !r.configured || r.needsSignIn ? "btn-primary" : "btn-outline") : null}
           {r.apiKeyLogin ? provButton(t("prov.api_key"), "key", () => void startFlow(r, "api_key"), !r.configured && !r.oauth ? "btn-primary" : "btn-outline") : null}
           {st.canLogout ? provButton(t("prov.logout"), "log-out", () => void logoutProvider(r), "btn-ghost") : null}
         </div>
@@ -228,7 +227,7 @@ export default function ProvidersPane() {
   const [legacyOpen, setLegacyOpen] = useState(false);
   const all: any[] = s.rows || [];
   const custom = all.find((r) => r.kind === "custom");
-  const shown: any[] = s.rows ? L().filterProviders(L().sortProviders(all), q) : [];
+  const shown: any[] = s.rows ? filterProviders(sortProviders(all), q) : [];
   // (Stage 4.7q) the OpenAI-compatible endpoints (kind "endpoint") have their own card
   const builtins = shown.filter((r) => r.kind !== "custom" && r.kind !== "endpoint"), old = builtins.filter((r) => r.legacy);
   const oldOpen = legacyOpen || !!q.trim() || old.some((r) => s.flow && s.flow.provider === r.id);

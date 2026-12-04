@@ -5,7 +5,6 @@
 // session counts and status, default model; a color palette (arrows move, a click or Space chooses), the model list
 // (arrows move between the rows without choosing; a choice saves at once; locked under --model), delete.
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
@@ -14,23 +13,23 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { deleteProject, loadSettingsProjects, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
+import { filterModelRows, groupModelRows, modelKey, modelRefLabel, normalizeTitle, PROJECT_COLORS, projectColor, projectLabel, projectModelText, projectPlace, projectReasonText, thinkingLabel } from "../../lib/core.ts";
 
-const L = () => pageLib();
 const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 
 function Sq({ p, cls }: { p: { color?: string; [k: string]: unknown }; cls?: string }) {
-  return <span className={cls ? `proj-sq ${cls}` : "proj-sq"} data-color={L().projectColor(p)} aria-hidden="true" />;
+  return <span className={cls ? `proj-sq ${cls}` : "proj-sq"} data-color={projectColor(p)} aria-hidden="true" />;
 }
 
 /** A project's default model list (Stage 2.4d): "Use the global default", GET /api/models' rows by provider, the levels. */
 function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery: (q: string) => void }) {
   const t = useT();
   const rows: any[] = page.modelRows || [], locked = !!page.mePinned, d = p.defaultModel || null, def = page.meDefault;
-  const cur = d ? L().modelKey(d.provider, d.modelId) : "";
-  const keep: Set<string> = L().filterModelRows(rows, query);
+  const cur = d ? modelKey(d.provider, d.modelId) : "";
+  const keep: Set<string> = filterModelRows(rows, query);
   const pick = (v: string) => {
     if (!v) { void setProjectModel(p, { model: null }, "m:", locked); return; }
-    const m = rows.find((r) => L().modelKey(r.provider, r.id) === v);
+    const m = rows.find((r) => modelKey(r.provider, r.id) === v);
     if (!m) return;
     // keep the project's thinking level when the new model has it (else the default's level for that model applies)
     const lv = d && d.thinkingLevel;
@@ -38,13 +37,13 @@ function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery:
     void setProjectModel(p, { provider: m.provider, modelId: m.id, ...(k ? { thinkingLevel: lv } : {}) }, `m:${v}`, locked);
   };
   const groups: ReactNode[] = [];
-  for (const g of L().groupModelRows(rows, page.favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
-    const ms = g.models.filter((m) => keep.has(L().modelKey(m.provider, m.id)));
+  for (const g of groupModelRows(rows, page.favoritesState) as { label: string; favorites?: boolean; models: any[] }[]) {
+    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
     if (!ms.length) continue;
     groups.push(
       <div key={g.label} className={g.favorites ? "pv-group fav" : "pv-group"} role="group" aria-label={g.label}>
         <div className="pv-group-h">{g.label}</div>
-        {ms.map((m) => { const k = L().modelKey(m.provider, m.id); return <ModelRow key={k} name="sp-model" value={k} label={m.name || m.id} sub={k} on={k === cur} locked={locked} m={m} pick={pick} />; })}
+        {ms.map((m) => { const k = modelKey(m.provider, m.id); return <ModelRow key={k} name="sp-model" value={k} label={m.name || m.id} sub={k} on={k === cur} locked={locked} m={m} pick={pick} />; })}
       </div>,
     );
   }
@@ -55,13 +54,13 @@ function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery:
   return (
     <div className="sp-models">
       <p className="field-hint">{t("project.model.hint")}</p>
-      {locked ? <p className="pv-banner">{t("model.pinned", { model: def ? L().modelKey(def.provider, def.modelId) : "" })}</p> : null}
+      {locked ? <p className="pv-banner">{t("model.pinned", { model: def ? modelKey(def.provider, def.modelId) : "" })}</p> : null}
       <label className="search pv-search" hidden={rows.length <= 8}>
         <Icon name="search" />
         <input type="search" autoComplete="off" data-mq="1" placeholder={t("model.search")} aria-label={t("model.search")} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
       </label>
       <div className="pv-models sp-mlist" role="radiogroup" aria-label={t("project.model.label")} onKeyDown={modelKeys("sp-model")}>
-        {!q ? <ModelRow name="sp-model" value="" label={t("project.model.globalOption", { model: def ? L().modelRefLabel(def, rows) : t("model.unset") })} sub="" on={!d} locked={locked} pick={pick} /> : null}
+        {!q ? <ModelRow name="sp-model" value="" label={t("project.model.globalOption", { model: def ? modelRefLabel(def, rows) : t("model.unset") })} sub="" on={!d} locked={locked} pick={pick} /> : null}
         {groups}
         {!rows.length ? <p className="pv-empty">{page.modelsLoading ? "" : t("model.empty")}</p> : q && !keep.size ? <p className="pv-empty">{t("model.no_match", { query: q })}</p> : null}
       </div>
@@ -71,7 +70,7 @@ function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery:
           <div className="seg st-seg sp-mthink" role="radiogroup" aria-label={t("model.thinking")} onKeyDown={radioKeys}>
             {levels.map((lv, i) => (
               <button key={lv} type="button" className="seg-btn" role="radio" data-plevel={lv} aria-checked={lv === level} tabIndex={lv === level || (!levels.includes(level) && i === 0) ? 0 : -1} disabled={locked}
-                onClick={() => { if (lv !== level) void setProjectModel(p, { provider: d.provider, modelId: d.modelId, thinkingLevel: lv }, `l:${lv}`, locked); }}>{L().thinkingLabel(lv)}</button>
+                onClick={() => { if (lv !== level) void setProjectModel(p, { provider: d.provider, modelId: d.modelId, thinkingLevel: lv }, `l:${lv}`, locked); }}>{thinkingLabel(lv)}</button>
             ))}
           </div>
         </>
@@ -90,7 +89,7 @@ function Rename({ p }: { p: SpRow }) {
     if (done.current) return;
     done.current = true;
     const input = ref.current!;
-    const name = L().normalizeTitle(input.value);
+    const name = normalizeTitle(input.value);
     try { if (commit && name !== old) await renameProject(p, name); } finally {
       const back = document.activeElement === input || document.activeElement === document.body;
       sp.setState({ edit: null });
@@ -98,7 +97,7 @@ function Rename({ p }: { p: SpRow }) {
     }
   };
   return (
-    <input ref={ref} className="input sp-rename" defaultValue={old} placeholder={L().projectLabel({ ...p, name: "" })} maxLength={80} autoComplete="off" aria-label={t("settings.projects.nameLabel")}
+    <input ref={ref} className="input sp-rename" defaultValue={old} placeholder={projectLabel({ ...p, name: "" })} maxLength={80} autoComplete="off" aria-label={t("settings.projects.nameLabel")}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") { e.preventDefault(); void end(true); }
@@ -112,11 +111,11 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
   const t = useT();
   const s = useStore(sp, (x) => x);
   useStore(stores().me, (x) => x.me); // (the model line follows /api/me: the default, --model)
-  const name = L().projectLabel(p), down = p.available === false;
+  const name = projectLabel(p), down = p.available === false;
   const c = p.sessions;
   const counts = c ? t("settings.projects.sessions", { active: Number(c.active) || 0, archived: Number(c.archived) || 0 }) : complete ? "" : t("settings.projects.countsUnknown");
   const st = p.defaultModel && p.defaultModelState && p.defaultModelState !== "ok";
-  const colorName = p.colorAuto ? `${t("color.auto")} (${t(`color.${L().projectColor(p)}`)})` : t(`color.${L().projectColor(p)}`);
+  const colorName = p.colorAuto ? `${t("color.auto")} (${t(`color.${projectColor(p)}`)})` : t(`color.${projectColor(p)}`);
   const act = (a: string) => {
     if (a === "rename") { sp.setState({ color: null, model: null, edit: p.id }); setSpMsg(null); } // (an earlier "Saved" must not stay next to this edit)
     else if (a === "color") { const open = s.color === p.id ? null : p.id; sp.setState({ model: null, color: open }); spFocus(p.id, open ? `c:${p.colorAuto ? "" : p.color}` : "color"); }
@@ -131,7 +130,7 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
   const btn = (cls: string, icon: string, label: string, a: string, more: Record<string, unknown> = {}) => (
     <button type="button" className={cls} data-act={a} title={label} aria-label={label} onClick={() => act(a)} {...more}><Icon name={icon} /></button>
   );
-  const colors: (string | null)[] = [null, ...L().PROJECT_COLORS];
+  const colors: (string | null)[] = [null, ...PROJECT_COLORS];
   return (
     <div className={down ? "sp-row unavailable" : "sp-row"} role="listitem" data-project={p.id}>
       <div className="sp-main">
@@ -139,12 +138,12 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
         <div className="sp-text">
           {s.edit === p.id ? <Rename p={p} /> : <button type="button" className="sp-name" data-act="rename" title={t("settings.projects.rename")} onClick={() => act("rename")}>{name}</button>}
           {/* (Stage 3.9f) a remote one: "devbox:~/proj" */}
-          <span className="sp-path" title={p.host ? L().projectPlace(p) : p.path}>{p.host ? <Icon name="remote" cls="sp-remote" /> : null}{p.host ? L().projectPlace(p) : p.path}</span>
+          <span className="sp-path" title={p.host ? projectPlace(p) : p.path}>{p.host ? <Icon name="remote" cls="sp-remote" /> : null}{p.host ? projectPlace(p) : p.path}</span>
           <span className="sp-meta">
             {counts ? <><span>{counts}</span><span className="sp-dot">·</span></> : null}
-            <span className={down ? "sp-status bad" : "sp-status ok"}>{down ? L().projectReasonText(p) : t("settings.projects.available")}</span>
+            <span className={down ? "sp-status bad" : "sp-status ok"}>{down ? projectReasonText(p) : t("settings.projects.available")}</span>
           </span>
-          <span className={st ? "sp-model warn" : "sp-model"}>{t("project.model.current", { model: L().projectModelText(p, page.modelRows) })}</span>
+          <span className={st ? "sp-model warn" : "sp-model"}>{t("project.model.current", { model: projectModelText(p, page.modelRows) })}</span>
         </div>
         <div className="sp-actions">
           <button type="button" className="btn btn-sm btn-ghost sp-color" data-act="color" aria-expanded={s.color === p.id} title={t("settings.projects.colorOf", { color: colorName })} aria-label={t("settings.projects.colorOf", { color: colorName })} onClick={() => act("color")}>

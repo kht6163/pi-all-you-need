@@ -54,7 +54,7 @@ describe("web/features/panels (Stage 8.6b, D425; was app.d/panels.js) and its ca
   test("the hooks: restored after files (65, web/features/files) and design (181), a waiting canvas on the state, forgotten with the session", () => {
     expect(src).toContain("  onOpen(194, pnlRestore);");
     expect(src).toContain("  onState(194, waitState);");
-    expect(src).toMatch(/ {2}onForget\(84, \(id\) => \{ write\("tab", lib\(\)\.panelsDrop/);
+    expect(src).toMatch(/ {2}onForget\(84, \(id\) => \{ write\("tab", panelsDrop/);
     const r = body("pnlRestore");
     expect(r).toContain('if (v.f && !filesOpen && innerWidth >= 600) call("filesOpen", { quiet: true });');
     expect(r).toContain('else if (!v.f && filesOpen) call("filesClose", false);');

@@ -5,14 +5,14 @@
 // badges and diffs, the log, restart, delete). Edit turns the card into a form (the draft keeps what is typed; a secret's
 // field is a password input that is never filled with a value). Every string a server sends is text.
 import { Fragment, type KeyboardEvent, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import * as A from "./actions.ts";
 import { Btn, Field, hostInstalls, Pill, scopeText, transportText } from "./parts.tsx";
 import { get, loadLog, redraw, scopeNow, type McpState } from "./store.ts";
+import { fullTime } from "../../lib/core.ts";
+import { MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPending, mcpClip, mcpEffectiveText, mcpErrorText, mcpInstallLine, mcpNeedsReapproval, mcpSecretsLine, mcpStatus, mcpToolPattern, mcpToolPlain, mcpVisible, mcpWhere } from "../../lib/mcp.ts";
 
-const L = () => pageLib();
 const enc = encodeURIComponent;
 const on = (v: boolean) => [[true, t("mcp.on")], [false, t("mcp.offWord")]] as [boolean, string][];
 const unattendedChoices = () => [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]] as [boolean, string][];
@@ -32,12 +32,12 @@ export function Card({ s, st }: { s: any; st: McpState }) {
   if (st.draft && st.draft.id === s.id) return <EditForm s={s} st={st} />;
   const d = st.data;
   const inst = instOf(s);
-  const status = L().mcpStatus(s, inst, !!d.enabled);
-  const w = L().mcpWhere(s, d.hosts);
+  const status = mcpStatus(s, inst, !!d.enabled);
+  const w = mcpWhere(s, d.hosts);
   const changed = s.tools.list.filter((x: any) => x.state === "changed" || x.state === "new").length;
   const hint = cardHint(s, status, inst, d);
   return (
-    <section className="card st-card smc-card" data-mcp-id={s.id} data-tone={status.tone} data-attn={L().mcpApprovalPending(s) || s.opts.reachesHome ? "" : undefined} aria-labelledby={`smc-h-${s.id}`}>
+    <section className="card st-card smc-card" data-mcp-id={s.id} data-tone={status.tone} data-attn={mcpApprovalPending(s) || s.opts.reachesHome ? "" : undefined} aria-labelledby={`smc-h-${s.id}`}>
       <div className="smc-card-head">
         <h4 className="card-title smc-name" id={`smc-h-${s.id}`}>{s.name}</h4>
         <Pill text={scopeText(s, d.hosts)} />
@@ -54,7 +54,7 @@ export function Card({ s, st }: { s: any; st: McpState }) {
           <span className="smc-status-text">{[status.text, status.tone === "ok" ? toolCount(s, inst) : "", status.stale ? t("mcp.st.stale") : ""].filter(Boolean).join(" · ")}</span>
         </span>
       </div>
-      <code className="smc-line">{L().mcpVisible(s.launch ? s.launch.display : s.http ? s.http.origin : "")}</code>
+      <code className="smc-line">{mcpVisible(s.launch ? s.launch.display : s.http ? s.http.origin : "")}</code>
       {s.transport === "stdio" && s.launch ? (
         <p className="smc-run"><span className="smc-run-k">{t("mcp.cwd")}</span><span>{t(s.launch.cwd === "project" ? "mcp.cwdProject" : "mcp.cwdNeutral")}</span></p>
       ) : null}
@@ -68,10 +68,10 @@ export function Card({ s, st }: { s: any; st: McpState }) {
 
 /** The line under the command: approval (shield + hash), install, tools, secrets. */
 function MetaLine({ s, inst }: { s: any; inst: any }) {
-  const ap = L().mcpApprovalLine(s);
-  const inl = L().mcpInstallLine(s);
+  const ap = mcpApprovalLine(s);
+  const inl = mcpInstallLine(s);
   const tools = toolCount(s, inst);
-  const sec = L().mcpSecretsLine(s);
+  const sec = mcpSecretsLine(s);
   return (
     <p className="field-hint smc-meta">
       <span className="smc-ap" data-state={ap.state}>
@@ -100,7 +100,7 @@ function cardHint(s: any, st: any, inst: any, d: any): string {
   // (Stage 7.7e, D407: a docker server of an SSH host is installed there, as here)
   if (st.id === "needs_install") return t(s.host && !hostInstalls(s) ? "mcp.hint.remotePin" : "mcp.hint.install");
   if (st.id === "ssh_off") return t("mcp.hint.sshOff");
-  if (st.id === "install_failed" && s.install.error) return L().mcpClip(s.install.error, 300);
+  if (st.id === "install_failed" && s.install.error) return mcpClip(s.install.error, 300);
   // (Stage 3.7r) never listed: no session has its tools until [Test] (one of this project's shadowing a global server: none of that name)
   const notListed = () => {
     const shadows = s.scope === "project" && Array.isArray(d.effective) && d.effective.some((e: any) => e.id === s.id && e.shadows);
@@ -108,7 +108,7 @@ function cardHint(s: any, st: any, inst: any, d: any): string {
   };
   if (st.id === "not_listed") return notListed();
   // the server's own sentence only from a public remote server (design §6.2-9; a host process's text stays in the log)
-  const own = (st.id === "error" || st.id === "closed") && inst && inst.error && inst.error.text && s.http && s.http.net === "public" ? L().mcpClip(inst.error.text, 300) : "";
+  const own = (st.id === "error" || st.id === "closed") && inst && inst.error && inst.error.text && s.http && s.http.net === "public" ? mcpClip(inst.error.text, 300) : "";
   // (Stage 3.7u) a start that failed on a server never listed: the hint still says no session has its tools until [Test]
   const failed = ["error", "closed", "backoff", "broken"].includes(st.id) && !s.tools.at && !s.tools.list.length;
   return [own, failed ? notListed() : ""].filter(Boolean).join(" ");
@@ -117,7 +117,7 @@ function cardHint(s: any, st: any, inst: any, d: any): string {
 /** A card's buttons: on / off, then what the state allows (approve, install, test, start / stop, check updates, edit, ⋯). */
 function Actions({ s, inst, status, st }: { s: any; inst: any; status: any; st: McpState }) {
   const busy = st.busy, id = enc(s.id);
-  const needs = L().mcpApprovalPending(s);
+  const needs = mcpApprovalPending(s);
   const running = inst && (inst.state === "ready" || inst.state === "starting");
   // (wave 7.6: nothing is installed on an SSH host, D400 — Stage 7.7e, D407: but a docker image, pulled there)
   const pkg = s.launch && s.launch.kind !== "command" && (!s.host || hostInstalls(s));
@@ -167,8 +167,8 @@ function DetailsBox({ k, summary, onOpen, st, children }: { k: string; summary: 
 /** The card's "⋯" part: install and updates, approval, the switches, the tools, the log, restart / delete. */
 function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
   const busy = st.busy, id = enc(s.id);
-  const inl = s.launch ? L().mcpInstallLine(s) : null;
-  const ap = L().mcpApprovalLine(s);
+  const inl: any = s.launch ? mcpInstallLine(s) : null;
+  const ap = mcpApprovalLine(s);
   // (wave 7.6) a server of an SSH host: its program pin is trusted again, also when it has none; (Stage 7.7e) a docker
   // one's needs_install is its image's (Install), its docker program's change is pin_changed
   const trust = s.launch && (s.host ? (hostInstalls(s) ? ["pin_changed"] : ["pin_changed", "needs_install"]).includes(s.status.config) : s.launch.kind === "command" && s.status.config === "pin_changed");
@@ -215,7 +215,7 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
         <div className="smc-tools">
           {!s.tools.list.length ? <p className="field-hint">{t("mcp.toolsNotYet")}</p> : null}
           {s.tools.list.map((x: any, i: number) => <ToolRow key={x.name} s={s} x={x} i={i} st={st} />)}
-          {s.tools.at ? <p className="field-hint">{t("mcp.toolsAt", { when: L().fullTime(s.tools.at) })}</p> : null}
+          {s.tools.at ? <p className="field-hint">{t("mcp.toolsAt", { when: fullTime(s.tools.at) })}</p> : null}
         </div>
       </DetailsBox>
       <LogBox s={s} st={st} />
@@ -237,9 +237,9 @@ export function ToolRow({ s, x, i, st }: { s: any; x: any; i: number; st: McpSta
   // (each checkbox is described by its tool's name). A stored prefix pattern (`x*`) that covers the tool decides it, and
   // a name that is not a plain name (`re*`: stored, it would be a pattern for other tools) cannot be stored: the box is
   // off-limits and one full-width note under the row says why
-  const plain = L().mcpToolPlain(x.original);
-  const roBy = plain ? L().mcpToolPattern(s.tools.readOnly, x.original) : null, offBy = plain ? L().mcpToolPattern(s.tools.disabled, x.original) : null;
-  const notes = plain ? [offBy ? t("mcp.tool.offByPattern", { pattern: L().mcpVisible(offBy) }) : "", roBy ? t("mcp.tool.planByPattern", { pattern: L().mcpVisible(roBy) }) : ""].filter(Boolean) : [t("mcp.tool.notPlain")];
+  const plain = mcpToolPlain(x.original);
+  const roBy = plain ? mcpToolPattern(s.tools.readOnly, x.original) : null, offBy = plain ? mcpToolPattern(s.tools.disabled, x.original) : null;
+  const notes = plain ? [offBy ? t("mcp.tool.offByPattern", { pattern: mcpVisible(offBy) }) : "", roBy ? t("mcp.tool.planByPattern", { pattern: mcpVisible(roBy) }) : ""].filter(Boolean) : [t("mcp.tool.notPlain")];
   const noteId = `${nameId}-note`;
   const describedBy = notes.length ? `${nameId} ${noteId}` : nameId;
   const diffOn = st.diffs.has(key);
@@ -253,8 +253,8 @@ export function ToolRow({ s, x, i, st }: { s: any; x: any; i: number; st: McpSta
       {x.readOnlyHint ? <Pill text={t("mcp.tool.readOnlyHint")} /> : null}
       {x.destructiveHint ? <Pill text={t("mcp.tool.destructive")} /> : null}
       {x.openWorldHint ? <Pill text={t("mcp.tool.outside")} /> : null}
-      <span className="smc-tool-desc" title={x.original !== x.name ? x.original : undefined}>{L().mcpClip(x.description, 300)}</span>
-      {x.state === "schema_rejected" && x.reason ? <span className="field-hint">{L().mcpClip(x.reason, 200)}</span> : null}
+      <span className="smc-tool-desc" title={x.original !== x.name ? x.original : undefined}>{mcpClip(x.description, 300)}</span>
+      {x.state === "schema_rejected" && x.reason ? <span className="field-hint">{mcpClip(x.reason, 200)}</span> : null}
       {fresh && x.previous ? <Btn k={`diff:${key}`} text={t(diffOn ? "mcp.tool.hideDiff" : "mcp.tool.diff")} cls="btn-ghost" busy={busy} run={() => { const ds = get().diffs; if (ds.has(key)) ds.delete(key); else ds.add(key); redraw(); }} /> : null}
       {fresh ? <Btn k={`ack:${key}`} text={t("mcp.tool.ack")} cls="btn-ghost" busy={busy} run={() => A.change(`/api/mcp/${enc(s.id)}/tools/ack`, "POST", { names: [x.name] }, () => t("mcp.tool.acked"))} /> : null}
       {x.state !== "schema_rejected" && x.state !== "duplicate" ? (
@@ -266,8 +266,8 @@ export function ToolRow({ s, x, i, st }: { s: any; x: any; i: number; st: McpSta
       ) : null}
       {diffOn && x.previous ? (
         <div className="smc-diff">
-          <span className="field-label">{t("mcp.tool.before")}</span><p className="smc-diff-old">{L().mcpClip(x.previous.description, 300)}</p>
-          <span className="field-label">{t("mcp.tool.now")}</span><p className="smc-diff-new">{L().mcpClip(x.description, 300)}</p>
+          <span className="field-label">{t("mcp.tool.before")}</span><p className="smc-diff-old">{mcpClip(x.previous.description, 300)}</p>
+          <span className="field-label">{t("mcp.tool.now")}</span><p className="smc-diff-new">{mcpClip(x.description, 300)}</p>
           {x.previous.schemaChanged ? <p className="field-hint">{t("mcp.tool.schemaChanged")}</p> : null}
           <p className="field-hint">{t("mcp.tool.offered")}</p>
         </div>
@@ -282,7 +282,7 @@ function LogBox({ s, st }: { s: any; st: McpState }) {
   return (
     <DetailsBox k={`${s.id}:log`} summary={t("mcp.log")} onOpen={() => void loadLog(s)} st={st}>
       <div className="smc-log">
-        {inst && inst.error ? <p className="smc-log-error">{[L().mcpErrorText(inst.error.code, s, inst), s.http && s.http.net === "public" ? L().mcpClip(inst.error.text, 300) : ""].filter(Boolean).join(" — ")}</p> : null}
+        {inst && inst.error ? <p className="smc-log-error">{[mcpErrorText(inst.error.code, s, inst), s.http && s.http.net === "public" ? mcpClip(inst.error.text, 300) : ""].filter(Boolean).join(" — ")}</p> : null}
         {got === "loading" || got === undefined ? <p className="field-hint">{t("mcp.loading")}</p>
           : got === "failed" ? <p className="field-hint">{t("mcp.logFailed")}</p>
           : (
@@ -361,7 +361,7 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
         <div className="smc-grid smc-limits">
           {["startSec", "callSec", "callMaxMin", "idleMin", "outputKiB"].map((k) => {
             // (Stage 3.7r) the range on the input, and a value the save refused said under its own field
-            const r = L().MCP_LIMIT_RANGES[k], bad = !!(d.limitErr && d.limitErr.field === k);
+            const r = MCP_LIMIT_RANGES[k], bad = !!(d.limitErr && d.limitErr.field === k);
             return (
               <Field key={k} label={t(`mcp.lim.${k}`)} hint={bad ? A.limitText(d.limitErr) : ""} hintKind={bad ? "error" : ""}>
                 <UiInput uiKey={`e:lim:${k}`} label={t(`mcp.lim.${k}`)} value={String(d.limits[k])} type="number" min={r.min} max={r.max} invalid={bad} warn={bad} onInput={(v) => ch(() => { d.limits[k] = v; })} disabled={busy} />
@@ -370,7 +370,7 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
           })}
         </div>
       </DetailsBox>
-      <p id="smc-reapprove" className="pv-banner error smc-reapprove" hidden={!L().mcpNeedsReapproval(s, d)}>{t("mcp.reapprove")}</p>
+      <p id="smc-reapprove" className="pv-banner error smc-reapprove" hidden={!mcpNeedsReapproval(s, d)}>{t("mcp.reapprove")}</p>
       <div className="smc-actions">
         <span className="smc-spacer" />
         <Btn k="e:cancel" text={t("mcp.cancel")} cls="btn-ghost" run={A.cancelEdit} busy={busy} />
@@ -450,9 +450,9 @@ export function GlobalRow({ s, pid, st }: { s: any; pid: string; st: McpState })
     <div className="smc-grow" data-mcp-id={s.id} data-effective={eff}>
       <span className="smc-grow-name">{s.name}</span><Pill text={transportText(s, st.data.hosts)} />
       <span className="smc-spacer" />
-      {eff === "shadowed" ? <span className="smc-grow-note">{L().mcpEffectiveText(by ? { ...s, effective: "shadowed", shadowedBy: by.id } : s, servers)}</span> : (
+      {eff === "shadowed" ? <span className="smc-grow-note">{mcpEffectiveText(by ? { ...s, effective: "shadowed", shadowedBy: by.id } : s, servers)}</span> : (
         <>
-          {s.effective === "off" ? <span className="smc-grow-note">{L().mcpEffectiveText(s, servers)}</span> : null}
+          {s.effective === "off" ? <span className="smc-grow-note">{mcpEffectiveText(s, servers)}</span> : null}
           <UiSeg uiKey={`here:${s.id}`} label={t("mcp.here", { name: s.name })} choices={[[true, t("mcp.hereOn")], [false, t("mcp.hereOff")]]} value={here} disabled={st.busy}
             onPick={(v) => A.change(`/api/mcp/${enc(s.id)}/project`, "POST", { projectId: pid, on: v }, () => t(v ? "mcp.hereDoneOn" : "mcp.hereDoneOff", { name: s.name }))} />
         </>

@@ -12,6 +12,9 @@
 // them). A test makes its own with createAttachments.
 import type { StoreApi } from "zustand/vanilla";
 import type { AttView, ComposerState, SessionState } from "./stores";
+import { RETRYABLE, attachedBack, formatBytes, pasteName, readAttached, requestErrorText, uploadErrorText, writeAttached } from "../lib/core.ts";
+/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
+const LIB: Record<string, any> = { RETRYABLE, attachedBack, formatBytes, pasteName, readAttached, requestErrorText, uploadErrorText, writeAttached };
 
 /** An attachment of a draft: PiP's images are the same shape (they go through the same upload queue). */
 export type Att = {
@@ -22,7 +25,7 @@ export type Att = {
 
 export type AttachmentsEnv = {
   t: (key: string, params?: Record<string, unknown>) => string;
-  /** web/lib; default globalThis.PiaynLib. */
+  /** web/lib; default its named imports, LIB (Stage 8.8v). */
   lib?: () => Record<string, any>;
   storage: () => Storage | null;
   notice: (msg: string | (() => string), kind?: string) => void;
@@ -46,15 +49,15 @@ export type AttachmentsEnv = {
 /** At most this many files per message (the server's limit too). */
 export const MAX_ATTACH = 10;
 
-const lib = (env: { lib?: () => Record<string, any> }) => (env.lib ? env.lib() : (globalThis as any).PiaynLib) as Record<string, any>;
+const lib = (env: { lib?: () => Record<string, any> }) => (env.lib ? env.lib() : LIB) as Record<string, any>;
 
 /** A chip's second line: reading, uploading n %, its size, or what went wrong. */
-export function attMeta(a: Pick<Att, "status" | "code" | "detail" | "progress" | "size">, t: AttachmentsEnv["t"], L: Record<string, any> = (globalThis as any).PiaynLib): string {
+export function attMeta(a: Pick<Att, "status" | "code" | "detail" | "progress" | "size">, t: AttachmentsEnv["t"], L: Record<string, any> = LIB): string {
   if (a.status === "error") return a.code === "login" ? t("att.loginRequired") : L.uploadErrorText(a.code, a.detail);
   return a.status === "reading" ? t("att.reading") : a.status === "uploading" ? t("att.uploading", { percent: Math.round((a.progress || 0) * 100) }) : a.status === "done" ? L.formatBytes(a.size) : "";
 }
 /** Whether a failed upload can be tried again (its file is still here; a passing failure or a sign-in). */
-export const canRetry = (a: Pick<Att, "file" | "code">, L: Record<string, any> = (globalThis as any).PiaynLib): boolean => !!a.file && (L.RETRYABLE.has(a.code) || a.code === "login");
+export const canRetry = (a: Pick<Att, "file" | "code">, L: Record<string, any> = LIB): boolean => !!a.file && (L.RETRYABLE.has(a.code) || a.code === "login");
 
 export function createAttachments(store: StoreApi<ComposerState>, session: StoreApi<SessionState>, env: AttachmentsEnv) {
   const L = () => lib(env);

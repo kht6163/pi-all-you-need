@@ -3,6 +3,7 @@
 // at?, subject?, elsewhere?: {where, sessionId?}, masked?}], more, changed} (src/features/branches.ts); the typed text
 // filters them and, when it names no branch, offers a new branch made from HEAD. Stage 3.2c: the "/branch [name]" slash
 // command (branchCommandArg) and the current branch's upstream line (branchTrack).
+import { registerCommand } from "./core";
 /** The session's branches URL (GET the list, POST {name, create?} a switch). */
 export const branchesUrl = (sid: any) => `/api/sessions/${encodeURIComponent(sid)}/branches`;
 /** A name typed for a new branch, as git takes one: spaces become dashes (git checks the rest). */
@@ -67,8 +68,17 @@ export function branchTrack(list: any) {
   return { key, params };
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerCommand({ name: "branch", args: true, session: true }); // its runner: App.command("branch", …) in app.d/branch.js
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerCommand({ name: "branch", args: true, session: true }); // its runner: App.command("branch", …) in app.d/branch.js
+  register();
   Object.assign(api, { branchesUrl, asBranchName, branchBlock, branchRows, branchStep, branchCommandArg, branchTrack });
 }

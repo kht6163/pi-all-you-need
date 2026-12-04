@@ -5,10 +5,12 @@
 // vanilla tab put it (`focus`: selectors the pane tries in order after its render).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { currentProjectId, memCallsTake, openWant, tabLink } from "./calls.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { memoryExpect, memoryPick, memoryView } from "../../lib/memory.ts";
 
 export type Note = { id: number; status: "pending" | "approved"; text: string; createdAt?: number; updatedAt?: number; change?: { forget?: boolean; text?: string }; [k: string]: unknown };
 export type View = { projectId: string; enabled: boolean; limits: { text: number; approved: number }; pending: Note[]; approved: Note[] };
@@ -35,8 +37,8 @@ const set = (p: Partial<MemTab>) => mem.setState(p);
 const get = () => mem.getState();
 let seq = 0;
 export const setMsg = (fn: (() => string) | null, kind = "") => set({ msg: fn ? { fn, kind } : null });
-const failed = (err: ApiError) => () => (err.code ? pageLib().requestErrorText(err.code, err.message, err.params) : t("mem.saveFailed"));
-const view = (r: unknown): View => pageLib().memoryView(r);
+const failed = (err: ApiError) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("mem.saveFailed"));
+const view = (r: unknown): View => memoryView(r) as View;
 export const projects = () => page.projects() ?? [];
 const focus = (...sel: string[]) => set({ focus: sel });
 const note = (id: number | string) => `#sme-list [data-note="${id}"]`;
@@ -68,7 +70,7 @@ export async function load(): Promise<void> {
     const counts: MemTab["counts"] = {};
     for (const p of Array.isArray(all?.projects) ? all.projects : []) if (p && typeof p.id === "string") counts[p.id] = { pending: Number(p.pending) || 0, approved: Number(p.approved) || 0 };
     const s = get();
-    const pid = pageLib().memoryPick(projects().map((p) => p.id), { want: s.want, session: currentProjectId(), last: s.pid, counts });
+    const pid = memoryPick(projects().map((p) => p.id), { want: s.want, session: currentProjectId(), last: s.pid, counts });
     set({ counts, pid, want: "" });
     if (pid) {
       const r = await api(`/api/memory/${encodeURIComponent(pid)}`);
@@ -116,7 +118,7 @@ export async function act(n: Note, what: "approve" | "reject" | "discard" | "del
   }
   const done = what === "approve" ? (n.change && n.change.forget ? "mem.change.removed" : "mem.approved.done") : DONE[what]!;
   // (approve and discard say what the owner saw: memory_changed when something else waits by now)
-  const body = what === "approve" || what === "discard" ? { action: what, expect: pageLib().memoryExpect(n) } : null;
+  const body = what === "approve" || what === "discard" ? { action: what, expect: memoryExpect(n) } : null;
   const ok = await change(notePath(n), body ? "POST" : "DELETE", body, () => t(done));
   // the focus stays in the list: the same note's next button, else the first note's, else the add box
   if (ok && what === "approve") focus(`${note(n.id)} [data-mem-act="edit"]`, `${note(n.id)} button`, "#sme-list .sme-note button", "#sme-add-text");

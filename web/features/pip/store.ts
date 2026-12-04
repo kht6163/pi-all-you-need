@@ -7,12 +7,13 @@
 // is actions.ts, a lazy chunk with the panel: loaded by the first open (`actions()`), then held in `A`.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
 import { iconHref } from "../../core/icons.ts";
+import { isTyping } from "../../lib/core.ts";
+import { PIP_OLD_QUOTE_KEY, pipGeoRead, pipGeoText, pipInfo, pipQuotesMigrate, pipShortcut, pipSwitch, pipUnread, readPipQuotes, writePipQuotes } from "../../lib/pip.ts";
 
 type Actions = typeof import("./actions.ts");
 /** The lazy actions once loaded (the panel shows only after: every handler of a shown panel may use it). */
@@ -64,7 +65,6 @@ export const pipInitial = (): PipState => ({
 export const pipStore = createStore<PipState>(() => pipInitial());
 const get = () => pipStore.getState();
 const set = (p: Partial<PipState>) => pipStore.setState(p);
-const L = () => pageLib();
 const byId = (id: string) => document.getElementById(id);
 let syncSeq = 0, switchN = 0;
 
@@ -93,7 +93,7 @@ export function seeNow(): void {
 }
 /** The header button's state: "busy", "unread" (its dot) or "". */
 export function buttonState(s: PipState): string {
-  return s.now.busy ? "busy" : L().pipUnread(s.now, pipGet("local", "piayn.pip.seen"), !!s.shown) ? "unread" : "";
+  return s.now.busy ? "busy" : pipUnread(s.now, pipGet("local", "piayn.pip.seen"), !!s.shown) ? "unread" : "";
 }
 
 // ---- what the server says about PiP
@@ -113,7 +113,7 @@ export function activity(now: PipNow, a: any): PipNow {
 export async function sync(): Promise<void> {
   const my = ++syncSeq, heard = page.listEvents ?? 0, sw = switchN;
   let r: PipNow;
-  try { r = L().pipInfo(await api("/api/pip")); } catch { return; }
+  try { r = pipInfo(await api("/api/pip")); } catch { return; }
   if (my !== syncSeq) return; // (a newer answer is coming)
   const last = page.lastActivity;
   if (r.id && last && (page.listEvents ?? 0) > heard) r = activity(r, last);
@@ -131,7 +131,7 @@ export async function sync(): Promise<void> {
 /** `event: extensions`: the "pip" switch turned off hides the button and closes the panel; on shows the button. */
 export function onSwitch(ev: unknown): void {
   let on: boolean | undefined;
-  try { on = L().pipSwitch(page.extEventBody(ev)); } catch { return; }
+  try { on = pipSwitch(page.extEventBody(ev)); } catch { return; }
   if (on === undefined) return;
   switchN++;
   if (on === get().now.enabled) return;
@@ -227,7 +227,7 @@ export function shortcut(e: KeyboardEvent): void {
   const app = byId("app");
   if (!app || app.hidden || app.inert || page.pickerOpen() || e.defaultPrevented || !get().now.enabled) return;
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-  if (!L().pipShortcut(e, { mac: isMac, typing: L().isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
+  if (!pipShortcut(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
   e.preventDefault();
   togglePip();
 }
@@ -252,15 +252,15 @@ export function watchMe(): () => void {
  * tab moves its own. (Stage 3.6b) 3.4n's stepped size becomes the geometry key, unless there is one.
  */
 export function pipLoadKeys(): void {
-  const old = pipGet("session", L().PIP_OLD_QUOTE_KEY);
+  const old = pipGet("session", PIP_OLD_QUOTE_KEY);
   if (old !== null) {
-    const r = L().pipQuotesMigrate(old, L().readPipQuotes(pipStorage("local")));
-    if (r.moved) L().writePipQuotes(pipStorage("local"), r.list);
-    pipPut("session", L().PIP_OLD_QUOTE_KEY, null);
+    const r = pipQuotesMigrate(old, readPipQuotes(pipStorage("local")));
+    if (r.moved) writePipQuotes(pipStorage("local"), r.list);
+    pipPut("session", PIP_OLD_QUOTE_KEY, null);
   }
   const size = pipGet("local", "piayn.pip.size");
   if (size !== null) {
-    if (pipGet("local", "piayn.pip.geo") === null) pipPut("local", "piayn.pip.geo", L().pipGeoText(L().pipGeoRead(null, size)));
+    if (pipGet("local", "piayn.pip.geo") === null) pipPut("local", "piayn.pip.geo", pipGeoText(pipGeoRead(null, size)));
     pipPut("local", "piayn.pip.size", null);
   }
 }

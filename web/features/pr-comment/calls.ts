@@ -4,8 +4,8 @@
 // the card's part itself is a lazy chunk (./CallPart.tsx).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
+import { prCommentList } from "../../lib/pr-comment.ts";
 
 /** The cards' cache (mutable; each change bumps prcUi.rev). busy: the proposal id under way; msg: a request's error line for item `id`. */
 export const prcCalls = { sid: "", list: null as unknown[] | null, loading: false, failed: false, seq: 0, rev: null as number | null, busy: 0, msg: null as null | { id: string; code: string; fn: () => string } };
@@ -26,7 +26,7 @@ export async function prcLoad(sid: string): Promise<void> {
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(sid)}/pr-comment`);
     if (seq !== prcCalls.seq || prcCalls.sid !== sid) return;
-    prcCalls.list = pageLib().prCommentList(r);
+    prcCalls.list = prCommentList(r);
   } catch {
     if (seq !== prcCalls.seq) return;
     // (offline, a restart, 401: the cards keep what they show; the next state change or decision loads again)
@@ -38,7 +38,7 @@ export async function prcLoad(sid: string): Promise<void> {
 /** A decision's answer (the proposals after it): the cards follow at once. */
 export function prcTake(sid: string, r: unknown): void {
   if (prcCalls.sid !== sid) return;
-  Object.assign(prcCalls, { seq: prcCalls.seq + 1, loading: false, failed: false, list: pageLib().prCommentList(r) });
+  Object.assign(prcCalls, { seq: prcCalls.seq + 1, loading: false, failed: false, list: prCommentList(r) });
   prcRender();
 }
 /** The state's prComments ({pending, rev}): a change elsewhere (another tab, the agent) loads the proposals again (hook state 198). */

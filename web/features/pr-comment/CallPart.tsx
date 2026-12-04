@@ -10,14 +10,15 @@
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { cur, prcCalls, prcList, prcLoad, prcRender, prcTake, prcUi } from "./calls.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { prCommentConfirmRows, prCommentFind, prCommentReason, prCommentWarnings } from "../../lib/pr-comment.ts";
 
 export type PrcItem = { id: string; name: string; prComment: { id: number; nonce: string } };
-const lib = () => pageLib();
 
 /** The focus on tool card `n`'s line when it was lost (app.js lineFocus; a button kept but disabled counts as lost). */
 function lineFocus(n: HTMLElement): void {
@@ -33,7 +34,7 @@ async function prcAct(n: HTMLElement, item: PrcItem, p: any, act: "post" | "reje
   if (act === "post") {
     // (every argument a function: a language switch while it is open draws it again; no `plain`: a red button for a
     // public write that cannot be taken back)
-    const yes = await page.confirmDanger({ title: () => t("prc.confirmTitle"), body: () => lib().prCommentConfirmRows(p), ok: () => t("prc.post"), cancel: () => t("prc.cancel") });
+    const yes = await page.confirmDanger({ title: () => t("prc.confirmTitle"), body: () => prCommentConfirmRows(p), ok: () => t("prc.post"), cancel: () => t("prc.cancel") });
     if (!yes || cur() !== sid || prcCalls.busy) return;
   }
   prcCalls.busy = p.id;
@@ -48,7 +49,7 @@ async function prcAct(n: HTMLElement, item: PrcItem, p: any, act: "post" | "reje
   } catch (err) {
     prcCalls.busy = 0;
     const e = err as ApiError;
-    if (!loggedOut(err)) prcCalls.msg = { id: item.id, code: e.code || "", fn: () => (e.code ? lib().requestErrorText(e.code, e.message, e.params) : t("prc.requestFailed")) };
+    if (!loggedOut(err)) prcCalls.msg = { id: item.id, code: e.code || "", fn: () => (e.code ? requestErrorText(e.code, e.message, e.params) : t("prc.requestFailed")) };
     // (the outcome may have been stored: pending again, failed, unknown) the cards show what is there now
     if (cur() === sid) void prcLoad(sid);
     flushSync(prcRender);
@@ -68,7 +69,7 @@ export default function CallPart({ n, item, host }: { n: HTMLElement; item: PrcI
   useStore(prcUi, (s) => s.rev);
   const sid = cur();
   const list = sid ? prcList(sid) : null;
-  const p: any = list ? lib().prCommentFind(list, item.prComment) : null;
+  const p: any = list ? prCommentFind(list, item.prComment) : null;
   const st = shown(p, list);
   const busy = !!p && prcCalls.busy === p.id;
   // the request's error line, unless the stored outcome says it already (failed, unknown, pending again with its code)
@@ -116,11 +117,11 @@ export default function CallPart({ n, item, host }: { n: HTMLElement; item: PrcI
       {waits ? (
         <>
           <p className="prc-warn">{tt("prc.botsWarn")}</p>
-          {(lib().prCommentWarnings(p) as [string, Record<string, unknown>][]).map(([key, params], i) => <p key={i} className="prc-warn">{tt(key, params)}</p>)}
+          {(prCommentWarnings(p) as [string, Record<string, unknown>][]).map(([key, params], i) => <p key={i} className="prc-warn">{tt(key, params)}</p>)}
           <div className="prc-body">{p.body}</div>
           <p className="prc-size">{tt("prc.size", { lines: p.lines, chars: p.chars })}</p>
           {p.masked ? <p className="prc-note">{tt("prc.masked")}</p> : null}
-          {st === "pending" && p.error ? <p className="prc-note prc-again" role="alert">{tt("prc.notPostedAgain", { reason: lib().prCommentReason(p.error, p.errorParams) })}</p> : null}
+          {st === "pending" && p.error ? <p className="prc-note prc-again" role="alert">{tt("prc.notPostedAgain", { reason: prCommentReason(p.error, p.errorParams) })}</p> : null}
           {st === "posting" ? <p className="prc-outcome">{tt("prc.posting")}</p> : (
             <div className="prc-actions">
               <button type="button" className="btn btn-sm btn-primary prc-post" disabled={busy || p.masked || !p.hash} onClick={() => { if (!prcCalls.busy) void prcAct(n, item, p, "post"); }}>{tt("prc.postAsk")}</button>
@@ -133,7 +134,7 @@ export default function CallPart({ n, item, host }: { n: HTMLElement; item: PrcI
           <p className="prc-outcome">
             {st === "posted" ? <>{tt("prc.posted")} {p.commentUrl ? <Link href={p.commentUrl}>{tt("prc.openComment")}</Link> : null}</>
               : st === "rejected" ? tt("prc.rejected")
-              : st === "failed" ? tt("prc.failed", { reason: lib().prCommentReason(p.error || "prc_gh_failed", p.errorParams) })
+              : st === "failed" ? tt("prc.failed", { reason: prCommentReason(p.error || "prc_gh_failed", p.errorParams) })
               : <>{tt("prc.unknown")} {p.url ? <Link href={p.url}>{tt("prc.openPr", { number: p.number })}</Link> : null}</>}
           </p>
           <div className="prc-body prc-body-done">{p.body}</div>

@@ -5,9 +5,11 @@
 // (tests/web-lib.test.ts checks that every file of this folder is listed, in order). Every module's helpers are also its
 // named exports (Stage 8.8c core, 8.8f the features, D433; an install only registers and collects them), the first
 // step to importing a helper alone.
-// (Stage 8.8o, D433) One copy per page: the module bundle imports this (web/core/page-start.ts first; the classic IIFE
-// lib.js is gone), and core's install puts the object on window.PiaynLib. Where one is there already (a test that
-// installed one), importing this returns it instead of making a second one (one set of registries, one layerStack).
+// (Stage 8.8o, D433) One copy per page: core's install puts the object on window.PiaynLib. Where one is there already (a
+// test that installed one), importing this returns it instead of making a second one (one set of registries, one
+// layerStack). (Stage 8.8v) Tests only: the page imports each helper from its module and web/lib's registrations
+// through web/core/lib-setup.ts (a module's register, which its install calls too, runs once), so the bundle keeps
+// only what the page uses (tests/web-lib-imports.test.ts).
 import { install as core } from "./core";
 import { install as agentDefs } from "./agent-defs";
 import { install as allDesigns } from "./all-designs";

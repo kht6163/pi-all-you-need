@@ -11,15 +11,16 @@
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { RnButton, RunningSheet } from "./Host.tsx";
 import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, rnStore, runningTab, sbStore, showTab, syncCount } from "./store.ts";
+import { isTyping } from "../../lib/core.ts";
+import { subagentList, subagentParent } from "../../lib/subagents.ts";
+import { boardShortcut } from "../../lib/subagents-board.ts";
 
-const L = () => pageLib();
 
 sheetIsland("running", () => createElement(RunningSheet));
 registerIsland("rnButton", RnButton);
@@ -46,7 +47,7 @@ if (page.has("on")) {
   // the open session's menu, while it has subagents or is one
   entry("sessionMenu", 85, (menu: { item: (o: object) => void }, s: { id: string }) => {
     const st = stores().session.getState().state;
-    menu.item({ act: "subagents-board", icon: "sparkle", label: "sb.menu", hidden: s.id !== (stores().session.getState().sid || "") || !(L().subagentList(st).length || L().subagentParent(st)), run: () => openBoard() });
+    menu.item({ act: "subagents-board", icon: "sparkle", label: "sb.menu", hidden: s.id !== (stores().session.getState().sid || "") || !(subagentList(st).length || subagentParent(st)), run: () => openBoard() });
   });
   // Alt+B: opens the board on the subagents tab; on the sessions tab, that tab; on it, closes it; nothing behind another
   // modal or the picker
@@ -54,7 +55,7 @@ if (page.has("on")) {
     const app = document.getElementById("app");
     if (!app || app.hidden || !!stores().ui.getState().picker || e.defaultPrevented) return;
     const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-    if (!L().boardShortcut(e, { mac, typing: L().isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
+    if (!boardShortcut(e, { mac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
     const tab = runningTab();
     if (tab === "subagents") { e.preventDefault(); closeRunning(true); return; }
     if (tab) { e.preventDefault(); showTab("subagents"); (document.getElementById("rn-tab-subagents") as HTMLElement | null)?.focus(); return; }

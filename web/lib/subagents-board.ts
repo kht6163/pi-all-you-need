@@ -2,6 +2,7 @@
 // (GET /api/subagents/board, src/features/subagents-board.ts) read safely, and the board's rows, counts, filter,
 // search, sub-tiles and arrow moves, without the DOM. The board itself: public/app.d/subagents-board.js.
 import { boardWorkflow } from "./workflows";
+import { registerShortcut } from "./core";
 /** The states, most urgent first: the order of the bar, the pills, a row's squares and its summary (Stage 5.2b, D273:
  * queued, asked and not yet at work). */
 export const BOARD_STATES = ["failed", "working", "queued", "stopped", "done"];
@@ -163,8 +164,17 @@ export function stallChoices(saved: any) {
   return Number.isSafeInteger(n) && n >= 1 && n <= 10080 && !STALL_CHOICES.includes(n) ? [...STALL_CHOICES, n].sort((a, b) => a - b) : STALL_CHOICES.slice();
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerShortcut("keys.general", "Alt B", "sb.keys");
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerShortcut("keys.general", "Alt B", "sb.keys");
+  register();
   Object.assign(api, { boardProgress, boardModel, boardModelText, STALL_CHOICES, stallChoices, BOARD_STATES, boardStateKey, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
 }

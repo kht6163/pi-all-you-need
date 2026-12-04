@@ -11,7 +11,6 @@
 import { createElement, memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { HostSlot } from "../../core/host-slot.tsx";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT, t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
@@ -22,8 +21,8 @@ import { ctxProps } from "./ctx.ts";
 import { prio, prioCount, priorityNodes } from "./priority.tsx";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { iconHref } from "../../core/icons.ts";
+import { dayGroup, filterSessions, fullTime, groupByProject, mergeSessionLists, normalizeTitle, projectColor, projectEmptyState, projectLabel, projectPlace, projectReasonText, rawTitle, relTime, rowMark, sessionListFull, sessionProject, sessionTitle, stepIndex } from "../../lib/core.ts";
 
-const L = () => pageLib();
 
 // ---- one clock for the rows' "N minutes ago" (and the day groups): a minute, while the list shows
 const minuteSubs = new Set<() => void>();
@@ -66,12 +65,12 @@ const STATE_LABEL: Record<string, string> = { busy: "sessions.working", limited:
 /** The rename box in place of the row's link: Enter or leaving it saves, Esc cancels (never during IME composition). */
 function RenameBox({ s }: { s: any }): ReactNode {
   const t = useT();
-  const ref = useRef<HTMLInputElement>(null), done = useRef(false), old = L().rawTitle(s.title);
+  const ref = useRef<HTMLInputElement>(null), done = useRef(false), old = rawTitle(s.title);
   useLayoutEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
   const end = async (commit: boolean) => {
     if (done.current) return;
     done.current = true;
-    const input = ref.current!, v = L().normalizeTitle(input.value);
+    const input = ref.current!, v = normalizeTitle(input.value);
     try { if (commit && v && v !== old) await page.renameSession(s.id, v); } finally {
       const back = document.activeElement === input || document.activeElement === document.body || !input.isConnected;
       flushSync(() => stores().list.setState({ renaming: null }));
@@ -91,8 +90,8 @@ function RenameBox({ s }: { s: any }): ReactNode {
 const Row = memo(function Row(p: RowProps): ReactNode {
   rowDraws.n++;
   const { s } = p;
-  const title = L().sessionTitle(s.title), entry = p.lead ? leads.get(s.id) : undefined;
-  const tip = `${title}${p.pname ? ` · ${p.pname}` : ""}${p.wt ? ` · ${p.wt}` : ""}${p.forked ? ` · ${p.forked}` : ""} · #${s.id}${s.updatedAt ? ` · ${L().fullTime(s.updatedAt)}` : ""}`;
+  const title = sessionTitle(s.title), entry = p.lead ? leads.get(s.id) : undefined;
+  const tip = `${title}${p.pname ? ` · ${p.pname}` : ""}${p.wt ? ` · ${p.wt}` : ""}${p.forked ? ` · ${p.forked}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
   const label = p.mark ? t(STATE_LABEL[p.mark] ?? "") : "";
   const cls = (base: string) => (p.active ? `${base} active` : base);
   const lead = entry && entry.kids ? (() => {
@@ -136,14 +135,14 @@ const PathTail = ({ cls, text, title, onClick }: { cls: string; text: string; ti
  */
 function ProjectHead({ p, closed, known, busy }: { p: any; closed: boolean; known: any; busy: boolean }): ReactNode {
   const t = useT();
-  const name = L().projectLabel(p), down = p.available === false, why = down ? L().projectReasonText(p) : "";
+  const name = projectLabel(p), down = p.available === false, why = down ? projectReasonText(p) : "";
   const tip = `${p.path || name}${down ? ` · ${why}` : ""}`;
   const fold = () => { pageList().setClosed(p.id, !stores().list.getState().closed.has(p.id)); };
   const fl = t(closed ? "project.expand" : "project.collapse", { name });
   return <div className={down ? "proj-head unavailable" : "proj-head"} data-project={p.id}>
     <button className="proj-btn proj-fold" type="button" aria-expanded={!closed} aria-label={fl} title={fl} onClick={fold}><Icon name="chevron-down" /></button>
     <div className="proj-label" title={tip} onClick={fold}>
-      <svg className="i proj-folder" aria-hidden="true" data-color={L().projectColor(p)}><use href={iconHref("folder")} /></svg>
+      <svg className="i proj-folder" aria-hidden="true" data-color={projectColor(p)}><use href={iconHref("folder")} /></svg>
       <span className="proj-name">{name}</span>
       {p.host ? <Icon name="remote" cls="proj-remote" /> : null}
       {down ? <Icon name="triangle-alert" cls="proj-warn" /> : null}
@@ -154,7 +153,7 @@ function ProjectHead({ p, closed, known, busy }: { p: any; closed: boolean; know
       onClick={() => { if (!down) page.newSession(p.id); }}><Icon name="plus" /></button>
     {known ? <button className="proj-btn proj-more" type="button" title={t("project.menuFor", { name })} aria-label={t("project.menuFor", { name })} aria-haspopup="menu" aria-expanded="false"
       onClick={(e) => { e.stopPropagation(); openMenu("head", known, { button: e.currentTarget }); }}><Icon name="more" /></button> : null}
-    {p.display || p.path ? <PathTail cls="proj-path" text={L().projectPlace(p)} title={tip} onClick={fold} /> : null}
+    {p.display || p.path ? <PathTail cls="proj-path" text={projectPlace(p)} title={tip} onClick={fold} /> : null}
   </div>;
 }
 
@@ -170,7 +169,7 @@ export function SessionList(): ReactNode {
   const lists: string[] = []; // the projects whose own list an expanded group asks for (after the drawing)
   const known = pageList().knownSessions() as any[];
   const projectById = (id: string) => l.projects.find((p: any) => p.id === id);
-  const projectOf = (s: any) => projectById(L().sessionProject(s));
+  const projectOf = (s: any) => projectById(sessionProject(s));
   const keys = new Map<string, number>();
   leads.clear();
 
@@ -183,9 +182,9 @@ export function SessionList(): ReactNode {
     const fk = src ? known.find((x) => x.id === src) : undefined;
     return createElement(Row, {
       key: n ? `${s.id}#${n}` : s.id, s, sig: JSON.stringify(s), depth, tree: treeLine, lead: e && e.kids ? `${e.kids}|${e.open}|${!!e.searching}` : "",
-      active: s.id === sid, mark: L().rowMark(s, l.seen, l.since, l.marked) || "", rel: L().relTime(s.updatedAt, now),
-      color: p ? L().projectColor(p) : "", pname: p ? L().projectLabel(p) : "", wt,
-      forked: src ? t("fork.rowTitle", { title: fk ? L().sessionTitle(fk.title) : `#${src}` }) : "", renaming: l.renaming === s.id, locale,
+      active: s.id === sid, mark: rowMark(s, l.seen, l.since, l.marked) || "", rel: relTime(s.updatedAt, now),
+      color: p ? projectColor(p) : "", pname: p ? projectLabel(p) : "", wt,
+      forked: src ? t("fork.rowTitle", { title: fk ? sessionTitle(fk.title) : `#${src}` }) : "", renaming: l.renaming === s.id, locale,
     });
   };
   const rows = (list: any[], q: string, grouped = false) => treeRows(list, { searching: !!q, grouped });
@@ -202,9 +201,9 @@ export function SessionList(): ReactNode {
   } else if (grouped) {
     // one group per project (projects without sessions too); a folded group shows only its header. While the global
     // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
-    const full = L().sessionListFull(l.sessions, l.more);
-    const all = full ? L().mergeSessionLists(l.sessions, Object.values(l.projLists).map((e: any) => e.rows)) : l.sessions;
-    for (const g of L().groupByProject(keep ? all.filter(keep) : all, l.projects)) {
+    const full = sessionListFull(l.sessions, l.more);
+    const all = full ? mergeSessionLists(l.sessions, Object.values(l.projLists).map((e: any) => e.rows)) : l.sessions;
+    for (const g of groupByProject(keep ? all.filter(keep) : all, l.projects)) {
       const pid = g.project.id, closed = l.closed.has(pid), known = projectById(pid);
       // (a filter: only the groups with sessions it keeps; a full list still loads an expanded group's own sessions)
       if (keep && !g.sessions.length) { if (full && known && !closed) lists.push(pid); continue; }
@@ -212,7 +211,7 @@ export function SessionList(): ReactNode {
       if (closed) continue;
       if (full && known) lists.push(pid);
       const e = l.projLists[pid];
-      const empty = g.sessions.length ? null : L().projectEmptyState(full, e);
+      const empty = g.sessions.length ? null : projectEmptyState(full, e);
       if (empty === "none") out.push(<p key={`pe:${pid}`} className="s-empty proj-empty">{t("project.noSessions")}</p>);
       else if (empty === "loading") out.push(<p key={`pe:${pid}`} className="s-empty proj-empty">{t("project.loadingSessions")}</p>);
       else if (empty === "failed") out.push(<p key={`pe:${pid}`} className="s-empty proj-empty">{t("project.sessionsFailed", { error: (e as any).error })}</p>);
@@ -221,11 +220,11 @@ export function SessionList(): ReactNode {
     if (keep && !out.length) out.push(<p key="e" className="s-empty">{t("tags.noMatch")}</p>); // (Stage 3.8h) the filter keeps none
   } else {
     // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
-    const found = L().filterSessions(base, q, projectOf), shown = keep ? found.filter(keep) : found;
+    const found = filterSessions(base, q, projectOf), shown = keep ? found.filter(keep) : found;
     let group = "";
     if (archived && shown.length) out.push(<div key="g:archived" className="group">{t("group.archived")}</div>); // one group, no day groups
     for (const r of rows(shown, q)) {
-      const g = L().dayGroup(r.s.updatedAt, now);
+      const g = dayGroup(r.s.updatedAt, now);
       if (l.view === "recent" && !r.depth && g !== group) { const n = keys.get(`g:${g}`) ?? 0; keys.set(`g:${g}`, n + 1); out.push(<div key={`g:${g}#${n}`} className="group">{g}</div>); group = g; } // (a nested row: under its lead's heading)
       out.push(row(r.s, r.depth, r.tree, r));
     }
@@ -267,7 +266,7 @@ export function SideView(): ReactNode {
       const k = ({ ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" } as Record<string, string>)[e.key];
       if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
-      const b = bs[L().stepIndex(bs.length, i, k)]!;
+      const b = bs[stepIndex(bs.length, i, k)]!;
       b.focus();
       void setSideView(b.dataset.side!);
     };

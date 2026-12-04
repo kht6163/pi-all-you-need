@@ -29,7 +29,7 @@ export function peekMore(it: any, key: any, at: any) {
   return undefined;
 }
 /** A session's state as the preview's rows (the newest `max`; lib.d/pip.js pipRows with peekMore). */
-export function peekRows(state: any, max: any) {
+export function peekRows(state: any, max?: any) {
   return pipRows(state, max, peekMore);
 }
 

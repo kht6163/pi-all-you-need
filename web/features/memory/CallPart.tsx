@@ -6,10 +6,10 @@
 // user folded it by hand); after a decision: what became of it. The card's line carries a badge saying the same
 // (fillTool rebuilds the summary: put back after each draw). Every string is text.
 import { useEffect, useLayoutEffect } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { currentProjectId, memCallAct, memCallNotes, memCalls, memUi, openMemory } from "./calls.ts";
+import { memoryCallState } from "../../lib/memory.ts";
 
 const HEAD: Record<string, string> = { add: "mem.call.add", update: "mem.call.update", remove: "mem.call.remove" };
 export type CallItem = { id: string; name: string; memory: { id: number; kind?: string; text?: string } };
@@ -20,7 +20,7 @@ export function CallPart({ n, item }: { n: HTMLElement; item: CallItem; nonce: n
   useStore(memUi, (s) => s.rev);
   const pid = currentProjectId();
   const notes = pid && memCalls.pid === pid ? memCalls.notes : null;
-  const st = pid ? pageLib().memoryCallState(item.memory, notes) : null;
+  const st = pid ? memoryCallState(item.memory, notes) : null;
   // the notes: loaded once per project (a failed load waits for the next change)
   useEffect(() => { if (pid) memCallNotes(pid); });
   // the line's badge (and the card opened for a waiting decision), after each draw and each fillTool (nonce)
@@ -50,7 +50,7 @@ export function CallPart({ n, item }: { n: HTMLElement; item: CallItem; nonce: n
     <div className="mem-call" data-state={st.state}>
       {st.state === "waiting" ? (
         <>
-          <p className="mem-call-head">{t(HEAD[st.what] ?? "mem.call.add", { id: item.memory.id })}</p>
+          <p className="mem-call-head">{t(HEAD[st.what as string] ?? "mem.call.add", { id: item.memory.id })}</p>
           {st.what === "update" ? <del className="mem-call-text mem-call-old">{st.old}</del> : null}
           <p className="mem-call-text">{st.text}</p>
           <div className="sme-actions">

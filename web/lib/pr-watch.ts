@@ -2,6 +2,8 @@
 // session state's watches read safely, what the header pill says of them, how a status and checks read, and what /watch's
 // argument asks for. The chip, the dialog, the card and the command:
 // public/app.d/pr-watch.js.
+import { registerCommand } from "./core";
+import { registerExtensionGroup } from "./extensions";
 const STATUSES = ["watching", "merged", "closed", "gave-up", "expired", "failed"];
 const CHECKS = ["pending", "passed", "failed", "none"];
 /**
@@ -101,9 +103,18 @@ export function prWatchArg(arg: any) {
   return { start: a };
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerCommand({ name: "watch", args: true, session: true }); // its runner: App.command("watch", …) in app.d/pr-watch.js
+  registerExtensionGroup("github", "pr-watch"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerCommand({ name: "watch", args: true, session: true }); // its runner: App.command("watch", …) in app.d/pr-watch.js
-  api.registerExtensionGroup("github", "pr-watch"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
+  register();
   Object.assign(api, { prWatchViews, prWatchSummary, prWatchStatusKey, prWatchChecksKey, prWatchArg, prWatchUrl });
 }

@@ -5,18 +5,19 @@
 // (app.d/ctx-dialog.js openCtxDialog: no overlay of its own), a new session's tags while the filter is on.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { hasTags, readTagFilter, rowTags, TAG_MAX, TAG_MAX_CHARS, tagList, writeTagFilter } from "../../lib/session-tags.ts";
 
-const L = () => pageLib();
 const tagStore = (): Storage | null => { try { return sessionStorage; } catch { return null; } };
 
 export type TagsState = { on: boolean | null; filter: string[]; stripOpen: boolean };
 export const tags = createStore<TagsState>(() => {
-  const filter: string[] = L().readTagFilter ? L().readTagFilter(tagStore()) : [];
+  const filter: string[] = readTagFilter ? readTagFilter(tagStore()) : [];
   return { on: null, filter, stripOpen: filter.length > 0 };
 });
 let seq = 0; // (an event or a newer GET leaves out a GET's late answer)
@@ -29,12 +30,12 @@ export const tagRowOf = (id: string | number) => (pageList().knownSessions() as 
 /** The list's filter (hook sessionFilter 13): while on, the sessions with every chosen tag. */
 export function tagKeep(): ((s: unknown) => boolean) | undefined {
   const s = tags.getState();
-  return filtering(s) ? (r: unknown) => L().hasTags(r, s.filter) : undefined;
+  return filtering(s) ? (r: unknown) => hasTags(r, s.filter) : undefined;
 }
 /** The chosen tags become `next` (stored for the tab); the list follows. */
 export function setFilter(next: string[]): void {
   tags.setState((s) => ({ filter: next, stripOpen: next.length ? true : s.stripOpen }));
-  L().writeTagFilter(tagStore(), next);
+  writeTagFilter(tagStore(), next);
   page.renderSessions();
 }
 export const toggleStrip = () => tags.setState((s) => ({ stripOpen: !s.stripOpen }));
@@ -70,9 +71,9 @@ function editRow(o: { tags: string[] }, tg: string): HTMLElement {
 export function editTags(id: string): void {
   const sid = String(id), name = page.sessionName(sid) ?? `#${sid}`;
   const o: any = {
-    tags: L().rowTags(tagRowOf(sid)),
+    tags: rowTags(tagRowOf(sid)),
     title: () => t("tags.title", { title: name }),
-    lead: () => [["", t("tags.lead", { max: L().TAG_MAX, chars: L().TAG_MAX_CHARS })]],
+    lead: () => [["", t("tags.lead", { max: TAG_MAX, chars: TAG_MAX_CHARS })]],
     list: () => (o.tags.length ? o.tags.map((tg: string) => editRow(o, tg)) : [Object.assign(document.createElement("li"), { className: "tags-empty", textContent: t("tags.empty") })]),
     listSig: () => o.tags,
     label: () => t("tags.label"),
@@ -80,10 +81,10 @@ export function editTags(id: string): void {
     ok: () => t("tags.save"),
     max: 400, text: "",
     submit: async (text: string) => {
-      const r = L().tagList(o.tags, text);
-      if (r.error === "bad") return () => t("tags.bad", { name: r.name, chars: L().TAG_MAX_CHARS });
-      if (r.error === "many") return () => t("tags.many", { max: L().TAG_MAX });
-      try { await postTags(sid, r.tags); } catch (err) { const e = err as ApiError; return () => L().requestErrorText(e.code, e.message, e.params); }
+      const r = tagList(o.tags, text);
+      if (r.error === "bad") return () => t("tags.bad", { name: r.name, chars: TAG_MAX_CHARS });
+      if (r.error === "many") return () => t("tags.many", { max: TAG_MAX });
+      try { await postTags(sid, r.tags!); } catch (err) { const e = err as ApiError; return () => requestErrorText(e.code, e.message, e.params); }
     },
   };
   page.openCtxDialog(o);
@@ -95,7 +96,7 @@ export function tagNewSession(id: string): void {
   postTags(id, [...tags.getState().filter]).then(() => (page.refreshSessions() as Promise<void> | undefined)?.catch(() => {}), (err) => {
     if (loggedOut(err)) return;
     const e = err as ApiError;
-    page.notice(() => t("tags.newFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    page.notice(() => t("tags.newFailed", { error: requestErrorText(e.code, e.message, e.params) }));
   });
 }
 

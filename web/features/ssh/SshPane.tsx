@@ -4,7 +4,6 @@
 // name, the advanced fields) and a card's edit form. The same ids, classes, data-ui-key / data-ssh-id / data-tone and
 // texts as app.d/ssh.js had. A control a change disabled gets the focus back once it is enabled (app.js keepFocus's job).
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { openExtension } from "../extensions/shared.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
@@ -12,6 +11,7 @@ import { useStore } from "../../core/store.ts";
 import { Icon, UiInput, UiSeg } from "../../ui/controls.tsx";
 import { addClose, addOpen, addSubmit, approve, cancelEdit, hostKey, installKey, remove, saveEdit, startEdit, test, verb } from "./edits.ts";
 import { answerHost, bump, dis, errText, loadSsh, S, sshUi, waiting, type AddDraft, type EditDraft, type FieldErr, type Host } from "./model.ts";
+import { sshDestText, sshPlatformText, sshStateLine, sshVisible } from "../../lib/ssh.ts";
 
 function Btn({ k, text, cls, run, disabled, icon }: { k: string; text: string; cls: string; run: () => unknown; disabled?: boolean; icon?: string }) {
   return (
@@ -104,7 +104,7 @@ function EditForm({ h }: { h: Host }) {
   return (
     <section className="card st-card ssh-card ssh-editing" data-ssh-id={h.id} aria-labelledby={`ssh-h-${h.id}`}>
       <h4 id={`ssh-h-${h.id}`} className="card-title ssh-name">{t("ssh.editTitle", { name: h.name })}</h4>
-      <code className="pill ssh-dest">{pageLib().sshVisible(pageLib().sshDestText(h))}</code>
+      <code className="pill ssh-dest">{sshVisible(sshDestText(h))}</code>
       <Field label={t("ssh.f.name")} hint={t("ssh.f.destFixed")} error={e("name")}>
         <UiInput uiKey={`edit-name:${h.id}`} value={d.name} onInput={(v) => { d.name = v; bump(); }} label={t("ssh.f.name")} invalid={!!e("name")} disabled={off} />
       </Field>
@@ -119,10 +119,9 @@ function EditForm({ h }: { h: Host }) {
 
 function Card({ h }: { h: Host }) {
   const t = useT();
-  const L = pageLib();
   if (S.edit && S.edit.id === h.id) return <EditForm h={h} />;
-  const st = L.sshStateLine(h, !!S.data!.enabled, waiting(h.id).length > 0);
-  const os = L.sshPlatformText(h);
+  const st = sshStateLine(h, !!S.data!.enabled, waiting(h.id).length > 0);
+  const os = sshPlatformText(h);
   const off = dis(h);
   const primary = (a: string) => (a === st.actions[0] && st.state !== "ready" ? "btn-primary" : "btn-outline");
   const acts: ReactNode[] = (st.actions as string[]).map((a) => {
@@ -140,7 +139,7 @@ function Card({ h }: { h: Host }) {
     <section className="card st-card ssh-card" data-ssh-id={h.id} data-tone={st.tone} aria-labelledby={`ssh-h-${h.id}`}>
       <div className="ssh-card-head">
         <h4 id={`ssh-h-${h.id}`} className="card-title ssh-name">{h.name}</h4>
-        <code className="pill ssh-dest">{L.sshVisible(L.sshDestText(h))}</code>
+        <code className="pill ssh-dest">{sshVisible(sshDestText(h))}</code>
         {os ? <span className="pill ssh-os" data-os={h.platform!.os}><Icon name="monitor" /><span>{os}</span></span> : null}
         <span className="ssh-spacer" />
         <span className="ssh-status" data-tone={st.tone}><span className="ssh-dot" /><span className="ssh-status-text">{st.text}</span></span>
@@ -148,7 +147,7 @@ function Card({ h }: { h: Host }) {
       <p className="ssh-nosandbox"><Icon name="triangle-alert" /><span>{t("ssh.noSandbox")}</span></p>
       <p className="field-hint ssh-meta">
         <span>{t("ssh.projects", { count: h.projects })}</span>
-        {h.runtime ? <><span className="ssh-meta-k">{t("ssh.f.runtime")}</span><code className="ssh-mono">{L.sshVisible(h.runtime)}</code></> : null}
+        {h.runtime ? <><span className="ssh-meta-k">{t("ssh.f.runtime")}</span><code className="ssh-mono">{sshVisible(h.runtime)}</code></> : null}
       </p>
       {st.fix ? <p className="field-hint ssh-fix">{st.fix}</p> : null}
       {st.actions.includes("installKey") ? <p className="field-hint ssh-ik-hint">{t("ssh.ik.hint")}</p> : null}

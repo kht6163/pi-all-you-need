@@ -8,7 +8,6 @@
 // Stage 4.9j: when one at work last did something, "No progress" when the stall watch says so, its waiting messages.
 // Esc in the search with words clears them (else the board's Esc closes it). Server strings go in as text only.
 import { useEffect, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
@@ -16,8 +15,11 @@ import { Icon, UiInput } from "../../ui/controls.tsx";
 import {
   boardDismiss, boardStop, closeRunning, rnStore, sbChosen, sbFilter, sbGo, sbMove, sbPick, sbQuery, sbRows, sbStore, sbUnfold, sbUnpick, type SbState,
 } from "./store.ts";
+import { fmtElapsed, relTime, sessionTitle } from "../../lib/core.ts";
+import { priorityStalledText } from "../../lib/priority.ts";
+import { countsText, subagentNowText, subagentProgressText } from "../../lib/subagents.ts";
+import { BOARD_STATES, boardBar, boardCounts, boardMatches, boardModelText, boardNeeds, boardNeedsList, boardStateKey, boardTiles } from "../../lib/subagents-board.ts";
 
-const L = () => pageLib();
 type T = (k: string, p?: Record<string, unknown>) => string;
 
 /** Whether the screen is a phone's (699 px or less), following it. */
@@ -33,20 +35,20 @@ function usePhone(): boolean {
 }
 
 /** A state's words; a failure someone dismissed says so. */
-const stateText = (t: T, a: any) => (a.state === "failed" && a.dismissed ? t("sb.dismissed") : t(L().boardStateKey(a.state)));
+const stateText = (t: T, a: any) => (a.state === "failed" && a.dismissed ? t("sb.dismissed") : t(boardStateKey(a.state)));
 /** What a working subagent does now, in words; before the server knows, what it was asked. */
-const nowText = (a: any): string => L().subagentNowText(a.now, a.asked);
+const nowText = (a: any): string => subagentNowText(a.now, a.asked);
 /** When its run started (Stage 5.2b, D273: the run's first entry, which a steer does not move; else when it was asked). */
 const since = (a: any): number => (a.progress && a.progress.since) || a.askedAt;
 /** (Stage 4.9j) When its transcript last got something ("12 min ago"), by the server's clock. */
-const lastText = (a: any, offset: number): string => (a.lastAt ? L().relTime(a.lastAt - offset) : "");
+const lastText = (a: any, offset: number): string => (a.lastAt ? relTime(a.lastAt - offset) : "");
 /** A sub-tile's last line: its workflow node, its turn, its model, its last activity, its waiting messages; "" when none. */
 function metaText(t: T, a: any, offset: number): string {
   const parts: string[] = [];
   if (a.workflow) parts.push(t("wf.boardNode", { run: a.workflow.run, node: a.workflow.node })); // (Stage 5.2l)
-  const turn = a.progress ? (L().subagentProgressText(a.progress, NaN) as { kind: string; text: string }[]).find((p) => p.kind === "turn") : null;
+  const turn = a.progress ? (subagentProgressText(a.progress, NaN) as { kind: string; text: string }[]).find((p) => p.kind === "turn") : null;
   if (turn) parts.push(turn.text); // (Stage 5.2c, D273)
-  if (a.model) parts.push(`${L().boardModelText(a.model, false)}${a.model.other ? " ↗" : ""}`); // (Stage 5.0k, D267)
+  if (a.model) parts.push(`${boardModelText(a.model, false)}${a.model.other ? " ↗" : ""}`); // (Stage 5.0k, D267)
   if (a.lastAt) parts.push(t("sb.lastActivity", { when: lastText(a, offset) }));
   if (a.queued) parts.push(t("sb.queued", { count: a.queued }));
   return parts.join(" · ");
@@ -58,12 +60,12 @@ function Mark({ state, needs }: { state: string; needs: boolean }) {
 /** The stall watch's mark on a working subagent: since when (the Priority view's words), and what it means. */
 function Stalled({ a }: { a: any }) {
   const t = useT();
-  return <span className="chip sb-stalled" title={[L().priorityStalledText({ stalled: a.stalled }), t("sb.stalledTitle")].filter(Boolean).join("\n")}>{t("sb.stalled")}</span>;
+  return <span className="chip sb-stalled" title={[priorityStalledText({ stalled: a.stalled }), t("sb.stalledTitle")].filter(Boolean).join("\n")}>{t("sb.stalled")}</span>;
 }
 /** A working one's running time, each second (by the server's clock). */
 function Elapsed({ at, offset }: { at: number; offset: number }) {
   const now = useNow();
-  return <>{L().fmtElapsed(now + offset - at)}</>;
+  return <>{fmtElapsed(now + offset - at)}</>;
 }
 /** A link that previews its session over the board (a plain click: web/features/peek); the open session's closes the board. */
 function GoLink(p: { cls: string; id: string; name: string; kind: string; keyName: string; title?: string; children: ReactNode }) {
@@ -88,11 +90,11 @@ function Summary({ s, counts }: { s: SbState; counts: any }) {
   return (
     <div className="sb-summary" id="sb-summary">
       <div className="sb-bar" aria-hidden="true">
-        {L().boardBar(counts).map((x: { state: string; w: number }) => <span className="sb-seg" key={x.state} data-state={x.state} data-w={String(x.w)} data-dim={s.filter !== "all" && s.filter !== x.state ? "1" : undefined} />)}
+        {boardBar(counts).map((x: { state: string; w: number }) => <span className="sb-seg" key={x.state} data-state={x.state} data-w={String(x.w)} data-dim={s.filter !== "all" && s.filter !== x.state ? "1" : undefined} />)}
       </div>
       <div className="sb-filters" role="group" aria-label={t("sb.filters")}>
         {pill("all", t("sb.all"), counts.total)}
-        {(L().BOARD_STATES as string[]).filter((k) => counts[k] > 0).map((k) => pill(k, t(L().boardStateKey(k)), counts[k]))}
+        {(BOARD_STATES as string[]).filter((k) => counts[k] > 0).map((k) => pill(k, t(boardStateKey(k)), counts[k]))}
       </div>
     </div>
   );
@@ -106,25 +108,25 @@ function Main({ s, rows, phone }: { s: SbState; rows: any[]; phone: boolean }) {
     <div className="sb-main" id="sb-main">
       {s.error ? <p className="sb-empty sb-stale">{t("sb.failed", { error: s.error })}</p> : null}
       {rows.map((r) => {
-        const name = L().sessionTitle(r.title);
-        const { tiles, more, all, folds } = L().boardTiles(r, { phone, filter: s.filter, query: s.query, unfolded: s.unfolded.includes(r.id), selected: s.selected });
+        const name = sessionTitle(r.title);
+        const { tiles, more, all, folds } = boardTiles(r, { phone, filter: s.filter, query: s.query, unfolded: s.unfolded.includes(r.id), selected: s.selected });
         return (
           <div className="sb-row" key={r.id} data-sid={r.id}>
             <div className="sb-row-head">
               <GoLink cls="sb-session" id={r.id} name={name} kind="session" keyName={`session:${r.id}`} title={t("sb.openSession", { title: name })}>
                 <span className="sb-session-name">{name}</span>
                 {r.archived ? <span className="chip sb-archived">{t("sb.archived")}</span> : null}
-                <span className="sb-row-summary" data-tone={r.needs ? "failed" : r.counts.working ? "working" : undefined}>{L().countsText(r.counts, L().BOARD_STATES)}</span>
+                <span className="sb-row-summary" data-tone={r.needs ? "failed" : r.counts.working ? "working" : undefined}>{countsText(r.counts, BOARD_STATES)}</span>
               </GoLink>
               <div className="sb-cells" role="group" aria-label={name}>
                 {r.agents.map((a: any) => (
                   <button
                     className="sb-cell" type="button" key={a.id} data-id={a.id} data-state={a.state} data-sb-key={`cell:${a.id}`}
-                    data-needs={L().boardNeeds(a) ? "1" : undefined} data-dim={L().boardMatches(a, s.filter, s.query) ? undefined : "1"}
+                    data-needs={boardNeeds(a) ? "1" : undefined} data-dim={boardMatches(a, s.filter, s.query) ? undefined : "1"}
                     aria-pressed={String(a.id === s.selected) as "true" | "false"} aria-label={t("sb.cell", { name: a.name, state: stateText(t, a) })} title={a.name}
                     onClick={() => sbPick(a.id)}
                   >
-                    <span className="sb-cell-core">{L().boardNeeds(a) ? "!" : ""}</span>
+                    <span className="sb-cell-core">{boardNeeds(a) ? "!" : ""}</span>
                   </button>
                 ))}
                 {r.older ? <span className="sb-older" title={t("sb.olderTitle", { count: r.older })}>{t("sb.older", { count: r.older })}</span> : null}
@@ -159,9 +161,9 @@ function Main({ s, rows, phone }: { s: SbState; rows: any[]; phone: boolean }) {
 
 function Needs({ s, rows }: { s: SbState; rows: any[] }) {
   const t = useT();
-  const needs = L().boardNeedsList(rows) as any[];
+  const needs = boardNeedsList(rows) as any[];
   if (!needs.length) return <div className="sb-needs" id="sb-needs" hidden />;
-  const titles = new Map(rows.map((r) => [r.id, L().sessionTitle(r.title)]));
+  const titles = new Map(rows.map((r) => [r.id, sessionTitle(r.title)]));
   return (
     <div className="sb-needs" id="sb-needs">
       <div className="sb-label"><span>{t("sb.needs")}</span><span className="sb-needs-count">{String(needs.length)}</span></div>
@@ -183,19 +185,19 @@ function Detail({ s, rows, phone }: { s: SbState; rows: any[]; phone: boolean })
   const a = s.view ? sbChosen(s) : null;
   if (!a) return <div className="sb-detail" id="sb-detail" hidden />;
   const row = rows.find((r) => r.id === a.sid);
-  const stitle = L().sessionTitle(row ? row.title : "");
-  const needs = L().boardNeeds(a);
+  const stitle = sessionTitle(row ? row.title : "");
+  const needs = boardNeeds(a);
   const facts: [string, ReactNode][] = [];
   facts.push(["sb.session", <dd key="s"><GoLink cls="sb-link" id={a.sid} name={stitle} kind="session" keyName="detail-session">{stitle}</GoLink></dd>]);
   const working = a.state === "working";
   facts.push([working ? "sb.running" : "sb.ended", (
     <dd className="sb-when" key="w" data-at={working && since(a) ? String(since(a)) : undefined}>
-      {working ? (since(a) ? <Elapsed at={since(a)} offset={s.offset} /> : "—") : a.answeredAt ? L().relTime(a.answeredAt - s.offset) : "—"}
+      {working ? (since(a) ? <Elapsed at={since(a)} offset={s.offset} /> : "—") : a.answeredAt ? relTime(a.answeredAt - s.offset) : "—"}
     </dd>
   )]);
   if (a.asked) facts.push(["sb.asked", <dd className="sb-asked" key="a">{a.asked}</dd>]);
   // (Stage 5.0k, D267; after pi-pocket (MIT) a3783634) the model it runs on now, ↗ when not its parent's
-  if (a.model) facts.push(["sb.model", <dd className="sb-model" key="m">{L().boardModelText(a.model, true)}{a.model.other ? <span className="sb-model-other" title={t("sb.modelOther")}> ↗</span> : null}</dd>]);
+  if (a.model) facts.push(["sb.model", <dd className="sb-model" key="m">{boardModelText(a.model, true)}{a.model.other ? <span className="sb-model-other" title={t("sb.modelOther")}> ↗</span> : null}</dd>]);
   if (a.workflow) facts.push(["wf.boardFactLabel", <dd className="sb-wf" key="f">{t("wf.boardFact", { run: a.workflow.run, node: a.workflow.node, attempt: a.workflow.attempt })}</dd>]); // (Stage 5.2l)
   if (working) facts.push(["sb.now", <dd className="sb-now" key="n">{nowText(a)}</dd>]);
   if (a.lastAt) facts.push(["sb.last", <dd className="sb-last" key="l">{lastText(a, s.offset)}{a.stalled ? <>{" "}<Stalled a={a} /></> : null}</dd>]);
@@ -227,7 +229,7 @@ export default function Board() {
   const s = useStore(sbStore, (x) => x);
   const phone = usePhone();
   const rows = sbRows(s);
-  const counts = L().boardCounts(rows);
+  const counts = boardCounts(rows);
   // the focus goes with the selection (the arrows): what a screen reader says and what Enter opens are the square shown
   useLayoutEffect(() => {
     if (!s.focusCell.id) return;

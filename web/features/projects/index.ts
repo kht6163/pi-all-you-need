@@ -4,7 +4,6 @@
 // and the folder picker reach (deleteProject for window.__piayn, projectAdded for the picker's "add").
 // A feature's part of the tab is a part of slot "settingsProjects" (props { args: [] }): order < 20 before the list
 // (SSH's line, 19), the rest after it (the cleanup card, 26).
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { entry } from "../../core/entries.ts";
 import { provide } from "../../core/bridge.ts";
@@ -12,6 +11,7 @@ import { settingsPane } from "../../core/settings.tsx";
 import { t } from "../../core/i18n.ts";
 import { chunk } from "../../core/chunk.ts";
 import type { SpRow } from "./store.ts";
+import { projectModelText } from "../../lib/core.ts";
 
 // (Stage 8.8g2, D432) the store and its requests are the tab's lazy chunk (with the pane): these three ask for it
 const store = () => chunk(import("./store.ts"));
@@ -26,6 +26,6 @@ provide("projectAdded", projectAdded);
 
 type Menu = { item(o: object): void };
 if (page.has("on")) {
-  entry("headMenu", 10, (menu: Menu, p: SpRow) => menu.item({ act: "model", icon: "sparkle", labelClass: "hm-model", text: t("project.model.current", { model: pageLib().projectModelText(p, page.modelRows) }), run: (x: SpRow) => openProjectModel(x) }));
+  entry("headMenu", 10, (menu: Menu, p: SpRow) => menu.item({ act: "model", icon: "sparkle", labelClass: "hm-model", text: t("project.model.current", { model: projectModelText(p, page.modelRows) }), run: (x: SpRow) => openProjectModel(x) }));
   entry("headMenu", 30, (menu: Menu) => menu.item({ act: "delete", icon: "trash", label: "project.delete", cls: "danger", run: (x: SpRow) => void deleteProject(x, "sidebar") }));
 }

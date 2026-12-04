@@ -7,7 +7,6 @@
 // its progress line (5.2c: turn, what it does, its time ticking); a row's link previews its session, its ⋯ is its
 // session menu (in the sheet: the sheet closes and the menu opens at the line). ↑ ↓ move between the rows' links.
 import { useLayoutEffect, type KeyboardEvent, type MouseEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { teamResume } from "../teams/Team.tsx";
 import { useT } from "../../core/i18n.ts";
@@ -18,18 +17,19 @@ import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
 import { Badge, ModelChip, MoreButton, ReadOnlyChip } from "./Cards.tsx";
 import { saFold, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
+import { fmtElapsed } from "../../lib/core.ts";
+import { subagentCounts, subagentGroupCounts, subagentGroupText, subagentProgressText } from "../../lib/subagents.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
-const L = () => pageLib();
 
 /** A working one's time since its run started, each second (this browser's clock). */
 function Elapsed({ since }: { since: number }) {
   const now = useNow();
-  return <span className="sa-progress-elapsed" data-since={String(since)}>{L().fmtElapsed(now - since)}</span>;
+  return <span className="sa-progress-elapsed" data-since={String(since)}>{fmtElapsed(now - since)}</span>;
 }
 /** (Stage 5.2c) A working one's progress line: "turn 4 (12 tools)", what it does now, how long its run has gone. */
 function Progress({ p }: { p: any }) {
-  const parts = L().subagentProgressText(p, Date.now()) as { kind: string; text: string }[];
+  const parts = subagentProgressText(p, Date.now()) as { kind: string; text: string }[];
   return (
     <span className="sa-progress">
       {parts.map((part, i) => (part.kind === "elapsed" ? <Elapsed since={p.since} key={i} /> : <span className={`sa-progress-${part.kind}`} key={i} title={part.kind === "now" ? part.text : undefined}>{part.text}</span>))}
@@ -84,7 +84,7 @@ export function Body() {
   const inRun = new Set(wfg.flatMap((g) => g.ids));
   const subs = children.filter((s) => !saTeam(s) && !inRun.has(s.id)), team = children.filter(saTeam);
   const key = saTitleKey(children);
-  const counts = L().subagentGroupText(L().subagentGroupCounts(children));
+  const counts = subagentGroupText(subagentGroupCounts(children));
   const row = (s: Child) => <Row s={s} inRun={inRun.has(s.id)} progress={progress[s.id]} key={`${s.kind || "sub"}:${s.id}`} />;
   // the arrows move between the rows' links (in the panel and in the sheet)
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -127,7 +127,7 @@ export function Panel({ host }: { host: HTMLElement }) {
   const children = useStore(saStore, (s) => s.children);
   useStore(saStore, (s) => s.fold);
   const sheet = useStore(sheetStore, (s) => s.open);
-  const n = cur() ? L().subagentCounts(children) : null;
+  const n = cur() ? subagentCounts(children) : null;
   const key = saTitleKey(children), team = key !== "sa.list";
   useLayoutEffect(() => {
     host.hidden = !n;
@@ -153,10 +153,10 @@ export function Line({ host }: { host: HTMLButtonElement }) {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
   const open = useStore(sheetStore, (s) => s.open);
-  const n = cur() ? L().subagentCounts(children) : null;
+  const n = cur() ? subagentCounts(children) : null;
   const key = saTitleKey(children), team = key !== "sa.list";
   const words = !n ? "" : n.working ? t("sa.chipWorking", { working: n.working, count: n.count }) : t(key === "sa.list" ? "sa.chip" : key === "team.list" ? "team.chip" : "team.chipLinked", { count: n.count });
-  const counts = L().subagentGroupText(L().subagentGroupCounts(children)) || words;
+  const counts = subagentGroupText(subagentGroupCounts(children)) || words;
   useLayoutEffect(() => {
     host.hidden = !n;
     host.setAttribute("aria-expanded", String(open));

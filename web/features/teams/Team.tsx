@@ -7,7 +7,7 @@
 // (#tm-bar) says so with Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too).
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
@@ -16,9 +16,11 @@ import { fillMarkdown } from "../rich/markdown.ts";
 import { eidOf, MsgTime, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { iconHref } from "../../core/icons.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { teamRawText } from "../../lib/report-view.ts";
+import { teamPaused } from "../../lib/teams.ts";
 
 type TeamItem = { from?: string; fromId?: string; to?: string; note?: string; clipped?: boolean; at?: number; text?: string };
-const lib = () => pageLib() as { teamRawText: (item: unknown) => string; teamPaused: (state: unknown) => { sent: number; max: number } | null; requestErrorText: (c?: string, m?: string, p?: unknown) => string };
 const NOTES = ["answer", "failed", "stopped", "stalled"];
 
 /** The message as Markdown in this session (fillMarkdown: its images, mentions and code blocks; text only otherwise). */
@@ -58,7 +60,7 @@ export function TeamMessage({ item, sid }: { item: TeamItem; sid: string | null 
         <MsgTime at={item.at} />
         <button type="button" className="chip-btn sa-raw" title={t("report.rawTitle")} aria-pressed={raw} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setRaw(!raw); }}>{t("report.raw")}</button>
       </div>
-      {raw ? <pre className="term tm-raw-text">{lib().teamRawText(item)}</pre> : <Markdown text={item.text || ""} sid={sid} />}
+      {raw ? <pre className="term tm-raw-text">{teamRawText(item)}</pre> : <Markdown text={item.text || ""} sid={sid} />}
       {item.clipped ? <p className="tm-cut">{t("team.cut")}</p> : null}
     </>
   );
@@ -74,7 +76,7 @@ export async function teamResume(b?: HTMLButtonElement | null): Promise<void> {
     if (sid === pageStores().session.getState().sid) page.notice(() => t("team.resumed"), "info");
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(err)) page.notice(() => (e.code ? lib().requestErrorText(e.code, e.message, e.params) : t("team.resumeFailed")), "error");
+    if (!loggedOut(err)) page.notice(() => (e.code ? requestErrorText(e.code, e.message, e.params) : t("team.resumeFailed")), "error");
   } finally { if (b) b.disabled = false; }
 }
 
@@ -83,7 +85,7 @@ export function TeamBar({ host }: { host: HTMLElement }): ReactNode {
   const t = useT();
   const sid = useStore(pageStores().session, (s) => s.sid);
   const state = useStore(pageStores().session, (s) => s.state);
-  const paused = sid && state ? lib().teamPaused(state) : null;
+  const paused = sid && state ? teamPaused(state) : null;
   useLayoutEffect(() => { host.hidden = !paused; });
   if (!paused) return null;
   return (

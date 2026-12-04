@@ -212,7 +212,7 @@ describe("row status helpers (lib.js)", () => {
     const css = cssSource();
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "sessions")).toContain("(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }");
     // (Stage 4.3b: rowStatus, linked sessions too; the row: React since Stage 8.5d, drawn in tests/web-sidebar.test.tsx)
-    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('mark: L().rowMark(s, l.seen, l.since, l.marked) || ""');
+    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('mark: rowMark(s, l.seen, l.since, l.marked) || ""');
     // (the row's own state at 90, the tab shown again: web/features/sidebar since Stage 8.5f, tests/web-sidebar.test.tsx)
     const side = readFileSync(join(ROOT, "web/features/sidebar/index.ts"), "utf8");
     expect(side).toContain("onState(90, syncOwnRow);");

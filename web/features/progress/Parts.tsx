@@ -3,14 +3,13 @@
 // one) and the progress tool's card line (toolCard 52): the list a call left ("Progress 3/7 · Now: …") or that it
 // removed it. Step names are the server's: text only.
 import type { ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
+import { progressRowOf } from "../../lib/progress.ts";
 
-const L = () => pageLib() as Record<string, any>;
 
 export function ProgMark({ args }: { args: unknown[] }): ReactNode {
   const t = useT();
-  const p = L().progressRowOf(args[0]);
+  const p = progressRowOf(args[0]);
   if (!p) return null;
   return (
     <span className="s-prog" data-state={p.done === p.total ? "done" : p.blocked ? "blocked" : undefined} title={t("progress.row", { done: p.done, total: p.total })}>

@@ -7,7 +7,6 @@
 // rows with an island each). The ⋯ is the same node on every drawing: an open menu keeps its button, and the focus on it
 // stays.
 import { useLayoutEffect, useState, type MouseEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -17,18 +16,21 @@ import { cardChoice } from "../transcript/folds.ts";
 import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { saIcon, saOf, saStore, saTeam, saToggleRun, type Child, type SaRun } from "./store.ts";
+import { modelRefLabel, sessionTitle } from "../../lib/core.ts";
+import { reportParts } from "../../lib/report-view.ts";
+import { subagentReportKey, subagentStatusKey } from "../../lib/subagents.ts";
+import { teamStatusKey } from "../../lib/teams.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
-const L = () => pageLib();
 
 export function Badge({ status, team }: { status: string; team: boolean }) {
   const t = useT();
-  return <span className="badge sa-badge" data-status={status}>{t(team ? L().teamStatusKey(status) : L().subagentStatusKey(status))}</span>;
+  return <span className="badge sa-badge" data-status={status}>{t(team ? teamStatusKey(status) : subagentStatusKey(status))}</span>;
 }
 /** A child's model when it is not the open session's (Stage 3.4s): its name from the model list, "provider/modelId" in the title. */
 export function ModelChip({ m }: { m: { provider: string; modelId: string } }) {
   const t = useT();
-  return <span className="chip sa-model" title={t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` })}>{L().modelRefLabel(m, stores().me.getState().models)}</span>;
+  return <span className="chip sa-model" title={t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` })}>{modelRefLabel(m, stores().me.getState().models)}</span>;
 }
 /** A read-only child's chip (Stage 3.4v): a lock and the word (a narrow card hides the word from sight, not from screen readers). */
 export function ReadOnlyChip() {
@@ -123,7 +125,7 @@ function ReportPart({ p }: { p: any }) {
   return (
     <section className="sa-part" data-kind={p.kind} data-status={p.status}>
       <div className="sa-part-head">
-        <span className="chip sa-report-who" data-status={p.status}>{p.kind === "workflow" ? t("wf.cardRun", { run: p.name }) : `${p.name} · ${t(L().subagentReportKey(p.status))}`}</span>
+        <span className="chip sa-report-who" data-status={p.status}>{p.kind === "workflow" ? t("wf.cardRun", { run: p.name }) : `${p.name} · ${t(subagentReportKey(p.status))}`}</span>
         {/* a child's report: its session's preview; a workflow's report names its run, the open session */}
         {p.kind !== "workflow" && p.sessionId ? <a className="sa-open" href={`#${p.sessionId}`} data-peek={p.sessionId} data-peek-name={p.name} data-peek-kind="subagent" title={t("peek.openTitle")}>{t("sa.open")}</a> : null}
       </div>
@@ -146,14 +148,14 @@ export const SaReportRow: RowView = ({ item, rowKey, rowRef }) => {
   const toggle = useFold(rowKey, open);
   const [raw, setRaw] = useState(false);
   const list: any[] = Array.isArray(item.reports) ? item.reports : [];
-  const reps = L().reportParts(item.text || "", list, item.clipped === true);
+  const reps = reportParts(item.text || "", list, item.clipped === true);
   const showRaw = !reps || raw;
   return (
     <details ref={cb} className="tool sa-report" open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
       <summary>
         <Icon name="sparkle" cls="ti" />
         <span className="sa-report-title">{t("sa.report", { count: list.length || 1 })}</span>
-        {list.map((r, i) => <span className="chip sa-report-who" key={i} data-status={r.status}>{`${r.name} · ${t(L().subagentReportKey(r.status))}`}</span>)}
+        {list.map((r, i) => <span className="chip sa-report-who" key={i} data-status={r.status}>{`${r.name} · ${t(subagentReportKey(r.status))}`}</span>)}
         <Icon name="chevron" cls="chev" />
       </summary>
       <div className="tool-body">
@@ -211,13 +213,13 @@ export function ParentLine({ host }: { host: HTMLElement }) {
     <div className="forked-line sa-parent-line" data-kind={team ? "team" : undefined}>
       <Icon name={team ? "users" : "corner-left-up"} />
       {p.gone ? <span>{t(team ? "team.parentGone" : "sa.parentGone", { name: p.name })}</span> : (
-        <a className="forked-link sa-parent-link" href={`#${p.sessionId}`} onClick={(e) => goUp(e, p.sessionId)}>{t(team ? "team.parent" : "sa.parent", { name: p.name, title: p.title ? L().sessionTitle(p.title) : `#${p.sessionId}` })}</a>
+        <a className="forked-link sa-parent-link" href={`#${p.sessionId}`} onClick={(e) => goUp(e, p.sessionId)}>{t(team ? "team.parent" : "sa.parent", { name: p.name, title: p.title ? sessionTitle(p.title) : `#${p.sessionId}` })}</a>
       )}
       {p.toolset === "read-only" ? <ReadOnlyChip /> : null}
       {p.workflow ? <span className="chip wf-parent">{t("wf.parentNode", { run: p.workflow.run, node: p.workflow.node })}</span> : null}
       {team && p.peers.length ? (
         <span className="tm-peers" aria-label={t("team.peers")}>
-          {p.peers.slice(0, 3).map((m: any) => <a className="chip tm-peer" key={m.id} href={`#${m.id}`} data-status={m.status} title={`${m.name} · ${t(L().teamStatusKey(m.status))}`}>{m.name}</a>)}
+          {p.peers.slice(0, 3).map((m: any) => <a className="chip tm-peer" key={m.id} href={`#${m.id}`} data-status={m.status} title={`${m.name} · ${t(teamStatusKey(m.status))}`}>{m.name}</a>)}
           {p.peers.length > 3 ? <span className="chip tm-peer-more">{t("team.more", { count: p.peers.length - 3 })}</span> : null}
         </span>
       ) : null}

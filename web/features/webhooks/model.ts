@@ -8,11 +8,13 @@ import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { provide } from "../../core/bridge.ts";
-import { pageLib, loggedOut, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { want } from "./want.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { webhookEvents, webhookEventsText, webhookSecret, webhookView } from "../../lib/webhooks.ts";
 
 export type Hook = {
   id: string; name: string; kind: "github" | "generic"; session: string; sessionTitle?: string; sessionGone?: boolean;
@@ -53,8 +55,8 @@ export let failCode = "";
 const set = (p: Partial<WhState>) => wh.setState(p);
 const get = () => wh.getState();
 export const setMsg = (fn: (() => string) | null, kind = "") => set({ msg: fn ? { fn, kind } : null });
-const failed = (err: ApiError) => () => (err.code ? pageLib().requestErrorText(err.code, err.message, err.params) : t("hook.saveFailed"));
-const view = (r: unknown): Data => pageLib().webhookView(r);
+const failed = (err: ApiError) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("hook.saveFailed"));
+const view = (r: unknown): Data => webhookView(r) as Data;
 const quote = (s: string) => JSON.stringify(s);
 
 /** The list, the sessions and the projects (not under a change: typing lives in the store, which a load keeps). */
@@ -109,7 +111,7 @@ const editBtn = (id: string) => `#swh-list [data-hook=${quote(id)}] [data-wh-act
 
 /** Edit on a card: its form, from what the hook has now (another card's draft is dropped). */
 export function startEdit(h: Hook): void {
-  set({ draft: { id: h.id, name: h.name, session: h.sessionGone ? "" : h.session, instructions: h.instructions, events: pageLib().webhookEventsText(h.events) }, focus: ["#swh-e-name"] });
+  set({ draft: { id: h.id, name: h.name, session: h.sessionGone ? "" : h.session, instructions: h.instructions, events: webhookEventsText(h.events) }, focus: ["#swh-e-name"] });
 }
 /** Focus on a hook's Edit button (after its form closes), or on the form to make one. */
 const focusEdit = (id: string) => focus(editBtn(id), "#swh-name");
@@ -127,13 +129,12 @@ export function editDraft(p: Partial<Draft>): void {
 export async function saveEdit(h: Hook): Promise<void> {
   const d = get().draft, data = get().data;
   if (!d || d.id !== h.id || !data) return;
-  const L = pageLib();
   const patch: Record<string, unknown> = {};
   if (d.name !== h.name) patch.name = d.name;
   if (d.instructions !== h.instructions) patch.instructions = d.instructions;
   if (d.session && d.session !== h.session) patch.session = d.session;
   // (the list, not the text, decides: "push,issues" for "push, issues" is no change)
-  if (h.kind === "github" && L.webhookEventsText(L.webhookEvents(d.events)) !== L.webhookEventsText(h.events)) patch.events = L.webhookEvents(d.events);
+  if (h.kind === "github" && webhookEventsText(webhookEvents(d.events)) !== webhookEventsText(h.events)) patch.events = webhookEvents(d.events);
   if (patch.name !== undefined && !String(patch.name).trim()) { setMsg(() => t("err.bad_webhook_name", { max: data.limits.name }), "error"); focus("#swh-e-name"); return; }
   if (!Object.keys(patch).length) { cancelEdit(); return; }
   const was = (document.activeElement && document.activeElement.id) || "";
@@ -154,7 +155,7 @@ export async function rotate(h: Hook): Promise<void> {
   const yes = await page.confirmDanger({ title: () => t("hook.rotateTitle"), body: () => [["", t("hook.rotateBody", { name: h.name })]], ok: () => t("hook.rotate"), cancel: () => t("hook.cancel") });
   if (!yes) return;
   const r = await change(`/api/webhooks/${encodeURIComponent(h.id)}/rotate`, "POST", null, () => t("hook.rotated"));
-  if (r) set({ made: pageLib().webhookSecret(r, location.origin) });
+  if (r) set({ made: webhookSecret(r, location.origin) });
   // the hook is gone: its card goes with the list change() loads again, so the focus waits outside that list
   if (!r && failCode === "no_such_webhook") { focus("#swh-name"); return; }
   focus('#swh-made [data-wh-act="copy-url"]', `#swh-list [data-hook=${quote(h.id)}] button`);
@@ -176,9 +177,9 @@ export async function submitAdd(session: string): Promise<void> {
   if (s.busy) return;
   const a = s.add;
   if (!a.name.trim()) { setMsg(() => t("err.bad_webhook_name", { max: s.data ? s.data.limits.name : 60 }), "error"); focus("#swh-name"); return; }
-  const r = await change("/api/webhooks", "POST", { name: a.name, session, kind: a.kind, instructions: a.instructions, events: a.kind === "github" ? pageLib().webhookEvents(a.events) : [] }, () => t("hook.added"));
+  const r = await change("/api/webhooks", "POST", { name: a.name, session, kind: a.kind, instructions: a.instructions, events: a.kind === "github" ? webhookEvents(a.events) : [] }, () => t("hook.added"));
   if (r) {
-    set({ made: pageLib().webhookSecret(r, location.origin), add: { ...get().add, name: "", instructions: "", events: "" } });
+    set({ made: webhookSecret(r, location.origin), add: { ...get().add, name: "", instructions: "", events: "" } });
     focus('#swh-made [data-wh-act="copy-url"]');
   } else focus(failCode === "bad_webhook_events" && a.kind === "github" ? "#swh-events" : "#swh-name");
 }

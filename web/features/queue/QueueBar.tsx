@@ -8,11 +8,11 @@
 //     are queued and Cancel all.
 // The open session's live state is read from the session store (busy, queuedCount, state.held): a device copy shows none.
 import { useState, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { heldAct, queueUi, withdraw } from "./store.ts";
+import { heldItems } from "../../lib/held.ts";
 
 type Held = { key: string; mode: string; text: string; from: string; editable: boolean };
 
@@ -86,7 +86,7 @@ function QueueRow(): ReactNode {
 export function QueueBar(): ReactNode {
   const sid = useStore(stores().session, (s) => s.sid);
   const state = useStore(stores().session, (s) => s.state);
-  const held: Held[] = sid ? (pageLib() as any).heldItems(state && state.held) : [];
+  const held: Held[] = sid ? heldItems(state && state.held) : [];
   return (
     <>
       <HeldGroup key={sid ?? ""} held={held} />

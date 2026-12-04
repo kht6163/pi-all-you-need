@@ -135,7 +135,7 @@ describe("i18n and app.js wiring", () => {
   // tests/web-items.test.tsx "a long message folds with Show more")
   test("a long user message: folded bubble + Show more, find unfolds it, the text stays whole", () => {
     const items = itemsSource();
-    expect(items).toContain("const long = L().longMessage(text);");
+    expect(items).toContain("const long = longMessage(text);");
     expect(items).toContain('className={`bubble long${open ? "" : " folded"}${!open && fits ? " fits" : ""}`}');
     expect(items).toContain("const check = () => { if (b.clientHeight) setFits(b.scrollHeight <= b.clientHeight + 2); };"); // hidden (0 high): not decided
     expect(items).toContain('__text: cmd ? cmd.typed : item.text || ""');

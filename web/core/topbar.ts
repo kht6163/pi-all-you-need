@@ -8,6 +8,9 @@
 // dictionary keys the React part says (useT).
 import type { StoreApi } from "zustand/vanilla";
 import type { TopbarState } from "./stores";
+import { branchPill, headerTitle, isArchived, projectColor, projectLabel, projectReasonText } from "../lib/core.ts";
+/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
+const LIB: Record<string, any> = { branchPill, headerTitle, isArchived, projectColor, projectLabel, projectReasonText };
 
 export type TopbarEnv = {
   /** The open session's id (null: none). */
@@ -27,14 +30,14 @@ export type TopbarEnv = {
   /** The model the footer names (the server's default): the title's tooltip names a session's last one only when it differs. */
   lastModel: () => string;
   t: (key: string, params?: Record<string, unknown>) => string;
-  /** web/lib; default globalThis.PiaynLib. */
+  /** web/lib; default its named imports, LIB (Stage 8.8v). */
   lib?: () => Record<string, any>;
   /** After the header's data changed: the New session target's mark, the tab's title. */
   after?: () => void;
 };
 
 export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
-  const lib = env.lib ?? (() => (globalThis as any).PiaynLib);
+  const lib = env.lib ?? (() => LIB);
   const set = (patch: Partial<TopbarState>): void => { store.setState(patch); };
 
   /** The project chip: the open session's project (with none open: where the next one goes); null: hidden. */

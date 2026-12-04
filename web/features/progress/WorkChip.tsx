@@ -8,7 +8,7 @@
 // wrapper #goal-chip (the header's pill, hidden without a list or a goal). Step names are the server's: text only.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT, t as tt } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
@@ -16,9 +16,10 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { editGoal, postGoal } from "../plan/goal.ts";
 import { progUi } from "./store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { progressOf, workChipOf, workGoalState } from "../../lib/progress.ts";
 
-const L = () => pageLib() as Record<string, any>;
-const errText = (e: ApiError): string => L().requestErrorText(e.code, e.message, e.params);
+const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);
 
 /** The goal part's words on the chip: alone the goal's own chip text, beside the progress its checks; ✓ / ✗ once it ended. */
 function goalText(w: any, t: typeof tt): string {
@@ -60,7 +61,7 @@ function Pop({ p, w, busy, run, close }: { p: any; w: any; busy: boolean; run: (
     }
   });
   const edit = () => { if (!sid) return; close(false); void editGoal(sid); };
-  const g = L().workGoalState(w);
+  const g = workGoalState(w);
   return (
     <>
       {p ? (
@@ -99,7 +100,7 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
   const open = useStore(progUi, (s) => s.open);
   const [busy, setBusy] = useState(false);
   const chip = useRef<HTMLButtonElement>(null), pop = useRef<HTMLDivElement>(null);
-  const p = sid ? L().progressOf(state) : null, w = sid ? L().workChipOf(state) : null;
+  const p = sid ? progressOf(state) : null, w = sid ? workChipOf(state) : null;
   useLayoutEffect(() => { host.hidden = !w; }, [host, !w]);
   const close = (refocus: boolean) => {
     if (!progUi.getState().open) return;
@@ -125,7 +126,7 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
     labels.push(`${t("progress.title")}: ${count}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""} · ${now}`);
   }
   if (w) {
-    g = L().workGoalState(w);
+    g = workGoalState(w);
     if (g) labels.push(`${t("progress.goalHead")}${w.goal ? ` ${w.goal.command}` : ""}: ${goalLine(w, t)}`);
   }
   const label = labels.join(" · ");

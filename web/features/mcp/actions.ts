@@ -3,16 +3,17 @@
 // outside change, delete and install ask first in the #confirm dialog (app.js confirmDanger, lent through legacy):
 // approve shows the spec the server hashes, field by field (lib mcpApprovalBody), and POSTs the hash that dialog got.
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bumpSeq, fetchList, get, hostName, isHost, load, projectOf, projects, redraw, scopeNow, set, setMsg, shown } from "./store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { MCP_LIMIT_RANGES, mcpAckBody, mcpApprovalBody, mcpDraftBody, mcpDraftOf, mcpLimitError, mcpPastedSecrets, mcpToolList, mcpToolPlain, mcpView } from "../../lib/mcp.ts";
 
-const L = () => pageLib();
 const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
 const enc = encodeURIComponent;
 const q = (key: string) => `#st-mcp [data-ui-key=${JSON.stringify(key)}]`;
-const errText = (err: ApiError) => () => (err.code ? L().requestErrorText(err.code, err.message, err.params) : t("mcp.failed"));
+const errText = (err: ApiError) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("mcp.failed"));
 
 /** Why the last change failed ("" none): its code and params. */
 export let failCode = "";
@@ -70,7 +71,7 @@ export async function approve(s: any, thenOn: boolean): Promise<void> {
     if (needed) {
       const yes = await confirm({
         title: () => t(s.transport === "http" ? "mcp.ap.titleRemote" : "mcp.ap.title", { name: s.name }),
-        body: () => L().mcpApprovalBody(info.spec, info.notes, info.hash),
+        body: () => mcpApprovalBody(info.spec, info.notes, info.hash),
         ok: () => t(thenOn ? "mcp.ap.okOn" : "mcp.ap.ok"),
         cancel: () => t("mcp.cancel"),
       });
@@ -89,10 +90,10 @@ export async function ack(again = false): Promise<void> {
   const s = get();
   if (s.busy || !s.data || !s.data.configChanged) return;
   let all: any;
-  try { all = L().mcpView(await api("/api/mcp")); } catch (e) { if (!loggedOut(e)) setMsg(errText(e as ApiError), "error"); return; }
+  try { all = mcpView(await api("/api/mcp")); } catch (e) { if (!loggedOut(e)) setMsg(errText(e as ApiError), "error"); return; }
   if (!all.configChanged) { await fetchList(); return; }
   const at = all.configChanged.at;
-  const yes = await confirm({ title: () => t("mcp.ack.title"), body: () => L().mcpAckBody(all), ok: () => t("mcp.accept"), cancel: () => t("mcp.cancel") });
+  const yes = await confirm({ title: () => t("mcp.ack.title"), body: () => mcpAckBody(all), ok: () => t("mcp.accept"), cancel: () => t("mcp.cancel") });
   if (!yes) return;
   const r = await change("/api/mcp/ack", "POST", { at }, () => t("mcp.ack.done"));
   if (r) return;
@@ -149,15 +150,15 @@ export async function rescan(): Promise<void> {
  * name added or removed (its prefix patterns and the names of tools not listed now stay).
  */
 export function toolFilter(s: any, x: any, field: "readOnly" | "disabled", on: boolean): Promise<unknown> {
-  if (!L().mcpToolPlain(x.original)) return Promise.resolve(); // (its boxes are off-limits: nothing to store)
-  const now = L().mcpToolList(s.tools[field], x.original, on);
+  if (!mcpToolPlain(x.original)) return Promise.resolve(); // (its boxes are off-limits: nothing to store)
+  const now = mcpToolList(s.tools[field], x.original, on);
   return change(`/api/mcp/${enc(s.id)}`, "POST", { rev: s.rev, tools: { [field]: now } }, () => t("mcp.saved", { name: s.name }));
 }
 
 // ---- the edit form
 export function startEdit(s: any): void {
   get().open.delete(s.id);
-  set({ draft: L().mcpDraftOf(s) });
+  set({ draft: mcpDraftOf(s) });
   focusNext(q("e:name"));
 }
 export function cancelEdit(): void {
@@ -182,16 +183,16 @@ export async function saveEdit(s: any): Promise<void> {
   if (!d || d.id !== s.id) return;
   // (Stage 3.7r) a limit out of its range: said under that field, nothing sent
   d.limitErr = null;
-  for (const k of Object.keys(L().MCP_LIMIT_RANGES)) { const e = L().mcpLimitError(k, d.limits[k]); if (e) { d.limitErr = e; break; } }
+  for (const k of Object.keys(MCP_LIMIT_RANGES)) { const e = mcpLimitError(k, d.limits[k]); if (e) { d.limitErr = e; break; } }
   if (d.limitErr) { limitShow(s, d); return; }
-  const body = L().mcpDraftBody(d, s);
+  const body = mcpDraftBody(d, s);
   if (Object.keys(body).length === 1) { cancelEdit(); return; }
   if (body.name !== undefined && !body.name) { setMsg(() => t("err.mcp_bad_name", { max: 20 }), "error"); return; }
   const r = await change(`/api/mcp/${enc(s.id)}`, "POST", body, () => t("mcp.saved", { name: body.name || s.name }), { keepDraft: true });
   if (!r) {
     if (failCode === "no_such_mcp") { set({ draft: null }); void fetchList(); }
     // (the server refused a limit: under its field too)
-    else if (failCode === "mcp_bad_limits" && get().draft === d && failParams && L().MCP_LIMIT_RANGES[failParams.field]) { d.limitErr = { field: failParams.field, min: failParams.min, max: failParams.max }; limitShow(s, d); }
+    else if (failCode === "mcp_bad_limits" && get().draft === d && failParams && MCP_LIMIT_RANGES[failParams.field]) { d.limitErr = { field: failParams.field, min: failParams.min, max: failParams.max }; limitShow(s, d); }
     return;
   }
   set({ draft: null });
@@ -231,7 +232,7 @@ export function nameTaken(name: string, scope: string): boolean {
 export async function addParse(): Promise<void> {
   const a = get().add;
   if (!a || get().busy || !a.text.trim()) return;
-  const ps = L().mcpPastedSecrets(a.text);
+  const ps = mcpPastedSecrets(a.text);
   a.dirty = true;
   // (the box keeps what was pasted until the server answers: a refusal or a dropped connection loses no secret)
   const r = await change("/api/mcp/import", "POST", { text: ps.text, ...addWhere(a).body, apply: false }, null, { noReload: true, keepDraft: true });
@@ -329,7 +330,7 @@ export async function addSubmit(): Promise<void> {
   set({ add: skipped.length && !created.length ? a : null });
   // (Stage 3.7r) "needs approval" only when one of them does
   const needAp = created.filter((x: any) => x && x.approval && x.approval.state !== "not_needed").length;
-  if (!editFailed) setMsg(skipped.length ? () => t("mcp.addedSkipped", { count: created.length, skipped: skipped.map((x: any) => `${x.name}: ${L().requestErrorText(x.code, x.code, x.params)}`).join("; ") }) : () => t(needAp || !created.length ? "mcp.addedN" : "mcp.addedNOff", { count: created.length }), skipped.length ? "warn" : "ok");
+  if (!editFailed) setMsg(skipped.length ? () => t("mcp.addedSkipped", { count: created.length, skipped: skipped.map((x: any) => `${x.name}: ${requestErrorText(x.code, x.code, x.params)}`).join("; ") }) : () => t(needAp || !created.length ? "mcp.addedN" : "mcp.addedNOff", { count: created.length }), skipped.length ? "warn" : "ok");
   await reloadFocus(firstId);
 }
 /** After an add: the list again, the new server's first button focused. */

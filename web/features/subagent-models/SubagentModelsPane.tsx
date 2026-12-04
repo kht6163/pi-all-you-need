@@ -5,12 +5,12 @@
 // (#sml-badge) and the Models tab's link text (#sml-link-t) are vanilla markup outside the pane: this writes them.
 // Every showing of a settings tab loads the list (this tab: with the model rows), for the badge and the link.
 import { useEffect, useRef, useState } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { smlLoad, smlStore, smlToggle, TAB } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
+import { subagentChipFocus, subagentModelChips, subagentModelRows } from "../../lib/subagent-models.ts";
 
 
 /** A Lucide icon from the page's sprite (as lib icon()). */
@@ -37,7 +37,7 @@ export default function SubagentModelsPane() {
   useEffect(() => { if (shown) void smlLoad(true); }, [shown]);
 
   const loaded = st.loaded;
-  const c = pageLib().subagentModelChips(rows, st.list, st.max) as { chips: Chip[]; count: number };
+  const c = subagentModelChips(rows, st.list, st.max) as { chips: Chip[]; count: number };
   // after a chip's removal: the chip now at its place, else the search
   useEffect(() => {
     if (focusAt.current === null) return;
@@ -49,9 +49,9 @@ export default function SubagentModelsPane() {
 
   const chips = loaded ? c.chips : [];
   const query = q.trim(), listShown = loaded && (showAll || !!query);
-  const groups = listShown ? (pageLib().subagentModelRows(rows, st.list, query, st.max).groups as { label: string; rows: Row[] }[]) : [];
+  const groups = listShown ? (subagentModelRows(rows, st.list, query, st.max).groups as { label: string; rows: Row[] }[]) : [];
   const remove = (key: string, i: number) => {
-    focusAt.current = pageLib().subagentChipFocus(i, chips.length); // the next chip, else the one before, else the search
+    focusAt.current = subagentChipFocus(i, chips.length); // the next chip, else the one before, else the search
     void smlToggle(key, false);
   };
   return (

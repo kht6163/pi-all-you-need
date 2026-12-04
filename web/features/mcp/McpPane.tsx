@@ -8,7 +8,6 @@
 // save; no secret or command goes to the URL or storage (localStorage keeps only the chosen view). Colours come from
 // data-* attributes and web/features/mcp/mcp.css.
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
@@ -20,10 +19,10 @@ import { Card, GlobalRow, ReadRow } from "./Card.tsx";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { Btn } from "./parts.tsx";
 import { hostName, isHost, load, mcpStore, projectOf, projects, scopeNow, set, setScope, type McpState } from "./store.ts";
+import { displayPath, projectLabel, projectPlace } from "../../lib/core.ts";
 
 /** The views and scopes as listbox options: global, the SSH hosts (while the ssh switch is on), the projects (local first, then the remote ones). */
 function scopeOptions(st: McpState, t: (k: string, p?: Record<string, unknown>) => string): Option[] {
-  const L = pageLib();
   const options: Option[] = [{ value: "", label: t("mcp.scope.global"), hint: t("mcp.scope.globalHint"), icon: "globe" }];
   const hosts = st.data ? st.data.hosts : [];
   if (hosts.length) {
@@ -32,8 +31,8 @@ function scopeOptions(st: McpState, t: (k: string, p?: Record<string, unknown>) 
   }
   const ps = projects();
   if (ps.length) options.push({ sep: true }, { caption: t("mcp.scope.projects") });
-  for (const p of ps.filter((x) => !x.host)) options.push({ value: p.id, label: L.projectLabel(p), hint: p.path ? L.displayPath(p.path) : "", icon: "folder" });
-  for (const p of ps.filter((x) => x.host)) options.push({ value: p.id, label: L.projectLabel(p), hint: L.projectPlace(p), icon: "remote" });
+  for (const p of ps.filter((x) => !x.host)) options.push({ value: p.id, label: projectLabel(p), hint: p.path ? displayPath(p.path) : "", icon: "folder" });
+  for (const p of ps.filter((x) => x.host)) options.push({ value: p.id, label: projectLabel(p), hint: projectPlace(p), icon: "remote" });
   return options;
 }
 
@@ -127,14 +126,13 @@ export default function McpPane() {
   const options = scopeOptions(st, t);
   // (a host view picked before the list came: its row until the list has it)
   if (hid && !options.some((o) => o.value === hid)) options.push({ value: hid, label: hostName(hid), icon: "remote" });
-  const L = pageLib();
   return (
     <div className="pv-col smc-col">
       <div className="smc-head">
         <div className="smc-head-text">
           <h3 id="smc-title" className="card-title smc-title">
             <span>{t("mcp.title")}</span>
-            {proj ? <span className="smc-title-proj">{L.projectLabel(proj)}</span> : hid ? <span className="smc-title-proj">{hostName(hid)}</span> : null}
+            {proj ? <span className="smc-title-proj">{projectLabel(proj)}</span> : hid ? <span className="smc-title-proj">{hostName(hid)}</span> : null}
           </h3>
           <p id="smc-lede" className="field-hint smc-lede">{proj ? t(proj.host ? "mcp.ledeRemoteProject" : "mcp.ledeProject", { host: proj.host ? proj.host.name : "" }) : hid ? t("mcp.ledeHost", { host: hostName(hid) }) : t("mcp.lede")}</p>
         </div>

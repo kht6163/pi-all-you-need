@@ -11,6 +11,7 @@
 // (strokeStyle, border, transition, gradient, typography): their sections, the client's patterns, their samples, their
 // CSS-like text both ways, their member fields (designEditParts / designEditJoin).
 import type { LibRoot } from "./core";
+import { registerErrors } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
@@ -816,10 +817,19 @@ export function designResyncEmpty(read: any, plan: any) {
   return plan && plan.scanned === 0 ? "noTokens" : null;
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerErrors({ bad_system_edit: "design.sys.err.bad", system_changed: "design.sys.err.changed", system_invalid: "design.sys.err.invalid", system_unwritable: "design.sys.err.unwritable", system_write_failed: "design.sys.err.writeFailed", system_token_in_use: "design.sys.err.inUse" });
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  api.registerErrors({ bad_system_edit: "design.sys.err.bad", system_changed: "design.sys.err.changed", system_invalid: "design.sys.err.invalid", system_unwritable: "design.sys.err.unwritable", system_write_failed: "design.sys.err.writeFailed", system_token_in_use: "design.sys.err.inUse" });
+  register();
   Object.assign(api, {
     designResyncEmpty,
     DESIGN_SYSTEM_ROW, DESIGN_SYSTEM_SECTIONS, DESIGN_SYSTEM_PAINT, designSystemGroups, designSystemModes, designSystemMode, designResolve, designTokenValue,

@@ -7,16 +7,15 @@
 // store's `earlier` (a new object on each change); Transcript.tsx draws them.
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { earlierInitial, stores, type EarlierState } from "../../core/store.ts";
 import { landLog, syncJump } from "./scroll.ts";
+import { mergeEarlier, oldestEntryId, requestErrorText } from "../../lib/core.ts";
 
 const S = () => stores().session.getState();
-const L = () => pageLib();
 const get = (path: string) => api(path) as Promise<any>;
-const errText = (err: any) => L().requestErrorText(err.code, err.message, err.params);
+const errText = (err: any) => requestErrorText(err.code, err.message, err.params);
 const log = () => document.getElementById("log") as HTMLElement;
 /** A change of the loaded items, drawn before it returns (the reading position is measured around it). */
 const patch = (p: Partial<EarlierState>) => stores().session.setState({ earlier: { ...S().earlier, ...p } });
@@ -50,7 +49,7 @@ export async function loadEarlier(): Promise<void> {
   const sid = S().sid, gen = S().gen, e = S().earlier;
   if (!sid || e.sid !== sid || e.loading) return;
   const live = S().state ? S().state.items : [];
-  const before = L().oldestEntryId([...e.items, ...live]);
+  const before = oldestEntryId([...e.items, ...live]);
   if (before === undefined) return;
   patchNow({ loading: true });
   try {
@@ -59,7 +58,7 @@ export async function loadEarlier(): Promise<void> {
     const l = log(), mark = readingMark(l); // the reading position (Stage 8.6b: an item and its place)
     const now = S().earlier, state = S().state;
     patchNow({
-      anchor: now.anchor === undefined ? L().oldestEntryId(state ? state.items : live) : now.anchor,
+      anchor: now.anchor === undefined ? oldestEntryId(state ? state.items : live) : now.anchor,
       items: [...(Array.isArray(r.items) ? r.items : []), ...now.items], hasMore: !!r.hasMore, loading: false,
     });
     keepMark(l, mark);
@@ -83,7 +82,7 @@ export async function fillEarlierGap(liveMin: number): Promise<void> {
   // items appear (or go) above what is read: keep the reading position like loadEarlier, or the end when following
   // (browsers without scroll anchoring, iOS Safari, would jump by their height)
   const l = log(), mark = S().stick ? null : readingMark(l);
-  const m = page ? L().mergeEarlier(S().earlier.items, anchor, liveMin, page) : null;
+  const m = page ? mergeEarlier(S().earlier.items, anchor, liveMin, page) : null;
   if (m) patchNow({ items: m.items, anchor: m.anchor, loading: false });
   else flushSync(() => stores().session.setState({ earlier: earlierInitial(sid) }));
   if (S().stick) l.scrollTop = l.scrollHeight; else keepMark(l, mark!);

@@ -5,11 +5,12 @@
 // after the #confirm dialog; never the default - there is none).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
+import { errText, modelRefLabel, projectLabel, requestErrorText } from "../../lib/core.ts";
 
 export type SpRow = {
   id: string; path?: string; name?: string; display?: string; color?: string; colorAuto?: boolean; available?: boolean;
@@ -36,9 +37,8 @@ export type SpState = {
 };
 export const sp = createStore<SpState>(() => ({ rows: null, complete: true, msg: null, edit: null, color: null, model: null, modelBusy: false, query: "", focus: null }));
 
-const L = () => pageLib();
 const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
-export const pkErr = (err: ApiError): string => L().requestErrorText(err.code || "", err.message, err.params);
+export const pkErr = (err: ApiError): string => requestErrorText(err.code || "", err.message, err.params);
 const shownHere = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "projects"; };
 
 export function setSpMsg(fn: (() => string) | null, kind = ""): void { sp.setState({ msg: fn ? { fn, kind } : null }); }
@@ -77,7 +77,7 @@ export function patchProject(row: SpRow): void {
 
 /** The folder picker's "add" (opened from this tab): said, the lists again. */
 export function projectAdded(id: string, added: SpRow | null): void {
-  setSpMsg(() => t("settings.projects.added", { name: added ? L().projectLabel(added) : id }), "ok");
+  setSpMsg(() => t("settings.projects.added", { name: added ? projectLabel(added) : id }), "ok");
   void loadSettingsProjects();
   page.renderSessions();
 }
@@ -97,16 +97,16 @@ export function openProjectModel(p: SpRow): void {
 export async function setProjectModel(p: SpRow, body: Record<string, unknown>, focus: string, pinned: boolean): Promise<void> {
   if (sp.getState().modelBusy || pinned) return;
   sp.setState({ modelBusy: true });
-  const name = L().projectLabel(p);
+  const name = projectLabel(p);
   try {
     const row = await api(`/api/projects/${encodeURIComponent(p.id)}/model`, { method: "POST", body: JSON.stringify(body) }) as SpRow;
     patchProject({ defaultModelState: undefined, ...row });
     const d = row.defaultModel, rows = page.modelRows;
-    setSpMsg(() => (d ? t("project.model.saved", { name, model: L().modelRefLabel(d, rows) }) : t("project.model.cleared", { name })), "ok");
+    setSpMsg(() => (d ? t("project.model.saved", { name, model: modelRefLabel(d, rows) }) : t("project.model.cleared", { name })), "ok");
     if (page.currentSession() && page.currentProjectId() === p.id) page.refreshSessionModel();
     page.syncReady(); // with no session open, the chip and the send gate follow the target project's default
   } catch (err) {
-    if (!loggedOut(err)) { const e = err as ApiError; setSpMsg(() => t("model.change_failed", { error: L().errText(e.code, e.message, e.params) }), "error"); }
+    if (!loggedOut(err)) { const e = err as ApiError; setSpMsg(() => t("model.change_failed", { error: errText(e.code, e.message, e.params) }), "error"); }
   }
   sp.setState({ modelBusy: false });
   spFocus(p.id, focus || "m:");
@@ -142,7 +142,7 @@ export async function renameProject(p: SpRow, name: string): Promise<void> {
  * deleted) with the fresh counts, and the confirmation is asked again with them.
  */
 export async function deleteProject(p: SpRow, from: "settings" | "sidebar"): Promise<void> {
-  const inSettings = from === "settings", name = L().projectLabel(p);
+  const inSettings = from === "settings", name = projectLabel(p);
   const say = (fn: () => string, kind: string) => { if (inSettings) setSpMsg(fn, kind); else page.notice(fn, kind); };
   const failed = (err: unknown) => { if (!loggedOut(err)) say(() => t("project.deleteFailed", { error: pkErr(err as ApiError) }), "error"); };
   let c: { active?: number; archived?: number };

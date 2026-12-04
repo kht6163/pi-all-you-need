@@ -1,4 +1,7 @@
-// ---- the session cache on the device (Stage 4.3d, D206; Stage 8.6b, D425: was public/app.d/device-cache.js; after
+
+import { DEVICE_CACHE_DIAGRAM_LIMIT, DEVICE_CACHE_DIAGRAM_MAX, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_V, deviceCacheCtx, deviceCacheEvict, deviceCacheHave, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCacheMerge, deviceCachePush, deviceCacheRemember, deviceCacheShown, deviceCacheStale, deviceCacheUsable, deviceCacheWarm } from "../lib/device-cache.ts";
+/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
+const LIB: Record<string, any> = { DEVICE_CACHE_DIAGRAM_LIMIT, DEVICE_CACHE_DIAGRAM_MAX, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_V, deviceCacheCtx, deviceCacheEvict, deviceCacheHave, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCacheMerge, deviceCachePush, deviceCacheRemember, deviceCacheShown, deviceCacheStale, deviceCacheUsable, deviceCacheWarm };// ---- the session cache on the device (Stage 4.3d, D206; Stage 8.6b, D425: was public/app.d/device-cache.js; after
 // pi-pocket (MIT) 2cf83526 web/session-cache.js and web/store.js) -------------------------------------------------------
 // A session this browser showed before shows again at once: from this tab's memory (mem, the last state of each of
 // DEVICE_CACHE_MEMORY sessions) or from IndexedDB ("piayn-sessions": `views` id -> the state as JSON, `info` id ->
@@ -38,7 +41,7 @@ export type DeviceCacheEnv = {
   render: (state: unknown) => void;
   /** Opens the session's stream again (the open one closed first). */
   reopen: (id: string) => void;
-  /** web/lib; default globalThis.PiaynLib. */
+  /** web/lib; default its named imports, LIB (Stage 8.8v). */
   lib?: () => Record<string, any>;
   /** IndexedDB (default globalThis.indexedDB), localStorage (default globalThis.localStorage), fetch. */
   idb?: () => IDBFactory | null;
@@ -75,7 +78,7 @@ const done = (tx: IDBTransaction) => new Promise<void>((resolve, reject) => { tx
 const req = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
 
 export function createDeviceCache(env: DeviceCacheEnv) {
-  const L = () => (env.lib ? env.lib() : (globalThis as any).PiaynLib) as Record<string, any>;
+  const L = () => (env.lib ? env.lib() : LIB) as Record<string, any>;
   const idb = (): IDBFactory | null => { try { return env.idb ? env.idb() : typeof indexedDB === "undefined" ? null : indexedDB; } catch { return null; } };
   const storage = (): Storage | null => { try { return env.storage ? env.storage() : localStorage; } catch { return null; } };
   const idle = env.idle ?? ((f: () => void) => { if (typeof requestIdleCallback === "function") requestIdleCallback(() => f(), { timeout: 3000 }); else setTimeout(f, 200); });

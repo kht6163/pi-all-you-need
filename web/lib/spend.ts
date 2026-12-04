@@ -4,6 +4,7 @@
 // the model's price is unknown. Costs come from the server as integer micro-dollars. Stage 3.4i: token limits (a session's,
 // today's): "/spend <tokens>|off" and the helpers the header chip, the dialog and the tab use.
 import type { LibRoot } from "./core";
+import { registerCommand, registerSettingsTab } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
@@ -230,11 +231,20 @@ export function spendLimitView(sp: any) {
   return { ...v, level: limitState(v.used, v.limit), pct: pctBucket(Math.min(v.used, v.limit), v.limit) };
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerSettingsTab("spend");
+  registerCommand({ name: "spend", args: true, session: true }); // its runner: command("spend", …) in web/features/spend/index.ts (the Usage dialog; "<tokens>" / "off": the session's limit, Stage 3.4i)
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  api.registerSettingsTab("spend");
-  api.registerCommand({ name: "spend", args: true, session: true }); // its runner: command("spend", …) in web/features/spend/index.ts (the Usage dialog; "<tokens>" / "off": the session's limit, Stage 3.4i)
+  register();
   Object.assign(api, { SPEND_MAX_LIMIT, parseTokenLimit, limitState, raiseLimit, spendLimitView });
   Object.assign(api, { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, fmtBilled, allBilled, spendCost, pctBucket, spendRowLabel, spendView, spendTeams, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText });
 }

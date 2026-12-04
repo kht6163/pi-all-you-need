@@ -10,6 +10,7 @@ import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
+import { requestErrorText, scheduleCount, scheduleWhen } from "../../lib/core.ts";
 
 export type Sched = {
   id: string; text: string; next: number; zone?: string; every?: { minutes?: number; at?: string; days?: number[]; window?: unknown };
@@ -34,9 +35,8 @@ function setLastSchedules(items: Sched[]): void {
   const { schedules: _s, ...rest } = ls;
   stores().session.setState({ state: (items.length ? { ...rest, schedules: items } : rest) as any });
 }
-export const lib = (): any => (globalThis as any).PiaynLib ?? {};
 export const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
-export const errText = (err: unknown) => { const e = err as ApiError; return lib().requestErrorText(e?.code, e?.message, e?.params); };
+export const errText = (err: unknown) => { const e = err as ApiError; return requestErrorText(e?.code, e?.message, e?.params); };
 
 /** The server's clock minus this browser's (Stage 5.0n: from the lists' `now`; 0 until then). */
 let clockOffset = 0;
@@ -57,7 +57,7 @@ export const focus = { next: null as string | null };
 export function syncSchedules(state: { schedules?: Sched[] } | null): void {
   const cur = current();
   const list = cur && state && Array.isArray(state.schedules) ? state.schedules : [];
-  chip.setState({ list: lib().scheduleCount(state) && cur ? list : [] });
+  chip.setState({ list: scheduleCount(state) && cur ? list : [] });
   const s = sch.getState();
   if (s.open && s.sid === cur) sch.setState({ items: list });
 }
@@ -76,7 +76,7 @@ export async function postSchedule(sid: string, text: string): Promise<unknown> 
   const r = (await api(`/api/sessions/${sid}/schedules`, { method: "POST", body: JSON.stringify({ when: text, ...(zone ? { zone } : {}) }) })) as { schedules?: unknown; schedule?: Sched };
   takeSchedules(sid, r.schedules);
   const s = r.schedule;
-  if (s) page.notice(() => { const w = lib().scheduleWhen(s, lang()); return w.repeat ? t("sched.addedRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.added", { next: w.next }); }, "info");
+  if (s) page.notice(() => { const w = scheduleWhen(s, lang()); return w.repeat ? t("sched.addedRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.added", { next: w.next }); }, "info");
   return r;
 }
 

@@ -3,22 +3,22 @@
 // are the measure; dollars are estimates ("≈$", labelled) shown only where the cost is known ("—": an unknown price).
 // Text only, never markup.
 import type { ReactNode, Ref } from "react";
-import { pageLib } from "../../core/globals.ts";
 import type { useT } from "../../core/i18n.ts";
+import { fmtTokens } from "../../lib/core.ts";
+import { allBilled, fmtBilled, fmtEst, limitState, pctBucket, priceSourceText, spendCost, spendCount, spendRowLabel } from "../../lib/spend.ts";
 
 export type T = ReturnType<typeof useT>;
-export const L = () => pageLib();
-export const fmtTok = (n: number): string => L().fmtTokens(n);
+export const fmtTok = (n: number): string => fmtTokens(n);
 
 /** A token count, compact ("1.2M"), with the full number as its tooltip. */
 export function Tok({ cls, n, t }: { cls: string; n: number; t: T }) {
-  return <span className={cls} title={t("spend.tokensFull", { tokens: L().spendCount(n) })}>{fmtTok(n)}</span>;
+  return <span className={cls} title={t("spend.tokensFull", { tokens: spendCount(n) })}>{fmtTok(n)}</span>;
 }
 /** The cost of a row or total: "≈$…", "—" (unknown price) or nothing; `tip`: where the price came from. */
 export function Cost({ row, tip, t }: { row: any; tip?: string; t: T }) {
-  const c = L().spendCost(row);
+  const c = spendCost(row);
   let title = tip || (c.kind === "none" ? t("spend.priceNone") : c.kind === "partial" ? t("spend.partial", { tokens: fmtTok(row.unpriced) }) : c.kind === "billed" ? t("spend.billedHint") : "");
-  if (c.partBilled) title = `${title ? `${title}\n` : ""}${t("spend.billedPart", { cost: L().fmtBilled(row.billedMicro) })}`; // (Stage 4.7m)
+  if (c.partBilled) title = `${title ? `${title}\n` : ""}${t("spend.billedPart", { cost: fmtBilled(row.billedMicro) })}`; // (Stage 4.7m)
   return <span className="ssp-cost" data-kind={c.kind} title={title || undefined}>{c.text}</span>;
 }
 /** The totals: tokens first (big), the four kinds, then the estimate with its label and what it leaves out. */
@@ -26,22 +26,22 @@ export function Totals({ tot, t }: { tot: any; t: T }) {
   const split = (f: (n: number) => string) => t("spend.split", { input: f(tot.input), output: f(tot.output), cacheRead: f(tot.cacheRead), cacheWrite: f(tot.cacheWrite) });
   const out: ReactNode[] = [
     <p key="big" className="ssp-big"><Tok cls="ssp-big-n" n={tot.tokens} t={t} /><span className="ssp-big-unit">{t("spend.tokens")}</span></p>,
-    <p key="split" className="ssp-split" title={split(L().spendCount)}>{split(fmtTok)}</p>,
+    <p key="split" className="ssp-split" title={split(spendCount)}>{split(fmtTok)}</p>,
   ];
   if (tot.costMicro) {
     // (Stage 4.7m, D225) all of it billed by the provider: "$… billed"; else the estimate, with the part that was billed
-    const billed = L().allBilled(tot) && !tot.unpriced;
-    out.push(<p key="est" className="ssp-est" title={t(billed ? "spend.billedHint" : "spend.estimateHint")}><span className="ssp-est-n">{billed ? L().fmtBilled(tot.costMicro) : L().fmtEst(tot.costMicro)}</span><span className="ssp-tag">{t(billed ? "spend.billed" : "spend.estimate")}</span></p>);
-    if (!billed && tot.billedMicro) out.push(<p key="bp" className="ssp-unpriced">{t("spend.billedPart", { cost: L().fmtBilled(tot.billedMicro) })}</p>);
+    const billed = allBilled(tot) && !tot.unpriced;
+    out.push(<p key="est" className="ssp-est" title={t(billed ? "spend.billedHint" : "spend.estimateHint")}><span className="ssp-est-n">{billed ? fmtBilled(tot.costMicro) : fmtEst(tot.costMicro)}</span><span className="ssp-tag">{t(billed ? "spend.billed" : "spend.estimate")}</span></p>);
+    if (!billed && tot.billedMicro) out.push(<p key="bp" className="ssp-unpriced">{t("spend.billedPart", { cost: fmtBilled(tot.billedMicro) })}</p>);
     if (tot.unpriced) out.push(<p key="up" className="ssp-unpriced">{t("spend.unpriced", { tokens: fmtTok(tot.unpriced) })}</p>);
   } else if (tot.tokens) out.push(<p key="no" className="ssp-unpriced">{t("spend.noEstimate")}</p>);
   return <>{out}</>;
 }
 /** One row: its name (a session: a link to it), marks, tokens, cost, and a bar (its share of the largest row). `prices`: the tab's price list (a model's price source as its cost's tooltip). */
 export function Row({ row, by, prices, t }: { row: any; by: string; prices: any; t: T }) {
-  const lab = L().spendRowLabel(row, by);
+  const lab = spendRowLabel(row, by);
   const title = by === "model" || !lab.link ? lab.label : t("spend.openSession", { title: lab.label });
-  const tip = by === "model" && !row.other && prices ? L().priceSourceText(row.key, prices.of, L().spendCost(row)) : "";
+  const tip = by === "model" && !row.other && prices ? priceSourceText(row.key, prices.of, spendCost(row)) : "";
   return (
     <li className="ssp-row" data-key={row.key}>
       <div className="ssp-row-head">
@@ -57,11 +57,11 @@ export function Row({ row, by, prices, t }: { row: any; by: string; prices: any;
 }
 /** used / limit as a bar (data-pct bucket) and its words, with what a level means (80 %: warn, reached: over). */
 export function LimitLines({ used, limit, k, levels, t }: { used: number; limit: number; k: string; levels: boolean; t: T }) {
-  const level = L().limitState(used, limit);
+  const level = limitState(used, limit);
   return (
     <>
-      <p className="ssp-lline" title={t(k, { used: L().spendCount(used), limit: L().spendCount(limit) })} data-level={level}>{t(k, { used: fmtTok(used), limit: fmtTok(limit) })}</p>
-      <div className="ssp-bar ssp-lbar" data-level={level} aria-hidden="true"><span className="ssp-fill" data-pct={String(L().pctBucket(Math.min(used, limit), limit))} /></div>
+      <p className="ssp-lline" title={t(k, { used: spendCount(used), limit: spendCount(limit) })} data-level={level}>{t(k, { used: fmtTok(used), limit: fmtTok(limit) })}</p>
+      <div className="ssp-bar ssp-lbar" data-level={level} aria-hidden="true"><span className="ssp-fill" data-pct={String(pctBucket(Math.min(used, limit), limit))} /></div>
       {levels && (level === "warn" || level === "over") ? <p className="ssp-lwarn" data-level={level}>{t(level === "over" ? "spend.limit.over" : "spend.limit.warn")}</p> : null}
     </>
   );

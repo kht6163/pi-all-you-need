@@ -7,11 +7,13 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { chunk } from "../../core/chunk.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { sshAnswerFits, sshAuthOf, sshJumpFix, sshMerge, sshProjectHost, sshTimeLeft, sshView } from "../../lib/ssh.ts";
 
 export type Host = {
   id: string; name: string; dest: string; user?: string | null; port?: number | null; state: string; reason?: string;
@@ -45,7 +47,6 @@ export const focus = (...sel: string[]) => { S.focus = sel; bump(); };
 
 /** The last call()'s failure (its code and params; "" / null: none). */
 export const fail = { code: "", params: null as Record<string, unknown> | null };
-const L = () => pageLib();
 /** The page's project list (GET /api/projects) as it is now. */
 const projects = (): { id: string; [k: string]: unknown }[] => stores().list.getState().projects ?? [];
 export const shown = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "ssh"; };
@@ -53,7 +54,7 @@ export const hostById = (id: string) => (S.data && S.data.hosts.find((h) => h.id
 export const path = (id: string, verb?: string) => `/api/ssh/hosts/${encodeURIComponent(id)}${verb ? `/${verb}` : ""}`;
 export function setMsg(fn: (() => string) | null, kind = "") { S.msg = fn ? { fn, kind } : null; bump(); }
 // (Stage 6.6u, D359) a ProxyJump piayn cannot rebuild: the error's text, then why (sshJumpFix)
-export const errText = (code: string, params?: unknown, message?: string) => [L().requestErrorText(code, message || "", params || undefined), L().sshJumpFix(code, params)].filter(Boolean).join(" ");
+export const errText = (code: string, params?: unknown, message?: string) => [requestErrorText(code, message || "", params || undefined), sshJumpFix(code, params)].filter(Boolean).join(" ");
 export const failed = (err: ApiError) => () => (err.code ? errText(err.code, err.params, err.message) : t("ssh.failed"));
 /** A host's buttons are off while any change of the tab or one of that host's is in flight. */
 export const dis = (h: Host | null) => S.busy || (!!h && S.hostBusy.has(h.id));
@@ -101,8 +102,8 @@ async function load(): Promise<void> {
   try {
     const r = await api("/api/ssh");
     if (my !== seq) return latest;
-    let v: View = L().sshView(r);
-    for (const ev of heard.splice(0)) { const m = L().sshMerge(v, ev); if (m.reload) again = true; else v = m.view; }
+    let v: View = sshView(r);
+    for (const ev of heard.splice(0)) { const m = sshMerge(v, ev); if (m.reload) again = true; else v = m.view; }
     S.data = v;
     S.switchOn = v.enabled;
     S.loadFailed = false;
@@ -122,7 +123,7 @@ async function load(): Promise<void> {
  */
 export async function ensure(): Promise<void> {
   if (S.data || S.loading || (S.failedAt && Date.now() - S.failedAt < 30_000)) return;
-  const remote = projects().some((p) => L().sshProjectHost(p));
+  const remote = projects().some((p) => sshProjectHost(p));
   if (!remote && S.switchOn === null && !S.switchAsked) {
     S.switchAsked = true;
     try {
@@ -138,7 +139,7 @@ export function afterChange(changed: string[]): void {
   bump();
   // (Stage 3.9g) a remote project's availability follows its host's state: the sidebar's rows load again
   const list = projects();
-  if (changed.some((id) => list.some((p) => { const host = L().sshProjectHost(p); return !!host && host.id === id; }))) page.reloadProjects();
+  if (changed.some((id) => list.some((p) => { const host = sshProjectHost(p); return !!host && host.id === id; }))) page.reloadProjects();
   for (const id of changed) {
     const h = hostById(id);
     if (!h || !S.autoKey.has(id)) continue;
@@ -187,7 +188,7 @@ export async function askSend(field: HTMLInputElement | null): Promise<void> {
   if (!s || s.sending || !field) return;
   const answer = field.value;
   field.value = "";
-  if (!L().sshAnswerFits(answer)) { s.err = t("ssh.ask.tooLong"); bump(); return; }
+  if (!sshAnswerFits(answer)) { s.err = t("ssh.ask.tooLong"); bump(); return; }
   s.sending = true;
   bump();
   try {
@@ -231,7 +232,7 @@ export function answerHost(h: Host): void {
 // ---- events
 /** `event: ssh-auth` (every tab): a question opens the dialog (unless one is open); {id, done} closes it here too. */
 export function onAuth(ev: { data: unknown }): void {
-  const q: Prompt | null = L().sshAuthOf(ev.data);
+  const q = sshAuthOf(ev.data) as Prompt | null;
   if (!q) return;
   if (q.done) {
     S.prompts.delete(q.id);
@@ -240,7 +241,7 @@ export function onAuth(ev: { data: unknown }): void {
     else bump();
     return;
   }
-  if (L().sshTimeLeft(q, Date.now()) === 0) return;
+  if (sshTimeLeft(q, Date.now()) === 0) return;
   S.prompts.set(q.id, q);
   if (!S.ask) openAsk(q);
   else bump();
@@ -249,7 +250,7 @@ export function onAuth(ev: { data: unknown }): void {
 export function onEvent(ev: { data: unknown }, chipShown: () => boolean): void {
   if (S.loading) heard.push(ev.data);
   if (!S.data) return;
-  const m = L().sshMerge(S.data, ev.data);
+  const m = sshMerge(S.data, ev.data);
   if (m.reload) {
     if (shown() || chipShown() || !!stores().ui.getState().picker) void fetchList();
     else { S.data = null; bump(); }
@@ -277,5 +278,5 @@ export function currentHost(): { id: string; name: string } | null {
   const sid = stores().session.getState().sid || "";
   if (!sid) return null;
   const p = page.projectById(page.currentProjectId() ?? "");
-  return L().sshProjectHost(p) || null;
+  return sshProjectHost(p) || null;
 }

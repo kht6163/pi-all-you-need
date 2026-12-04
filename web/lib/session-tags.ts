@@ -2,6 +2,7 @@
 // (the server's src/session-tags.ts normalizeTags, so a bad tag is said before a request), a typed list read into tags,
 // the list filter (every chosen tag), the tags the lists hold, the tab's filter in sessionStorage, and the search words.
 // The page part is public/app.d/session-tags.js.
+import { registerSessionWords } from "./core";
 /** The server's MAX_TAGS / MAX_TAG_CHARS / TAG_RULE (src/session-tags.ts). */
 export const TAG_MAX = 10, TAG_MAX_CHARS = 32;
 const TAG_RULE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.\-/+:]*$/u;
@@ -16,7 +17,7 @@ export function tagName(raw: any) {
  */
 export function tagList(list: any, text: any) {
   const names = [...(Array.isArray(list) ? list : []), ...String(text ?? "").split(/[\s,，、]+/).filter(Boolean)];
-  const out = new Set();
+  const out = new Set<string>();
   for (const n of names) {
     const t = tagName(n);
     if (!t) return { error: "bad", name: String(n).slice(0, 40) };
@@ -34,7 +35,7 @@ export function hasTags(s: any, filter: any) {
 }
 /** Every tag the rows of `lists` (arrays of rows) have, each once, sorted. */
 export function knownTags(lists: any) {
-  const out = new Set();
+  const out = new Set<string>();
   for (const l of Array.isArray(lists) ? lists : []) for (const s of Array.isArray(l) ? l : []) for (const t of rowTags(s)) out.add(t);
   return [...out].sort();
 }
@@ -50,7 +51,7 @@ export function readTagFilter(storage: any) {
   try {
     const v = JSON.parse((storage && storage.getItem(FILTER_KEY)) || "[]");
     if (!Array.isArray(v)) return [];
-    return [...new Set(v.map(tagName).filter(Boolean))].slice(0, TAG_MAX);
+    return [...new Set(v.map(tagName).filter(Boolean) as string[])].slice(0, TAG_MAX);
   } catch { return []; }
 }
 /** Saves the filter ([]: removed); false when the storage refused. */
@@ -63,8 +64,17 @@ export function writeTagFilter(storage: any, filter: any) {
 }
 // the list's search and the launcher find a session by its tags (rows carry them only while the switch is on)
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerSessionWords((s: any) => rowTags(s).join(" "));
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerSessionWords((s: any) => rowTags(s).join(" "));
+  register();
   Object.assign(api, { TAG_MAX, TAG_MAX_CHARS, tagName, tagList, rowTags, hasTags, knownTags, toggleTag, readTagFilter, writeTagFilter });
 }

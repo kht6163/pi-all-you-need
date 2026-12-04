@@ -7,6 +7,9 @@
 // One instance per page (pageSession, shared by lib.js and the module bundle); a test makes its own with createSession.
 import type { StoreApi } from "zustand/vanilla";
 import { earlierInitial, pageStores, type SessionState } from "./stores";
+import { liveClock } from "../lib/core.ts";
+/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
+const LIB: Record<string, any> = { liveClock };
 
 export type SessionEnv = {
   /** (Stage 4.7z, D236) A session another view shows is never a page: true when it took the id (app.js: notAPage). */
@@ -28,7 +31,7 @@ export type SessionEnv = {
   goneNotice?: (id: string) => void;
   syncList?: () => void;
   refresh?: () => void;
-  /** web/lib (liveClock); default globalThis.PiaynLib. */
+  /** web/lib (liveClock); default its named imports, LIB (Stage 8.8v). */
   lib?: () => Record<string, any>;
   now?: () => number;
 };
@@ -42,7 +45,7 @@ export function progressShown(items: readonly Item[]): boolean {
 }
 
 export function createSession(store: StoreApi<SessionState>, env: SessionEnv) {
-  const L = () => (env.lib ? env.lib() : (globalThis as any).PiaynLib) as Record<string, any>;
+  const L = () => (env.lib ? env.lib() : LIB) as Record<string, any>;
   const now = () => (env.now ? env.now() : Date.now());
   const get = () => store.getState();
   const set = (p: Partial<SessionState>) => store.setState(p);

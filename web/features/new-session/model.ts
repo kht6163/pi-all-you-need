@@ -6,17 +6,17 @@
 // changed in place here, as before.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
+import { newSessionTarget, projectAskReason, projectLabel, requestErrorText } from "../../lib/core.ts";
 
 type Row = { id: string; projectId?: string; worktree?: { branch: string }; worktreePending?: boolean; skipped?: unknown[] };
 type Heard = { id: string; branch?: string; skipped?: number; failed?: { error: string; code: string; params?: Record<string, unknown> } };
 type Msg = (() => string) & { newFor?: string; wtWait?: string };
-const L = () => pageLib();
 const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
-const errText = (e: ApiError) => L().requestErrorText(e.code || "", e.message, e.params);
+const errText = (e: ApiError) => requestErrorText(e.code || "", e.message, e.params);
 const $ = (id: string) => document.getElementById(id);
 
 /** The projects with a session on its way (aria-busy on their controls); a new Set on each change. */
@@ -60,7 +60,7 @@ export function tookSession(r: Row, pid: string): boolean {
   if (r.worktree && worktrees) worktrees[id] = r.worktree;
   if (!r.worktreePending) return true;
   if (!heard) page.sessionPrepares?.add(id);
-  else if (heard.failed) { const f = heard.failed; page.notice(() => t("worktree.prepareFailed", { error: L().requestErrorText(f.code, f.error, f.params) })); return false; }
+  else if (heard.failed) { const f = heard.failed; page.notice(() => t("worktree.prepareFailed", { error: requestErrorText(f.code, f.error, f.params) })); return false; }
   else if (worktrees) worktrees[id] = { branch: heard.branch! };
   return true;
 }
@@ -68,7 +68,7 @@ export function tookSession(r: Row, pid: string): boolean {
 /** The notice "Creating a new session in <project>…" while one is on its way there. */
 function newSay(pid: string): void {
   if (!running.has(pid)) return;
-  const msg: Msg = () => { const p = stores().list.getState().projects.find((y) => y.id === pid); return t("project.creating", { name: p ? L().projectLabel(p) : pid }); };
+  const msg: Msg = () => { const p = stores().list.getState().projects.find((y) => y.id === pid); return t("project.creating", { name: p ? projectLabel(p) : pid }); };
   msg.newFor = pid;
   page.notice(msg, "info");
 }
@@ -110,7 +110,7 @@ export function syncNewBusy(): void {
 /** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none). */
 export function newTarget(): string | null {
   const l = stores().list.getState();
-  return L().newSessionTarget(page.currentSession() ? page.currentProjectId() || null : null, l.projects, l.sessions) ?? null;
+  return newSessionTarget(page.currentSession() ? page.currentProjectId() || null : null, l.projects, l.sessions) ?? null;
 }
 
 /**
@@ -129,7 +129,7 @@ export function targetReady(): Promise<unknown> | null {
  * opts.files / opts.pasted: files dropped or pasted meanwhile, attached to the new session after Open.
  */
 export function askForProject(opts: { files?: File[]; pasted?: boolean } = {}): void {
-  const l = stores().list.getState(), why = L().projectAskReason(l.projects, l.projectsUnreadable);
+  const l = stores().list.getState(), why = projectAskReason(l.projects, l.projectsUnreadable);
   if (why === "unreadable") { page.notice(() => t("err.projects_unreadable")); return; }
   page.setDrawer(false); page.leaveSettings();
   bridged("openPicker", "new", { first: why, files: opts.files, pasted: !!opts.pasted });
@@ -176,7 +176,7 @@ export async function newSession(projectId?: string): Promise<string | undefined
 /** The new-session buttons name their target project in the tooltip (and the remembered worktree option). */
 export function syncNewTarget(): void {
   const id = newTarget(), p = id ? stores().list.getState().projects.find((y) => y.id === id) : undefined;
-  const base = p ? t("project.newSessionIn", { name: L().projectLabel(p) }) : t("session.new");
+  const base = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
   const label = ownWorktree() ? `${base} · ${t("worktree.option")}` : base;
   const nb = $("new"), top = $("new-top");
   if (nb && top && nb.title !== label) { nb.title = label; top.title = label; top.setAttribute("aria-label", label); }
@@ -201,7 +201,7 @@ export function wtPrepEvent(ev: { data: unknown }): void {
   if (heard) { heard.set(id, b); if (heard.size > WT_HEARD_MAX) heard.delete(heard.keys().next().value!); }
   page.sessionPrepares?.delete(id);
   if (b.failed && typeof b.failed === "object") {
-    const f = b.failed, say = () => t("worktree.prepareFailed", { error: L().requestErrorText(f.code, f.error, f.params) });
+    const f = b.failed, say = () => t("worktree.prepareFailed", { error: requestErrorText(f.code, f.error, f.params) });
     if (cur === id) { page.sessionGone(); page.notice(say); } // (its stream ends: no `gone` after this one)
     else if (mine) page.notice(say);
   } else if (typeof b.branch === "string") {

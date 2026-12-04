@@ -8,7 +8,6 @@
 // the keyboard move it under the New row again: D378). A back-stack layer "project-menu"; a language switch closes it.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
@@ -17,9 +16,9 @@ import { pageStores } from "../../core/stores.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
+import { projectColor, projectLabel, projectReasonText } from "../../lib/core.ts";
 
 type Project = { id: string; name?: string; path?: string; display?: string; available?: boolean; [k: string]: unknown };
-const lib = () => pageLib() as { projectLabel: (p: Project) => string; projectColor: (p: Project) => string; projectReasonText: (p: Project) => string };
 const ITEMS = '[role="menuitem"], [role="menuitemcheckbox"]';
 const items = (box: Element | null) => (box ? [...box.querySelectorAll<HTMLElement>(ITEMS)] : []);
 
@@ -105,11 +104,11 @@ export function ProjectMenu(): ReactNode {
       {c ? (
         <>
           {ps.map((p) => {
-            const name = lib().projectLabel(p), down = p.available === false;
+            const name = projectLabel(p), down = p.available === false;
             return (
               <button key={p.id} type="button" className="proj-opt" role="menuitem" data-project={p.id} aria-disabled={down ? "true" : undefined} aria-busy={page.newBusy(p.id) ? "true" : undefined}
-                title={down ? t("project.unavailable", { reason: lib().projectReasonText(p) }) : t("project.newSession", { name })}>
-                <span className="proj-sq" data-color={lib().projectColor(p)} aria-hidden="true" />
+                title={down ? t("project.unavailable", { reason: projectReasonText(p) }) : t("project.newSession", { name })}>
+                <span className="proj-sq" data-color={projectColor(p)} aria-hidden="true" />
                 <span className="proj-opt-text"><span className="proj-opt-name">{name}</span><PathTail cls="proj-opt-path" text={String(p.display || p.path || "")} /></span>
                 {down ? <Icon name="triangle-alert" cls="proj-warn" /> : p.id === c.target ? <Icon name="check" cls="proj-opt-check" /> : null}
               </button>

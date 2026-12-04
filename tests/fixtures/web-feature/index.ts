@@ -8,7 +8,7 @@
 import { hook, overlay, sse } from "../../../web/core/bridge.ts";
 import { command } from "../../../web/core/commands.ts";
 import { entry } from "../../../web/core/entries.ts";
-import { pageLib } from "../../../web/core/globals.ts";
+import { registerCommand } from "../../../web/lib/core.ts";
 import { page } from "../../../web/core/page-ref.ts";
 import { onClose, onForget } from "../../../web/core/lifecycle.ts";
 // (its e2e.css is the folder's stylesheet: src/web-build.ts cssFiles takes an extra folder's *.css, last; never imported)
@@ -32,14 +32,14 @@ window.fetch = (url: RequestInfo | URL, init?: RequestInit) => { calls.push({ t:
 const ran: string[] = [];
 const seen: string[] = [];
 const closed: string[] = [];
-pageLib().registerCommand({ name: "e2e-cmd", args: true, session: true });
+registerCommand({ name: "e2e-cmd", args: true, session: true });
 w.e2eFragment = {
   get fetches() { return [...calls].sort((a, b) => a.t - b.t).map((c) => c.url); },
   // (Stage 8.8y4) with their start times: boot asks /api/me and the list in one go (8.5a), so their starts can be the
   // same in the page's clock (coarsened) and the sort above then keeps the order the entries ended in
   get starts() { return [...calls].sort((a, b) => a.t - b.t); },
   // the page's lib and the app's hub as this feature found them when it loaded
-  lib: typeof pageLib().registerCommand,
+  lib: typeof registerCommand,
   app: typeof (page.has("on") ? page.on : undefined),
   ran,
   sse: seen,

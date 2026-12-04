@@ -9,13 +9,12 @@
 // no design: a state that tells this later opens it then, state 194). A session with no record keeps what shows (the
 // Files tile follows, D86). The records go with the session (sessionForget 84).
 import { provide, providedFn } from "../../core/bridge.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { stores } from "../../core/store.ts";
+import { PANELS_KEY, panelsDrop, panelsGet, panelsPut } from "../../lib/panels.ts";
 
 type Rec = { f?: number; d?: number | "sys" };
-const lib = () => pageLib() as Record<string, any>;
 /** What another feature provided (design's dsnNow / dsnSwitch / dsnSeenOf / openDesign, files' filesOpen / filesClose). */
 const call = (name: string, ...a: unknown[]): any => {
   const f = providedFn(name);
@@ -23,10 +22,10 @@ const call = (name: string, ...a: unknown[]): any => {
 };
 const current = (): string | null => stores().session.getState().sid;
 const store = (kind: "tab" | "device"): Storage | null => { try { return kind === "tab" ? sessionStorage : localStorage; } catch { return null; } };
-const read = (kind: "tab" | "device"): string | null => { try { return store(kind)?.getItem(lib().PANELS_KEY) ?? null; } catch { return null; } };
-const write = (kind: "tab" | "device", text: string): void => { try { store(kind)?.setItem(lib().PANELS_KEY, text); } catch {} };
+const read = (kind: "tab" | "device"): string | null => { try { return store(kind)?.getItem(PANELS_KEY) ?? null; } catch { return null; } };
+const write = (kind: "tab" | "device", text: string): void => { try { store(kind)?.setItem(PANELS_KEY, text); } catch {} };
 /** Session `sid`'s record, or undefined. */
-export const panelsOf = (sid: string): Rec | undefined => lib().panelsGet(read("tab"), read("device"), sid);
+export const panelsOf = (sid: string): Rec | undefined => panelsGet(read("tab"), read("device"), sid);
 
 /** (Stage 8.3l) The canvas of session `sid` as it shows ({d: 1 | "sys"}), or {}. */
 function designNowFor(sid: string): Rec {
@@ -42,8 +41,8 @@ export function pnlNote(sid: string, k: "f" | "d", v: unknown): void {
   const was = panelsOf(sid) || { ...(document.body.classList.contains("files-open") ? { f: 1 } : {}), ...designNowFor(sid) };
   const now: Record<string, unknown> = { ...was };
   if (v) now[k] = v; else delete now[k];
-  write("tab", lib().panelsPut(read("tab"), sid, now, false));
-  write("device", lib().panelsPut(read("device"), sid, now, true));
+  write("tab", panelsPut(read("tab"), sid, now, false));
+  write("device", panelsPut(read("device"), sid, now, true));
 }
 /** May the canvas open by itself for session `sid`? true / false, or null while neither the switch nor its count is known. */
 function designOk(sid: string): boolean | null {
@@ -95,5 +94,5 @@ if (page.has("on")) { // (the page, or a test's stand-in hub)
   provide("pnlNote", pnlNote);
   onOpen(194, pnlRestore);
   onState(194, waitState);
-  onForget(84, (id) => { write("tab", lib().panelsDrop(read("tab"), id)); write("device", lib().panelsDrop(read("device"), id)); });
+  onForget(84, (id) => { write("tab", panelsDrop(read("tab"), id)); write("device", panelsDrop(read("device"), id)); });
 }

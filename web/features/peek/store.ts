@@ -5,14 +5,14 @@
 // show stay, inert behind it, its box moves after them (it shows above), and #app stays inert when it closes while one of
 // them still shows.
 import { createStore } from "zustand/vanilla";
-import { pageLib } from "../../core/globals.ts";
 import { OPEN_MODALS } from "../../core/host-modal.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
+import { plainClick } from "../../lib/peek.ts";
+import { sendIdDrop } from "../../lib/send-id.ts";
 
 type Aux = { id: string; close(): void };
-const L = () => pageLib();
 
 export type PeekState = SheetState & {
   /** The session shown, its name from the link and its kind (the icon: "team", "workflow", "session", else a subagent's). */
@@ -118,13 +118,13 @@ export function setText(v: string): void {
   set({ text: v });
   let st: Storage | null = null;
   try { st = localStorage; } catch {}
-  L().sendIdDrop?.(st, s.id);
+  sendIdDrop?.(st, s.id);
 }
 
 /** A link's plain click opens the preview (any other click, a new tab: its href, the browser's). */
 export function linkClick(e: MouseEvent): void {
   const a = (e.target as Element | null)?.closest?.("a[data-peek]") as HTMLElement | null;
-  if (!a || e.defaultPrevented || !L().plainClick(e) || a.dataset.peek === page.currentSession()) return;
+  if (!a || e.defaultPrevented || !plainClick(e) || a.dataset.peek === page.currentSession()) return;
   e.preventDefault();
   peekOpen(a.dataset.peek, { label: a.dataset.peekName || "", kind: a.dataset.peekKind || "", opener: a });
 }

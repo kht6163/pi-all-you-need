@@ -5,6 +5,7 @@
 // The card: public/app.d/pr-comment.js.
 import type { LibRoot } from "./core";
 import { requestErrorText } from "./core";
+import { registerExtensionGroup } from "./extensions";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
@@ -88,9 +89,18 @@ export function prCommentConfirmRows(p: any) {
   return rows;
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerExtensionGroup("github", "pr-comment"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  api.registerExtensionGroup("github", "pr-comment"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
+  register();
   Object.assign(api, { prCommentState, prCommentList, prCommentFind, prCommentStats, prCommentWarnings, prCommentReason, prCommentConfirmRows });
 }

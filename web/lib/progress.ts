@@ -2,7 +2,7 @@
 // to draw, the list rows' numbers patched from a `sessions` event (ev.progress: {id: [done, total, blocked] | 0}), and
 // Running now's pill, (Stage 5.6i) the head's work chip's parts (workChipOf: progress and goal). public/app.d/progress.js
 // draws the head chip, its popover and the row mark.
-import { goalChip } from "./core";
+import { goalChip, registerErrors } from "./core";
 const n = (x: any) => Number.isSafeInteger(x) && x >= 0;
 const STATES = ["open", "done", "blocked"];
 /** Numbers that make a list: done and blocked within total, total over 0. */
@@ -28,7 +28,7 @@ export function progressRowOf(row: any) {
  */
 export function applyProgress(rows: any, ev: any) {
   const got = ev && ev.progress && typeof ev.progress === "object" ? ev.progress : null;
-  const changed = new Set();
+  const changed = new Set<string>();
   if (!got) return changed;
   for (const r of rows || []) {
     if (!r || !r.id || !Object.prototype.hasOwnProperty.call(got, r.id)) continue;
@@ -65,8 +65,17 @@ export function workGoalState(w: any) {
   return w.end ? w.end.event : "";
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerErrors({ bad_progress: "progress.err.bad" });
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerErrors({ bad_progress: "progress.err.bad" });
+  register();
   Object.assign(api, { progressOf, progressRowOf, applyProgress, progressRunning, workChipOf, workGoalState });
 }

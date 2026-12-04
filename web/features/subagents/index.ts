@@ -10,7 +10,6 @@
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
@@ -24,9 +23,9 @@ import {
   hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saFolded, saGroupCards, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
   saSyncParent, saTeam, saTitleKey, saUnfolded, setSaChildren, syncSubagents,
 } from "./store.ts";
+import { subagentCounts } from "../../lib/subagents.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
-const L = () => pageLib();
 
 // (Stage 8.8g3, D432: lazy parts) the chat's cards and the parent line in their chunk (Cards.tsx), the area's in its
 // own (LpSheet.tsx areaChunk); both asked for now, so a state's first cards wait for no request. The cards' groups
@@ -93,7 +92,7 @@ if (page.has("on")) {
   onClose(159, saClear);
   // a delete confirmation (Stage 3.4w, D113): the open session's subagents are deleted with it (from the state, no fetch)
   hook("deleteConfirm", 22, (s: { id: string }, add: (f: () => [string, string]) => void) => {
-    const n = s.id === cur() ? L().subagentCounts(saChildren().filter((c) => !saTeam(c))) : null;
+    const n = s.id === cur() ? subagentCounts(saChildren().filter((c) => !saTeam(c))) : null;
     if (n) add(() => ["cf-warn", t("sa.deleteChildren", { count: n.count })]);
   });
   // (the entries name what the list holds: subagents, a team, or both, Stage 3.3g)

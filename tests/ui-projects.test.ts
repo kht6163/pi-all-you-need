@@ -138,7 +138,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
   test("app.js: colors as data-color (never an inline style), POST /api/sessions names the project, picker consumes its Esc", () => {
     expect(app).not.toMatch(/setAttribute\("style"/);
     expect(app).not.toMatch(/\.style\.(?:setProperty|cssText)/);
-    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('data-color={lib().projectColor(p)}'); // (Stage 8.5i: the chooser's squares)
+    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('data-color={projectColor(p)}'); // (Stage 8.5i: the chooser's squares)
     // newSession + ensureSession through postSession; the body names the project (newSessionBody adds worktree: true
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
     // cannot have one)
@@ -191,9 +191,9 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(UI.projectEmptyState(true, { rows: [], loading: true })).toBe("none"); // an earlier load stays shown while refreshing
     // the Projects view loads ?project= per expanded group while the list is full, and the new texts exist everywhere
     const render = LIST_TSX; // (the list: React since Stage 8.5d; drawn: tests/web-sidebar.test.tsx)
-    expect(render).toContain("L().sessionListFull(l.sessions, l.more)");
+    expect(render).toContain("sessionListFull(l.sessions, l.more)");
     expect(render).toContain("pageList().ensureProjectList(pid)");
-    expect(render).toContain("L().projectEmptyState(full, e)");
+    expect(render).toContain("projectEmptyState(full, e)");
     expect(readFileSync(join(ROOT, "web", "core", "list.ts"), "utf8")).toContain("/api/sessions?project="); // (Stage 8.5a: the list's data actions; tests/web-list.test.ts)
     for (const k of ["project.loadingSessions", "project.sessionsFailed"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { error: "E1" })));

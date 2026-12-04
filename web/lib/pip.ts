@@ -10,7 +10,7 @@
 // failures give). Stage 3.5f (D118): PiP takes images (PIP_IMAGE_TYPES, at most PIP_MAX_IMAGES a message):
 // pipImageFiles splits picked / dropped / pasted files, pipDragKind tells whether a drag may hold one, pipRows gives a
 // user row its images (thumbnails).
-import { filterModelRows, groupModelRows, itemKeys, modelKey, modelRowText } from "./core";
+import { filterModelRows, groupModelRows, itemKeys, modelKey, modelRowText, registerCommand, registerShortcut } from "./core";
 import { cleanQuotes, quoteCut } from "./quote-reply";
 /** The most rows the panel shows (the newest). */
 export const PIP_ROWS = 80;
@@ -38,7 +38,7 @@ export const pipToolKey = (name: any) => (PIP_TOOLS.includes(name) ? `pip.tool.$
  * `more(item, key, at)` (Stage 5.8s, D320: the preview of a subagent's session, app.d/peek.js): an item of another type
  * than those above may become a row of its own (returned; undefined: as before, a note when it has text). PiP gives none.
  */
-export function pipRows(state: any, max = PIP_ROWS, more: any) {
+export function pipRows(state: any, max = PIP_ROWS, more?: any) {
   const items = state && Array.isArray(state.items) ? state.items.filter((it: any) => it && typeof it === "object") : [];
   const keys = itemKeys(items), rows: any = [];
   let steps: any = null, row;
@@ -422,9 +422,18 @@ export function pipQuotesMigrate(raw: any, list: any) {
 /** POST /messages' about.sessions for the quotes sent: each one's session, in order (src/features/pip.ts). */
 export const aboutSessions = (list: any) => (Array.isArray(list) ? list.map((q) => q.sid) : []);
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerShortcut("keys.general", "Alt A", "keys.pip");
+  registerCommand({ name: "pip", args: true }); // its runner: the legacy command("pip", …) in web/features/pip/index.ts (no session needed)
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerShortcut("keys.general", "Alt A", "keys.pip");
-  api.registerCommand({ name: "pip", args: true }); // its runner: the legacy command("pip", …) in web/features/pip/index.ts (no session needed)
+  register();
   Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews, pipQuoteRead, pipQuoteItem, pipQuoteKey, PIP_QUOTES_KEY, PIP_OLD_QUOTE_KEY, readPipQuotes, writePipQuotes, pipQuotesMigrate, aboutSessions });
 }

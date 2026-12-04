@@ -8,7 +8,7 @@
 // Every scroll here runs in a layout-safe place: after a synchronous draw (the hub's state handlers 70 / 80, after
 // render's flushSync) or in a ResizeObserver callback.
 import { stores } from "../../core/store.ts";
-import { pageLib } from "../../core/globals.ts";
+import { atBottom } from "../../lib/core.ts";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const S = () => stores().session.getState();
@@ -50,7 +50,7 @@ export function installScroll(): void {
   const log = $("log");
   if (!log) return;
   log.addEventListener("scroll", () => {
-    setStick(pageLib().atBottom(log.scrollHeight, log.scrollTop, log.clientHeight));
+    setStick(atBottom(log.scrollHeight, log.scrollTop, log.clientHeight));
     syncJump();
   }, { passive: true });
   for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) log.addEventListener(ev, () => { touchedAt = performance.now(); }, { passive: true });

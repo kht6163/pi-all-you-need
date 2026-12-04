@@ -5,18 +5,18 @@
 // it is sent, and it leaves the DOM with the dialog. Closing it without an answer (Esc, Back, the backdrop, another
 // dialog) only puts it aside: the host's card offers [Answer] until it expires.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { askCancel, askExpired, askSend, bump, closeAsk, hostById, S, sshUi, takeClosing } from "./model.ts";
+import { sshDestText, sshTimeLeft, sshVisible } from "../../lib/ssh.ts";
 
 function Left({ expires }: { expires: { q: unknown } }) {
   const t = useT();
   const now = useNow();
-  const sec = pageLib().sshTimeLeft(expires.q, now);
+  const sec = sshTimeLeft(expires.q, now);
   useEffect(() => { if (sec <= 0) askExpired(); }, [sec]);
   return <p className="field-hint ssh-ask-left">{t("ssh.ask.left", { sec })}</p>;
 }
@@ -55,7 +55,6 @@ export function AskDialog({ box }: { box: HTMLElement }) {
   }, [box]);
   if (!s) return null;
   const h = hostById(s.q.hostId);
-  const L = pageLib();
   keysRef.current = (e: globalThis.KeyboardEvent) => {
     if (!S.ask || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeAsk(true); return; }
@@ -75,7 +74,7 @@ export function AskDialog({ box }: { box: HTMLElement }) {
       <div className="cf-backdrop" onClick={() => closeAsk(true)} />
       <div className="cf-panel ssh-ask-panel" role="dialog" aria-modal="true" aria-labelledby="ssh-ask-title" aria-describedby="ssh-ask-prompt">
         <h2 id="ssh-ask-title" className="cf-title ssh-ask-title">{t("ssh.ask.title")}</h2>
-        <p className="ssh-ask-host">{t("ssh.ask.host", { name: h ? h.name : s.q.hostId, dest: h ? L.sshVisible(L.sshDestText(h)) : "" })}</p>
+        <p className="ssh-ask-host">{t("ssh.ask.host", { name: h ? h.name : s.q.hostId, dest: h ? sshVisible(sshDestText(h)) : "" })}</p>
         <p id="ssh-ask-prompt" className="ssh-ask-prompt">{s.q.prompt || t("ssh.ask.noPrompt")}</p>
         <div className="ssh-ask-field">
           <div className="ui-input" key={s.q.id}>

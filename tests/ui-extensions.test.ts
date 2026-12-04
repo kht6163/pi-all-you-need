@@ -76,7 +76,7 @@ describe("lib.d/extensions.js", () => {
 describe("Settings > Extensions: a group's card (GitHub)", () => {
   const row = (id: string, on = false) => ({ id, on, default: false, set: false, title: `T ${id}`, desc: `D ${id}` });
   test("extensionGroups: the members on one entry where the first stands, in the server's order (also apart, or one alone)", () => {
-    for (const f of ["pr-watch", "push", "pr-comment"]) expect(publicSource(`lib.d/${f}.js`)).toContain(`api.registerExtensionGroup("github", "${f}");`);
+    for (const f of ["pr-watch", "push", "pr-comment"]) expect(publicSource(`lib.d/${f}.js`)).toContain(`  registerExtensionGroup("github", "${f}");`); // (Stage 8.8v: its register())
     const ids = (out: any[]) => out.map((g) => (g.group ? `${g.group}[${g.rows.map((r: any) => r.id).join(",")}]` : g.row.id));
     expect(ids(UI.extensionGroups([row("memory"), row("webhooks"), row("pr-watch"), row("push"), row("pr-comment"), row("subagents")])))
       .toEqual(["memory", "webhooks", "github[pr-watch,push,pr-comment]", "subagents"]);

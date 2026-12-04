@@ -222,7 +222,7 @@ const xOf = (t: any, from: any, span: any) => Math.max(0, Math.min(100, Math.rou
  * pin. ticks: every RUNNING_TICK_MS on this browser's clock ({at, x, day: a midnight}), none at now's place or the end.
  * next: the soonest time of all ({at, sid, id, text, zone}) or null.
  */
-export function runningTimeline(rows: any, now: any, o: any) {
+export function runningTimeline(rows: any, now: any, o?: any) {
   const span = (o && o.span) || RUNNING_SPAN_MS, from = now, to = now + span, max = (o && o.max) || RUNNING_TIMES;
   const lanes = [];
   let next = null;

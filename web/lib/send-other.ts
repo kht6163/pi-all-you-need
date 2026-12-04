@@ -4,6 +4,7 @@
 // is; Interrupt is never swapped; with no run it sends as the plain chord does). On a touch screen (a phone, or a tablet
 // even with a hardware keyboard) no key sends: only the Send button. app.js's composer keydown and form submit and the
 // PiP panel's composer (web/features/pip) use it.
+import { registerShortcut } from "./core";
 /** The other of steer and followUp (POST /messages whenBusy); interrupt (or anything else) stays. */
 export function otherMode(mode: any) {
   return mode === "steer" ? "followUp" : mode === "followUp" ? "steer" : mode;
@@ -20,8 +21,17 @@ export function sendKey(e: any, env: any = {}) {
   return e.shiftKey ? "other" : "send";
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerShortcut("keys.composer", "Mod Shift Enter", "keys.sendOther");
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerShortcut("keys.composer", "Mod Shift Enter", "keys.sendOther");
+  register();
   Object.assign(api, { otherMode, sendKey });
 }

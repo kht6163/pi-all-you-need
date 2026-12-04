@@ -132,7 +132,7 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(w).toContain('<span className="shimmer" role="status">{t(v.key)}</span>');
     expect(w).toContain('<span className="live-wait" aria-hidden="true"');
     expect(w).toContain('<span className="live-time" aria-hidden="true"');
-    expect(w).toContain("const v = L().liveLine(liveNow, compacting, now, active);");
+    expect(w).toContain("const v = liveLine(liveNow, compacting, now, active);");
     expect(w).toContain("const now = useNow();");
     const r = fnBody(sessionsSource(), "drawState"); // (Stage 8.8j: render's body, web/core/page/sessions.ts)
     // (Stage 8.6a, D424) the clock once per arriving state, compacting, "Working…" while the log shows progress and the

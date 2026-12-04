@@ -177,7 +177,7 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
     const app = appSource(), html = htmlSource();
     // (the chip menu, its star, its saves and their merge: web/core/models.ts and web/features/model-chip since Stage 8.7d,
     // tests/web-model-chip.test.tsx; Settings > Models and Projects: React, Stage 8.7h)
-    for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx", "web/features/model-chip/ModelChip.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("L().groupModelRows(rows, ");
+    for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx", "web/features/model-chip/ModelChip.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("groupModelRows(rows, ");
     expect(app).not.toContain("groupModelRows(rows)");
     expect(spriteSource()).toContain('<symbol id="i-star"');
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain("return [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list (React since Stage 8.6i)

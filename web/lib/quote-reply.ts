@@ -79,7 +79,7 @@ export function writeQuotes(storage: any, sid: any, list: any) {
 }
 /** One more passage at the end: { list, why } — why "same" (already there: the list as it was), "full" (QUOTES_MAX
  * there already), "empty" (blank), or "" (added). `keyOf`: as cleanQuotes (the passage an item). */
-export function addQuote(list: any, passage: any, keyOf: any) {
+export function addQuote(list: any, passage: any, keyOf?: any) {
   const key = keyOf || ((p: any) => p);
   const now = cleanQuotes(list, keyOf), c = keyOf ? passage : quoteCut(passage), k = c ? key(c) : "";
   if (!k) return { list: now, why: "empty" };
@@ -89,7 +89,7 @@ export function addQuote(list: any, passage: any, keyOf: any) {
 }
 /** After a send that carried `sent`: what stays of `now` — the sent ones go only when they are still its first ones
  * (one added meanwhile stays; a list changed otherwise is left as it is). `keyOf`: as cleanQuotes. */
-export function quotesAfterSend(now: any, sent: any, keyOf: any) {
+export function quotesAfterSend(now: any, sent: any, keyOf?: any) {
   const key = keyOf || ((p: any) => p);
   const n = cleanQuotes(now, keyOf), s = cleanQuotes(sent, keyOf);
   return s.length <= n.length && s.every((p, i) => key(n[i]) === key(p)) ? n.slice(s.length) : n;

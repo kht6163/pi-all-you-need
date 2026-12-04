@@ -4,6 +4,7 @@
 // public/app.d/memory.js renders with. Stage 3.2f: changes the agent proposed to notes in force (a note's `proposal`)
 // wait with the proposals; memoryCallState says what a remember call's card shows (waiting, or what became of it).
 import type { LibRoot } from "./core";
+import { registerSettingsTab } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
@@ -101,9 +102,18 @@ export function memoryPick(ids: any, { want, session, last, counts }: any = {}) 
   return waiting || ids[0] || "";
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerSettingsTab("memory");
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  api.registerSettingsTab("memory");
+  register();
   Object.assign(api, { memoryView, memoryChip, memoryProjectText, memoryNoteMeta, memoryPick, memoryNotes, memoryExpect, memoryCallState });
 }

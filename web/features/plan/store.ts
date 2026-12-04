@@ -4,12 +4,13 @@
 // goal row's box and words (one session's at a time).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { pageList } from "../../core/list.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { patchState } from "./goal.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
 export const planUi = createStore(() => ({ kept: {} as Record<string, number | undefined>, approving: false }));
 /** The goal row's box and words (Stage 5.6i, D292), for session `sid`. */
@@ -28,7 +29,7 @@ export async function setPlan(sid: string, on: boolean): Promise<void> {
   try { r = await api(`/api/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({ on }) }); }
   catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(e)) page.notice(() => t("plan.failed", { error: (pageLib() as any).requestErrorText(e.code, e.message, e.params) }));
+    if (!loggedOut(e)) page.notice(() => t("plan.failed", { error: requestErrorText(e.code, e.message, e.params) }));
     throw err;
   }
   // the answer's plan until the stream's state brings it (the server's time: answers are compared with it)

@@ -8,9 +8,9 @@
 // draws the pane again, and React keeps the caret and the focus (no "set the hint without a render" any more).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
+import { mcpMerge, mcpStderrLines, mcpView } from "../../lib/mcp.ts";
 
 export type Msg = { fn: () => string; kind: string } | null;
 export type LogBox = { stderr: string[]; install: string } | "loading" | "failed";
@@ -91,12 +91,11 @@ export async function fetchList(): Promise<void> {
   const pid = scopeNow();
   const mine: unknown[] = heard = [];
   let again = false;
-  const L = pageLib();
   try {
     const r = await api(`/api/mcp${pid ? `?${isHost(pid) ? "host" : "project"}=${encodeURIComponent(pid)}` : ""}`);
     if (my !== seq) return;
-    let data = L.mcpView(r);
-    for (const ev of mine) { const m = L.mcpMerge(data, ev); if (m.reload) again = true; else data = m.view; }
+    let data = mcpView(r);
+    for (const ev of mine) { const m = mcpMerge(data, ev); if (m.reload) again = true; else data = m.view; }
     set({ data, loadFailed: false });
   } catch (e) {
     const err = e as { message?: string; code?: string };
@@ -127,7 +126,7 @@ export async function loadLog(s: any, quiet = false): Promise<void> {
   let got: LogBox;
   try {
     const r = await api(`/api/mcp/${encodeURIComponent(s.id)}/log${pid ? `?project=${encodeURIComponent(pid)}` : ""}`);
-    got = pageLib().mcpStderrLines(r);
+    got = mcpStderrLines(r);
   } catch { got = quiet && had && typeof had === "object" ? had : "failed"; }
   if (logSeq.get(s.id) !== n) return;
   get().logs.set(s.id, got);
@@ -153,7 +152,7 @@ export function onEvent(ev: { data: unknown }): void {
   if (heard) heard.push(ev.data);
   const d = get().data;
   if (!d) return;
-  const m = pageLib().mcpMerge(d, ev.data);
+  const m = mcpMerge(d, ev.data);
   if (m.reload) { if (shown()) void load(); return; }
   if (m.view === d) return;
   // (Stage 3.7r) a server whose install or instance state changed: its open log box loads again (not on every event)

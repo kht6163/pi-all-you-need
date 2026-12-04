@@ -2,6 +2,7 @@
 // user defines ahead, global ($PIAYN_HOME/agents) or a project's (.piayn/agents). The tab (after Subagents & team) and
 // the helpers public/app.d/agent-defs.js renders with: a definition from the server, the editor's
 // draft and its body, the card's chips, the composer's @ matches.
+import { registerSettingsTab } from "./core";
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const USES = ["subagent", "team"], LOCKS = ["model", "thinking", "toolset", "instructions"];
 /** One definition from the server (a malformed one is null). */
@@ -68,8 +69,17 @@ export function agentMatches(list: any, query: any) {
   return [...a, ...b].slice(0, 20);
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerSettingsTab("agent-defs", "models"); // (lib.d/subagent-models.js, loaded after this file, puts agent-models right after models: this tab ends up after it)
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerSettingsTab("agent-defs", "models"); // (lib.d/subagent-models.js, loaded after this file, puts agent-models right after models: this tab ends up after it)
+  register();
   Object.assign(api, { agentDef, agentDefsView, agentDraft, agentDefBody, agentDraftProblem, agentChips, agentMatches });
 }

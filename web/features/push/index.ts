@@ -8,7 +8,6 @@
 import { createElement } from "react";
 import { overlay, provide, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen } from "../../core/lifecycle.ts";
@@ -16,6 +15,7 @@ import { openMenu, setHidden } from "../../core/menus.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { PushSheet } from "./PushSheet.tsx";
 import { closePush, dlgLink, push, sw } from "./store.ts";
+import { pushArg } from "../../lib/push.ts";
 
 const cur = () => page.currentSession() || "";
 
@@ -94,7 +94,7 @@ if (page.has("on")) {
   sse("open", () => loadPushSwitch(), 118); // the "push" switch as it is now
   // "/push" (the folder's origin, else upstream), "/push origin", "/push upstream": the dialog
   page.command("push", async (arg) => {
-    const a = pageLib().pushArg(arg);
+    const a = pushArg(arg);
     if (a.usage) return () => t("push.cmdUsage");
     openPush(a.remote);
   });

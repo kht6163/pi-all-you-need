@@ -5,14 +5,13 @@
 // safeHref. A new step puts the keyboard on it (the answer field, else the recommended option); the same step keeps the
 // focus where it was (the card's nodes are kept across draws).
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { answerFlow, closeFlow, flowActive, focusProviderButton, pv, startFlow, type Flow, type FlowEv } from "./store.ts";
+import { flowErrorText, safeHref } from "../../lib/core.ts";
 
-const L = () => pageLib();
 
 function LinkBtn({ href, label }: { href: string; label: string }) {
   return <a className="btn btn-outline flow-link" href={href} target="_blank" rel="noopener noreferrer"><Icon name="external" />{label}</a>;
@@ -35,7 +34,7 @@ function CopyCode({ code }: { code: string }) {
 /** auth_url, device_code, info, progress (unknown types: nothing). */
 function Notice({ ev }: { ev: FlowEv }) {
   const t = useT();
-  const safe = (u: unknown): string | undefined => L().safeHref(u) || undefined;
+  const safe = (u: unknown): string | undefined => safeHref(u) || undefined;
   if (ev.kind !== "event") return null;
   if (ev.type === "auth_url") {
     const href = safe(ev.url);
@@ -154,7 +153,7 @@ export function FlowCard({ f }: { f: Flow }) {
       {f.state === "starting" || (f.state === "running" && !f.pending) ? <div className="flow-foot"><Icon name="loader" cls="spin" /><span>{t("flow.waiting")}</span></div>
         : f.state === "done" ? <div className="flow-foot ok"><Icon name="check" /><span>{t("flow.done")}</span>{notes.map((n, i) => <p key={i} className="flow-note">{n}</p>)}</div>
         : f.state === "failed" ? (
-          <div className="flow-foot error"><Icon name="alert" /><span>{L().flowErrorText(code)}</span>
+          <div className="flow-foot error"><Icon name="alert" /><span>{flowErrorText(code)}</span>
             {detail ? <details className="flow-detail"><summary>{t("flow.details")}</summary><pre>{detail}</pre></details> : null}
             <button type="button" className="btn btn-sm btn-outline flow-retry" onClick={retry}><Icon name="rotate-ccw" /><span>{t("flow.retry")}</span></button>
           </div>

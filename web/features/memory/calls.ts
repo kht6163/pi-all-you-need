@@ -7,9 +7,11 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { memoryChip, memoryExpect, memoryNotes } from "../../lib/memory.ts";
 
 /** The cards' cache (a mutable object, as the e2e reads it: window.__piayn.memCalls). */
 export const memCalls = { pid: "", notes: null as unknown[] | null, loading: false, failed: false, seq: 0, busy: 0, msg: null as null | { id: string; fn: () => string } };
@@ -47,7 +49,7 @@ export async function memCallsLoad(pid: string): Promise<void> {
   try {
     const r = await api(`/api/memory/${encodeURIComponent(pid)}`);
     if (seq !== memCalls.seq || memCalls.pid !== pid) return;
-    memCalls.notes = pageLib().memoryNotes(r);
+    memCalls.notes = memoryNotes(r);
   } catch {
     if (seq !== memCalls.seq) return;
     // a failed load (offline, a restart, 401, 404) keeps what the cards show and is not tried again by rendering them
@@ -59,7 +61,7 @@ export async function memCallsLoad(pid: string): Promise<void> {
 /** A change's answer (the project's notes after it): the cards follow at once. */
 export function memCallsTake(pid: string, body: unknown): void {
   if (memCalls.pid !== pid) return;
-  Object.assign(memCalls, { seq: memCalls.seq + 1, loading: false, failed: false, notes: pageLib().memoryNotes(body) });
+  Object.assign(memCalls, { seq: memCalls.seq + 1, loading: false, failed: false, notes: memoryNotes(body) });
   memCallsRender();
 }
 
@@ -81,14 +83,14 @@ export async function memCallAct(n: HTMLElement, item: { id: string; memory: { i
   // (Stage 5.5r) the redraw takes the focused button away: the card's line holds it while it is sent
   lineFocus(n);
   try {
-    const r = await api(`/api/memory/${encodeURIComponent(pid)}/${id}`, { method: "POST", body: JSON.stringify({ action: act === "reject" ? "discard" : "approve", expect: pageLib().memoryExpect(note) }) });
+    const r = await api(`/api/memory/${encodeURIComponent(pid)}/${id}`, { method: "POST", body: JSON.stringify({ action: act === "reject" ? "discard" : "approve", expect: memoryExpect(note) }) });
     memCalls.busy = 0;
     memCallsTake(pid, r);
     tabLink.take?.(pid, r);
   } catch (err) {
     memCalls.busy = 0;
     const e = err as ApiError;
-    if (!loggedOut(err)) memCalls.msg = { id: item.id, fn: () => (e.code ? pageLib().requestErrorText(e.code, e.message, e.params) : t("mem.saveFailed")) };
+    if (!loggedOut(err)) memCalls.msg = { id: item.id, fn: () => (e.code ? requestErrorText(e.code, e.message, e.params) : t("mem.saveFailed")) };
     // something else waits by now (or it is gone): the card shows what is there now
     if (e.code === "memory_changed" || e.code === "no_such_memory") void memCallsLoad(pid);
     memCallsRender();
@@ -106,7 +108,7 @@ export function lineFocus(n: HTMLElement): void {
 
 /** The state hook: the pill, and the signature that loads the notes again (the cards here, the tab through `changes`). */
 export function syncMemChip(state: { memory?: { projectId: string; pending: number; approved: number; rev?: number } } | null): void {
-  const chip = currentSession() ? pageLib().memoryChip(state) : null;
+  const chip = currentSession() ? memoryChip(state) : null;
   const m = state && state.memory, sig = m ? `${m.projectId}:${m.pending}:${m.approved}:${m.rev}` : "";
   const ui = memUi.getState(), changed = sig !== ui.sig;
   const prevPid = ui.sig.split(":")[0] ?? "";

@@ -5,16 +5,15 @@
 // piayn.tree.collapsed); while searching nothing is folded (a lead's button shows expanded and is disabled). Opening a
 // member unfolds its lead once (at the first drawing that lists the member), so a reload on #<member> shows it too.
 import { createStore } from "zustand/vanilla";
-import { pageLib } from "../../core/globals.ts";
+import { readTreeCollapsed, sessionTreeLines, sessionTreeRows, writeTreeCollapsed } from "../../lib/session-tree.ts";
 
-const L = () => pageLib();
 const storage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 
 /** The folded leads (a new Set on each change: the list redraws). */
 export const tree = createStore<{ collapsed: ReadonlySet<string> }>(() => ({ collapsed: new Set() }));
 let loaded = false;
 const collapsed = (): ReadonlySet<string> => {
-  if (!loaded) { loaded = true; tree.setState({ collapsed: L().readTreeCollapsed(storage()) }); }
+  if (!loaded) { loaded = true; tree.setState({ collapsed: readTreeCollapsed(storage()) }); }
   return tree.getState().collapsed;
 };
 let pending: string | null = null; // a session just opened: its lead unfolds at the first drawing whose part holds its row
@@ -23,7 +22,7 @@ export type TreeEntry = { s: any; depth: number; kids: number; open: boolean; tr
 
 function write(next: Set<string>): void {
   tree.setState({ collapsed: next });
-  L().writeTreeCollapsed(storage(), next);
+  writeTreeCollapsed(storage(), next);
 }
 
 /** One list part's rows to draw, in order (the open member's lead unfolds first, once per open). */
@@ -41,8 +40,8 @@ export function treeRows(list: any[], ctx: { searching: boolean; grouped?: boole
       }
     }
   }
-  const rows: TreeEntry[] = L().sessionTreeRows(list, { collapsed: folded, searching: ctx.searching });
-  const out: TreeEntry[] = L().sessionTreeLines(rows, !!ctx.grouped);
+  const rows: TreeEntry[] = sessionTreeRows(list, { collapsed: folded, searching: ctx.searching });
+  const out: TreeEntry[] = sessionTreeLines(rows, !!ctx.grouped);
   return ctx.searching ? out.map((e) => (e.kids ? { ...e, searching: true } : e)) : out;
 }
 

@@ -2,12 +2,11 @@
 // lazy chunk with SshPane.tsx): add, connect, the host-key check, approve, install the key, edit, remove. model.ts keeps
 // the list, the outside parts and the login question (first chunk); a first-time key after a list change imports this.
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bump, call, errText, fail, fetchList, focus, hostById, path, S, setMsg, type Host } from "./model.ts";
+import { sshDestText, sshDraftBody, sshEditBody, sshEditDraft, sshInstallKeyBody, sshKeyBody, sshSummaryBody, sshSummaryOf, sshVisible } from "../../lib/ssh.ts";
 
-const L = () => pageLib();
 const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
 
 export function addOpen(): void {
@@ -34,17 +33,17 @@ export const fieldOf = (code: string) => ({ bad_dest: "dest", bad_user: "dest", 
 export async function addSubmit(): Promise<void> {
   const d = S.add;
   if (!d || S.busy) return;
-  const r = L().sshDraftBody(d);
+  const r = sshDraftBody(d);
   if (r.error) { d.err = r; focus(`#st-ssh [data-ui-key="add-${r.field}"]`); return; }
   for (let tries = 0; tries < 3; tries++) {
     const answer = await call("/api/ssh/resolve", r.resolve, null);
     if (!answer) { if (fieldOf(fail.code) && S.add === d) { d.err = { error: fail.code, params: fail.params, field: fieldOf(fail.code) }; bump(); } return; }
-    const summary = L().sshSummaryOf(answer);
+    const summary = sshSummaryOf(answer);
     if (!summary) { setMsg(() => t("ssh.failed"), "error"); return; }
-    const shownDest = L().sshDestText({ ...r.body, user: r.body.user || null, port: r.body.port || null });
+    const shownDest = sshDestText({ ...r.body, user: r.body.user || null, port: r.body.port || null });
     const yes = await confirm({
-      title: () => t("ssh.cf.titleAdd", { dest: L().sshVisible(shownDest) }),
-      body: () => L().sshSummaryBody(summary, { auth: S.data ? S.data.auth : "off" }),
+      title: () => t("ssh.cf.titleAdd", { dest: sshVisible(shownDest) }),
+      body: () => sshSummaryBody(summary, { auth: S.data ? S.data.auth : "off" }),
       ok: () => t("ssh.cf.add"), cancel: () => t("ssh.cancel"),
     });
     if (!yes || S.add !== d) return;
@@ -80,7 +79,7 @@ export async function hostKey(h: Host): Promise<void> {
   for (let tries = 0; tries < 2; tries++) {
     const scan = await call(path(h.id, "scan"), null, null, { host: h });
     if (!scan) return;
-    const body = L().sshKeyBody(scan.keys, h.name);
+    const body = sshKeyBody(scan.keys, h.name);
     if (body.blocked) { setMsg(() => t("ssh.key.ownerFix", { name: h.name }), "error"); return; }
     if (body.nothing) { await test(h, { noKey: true }); return; }
     const yes = await confirm({ title: () => t("ssh.key.title", { name: h.name }), body: () => body.rows, ok: () => t(body.replace ? "ssh.key.replace" : "ssh.key.trust"), cancel: () => t("ssh.cancel") });
@@ -96,9 +95,9 @@ export async function hostKey(h: Host): Promise<void> {
 export async function approve(h: Host): Promise<void> {
   for (let tries = 0; tries < 3; tries++) {
     const answer = await call("/api/ssh/resolve", { dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) }, null, { host: h });
-    const summary = L().sshSummaryOf(answer);
+    const summary = sshSummaryOf(answer);
     if (!summary) return;
-    const yes = await confirm({ title: () => t("ssh.cf.titleApprove", { name: h.name }), body: () => L().sshSummaryBody(summary, { auth: S.data ? S.data.auth : "off", before: h.summary }), ok: () => t("ssh.approveOk"), cancel: () => t("ssh.cancel") });
+    const yes = await confirm({ title: () => t("ssh.cf.titleApprove", { name: h.name }), body: () => sshSummaryBody(summary, { auth: S.data ? S.data.auth : "off", before: h.summary }), ok: () => t("ssh.approveOk"), cancel: () => t("ssh.cancel") });
     if (!yes) return;
     const ok = await call(path(h.id, "approve"), { expect: summary.hash }, () => t("ssh.approved", { name: h.name }), { host: h });
     if (!ok && fail.code === "ssh_stale") { setMsg(() => t("ssh.stale"), "warn"); continue; }
@@ -110,19 +109,19 @@ export async function approve(h: Host): Promise<void> {
 export async function installKey(h: Host): Promise<void> {
   const pub = S.data && S.data.publicKey;
   if (!pub) { setMsg(() => errText("no_public_key"), "error"); return; }
-  const yes = await confirm({ title: () => t("ssh.ik.title", { name: h.name }), body: () => L().sshInstallKeyBody(h, pub), ok: () => t("ssh.installKeyOk"), cancel: () => t("ssh.cancel"), plain: true });
+  const yes = await confirm({ title: () => t("ssh.ik.title", { name: h.name }), body: () => sshInstallKeyBody(h, pub), ok: () => t("ssh.installKeyOk"), cancel: () => t("ssh.cancel"), plain: true });
   if (!yes) return;
   await verb(h, "install-key", () => t("ssh.ik.done", { name: h.name }), { expect: pub.sha256 });
 }
 export function startEdit(h: Host): void {
-  S.edit = { ...L().sshEditDraft(h), err: null };
+  S.edit = { ...sshEditDraft(h), err: null };
   focus(`#st-ssh [data-ui-key=${JSON.stringify(`edit-name:${h.id}`)}]`);
 }
 export function cancelEdit(): void { S.edit = null; bump(); }
 export async function saveEdit(h: Host): Promise<void> {
   const d = S.edit;
   if (!d || d.id !== h.id) return;
-  const r = L().sshEditBody(h, d);
+  const r = sshEditBody(h, d);
   if (r.error) { d.err = r; bump(); return; }
   if (!Object.keys(r.body).length) { S.edit = null; bump(); return; }
   const ok = await call(path(h.id), r.body, () => t("ssh.saved", { name: r.body.name || h.name }), { host: h });

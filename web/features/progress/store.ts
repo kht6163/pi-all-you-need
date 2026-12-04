@@ -4,12 +4,11 @@
 // row took from an event are kept as a row patch too (web/core/list.ts heard, as titles and tags, D243): a list the
 // server made before them and taken after gets them again instead of losing the row's mark until the next event.
 import { createStore } from "zustand/vanilla";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
+import { applyProgress, progressOf } from "../../lib/progress.ts";
 
-const L = () => pageLib() as Record<string, any>;
 export const progUi = createStore(() => ({ open: false }));
 
 /** The drawn rows of `ids` take their numbers as the rows hold them now (the list draws the rows whose session changed). */
@@ -22,22 +21,22 @@ function heardRows(ev: any, from: "event" | "state"): void {
   const got = ev && ev.progress && typeof ev.progress === "object" ? JSON.stringify(ev.progress) : "";
   if (!got || got === heard[from]) return;
   heard[from] = got;
-  pageList().heard((rows: any[]) => { L().applyProgress(rows, ev); });
+  pageList().heard((rows: any[]) => { applyProgress(rows, ev); });
 }
 /** The open session's live state (hook state 42): its own row's numbers patched. */
 export function progState(state: any): void {
   const sid = stores().session.getState().sid;
   if (!sid) return;
-  const p = L().progressOf(state);
+  const p = progressOf(state);
   const ev = { progress: { [sid]: p ? [p.done, p.total, p.blocked || 0] : 0 } };
   heardRows(ev, "state");
-  progRows(L().applyProgress(pageList().knownSessions().filter((r: any) => r && r.id === sid), ev));
+  progRows(applyProgress(pageList().knownSessions().filter((r: any) => r && r.id === sid), ev));
 }
 /** A `sessions` event (SSE 162, after the row status's 10): the rows' numbers. */
 export function onProgressActivity(ev: { data: unknown }): void {
   try {
     const data = JSON.parse(String(ev.data));
     heardRows(data, "event");
-    progRows(L().applyProgress(pageList().knownSessions(), data));
+    progRows(applyProgress(pageList().knownSessions(), data));
   } catch {}
 }

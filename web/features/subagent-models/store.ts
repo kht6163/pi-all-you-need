@@ -5,9 +5,9 @@
 // changes), the answers of a burst merged as the favorites' are (lib mergeFavorites), a failure puts that one back.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
+import { errText as libErrText, mergeFavorites } from "../../lib/core.ts";
 
 export const TAB = "agent-models";
 
@@ -40,7 +40,7 @@ export function resetSml(): void {
 }
 
 const loggedOut = (err: any) => err?.message === "unauthorized" && !err?.code;
-const errText = (err: any): string => pageLib().errText(err?.code, err?.message, err?.params);
+const errText = (err: any): string => libErrText(err?.code, err?.message, err?.params);
 
 /** Loads the list (and, for the tab itself, the model rows); nothing while a change is being saved. */
 export async function smlLoad(withModels: boolean): Promise<void> {
@@ -83,7 +83,7 @@ export async function smlToggle(key: string, on: boolean): Promise<void> {
     if (!loggedOut(err)) smlStore.setState({ msg: { key: "sml.saveFailed", error: errText(err), kind: "error" } });
   }
   if (--pending === 0) {
-    if (last) { const list = pageLib().mergeFavorites(last.list, done); smlStore.setState((s) => ({ state: { ...s.state, list } })); }
+    if (last) { const list = mergeFavorites(last.list, done); smlStore.setState((s) => ({ state: { ...s.state, list } })); }
     last = null;
     done.clear();
   }

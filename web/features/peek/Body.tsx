@@ -6,15 +6,18 @@
 // taken (lib.d/send-id.js). A deleted session says so and takes no message.
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t as tt, useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { PeekRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
 import { drafts, peekClose, peekGo, peekStore, setText } from "./store.ts";
+import { rememberSent, requestErrorText, sessionTitle } from "../../lib/core.ts";
+import { peekRows, plainClick } from "../../lib/peek.ts";
+import { sendFingerprint, sendIdDrop, sendIdFor } from "../../lib/send-id.ts";
+import { otherMode, sendKey } from "../../lib/send-other.ts";
 
-const L = () => pageLib();
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const coarse = () => matchMedia("(pointer: coarse)").matches;
 const storage = (): Storage | null => { try { return localStorage; } catch { return null; } };
@@ -24,7 +27,7 @@ const KIND_ICON: Record<string, string> = { team: "users", workflow: "activity",
 function nameOf(id: string, label: string): string {
   if (label) return label;
   const row = (page.knownSessions() ?? []).find((s: { id: string } | null) => s && s.id === id);
-  return row ? L().sessionTitle(row.title) : `#${id}`;
+  return row ? sessionTitle(row.title) : `#${id}`;
 }
 
 /**
@@ -40,16 +43,16 @@ export async function send(other: boolean): Promise<void> {
   peekStore.setState({ sending: true, err: null });
   try {
     const busyMode = page.busyMode || "steer";
-    const body: Record<string, unknown> = { text: value, whenBusy: other ? L().otherMode(busyMode) : busyMode };
-    body.requestId = L().sendIdFor(storage(), sid, L().sendFingerprint(["messages", body.text, [], body.whenBusy]), () => page.uuid());
+    const body: Record<string, unknown> = { text: value, whenBusy: other ? otherMode(busyMode) : busyMode };
+    body.requestId = sendIdFor(storage(), sid, sendFingerprint(["messages", body.text, [], body.whenBusy]), () => page.uuid());
     await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
-    L().sendIdDrop(storage(), sid, body.requestId);
-    L().rememberSent(storage(), value);
+    sendIdDrop(storage(), sid, body.requestId);
+    rememberSent(storage(), value);
     if (drafts.get(sid) === value || !drafts.has(sid)) drafts.delete(sid);
     if (mine() && peekStore.getState().text === value) peekStore.setState((s) => ({ text: "", bottom: s.bottom + 1 }));
   } catch (err) {
     const e = err as ApiError;
-    if (mine() && !loggedOut(e)) peekStore.setState({ err: () => tt("send.failed", { error: L().requestErrorText(e.code, e.message, e.params) }) });
+    if (mine() && !loggedOut(e)) peekStore.setState({ err: () => tt("send.failed", { error: requestErrorText(e.code, e.message, e.params) }) });
   } finally {
     if (mine()) peekStore.setState({ sending: false });
   }
@@ -67,7 +70,7 @@ function Log() {
   const bottom = useStore(peekStore, (s) => s.bottom);
   const rows: Row[] = useMemo(() => {
     const note = (key: string): Row[] => [{ kind: "note", key, text: t(`peek.${key}`), code: "", params: {} }];
-    const r: Row[] = gone ? note("gone") : !last ? (failed ? [] : note("loading")) : L().peekRows(last);
+    const r: Row[] = gone ? note("gone") : !last ? (failed ? [] : note("loading")) : peekRows(last);
     if (last && !gone && !r.length) r.push(...note("empty"));
     return r;
   }, [last, gone, failed, locale]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -103,7 +106,7 @@ export default function Body() {
         <span className="peek-state" id="peek-state" hidden={!word} data-busy={busy ? "1" : undefined}>{word}</span>
         <a
           className="btn btn-outline btn-sm peek-go" id="peek-go" href={`#${s.id}`} title={t("peek.goTitle")}
-          onClick={(e) => { if (L().plainClick(e.nativeEvent)) { e.preventDefault(); peekGo(s.id); } }} // (a new tab: the browser's)
+          onClick={(e) => { if (plainClick(e.nativeEvent)) { e.preventDefault(); peekGo(s.id); } }} // (a new tab: the browser's)
         >
           <Icon name="external" /><span className="peek-go-text">{t("peek.go")}</span>
         </a>
@@ -118,7 +121,7 @@ export default function Body() {
           placeholder={busy ? t("peek.placeholderBusy", { name, mode }) : t("peek.placeholder", { name })}
           onChange={(e) => setText(e.currentTarget.value)}
           // as the session's composer (Stage 4.8j): Enter is a new line, ⌘/Ctrl+Enter sends, with Shift the other of Steer and Queue
-          onKeyDown={(e) => { const k = L().sendKey(e.nativeEvent, { mac: isMac(), touch: coarse() }); if (k) { e.preventDefault(); void send(k === "other"); } }}
+          onKeyDown={(e) => { const k = sendKey(e.nativeEvent, { mac: isMac(), touch: coarse() }); if (k) { e.preventDefault(); void send(k === "other"); } }}
         />
         <button className="send peek-send" id="peek-send" type="submit" aria-label={t("peek.send")} title={t("peek.send")} disabled={s.gone || s.sending || !s.text.trim()}><Icon name="arrow-up" /></button>
       </form>

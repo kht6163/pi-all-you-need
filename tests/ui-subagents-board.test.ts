@@ -154,7 +154,7 @@ describe("the board's texts and CSS", () => {
     withLocale("zh-CN", () => expect([UI.countsText({ done: 2, stopped: 1 }, UI.BOARD_STATES), UI.subagentGroupText([{ status: "done", count: 2 }])]).toEqual(["1 个已停止 · 2 个已完成", "2 个已完成"]));
     withLocale("ja", () => expect([(globalThis as any).PiaynI18n.t(UI.boardStateKey("stopped")), (globalThis as any).PiaynI18n.t(UI.subagentStatusKey("stopped"))]).toEqual(["停止済み", "停止済み"]));
     // the fragment asks for the words, it does not name the board's own keys
-    expect([frag.includes("sb.state.${"), frag.includes("sb.count"), frag.split("L().boardStateKey(").length - 1]).toEqual([false, false, 2]);
-    expect(frag).toContain("L().countsText(r.counts, L().BOARD_STATES)");
+    expect([frag.includes("sb.state.${"), frag.includes("sb.count"), frag.split("boardStateKey(").length - 1]).toEqual([false, false, 2]);
+    expect(frag).toContain("countsText(r.counts, BOARD_STATES)");
   });
 });

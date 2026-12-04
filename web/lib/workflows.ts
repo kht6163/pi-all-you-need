@@ -92,7 +92,7 @@ export function wfRows(run: any, all: any) {
   return { rows: ordered.slice(0, cap), more: Math.max(0, ordered.length - cap) };
 }
 /** The symbol before a row (hidden from screen readers; the state's word goes with it). */
-export const WF_SYMBOL = { pending: "◌", queued: "◔", running: "●", held: "⏸", completed: "✓", failed: "✕", stopped: "■", cancelled: "⊘", skipped: "↷" };
+export const WF_SYMBOL: Record<string, string> = { pending: "◌", queued: "◔", running: "●", held: "⏸", completed: "✓", failed: "✕", stopped: "■", cancelled: "⊘", skipped: "↷" };
 /**
  * A row's line parts after its id, in order ([{kind, text}]): a working node's progress (the subagents' line, from
  * `progress`; else its time from its start), a wait (what for, and for how long by `now`), why it failed or was

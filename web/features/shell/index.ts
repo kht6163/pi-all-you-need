@@ -9,7 +9,7 @@
 import { flushSync } from "react-dom";
 import { hook, mountNow, registerIsland } from "../../core/bridge.ts";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib } from "../../core/globals.ts";
+import { loggedOut } from "../../core/globals.ts";
 import { uuid } from "../../core/page-head.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
@@ -18,8 +18,10 @@ import { registerTranscriptView } from "../transcript/views.ts";
 import { clearText, close as closeCommands } from "../composer/commands.ts";
 import { close as closeMention } from "../composer/mentions.ts";
 import { ShellBar, ShellRow } from "./Shell.tsx";
+import { parseCommand, rawTitle, rememberSent, requestErrorText } from "../../lib/core.ts";
+import { sendFingerprint, sendIdDrop, sendIdFor } from "../../lib/send-id.ts";
+import { parseShell } from "../../lib/shell.ts";
 
-const L = () => pageLib();
 type ComposerLike = { sync(): void; notice(m: string | (() => string), kind?: string): void; clearNotice(): void };
 const composer = () => (globalThis as { __piaynPageComposer?: ComposerLike }).__piaynPageComposer;
 const notice = (m: string | (() => string), kind?: string) => composer()?.notice(m, kind);
@@ -29,9 +31,9 @@ const running = () => { const s = stores().session.getState(), r = s.state && (s
 
 /** The composer's "submit" handler for "!" text; a message (not a command) while this session's command runs waits. */
 export function submitShell({ value, full }: { value: string; full: string }): Promise<void> | boolean {
-  const sh = L().parseShell(full);
+  const sh = parseShell(full);
   if (sh) return runShell(sh, value, full);
-  if (running() && stores().session.getState().sid && !L().parseCommand(full) && full.trim()) { notice(() => t("shell.waitRunning"), "info"); return true; }
+  if (running() && stores().session.getState().sid && !parseCommand(full) && full.trim()) { notice(() => t("shell.waitRunning"), "info"); return true; }
   return false;
 }
 
@@ -47,21 +49,21 @@ export async function runShell(sh: { command: string; context: boolean }, typed:
   cp?.clearNotice();
   let sid: string;
   try {
-    sid = stores().session.getState().sid || await page.ensureSession(L().rawTitle(full.slice(0, 80))) || "";
+    sid = stores().session.getState().sid || await page.ensureSession(rawTitle(full.slice(0, 80))) || "";
     // (the bar comes with the state: a fast command may be done before this answer arrives)
     // (Stage 5.0v, D248 in addition) one request id per command until it is known taken (its own slot "<sid>:shell"
     // beside the messages'): the same command pressed again after a lost answer runs once
-    const slot = `${sid}:shell`, requestId = L().sendIdFor(storage(), slot, L().sendFingerprint(["shell", sh.command, sh.context]), () => uuid());
+    const slot = `${sid}:shell`, requestId = sendIdFor(storage(), slot, sendFingerprint(["shell", sh.command, sh.context]), () => uuid());
     await api(`/api/sessions/${sid}/shell`, { method: "POST", body: JSON.stringify({ command: sh.command, context: sh.context, requestId }) });
-    L().sendIdDrop(storage(), slot, requestId);
+    sendIdDrop(storage(), slot, requestId);
   } catch (err) {
     // (a 401 shows the login form; a missing project opens the picker and the text stays for after it)
     const e = err as { code?: string; message?: string; params?: unknown };
-    if (!page.askedForProject(err) && !loggedOut(err)) notice(() => t("shell.runFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    if (!page.askedForProject(err) && !loggedOut(err)) notice(() => t("shell.runFailed", { error: requestErrorText(e.code, e.message, e.params) }));
     return;
   } finally { C.setState({ sending: false }); cp?.sync(); }
   clearText(sid, typed);
-  L().rememberSent(storage(), full); // (↑ brings it back: cards are not .msg-user bubbles)
+  rememberSent(storage(), full); // (↑ brings it back: cards are not .msg-user bubbles)
   stores().session.setState({ stick: true });
 }
 

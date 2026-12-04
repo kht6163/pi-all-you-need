@@ -18,9 +18,11 @@
 //   shows it from there, the same <img>, without making the frame (diagram); Mermaid still runs only there.
 // A drawn block keeps its code block: its Copy copies the source, and a button in its head switches between the two.
 // The answer's Copy and the Markdown export use the source text (unchanged).
-import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
+import { pageDeviceCache } from "../../core/device-cache.ts";
+import { icon } from "../../lib/core.ts";
+import { DIAGRAM_LIMIT, MATH_LIMIT } from "../../lib/math.ts";
 
 const FRAME_URL = "/vendor/render/frame.html";
 const FRAME_MS = 20_000, DIAGRAM_MS = 30_000, KEEP = 64;
@@ -90,7 +92,7 @@ function renderShow(wrap: HTMLElement, view: HTMLElement, label: string): void {
     const shown = wrap.dataset.view === "render";
     const span = document.createElement("span");
     span.textContent = t(shown ? "render.showSource" : label);
-    b.replaceChildren(pageLib().icon(document, shown ? "code" : "eye"), span);
+    b.replaceChildren(icon(document, shown ? "code" : "eye"), span);
     b.setAttribute("aria-pressed", String(!shown));
   };
   b.addEventListener("click", () => { wrap.dataset.view = wrap.dataset.view === "render" ? "source" : "render"; relabel(); });
@@ -101,7 +103,7 @@ function renderShow(wrap: HTMLElement, view: HTMLElement, label: string): void {
 function renderMathFence(katex: Katex, wrap: HTMLElement): void {
   const code = wrap.querySelector("pre code");
   const tex = code ? (code.textContent || "").trim() : "";
-  if (!tex || tex.length > pageLib().MATH_LIMIT) return;
+  if (!tex || tex.length > MATH_LIMIT) return;
   let out: HTMLSpanElement;
   try { out = renderKatex(katex, tex, true); } catch { return; } // the code block stays
   const view = document.createElement("div");
@@ -143,7 +145,7 @@ export function renderTheme(): "light" | "dark" {
   if (set === "light" || set === "dark") return set;
   return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
-const deviceCache = () => pageLib().pageDeviceCache() as { diagram(k: string): Promise<unknown>; diagramKeep(k: string, svg: string, sid: string): Promise<unknown> };
+const deviceCache = () => pageDeviceCache() as { diagram(k: string): Promise<unknown>; diagramKeep(k: string, svg: string, sid: string): Promise<unknown> };
 /**
  * The promise of a Mermaid source's drawing as a data: URL, drawn once per source and theme: kept on the device (Stage
  * 5.7t4, D310), else drawn in the frame and kept there for the session `keepFor()` names once it is drawn (a block in a
@@ -178,7 +180,7 @@ function renderDiagram(source: string, theme: string, keepFor: () => string | nu
 function renderMermaid(wrap: HTMLElement): void {
   const code = wrap.querySelector("pre code");
   const source = code ? code.textContent || "" : "";
-  if (!source.trim() || source.length > pageLib().DIAGRAM_LIMIT) return;
+  if (!source.trim() || source.length > DIAGRAM_LIMIT) return;
   const theme = renderTheme();
   const show = (url: string) => {
     if (wrap.dataset.view) return;

@@ -11,7 +11,7 @@
 // group; a row's "host:path" is lib.js projectPlace, which the hub's rows use). Every string a server or a remote host sends (names, prompts, paths, errors) is shown by the
 // caller as text (textContent), never parsed as markup; control and format characters are made visible (sshVisible).
 import type { LibRoot } from "./core";
-import { fmtClock, requestErrorText } from "./core";
+import { fmtClock, registerSettingsTab, requestErrorText } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
@@ -400,10 +400,19 @@ export const sshPickerHosts = (view: any) => (view && view.enabled ? view.hosts.
 /** The mirrored rules, for tests/ui-ssh.test.ts to pin against src/ssh/types.ts. */
 export const SSH_RULES = Object.freeze({ SSH_HOST_ID, SSH_HOST_NAME_MAX, SSH_DEST, SSH_DEST_MAX, SSH_USER, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_HOST_STATES, SSH_FAILED_REASONS, SSH_LATCHED_REASONS, SSH_SHELL_CHOICES, SSH_OSES, SSH_FORM_LIMITS });
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerSettingsTab("ssh");
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  api.registerSettingsTab("ssh");
+  register();
   Object.assign(api, {
     sshView, sshMerge, sshSummaryOf, sshParseDest, sshDestText, sshDraftBody, sshEditDraft, sshEditBody, sshStateLine, sshReasonText, sshJumpFix, sshTone,
     sshPlatformText, sshSummaryBody, sshKeyBody, sshInstallKeyBody, sshAuthOf, sshTimeLeft, sshAnswerFits, sshProjectHost, sshPickerHosts,

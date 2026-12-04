@@ -3,7 +3,7 @@
 // its session's own (GET / POST /api/settings/subagent-models, src/features/subagent-models.ts). Its tab (after
 // "models"), the chips of the allowed models, the rows of the add card, the tab's badge count, and the list's error code
 // (an addition the registry does not know answers unknown_model, already registered).
-import { filterModelRows, groupModelRows, modelKey, modelRowText } from "./core";
+import { filterModelRows, groupModelRows, modelKey, modelRowText, registerErrors, registerSettingsTab } from "./core";
 /** The listed keys: strings only, each once, in the list's order. */
 const listed = (allowed: any) => [...new Set(Array.isArray(allowed) ? allowed.filter((k) => typeof k === "string") : [])];
 
@@ -56,9 +56,18 @@ export function subagentModelChips(models: any, allowed: any, max: any) {
  */
 export const subagentChipFocus = (index: any, count: any) => (count <= 1 ? -1 : Math.min(index, count - 2));
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerErrors({ bad_subagent_models: "sml.err.bad" });
+  registerSettingsTab("agent-models", "models");
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerErrors({ bad_subagent_models: "sml.err.bad" });
-  api.registerSettingsTab("agent-models", "models");
+  register();
   Object.assign(api, { subagentModelRows, subagentModelChips, subagentChipFocus });
 }

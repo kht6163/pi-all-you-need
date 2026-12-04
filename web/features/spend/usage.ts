@@ -13,20 +13,20 @@
 // "/spend 2m" sets the open session's limit, "/spend off" removes it. A limit field being typed in is not redrawn under
 // the cursor (its draft is kept; the loads on focus and new usage of the tab wait).
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet } from "../../core/sheet.tsx";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { editing, reload, usage, type Dlg, type SpendMsg } from "./store.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { parseTokenLimit, spendLimitView, spendSessionView } from "../../lib/spend.ts";
 
-const L = () => pageLib();
 const cur = (): string => stores().session.getState().sid || "";
 const path = (sid: string) => `/api/sessions/${encodeURIComponent(sid)}/spend`;
 const loggedOut = (err: any) => err?.message === "unauthorized" && !err?.code;
 /** A failed request's line: its code's text, else the `fallback` key's (app.js errLine). */
-const errLine = (err: any, fallback: string) => () => (err?.code ? L().requestErrorText(err.code, err.message, err.params) : t(fallback));
+const errLine = (err: any, fallback: string) => () => (err?.code ? requestErrorText(err.code, err.message, err.params) : t(fallback));
 
 /** Where the focus goes after the dialog's next draw: an id in it, "limit" (its field, else Close), or null. */
 export const focus = { next: null as string | null };
@@ -45,7 +45,7 @@ export async function spdLoad(): Promise<void> {
     const r = await api(path(d.sid));
     const now = live(d);
     if (!now || my !== loadSeq) return;
-    const view = L().spendSessionView(r);
+    const view = spendSessionView(r);
     usage.setState({ on: view.enabled });
     // (a limit being typed: its text stays as it shows, whatever the new answer prefills)
     const field = editing() && now.draft === null ? (document.getElementById("spd-limit") as HTMLInputElement | null) : null;
@@ -80,14 +80,14 @@ export async function setSessionLimit(how: "set" | "none"): Promise<void> {
   const d = usage.getState().dlg;
   if (!d || d.busy) return;
   const typed = (document.getElementById("spd-limit") as HTMLInputElement | null)?.value ?? d.draft ?? "";
-  const n = how === "none" ? null : L().parseTokenLimit(typed);
+  const n = how === "none" ? null : parseTokenLimit(typed);
   if (how !== "none" && n === null) { focus.next = "spd-limit"; setDlg(d, { msg: { fn: () => t("spend.limit.bad"), kind: "error" } }); return; }
   setDlg(d, { busy: true, msg: null });
   let patch: Partial<Dlg> = {};
   try {
     const r = await api(path(d.sid), { method: "POST", body: JSON.stringify({ limit: n }) });
     if (!live(d)) return;
-    patch = { view: L().spendSessionView(r), draft: null, msg: { fn: () => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), kind: "ok" } };
+    patch = { view: spendSessionView(r), draft: null, msg: { fn: () => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), kind: "ok" } };
   } catch (err) {
     if (!live(d)) return;
     if (loggedOut(err)) { setDlg(d, { busy: false }); return; }
@@ -110,7 +110,7 @@ export function openSpendTab(): void {
 export async function spendCommand(arg: unknown, sid: string): Promise<unknown> {
   const a = String(arg || "").trim();
   if (!a) { openSpendDialog(sid); return; }
-  const off = /^(off|none)$/i.test(a), n = off ? null : L().parseTokenLimit(a);
+  const off = /^(off|none)$/i.test(a), n = off ? null : parseTokenLimit(a);
   if (!off && n === null) return () => t("spend.cmdUsage");
   await api(path(sid), { method: "POST", body: JSON.stringify({ limit: n }) });
   page.notice(() => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), "info");
@@ -132,7 +132,7 @@ export function syncSpend(state: any): void {
   if (lsig !== limitSig) {
     const was = limitSig;
     limitSig = lsig;
-    usage.setState({ limit: L().spendLimitView(sp) });
+    usage.setState({ limit: spendLimitView(sp) });
     const d = usage.getState().dlg;
     if (was && d && d.sid === sid && !d.busy) void spdLoad();
   }

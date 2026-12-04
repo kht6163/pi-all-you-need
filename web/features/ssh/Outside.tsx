@@ -4,19 +4,19 @@
 // project list: where remote projects come from, with a link to the tab). Each element is the island's container; its
 // hidden, title and tone are set on it.
 import { useEffect, useLayoutEffect } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import type { PickerPlaces } from "../picker/Body.tsx";
 import { currentHost, ensure, hostById, openSshHost, S, sshUi, waiting } from "./model.ts";
+import { sshPickerHosts, sshStateLine } from "../../lib/ssh.ts";
 
 export function Chip({ el }: { el: HTMLButtonElement }) {
   const t = useT();
   useStore(sshUi, (s) => s.rev);
   const host = currentHost();
   const h = host ? hostById(host.id) : null;
-  const st = h ? pageLib().sshStateLine(h, S.data!.enabled, waiting(h.id).length > 0) : null;
+  const st = h ? sshStateLine(h, S.data!.enabled, waiting(h.id).length > 0) : null;
   const name = h ? h.name : host ? host.name : "";
   useEffect(() => { if (host && !S.data) void ensure(); });
   useLayoutEffect(() => {
@@ -36,11 +36,10 @@ export function PickerHosts({ args: [P] }: { args: [PickerPlaces] }) {
   useStore(sshUi, (s) => s.rev);
   useEffect(() => { if (!S.data) void ensure(); }); // (its load draws the group)
   if (!S.data) return null;
-  const L = pageLib();
   return (
     <P.Group title={t("ssh.picker.group")}>
-      {L.sshPickerHosts(S.data).map((h: { id: string; name: string; tone: string }) => (
-        <P.Place key={h.id} label={h.name} path="~" icon="remote" host={{ id: h.id, name: h.name }} title={`${h.name} · ${L.sshStateLine(hostById(h.id), true, false).text}`}>
+      {sshPickerHosts(S.data).map((h: { id: string; name: string; tone: string }) => (
+        <P.Place key={h.id} label={h.name} path="~" icon="remote" host={{ id: h.id, name: h.name }} title={`${h.name} · ${sshStateLine(hostById(h.id), true, false).text}`}>
           <span className="ssh-dot" data-tone={h.tone} />
         </P.Place>
       ))}

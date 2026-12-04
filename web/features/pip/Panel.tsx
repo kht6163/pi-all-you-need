@@ -8,7 +8,6 @@
 // Esc-Esc stop), or only its model menu while that shows, or only calls off a drag of the window; drops and pastes
 // inside it stay in it; the sheet keeps Tab inside it.
 import { useLayoutEffect, useMemo, useRef, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
@@ -21,8 +20,10 @@ import * as A from "./actions.ts";
 import * as geo from "./geo.ts";
 import { ModelChip, ModelMenu } from "./ModelMenu.tsx";
 import { pipStore, type Quote } from "./store.ts";
+import { meterView, requestErrorText } from "../../lib/core.ts";
+import { pipDragKind, pipImageFiles, pipRows } from "../../lib/pip.ts";
+import { sendKey } from "../../lib/send-other.ts";
 
-const L = () => pageLib();
 const mobile = () => matchMedia("(max-width: 899px)").matches;
 const coarse = () => matchMedia("(pointer: coarse)").matches;
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -37,7 +38,7 @@ function Log() {
   const id = useStore(pipStore, (s) => s.now.id) ?? undefined;
   const locale = useLocale();
   const rows: Row[] = useMemo(() => {
-    const r: Row[] = !last ? [{ kind: "loading", key: "loading" }] : L().pipRows(last);
+    const r: Row[] = !last ? [{ kind: "loading", key: "loading" }] : pipRows(last);
     if (last && !r.length) r.push({ kind: "welcome", key: "welcome" });
     return r;
   }, [last]);
@@ -89,7 +90,7 @@ function Atts({ text }: { text: RefObject<HTMLTextAreaElement | null> }) {
   useStore(pipStore, (s) => s.atts);
   const t = useT();
   // a chip's second line: its state, its size, or what went wrong (requestErrorText: pip_images_only is a request error)
-  const meta = (a: any) => (a.status !== "error" ? attMeta(a, t) : a.code === "login" ? t("att.loginRequired") : L().requestErrorText(a.code, a.detail));
+  const meta = (a: any) => (a.status !== "error" ? attMeta(a, t) : a.code === "login" ? t("att.loginRequired") : requestErrorText(a.code, a.detail));
   return (
     <ul className="attachments pip-atts" id="pip-atts" hidden={!A.atts.length}>
       {A.atts.map((a: any) => (
@@ -105,7 +106,7 @@ function Atts({ text }: { text: RefObject<HTMLTextAreaElement | null> }) {
 function Meter() {
   const t = useT();
   const last = useStore(pipStore, (s) => s.last);
-  const v = last ? L().meterView(last.usage) : null;
+  const v = last ? meterView(last.usage) : null;
   const pct = v && v.pct !== null ? v.pctText : ""; // (a model whose window is unknown: the button alone)
   return (
     <button
@@ -183,7 +184,7 @@ export default function Panel() {
     const dt = e.dataTransfer, b = box.current!;
     if (e.type === "dragleave") { if (!b.contains(e.relatedTarget as Node | null)) b.classList.remove("pip-drop"); return; }
     if (e.type === "drop") { b.classList.remove("pip-drop"); if (dt && dt.files && dt.files.length) void A.addFiles([...dt.files], false); return; }
-    const kind = L().pipDragKind(dt);
+    const kind = pipDragKind(dt);
     if (dt) dt.dropEffect = kind === "images" ? "copy" : "none";
     if (kind === "images") b.classList.add("pip-drop");
     else if (kind && e.type === "dragenter") A.imagesOnly();
@@ -192,7 +193,7 @@ export default function Panel() {
   const paste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = [...((e.clipboardData && e.clipboardData.files) || [])];
     if (!files.length) return;
-    if (L().pipImageFiles(files).images.length && ![...(e.clipboardData.types || [])].includes("text/plain")) e.preventDefault();
+    if (pipImageFiles(files).images.length && ![...(e.clipboardData.types || [])].includes("text/plain")) e.preventDefault();
     void A.addFiles(files, true);
   };
 
@@ -226,7 +227,7 @@ export default function Panel() {
             ref={ta} value={text} readOnly={boxGoing} onChange={(e) => A.setText(e.currentTarget.value)} onPaste={paste}
             // (Stage 4.8j, D245) as the session's composer: Enter is a new line, ⌘/Ctrl+Enter sends (with Shift too: PiP has
             // no Steer / Queue to swap), a touch screen sends only with the button
-            onKeyDown={(e) => { if (L().sendKey(e.nativeEvent, { mac: isMac(), touch: coarse() })) { e.preventDefault(); void A.send(); } }}
+            onKeyDown={(e) => { if (sendKey(e.nativeEvent, { mac: isMac(), touch: coarse() })) { e.preventDefault(); void A.send(); } }}
           />
           <button className="icon-btn" type="button" id="pip-stop" hidden={!busy} {...label("pip.stop")} onClick={() => { void A.stop(); }}><Icon name="circle-stop" /></button>
           <button className="icon-btn pip-send" type="submit" id="pip-send" disabled={sendOff} {...label("pip.send")}><Icon name="arrow-up" /></button>

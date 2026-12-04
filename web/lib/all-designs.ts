@@ -3,6 +3,7 @@
 // session, the newest design first), the search, the counts and the words of a row, without the DOM. The list itself:
 // web/features/all-designs (React since Stage 8.3j); /designs opens it.
 import type { LibRoot } from "./core";
+import { registerCommand } from "./core";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 const ID = /^[1-9]\d{0,14}$/;
@@ -97,9 +98,18 @@ export function allDesignsStep(n: any, i: any, key: any) {
   return -1;
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerCommand({ name: "designs" }); // its runner: web/features/all-designs/index.ts (no session needed)
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  api.registerCommand({ name: "designs" }); // its runner: web/features/all-designs/index.ts (no session needed)
+  register();
   Object.assign(api, { allDesignsView, allDesignsLabel, allDesignsWhat, allDesignsVersion, allDesignsWant, allDesignsGroups, allDesignsCount, allDesignsMore, allDesignsStep });
 }

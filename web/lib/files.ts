@@ -4,6 +4,7 @@
 // (localStorage piayn.files.open.<sid>); Alt+E opens and closes the tile (filesShortcut, judged by e.code like the
 // other Alt shortcuts in lib.js shortcutAction). Stage 3.2d: the change marks (GET /tree/status, readTreeMarks, once per
 // tree load) and a reload in place after a run (a folder asked for again keeps showing its old entries meanwhile).
+import { registerShortcut } from "./core";
 /** The most open folders remembered for one session (the oldest go first). */
 export const FILES_OPEN_MAX = 300;
 const openKey = (sid: any) => `piayn.files.open.${sid}`;
@@ -121,8 +122,17 @@ export function filesShortcut(e: any, env: any = {}) {
   return String(e.code || "") === "KeyE";
 }
 
+let registered = false;
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
+ * (web/core/lib-setup.ts) without the export object. */
+export function register(): void {
+  if (registered) return;
+  registered = true;
+  registerShortcut("keys.sessions", "Alt E", "keys.files");
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  api.registerShortcut("keys.sessions", "Alt E", "keys.files");
+  register();
   Object.assign(api, { FILES_OPEN_MAX, treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeJoin, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut });
 }

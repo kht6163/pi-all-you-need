@@ -4,24 +4,27 @@
 // streamState here, never the page's render; the SSE hub comes in 8.5/8.6), the box and its send, the images on their
 // way, PiP's model and its menu, PiP's compactions, PiP's quotes. They write the store (store.ts); the panel draws it.
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { qrGet, qrGoing, qrLetGo, qrSet } from "../quote-reply/store.ts";
 import * as geo from "./geo.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
 import { OPEN, offerable, pipStore, remember, seeNow, setErr, type PipState, type Quote } from "./store.ts";
+import { pasteName, requestErrorText } from "../../lib/core.ts";
+import { aboutSessions, PIP_MAX_IMAGES, pipCompactCmd, pipCompactNews, pipImageFiles, pipQuoteItem, pipQuoteKey, readPipQuotes, writePipQuotes } from "../../lib/pip.ts";
+import { addQuote, cleanQuotes, QUOTES_MAX, quotesAfterSend, withQuotes } from "../../lib/quote-reply.ts";
+import { sendFingerprint, sendIdDrop, sendIdFor } from "../../lib/send-id.ts";
 
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 const DRAFT = "piayn.pip.draft";
 const get = () => pipStore.getState();
 const set = (p: Partial<PipState>) => pipStore.setState(p);
-const L = () => pageLib();
 const mobile = () => matchMedia("(max-width: 899px)");
 const coarse = () => matchMedia("(pointer: coarse)").matches;
 const byId = (id: string) => document.getElementById(id);
-const errText = (err: ApiError) => L().requestErrorText(err.code, err.message, err.params);
+const errText = (err: ApiError) => requestErrorText(err.code, err.message, err.params);
 const failed = (err: ApiError) => () => t("pip.failed", { error: err.code ? errText(err) : err.message });
 export { setErr };
 
@@ -145,7 +148,7 @@ export function setText(text: string): void {
   set({ text });
   pipPut("local", DRAFT, text || null);
   const id = get().now.id;
-  if (id) L().sendIdDrop(pipStorage("local"), id);
+  if (id) sendIdDrop(pipStorage("local"), id);
 }
 /** A suggestion's text in the box (the welcome's buttons), the focus there. */
 export function suggest(text: string): void {
@@ -157,7 +160,7 @@ export async function send(textIn?: string): Promise<boolean> {
   const value = (textIn ?? get().text).trim();
   if (get().sending) return false;
   // "/compact [what to keep]" (also "/pip /compact …"): PiP's own context is compacted, nothing is sent to PiP (the chips stay)
-  const cmd = value ? L().pipCompactCmd(value) : null;
+  const cmd = value ? pipCompactCmd(value) : null;
   // the images go with the box's own send (Stage 3.5f; not "/pip <text>"), once every one is uploaded
   const mine = textIn === undefined && !cmd ? atts : [];
   if (mine.some((a) => a.status === "reading" || a.status === "uploading")) { setErr(() => t("send.waitUpload"), "info"); return false; }
@@ -174,17 +177,17 @@ export async function send(textIn?: string): Promise<boolean> {
   try {
     if (cmd) { const err = await compact(cmd.focus); if (err) throw err; }
     else {
-      const about = L().aboutSessions(qs);
-      const body: any = { text: qs.length ? L().withQuotes(qs.map((q) => q.text), value) : value, whenBusy: page.busyMode ?? "steer" };
+      const about = aboutSessions(qs);
+      const body: any = { text: qs.length ? withQuotes(qs.map((q) => q.text), value) : value, whenBusy: page.busyMode ?? "steer" };
       if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
       if (qs.length) body.about = { sessions: about }; // (Stage 5.6n: the server tells PiP's model where each comes from)
       // (Stage 4.9d, D248) one request id per message until it is known taken (lib.d/send-id.js), as the composer's
       // (Stage 5.0u: the quotes' sessions too: the same words about another session are another message)
-      body.requestId = L().sendIdFor(pipStorage("local"), sid, L().sendFingerprint(["pip", body.text, body.attachments || [], body.whenBusy, ...about]), () => page.uuid());
+      body.requestId = sendIdFor(pipStorage("local"), sid, sendFingerprint(["pip", body.text, body.attachments || [], body.whenBusy, ...about]), () => page.uuid());
       const res = (await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) })) as any;
-      L().sendIdDrop(pipStorage("local"), sid, body.requestId);
+      sendIdDrop(pipStorage("local"), sid, body.requestId);
       // (the sent ones leave while they are still the first: one added meanwhile stays, as the composer's)
-      if (qs.length) quotesSet(L().quotesAfterSend(quotes(), qs, L().pipQuoteKey));
+      if (qs.length) quotesSet(quotesAfterSend(quotes(), qs, pipQuoteKey));
       // exactly the sent ones leave (one added meanwhile stays); PiP's model that sees none: the line says so
       if (done.length) { atts = atts.filter((a) => !done.includes(a)); attsTick(); }
       const info = modelNow();
@@ -241,15 +244,15 @@ export async function askAbout(s: { id: string }): Promise<void> {
 // composer's queue: one at a time per tab) into PiP's folder, at most PIP_MAX_IMAGES; any other file gets the line
 /** Files for PiP's next message (the paperclip, a drop, a paste). PiP is made first when it does not exist yet. */
 export async function addFiles(files: File[], pasted: boolean): Promise<void> {
-  const { images, others } = L().pipImageFiles(files);
+  const { images, others } = pipImageFiles(files);
   if (others.length) imagesOnly();
   if (!images.length) return;
   if (!get().now.id) await connect();
   const sid = get().now.id;
   if (!sid) return;
   for (const file of images as File[]) {
-    if (atts.length >= L().PIP_MAX_IMAGES) { setErr(() => t("pip.maxImages", { max: L().PIP_MAX_IMAGES }), "info"); break; }
-    const name = pasted ? L().pasteName(file.name, file.type, new Date()) : file.name || "image";
+    if (atts.length >= PIP_MAX_IMAGES) { setErr(() => t("pip.maxImages", { max: PIP_MAX_IMAGES }), "info"); break; }
+    const name = pasted ? pasteName(file.name, file.type, new Date()) : file.name || "image";
     const a: any = { key: page.nextAttKey(), sid, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
     atts = [...atts, a];
     if (file.size > (page.uploadMax ?? Infinity)) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
@@ -373,7 +376,7 @@ function compactLine(line: { key: string; params: any; kind: string }): void {
 /** A state of PiP's: a manual compaction's end, or a newer failed one (an automatic one: the threshold, an overflow), is told once. */
 function compactWatch(state: any): void {
   compactTrack();
-  const r = L().pipCompactNews(state, compactSeen, compactPending);
+  const r = pipCompactNews(state, compactSeen, compactPending);
   compactSeen = r.seen;
   compactPending = r.pending;
   if (r.line) compactLine(r.line);
@@ -437,20 +440,20 @@ export async function compact(focus: string): Promise<ApiError | null> {
 /** PiP's quotes now (read once; another tab's change reads them again). */
 export function quotes(): Quote[] {
   let q = get().quotes;
-  if (!q) { q = L().readPipQuotes(pipStorage("local")) as Quote[]; set({ quotes: q }); }
+  if (!q) { q = readPipQuotes(pipStorage("local")) as Quote[]; set({ quotes: q }); }
   return q;
 }
 /** They are now `list`: kept (this tab, localStorage) and drawn. */
 export function quotesSet(list: Quote[]): void {
-  L().writePipQuotes(pipStorage("local"), list);
-  set({ quotes: L().cleanQuotes(list, L().pipQuoteKey) });
+  writePipQuotes(pipStorage("local"), list);
+  set({ quotes: cleanQuotes(list, pipQuoteKey) });
 }
 /** Another tab changed them (or cleared the storage): read again. */
-export const quotesReread = () => set({ quotes: L().readPipQuotes(pipStorage("local")) as Quote[] });
+export const quotesReread = () => set({ quotes: readPipQuotes(pipStorage("local")) as Quote[] });
 /** A quote's ✕ and Remove all: not while sending; the focus back in the box (not on a phone: its keyboard). */
 export function quoteRemove(q: Quote | null): void {
   if (get().sending) return;
-  quotesSet(q ? quotes().filter((p) => L().pipQuoteKey(p) !== L().pipQuoteKey(q)) : []);
+  quotesSet(q ? quotes().filter((p) => pipQuoteKey(p) !== pipQuoteKey(q)) : []);
   if (!mobile().matches) byId("pip-text")?.focus();
 }
 /** (Stage 5.6n) A deleted session's quotes leave PiP's list. */
@@ -462,21 +465,21 @@ export function quotesForget(id: string): void {
 export function askQuote(passage: string): void {
   const cur = offerable();
   if (!passage || !cur) return;
-  const r = L().addQuote(quotes(), L().pipQuoteItem({ sid: cur, title: byId("title")?.textContent || "", text: passage }), L().pipQuoteKey);
+  const r = addQuote(quotes(), pipQuoteItem({ sid: cur, title: byId("title")?.textContent || "", text: passage }), pipQuoteKey);
   if (!r.why) quotesSet(r.list);
   qrLetGo();
   void openPip({ focus: !coarse() });
-  if (r.why === "full") setErr(() => t("quote.full", { n: L().QUOTES_MAX }), "info"); // (PiP's own line, its list in view)
+  if (r.why === "full") setErr(() => t("quote.full", { n: QUOTES_MAX }), "info"); // (PiP's own line, its list in view)
 }
 /** Send to PiP from the composer's strips: the open session's quotes all after PiP's (none when they would pass QUOTES_MAX). */
 export function quotesFromComposer(): void {
   const sid = offerable();
   if (!sid || qrGoing()) return;
   const title = byId("title")?.textContent || "";
-  const moving = qrGet(sid).map((text) => L().pipQuoteItem({ sid, title, text })).filter(Boolean);
+  const moving = qrGet(sid).map((text) => pipQuoteItem({ sid, title, text })).filter(Boolean) as Quote[];
   if (!moving.length) return;
-  const now = quotes(), have = new Set(now.map(L().pipQuoteKey)), max = L().QUOTES_MAX;
-  const fits = now.length + moving.filter((q: Quote) => !have.has(L().pipQuoteKey(q))).length <= max;
+  const now = quotes(), have = new Set(now.map(pipQuoteKey)), max = QUOTES_MAX;
+  const fits = now.length + moving.filter((q: Quote) => !have.has(pipQuoteKey(q))).length <= max;
   if (fits) { quotesSet([...now, ...moving]); qrSet(sid, []); }
   void openPip({ focus: !coarse() });
   if (!fits) setErr(() => t("quote.full", { n: max }), "info"); // (none moved: PiP's line says why, its list in view)

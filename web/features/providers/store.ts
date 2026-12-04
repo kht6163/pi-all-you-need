@@ -8,19 +8,19 @@
 // GET /login/<flow>?after=<seq> -> answers); closing the card, leaving the page or the tab cancels it, which frees its
 // callback port on the server. Typed answers stay in their input only until sent: never kept here.
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 
 import { bump, cancelFlowId, closeFlow, get, set, setMsg, type Flow, type FlowEv, type PvState } from "./state.ts";
+import { errText as libErrText, listChangesText, modelLabel, providerErrorText, providerWarningText } from "../../lib/core.ts";
 
 export { closeFlow, flowActive, focusProviderButton, providersBusy, providersEscape, providersHidden, pv, setMsg, txt } from "./state.ts";
 export type { Flow, FlowEv, Msg, PvState, Txt } from "./state.ts";
 
-const L = () => pageLib();
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const errText = (err: ApiError) => L().errText(err.code, err.message, err.params);
-const pvErrText = (err: ApiError) => L().providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
+const errText = (err: ApiError) => libErrText(err.code, err.message, err.params);
+const pvErrText = (err: ApiError) => providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
 
 // -- the CLIProxyAPI card
 let loadingProviders: Promise<void> | null = null;
@@ -28,7 +28,7 @@ let loadingProviders: Promise<void> | null = null;
 export function loadProviders(): Promise<void> {
   loadingProviders ??= (api("/api/providers") as Promise<any>)
     .then((r) => { set({ rows: Array.isArray(r?.providers) ? r.providers : [] }); })
-    .catch((err) => { if (!loggedOut(err)) setMsg(() => t("prov.load_failed", { error: L().errText(err.code, err.message) }), "error"); })
+    .catch((err) => { if (!loggedOut(err)) setMsg(() => t("prov.load_failed", { error: libErrText(err.code, err.message) }), "error"); })
     .finally(() => { loadingProviders = null; });
   return loadingProviders;
 }
@@ -36,7 +36,7 @@ export function loadProviders(): Promise<void> {
 export async function loadProvider(): Promise<void> {
   void loadProviders();
   try { const p = await api("/api/provider"); set({ provider: p, ...(get().busy ? {} : { pvError: "", pvMeta: null }) }); } catch (err) {
-    if ((err as Error).message !== "unauthorized") set({ pvError: () => L().providerErrorText("network") });
+    if ((err as Error).message !== "unauthorized") set({ pvError: () => providerErrorText("network") });
     return;
   }
   await page.refreshMe();
@@ -62,8 +62,8 @@ export async function pvRequest(path: string, body: Record<string, unknown>, whi
     set({ provider: res, busy: "", url: null, keyTyped: false, pvMeta: null });
     await page.refreshMe();
     page.modelsStale(); void loadProviders(); // the CLIProxyAPI card's status line and the model menu
-    const warning = L().providerWarningText(res), changed = L().listChangesText(res); // (what this fetch added / removed)
-    set({ pvMeta: { text: t("pv.loaded", { count: Number(res.modelCount) || 0, model: L().modelLabel(res.model && res.model.current, res.models) }) + (changed ? ` · ${changed}` : "") + (warning ? ` · ${warning}` : ""), level: "ok" } });
+    const warning = providerWarningText(res), changed = listChangesText(res); // (what this fetch added / removed)
+    set({ pvMeta: { text: t("pv.loaded", { count: Number(res.modelCount) || 0, model: modelLabel(res.model && res.model.current, res.models) }) + (changed ? ` · ${changed}` : "") + (warning ? ` · ${warning}` : ""), level: "ok" } });
     if (!wasReady && page.providerReady) set({ start: true });
     set({ refocus: "model" });
   } catch (err) {
@@ -85,7 +85,7 @@ export async function chooseModel(id: string): Promise<void> {
   if (info && info.hidden) {
     const ok = await page.confirmDanger({
       title: () => t("pv.hiddenTitle"),
-      body: () => [["", t("pv.hiddenConfirm", { model: L().modelLabel(id, get().provider.models) })]],
+      body: () => [["", t("pv.hiddenConfirm", { model: modelLabel(id, get().provider.models) })]],
       ok: () => t("pv.hiddenYes"),
       cancel: () => t("ctx.cancel"),
       plain: true, // not destructive: the primary button, not the red one
@@ -99,8 +99,8 @@ export async function chooseModel(id: string): Promise<void> {
     const res: any = await api("/api/provider/model", { method: "POST", body: JSON.stringify({ model: id }) });
     const p = get().provider;
     if (p && p.model) set({ provider: { ...p, model: { ...p.model, current: res.model, saved: res.model, savedMissing: false, source: "saved" } } });
-    const warning = L().providerWarningText(res), models = get().provider && get().provider.models;
-    set({ modelBusy: false, modelMsg: { text: t("pv.modelChanged", { model: L().modelLabel(res.model, models) }) + (warning ? ` (${warning})` : "") + (info && info.hidden ? ` · ${t("pv.hiddenWarn")}` : ""), kind: info && info.hidden ? "warn" : "ok" } });
+    const warning = providerWarningText(res), models = get().provider && get().provider.models;
+    set({ modelBusy: false, modelMsg: { text: t("pv.modelChanged", { model: modelLabel(res.model, models) }) + (warning ? ` (${warning})` : "") + (info && info.hidden ? ` · ${t("pv.hiddenWarn")}` : ""), kind: info && info.hidden ? "warn" : "ok" } });
     await page.refreshMe();
   } catch (err) {
     const p = get().provider;
