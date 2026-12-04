@@ -1,22 +1,23 @@
-// The menus' shared parts (Stage 5.5t, review F3): app.js menuKeys (↑ ↓ round, Home, End; Esc and Tab close with the
-// focus back), placeUnder (under the opener, above it without room, left or right edge on its, the 8 px margin) and
-// worktreeItem (the "Own git worktree" checkbox item), run on stand-ins; the project chooser, a session's ⋯, a project
-// header's ⋯ and the fork / resend menu use them, and no copy of the ring, the place or the item is left.
+// The menus' shared parts (Stage 5.5t, review F3): menuKeys (↑ ↓ round, Home, End; Esc and Tab close with the focus
+// back) and placeUnder (under the opener, above it without room, left or right edge on its, the 8 px margin): app.js's
+// until Stage 8.8e (D429), web/ui/menu-keys.ts since, run on stand-ins; the project chooser, a session's ⋯, a project
+// header's ⋯ and the fork / resend menu import them, and no copy of the ring or the place is left. (worktreeItem, the
+// "Own git worktree" item app.js kept for a vanilla menu nobody had any more, went with them: the fork menu's is JSX.)
 // Run: bun test tests/ui-menus.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { menuKeys, placeUnder } from "../web/ui/menu-keys.ts";
 import { ROOT } from "./helpers/env.ts";
-import { fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, fnBody, publicSource, uiSources } from "./helpers/source.ts";
+import { uiSources } from "./helpers/source.ts";
 
-const app = appSource();
-function helpers(env: { active?: unknown; innerWidth?: number; innerHeight?: number } = {}) {
-  const document = { activeElement: env.active ?? null };
-  const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-  const icon = (name: string) => { const n = fakeDoc.createElement("svg"); n.setAttribute("data-icon", name); return n; };
-  const t = (k: string) => `T(${k})`;
-  return new Function("document", "el", "icon", "t", "innerWidth", "innerHeight", `${["menuKeys", "placeUnder", "worktreeItem"].map((n) => `${fnBody(app, n)}\n}\n`).join("")}return { menuKeys, placeUnder, worktreeItem };`)(document, el, icon, t, env.innerWidth ?? 1000, env.innerHeight ?? 800);
+const g = globalThis as any;
+const saved = { document: g.document, innerWidth: g.innerWidth, innerHeight: g.innerHeight };
+afterEach(() => Object.assign(g, saved));
+/** The helpers with the window as given (the focused node, its size). */
+function helpers(env: { active?: unknown; innerWidth?: number; innerHeight?: number } = {}): any {
+  Object.assign(g, { document: { activeElement: env.active ?? null }, innerWidth: env.innerWidth ?? 1000, innerHeight: env.innerHeight ?? 800 });
+  return { menuKeys, placeUnder };
 }
 
 describe("menu helpers (Stage 5.5t)", () => {
@@ -52,23 +53,18 @@ describe("menu helpers (Stage 5.5t)", () => {
     helpers().placeUnder(m, r, "left", 300, 100);
     expect([m.style.left, m.style.top]).toEqual(["100px", "84px"]);
   });
-  test("worktreeItem: a menuitemcheckbox with its box, label and hint", () => {
-    const n = helpers().worktreeItem(true, "fork.worktree", "fork.worktreeHint");
-    expect([n.type, n.title, n.dataset.act, n.attrs]).toEqual(["button", "T(fork.worktreeHint)", "worktree", { role: "menuitemcheckbox", "aria-checked": "true" }]);
-    expect(ser(n)).toBe('<button role="menuitemcheckbox" aria-checked="true" class="wt-opt"><span class="wt-box"><svg data-icon="check"></svg></span><span>T(fork.worktree)</span></button>');
-    expect(helpers().worktreeItem(false, "a", "b").attrs["aria-checked"]).toBe("false");
-  });
 });
 
-test("the four menus use them, and no copy of the ring, the place or the item is left (Stage 5.5t)", () => {
-  // (Stage 8.5i) the project chooser is React (web/features/menus/ProjectMenu.tsx): the same lent menuKeys / placeUnder
-  expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('L().placeUnder?.(box, r, "left", w, h);');
-  // (Stage 8.5g) the session and project header menus are React (web/features/menus/MenuHost.tsx): the same helpers, lent
-  expect(publicSource("app.d/bridge.js")).toContain("menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),");
-  // (Stage 8.6i) the fork menu is React (web/features/fork/ForkMenu.tsx): the lent helpers too, its option in JSX
-  const fork = readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8");
-  for (const x of ['L().menuKeys?.(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus))', 'L().placeUnder?.(box, btn.getBoundingClientRect(), "left")', 'className="wt-opt" role="menuitemcheckbox"']) expect([x, fork.includes(x)]).toEqual([x, true]);
+test("the four menus import them, and no copy of the ring or the place is left (Stage 5.5t; web/ui/menu-keys.ts since 8.8e)", () => {
+  const src = (f: string) => readFileSync(join(ROOT, f), "utf8");
+  const imp = 'import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";';
+  // the project chooser (Stage 8.5i), the session and project header menus (8.5g), the fork menu (8.6i): React, importing them
+  const chooser = src("web/features/menus/ProjectMenu.tsx"), host = src("web/features/menus/MenuHost.tsx"), fork = src("web/features/fork/ForkMenu.tsx");
+  for (const [f, s] of [["ProjectMenu", chooser], ["MenuHost", host], ["ForkMenu", fork]] as const) expect([f, s.includes(imp), /L\(\)\.(menuKeys|placeUnder)/.test(s)]).toEqual([f, true, false]);
+  expect(chooser).toContain('placeUnder(box, r, "left", w, h);');
+  for (const x of ['menuKeys(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus))', 'placeUnder(box, btn.getBoundingClientRect(), "left")', 'className="wt-opt" role="menuitemcheckbox"']) expect([x, fork.includes(x)]).toEqual([x, true]);
+  // the page's scripts lend them no more and keep no copy
   const code = uiSources().filter((f) => f.name.endsWith(".js")).map((f) => f.src).join("\n");
   const count = (s: string) => code.split(s).length - 1;
-  expect([count("items[(n + items.length) % items.length].focus()"), count("Math.max(8, r.top - h - 4)"), count('el("button", "wt-opt")')]).toEqual([1, 1, 1]);
+  expect([count("items[(n + items.length) % items.length].focus()"), count("Math.max(8, r.top - h - 4)"), count('el("button", "wt-opt")'), count("menuKeys("), count("placeUnder(")]).toEqual([0, 0, 0, 0, 0]);
 });

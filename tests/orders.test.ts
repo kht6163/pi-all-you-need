@@ -18,7 +18,7 @@ const nums = (name: string) => table(name).used.map((u) => u.order);
 
 describe("bun run orders (Stage 5.1d)", () => {
   test("UI hooks: every App.on line and (Stage 8.5b) every React hook / entry line on a hub hook, with the numbers lib.js hookRegistry runs them by", () => {
-    const declared = declaredHooks(app);
+    const declared = declaredHooks();
     const h = loadLib().hookRegistry(declared);
     let lines = 0;
     for (const m of app.matchAll(HOOK_LINE)) { h.on(m[1], () => {}, Number(m[3])); lines++; }

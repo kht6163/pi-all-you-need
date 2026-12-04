@@ -22,3 +22,5 @@ export { prefsInit, setTheme, setShowThinking, setFoldActivity, setAppearance } 
 // (Stage 8.7i) a menu and the page's size (legacy().onViewportResize, followOpener)
 export { followOpener, onViewportResize } from "./viewport.ts";
 export { pageModels } from "./models.ts";
+// (Stage 8.8e, D429) the page's head: back stack, hub, SSE hub, api and the DOM helpers (app.js's first line takes them)
+export { pageHead } from "./page-head.ts";

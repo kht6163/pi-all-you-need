@@ -5,7 +5,7 @@
 // lines to the SSE hub's registry (Stage 8.5c, web/core/sse.ts; they touch nothing of the main view). Browser-less; tests/e2e.d/aux-streams.ts
 // streams a second session in Chrome.
 import { describe, expect, spyOn, test } from "bun:test";
-import { appSource, loadLib, overlayNames, overlayRegs } from "./helpers/source.ts";
+import { appSource, headSource, loadLib, overlayNames, overlayRegs } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
@@ -437,16 +437,19 @@ describe("auxStreamRegistry: a stream gone quiet (Stage 6.0f)", () => {
 
 describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the registry)", () => {
   const code = (s: string) => s.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).map((l) => l.replace(/ \/\/ .*$/, "")).join("\n");
-  const start = app.indexOf("\nApp.auxStream = (kind, spec) => hub.aux.auxStream(kind, spec);\n");
+  // (Stage 8.8e, D429) the page head (web/core/page-head.ts) wires them; app.js keeps the login form's overlay line
+  const head = headSource(), hs = head.indexOf("\n  App.auxStream = (kind: string, spec: unknown) => hub.aux.auxStream(kind, spec);\n"), he = head.indexOf("\n  const api = pageApi(");
+  const start = app.indexOf("window.PiaynLib.pageHead({");
   const end = app.indexOf("\n// Store-backed globals (Stage 8.5a"); // (the main view's variables follow: STORE_VARS, then `let busy = false, ...`)
 
   test("one line each to the hub's registry, after the hub and before the main view's variables; the browser wired in", () => {
-    expect(start).toBeGreaterThan(app.indexOf("\nconst hub = window.PiaynLib.sseHub({\n"));
+    expect(hs).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
+    expect(he).toBeGreaterThan(hs);
     expect(end).toBeGreaterThan(start);
-    expect(app).toContain('  probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"),');
-    const block = code(app.slice(start, end));
-    expect(block).toContain("App.openAux = (kind, id) => hub.aux.openAux(kind, id);");
-    expect(block).toContain("App.closeAux = (why, which) => hub.aux.closeAux(why, which);");
+    expect(app).toContain('probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"),');
+    const block = code(head.slice(hs, he));
+    expect(block).toContain("App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);");
+    expect(block).toContain("App.closeAux = (why: string, which?: unknown) => hub.aux.closeAux(why, which);");
     expect(block).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
     expect(block).toContain('addEventListener("online", () => hub.online());');
     // it never touches the main view: no drawing, no hooks, no main stream or list feed

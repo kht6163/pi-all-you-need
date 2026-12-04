@@ -9,7 +9,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, between, cssSource, fnBody, hookFns, hooks, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, uiSources, withLocale } from "./helpers/source.ts";
+import { appSource, headSource, between, cssSource, fnBody, hookFns, hooks, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, uiSources, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -111,7 +111,7 @@ describe("Settings > Extensions in the page", () => {
     const app = appSource();
     for (const h of ["projectRow", "projectChip", "pickerFoot"]) expect([h, hookFns(app, h)]).toEqual([h, []]);
     // (Stage 6.6r) and the three seams themselves: not in the hooks' list, emitted nowhere in the page
-    const declared: string[] = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
+    const declared: string[] = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!); // (the page head, Stage 8.8e)
     expect(["projectRow", "projectChip", "pickerFoot"].filter((h) => declared.includes(h) || sources.some((s) => s.src.includes(`emit("${h}"`)))).toEqual([]);
     expect(sseRegs(app).filter((r) => /^hm[A-Z]/.test(r.fn)).map((r) => r.fn)).toEqual([]);
     expect(["host-projects", "/sandbox`", "hostMode", "shield-off", "sp-sandbox", "hm-chip", "hm-pk-note"].filter((w) => sources.some((s) => !isDictionary(s.name) && s.src.includes(w)))).toEqual([]);

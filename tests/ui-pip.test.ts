@@ -11,7 +11,7 @@ import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, headSource, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -256,7 +256,7 @@ describe("the page", () => {
 
 
   test("the userCard hook: declared, run after each draw of a user row (queued too) with the row and its item", () => {
-    expect(app).toMatch(/hookRegistry\(\[[^\]]*"userCard"[^\]]*\]\)/);
+    expect(headSource()).toMatch(/hookRegistry\(\[[^\]]*"userCard"[^\]]*\]\)/); // (the page head, Stage 8.8e)
     // (Stage 8.6e / 8.6l: the log's user row is React; hostSlotDom runs the hub's handlers and React's parts in one order)
     expect(itemsSource()).toContain('useHostParts("userCard", item, () => [ref.current, item], () => ref.current);');
     expect(app).not.toContain('hostSlot("userCard"');

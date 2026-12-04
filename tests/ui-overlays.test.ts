@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { OVERLAY_LINE, appSource, fnBody, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays } from "./helpers/source.ts";
+import { OVERLAY_LINE, appSource, fnBody, headSource, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
@@ -99,10 +99,11 @@ describe("app.js registrations", () => {
   test("every App.overlay( is a one-line top-level registration, after App gets the registry; one order per occasion", () => {
     const all = app.split("\n").filter((l) => l.includes("App.overlay(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
     expect(overlayRegs(app).length).toBe(all.length); // none the parser would miss (indented, split over lines, ...)
-    const made = app.indexOf("\nObject.assign(App, window.PiaynLib.overlayRegistry());\n");
-    expect(made).toBeGreaterThan(app.indexOf("\nconst hub = window.PiaynLib.sseHub({\n"));
-    expect(app.search(OVERLAY_LINE)).toBeGreaterThan(made);
-    expect(app.split("overlayRegistry(").length).toBe(2);
+    // (Stage 8.8e, D429) the registry is the page head's (web/core/page-head.ts), made with App before app.js's first line
+    const head = headSource(), made = head.indexOf("\n  Object.assign(App, L.overlayRegistry());\n");
+    expect(made).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
+    expect(app.indexOf("window.PiaynLib.pageHead({")).toBeLessThan(app.search(OVERLAY_LINE));
+    expect([app.split("overlayRegistry(").length, head.split("overlayRegistry(").length]).toEqual([1, 2]);
     const orders: Record<string, number[]> = {};
     for (const r of overlayRegs(app)) for (const [o, n] of Object.entries(r.closeOn)) (orders[o] ??= []).push(n);
     for (const [o, list] of Object.entries(orders)) expect([o, new Set(list).size]).toEqual([o, list.length]); // the order never depends on where a line sits
@@ -118,7 +119,7 @@ describe("app.js registrations", () => {
       for (const o of overlayCloses(app, occasion).filter((x) => want.includes(x.name))) expect([occasion, o.name, o.close]).toEqual([occasion, o.name, CLOSES[o.name]!]);
     }
     // the occasions registered for are the ones some place closes, and the other way round (a typo closes nothing)
-    const code = app.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join("\n"); // (comments left out)
+    const code = `${app}\n${headSource()}`.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join("\n"); // (comments left out)
     const called = new Set([...code.matchAll(/App\.closeOverlays\("([^"]+)"\)/g)].map((m) => m[1]!));
     // (Stage 8.5j) the picker opens from React: its occasion is called there
     expect(readFileSync(join(ROOT, "web", "features", "picker", "store.ts"), "utf8")).toContain('legacy().closeOverlays?.("open:picker");');

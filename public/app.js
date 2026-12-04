@@ -1,23 +1,15 @@
 // piayn web UI: session list, chat with live tool calls over SSE. With --auth token: login (token -> HttpOnly cookie);
 // with the default --auth off the server answers /api/me directly and the login screen never shows.
 "use strict";
-const $ = (id) => document.getElementById(id);
-// UI texts: public/i18n.js (t(key, params), the active locale) with the dictionaries in public/i18n/*.js.
-const I18N = window.PiaynI18n;
-const t = I18N.t;
-const root = document.documentElement;
-// Back (a phone's back gesture or button, the browser's) closes the newest layer first - the drawer, a menu, a dialog,
-// the file viewer, the Changes view, the find bar, the folder picker - instead of leaving the session (Stage 2.5t,
-// public/lib.js layerStack). Each layer's open registers it, its close takes it off. Made here, before any close
-// function can run (closeMenu and setDrawer run while the script loads).
-const backStack = window.PiaynLib.layerStack({
-  state: () => history.state, href: () => location.href,
-  push: (st, url) => history.pushState(st, "", url), replace: (st, url) => history.replaceState(st, "", url), go: (n) => history.go(n),
-  defer: (f) => setTimeout(f, 0), later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id),
+// The page's head (Stage 8.8e, D429): web/core/page-head.ts (lib.js) makes the back stack (Back closes the newest layer,
+// popstate before hashchange), the hub App (hooks, overlays, slash commands, aux streams), the SSE hub and the helpers;
+// this script and app.d read them by their bare names. $: an element by id; I18N, t: public/i18n.js; root: <html>.
+// What it calls here (functions declared below) runs only once the page does.
+const { $, I18N, t, root, backStack, App, hub, api, loggedOut, el, icon, uuid, sheetOpener, focusBack } = window.PiaynLib.pageHead({
+  current: () => current, resume: (id) => DC.stream(id), render: (s) => render(s), setStatus: (key, working) => setStatus(key, working),
+  showLogin: () => showLogin(), probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"), setDrawer: (open) => setDrawer(open),
 });
-// popstate comes before hashchange: the layers above the entry landed on are closed before the route is read
-addEventListener("popstate", () => backStack.onPop());
-// Hooks (Stage 3.0i; lib.js hookRegistry): the hub functions emit, the features register next to their own code with
+// Hooks (Stage 3.0i; lib.js hookRegistry, made by web/core/page-head.ts): the hub functions emit, the features register next to their own code with
 // App.on(name, fn, order) at the top level, on one line (public/app.d fragments too; boot starts after them). Orders run
 // ascending, so where a registration sits in the file does not matter; today's are pinned by tests/hooks.test.ts, and a
 // new handler takes a free number between the ones it must follow and precede.
@@ -96,101 +88,10 @@ addEventListener("popstate", () => backStack.onPop());
 //   row once and shows it for them (web/features/pip: Send to PiP)
 // (Stage 6.0f's hook streamOpen, the page's streams as they opened, had one handler, app.d/stream-watch.js: the SSE hub
 // watches them since Stage 8.5c, D423)
-// The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
-const App = window.PiaynLib.hookRegistry([
-  "state",
-  "sessionOpen",
-  "relocalize",
-  "launcher",
-  "sessionMenu",
-  "headMenu",
-  "submit",
-  "sessionForget",
-  "sessionClose",
-  "toolCard",
-  "userCard",
-  "settingsTab",
-  "sessionRow",
-  "deleteConfirm",
-  "sessionFilter",
-  "sessionCreated",
-  "mentionItems",
-  "extCard",
-  "fileViewer",
-  "composeText",
-  "notAPage",
-  "quoteOffer",
-  "quoteStrips"
-]);
-// The page's streams (Stage 8.5c, D423; web/core/sse.ts sseHub): the open session's (hub.openSession), the list's own
-// feed (hub.syncList: open while the app shows and no session stream is), the aux streams; each watched (Stage 6.0f: a
-// stream gone quiet made again), the session's resting while the tab is hidden a minute (Stage 5.7f2). Server-sent
-// events' handlers (Stage 3.0r) are registered next to the feature's code with App.onSse("<event>", fn, { stream,
-// order }) at the top level, on one line; a stream takes its handlers when it opens. stream: "session", "list" or
-// "both"; order: ascending, the order an event's handlers run in. `events` and `listEvents` read the hub's two streams.
-const hub = window.PiaynLib.sseHub({
-  open: (url) => new EventSource(url),
-  now: () => Date.now(), later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id), hidden: () => document.hidden,
-  appHidden: () => $("app").hidden, current: () => current,
-  resume: (id) => DC.stream(id), // (Stage 4.5c: what this tab kept, so the stream starts with only what is new; web/core/device-cache.ts, called once a session opens)
-  state: (s) => render(s), down: () => setStatus("status.reconnecting", false),
-  authCheck: async () => { const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null); if (r && r.status === 401) showLogin(); },
-  probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"), // (all declared below; called only once a stream opened)
-});
-Object.defineProperty(window, "events", { get: () => hub.session });
-Object.defineProperty(window, "listEvents", { get: () => hub.list });
-App.onSse = (event, fn, opts) => hub.on(event, fn, opts);
-// Overlays (Stage 3.0s; lib.js overlayRegistry): a dialog, sheet, menu or the drawer registers once, next to its own
-// code, with App.overlay("<name>", { close, closeOn: { <occasion>: order, ... } }) at the top level, on one line; the
-// places that close several at once call App.closeOverlays("<occasion>"), which runs the closes of that occasion's
-// overlays by ascending order. Occasions today: "login" (showLogin: before the login form), "hashchange" (another
-// route), "settings" (showSettings), "open:<what>" (an opener: "open:menu", "open:overlay", "open:ctx-dialog",
-// "open:launcher", "open:picker", "open:settings"). Back and Esc stay with backStack (the newest layer only).
-Object.assign(App, window.PiaynLib.overlayRegistry());
-// (Stage 8.7j) each occasion is noted in the ui store first (ui.occasion: a React layer's useOccasion, web/core/layers.ts)
-{ const closeAll = App.closeOverlays, ui = window.PiaynLib.pageStores().ui; App.closeOverlays = (o) => { ui.setState({ occasion: { name: o, n: ui.getState().occasion.n + 1 } }); return closeAll(o); }; }
-// Slash command runners (Stage 3.2b; the page's registry: web/core/commands.ts since Stage 8.7c, the React parts import
-// command()): what "/<name>" does, registered once next to the command's code with App.command("<name>", (arg, sid) =>
-// ...) at the top level, its first line at column 0 (the body may go on); the command's entry (name, args, session; the
-// popup's list) is lib's registerCommand. web/features/composer/commands.ts runs App.commandRun(name). A name registered
-// twice throws; tests/ui-commands.test.ts pairs the runners with COMMANDS.
-Object.assign(App, window.PiaynLib.pageCommands());
-// Auxiliary session streams (Stage 3.3d, D96; lib.d/aux-streams.js auxStreamRegistry): a panel (PiP; later a subagent's
-// preview) streams another session next to the open one's stream and the list's feed. A feature declares its kind once,
-// next to its own code, with App.auxStream("<kind>", { state, open, down, closed, on }) at the top level, on one line,
-// and opens / closes with App.openAux(kind, id) -> handle / handle.close(). Its states go only to its own `state`: the
-// main view's drawing, the "state" hook and the SSE registry never see them (no session / list / both handler runs on
-// an aux stream). At most 2 per tab (HTTP/1.1 shares 6 connections per host across tabs; a third throws "aux_full");
-// parked while the tab is hidden for a minute, reopened when it shows. docs/aux-streams.md. (Stage 8.5c: the hub's.)
-App.auxStream = (kind, spec) => hub.aux.auxStream(kind, spec);
-App.openAux = (kind, id) => hub.aux.openAux(kind, id);
-App.closeAux = (why, which) => hub.aux.closeAux(why, which);
-App.auxList = () => hub.aux.auxList();
-document.addEventListener("visibilitychange", () => hub.visibility()); // (the session's rest, the watches, the aux streams)
-addEventListener("online", () => hub.online());
+// The list of hook names: web/core/page-head.ts (one name per line). The SSE hub (hub: App.onSse, window.events and
+// listEvents), the overlay registry (App.overlay, App.closeOverlays; each occasion noted in the ui store), the slash
+// commands (App.command) and the aux streams (App.auxStream, App.openAux, App.closeAux, App.auxList): page-head.ts too.
 App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)
-// The page's one-second clock (Stage 5.5s, D290; review F2, fe-perf §8): every part that says a time each second (the
-// working row, a subagent's and a workflow's card times, a limit's and the scheduled messages' countdowns, a !cmd's clock,
-// the background panel, the subagents board, the SSH question's seconds, PiP's model check) asks App.tick(fn) instead of
-// a setInterval of its own: fn runs at each whole second of this browser's clock while the tab shows, all of them in one
-// timer, and once at once when the tab shows again (a hidden tab is not ticked). It returns the stop, a function.
-const tickFns = new Set();
-let tickTimer = 0;
-function tickArm() {
-  clearTimeout(tickTimer);
-  tickTimer = tickFns.size && !document.hidden ? setTimeout(tickRun, 1000 - (Date.now() % 1000)) : 0;
-}
-function tickRun() {
-  tickTimer = 0;
-  for (const f of [...tickFns]) if (tickFns.has(f)) { try { f(); } catch (e) { queueMicrotask(() => { throw e; }); } } // (one that throws stops no other)
-  tickArm();
-}
-App.tick = (fn) => {
-  tickFns.add(fn);
-  if (!tickTimer) tickArm();
-  return () => { tickFns.delete(fn); if (!tickFns.size) tickArm(); };
-};
-document.addEventListener("visibilitychange", () => { if (!document.hidden && tickFns.size) tickRun(); else tickArm(); });
 // Store-backed globals (Stage 8.5a, D421; design 8.5 §2.2): the vanilla names below read and write a field of the page's
 // stores (lib.js made them before this script: web/core/stores.ts; the React parts subscribe to the same ones), not a
 // `let` of their own: window accessors, so the code here and in app.d reads and assigns them by their bare names as
@@ -387,29 +288,7 @@ App.on("sessionForget", (id) => COMPOSER.forgetPastes(id), 40);
 // answers: an old server without the field counts as configured). (Settings > Providers: web/features/providers since Stage 8.7h)
 let providerReady = true;
 
-// crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.
-// crypto.getRandomValues works everywhere, so build a v4 UUID from it.
-function uuid() {
-  if (window.isSecureContext && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  const b = crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-
-async function api(path, opts = {}) {
-  const res = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
-  if (res.status === 401) { showLogin(); throw new Error("unauthorized"); }
-  const body = await res.json().catch(() => ({}));
-  // code (+ params): stable error codes the UI shows in its own language; message: the server's (English) text
-  if (!res.ok) { const e = new Error(body.error || res.statusText); e.code = body.code; e.params = body.params; throw e; }
-  return body;
-}
-/** (Stage 5.5v, review F4) A request that met a sign-out: api's 401, with no code (the login form shows; nothing else is said). */
-function loggedOut(err) { return err.message === "unauthorized" && !err.code; }
-function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
-const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
+// (uuid, api, loggedOut, el, icon: web/core/page-head.ts since Stage 8.8e)
 // The composer's @ popup (Stage 8.7b: web/features/composer/mentions.ts): what the composer's keys call
 function closeMention() { bridgeCall("mentionClose"); }
 function updateMention() { bridgeCall("mentionUpdate"); }
@@ -423,87 +302,9 @@ const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.Piay
 
 // (the form controls — uiSeg, uiCheck, uiInput — are web/ui/controls.tsx's: their last vanilla user, Settings > Providers'
 // limits card, became React in Stage 8.7h)
-// ---- modal sheets (Stage 5.5o, review F1): what the sheets over the app share. The sheets are React's (web/core/sheet.tsx
-// Sheet; the last vanilla one, Usage, Stage 8.7f): kept here what they call through PiaynBridge.legacy — where the focus
-// was when one opens, and the focus back on close.
-/** A sheet opens: what closes for one closes (occasion "open:overlay"), and the drawer; returns where the focus was (its opener), or null. */
-function sheetOpener() {
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  return a && a !== document.body ? a : null;
-}
-/** The focus goes back to `n` (where a layer was opened from) if it can still take it: in the page, not inert, shown; true if it did. */
-function focusBack(n) {
-  if (!n || !n.isConnected || n.closest("[inert]") || !n.getClientRects().length) return false;
-  n.focus();
-  return true;
-}
-/** Tab and Shift+Tab step through `stops` in a ring, every press (a full view: the file viewer, Changes, a phone's sheet). */
-function cycleTab(e, stops) {
-  if (!stops.length) return;
-  const i = stops.indexOf(document.activeElement);
-  e.preventDefault();
-  stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
-}
-
-// ---- the focus across a redraw (Stage 5.5q, review F2; keepFocus's last user, the Usage dialog, is React's since Stage 8.7f)
-/** The focus on tool card `n`'s line (its summary) when it was lost: on the page's body, or on a node a redraw removed (PR comment, memory: their buttons drawn again or gone). */
-function lineFocus(n) {
-  const sm = n.isConnected && n.querySelector(":scope > summary");
-  if (sm && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) sm.focus();
-}
-
-// ---- message lines (Stage 5.5u, review F4)
-/**
- * A message line: `m` shows fn() (a function: a language switch draws it again; none: hidden and empty) with the
- * classes `base` and `kind` ("error", "warn", ...). `live`: a live region's text is set only when it changes (set
- * again, it is read again). The caller keeps {fn, kind} to draw it again.
- */
-function msgLine(m, fn, kind, base = "pv-meta", live = false) {
-  m.hidden = !fn;
-  const txt = fn ? fn() : "";
-  if (!live || m.textContent !== txt) m.textContent = txt;
-  m.className = `${base} ${kind || ""}`.trim();
-}
-/** A failed request's line as a function (a language switch draws it again): its code's text, else the `fallback` key's. */
-function errLine(err, fallback) {
-  return () => (err.code ? requestErrorText(err.code, err.message, err.params) : t(fallback));
-}
-
-// ---- menus (Stage 5.5t, review F3): what the project chooser, a session's ⋯, a project header's ⋯ and the fork / resend
-// menu share; each keeps its own opening, closing, outside click and overlay line
-/** A menu's keys: ↑ ↓ (round), Home, End among `items`; Esc (that goes no further: not the drawer's, not an Esc-Esc stop) and Tab close it with `close(true)` (the focus back on its button). */
-function menuKeys(e, items, close) {
-  const i = items.indexOf(document.activeElement);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
-  if (e.key === "ArrowDown") go(i + 1);
-  else if (e.key === "ArrowUp") go(i - 1);
-  else if (e.key === "Home") go(0);
-  else if (e.key === "End") go(items.length - 1);
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
-  else if (e.key === "Tab") { e.preventDefault(); close(true); }
-}
-/** Menu `m` (position:fixed, `w` x `h`) under the rectangle `r` of what opened it, above it when there is no room below, its `align` edge ("left" or "right") on r's, inside the window's 8 px margin. */
-function placeUnder(m, r, align, w = m.offsetWidth, h = m.offsetHeight) {
-  m.style.left = `${Math.max(8, Math.min(align === "right" ? r.right - w : r.left, innerWidth - w - 8))}px`;
-  let top = r.bottom + 4;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
-  m.style.top = `${top}px`;
-}
-/** A menu's "Own git worktree" item: a checkbox item (data-act "worktree"; its menu's click toggles it and keeps the menu open). */
-function worktreeItem(checked, label, hint) {
-  const wt = el("button", "wt-opt");
-  wt.type = "button";
-  wt.setAttribute("role", "menuitemcheckbox");
-  wt.setAttribute("aria-checked", String(checked));
-  wt.dataset.act = "worktree";
-  wt.title = t(hint);
-  const box = el("span", "wt-box");
-  box.append(icon("check"));
-  wt.append(box, el("span", "", t(label)));
-  return wt;
-}
+// ---- modal sheets (Stage 5.5o, review F1): sheetOpener and focusBack (what the React sheets call through
+// PiaynBridge.legacy) are web/core/page-head.ts's since Stage 8.8e. The menus' keys and place (menuKeys, placeUnder):
+// web/ui/menu-keys.ts, imported by the React menus.
 
 // ---- this browser's display choices (theme, thinking, keep activity folded, appearance): web/core/prefs.ts since Stage
 // 8.7i (lib.js: applied here, while this loads; Settings > General sets them)

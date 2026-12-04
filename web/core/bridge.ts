@@ -7,6 +7,7 @@ import { createElement, type ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { bridgeShell, legacy, type BridgeShell } from "./globals.ts";
+import { headMade } from "./page-head.ts";
 import { stores, type Stores } from "./store.ts";
 
 const islands = new Map<string, ComponentType<any>>();
@@ -79,16 +80,19 @@ export function unmount(el: Element): void {
   root.unmount();
 }
 
-/** A React feature's handler on a vanilla hub hook (App.on): the adapter goes when the host becomes React. */
+/**
+ * A React feature's handler on a page hub hook (App.on). (Stage 8.8e) The page's head (web/core/page-head.ts) when it
+ * is made; else (a component test) the stand-in page's legacy().on.
+ */
 export function hook(name: string, order: number, fn: (...a: any[]) => unknown): void {
-  const on = legacy().on;
+  const on = headMade()?.App.on ?? legacy().on;
   if (!on) throw new Error(`no vanilla hub for hook ${name}`);
   on(name, fn, order);
 }
 
 /** A React feature's handler on a vanilla SSE event (App.onSse; stream "both" | "session" | "list"), at its order. */
 export function sse(event: string, fn: (ev: { data: unknown }) => unknown, order: number, stream = "both"): void {
-  const on = legacy().onSse;
+  const on = headMade()?.App.onSse ?? legacy().onSse;
   if (!on) throw new Error(`no vanilla hub for SSE ${event}`);
   on(event, fn, { stream, order });
 }
@@ -98,7 +102,7 @@ export function sse(event: string, fn: (ev: { data: unknown }) => unknown, order
  * overlays of an occasion in `closeOn` ("login", "hashchange", "open:overlay", ...), at that occasion's order.
  */
 export function overlay(name: string, close: () => void, closeOn: Record<string, number>): void {
-  const reg = legacy().overlay as ((n: string, o: { close: () => void; closeOn: Record<string, number> }) => void) | undefined; // (app.js App.overlay)
+  const reg = (headMade()?.App.overlay ?? legacy().overlay) as ((n: string, o: { close: () => void; closeOn: Record<string, number> }) => void) | undefined; // (app.js App.overlay)
   if (!reg) throw new Error(`no vanilla hub for overlay ${name}`);
   reg(name, { close, closeOn });
 }

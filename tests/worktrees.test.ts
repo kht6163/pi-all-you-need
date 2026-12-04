@@ -115,7 +115,9 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST"/);
     expect(app).not.toContain("JSON.stringify({ projectId: pid })");
     // (Stage 8.5i) the chooser's "Own git worktree" checkbox item (a click toggles it, remembered, the menu stays): web/features/menus/ProjectMenu.tsx, tests/web-menus.test.tsx
-    for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(checked))']) expect(fnBody(app, "worktreeItem")).toContain(x); // (the fork menu's)
+    // (the fork menu's: JSX in web/features/fork/ForkMenu.tsx since Stage 8.6i; app.js's worktreeItem, unused, went in 8.8e)
+    expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('className="wt-opt" role="menuitemcheckbox"');
+    expect(app).not.toContain("function worktreeItem(");
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
     // (Stage 8.5g: the menu item only with a worktree and removeWorktree are web/features/menus', tests/web-menus.test.tsx)
     // (Stage 8.7j) the header's pill: web/core/topbar.ts (hidden with no session open; behaviour: tests/web-topbar.test.tsx)

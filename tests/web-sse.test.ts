@@ -11,7 +11,7 @@ import { sseHub } from "../web/core/sse.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, between, fnBody, hookFns, loadLib, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
+import { appSource, between, fnBody, headSource, hookFns, loadLib, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
@@ -349,21 +349,24 @@ function runAll(h: ReturnType<typeof page>) { for (const [id, t] of [...h.timers
 
 describe("app.js: the page's one hub", () => {
   test("made once at the head, after the registries' App; events and listEvents read its streams; App.onSse / auxStream / openAux are one line each", () => {
-    const made = app.indexOf("\nconst hub = window.PiaynLib.sseHub({\n");
-    expect(made).toBeGreaterThan(app.indexOf("const App = window.PiaynLib.hookRegistry("));
-    expect(made).toBeLessThan(app.indexOf("\n// Store-backed globals (Stage 8.5a")); // (the main view's variables: STORE_VARS, then lets)
-    expect(app.split("sseHub(").length).toBe(2);
-    expect(app).toContain('  open: (url) => new EventSource(url),\n'); // (a page that replaced window.EventSource gets its own)
-    expect(app).toContain("  resume: (id) => DC.stream(id),"); // (Stage 8.6b: the device cache, web/core/device-cache.ts)
-    expect(app).toContain('Object.defineProperty(window, "events", { get: () => hub.session });');
-    expect(app).toContain('Object.defineProperty(window, "listEvents", { get: () => hub.list });');
-    expect(app).toContain("App.onSse = (event, fn, opts) => hub.on(event, fn, opts);");
-    expect(app).toContain("App.auxStream = (kind, spec) => hub.aux.auxStream(kind, spec);");
-    expect(app).toContain("App.openAux = (kind, id) => hub.aux.openAux(kind, id);");
-    expect(app).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
-    expect(app).toContain('addEventListener("online", () => hub.online());');
+    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it, with App, before app.js's first line; behaviour:
+    // tests/web-page-head.test.ts
+    const head = headSource(), made = head.indexOf("\n  const hub = L.sseHub({\n");
+    expect(made).toBeGreaterThan(head.indexOf("\n  const App: any = L.hookRegistry(["));
+    expect(head.split("sseHub(").length).toBe(2);
+    expect(app.split("sseHub(").length).toBe(1);
+    expect(app.indexOf("window.PiaynLib.pageHead({")).toBeLessThan(app.indexOf("\n// Store-backed globals (Stage 8.5a")); // (the main view's variables: STORE_VARS, then lets)
+    expect(head).toContain("    open: (url: string) => new EventSource(url),\n"); // (a page that replaced window.EventSource gets its own)
+    expect(app).toContain("resume: (id) => DC.stream(id),"); // (Stage 8.6b: the device cache, web/core/device-cache.ts)
+    expect(head).toContain('Object.defineProperty(window, "events", { get: () => hub.session, configurable: true });');
+    expect(head).toContain('Object.defineProperty(window, "listEvents", { get: () => hub.list, configurable: true });');
+    expect(head).toContain("App.onSse = (event: string, fn: Function, opts: unknown) => hub.on(event, fn, opts);");
+    expect(head).toContain("App.auxStream = (kind: string, spec: unknown) => hub.aux.auxStream(kind, spec);");
+    expect(head).toContain("App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);");
+    expect(head).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
+    expect(head).toContain('addEventListener("online", () => hub.online());');
     // nothing else makes a stream or assigns the two names
-    expect(app.split("new EventSource(").length).toBe(2);
+    expect(app.split("new EventSource(").length).toBe(1);
     expect(app).not.toMatch(/\b(events|listEvents) = /);
     expect(app).not.toMatch(/\b(events|listEvents)\.addEventListener\(/);
     for (const gone of ["sseRegistry(", "attachSse", "streamWatch", "syncListFeed", "openStream", '"streamOpen"', "auxStreamRegistry("]) expect([gone, app.includes(gone)]).toEqual([gone, false]);

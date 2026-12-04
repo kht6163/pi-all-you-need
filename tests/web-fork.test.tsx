@@ -1,5 +1,5 @@
 // Fork and resend as React (Stage 8.6i; was app.d/fork.js, Stage 2.3e–f, 3.3o, 3.4a, 5.5t, 7.1b): web/features/fork in
-// happy-dom with a stand-in page (#app, #log with #forked) and fake vanilla helpers (api, notice, menuKeys, placeUnder).
+// happy-dom with a stand-in page (#app, #log with #forked) and fake vanilla helpers (api, notice; menuKeys and placeUnder: web/ui/menu-keys.ts, imported).
 // Moved here from the source checks of tests/fork.test.ts, resend.test.ts, ui-menus.test.ts, ui-back.test.ts,
 // ui-overlays.test.ts and unit-sessions.test.ts: the menu's two shapes (Fork from here / this model, Another model…, the
 // "Own git worktree" option starting as the new-session one), its keys through menuKeys, the toggle, aria-expanded on
@@ -42,12 +42,6 @@ const legacy: Record<string, unknown> = {
   closeOverlays: (o: string) => { page.occasions.push(o); },
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
   backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-  // app.js menuKeys (kept there): Esc closes with the focus back; ArrowDown moves on
-  menuKeys: (e: KeyboardEvent, items: HTMLElement[], close: (r: boolean) => void) => {
-    if (e.key === "Escape") { e.preventDefault(); close(true); return; }
-    if (e.key === "ArrowDown") { const i = items.indexOf(document.activeElement as HTMLElement); items[(i + 1) % items.length]!.focus(); }
-  },
-  placeUnder: (m: HTMLElement) => page.log.push(`place ${m.id}`),
   onViewportResize: () => {}, followOpener: () => {}, coarse: () => false,
   chipRef: () => page.chip,
   get modelRows() { return [{ provider: "p", id: "a", name: "A" }, { provider: "p", id: "b", name: "B" }, { provider: "q", id: "c" }]; },
@@ -98,7 +92,7 @@ describe("the menu", () => {
     expect(acts()).toEqual(["fork", "menu-sep", "worktree"]);
     const wt = menu().querySelector<HTMLElement>('[data-act="worktree"]')!;
     expect([wt.getAttribute("role"), wt.getAttribute("aria-checked"), wt.className, wt.title, wt.textContent]).toEqual(["menuitemcheckbox", "true", "wt-opt", tt("fork.worktreeHint"), tt("fork.worktree")]);
-    expect([document.activeElement === menu().querySelector('[data-act="fork"]'), $("fk").getAttribute("aria-expanded"), page.layers, page.occasions, page.log]).toEqual([true, "true", ["fork-menu"], ["open:overlay"], ["place fork-menu"]]);
+    expect([document.activeElement === menu().querySelector('[data-act="fork"]'), $("fk").getAttribute("aria-expanded"), page.layers, page.occasions, page.log, !!menu().style.top]).toEqual([true, "true", ["fork-menu"], ["open:overlay"], [], true]); // (placed: web/ui/menu-keys.ts placeUnder)
     await act(() => { provided.forkOpen!($("fk"), 12); });
     expect([menu().hidden, $("fk").getAttribute("aria-expanded"), document.activeElement === $("fk"), page.layers]).toEqual([true, "false", true, []]);
     // no session, or no entry: nothing

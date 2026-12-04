@@ -642,7 +642,7 @@ describe("registrations and app.js", () => {
     expect(app).toContain('App.on("sessionClose", () => DC.closed(), 187);');
     expect(overlayRegs(app).find((o) => o.name === "device-cache")).toMatchObject({ close: "() => DC.signedOut()", closeOn: { login: 87 } });
     expect(sseRegs(app).find((r) => r.fn === "() => { DC.ctx(); }")).toMatchObject({ event: "open", stream: "both", order: 137 });
-    expect(app).toContain("  resume: (id) => DC.stream(id),");
+    expect(app).toContain("resume: (id) => DC.stream(id),"); // (the page head's env, Stage 8.8e)
     expect(app).toContain('addEventListener("pagehide", () => DC.flushAll(true));');
     expect(app).toContain('document.addEventListener("visibilitychange", () => { if (document.hidden) DC.flushAll(true); });');
     expect(hookFns(app, "sessionStream")).toEqual([]);
@@ -654,7 +654,7 @@ describe("registrations and app.js", () => {
     expect(r.indexOf("if (cached) return;")).toBeLessThan(r.indexOf('App.emit("state", state);'));
     // only the device cache's paint draws a cached view; the stream's states render as before, through its take
     // (Stage 8.5c: the SSE hub's openSession takes them, tests/web-sse.test.ts)
-    expect(app).toContain("  state: (s) => render(s),");
+    expect(app).toContain("render: (s) => render(s),"); // (the page head's env: the hub's state, Stage 8.8e)
     expect([...app.matchAll(/render\([^()]*, true\)/g)].map((m) => m[0])).toEqual(["render(state, true)"]);
   });
 });

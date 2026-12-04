@@ -2,7 +2,7 @@
 // 3.3e, 4.1f, 7.1b): drawn from web/core/menus.ts's store. Each is a portal into the element that held it in index.html
 // (#session-menu in #app: inert behind a modal; #project-head-menu in #sidebar: inert while the phone drawer is closed),
 // always in the page (hidden while closed: the e2e and the CSS find it by its id). Arrow keys / Home / End move among the
-// shown entries, Esc and Tab close it with the focus back on its opener (app.js menuKeys, kept for the other menus); a
+// shown entries, Esc and Tab close it with the focus back on its opener (web/ui/menu-keys.ts menuKeys); a
 // pointer down outside closes it; a list scroll and a resize close it, or on a touch screen move it to its opener again
 // (app.js followOpener, onViewportResize: D378). While open it is a back-stack layer ("session-menu", "head-menu").
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
@@ -13,11 +13,10 @@ import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { close, isHidden, menuStore, openMenu, type MenuKind, type OpenMenu } from "../../core/menus.ts";
 import { useStore } from "../../core/store.ts";
+import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { ProjectMenu } from "./ProjectMenu.tsx";
 
 type Lent = {
-  menuKeys?: (e: Event, items: HTMLElement[], close: (refocus: boolean) => void) => void;
-  placeUnder?: (m: HTMLElement, r: DOMRect, align: string, w?: number, h?: number) => void;
   followOpener?: (btn: Element | null, place: () => void, close: () => void) => void;
   onViewportResize?: (fn: () => void, keyboard?: () => void) => void;
   coarse?: () => boolean;
@@ -38,7 +37,7 @@ const shownItems = (box: HTMLElement): HTMLElement[] => [...box.querySelectorAll
  */
 function place(box: HTMLElement, m: OpenMenu): void {
   const w = box.offsetWidth, h = box.offsetHeight, btn = m.button;
-  if (!m.at) { if (btn) L().placeUnder?.(box, btn.getBoundingClientRect(), "right", w, h); return; }
+  if (!m.at) { if (btn) placeUnder(box, btn.getBoundingClientRect(), "right", w, h); return; }
   if (btn) { const r = btn.getBoundingClientRect(); atBtn = { x: r.left, y: r.top }; }
   box.style.left = `${Math.max(8, Math.min(m.at.x + w + 8 > innerWidth ? m.at.x - w : m.at.x, innerWidth - w - 8))}px`;
   box.style.top = `${Math.max(8, Math.min(m.at.y + h + 8 > innerHeight ? m.at.y - h : m.at.y, innerHeight - h - 8))}px`;
@@ -78,7 +77,7 @@ function Box({ kind, label, target }: { kind: MenuKind; label: string; target: E
   }, [m]);
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const box = ref.current;
-    if (box) L().menuKeys?.(e.nativeEvent, shownItems(box), (refocus) => close(refocus));
+    if (box) menuKeys(e.nativeEvent, shownItems(box), (refocus) => close(refocus));
   };
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const b = (e.target as Element).closest<HTMLElement>("button[data-act]");

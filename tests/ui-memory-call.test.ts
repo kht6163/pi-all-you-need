@@ -7,7 +7,7 @@
 // Run: bun test tests/ui-memory-call.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, fnBody, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, fnBody, headSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -90,7 +90,7 @@ describe("lib.d/memory.js (Stage 3.2f)", () => {
 describe("the toolCard hook and the part under the call", () => {
   const app = appSource();
   test("app.js: toolCard is declared and fillTool emits it last (after the output and the full-output button)", () => {
-    const names = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
+    const names = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!); // (the page head, Stage 8.8e)
     expect(names).toContain("toolCard");
     // (Stage 8.6e) the tool card is React: its parts run after each draw of the card, on the card and its body
     // (web/features/transcript/items.tsx; tests/web-items.test.tsx "toolCard")

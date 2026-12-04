@@ -6,7 +6,7 @@
 // menus, submit), Stage 3.0p the session's end (sessionForget, sessionClose); the login form's overlaysClose (3.0p) became
 // the overlay registry's "login" occasion in Stage 3.0s (tests/ui-overlays.test.ts).
 import { describe, expect, test } from "bun:test";
-import { HOOK_LINE, appSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, webEntries } from "./helpers/source.ts";
+import { HOOK_LINE, appSource, headSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, webEntries } from "./helpers/source.ts";
 
 const { hookRegistry } = loadLib();
 const app = appSource();
@@ -72,8 +72,7 @@ describe("hookRegistry", () => {
 
 describe("app.js registrations", () => {
   test("every App.on( is a one-line top-level registration of a declared hook; one order per handler", () => {
-    const names = /hookRegistry\((\[[^\]]*\])\)/.exec(app)!;
-    const declared: string[] = JSON.parse(names[1]);
+    const declared: string[] = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!); // (the page head, Stage 8.8e)
     const all = app.split("\n").filter((l) => l.includes("App.on(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
     const parsed = [...app.matchAll(HOOK_LINE)];
     expect(parsed.length).toBe(all.length); // none the parser would miss (indented, split over lines, ...)
@@ -241,7 +240,7 @@ describe("app.js registrations", () => {
       quoteOffer: ["", "row", "row, passage"], // (Stage 5.0u)
       quoteStrips: ["", "row", "row, sid", "row, sid, count"], // (Stage 5.6n)
     };
-    const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
+    const declared = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());
     for (const hook of Object.keys(ok)) {
       for (const fn of hookFns(app, hook).filter((f) => /^\w+$/.test(f))) expect([hook, fn, ok[hook]!.includes(params(fn))]).toEqual([hook, fn, true]);
@@ -249,9 +248,10 @@ describe("app.js registrations", () => {
   });
 
   test("App is made before any top-level code that registers (the hooks' list is declared once)", () => {
-    const made = app.indexOf("const App = window.PiaynLib.hookRegistry(");
+    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it; app.js's first line takes it
+    const made = app.indexOf("const { $, I18N, t, root, backStack, App,");
     expect(made).toBeGreaterThan(0);
     expect(app.search(HOOK_LINE)).toBeGreaterThan(made);
-    expect(app.split("hookRegistry(").length).toBe(2);
+    expect([app.split("hookRegistry(").length, headSource().split("hookRegistry(").length]).toEqual([1, 2]);
   });
 });

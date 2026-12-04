@@ -1,0 +1,131 @@
+// The page's head (Stage 8.8e, D429): web/core/page-head.ts pageHead, what app.js's first line takes (the back stack,
+// the hub App with its hooks, overlays, commands and aux streams, the SSE hub, api and the DOM helpers), run in
+// happy-dom on the page's lib (window.PiaynLib) with a recording page. The bridge's hook / sse / overlay register on
+// the head when the page made one. Replaces the app.js source checks of ui-sheets (sheetOpener), ui-tick (App.tick,
+// which nothing called, is gone) and the parts of web-sse / ui-aux-streams / ui-back that read app.js's head lines.
+// Run: bun test tests/web-page-head.test.ts
+import { afterAll, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+await webEnv();
+const H = await import("../web/core/page-head.ts");
+const B = await import("../web/core/bridge.ts");
+const { pageCommands } = await import("../web/core/commands.ts");
+const { pageStores } = await import("../web/core/stores.ts");
+const { declaredHooks } = await import("./helpers/orders.ts");
+const g = globalThis as any;
+
+const log: unknown[][] = [];
+const env = {
+  current: () => "s1", resume: (id: string) => { log.push(["resume", id]); return null; }, render: (s: unknown) => log.push(["render", s]),
+  setStatus: (k: string, w: boolean) => log.push(["status", k, w]), showLogin: () => log.push(["login"]),
+  probe: async (id: string) => { log.push(["probe", id]); return "ok"; }, setDrawer: (open: boolean) => log.push(["drawer", open]),
+};
+H.resetPageHead();
+const head = H.pageHead(env);
+afterAll(() => { H.resetPageHead(); delete g.events; delete g.listEvents; });
+
+describe("pageHead", () => {
+  test("one per page: a second call returns it, headMade sees it; the names app.js takes are all there", () => {
+    expect(H.pageHead({ ...env, current: () => "other" })).toBe(head);
+    expect(H.headMade()).toBe(head);
+    expect(Object.keys(head).sort()).toEqual(["$", "App", "I18N", "api", "backStack", "el", "focusBack", "hub", "icon", "loggedOut", "root", "sheetOpener", "t", "uuid"].sort());
+    expect([head.I18N, head.t, head.root]).toEqual([g.PiaynI18n, g.PiaynI18n.t, document.documentElement]);
+    expect(["open", "close", "has", "onPop"].every((k) => typeof head.backStack[k] === "function")).toBe(true);
+  });
+
+  test("App: the declared hooks run in order, an unknown hook throws; App.tick is gone", () => {
+    const names = declaredHooks();
+    expect(names.length).toBe(23);
+    const seen: string[] = [];
+    head.App.on("sessionCreated", () => seen.push("b"), 20);
+    head.App.on("sessionCreated", () => seen.push("a"), 10);
+    head.App.emit("sessionCreated", "x");
+    expect(seen).toEqual(["a", "b"]);
+    expect(() => head.App.on("noSuchHook", () => {}, 1)).toThrow();
+    expect(head.App.tick).toBeUndefined();
+  });
+
+  test("overlays: an occasion is noted in the ui store, then its overlays close by order; App.command is the page's registry", () => {
+    const closed: string[] = [];
+    head.App.overlay("t-two", { close: () => closed.push("two"), closeOn: { "open:t": 20 } });
+    head.App.overlay("t-one", { close: () => closed.push("one"), closeOn: { "open:t": 10 } });
+    const n = pageStores().ui.getState().occasion.n;
+    head.App.closeOverlays("open:t");
+    expect([closed, pageStores().ui.getState().occasion]).toEqual([["one", "two"], { name: "open:t", n: n + 1 }]);
+    expect(head.App.command).toBe(pageCommands().command);
+  });
+
+  test("the SSE hub: App.onSse fills its table, window.events / listEvents read its streams, aux streams through App", () => {
+    head.App.onSse("t-ev", () => {}, { stream: "session", order: 999 });
+    expect(head.hub.handlers("session").some((h: { event: string }) => h.event === "t-ev")).toBe(true);
+    expect(head.hub.handlers("list").some((h: { event: string }) => h.event === "t-ev")).toBe(false);
+    expect([g.events, g.listEvents]).toEqual([head.hub.session, head.hub.list]);
+    expect(head.App.auxList()).toEqual([]);
+    expect(["auxStream", "openAux", "closeAux"].every((k) => typeof head.App[k] === "function")).toBe(true);
+  });
+
+  test("the bridge's hook / sse / overlay register on the head (no stand-in legacy needed)", () => {
+    const was = g.PiaynBridge;
+    g.PiaynBridge = undefined;
+    try {
+      const seen: string[] = [];
+      B.hook("sessionCreated", 15, () => seen.push("bridge"));
+      head.App.emit("sessionCreated", "y");
+      expect(seen).toEqual(["bridge"]);
+      B.sse("t-bridge", () => {}, 998, "list");
+      expect(head.hub.handlers("list").some((h: { event: string }) => h.event === "t-bridge")).toBe(true);
+      const closed: string[] = [];
+      B.overlay("t-bridge", () => closed.push("x"), { "open:b": 5 });
+      head.App.closeOverlays("open:b");
+      expect(closed).toEqual(["x"]);
+    } finally { g.PiaynBridge = was; }
+  });
+
+  test("api: the JSON; a 401 shows the login and throws unauthorized; a failure carries the server's code; a body that is not JSON is {}", async () => {
+    const fetch0 = g.fetch;
+    const answers: Record<string, Response> = {
+      "/ok": new Response(JSON.stringify({ a: 1 }), { status: 200 }),
+      "/401": new Response("", { status: 401 }),
+      "/bad": new Response(JSON.stringify({ error: "nope", code: "x_y", params: { n: 2 } }), { status: 400 }),
+      "/text": new Response("not json", { status: 200 }),
+    };
+    const sent: [string, RequestInit][] = [];
+    g.fetch = async (p: string, init: RequestInit) => { sent.push([p, init]); return answers[p]!; };
+    try {
+      log.length = 0;
+      expect(await head.api("/ok", { method: "POST" })).toEqual({ a: 1 });
+      expect(sent[0]![1]).toEqual({ credentials: "same-origin", headers: { "content-type": "application/json" }, method: "POST" });
+      const e401 = await head.api("/401").catch((e: Error) => e);
+      expect([e401.message, head.loggedOut(e401), log]).toEqual(["unauthorized", true, [["login"]]]);
+      const bad = await head.api("/bad").catch((e: any) => e);
+      expect([bad.message, bad.code, bad.params, head.loggedOut(bad)]).toEqual(["nope", "x_y", { n: 2 }, false]);
+      expect(await head.api("/text")).toEqual({});
+    } finally { g.fetch = fetch0; }
+  });
+
+  test("sheetOpener: the open:overlay overlays close, then the drawer when it is open; the opener is where the focus was, never the body", () => {
+    const closed: string[] = [];
+    head.App.overlay("t-sheet", { close: () => closed.push("menu"), closeOn: { "open:overlay": 999 } });
+    document.body.innerHTML = `<button id="b">b</button>`;
+    const b = document.getElementById("b") as HTMLButtonElement;
+    b.focus();
+    log.length = 0;
+    document.body.classList.add("drawer-open");
+    expect(head.sheetOpener()).toBe(b);
+    expect([closed, log]).toEqual([["menu"], [["drawer", false]]]);
+    document.body.classList.remove("drawer-open");
+    b.blur();
+    log.length = 0;
+    expect(head.sheetOpener()).toBe(null);
+    expect(log).toEqual([]);
+  });
+
+  test("el, icon, uuid", () => {
+    const n = head.el("span", "c", "x");
+    expect([n.tagName, n.className, n.textContent]).toEqual(["SPAN", "c", "x"]);
+    expect([head.el("i").className, head.el("i").textContent]).toEqual(["", ""]);
+    expect(head.icon("check").outerHTML).toContain("#i-check");
+    expect(head.uuid()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+});

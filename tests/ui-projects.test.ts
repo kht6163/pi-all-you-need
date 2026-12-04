@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -211,7 +211,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     // (showLogin closes the "login" occasion's overlays before it shows the form, Stage 3.0s)
     expect(missingFrom(overlayNames(app, "login"), ["project-menu"])).toEqual([]);
     // (Stage 8.5i: the chooser is web/features/menus/ProjectMenu.tsx, its overlay there: tests/web-menus.test.tsx)
-    expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
+    expect(headSource()).toContain('addEventListener("popstate", () => backStack.onPop());'); // (the page head, Stage 8.8e)
     expect(app).not.toContain("pickerPopWait");
     expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/); // (the picker first: Stage 3.0s)
   });
@@ -263,7 +263,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     // (Stage 8.5g) the menu itself (toggles, Esc / Tab return the focus, aria-expanded, aria-disabled entries, run after
     // closing; one menu at a time): web/features/menus, tests/web-menus.test.tsx
     expect(fnBody(app, "openHeadMenu")).toContain('menuCall("menuOpen", "head", p, btn);');
-    expect(fnBody(app, "menuKeys")).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); close\(true\); \}/);
+    expect(fnBody(readFileSync(join(ROOT, "web/ui/menu-keys.ts"), "utf8"), "menuKeys")).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); close\(true\); \}/);
   });
 
   test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {

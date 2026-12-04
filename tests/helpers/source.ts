@@ -67,6 +67,8 @@ export function withLocale<T>(loc: string, f: () => T): T {
   } finally { I18N.setLocale(prev, { persist: false }); }
 }
 export const appSource = () => publicSource("app.js");
+/** (Stage 8.8e, D429) The page's head, app.js's first names (the hook list, the hub, the back stack, api): web/core/page-head.ts. */
+export const headSource = () => readFileSync(join(ROOT, "web/core/page-head.ts"), "utf8");
 export const libSource = () => publicSource("lib.js");
 export const cssSource = () => publicSource("app.css");
 /** public/index.html as written (placeholders not filled). */
@@ -152,15 +154,6 @@ export function fnBody(src: string, name: string): string {
 }
 
 /** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q lineFocus; 5.5u msgLine, errLine; 5.5v loggedOut), in the order they are defined (sheetFrame, sheetShow, sheetHide, trapTab and keepFocus went with the last vanilla sheet, Stage 8.7f). */
-export const UI_HELPERS = ["sheetOpener", "focusBack", "cycleTab", "lineFocus", "msgLine", "errLine", "loggedOut"];
-/**
- * (Stage 5.5o) app.js's shared UI helpers (UI_HELPERS) as source, for a harness that runs a fragment's code calling
- * them: put it before that code, with what they use in scope (el, App, setDrawer, backStack, $, syncInert, document, CSS).
- */
-export function uiHelperSource(src: string = appSource()): string {
-  return UI_HELPERS.map((n) => `${fnBody(src, n)}\n}\n`).join("");
-}
-
 /** The text from the first `start` up to the next `end` (not included). Throws when `start` or that `end` is missing. */
 export function between(src: string, start: string, end = "\n}\n"): string {
   const i = src.indexOf(start);

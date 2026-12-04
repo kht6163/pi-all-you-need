@@ -2,7 +2,7 @@
 // closeMenu / closeRowMenu / keepRowMenu / placeMenu / followMenus and archive / exportSession / removeSession /
 // removeWorktree, Stage 2.2f-4.1k, 7.1b): web/core/menus.ts (the store, open, close, closeRow, keepRow, setHidden) and
 // web/features/menus (the host, the actions, their entries) in happy-dom on the vanilla hub's own registry (lib
-// hookRegistry) and app.js's own menuKeys / placeUnder (their source, as tests/ui-menus.test.ts runs them).
+// hookRegistry) and the menus' own menuKeys / placeUnder (web/ui/menu-keys.ts since Stage 8.8e, imported).
 // Moved here: the fnBody / source checks of tests/hooks.test.ts (fillMenu, the click's close-then-run), ui-archive
 // (archive's Undo notice and timer, delete's confirmation before the POST), ui-back (the two layers), ui-projects (the
 // head menu's toggle, aria-expanded, aria-disabled, Esc), session-ctx (the point kept on screen, never a toggle),
@@ -10,7 +10,6 @@
 // Chrome: tests/e2e.d/core-menus.ts, tests/e2e.test.ts's session menu, project header menu and fragment menu steps.
 // Run: bun test tests/web-menus.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { appSource, fnBody } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -32,8 +31,6 @@ newRow.innerHTML = `<button id="new"></button><button id="new-pick" aria-expande
 side.append(newRow, nav);
 document.body.append(app, side);
 
-const src = appSource();
-const { menuKeys, placeUnder } = new Function("document", `${["menuKeys", "placeUnder"].map((n) => `${fnBody(src, n)}\n}\n`).join("")}return { menuKeys, placeUnder };`)(document);
 
 const page = {
   layers: [] as string[],
@@ -57,7 +54,6 @@ g.PiaynBridge = {
     overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
     closeOverlays: (occasion: string) => { page.occasions.push(occasion); for (const [, [close, on]] of page.overlays) if (on[occasion] !== undefined) close(); },
     backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-    menuKeys, placeUnder,
     followOpener: (_b: unknown, place: () => void) => place(),
     onViewportResize: () => {},
     coarse: () => false,

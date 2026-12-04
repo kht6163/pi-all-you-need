@@ -1,8 +1,8 @@
 // #fork-menu (Stage 8.6i; was index.html's element and app.d/fork.js, Stage 2.3e–f, 3.3o, 3.4a, 7.1b): a portal into
 // #app (outside the sidebar: a closed phone drawer or a collapsed sidebar would hide it; inert behind a modal), always
 // in the page (hidden while closed: the e2e and the CSS find it by its id). position:fixed under its button, inside the
-// viewport (app.js placeUnder). Keys and closing rules as the session menu: arrows / Home / End among the items, Esc
-// and Tab close it with the focus back on its button (app.js menuKeys; Esc consumed: no Esc-Esc stop), a pointer down
+// viewport (web/ui/menu-keys.ts placeUnder). Keys and closing rules as the session menu: arrows / Home / End among the items, Esc
+// and Tab close it with the focus back on its button (web/ui/menu-keys.ts menuKeys; Esc consumed: no Esc-Esc stop), a pointer down
 // outside closes it, the log's scroll and a resize close it, or on a touch screen move it to its button again (app.js
 // followOpener, onViewportResize: D378). While open it is a back-stack layer ("fork-menu").
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
@@ -11,13 +11,12 @@ import { legacy, pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
+import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { closeForkMenu, expandModels, openNow, toggleWorktree } from "./menu.ts";
 import { forkMenu, type ForkMenuState } from "./store.ts";
 
 type Model = { provider: string; id: string; name?: string };
 type Lent = {
-  menuKeys?: (e: Event, items: HTMLElement[], close: (refocus: boolean) => void) => void;
-  placeUnder?: (m: HTMLElement, r: DOMRect, align: string, w?: number, h?: number) => void;
   followOpener?: (btn: Element | null, place: () => void, close: () => void) => void;
   onViewportResize?: (fn: () => void, keyboard?: () => void) => void;
   coarse?: () => boolean;
@@ -30,7 +29,7 @@ const lib = () => pageLib() as { modelKey: (p: string, id: string) => string; mo
 const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
 
 const items = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
-const place = (box: HTMLElement, btn: Element | null) => { if (btn) L().placeUnder?.(box, btn.getBoundingClientRect(), "left"); };
+const place = (box: HTMLElement, btn: Element | null) => { if (btn) placeUnder(box, btn.getBoundingClientRect(), "left"); };
 
 /** The configured models other than the session's: favorites (Stage 2.5s) first, the server's order otherwise. */
 function otherModels(): Model[] {
@@ -103,7 +102,7 @@ function Box({ target }: { target: Element }): ReactNode {
   }, [m]);
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const box = ref.current;
-    if (box) L().menuKeys?.(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus));
+    if (box) menuKeys(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus));
   };
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const b = (e.target as Element).closest<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]'), cur = openNow();

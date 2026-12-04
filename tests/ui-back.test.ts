@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
-import { appSource, fnBody, htmlSource, loadLib, missingFrom, overlayNames } from "./helpers/source.ts";
+import { appSource, fnBody, headSource, htmlSource, loadLib, missingFrom, overlayNames } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -213,12 +213,14 @@ describe("app.js wiring", () => {
   const app = appSource();
 
   test("one stack, made before any close function runs; popstate goes to it", () => {
-    const made = app.indexOf("const backStack = window.PiaynLib.layerStack({");
+    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it: app.js's first line takes it
+    const head = headSource(), made = app.indexOf("const { $, I18N, t, root, backStack, App,");
     expect(made).toBeGreaterThan(-1);
     expect(made).toBeLessThan(app.indexOf("function setDrawer(")); // (the drawer itself: web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
-    expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
-    expect(app.match(/addEventListener\("popstate"/g)!.length).toBe(1);
-    expect(app).toContain("go: (n) => history.go(n)");
+    expect(head.indexOf("const backStack = L.layerStack({")).toBeLessThan(head.indexOf("const App: any = L.hookRegistry(["));
+    expect(head).toContain('addEventListener("popstate", () => backStack.onPop());');
+    expect(`${app}\n${head}`.match(/addEventListener\("popstate"/g)!.length).toBe(1);
+    expect(head).toContain("go: (n: number) => history.go(n)");
     expect(app).not.toContain("pickerPopWait");
   });
 
@@ -255,7 +257,8 @@ describe("app.js wiring", () => {
     expect(app).toContain("else if (r === \"missing\" && current) syncHash(); // no such session");
     // every route write after the load goes through syncHash (whenIdle) or openSettings (pushed only while idle): one
     // made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
-    expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // the stack's push and replace, the load's
+    expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(1); // the load's
+    expect(headSource().match(/history\.(replaceState|pushState)\(/g)!.length).toBe(2); // the stack's push and replace (the page head)
     expect(frame.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // syncHash, openSettings (2)
     expect(fnBody(frame, "selectTab")).toContain("syncHash();");
     expect(fnBody(app, "refreshSessions")).not.toContain("history.");

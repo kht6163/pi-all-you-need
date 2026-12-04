@@ -76,9 +76,8 @@ window.PiaynBridge = (() => {
     onViewportResize: (fn, keyboard) => window.PiaynLib.onViewportResize(fn, keyboard), uuid: () => uuid(),
     // (Stage 8.3f, 8.3l) the Files tile and the design canvas: a person's open and close recorded for the session's panels (app.d/panels.js)
     pnlNote: (sid, k, v) => bridgeCall("pnlNote", sid, k, v), // (web/features/panels since Stage 8.6b)
-    // (Stage 8.5g) the session and project header menus (web/features/menus): app.js's menu helpers (kept: the project
-    // chooser, the fork and model menus use them), the notice's action, a removed worktree's cache, the login form
-    menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),
+    // (Stage 8.5g) the session and project header menus (web/features/menus): a menu next to its opener, the page's size
+    // (their keys and place: web/ui/menu-keys.ts since Stage 8.8e), the notice's action, a removed worktree's cache, the login form
     followOpener: (btn, place, close) => window.PiaynLib.followOpener(btn, place, close), coarse: () => coarse.matches,
     // (Stage 8.5h) the launcher's entries and its close (web/features/launcher); the open session's row from the lists
     // this tab has (a stand-in when it is in none)

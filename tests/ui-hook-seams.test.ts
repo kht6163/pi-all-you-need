@@ -5,12 +5,12 @@
 // handler, and check that each emits with the documented arguments at the documented place, and that without a handler
 // nothing changes (the delete confirmation opens at once, with its one line).
 import { describe, expect, test } from "bun:test";
-import { appSource, fnBody, loadLib } from "./helpers/source.ts";
+import { appSource, fnBody, headSource, loadLib } from "./helpers/source.ts"; // (the hook list: the page head, web/core/page-head.ts, Stage 8.8e)
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 
 const app = appSource();
 const { hookRegistry } = loadLib();
-const declared: string[] = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
+const declared: string[] = JSON.parse(/const App: any = L\.hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!);
 const makeApp = () => hookRegistry(declared);
 /** Runs app.js's functions `names` in a scope holding `env` (as parameters) and `lets` (declared with let); returns `ret`. */
 function load(names: string[], env: Record<string, unknown>, ret: string, lets = "") {
@@ -22,7 +22,7 @@ const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls
 
 describe("the hook list (Stage 3.4b)", () => {
   test("one name per line, the three seams declared", () => {
-    const list = /const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!;
+    const list = /const App: any = L\.hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!;
     const lines = list.split("\n").slice(1, -1);
     expect(lines.length).toBe(declared.length);
     for (const l of lines) expect(l).toMatch(/^ {2}"\w+",?$/);

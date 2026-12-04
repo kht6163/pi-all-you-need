@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { COMMAND_LINE, appSource, commandRegs, commandRunner, cssSource, htmlSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { COMMAND_LINE, appSource, headSource, commandRegs, commandRunner, cssSource, htmlSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -198,9 +198,10 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     const all = app.split("\n").filter((l) => l.includes("App.command(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
     const regs = commandRegs(app);
     expect(regs.length).toBe(all.length);
-    const made = app.indexOf("\nObject.assign(App, window.PiaynLib.pageCommands());\n");
-    expect(made).toBeGreaterThan(app.indexOf("\nObject.assign(App, window.PiaynLib.overlayRegistry());\n"));
-    expect(app.search(COMMAND_LINE)).toBeGreaterThan(made);
+    // (Stage 8.8e, D429) App gets the registry in the page head (web/core/page-head.ts), before app.js's first line
+    const head = headSource(), made = head.indexOf("\n  Object.assign(App, pageCommands());\n");
+    expect(made).toBeGreaterThan(head.indexOf("\n  Object.assign(App, L.overlayRegistry());\n"));
+    expect(app.search(COMMAND_LINE)).toBeGreaterThan(app.indexOf("window.PiaynLib.pageHead({"));
     const reg = UI.commandRegistry();
     for (const r of regs) reg.command(r.name, () => {});
     // (Stage 8.2k) the React features' (web/features/<name>/index.ts: command?.("<name>", ...) through legacy App.command)

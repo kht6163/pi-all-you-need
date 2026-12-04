@@ -4,7 +4,7 @@
 // one says why and does nothing; the target has a check; one with a session on its way is aria-busy), "Own git worktree"
 // (a checkbox item: a click toggles it and keeps the menu open, remembered in this browser) and "Add project…" (the
 // folder picker). Under the New row, at least 260 px wide; ↑ ↓ Home End move, Esc and Tab close it with the focus on the
-// chevron (app.js menuKeys); a pointer down outside, a list scroll or a resize close it (on a touch screen the scroll and
+// chevron (web/ui/menu-keys.ts menuKeys); a pointer down outside, a list scroll or a resize close it (on a touch screen the scroll and
 // the keyboard move it under the New row again: D378). A back-stack layer "project-menu"; a language switch closes it.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -15,11 +15,10 @@ import { chooserStore, closeChooser, openChooser } from "../../core/menus.ts";
 import { pageStores } from "../../core/stores.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 
 type Project = { id: string; name?: string; path?: string; display?: string; available?: boolean; [k: string]: unknown };
 type Lent = {
-  menuKeys?: (e: Event, items: HTMLElement[], close: (refocus: boolean) => void) => void;
-  placeUnder?: (m: HTMLElement, r: DOMRect, align: string, w?: number, h?: number) => void;
   followOpener?: (btn: Element | null, place: () => void, close: () => void) => void;
   onViewportResize?: (fn: () => void, keyboard?: () => void) => void;
   coarse?: () => boolean;
@@ -43,7 +42,7 @@ function place(box: HTMLElement): void {
   if (!row) return;
   const r = row.getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), h = box.offsetHeight;
   box.style.width = `${w}px`;
-  L().placeUnder?.(box, r, "left", w, h);
+  placeUnder(box, r, "left", w, h);
 }
 /** (D378) On a touch screen, after the keyboard moved or the list scrolled: under the New row again, or closed once out of sight. */
 function follow(): void {
@@ -92,7 +91,7 @@ export function ProjectMenu(): ReactNode {
     const all = items(box);
     (all.find((b) => b.dataset.project === c.target) || all[0])?.focus();
   }, [c]);
-  const key = (e: KeyboardEvent<HTMLDivElement>) => L().menuKeys?.(e.nativeEvent, items(ref.current), (refocus) => closeChooser(refocus));
+  const key = (e: KeyboardEvent<HTMLDivElement>) => menuKeys(e.nativeEvent, items(ref.current), (refocus) => closeChooser(refocus));
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const b = (e.target as Element).closest<HTMLElement>(ITEMS);
     if (!b || b.getAttribute("aria-disabled") === "true") return;

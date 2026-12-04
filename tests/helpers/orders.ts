@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extensions } from "../../src/features/extensions.ts";
 import { ROOT } from "./env.ts";
-import { appSource, hooks, overlayRegs, sseRegs } from "./source.ts";
+import { appSource, headSource, hooks, overlayRegs, sseRegs } from "./source.ts";
 import "../../src/server.ts"; // (every module that registers a switch, at its top level)
 
 /** Numbers no longer in use that are never given again (src/features/sections.ts: 78 was archify_output, D158). */
@@ -21,9 +21,9 @@ export type OrderUse = { order: number; who: string };
 export type OrderTable = { registry: string; kind: "order" | "ids"; used: OrderUse[] };
 
 const sorted = (u: OrderUse[]) => u.sort((a, b) => a.order - b.order || a.who.localeCompare(b.who));
-/** The hook names app.js declares (its hookRegistry([...]) list), in their order there. */
-export function declaredHooks(app = appSource()): string[] {
-  return JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(app)![1]!);
+/** The hook names the page declares (its hookRegistry([...]) list: web/core/page-head.ts since Stage 8.8e), in their order there. */
+export function declaredHooks(head = headSource()): string[] {
+  return JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(head)![1]!);
 }
 /** src/**\/*.ts with their text (relative path -> text). */
 function serverFiles(): [string, string][] {
@@ -71,7 +71,7 @@ export function webRegs(): { hook: string; order: number; who: string }[] {
 export function orderTables(app = appSource()): OrderTable[] {
   const out: OrderTable[] = [];
   const web = webRegs();
-  for (const h of declaredHooks(app)) out.push({ registry: `hook ${h}`, kind: "order", used: sorted([...hooks(app, h).map((x) => ({ order: x.order, who: x.fn })), ...web.filter((w) => w.hook === h).map((w) => ({ order: w.order, who: w.who }))]) });
+  for (const h of declaredHooks()) out.push({ registry: `hook ${h}`, kind: "order", used: sorted([...hooks(app, h).map((x) => ({ order: x.order, who: x.fn })), ...web.filter((w) => w.hook === h).map((w) => ({ order: w.order, who: w.who }))]) });
   const occasions = new Map<string, OrderUse[]>();
   for (const r of overlayRegs(app)) for (const [occ, n] of Object.entries(r.closeOn)) {
     if (!occasions.has(occ)) occasions.set(occ, []);
