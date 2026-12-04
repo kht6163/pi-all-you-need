@@ -10,6 +10,7 @@
 // App.onSse, one line at column 0) stay in app.js, where tests/hooks.test.ts and the orders read them.
 // `render` is not here as such: app.js keeps `function render(state, cached) { drawState(state, cached); }`, a binding
 // the e2e's window.__piayn.render replaces (a test double), and every page caller calls that name.
+import { callPort } from "../ports.ts";
 import { pageComposerOf } from "../composer.ts";
 import { pageList } from "../list.ts";
 import { headMade } from "../page-head.ts";
@@ -37,11 +38,8 @@ export type PageSessionsEnv = {
 };
 
 const g = () => globalThis as unknown as Record<string, any>;
-/** What a React feature provided (web/core/bridge.ts provide), by name; none (or no bridge yet): undefined. */
-function call(name: string, ...a: unknown[]): any {
-  const f = g().PiaynBridge?.provided?.[name];
-  return typeof f === "function" ? f(...a) : undefined;
-}
+/** A React feature's port (web/core/ports.ts callPort, Stage 8.9e), by name; none: undefined. */
+const call = (name: string, ...a: unknown[]): any => callPort(name, ...a);
 
 // What the page keeps here: module state, one per page (only lib.js bundles this module; the ESM bundle reaches it
 // through app.js's names and the bridge's legacy, never by import, so there is one copy).

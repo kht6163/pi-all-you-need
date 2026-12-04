@@ -13,6 +13,7 @@
 // - appearance (Stage 2.5u): text size, content width, density as data-font / data-width / data-density on <html> (no
 //   attribute = the default), piayn.<kind>
 import { pageStores } from "./stores.ts";
+import { callPort } from "./ports.ts";
 import { foldActivityChoice, themeChoice, thinkingChoice, thinkingShown } from "../lib/core-models.ts";
 import { toolOpen } from "../lib/core-tools.ts";
 import { APPEARANCE, appearanceChoice } from "../lib/core-ui.ts";
@@ -59,8 +60,7 @@ export function setFoldActivity(on: boolean): void {
   const fold = !!on;
   ui().setState({ foldActivity: fold });
   write("piayn.foldActivity", fold ? "1" : "0");
-  const changed = (globalThis as any).PiaynBridge?.provided?.foldsChanged;
-  if (typeof changed === "function") changed(); // (web/features/transcript)
+  callPort("foldsChanged"); // (web/features/transcript; web/core/ports.ts)
   const log = document.getElementById("log");
   if (!log) return;
   for (const d of log.querySelectorAll<HTMLDetailsElement & { __item?: { status: string }; __auto?: unknown }>("details.tool, details.reasoning")) {

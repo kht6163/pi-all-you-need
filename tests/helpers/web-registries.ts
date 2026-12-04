@@ -79,7 +79,7 @@ async function main(): Promise<void> {
       if (!m) continue;
       const rel = m[1]!.startsWith(ROOT + "/") ? m[1]!.slice(ROOT.length + 1) : "";
       if (rel === PAGE) return { file: PAGE, line: appLines[Number(m[2]) - 1]!.trim() };
-      if (rel.startsWith("web/") && !/^web\/core\/(bridge|entries|lifecycle|page-head|commands)\.ts$/.test(rel)) return { file: rel };
+      if (rel.startsWith("web/") && !/^web\/core\/(bridge|hub|sse|layers|entries|lifecycle|page-head|commands)\.ts$/.test(rel)) return { file: rel };
     }
     return { file: "?" };
   };

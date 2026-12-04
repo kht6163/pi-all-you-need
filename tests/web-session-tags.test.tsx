@@ -45,8 +45,10 @@ const btn = () => document.getElementById("tag-filter-btn") as HTMLButtonElement
 const ev = (name: string) => rec.sse.find(([e]) => e === name)![3];
 const ROWS = () => [{ id: "1", title: "one", tags: ["ui", "bug"] }, { id: "2", title: "two", tags: ["api"] }, { id: "3", title: "three" }];
 
-beforeEach(() => {
+beforeEach(async () => {
   setStores(pageStores());
+  // (Stage 8.9e, D438) the button and the strip: the places' parts, drawn into this page's hosts (rtl cleans up after each)
+  await W.partsIn("tag-filter-slot", slot); await W.partsIn("tag-filter", strip);
   // (Stage 8.8r) the switches come through web/features/extensions extSwitches (GET /api/extensions), not in `asked`
   setApi(async (p: string, init?: RequestInit) => { if (p === "/api/extensions") { if (switchesGate) await switchesGate; return switches; } asked.push([p, init?.body ? JSON.parse(String(init.body)) : undefined]); if (p in answers) { const a = answers[p]; if (a instanceof Error) throw a; return a; } throw new Error("HTTP 404"); });
   act(() => { pageStores().list.setState({ ...listInitial(), sessions: ROWS() as any }); pageStores().session.setState({ sid: "1" }); S.resetTags(); });

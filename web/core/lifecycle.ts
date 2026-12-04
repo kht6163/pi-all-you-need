@@ -5,7 +5,7 @@
 // orders 10-200) and the React ones run in one order, the numbers they had; the session's data itself is the `session`
 // store (web/core/session.ts: a part that draws subscribes to it with useStore). In 8.8 the list moves to session.ts;
 // these stay. A handler that only needs the open session's id or state for its drawing should subscribe instead.
-import { hook } from "./bridge.ts";
+import { hook } from "./hub.ts";
 
 /** fn(state) after each live state of the open session (not the device's copy), at `order`. */
 export const onState = (order: number, fn: (state: any) => unknown): void => hook("state", order, fn);

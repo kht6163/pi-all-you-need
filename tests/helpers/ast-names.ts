@@ -11,7 +11,7 @@ export function tsFiles(dir: string): string[] {
   return (readdirSync(join(ROOT, dir), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).sort().map((f) => `${dir}/${f}`);
 }
 /** What was app.js with its app.d fragments: web/core/page/*.ts, the page head, the boot and window.__piayn. */
-export const pageFiles = (): string[] => [...tsFiles("web/core/page"), "web/core/page-head.ts", "web/core/boot.ts", "web/core/test-window.ts"];
+export const pageFiles = (): string[] => [...tsFiles("web/core/page"), "web/core/page-head.ts", "web/core/boot.ts", "web/core/boot-run.ts", "web/core/test-window.ts"];
 
 export type Names = {
   /** identifiers and property names */

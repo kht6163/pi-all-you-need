@@ -70,8 +70,10 @@ export async function webEnv() {
   setApiBase(async (path) => { throw new Error(`no fake api for ${path} (tests/helpers/web.ts)`); });
   const calls: string[] = [];
   const kept: (() => void)[] = [];
+  let appRootMod: typeof import("../../web/core/app-root.tsx") | undefined;
   afterEach(() => {
     rtl.cleanup();
+    if (appRootMod?.appRoot().root) rtl.act(() => { appRootMod!.unmountApp(); }); // (W.shell's root: one per test)
     setApi(null);
     setStores(null);
     for (const k of kept) k();
@@ -83,7 +85,12 @@ export async function webEnv() {
   afterAll(async () => {
     // (Stage 8.2j) the islands a feature mounted itself (a sheet's frame in the body) end before the page goes
     const { resetBridge } = await import("../../web/core/bridge.ts");
-    await rtl.act(async () => { resetBridge(); });
+    // (Stage 8.9e, D438) the app's root (W.shell), the places' parts, the ports, the exposed names, the small roots
+    const { unmountApp } = await import("../../web/core/app-root.tsx");
+    const { resetSlots } = await import("../../web/core/slots.ts");
+    const { resetPorts } = await import("../../web/core/ports.ts");
+    const { domUnmountAll } = await import("../../web/core/dom-root.ts");
+    await rtl.act(async () => { unmountApp(); domUnmountAll(); resetBridge(); resetSlots(); resetPorts(); });
     // (Stage 8.8p) the file's stand-in page (web/core/page-ref.ts setPage) and the no-network api base go with it
     const { setPage } = await import("../../web/core/page-ref.ts");
     setPage(null);
@@ -108,6 +115,40 @@ export async function webEnv() {
     /** (Stage 8.8r) Store state the whole file stands on (the open session's sid, ...): `fn` runs now and after each
      *  test's fresh stores. */
     keep(fn: () => void) { kept.push(fn); fn(); },
+    /**
+     * (Stage 8.9e, D438) The page's frame in one root, as the boot draws it (web/core/app-root.tsx drawApp, then
+     * drawParts): the parts of the features this file imported are in their places. Into `el` (default: a new #root in
+     * the body, and #layers after it). Call it after importing the features' index files.
+     */
+    async shell(el?: Element) {
+      appRootMod = await import("../../web/core/app-root.tsx");
+      const { drawApp, drawParts, appRoot } = appRootMod;
+      let root = el;
+      if (!root) {
+        document.body.innerHTML = '<div id="root"></div><div id="layers"></div>';
+        root = document.getElementById("root")!;
+      }
+      await rtl.act(async () => { drawApp(root!); drawParts(); });
+      return appRoot();
+    },
+    /** (Stage 8.9e) Place `place`'s host alone (no frame): a HostPart `tag` with `attrs` (id, className, ...), its parts drawn. */
+    async place(place: string, attrs: Record<string, unknown> = {}, tag = "div") {
+      const { HostPart } = await import("../../web/core/places.tsx");
+      const { createElement } = await import("react");
+      return rtl.render(createElement(HostPart, { tag, place, ...attrs }));
+    },
+    /**
+     * (Stage 8.9e) Place `place`'s parts drawn into `host`, an element of the test's own page (portals from a root of
+     * their own, as the app's root draws them): what a feature's index used to mount there.
+     */
+    async partsIn(place: string, host: Element) {
+      const { HostParts } = await import("../../web/core/places.tsx");
+      const { createElement } = await import("react");
+      const box = document.createElement("div");
+      return rtl.render(createElement(HostParts, { place, host: host as HTMLElement }), { container: box });
+    },
+    /** (Stage 8.9e) What the features exposed (window.PiaynBridge.provided: web/core/test-window.ts expose). */
+    async exposed() { return (await import("../../web/core/test-window.ts")).exposed(); },
     /** (Stage 8.7g) A settings tab's registered pane drawn in the page's #st-<tab>, as the settings dialog draws it. */
     async mountPane(tab: string) {
       const { paneHost } = await import("../../web/core/settings.tsx");

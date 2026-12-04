@@ -3,9 +3,21 @@
 // 8.1 has no React host yet; the registry and its runtime list (tests read slots.list, not source regexes) come first.
 import { createElement, Fragment, type ComponentType, type ReactNode } from "react";
 
-export type Contribution<P> = { order: number; Component: ComponentType<P>; id?: string };
+export type Contribution<P> = { order: number; Component: ComponentType<P>; id?: string; props?: (host: HTMLElement) => object };
 
 const slots = new Map<string, Contribution<any>[]>();
+// (Stage 8.9e, D438) a change counter and its listeners: web/core/places.tsx draws a place's parts again when one is added
+let version = 0;
+const listeners = new Set<() => void>();
+const changed = () => { version++; for (const f of [...listeners]) f(); };
+
+/** The registry's change count (useSyncExternalStore's snapshot). */
+export const slotsVersion = (): number => version;
+/** Calls `fn` after each contribute / reset; returns its unsubscribe. */
+export function subscribeSlots(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
 
 /** Adds a part to slot `name` at `order` (ascending; an equal order keeps registration order). */
 export function contribute<P>(name: string, c: Contribution<P>): void {
@@ -16,6 +28,7 @@ export function contribute<P>(name: string, c: Contribution<P>): void {
   while (i > 0 && list[i - 1]!.order > c.order) i--;
   list.splice(i, 0, c);
   slots.set(name, list);
+  changed();
 }
 
 /** The parts of slot `name` in order (a copy). */
@@ -32,4 +45,4 @@ export function Slot<P extends object>({ name, props }: { name: string; props: P
 }
 
 /** Test only: forget every slot. */
-export function resetSlots(): void { slots.clear(); }
+export function resetSlots(): void { slots.clear(); changed(); }

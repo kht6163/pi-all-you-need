@@ -3,7 +3,8 @@
 // (100), the goal editor and its POST (goal.ts; the work chip's popover calls them too). /plan and /until
 // (app.d/commands.js) call planOn, setPlan, editGoal and postGoal through bridgeCall. The goal chip's hide on
 // sessionOpen 180 / sessionClose 140 is gone (web/features/progress reads the session store).
-import { mountNow, provide, registerIsland } from "../../core/bridge.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
@@ -15,18 +16,12 @@ import { lazyPart } from "../../core/lazy-part.tsx";
 const PlanBar = lazyPart(() => import("./Plan.tsx").then((m) => m.PlanBar));
 const PlanChip = lazyPart(() => import("./Plan.tsx").then((m) => m.PlanChip));
 
-registerIsland("plan:chip", PlanChip);
-registerIsland("plan:bar", PlanBar);
-provide("planOn", planOn);
-provide("setPlan", setPlan);
-provide("editGoal", editGoal);
-provide("postGoal", postGoal);
+part("plan-chip-host", PlanChip, { props: () => ({}) });
+part("plan-bar", PlanBar);
+fill({ editGoal, planOn, postGoal, setPlan });
 
 type Menu = { item(o: object): void };
 if (page.has("on")) {
   entry("sessionMenu", 90, (menu: Menu, s: { id: string }) => menu.item({ act: "plan", icon: "list-checks", text: t(planOn(s.id) ? "menu.planOff" : "menu.planOn"), run: (r: { id: string }) => { setPlan(r.id, !planOn(r.id)).catch(() => {}); } }));
   entry("sessionMenu", 100, (menu: Menu) => menu.item({ act: "goal", icon: "target", label: "menu.goal", run: (r: { id: string }) => { void editGoal(r.id); } }));
-  const chip = document.getElementById("plan-chip-host"), bar = document.getElementById("plan-bar");
-  if (chip) mountNow(chip, "plan:chip");
-  if (bar) mountNow(bar, "plan:bar", { host: bar });
 }

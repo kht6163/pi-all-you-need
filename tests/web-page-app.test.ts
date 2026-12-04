@@ -169,7 +169,7 @@ describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)",
     const imports = (f: string) => new Bun.Transpiler({ loader: f.endsWith(".tsx") ? "tsx" : "ts" }).scanImports(readFileSync(join(ROOT, f), "utf8")).map((i) => i.path);
     expect(imports("web/main.tsx")).toEqual(["./core/boot"]);
     const boot = imports("web/core/boot.ts");
-    expect(boot.slice(0, 3)).toEqual(["./i18n-page.ts", "./shell-start.ts", "./page-start.ts"]); // (Stage 8.8t: the frame before the page)
+    expect(boot.slice(0, 3)).toEqual(["./i18n-page.ts", "./app-start.ts", "./page-start.ts"]); // (Stage 8.8t: the frame before the page; 8.9e: the app's root)
     expect(boot.indexOf("virtual:features")).toBeGreaterThan(2);
     // (Stage 8.8v) web/lib's registrations (web/core/lib-setup.ts), not web/lib/index.ts; early.ts is the tests' since
     expect(imports("web/core/page-start.ts")).toEqual(["./lib-setup.ts", "./page/app.ts"]);

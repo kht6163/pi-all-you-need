@@ -4,7 +4,11 @@
 // open session's own row and the `sessions` event's numbers (store.ts). Registered at progress.js's numbers: state 42,
 // SSE sessions 162, sessionRow 32, toolCard 52, overlay "progress" (login 12, the others 22); sessionOpen 42,
 // sessionClose 42 and relocalize 42 gone (the chip reads the session store, the texts useT).
-import { hook, mountComponentNow, mountNow, overlay, registerIsland, sse } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { sse } from "../../core/sse.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { domRoot } from "../../core/dom-root.ts";
 import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
@@ -15,7 +19,7 @@ import { lazyPart } from "../../core/lazy-part.tsx";
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
 const WorkChip = lazyPart(() => import("./WorkChip.tsx").then((m) => m.WorkChip));
 
-registerIsland("progress:chip", WorkChip);
+part("goal-chip", WorkChip);
 contribute("sessionRow", { order: 32, Component: ProgMark });
 
 /** The progress tool's card: its line first in the body (fillTool rebuilds the body: put back each time). */
@@ -27,7 +31,7 @@ function progCallCard(_n: HTMLElement, item: { name?: string; progress?: unknown
     host.className = "prog-call-host";
     body.prepend(host);
   }
-  mountComponentNow(host, ProgCall, { item });
+  domRoot(host, ProgCall, { item });
 }
 
 if (page.has("on")) {
@@ -35,6 +39,4 @@ if (page.has("on")) {
   sse("sessions", onProgressActivity, 162); // (after the row status's, 10)
   hook("toolCard", 52, progCallCard);
   overlay("progress", () => progUi.setState({ open: false }), { login: 12, hashchange: 22, settings: 22, "open:menu": 22, "open:overlay": 22, "open:launcher": 22, "open:settings": 22 });
-  const wrap = document.getElementById("goal-chip");
-  if (wrap) mountNow(wrap, "progress:chip", { host: wrap });
 }

@@ -8,7 +8,11 @@
 // (sessionCreated 13), the list's search and the launcher match tags (lib registerSessionWords); live: `event: tags`
 // (SSE 143), the switch from `event: extensions` (123) and, when a stream opens, GET /api/extensions (133); Settings >
 // Extensions hands its lists over (bridgeCall tagsFromExtList). relocalize 293 gone (useT).
-import { hook, mountNow, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { sse } from "../../core/sse.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
@@ -18,11 +22,11 @@ import { FilterButton, FilterStrip, TagChips } from "./Parts.tsx";
 import { editTags, fromExtList, loadSwitch, onSwitchEvent, onTagsEvent, tagKeep, tagNewSession, tagRowOf, tags } from "./store.ts";
 
 
-registerIsland("tagFilterButton", FilterButton);
-registerIsland("tagFilterStrip", FilterStrip);
+part("tag-filter-slot", FilterButton, { props: () => ({}) });
+part("tag-filter", FilterStrip, { props: () => ({}) });
 contribute("sessionRow", { order: 13, Component: TagChips });
-provide("tagsFromExtList", fromExtList);
-provide("sessionTags", { store: tags, tagRowOf, editTags });
+fill({ tagsFromExtList: fromExtList });
+expose("sessionTags", { store: tags, tagRowOf, editTags });
 
 if (page.has("on")) {
   hook("sessionFilter", 13, tagKeep);
@@ -33,7 +37,4 @@ if (page.has("on")) {
   sse("tags", onTagsEvent, 143); // a session's tags changed (Stage 3.8h)
   sse("extensions", onSwitchEvent, 123); // the "session-tags" switch (Stage 3.8h)
   sse("open", loadSwitch, 133); // the switch as it is now
-  const slot = document.getElementById("tag-filter-slot"), strip = document.getElementById("tag-filter");
-  if (slot) mountNow(slot, "tagFilterButton");
-  if (strip) mountNow(strip, "tagFilterStrip");
 }

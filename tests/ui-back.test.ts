@@ -230,7 +230,7 @@ describe("the page's back stack wiring", () => {
   test("route writes: only the stack's (the page head), the load's (the boot) and settings' (syncHash, openSettings); one hashchange listener", () => {
     // one made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
     const writes = (files: string[]) => callCount(files, /^history\.(replaceState|pushState)$/);
-    expect([writes(pageFiles()), writes(["web/core/boot.ts"]), writes(["web/core/page-head.ts"]), writes(["web/features/settings/frame.ts"])]).toEqual([3, 1, 2, 3]);
+    expect([writes(pageFiles()), writes(["web/core/boot-run.ts"]), writes(["web/core/page-head.ts"]), writes(["web/features/settings/frame.ts"])]).toEqual([3, 1, 2, 3]);
     expect(callWith(pageFiles(), "addEventListener", "hashchange")).toBe(1);
   });
 });

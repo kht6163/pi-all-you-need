@@ -1,5 +1,5 @@
-// The page's frame (Stage 8.8t, D430): web/core/Shell.tsx in happy-dom, drawn into #root as web/core/shell-start.ts
-// draws it. Its fixed ids, roles and ARIA (the e2e steps, the page and the features find them by id), its texts after a
+// The page's frame (Stage 8.8t, D430): web/core/Shell.tsx in happy-dom, drawn into #root as web/core/app-start.ts
+// draws it (web/core/app-root.tsx drawApp, Stage 8.9e). Its fixed ids, roles and ARIA (the e2e steps, the page and the features find them by id), its texts after a
 // language switch (t(), no data-i18n), and what the page and the islands put in it surviving a new render: a host
 // span's island root, a node the page appended, an attribute the page changed. index.html keeps only #root and #layers.
 // Run: bun run t tests/web-app-shell.test.tsx (tests/web-shell.test.tsx is the "!cmd" feature's)
@@ -13,7 +13,7 @@ let shell: Root, rootEl: HTMLElement, link: HTMLLinkElement;
 afterAll(() => { W.act(() => shell.unmount()); rootEl.remove(); link.remove(); });
 const W = await webEnv();
 const { act } = W;
-const { drawShell } = await import("../web/core/Shell.tsx");
+const { drawApp: drawShell } = await import("../web/core/app-root.tsx");
 const { MODALS, OPEN_MODALS } = await import("../web/core/host-modal.ts");
 
 const IDS = [

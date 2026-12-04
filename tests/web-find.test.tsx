@@ -56,8 +56,10 @@ g.Highlight = class { ranges: Range[]; constructor(...r: Range[]) { this.ranges 
 const { pageStores } = await import("../web/core/stores.ts");
 App.on("sessionMenu", (menu: any) => menu.item({ act: "export", icon: "download", label: "menu.export", run: () => {} }), 40);
 await act(async () => { await import("../web/features/find/index.ts"); });
+const drawn = () => W.partsIn("find", host); // (Stage 8.9e: the part of #find, drawn per test: rtl cleans up after each)
 const { find, view } = await import("../web/features/find/store.ts");
-const provided = g.PiaynBridge?.provided ?? (await import("../web/core/bridge.ts")).install().provided;
+const { port } = await import("../web/core/ports.ts");
+const provided = { ...(await W.exposed()), findClose: port("findClose") } as any;
 
 const $ = (id: string) => document.getElementById(id)! as HTMLInputElement;
 const open = () => act(() => { provided.find.open(); });
@@ -70,6 +72,7 @@ const settle = () => act(ticks);
 const menuOf = (sid: string) => { const out: string[] = []; App.emit("sessionMenu", { item: (o: any) => out.push(o.hidden ? `${o.act}:hidden` : o.act), sep() {} }, { id: sid }); return out; };
 
 beforeEach(async () => {
+  await drawn();
   await close();
   pageStores().session.setState({ sid: "7", state: { items: [{ entryId: 5 }, { entryId: 9 }], earlier: true }, earlier: { sid: "7", items: [], hasMore: true, loading: false, anchor: undefined } });
   pageStores().ui.setState({ page: "chat", picker: false });

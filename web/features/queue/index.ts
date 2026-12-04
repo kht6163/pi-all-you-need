@@ -4,13 +4,7 @@
 // toggleQueued, moveQueued, takeQueued, queuedAct and #log's Esc and click handlers for them). The log's user row draws
 // that part itself (web/features/transcript items.tsx, Stage 8.6l). The held group's hooks (state 161, sessionOpen 141,
 // sessionClose 171, relocalize 301) are gone: it reads the session store.
-import { mountNow, registerIsland } from "../../core/bridge.ts";
-import { page } from "../../core/page-ref.ts";
+import { part } from "../../core/places.tsx";
 import { QueueBar } from "./QueueBar.tsx";
 
-registerIsland("queue:bar", QueueBar);
-
-if (page.has("on")) {
-  const bar = document.getElementById("queue-bar");
-  if (bar) mountNow(bar, "queue:bar");
-}
+part("queue-bar", QueueBar); // (Stage 8.9e, D438: the frame's #queue-bar)

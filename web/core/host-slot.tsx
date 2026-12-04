@@ -8,7 +8,7 @@
 //     own nodes (a row's listener, its data-*) moves to React with its host (design 8.5 §3.3).
 // An equal order: the vanilla handler first (its number was there first). Gone with the bridge in 8.8 (contribute stays).
 import { createElement, Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
-import { mountComponentNow } from "./bridge.ts";
+import { domRoot } from "./dom-root.ts";
 import { page } from "./page-ref.ts";
 import { list } from "./slots.ts";
 
@@ -58,7 +58,7 @@ export function HostSlot({ name, args }: { name: string; args: unknown[] }): Rea
  * (Stage 8.6a, D424) A host place in a vanilla node (the vanilla log's tool card and user message: fillTool's
  * "toolCard", fillUser's "userCard"), the parts of `name` in their order (as HostSlot): a vanilla handler is called with
  * `args` as App.emit did (it adds where it adds), a React part (contribute(name, ...)) is drawn with { args } in its own
- * span.host-part[data-part] at the end of `el`, made once and drawn again on each call (mountComponentNow: there before
+ * span.host-part[data-part] at the end of `el`, made once and drawn again on each call (domRoot: there before
  * the vanilla code reads the node).
  */
 export function hostSlotDom(name: string, args: unknown[], el: Element): void {
@@ -72,6 +72,6 @@ export function hostSlotDom(name: string, args: unknown[], el: Element): void {
       part.dataset.part = key;
       el.append(part);
     }
-    mountComponentNow(part, p.Component, { args });
+    domRoot(part, p.Component, { args });
   }
 }

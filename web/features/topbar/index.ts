@@ -3,15 +3,15 @@
 // page shows) in its place in index.html's static header (Topbar.tsx). Their data is the `topbar` store, written by
 // web/core/topbar.ts (lib.js; app.js makes the page's one: setStatus, syncHeader are one-line adapters). Gone from the
 // hooks: relocalize 40 (the status word), 80 (the title's "New session") and 275 (the branch pill's hint): useT.
-import { mountComponentNow, provide } from "../../core/bridge.ts";
-import { page } from "../../core/page-ref.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
 import { showProject } from "./actions.ts";
 import { Pills, ProjectChip, Status, TitleButton } from "./Topbar.tsx";
 
-provide("showProject", showProject);
-if (typeof document !== "undefined" && page.has("on")) {
-  const parts = [["proj-chip-host", ProjectChip], ["title-host", TitleButton], ["tb-pills", Pills]] as const;
-  for (const [id, C] of parts) { const el = document.getElementById(id); if (el) mountComponentNow(el, C); }
-  const status = document.querySelector(".topbar .status-pill");
-  if (status) mountComponentNow(status, Status);
-}
+fill({ showProject });
+// (Stage 8.9e, D438) the frame's hosts; no props, as before
+const none = () => ({});
+part("proj-chip-host", ProjectChip, { props: none });
+part("title-host", TitleButton, { props: none });
+part("tb-pills", Pills, { props: none });
+part("status-pill", Status, { props: none });

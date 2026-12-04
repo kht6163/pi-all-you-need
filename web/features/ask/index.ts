@@ -6,14 +6,16 @@
 // (src/ask.ts): a refusal comes back as a request error on the notice line. Registered at ask.js's orders: state 187,
 // sessionForget 67, toolCard 47 (sessionOpen 187, sessionClose 177 and relocalize 257 gone: the dock reads the session
 // store, the texts useT).
-import { hook, mountComponentNow, mountNow, registerIsland } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { part } from "../../core/places.tsx";
+import { domRoot } from "../../core/dom-root.ts";
 import { onForget, onState } from "../../core/lifecycle.ts";
 import { AskCall } from "./Call.tsx";
 import { AskDock } from "./Dock.tsx";
 import { askForget, askState } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 
-registerIsland("ask:dock", AskDock);
+part("ask-dock", AskDock);
 
 /** The call's card (fillTool, again each time it fills the card): a host first in its body, the part drawn at once. */
 function askCallCard(_n: HTMLElement, item: { name?: string; status?: string; ask?: any }, body: HTMLElement): void {
@@ -24,13 +26,11 @@ function askCallCard(_n: HTMLElement, item: { name?: string; status?: string; as
     host.className = "ask-call-host";
     body.prepend(host);
   }
-  mountComponentNow(host, AskCall, { item });
+  domRoot(host, AskCall, { item });
 }
 
 if (page.has("on")) {
   onState(187, askState);
   onForget(67, askForget);
   hook("toolCard", 47, askCallCard);
-  const dock = document.getElementById("ask-dock");
-  if (dock) mountNow(dock, "ask:dock", { host: dock });
 }

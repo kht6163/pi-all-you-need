@@ -200,12 +200,12 @@ describe("Stage 8.1d: the bridge", () => {
   });
 
   test("boot (web/core/boot.ts, Stage 8.8m) waits for the dictionary, not the bridge; applyMe writes the me store (the settings dialog its ui store: tests/web-settings.test.tsx)", () => {
+    // (Stage 8.9e: the run is web/core/boot-run.ts bootRun, run with a stand-in page: tests/web-boot.test.ts)
     const boot = readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");
-    expect(boot).toContain("await P.I18N.ready();");
     expect(boot).not.toContain("PiaynBridge.ready");
-    // the page first, the features, then the bridge, window.__piayn and the boot
+    // the page first, the features, then the parts, the bridge, window.__piayn and the boot
     const at = (s: string) => boot.indexOf(s);
-    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("install();\ninstallTestWindow();\nboot();")]).toEqual([true, true]);
+    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\ninstall();\ninstallTestWindow();\nvoid bootRun(")]).toEqual([true, true]);
     // (Stage 8.8i, D429: applyMe is web/core/page/me.ts's; its write to the bundle's me store once made, run:
     // tests/web-page-me.test.ts "applyMe: …" - Stage 8.9c)
     expect(mentions(pageFiles(), "bridgeTab")).toBe(false);

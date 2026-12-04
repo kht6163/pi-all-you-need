@@ -25,11 +25,26 @@ const PiaynLib: Record<(typeof E2E_LIB)[number], unknown> = { COMMANDS, ENDPOINT
 
 const g = () => globalThis as unknown as Record<string, any>;
 const P = (): any => g().__piaynPage;
-const pv = (): any => g().PiaynBridge?.provided;
+
+// (Stage 8.9e, D438) What the features expose to the e2e (window.PiaynBridge.provided keeps its name and shape:
+// tests/e2e.test.ts, tests/e2e.d/ext-switches.ts read it). web/core/bridge.ts provide writes here too while it lives.
+const reg: Record<string, unknown> = {};
+/** A feature's value under `name` for window.__piayn and the e2e (a name once: a second throws). */
+export function expose(name: string, value: unknown): void {
+  if (name in reg) throw new Error(`${name} provided twice`);
+  reg[name] = value;
+}
+/** The registry itself (window.PiaynBridge.provided). */
+export const exposed = (): Record<string, unknown> => reg;
+/** Test only: forget every exposed name. */
+export function resetExposed(): void { for (const k of Object.keys(reg)) delete reg[k]; }
+
+const pv = (): any => g().PiaynBridge?.provided ?? reg;
 
 /** Puts window.__piayn on the page (web/core/boot.ts, once the features are in). */
 export function installTestWindow(): void {
   if (g().__piayn) return;
+  (g().PiaynBridge ??= {}).provided ??= reg; // (Stage 8.9e: web/core/bridge.ts install sets the same object)
   g().PiaynLib ??= PiaynLib; // (a test's own stays)
   g().__piayn = Object.freeze(testWindow);
 }

@@ -32,6 +32,7 @@ const { pageStores, stores } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: async () => ({}), storage: () => null } as any);
 const B = await import("../web/core/bridge.ts");
+const { domUnmountAll } = await import("../web/core/dom-root.ts");
 const slots = await import("../web/core/slots.ts");
 await import("../web/features/limits/index.ts");
 await import("../web/features/mcp/index.ts");
@@ -49,7 +50,7 @@ let answer: (path: string, body: any) => unknown = () => ({});
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const tick = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
 beforeEach(() => {
-  act(() => { B.unmountAll(); progUi.setState({ open: false }); planUi.setState({ kept: {}, approving: false }); limUi.setState({ lim: null, busy: false }); });
+  act(() => { B.unmountAll(); domUnmountAll(); progUi.setState({ open: false }); planUi.setState({ kept: {}, approving: false }); limUi.setState({ lim: null, busy: false }); });
   document.body.replaceChildren();
   calls.length = 0; rec.notices.length = 0; rec.ctx.length = 0; rec.drawn = rec.synced = rec.stopped = 0;
   answer = () => ({});

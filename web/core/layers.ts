@@ -1,9 +1,30 @@
 // Layers over the chat (Stage 8.1d, D415; design 8.0 §3.6): a React overlay joins app.js's back stack (lib
 // layerStack) while it is open, so Back and Esc close the newest layer as for the vanilla ones. The stack is the
 // page's (web/core/page-ref.ts backStack, Stage 8.8p).
-import { useEffect, useRef } from "react";
+import { createElement, useEffect, useRef } from "react";
 import { stores } from "./store.ts";
 import { page } from "./page-ref.ts";
+import { headMade } from "./page-head.ts";
+import { Place } from "./places.tsx";
+
+/**
+ * (Stage 8.9e, D438; web/core/app-root.tsx portals it into #layers) Place "layers": the sheets and the body's modals
+ * (each still portals itself to the body's end, web/core/sheet.tsx Sheet), in their order.
+ */
+export function Layers() {
+  return createElement(Place, { name: "layers" });
+}
+
+/**
+ * (Stage 8.2j, D418; here since Stage 8.9e, was web/core/bridge.ts) A React layer in the page's overlay registry
+ * (App.overlay): `close` runs when the page closes the overlays of an occasion in `closeOn` ("login", "hashchange",
+ * "open:overlay", ...), at that occasion's order.
+ */
+export function overlay(name: string, close: () => void, closeOn: Record<string, number>): void {
+  const reg = (headMade()?.App.overlay ?? (page.has("overlay") ? page.overlay : undefined)) as ((n: string, o: { close: () => void; closeOn: Record<string, number> }) => void) | undefined;
+  if (!reg) throw new Error(`no vanilla hub for overlay ${name}`);
+  reg(name, { close, closeOn });
+}
 
 /**
  * While `open`, the layer `key` stands on the back stack; Back closes it through `close` (the component then sets

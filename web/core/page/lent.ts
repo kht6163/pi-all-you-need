@@ -3,6 +3,7 @@
 // pageMade().lent) unless a test set its own (setPage); globals.ts legacy() went in Stage 8.8r. Functions and getters read the
 // page when called (its store-backed names, the render binding the e2e replaces, window.copyText).
 import { bridgeCall } from "./me.ts";
+import { port } from "../ports.ts";
 import { projectLabel, rawTitle } from "../../lib/core-sessions.ts";
 import { groupHides } from "../../lib/core-tools.ts";
 
@@ -65,7 +66,7 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     thinkingArgs: p.thinkingArgs, loggedOut: (err: unknown) => p.loggedOut(err),
     // (Stage 8.7c) "!cmd" (web/features/shell): the session it runs in, made first when none is open
     ensureSession: (title?: string) => p.ensureSession(title), askedForProject: (err: unknown) => p.askedForProject(err),
-    openCtxDialog: (o: unknown) => p.openCtxDialog(o), get cxMax() { const pr = (globalThis as any).PiaynBridge?.provided; return pr && pr.cxMax; },
+    openCtxDialog: (o: unknown) => p.openCtxDialog(o), get cxMax() { return port("cxMax"); },
     get favoritesState() { return p.favoritesState; }, get meDefault() { return p.meDefault; }, get meSeq() { return p.meSeq; },
     onViewportResize: (fn: () => void, keyboard?: () => void) => p.onViewportResize(fn, keyboard), uuid: () => p.uuid(),
     // (Stage 8.3f, 8.3l) a person's open and close recorded for the session's panels (web/features/panels)

@@ -64,7 +64,9 @@ const models = M.createModels(S.me, S.session, {
 M.setPageModels(models);
 afterAll(() => M.setPageModels(undefined));
 await act(async () => { await import("../web/features/model-chip/index.ts"); });
-const provided = (await import("../web/core/bridge.ts")).install().provided as Record<string, (...a: any[]) => any>;
+// (Stage 8.9e, D438) the page's calls are web/core/ports.ts ports; thinkMenuClose the e2e's (exposed)
+const { port } = await import("../web/core/ports.ts");
+const provided = new Proxy({}, { get: (_t, k: string) => port(k) }) as Record<string, (...a: any[]) => any>;
 
 const $ = (id: string) => document.getElementById(id)!;
 /** `f` and what it starts (answers, their store writes) inside one act. */
@@ -83,6 +85,8 @@ const modelsAnswer = (rows = ROWS, favorites: string[] = []) => ({ models: rows,
 
 beforeEach(async () => {
   setStores(S); // (webEnv puts fresh stores in after each test: the page's are app.js's and the islands')
+  // (Stage 8.9e) the chips and the menu: the places' parts in this page's hosts (rtl cleans up after each)
+  await W.partsIn("chip-host", document.getElementById("chip-host")!); await W.partsIn("model-menu-host", document.getElementById("model-menu-host")!);
   await act(() => { provided.modelMenuClose!(false); provided.thinkMenuClose!(false); });
   page.layers = []; page.occasions = []; page.gets = []; page.posts = []; page.synced = 0; page.settings = []; page.meAgain = 0;
   page.meDefault = { provider: "p", modelId: "a", thinkingLevel: "" }; page.mePinned = false; page.projectDefault = null; page.block = "ok";

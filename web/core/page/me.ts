@@ -4,6 +4,7 @@
 // from one call, so app.js and app.d call them by their bare names as before. The page has one (a globalThis key).
 // /api/me's values (lastMe, providerReady, meDefault, ...) are window accessors over one object (`s`): read and written
 // by their bare names (window.__piayn's lastMe setter too). env: app.js's functions (lists, sessions: P2b's), read when called.
+import { callPort } from "../ports.ts";
 import { pageStores } from "../stores.ts";
 import { blockReason, errText, projectModelRef, signInChange, signInNext } from "../../lib/core-models.ts";
 import { pageModels, type Models } from "../models.ts";
@@ -48,10 +49,9 @@ export function meMade(): PageMe | undefined { return g()[KEY]; }
 /** Test only: forget the page's one (and the models it made). */
 export function resetPageMe(): void { delete g()[KEY]; delete g().__piaynPageModels; }
 
-/** A React feature's provide by name (web/core/bridge.ts provide); missing: undefined (app.d/bridge.js bridgeCall). */
+/** A React feature's port by name (web/core/ports.ts callPort, Stage 8.9e; S1b renames the calls to ports.<name>); missing: undefined. */
 export function bridgeCall(name: string, ...args: unknown[]): any {
-  const p = g().PiaynBridge && g().PiaynBridge.provided, f = p && p[name];
-  return typeof f === "function" ? f(...args) : undefined;
+  return callPort(name, ...args);
 }
 /** The element with id `id` (the page's static parts), and the UI's text (web/core/i18n.ts's PiaynI18n): web/core/page's. */
 export const $ = (id: string) => document.getElementById(id) as any;

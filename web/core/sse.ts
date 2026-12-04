@@ -4,6 +4,18 @@
 // and the session stream's rest while the tab is hidden (Stage 5.7f2); App.onSse and the bridge's sse() fill its
 // handlers' table. Notes and env: web/lib/sse-hub.ts.
 import { sseHub as libSseHub } from "../lib/sse-hub.ts";
+import { headMade } from "./page-head.ts";
+import { page } from "./page-ref.ts";
+
+/**
+ * (Stage 8.9e, D438; was web/core/bridge.ts sse) A React feature's handler on an SSE event (App.onSse; stream "both" |
+ * "session" | "list"), at its order: the page's head when it is made, else a test's stand-in page's onSse.
+ */
+export function sse(event: string, fn: (ev: { data: unknown }) => unknown, order: number, stream = "both"): void {
+  const on = headMade()?.App.onSse ?? (page.has("onSse") ? page.onSse : undefined);
+  if (!on) throw new Error(`no vanilla hub for SSE ${event}`);
+  on(event, fn, { stream, order });
+}
 
 /** Which stream a handler listens on ("both": either). */
 export type SseStream = "session" | "list";

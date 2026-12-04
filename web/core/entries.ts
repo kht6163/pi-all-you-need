@@ -8,7 +8,7 @@
 //   fn(b, arg): b.item({ act, icon, label | text, cls?, labelClass?, hidden?, refocus?, run }) / b.sep() for a menu,
 //   b.add(item) / b.act(label, icon, run, more?) for the launcher. An act twice in one menu throws.
 import { useMemo } from "react";
-import { hook } from "./bridge.ts";
+import { hook } from "./hub.ts";
 import { page } from "./page-ref.ts";
 import { useLocale } from "./i18n.ts";
 import { collectEntries } from "../lib/entries.ts";
