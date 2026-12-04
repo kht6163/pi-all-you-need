@@ -18,13 +18,12 @@ export function webLibFiles(dir = WEB_LIB): string[] {
  * webLibFiles with its types removed (Bun's transpiler) and its top-level `export`s dropped (Stage 8.8c/8.8f: the
  * helpers are named exports), its install(root) called in order, the module's `window` being `root`. A module's
  * `import { a, b } from "./m"` (Stage 8.8f: a feature's use of core's or another feature's helper) is the named exports
- * of that module's copy here, which is run (not installed) first. `coreTail`: code run inside core's install right
- * after it sets root.PiaynLib (it sees core's module scope: the tests take REQUEST_ERRORS and the register functions
- * out so).
+ * of that module's copy here, which is run (not installed) first. `tail`: code run after the installs, with every
+ * module's named exports in scope by name (Stage 8.9a: core's helpers are in core-*.ts; the tests take REQUEST_ERRORS
+ * and the register functions out so; a name two modules export is the later module's).
  */
-export function runLibOn(root: any, coreTail = ""): any {
+export function runLibOn(root: any, tail = ""): any {
   const tr = new Bun.Transpiler({ loader: "ts" });
-  const anchor = "root.PiaynLib = api;";
   const mods = new Map<string, any>(); // file → its exports (functions and consts: a snapshot is the value)
   const run = (f: string, seen: string[]): any => {
     const done = mods.get(f);
@@ -46,14 +45,14 @@ export function runLibOn(root: any, coreTail = ""): any {
     js = js.replace(/^export \{[^}]*\};$/gm, "");
     const left = tr.scan(js).exports;
     if (left.length) throw new Error(`${f}: exports left: ${left}`);
-    if (coreTail && f.endsWith("/core.ts")) {
-      if (js.split(anchor).length !== 2) throw new Error(`${f}: not one ${anchor}`);
-      js = js.replace(anchor, () => `${anchor} ${coreTail}`);
-    }
     const ex = new Function("window", "__deps", `${js}\nreturn { ${exports.join(", ")} };`)(root, deps);
     mods.set(f, ex);
     return ex;
   };
   for (const f of webLibFiles()) run(f, []).install(root);
+  if (tail) {
+    const all: Record<string, any> = Object.assign({}, ...mods.values());
+    new Function("root", ...Object.keys(all), tail)(root, ...Object.values(all));
+  }
   return root.PiaynLib;
 }

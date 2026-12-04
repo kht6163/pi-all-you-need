@@ -16,7 +16,7 @@ import { pageStores } from "../../core/stores.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
-import { projectColor, projectLabel, projectReasonText } from "../../lib/core.ts";
+import { projectColor, projectLabel, projectReasonText } from "../../lib/core-sessions.ts";
 
 type Project = { id: string; name?: string; path?: string; display?: string; available?: boolean; [k: string]: unknown };
 const ITEMS = '[role="menuitem"], [role="menuitemcheckbox"]';

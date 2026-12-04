@@ -2,7 +2,7 @@
 // read), apart, so the bundle's main chunk does not hold the rest of endpoints.ts (a chunk takes a module whole); endpoints.ts
 // imports these back and exports them as before.
 import type { LibRoot } from "./core";
-import { registerErrors } from "./core";
+import { registerErrors } from "./core-errors";
 
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 export const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);

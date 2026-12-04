@@ -1,7 +1,7 @@
 // (Stage 8.8w2, D432) What the first screen takes of files.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of files.ts (a chunk takes a module whole); files.ts
 // imports these back and exports them as before.
-import { registerShortcut } from "./core";
+import { registerShortcut } from "./core-ui";
 
 /** The most open folders remembered for one session (the oldest go first). */
 export const FILES_OPEN_MAX = 300;

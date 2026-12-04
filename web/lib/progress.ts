@@ -2,7 +2,8 @@
 // to draw, the list rows' numbers patched from a `sessions` event (ev.progress: {id: [done, total, blocked] | 0}), and
 // Running now's pill, (Stage 5.6i) the head's work chip's parts (workChipOf: progress and goal). public/app.d/progress.js
 // draws the head chip, its popover and the row mark.
-import { goalChip, registerErrors } from "./core";
+import { goalChip } from "./core-composer";
+import { registerErrors } from "./core-errors";
 const n = (x: any) => Number.isSafeInteger(x) && x >= 0;
 const STATES = ["open", "done", "blocked"];
 /** Numbers that make a list: done and blocked within total, total over 0. */

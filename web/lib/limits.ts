@@ -2,7 +2,7 @@
 // its state's `limit` (src/features/limits.ts: numbers and fixed words only), the setting's choices
 // (the error codes of Retry now and the setting read their err.<code> texts, Stage 5.8l), and the lines of "Limits seen lately" (Stage 3.9u2). public/app.d/limits.js draws them.
 import type { LibRoot } from "./core";
-import { fmtElapsed } from "./core";
+import { fmtElapsed } from "./core-tools";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);

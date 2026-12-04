@@ -9,7 +9,8 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
-import { changeCount, changeRows, changesUrl, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { changeCount, changeRows, changesUrl } from "../../lib/core-paths.ts";
 
 export type ChangeRow = { path: string; from?: string; status: string; added?: number; removed?: number; byPi?: boolean; noChange?: boolean; masked?: boolean; conflict?: boolean; entryId?: number };
 export type ChangeList = { git: boolean; noCommits?: boolean; files: ChangeRow[]; more?: number; piOnly: ChangeRow[] };

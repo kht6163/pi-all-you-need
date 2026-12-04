@@ -11,7 +11,7 @@ import { pickBranch, setActive, typed } from "./actions.ts";
 import { bp, closeBranchPicker, type Row } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
 import { branchTrack } from "../../lib/branch.ts";
-import { relTime } from "../../lib/core.ts";
+import { relTime } from "../../lib/core-sessions.ts";
 
 const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;
 

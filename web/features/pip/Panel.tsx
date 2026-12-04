@@ -20,7 +20,8 @@ import * as A from "./actions.ts";
 import * as geo from "./geo.ts";
 import { ModelChip, ModelMenu } from "./ModelMenu.tsx";
 import { pipStore, type Quote } from "./store.ts";
-import { meterView, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { meterView } from "../../lib/core-models.ts";
 import { pipDragKind, pipImageFiles, pipRows } from "../../lib/pip.ts";
 import { sendKey } from "../../lib/send-other.ts";
 

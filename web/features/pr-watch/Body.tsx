@@ -9,7 +9,7 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { prwDo } from "./actions.ts";
 import { cur, field, focus, prw, type Dlg, type View } from "./store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { prWatchChecksKey, prWatchStatusKey } from "../../lib/pr-watch.ts";
 
 

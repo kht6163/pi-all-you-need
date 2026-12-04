@@ -14,7 +14,7 @@ import { createStore } from "zustand/vanilla";
 import { type ApiError } from "../../core/globals.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 const $ = (id: string) => document.getElementById(id);
 

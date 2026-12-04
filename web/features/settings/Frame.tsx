@@ -11,7 +11,7 @@ import { paneEager, paneOf } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeSettings, phone, selectTab, tabs } from "./frame.ts";
-import { stepIndex } from "../../lib/core.ts";
+import { stepIndex } from "../../lib/core-models.ts";
 
 /** Each tab's icon (a tab a feature registered without one here: the gear). */
 const ICONS: Record<string, string> = {

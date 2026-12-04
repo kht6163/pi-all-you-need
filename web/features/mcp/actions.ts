@@ -7,8 +7,9 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bumpSeq, fetchList, get, hostName, isHost, load, projectOf, projects, redraw, scopeNow, set, setMsg, shown } from "./store.ts";
-import { requestErrorText } from "../../lib/core.ts";
-import { MCP_LIMIT_RANGES, mcpAckBody, mcpApprovalBody, mcpDraftBody, mcpDraftOf, mcpLimitError, mcpPastedSecrets, mcpToolList, mcpToolPlain, mcpView } from "../../lib/mcp.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { MCP_LIMIT_RANGES, mcpAckBody, mcpApprovalBody, mcpLimitError, mcpToolList, mcpToolPlain, mcpView } from "../../lib/mcp.ts";
+import { mcpDraftBody, mcpDraftOf, mcpPastedSecrets } from "../../lib/mcp-edit.ts";
 
 const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
 const enc = encodeURIComponent;

@@ -13,7 +13,8 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 
 import { bump, cancelFlowId, closeFlow, get, set, setMsg, type Flow, type FlowEv, type PvState } from "./state.ts";
-import { errText as libErrText, listChangesText, modelLabel, providerErrorText, providerWarningText } from "../../lib/core.ts";
+import { errText as libErrText } from "../../lib/core-models.ts";
+import { listChangesText, modelLabel, providerErrorText, providerWarningText } from "../../lib/core-pane-providers.ts";
 
 export { closeFlow, flowActive, focusProviderButton, providersBusy, providersEscape, providersHidden, pv, setMsg, txt } from "./state.ts";
 export type { Flow, FlowEv, Msg, PvState, Txt } from "./state.ts";

@@ -7,7 +7,7 @@ import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { collect, type LaunchEntry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
-import { rankLauncher } from "../../lib/core.ts";
+import { rankLauncher } from "../../lib/core-ui.ts";
 
 export type Row = { item: LaunchEntry; hits: number[] };
 export type LnState = { open: boolean; opener: Element | null; items: LaunchEntry[]; q: string; rows: Row[]; i: number; refocus: boolean };

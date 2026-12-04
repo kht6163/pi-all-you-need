@@ -13,7 +13,8 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { deleteProject, loadSettingsProjects, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
-import { filterModelRows, groupModelRows, modelKey, modelRefLabel, normalizeTitle, PROJECT_COLORS, projectColor, projectLabel, projectModelText, projectPlace, projectReasonText, thinkingLabel } from "../../lib/core.ts";
+import { filterModelRows, groupModelRows, modelKey, modelRefLabel, projectModelText, thinkingLabel } from "../../lib/core-models.ts";
+import { normalizeTitle, PROJECT_COLORS, projectColor, projectLabel, projectPlace, projectReasonText } from "../../lib/core-sessions.ts";
 
 const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 

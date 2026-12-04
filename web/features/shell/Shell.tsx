@@ -16,7 +16,8 @@ import { Icon } from "../../ui/controls.tsx";
 import { cardChoice } from "../transcript/folds.ts";
 import { eidOf, MsgTime, useFold, useFolds, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
-import { fmtDuration, fmtElapsed, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { fmtDuration, fmtElapsed } from "../../lib/core-tools.ts";
 import { shellBadge } from "../../lib/shell.ts";
 
 const errText = (err: any) => requestErrorText(err.code, err.message, err.params);

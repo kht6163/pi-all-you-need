@@ -13,7 +13,7 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
 import { page } from "../../core/page-ref.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { DESIGN_SPLIT, designListUrl, designSplit } from "../../lib/design-first.ts";
 
 export type Mem = { open: boolean; did: string | null; n: number | null; want: { design?: string; name?: string } | null; sheet: boolean; mode: string; tab: string; asked: number; sys: boolean };

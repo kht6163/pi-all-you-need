@@ -10,7 +10,8 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
-import { newSessionTarget, projectAskReason, projectLabel, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { newSessionTarget, projectAskReason, projectLabel } from "../../lib/core-sessions.ts";
 
 type Row = { id: string; projectId?: string; worktree?: { branch: string }; worktreePending?: boolean; skipped?: unknown[] };
 type Heard = { id: string; branch?: string; skipped?: number; failed?: { error: string; code: string; params?: Record<string, unknown> } };

@@ -24,7 +24,7 @@ import { pageComposerPart } from "./composer.ts";
 import { pageLent } from "./lent.ts";
 import { bridgeCall, meMade, pageMe } from "./me.ts";
 import { pageSessions } from "./sessions.ts";
-import { checkSession, projectLabel } from "../../lib/core.ts";
+import { checkSession, projectLabel } from "../../lib/core-sessions.ts";
 
 const KEY = "__piaynPage";
 const g = () => globalThis as unknown as Record<string, any>;

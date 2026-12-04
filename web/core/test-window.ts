@@ -9,7 +9,10 @@
 // (Stage 8.8o, D433) window.PiaynLib, which lib.js made before, so the steps' E2E_LIB names stay where they read them
 // (tests/web-page-app.test.ts checks each is there). (Stage 8.8v) Only those names, imported from their modules: the
 // page no longer loads web/lib/index.ts (the object of every helper).
-import { COMMANDS, filterSessions, newSessionTarget, rankLauncher, requestErrorText, sessionWords } from "../lib/core.ts";
+import { COMMANDS } from "../lib/core-composer.ts";
+import { requestErrorText } from "../lib/core-errors.ts";
+import { filterSessions, newSessionTarget, sessionWords } from "../lib/core-sessions.ts";
+import { rankLauncher } from "../lib/core-ui.ts";
 import { ENDPOINT_LEVELS, endpointStatus } from "../lib/endpoints-first.ts";
 import { panelsGet } from "../lib/panels.ts";
 import { runningZoneName } from "../lib/running-first.ts";

@@ -10,7 +10,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { memoryChip, memoryExpect, memoryNotes } from "../../lib/memory-first.ts";
 
 /** The cards' cache (a mutable object, as the e2e reads it: window.__piayn.memCalls). */

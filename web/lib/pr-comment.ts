@@ -4,7 +4,7 @@
 // request error codes prc_* and PR watch's gh_unsafe_project / gh_unsafe_config / gh_changed read their err.<code> texts).
 // The card: public/app.d/pr-comment.js.
 import type { LibRoot } from "./core";
-import { requestErrorText } from "./core";
+import { requestErrorText } from "./core-errors";
 import { registerExtensionGroup } from "./extensions";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;

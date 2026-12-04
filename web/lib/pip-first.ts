@@ -1,7 +1,9 @@
 // (Stage 8.8w2, D432) What the first screen takes of pip.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of pip.ts (a chunk takes a module whole); pip.ts
 // imports these back and exports them as before.
-import { itemKeys, registerCommand, registerShortcut } from "./core";
+import { registerCommand } from "./core-composer";
+import { itemKeys } from "./core-tools";
+import { registerShortcut } from "./core-ui";
 import { cleanQuotes, quoteCut } from "./quote-reply";
 
 /** The most rows the panel shows (the newest). */

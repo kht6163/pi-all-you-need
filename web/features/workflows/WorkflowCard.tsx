@@ -13,7 +13,8 @@ import { Icon } from "../../ui/controls.tsx";
 import { eidOf, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { wf, wfAskOff, wfAskOn, wfToggleWhole, type WfNode, type WfRun } from "./store.ts";
-import { fmtElapsed, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { fmtElapsed } from "../../lib/core-tools.ts";
 import { WF_SYMBOL, wfAttempt, wfEnded, wfHead, wfNodeLine, wfOrder, wfRows } from "../../lib/workflows.ts";
 
 type Part = { kind: string; text: string; since?: number; wrap?: string };

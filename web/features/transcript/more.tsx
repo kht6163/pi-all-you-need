@@ -14,7 +14,8 @@ import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldStore, setCardChoice } from "./folds.ts";
 import { MsgTime } from "./items.tsx";
 import type { RowView } from "./rows.tsx";
-import { liveLine, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { liveLine } from "../../lib/core-tools.ts";
 import { prWatchUrl } from "../../lib/pr-watch.ts";
 
 const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "number" && !item.queued ? { "data-eid": String(item.entryId), "data-itype": item.type } : {});

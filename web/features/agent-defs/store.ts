@@ -9,7 +9,8 @@ import { agMentionsClear } from "./mentions.ts";
 import { agStore, agentsInitial, TAB, type AgentsState, type Draft } from "./state.ts";
 import { page } from "../../core/page-ref.ts";
 import { agentDefBody, agentDefsView, agentDraft, agentDraftProblem } from "../../lib/agent-defs.ts";
-import { modelRefLabel, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { modelRefLabel } from "../../lib/core-models.ts";
 
 // (Stage 8.8g2, D432) the tab's lazy chunk: the store itself is ./state.ts's (first chunk)
 export { agStore, agentsInitial, TAB, type AgentsState, type Draft, type Edit } from "./state.ts";

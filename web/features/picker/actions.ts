@@ -9,7 +9,8 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { closePicker, pk, type PkDir, type PkListing } from "./store.ts";
-import { pushRecent, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { pushRecent } from "../../lib/core-pane-files.ts";
 
 export const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
 const ls = (): Storage | null => { try { return localStorage; } catch { return null; } };

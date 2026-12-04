@@ -15,7 +15,8 @@ import { t } from "../../core/i18n.ts";
 import { open } from "../../core/menus.ts";
 import { stores } from "../../core/store.ts";
 import { api } from "../../core/api.ts";
-import { requestErrorText, rowStatus } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { rowStatus } from "../../lib/core-sessions.ts";
 
 export const ROW_PRESS_MS = 500, ROW_PRESS_SLOP = 8;
 let quiet = false; // a long press or a key opened it: the contextmenu event the same gesture may raise stays quiet (the next pointer down ends it)

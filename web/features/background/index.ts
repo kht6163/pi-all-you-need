@@ -18,7 +18,8 @@ import { registerTranscriptView } from "../transcript/views.ts";
 import { BgPill, BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
 import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { icon as libIcon, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { icon as libIcon } from "../../lib/core-markdown.ts";
 
 sheetIsland("background", () => createElement(BgSheet));
 registerIsland("bgPill", BgPill);

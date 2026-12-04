@@ -5,7 +5,7 @@
 // /api/me's values (lastMe, providerReady, meDefault, ...) are window accessors over one object (`s`): read and written
 // by their bare names (window.__piayn's lastMe setter too). env: app.js's functions (lists, sessions: P2b's), read when called.
 import { pageStores } from "../stores.ts";
-import { blockReason, errText, projectModelRef, signInChange, signInNext } from "../../lib/core.ts";
+import { blockReason, errText, projectModelRef, signInChange, signInNext } from "../../lib/core-models.ts";
 import { pageModels, type Models } from "../models.ts";
 
 export type PageMeEnv = {

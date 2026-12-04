@@ -10,7 +10,9 @@ import { useLocale, useT } from "../core/i18n.ts";
 import { fillMarkdown } from "../features/rich/markdown.ts";
 import { Icon } from "./controls.tsx";
 import { page } from "../core/page-ref.ts";
-import { atBottom, fullTime, icon, msgTime, setFold, uploadUrl } from "../lib/core.ts";
+import { uploadUrl } from "../lib/core-errors.ts";
+import { icon, setFold } from "../lib/core-markdown.ts";
+import { atBottom, fullTime, msgTime } from "../lib/core-sessions.ts";
 import { pipRefs, pipToolKey } from "../lib/pip.ts";
 
 

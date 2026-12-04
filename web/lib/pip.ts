@@ -10,7 +10,7 @@
 // failures give). Stage 3.5f (D118): PiP takes images (PIP_IMAGE_TYPES, at most PIP_MAX_IMAGES a message):
 // pipImageFiles splits picked / dropped / pasted files, pipDragKind tells whether a drag may hold one, pipRows gives a
 // user row its images (thumbnails).
-import { filterModelRows, groupModelRows, modelKey, modelRowText } from "./core";
+import { filterModelRows, groupModelRows, modelKey, modelRowText } from "./core-models";
 import { pipRows, PIP_MAX_IMAGES, str, PIP_ROWS, writePipQuotes, PIP_QUOTES_KEY, pipQuoteKey, pipQuoteItem, readPipQuotes, pipUnread, pipSwitch, pipShortcut, pipQuotesMigrate, pipQuoteRead, pipInfo, pipGeoText, PIP_GEO, pipGeoRead, PIP_OLD_QUOTE_KEY } from "./pip-first";
 export { pipRows, PIP_MAX_IMAGES, PIP_ROWS, writePipQuotes, PIP_QUOTES_KEY, pipQuoteKey, pipQuoteItem, readPipQuotes, pipUnread, pipSwitch, pipShortcut, pipQuotesMigrate, pipQuoteRead, pipInfo, pipGeoText, PIP_GEO, pipGeoRead, PIP_OLD_QUOTE_KEY };
 /** PiP's own tools (src/pip.ts), each with its label in the panel's steps line (pip.tool.<name>). */

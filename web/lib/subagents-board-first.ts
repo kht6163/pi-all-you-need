@@ -2,7 +2,7 @@
 // read: the Alt+B shortcut; Stage 8.8w3: the board's view, rows and moves are subagents-board.ts's again, the running store's
 // requests being lazy), apart, so the bundle's main chunk does not hold the rest of subagents-board.ts (a chunk takes a module whole); subagents-board.ts
 // imports these back and exports them as before.
-import { registerShortcut } from "./core";
+import { registerShortcut } from "./core-ui";
 
 /**
  * Is this keydown Alt+B (the board)? By e.code, so the layout and the Alt/Option character do not matter; not with

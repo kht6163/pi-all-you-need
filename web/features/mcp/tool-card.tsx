@@ -10,7 +10,7 @@
 // fillTool's (rebuilt on each fill), so the hook changes it in place; the badge's words are a small React part in its pill. Text only.
 import type { ReactNode } from "react";
 import { mountComponentNow } from "../../core/bridge.ts";
-import { icon } from "../../lib/core.ts";
+import { icon } from "../../lib/core-markdown.ts";
 import { mcpToolBadge } from "../../lib/mcp-first.ts";
 
 type Badge = { head: string; tail?: string; title: string; host: boolean; tool?: string };

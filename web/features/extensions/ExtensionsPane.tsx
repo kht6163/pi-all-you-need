@@ -12,7 +12,8 @@ import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { NoProgressCard } from "./NoProgressCard.tsx";
 import { extStore, load, onRedraw, save, type ExtMsg, type ExtRow } from "./store.ts";
-import { requestErrorText, stepIndex } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { stepIndex } from "../../lib/core-models.ts";
 import { extensionGroups, extensionNote, extensionRows } from "../../lib/extensions.ts";
 
 /** The tab's line as text (a save's in the language shown, with the switch's title as shown now). */

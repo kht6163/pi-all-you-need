@@ -10,7 +10,8 @@ import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
-import { requestErrorText, scheduleCount, scheduleWhen } from "../../lib/core.ts";
+import { scheduleCount, scheduleWhen } from "../../lib/core-composer.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 export type Sched = {
   id: string; text: string; next: number; zone?: string; every?: { minutes?: number; at?: string; days?: number[]; window?: unknown };

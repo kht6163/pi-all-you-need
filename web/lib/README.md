@@ -10,15 +10,21 @@ A module is one `install(root)` that adds to the object; a new one is one import
 `index.ts`, in that order (`tests/web-lib.test.ts`). Exports go through `Object.assign(api, { … })`, the form
 `tests/lib-exports.test.ts` reads (a name exported twice fails there).
 
-`core.ts` (Stage 8.8c, D433) has its helpers at the top level, each name of PiaynLib also a named export
-(`export function x`, `export const X`), and the module's `root` (the page; read at call time only). Its
-`install(root)` at the end of the file sets that root and holds only the `Object.assign(api, { … })` lines, one per
-section in the sections' order, then `root.PiaynLib = api` — so a caller that imports one helper does not keep the
-rest (`tests/lib-exports.test.ts` checks both). The registries' own entries (`registerCommand` for plan / until /
-schedule, `registerErrors`) stay next to their sections at the top level.
+`core.ts` (Stage 8.8c, D433; 8.9a, D437) holds what every helper shares: the module's `root` (the page; read at
+call time only), the export object `api`, the i18n lookup `t` / `I18N` and `lateLib`. Its `install(root)` sets that
+root and `root.PiaynLib = api`, nothing else. Core's helpers (each name of PiaynLib also a named export) are in
+`core-<topic>.ts` by topic (Stage 8.9a: every source file at most 600 lines, `tests/line-cap.test.ts`): the first
+screen's in `core-tools` (tool cards, groups), `core-highlight`, `core-markdown`, `core-sessions` (list, projects,
+titles, row status), `core-errors` (uploads, `REQUEST_ERRORS`, `registerErrors`), `core-models` (model rows, settings
+routes), `core-paths`, `core-composer` (mentions, `COMMANDS`), `core-drafts`, `core-ui` (find, `layerStack`, hook
+registries, shortcuts); what only panes and lazy chunks use in `core-pane-*.ts` (`tests/web-build.test.ts` D432 fails
+when one is in the first chunk: a chunk takes a module whole). Import a helper from the module that has it; no module
+re-exports another's. Each core-*.ts has an install like a feature's (below). The registries' own entries
+(`registerCommand` for plan / until / schedule, `registerErrors`) stay at the top level of their registry's module
+(`core-composer`, `core-errors`), so they fill in the order they did.
 
 The feature modules (Stage 8.8f, D433) have the same shape: helpers at the top level, each name of PiaynLib also a
-named export; a helper of core or of another feature is a named import (`import { fmtClock } from "./core"`; no
+named export; a helper of core or of another feature is a named import (`import { fmtClock } from "./core-sessions"`; no
 import cycles: `runLibOn` refuses one). Their `install(root)` holds `const api = root.PiaynLib;`, `register();` and the
 `Object.assign(api, { … })` lines. (Stage 8.8v) A module's registry calls are its `export function register()` (once
 per module copy): its install calls it, and the page, which no longer loads `index.ts` (every part imports the helpers
@@ -35,7 +41,7 @@ imports from `X-first.ts` (`tests/web-build.test.ts` D432 fails when X.ts is in 
 
 ```ts
 // <feature> (Stage …): what it is
-import { fmtClock } from "./core";
+import { fmtClock } from "./core-sessions";
 let root: any = typeof window !== "undefined" ? window : globalThis;
 const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 /** … */

@@ -11,7 +11,8 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeIncoming, inc, incGo, provided } from "./store.ts";
-import { fullTime, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { fullTime } from "../../lib/core-sessions.ts";
 import { incomingView } from "../../lib/incoming.ts";
 import { prWatchChecksKey, prWatchStatusKey } from "../../lib/pr-watch.ts";
 

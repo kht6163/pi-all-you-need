@@ -11,7 +11,8 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { earlierInitial, stores, type EarlierState } from "../../core/store.ts";
 import { landLog, syncJump } from "./scroll.ts";
-import { mergeEarlier, oldestEntryId, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { mergeEarlier, oldestEntryId } from "../../lib/core-sessions.ts";
 
 const S = () => stores().session.getState();
 const get = (path: string) => api(path) as Promise<any>;

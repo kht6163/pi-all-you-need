@@ -15,7 +15,8 @@ import { stores } from "../../core/store.ts";
 import { compactDialog, editInstructions, resetDialog } from "./flows.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
-import { oldestEntryId, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { oldestEntryId } from "../../lib/core-sessions.ts";
 
 const $ = (id: string) => document.getElementById(id);
 export const CXP_REFRESH_MS = 1200, CXP_JUMP_PAGES = 25;

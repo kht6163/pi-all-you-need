@@ -4,7 +4,7 @@
 import { api } from "../../core/api.ts";
 import { t } from "../../core/i18n.ts";
 import { seqs, spendStore, usage, type SpendState } from "./store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { parseTokenLimit, priceErrorText, priceList, SPEND_GROUPS, SPEND_RANGES, spendView } from "../../lib/spend.ts";
 
 const set = (p: Partial<SpendState>) => spendStore.setState(p);

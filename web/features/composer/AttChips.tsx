@@ -10,7 +10,7 @@ import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import type { AttView } from "../../core/stores.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { uploadUrl } from "../../lib/core.ts";
+import { uploadUrl } from "../../lib/core-errors.ts";
 
 type ChipProps = {
   a: Pick<AttView, "display" | "status" | "image" | "name">;

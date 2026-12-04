@@ -10,7 +10,8 @@ import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { answerFlow, closeFlow, flowActive, focusProviderButton, pv, startFlow, type Flow, type FlowEv } from "./store.ts";
-import { flowErrorText, safeHref } from "../../lib/core.ts";
+import { safeHref } from "../../lib/core-markdown.ts";
+import { flowErrorText } from "../../lib/core-pane-providers.ts";
 
 
 function LinkBtn({ href, label }: { href: string; label: string }) {

@@ -8,7 +8,7 @@
 import { hook, overlay, sse } from "../../../web/core/bridge.ts";
 import { command } from "../../../web/core/commands.ts";
 import { entry } from "../../../web/core/entries.ts";
-import { registerCommand } from "../../../web/lib/core.ts";
+import { registerCommand } from "../../../web/lib/core-composer.ts";
 import { page } from "../../../web/core/page-ref.ts";
 import { onClose, onForget } from "../../../web/core/lifecycle.ts";
 // (its e2e.css is the folder's stylesheet: src/web-build.ts cssFiles takes an extra folder's *.css, last; never imported)

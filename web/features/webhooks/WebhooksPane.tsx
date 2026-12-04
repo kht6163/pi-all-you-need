@@ -15,7 +15,7 @@ import {
   type Hook, type Session, type WhState,
 } from "./model.ts";
 import { want } from "./want.ts";
-import { fullTime, projectLabel } from "../../lib/core.ts";
+import { fullTime, projectLabel } from "../../lib/core-sessions.ts";
 import { webhookAddress, webhookMeta, webhookSessionName } from "../../lib/webhooks.ts";
 
 type Btn = [act: string, key: string, cls: string, run: () => unknown];

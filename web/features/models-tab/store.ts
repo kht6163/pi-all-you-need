@@ -8,7 +8,7 @@ import { api } from "../../core/api.ts";
 import { i18nApi, loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
-import { errText as libErrText } from "../../lib/core.ts";
+import { errText as libErrText } from "../../lib/core-models.ts";
 
 export type Msg = { fn: () => string; kind: string } | null;
 export type MtState = {

@@ -21,7 +21,7 @@ const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", n
 
 /**
  * A fresh copy of the lib (web/lib's modules, their types removed, in install order) run against its own root, with core's
- * REQUEST_ERRORS (not an export) and the register functions handed out: the page's PiaynLib, and this file's, are never
+ * REQUEST_ERRORS (not on PiaynLib; core-errors.ts exports it) and the register functions handed out: the page's PiaynLib, and this file's, are never
  * changed by the tests below. (The register functions are exports too since Stage 3.0h, for the lib.d fragments.)
  * `locale` (Stage 5.8k): the i18n runtime and the four dictionaries in that root first, as the page has them (`I18N`,
  * `dicts`), started in that language (the root's browser language: no switch of a runtime); without it a text is its key.
@@ -66,15 +66,20 @@ describe("lib.js exports by section", () => {
     expect(src.match(/^ *Object\.assign\(api,/gm)!.length).toBe(src.match(/Object\.assign\(api, \{[^}]*\}\);/g)!.length);
   });
 
-  test("(Stage 8.8c, D433) core.ts: every name it puts on PiaynLib is also its named export, the same value; its install only collects them", async () => {
+  test("(Stage 8.8c, D433; 8.9a, D437) core.ts makes the export object and puts no name on it; its helpers are core-*.ts's (more than 200 names, each its module's named export, the same value)", async () => {
     const file = join(ROOT, "web", "lib", "core.ts");
-    const core: any = await import(file);
     const src = readFileSync(file, "utf8");
-    const names = assignedNames(src);
-    expect(names.length).toBeGreaterThan(200);
-    expect(names.filter((n) => !Object.hasOwn(core, n) || core[n] !== UI[n])).toEqual([]);
+    expect(assignedNames(src)).toEqual([]);
     const body = src.slice(src.indexOf("\nexport function install("));
-    expect(body.split("\n").filter((l) => /^  \S/.test(l) && !/^  (Object\.assign\(api, |root = r;|root\.PiaynLib = api;|return api;)/.test(l))).toEqual([]);
+    expect(body.split("\n").filter((l) => /^  \S/.test(l) && !/^  (root = r;|root\.PiaynLib = api;|return api;)/.test(l))).toEqual([]);
+    let all = 0;
+    for (const f of webLibFiles().filter((f) => /\/core-[\w-]+\.ts$/.test(f))) {
+      const mod: any = await import(f);
+      const names = assignedNames(readFileSync(f, "utf8"));
+      all += names.length;
+      expect([f, names.filter((n) => !Object.hasOwn(mod, n) || mod[n] !== UI[n])]).toEqual([f, []]);
+    }
+    expect(all).toBeGreaterThan(200);
   });
 
   test("(Stage 8.8f, D433) the feature modules: each name one puts on PiaynLib is also its named export, the same value; its install only registers (Stage 8.8v: its register(), web/core/lib-setup.ts's too) and collects", async () => {
@@ -122,7 +127,7 @@ describe("lib.js registries (Stage 3.0e)", () => {
 
   test("REQUEST_ERRORS codes and COMMANDS names are unique: every code in the literal and in all registerErrors({…}) once (a merge of two branches registering one code would override silently)", () => {
     const src = libSource();
-    const head = /\nconst REQUEST_ERRORS(?:: [^=]+)? = \{/.exec(src); // (top level since Stage 8.8c)
+    const head = /\n(?:export )?const REQUEST_ERRORS(?:: [^=]+)? = \{/.exec(src); // (top level since Stage 8.8c; exported since 8.9a)
     expect(head).not.toBeNull();
     const start = head!.index;
     const keys = literalKeys(src.slice(start + head![0].length, src.indexOf("\n};\n", start)));

@@ -14,7 +14,9 @@ import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import { Listbox } from "../../ui/listbox.tsx";
 import { agClose, agDelete, agFileText, agFetch, agLevels, agModelLabel, agOpen, agSave, agStore, draft, pickScope, setFileOpen, setScope, TAB, type Draft } from "./store.ts";
 import { agentChips, agentDraftProblem } from "../../lib/agent-defs.ts";
-import { displayPath, projectLabel, thinkingLabel } from "../../lib/core.ts";
+import { thinkingLabel } from "../../lib/core-models.ts";
+import { displayPath } from "../../lib/core-pane-files.ts";
+import { projectLabel } from "../../lib/core-sessions.ts";
 
 type T = ReturnType<typeof useT>;
 type Opt = { value?: string; label?: string; hint?: string; icon?: string; sep?: boolean; caption?: string };

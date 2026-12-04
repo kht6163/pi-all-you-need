@@ -9,7 +9,8 @@ import { pageList } from "../../core/list.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { requestErrorText, sessionTitle } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { sessionTitle } from "../../lib/core-sessions.ts";
 import { limitLine, limitNotice } from "../../lib/limits.ts";
 
 /** The open session's limit (with the offset of this browser's clock), and Retry on its way. */

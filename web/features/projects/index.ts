@@ -11,7 +11,7 @@ import { settingsPane } from "../../core/settings.tsx";
 import { t } from "../../core/i18n.ts";
 import { chunk } from "../../core/chunk.ts";
 import type { SpRow } from "./store.ts";
-import { projectModelText } from "../../lib/core.ts";
+import { projectModelText } from "../../lib/core-models.ts";
 
 // (Stage 8.8g2, D432) the store and its requests are the tab's lazy chunk (with the pane): these three ask for it
 const store = () => chunk(import("./store.ts"));

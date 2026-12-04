@@ -2,7 +2,8 @@
 // read), apart, so the bundle's main chunk does not hold the rest of design.ts (a chunk takes a module whole); design.ts
 // imports these back and exports them as before.
 import type { LibRoot } from "./core";
-import { registerCommand, registerErrors } from "./core";
+import { registerCommand } from "./core-composer";
+import { registerErrors } from "./core-errors";
 
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;

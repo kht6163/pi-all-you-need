@@ -15,7 +15,7 @@ import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon, UiCheck } from "../../ui/controls.tsx";
 import { browserZone, closeSchedules, errText, focus, lang, postSchedule, sch, schEditEnd, serverNow, takeSchedules, type Draft, type Edit, type Sched } from "./store.ts";
-import { dayNames, scheduleWhen } from "../../lib/core.ts";
+import { dayNames, scheduleWhen } from "../../lib/core-composer.ts";
 import { SCHED_TEXT_MAX, schedCountdown, schedDraft, schedDraftTime, schedPreview, schedQuickParts, schedTimeKey } from "../../lib/schedules.ts";
 
 const SCHED_MAX = 4100; // schedules.ts MAX_SCHEDULE_TEXT, plus the time in front (quick add)

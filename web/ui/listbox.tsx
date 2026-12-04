@@ -10,7 +10,7 @@ import { useLayer } from "../core/layers.ts";
 import { Icon } from "./controls.tsx";
 import { listboxCloser } from "./listbox-closer.ts";
 import { page } from "../core/page-ref.ts";
-import { stepIndex } from "../lib/core.ts";
+import { stepIndex } from "../lib/core-models.ts";
 
 export type Option = { value?: string; label?: string; hint?: string; icon?: string; caption?: string; sep?: boolean };
 

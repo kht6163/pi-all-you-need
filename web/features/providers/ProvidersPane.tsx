@@ -16,7 +16,7 @@ import {
   checkAll, chooseModel, focused, loadProvider, localError, logoutProvider, pv, pvRequest, rowsLocked, selectedModel, startFlow,
   txt, typeKey, typeUrl, type PvState,
 } from "./store.ts";
-import { filterModels, filterProviders, groupModels, lockText, modelLabel, modelTags, normalizeBaseUrl, providerErrorText, providerRowStatus, providerStatus, signInText, sortProviders } from "../../lib/core.ts";
+import { filterModels, filterProviders, groupModels, lockText, modelLabel, modelTags, normalizeBaseUrl, providerErrorText, providerRowStatus, providerStatus, signInText, sortProviders } from "../../lib/core-pane-providers.ts";
 
 /** Esc in a filled search box clears it (and nothing else: settings stays open). */
 const clearOnEsc = (set: (v: string) => void) => (e: KeyboardEvent<HTMLInputElement>) => {

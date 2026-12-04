@@ -26,6 +26,16 @@ function reads(f: string, name: string): number {
   v(parse(f));
   return n;
 }
+/** (Stage 8.9a, D437) core.ts and its core-*.ts modules: their named exports as one object (each name in one module). */
+async function coreAll(): Promise<any> {
+  const files = readdirSync(join(WEB, "lib")).filter((n) => /^core(-[\w-]+)?\.ts$/.test(n));
+  return Object.assign({}, ...(await Promise.all(files.map((n) => import(join(WEB, "lib", n))))));
+}
+/** core-*.ts's sources without their installs (what their helpers read). */
+const coreSources = () => readdirSync(join(WEB, "lib")).filter((n) => /^core(-[\w-]+)?\.ts$/.test(n)).map((n) => {
+  const src = readFileSync(join(WEB, "lib", n), "utf8");
+  return src.slice(0, src.indexOf("export function install("));
+}).join("\n");
 // the e2e's window: the names the steps read (web/core/test-window.ts E2E_LIB)
 const KEEPS_OBJECT = new Set(["core/test-window.ts"].map((f) => join(WEB, f)));
 
@@ -62,7 +72,7 @@ describe("(Stage 8.8u–8.8v) web/: web/lib by named import", () => {
   });
   test("the registries and factories are one object each, imported or on index.ts's object", async () => {
     const { PiaynLib } = await import("../web/lib/index.ts");
-    const core = await import("../web/lib/core.ts");
+    const core = await coreAll();
     for (const k of ["COMMANDS", "SETTINGS_TABS", "SHORTCUTS", "hookRegistry", "layerStack", "commandRegistry", "overlayRegistry"] as const) expect([k, (core as any)[k] === PiaynLib[k]]).toEqual([k, true]);
     const before = core.SETTINGS_TABS.length;
     PiaynLib.registerSettingsTab("l2a-probe");
@@ -74,7 +84,7 @@ describe("(Stage 8.8u–8.8v) web/: web/lib by named import", () => {
     const { runLibOn } = await import("./helpers/web-lib.ts");
     const fresh = runLibOn({});
     await import("../web/core/lib-setup.ts");
-    const core = await import("../web/lib/core.ts");
+    const core = await coreAll();
     const cmds = (c: any[]) => c.map((x) => x.name);
     expect(core.SETTINGS_TABS).toEqual(fresh.SETTINGS_TABS);
     expect(cmds(core.COMMANDS)).toEqual(cmds(fresh.COMMANDS));
@@ -90,8 +100,7 @@ describe("(Stage 8.8u–8.8v) web/: web/lib by named import", () => {
     expect([order.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))), LIB_REGISTERS.length]).toEqual([mods, mods.length]);
     // core's late names (a math block, an MCP card's badge): what core reads of its export object at run time is what
     // lib-setup hands in
-    const coreSrc = readFileSync(join(WEB, "lib/core.ts"), "utf8");
-    const late = [...new Set([...coreSrc.slice(0, coreSrc.indexOf("export function install(")).matchAll(/\bapi\.(\w+)/g)].map((m) => m[1]!))].sort();
+    const late = [...new Set([...coreSources().matchAll(/\bapi\.(\w+)/g)].map((m) => m[1]!))].sort();
     const handed = setup.match(/lateLib\(\{([^}]*)\}\)/)![1]!.split(",").map((s) => s.trim()).sort();
     expect(late).toEqual(handed);
     // registering twice (index.ts's install after lib-setup) adds nothing

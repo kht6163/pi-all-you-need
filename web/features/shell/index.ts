@@ -18,7 +18,10 @@ import { registerTranscriptView } from "../transcript/views.ts";
 import { clearText, close as closeCommands } from "../composer/commands.ts";
 import { close as closeMention } from "../composer/mentions.ts";
 import { ShellBar, ShellRow } from "./Shell.tsx";
-import { parseCommand, rawTitle, rememberSent, requestErrorText } from "../../lib/core.ts";
+import { parseCommand } from "../../lib/core-composer.ts";
+import { rememberSent } from "../../lib/core-drafts.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { rawTitle } from "../../lib/core-sessions.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../../lib/send-id.ts";
 import { parseShell } from "../../lib/shell.ts";
 

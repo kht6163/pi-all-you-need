@@ -13,7 +13,7 @@ import { stores } from "../../core/store.ts";
 import { FilesHost } from "./FilesHost.tsx";
 import { closeFiles, files, filesAfterRun, filesSessionClose, filesSessionForget, filesSessionOpen, openFiles } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { isTyping } from "../../lib/core.ts";
+import { isTyping } from "../../lib/core-ui.ts";
 import { filesShortcut } from "../../lib/files-first.ts";
 
 registerIsland("files", FilesHost);

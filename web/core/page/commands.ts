@@ -5,7 +5,9 @@
 // web/core/commands.ts (App.command). No React: web/core/early.ts puts pageModelCommands on window.PiaynLib (lib.js);
 // app.js calls it once (the runners registered as app.d/commands.js did, after app.js) and lends thinkingArgs.
 import { pageStores } from "../stores.ts";
-import { matchModels, modelRefLabel, planToggle, rawTitleFromState, reasoningModels, thinkingFor, thinkingLabel, thinkingOptions } from "../../lib/core.ts";
+import { matchModels, planToggle, reasoningModels, thinkingFor, thinkingOptions } from "../../lib/core-composer.ts";
+import { modelRefLabel, thinkingLabel } from "../../lib/core-models.ts";
+import { rawTitleFromState } from "../../lib/core-sessions.ts";
 import { headMade } from "../page-head.ts";
 import { $, bridgeCall, meMade, t } from "./me.ts";
 import { composerMade } from "./composer.ts";

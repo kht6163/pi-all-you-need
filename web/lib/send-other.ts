@@ -4,7 +4,7 @@
 // is; Interrupt is never swapped; with no run it sends as the plain chord does). On a touch screen (a phone, or a tablet
 // even with a hardware keyboard) no key sends: only the Send button. app.js's composer keydown and form submit and the
 // PiP panel's composer (web/features/pip) use it.
-import { registerShortcut } from "./core";
+import { registerShortcut } from "./core-ui";
 /** The other of steer and followUp (POST /messages whenBusy); interrupt (or anything else) stays. */
 export function otherMode(mode: any) {
   return mode === "steer" ? "followUp" : mode === "followUp" ? "steer" : mode;

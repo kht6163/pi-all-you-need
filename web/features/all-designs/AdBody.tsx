@@ -14,7 +14,7 @@ import { SEARCH } from "./AdSheet.tsx";
 import { ad, adPick, closeAllDesigns, type AdSession } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { allDesignsCount, allDesignsGroups, allDesignsLabel, allDesignsMore, allDesignsVersion, allDesignsWhat } from "../../lib/all-designs.ts";
-import { fullTime, projectColor, projectLabel, relTime, sessionTitle } from "../../lib/core.ts";
+import { fullTime, projectColor, projectLabel, relTime, sessionTitle } from "../../lib/core-sessions.ts";
 
 const project = (id: string | undefined) => (id ? page.projectById(id) : undefined);
 const desktop = () => typeof matchMedia === "function" ? !matchMedia("(max-width: 899px)").matches && !matchMedia("(pointer: coarse)").matches : true;

@@ -2,7 +2,7 @@
 // (the server's src/session-tags.ts normalizeTags, so a bad tag is said before a request), a typed list read into tags,
 // the list filter (every chosen tag), the tags the lists hold, the tab's filter in sessionStorage, and the search words.
 // The page part is public/app.d/session-tags.js.
-import { registerSessionWords } from "./core";
+import { registerSessionWords } from "./core-sessions";
 /** The server's MAX_TAGS / MAX_TAG_CHARS / TAG_RULE (src/session-tags.ts). */
 export const TAG_MAX = 10, TAG_MAX_CHARS = 32;
 const TAG_RULE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_.\-/+:]*$/u;

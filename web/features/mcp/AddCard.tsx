@@ -9,7 +9,7 @@ import * as A from "./actions.ts";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { Btn, Field, Pill } from "./parts.tsx";
 import { redraw, type McpState } from "./store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { mcpVersionExact } from "../../lib/mcp.ts";
 
 const ch = (f: () => void) => { f(); redraw(); };

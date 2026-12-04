@@ -11,7 +11,7 @@ import { qrGet, qrGoing, qrLetGo, qrSet } from "../quote-reply/store.ts";
 import * as geo from "./geo.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
 import { OPEN, offerable, pipStore, remember, seeNow, setErr, type PipState, type Quote } from "./store.ts";
-import { pasteName, requestErrorText } from "../../lib/core.ts";
+import { pasteName, requestErrorText } from "../../lib/core-errors.ts";
 import { aboutSessions, PIP_MAX_IMAGES, pipCompactCmd, pipCompactNews, pipImageFiles, pipQuoteItem, pipQuoteKey, readPipQuotes, writePipQuotes } from "../../lib/pip.ts";
 import { addQuote, cleanQuotes, QUOTES_MAX, quotesAfterSend, withQuotes } from "../../lib/quote-reply.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../../lib/send-id.ts";

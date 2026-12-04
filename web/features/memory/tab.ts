@@ -9,7 +9,7 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { currentProjectId, memCallsTake, openWant, tabLink } from "./calls.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { memoryExpect, memoryPick, memoryView } from "../../lib/memory.ts";
 
 export type Note = { id: number; status: "pending" | "approved"; text: string; createdAt?: number; updatedAt?: number; change?: { forget?: boolean; text?: string }; [k: string]: unknown };

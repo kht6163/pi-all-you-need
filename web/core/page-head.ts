@@ -9,7 +9,8 @@
 import { pageStores } from "./stores.ts";
 import { pageCommands } from "./commands.ts";
 import { okBody } from "./api.ts";
-import { hookRegistry, icon as libIcon, layerStack, overlayRegistry } from "../lib/core.ts";
+import { icon as libIcon } from "../lib/core-markdown.ts";
+import { hookRegistry, layerStack, overlayRegistry } from "../lib/core-ui.ts";
 import { sseHub } from "../lib/sse-hub.ts";
 
 /** What app.js gives the head: its own functions, called only once the page runs (all declared after the call). */

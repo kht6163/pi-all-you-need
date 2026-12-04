@@ -2,7 +2,7 @@
 // session state's watches read safely, what the header pill says of them, how a status and checks read, and what /watch's
 // argument asks for. The chip, the dialog, the card and the command:
 // public/app.d/pr-watch.js.
-import { registerCommand } from "./core";
+import { registerCommand } from "./core-composer";
 import { registerExtensionGroup } from "./extensions";
 const STATUSES = ["watching", "merged", "closed", "gave-up", "expired", "failed"];
 const CHECKS = ["pending", "passed", "failed", "none"];

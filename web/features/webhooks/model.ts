@@ -13,7 +13,7 @@ import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { want } from "./want.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { webhookEvents, webhookEventsText, webhookSecret, webhookView } from "../../lib/webhooks.ts";
 
 export type Hook = {

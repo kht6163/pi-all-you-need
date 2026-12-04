@@ -16,7 +16,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { editGoal, postGoal } from "../plan/goal.ts";
 import { progUi } from "./store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { progressOf, workChipOf, workGoalState } from "../../lib/progress.ts";
 
 const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);

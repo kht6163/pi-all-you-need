@@ -14,7 +14,8 @@ import { stores } from "../../core/store.ts";
 import type { CmdPop } from "../../core/stores.ts";
 import { close as closeMention, syncAria } from "./mentions.ts";
 import { page } from "../../core/page-ref.ts";
-import { commandQuery, COMMANDS, commandText, commandTyped, parseCommand, requestErrorText, serverCommands, suggestCommands, thinkingArgQuery } from "../../lib/core.ts";
+import { commandQuery, COMMANDS, commandText, commandTyped, parseCommand, serverCommands, suggestCommands, thinkingArgQuery } from "../../lib/core-composer.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 const CMD_LIST_MS = 30000; // a list is fetched again after this (someone may be writing a template)
 const lists = new Map<string, { at: number; list: any[]; loading: boolean }>(); // "s:<sid>" / "p:<pid>" -> templates and skills

@@ -18,7 +18,8 @@ import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import { Listbox } from "../../ui/listbox.tsx";
 import { dirtyOf, focus, input, modeName, onClick, onKey, partInput, partsNow } from "./actions.ts";
 import { bump, dss, memOf, paint, type Edit, type Resync, type SysState } from "./store.ts";
-import { DESIGN_EDIT_EXAMPLES, DESIGN_EDIT_STROKES, DESIGN_EDIT_TYPES, DESIGN_EDIT_WEIGHTS, designColorHex, designContrastBadge, designEditCount, designEditKey, designEditPreview, designEditPut, designEditText, designEditValueOf, designIssueText, designResolve, designResyncEmpty, designSystemGroups, designSystemMode, designSystemModes, designTokenValue } from "../../lib/design-system.ts";
+import { DESIGN_EDIT_EXAMPLES, DESIGN_EDIT_STROKES, DESIGN_EDIT_TYPES, DESIGN_EDIT_WEIGHTS, designContrastBadge, designEditKey, designEditText, designIssueText, designResolve, designSystemGroups, designSystemMode, designSystemModes, designTokenValue } from "../../lib/design-system.ts";
+import { designColorHex, designEditCount, designEditPreview, designEditPut, designEditValueOf, designResyncEmpty } from "../../lib/design-system-ops.ts";
 
 /** A button of the canvas (web/features/design/Canvas.tsx Btn): its icon, text, data-act and label. */
 function Btn({ cls, icon, text, act, label, disabled, id, k }: { cls: string; icon?: string; text?: string; act: string; label?: string; disabled?: boolean; id?: string; k?: string }) {

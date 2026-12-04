@@ -4,7 +4,7 @@
 // Text only, never markup.
 import type { ReactNode, Ref } from "react";
 import type { useT } from "../../core/i18n.ts";
-import { fmtTokens } from "../../lib/core.ts";
+import { fmtTokens } from "../../lib/core-models.ts";
 import { allBilled, fmtBilled, fmtEst, limitState, pctBucket, priceSourceText, spendCost, spendCount, spendRowLabel } from "../../lib/spend.ts";
 
 export type T = ReturnType<typeof useT>;

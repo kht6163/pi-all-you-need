@@ -3,7 +3,7 @@
 // entry (name, args, session; the popup's list) is lib's registerCommand. The page has one registry: app.js puts it on
 // App (App.command, commandRun, commandNames - the vanilla runners and web/core/page-ref.ts command), the React parts import
 // command() (web/features/composer/commands.ts runs them). A name registered twice throws.
-import { commandRegistry } from "../lib/core.ts";
+import { commandRegistry } from "../lib/core-ui.ts";
 
 export type Runner = (arg: string, sid: string) => unknown;
 export type Commands = { command(name: string, run: Runner): void; commandRun(name: string): Runner | undefined; commandNames(): string[] };

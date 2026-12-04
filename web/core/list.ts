@@ -11,7 +11,8 @@
 import type { StoreApi } from "zustand/vanilla";
 import type { ListAnswer, ListProject, ListRow, ProjectListEntry, ProjectsAnswer } from "../../src/shared/list.ts";
 import { pageStores, type ListState } from "./stores";
-import { applyActivity as libApplyActivity, applyTitle as libApplyTitle, markSeen as libMarkSeen, markUnread as libMarkUnread, readSeen, readUnread, requestErrorText, seenSince, sessionListFull, sideViewChoice } from "../lib/core.ts";
+import { requestErrorText } from "../lib/core-errors.ts";
+import { applyActivity as libApplyActivity, applyTitle as libApplyTitle, markSeen as libMarkSeen, markUnread as libMarkUnread, readSeen, readUnread, seenSince, sessionListFull, sideViewChoice } from "../lib/core-sessions.ts";
 /** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
 const LIB: Record<string, any> = { applyActivity: libApplyActivity, applyTitle: libApplyTitle, markSeen: libMarkSeen, markUnread: libMarkUnread, readSeen, readUnread, requestErrorText, seenSince, sessionListFull, sideViewChoice };
 

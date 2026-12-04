@@ -14,7 +14,8 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput } from "../../ui/controls.tsx";
 import { goalLastKey, rememberGoal } from "./goal.ts";
 import { planGoal, planUi, setPlan } from "./store.ts";
-import { latestAnswerAt, planProposed, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { latestAnswerAt, planProposed } from "../../lib/core-pane-ui.ts";
 
 
 export function PlanChip(): ReactNode {

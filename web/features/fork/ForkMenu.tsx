@@ -15,7 +15,7 @@ import { closeForkMenu, expandModels, openNow, toggleWorktree } from "./menu.ts"
 import { forkMenu, type ForkMenuState } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
 import { page } from "../../core/page-ref.ts";
-import { modelKey, modelRefLabel } from "../../lib/core.ts";
+import { modelKey, modelRefLabel } from "../../lib/core-models.ts";
 
 type Model = { provider: string; id: string; name?: string };
 const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };

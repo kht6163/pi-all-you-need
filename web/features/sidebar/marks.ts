@@ -9,7 +9,7 @@
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
 import { pageTopbarOf } from "../../core/topbar.ts";
-import { activityCounts, faviconFor, tabTitle } from "../../lib/core.ts";
+import { activityCounts, faviconFor, tabTitle } from "../../lib/core-sessions.ts";
 
 
 /** The open session's last run seen (it ended while the tab shows it). Whether a mark moved. */

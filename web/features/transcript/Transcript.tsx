@@ -15,7 +15,8 @@ import { liveShown } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
 import { itemView, NoteView } from "./items.tsx";
 import { transcriptView } from "./views.ts";
-import { earlierView, groupItems, oldestEntryId } from "../../lib/core.ts";
+import { earlierView, oldestEntryId } from "../../lib/core-sessions.ts";
+import { groupItems } from "../../lib/core-tools.ts";
 
 /** An item's React view: a basic type's (items.tsx), a feature's (registerTranscriptView), or — a type nobody
  * registered — one quiet line with its text, as a note. */

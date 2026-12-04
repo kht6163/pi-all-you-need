@@ -8,7 +8,7 @@
 //            waiting for its linked sessions (subagents, team members) that work, at any depth (row.linkedBusy)
 //   quiet    Quiet: the rest
 import type { LibRoot } from "./core";
-import { fmtClock, rowStatus } from "./core";
+import { fmtClock, rowStatus } from "./core-sessions";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const tr = (key: any, params: any) => (I18N() ? I18N().t(key, params) : key);

@@ -13,7 +13,7 @@ import { closeSpendDialog, openSpendDialog } from "./usage.ts";
 import { chunk } from "../../core/chunk.ts";
 import { iconHref } from "../../core/icons.ts";
 import { withCss } from "../../core/css.ts";
-import { fmtTokens } from "../../lib/core.ts";
+import { fmtTokens } from "../../lib/core-models.ts";
 import { spendCount } from "../../lib/spend-first.ts";
 
 const Body = lazy(() => chunk(withCss("spend", import("./UsageBody.tsx"))));

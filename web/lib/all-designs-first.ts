@@ -1,7 +1,7 @@
 // (Stage 8.8w2, D432) What the first screen takes of all-designs.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of all-designs.ts (a chunk takes a module whole); all-designs.ts
 // imports these back and exports them as before.
-import { registerCommand } from "./core";
+import { registerCommand } from "./core-composer";
 
 const ID = /^[1-9]\d{0,14}$/;
 /** A design's id (src/design/limits.ts designId: h-<name> for an HTML design, a-<name> for an Archify diagram). */

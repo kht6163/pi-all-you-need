@@ -13,7 +13,8 @@ import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { AboutCard } from "../about/AboutCard.tsx";
-import { errText, restartedServer, stepIndex } from "../../lib/core.ts";
+import { restartedServer } from "../../lib/core-composer.ts";
+import { errText, stepIndex } from "../../lib/core-models.ts";
 
 type T = ReturnType<typeof useT>;
 

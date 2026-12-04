@@ -21,7 +21,8 @@ import { ctxProps } from "./ctx.ts";
 import { prio, prioCount, priorityNodes } from "./priority.tsx";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { iconHref } from "../../core/icons.ts";
-import { dayGroup, filterSessions, fullTime, groupByProject, mergeSessionLists, normalizeTitle, projectColor, projectEmptyState, projectLabel, projectPlace, projectReasonText, rawTitle, relTime, rowMark, sessionListFull, sessionProject, sessionTitle, stepIndex } from "../../lib/core.ts";
+import { stepIndex } from "../../lib/core-models.ts";
+import { dayGroup, filterSessions, fullTime, groupByProject, mergeSessionLists, normalizeTitle, projectColor, projectEmptyState, projectLabel, projectPlace, projectReasonText, rawTitle, relTime, rowMark, sessionListFull, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
 
 
 // ---- one clock for the rows' "N minutes ago" (and the day groups): a minute, while the list shows

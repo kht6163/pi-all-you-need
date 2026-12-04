@@ -9,7 +9,7 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageModelsOf, type Models } from "../../core/models.ts";
 import { stores } from "../../core/store.ts";
-import { errText } from "../../lib/core.ts";
+import { errText } from "../../lib/core-models.ts";
 
 export type ChipMenus = {
   /** The model menu: 0 closed, else one more per opening (the host focuses into it once each). */

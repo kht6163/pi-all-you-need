@@ -17,7 +17,7 @@ import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { RnButton, RunningSheet } from "./Host.tsx";
 import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, rnStore, runningTab, sbStore, showTab, syncCount } from "./store.ts";
-import { isTyping } from "../../lib/core.ts";
+import { isTyping } from "../../lib/core-ui.ts";
 import { subagentList, subagentParent } from "../../lib/subagents.ts";
 import { boardShortcut } from "../../lib/subagents-board-first.ts";
 

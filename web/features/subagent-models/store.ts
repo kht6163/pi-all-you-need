@@ -7,7 +7,7 @@ import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
-import { errText as libErrText, mergeFavorites } from "../../lib/core.ts";
+import { errText as libErrText, mergeFavorites } from "../../lib/core-models.ts";
 
 export const TAB = "agent-models";
 

@@ -16,7 +16,7 @@ import { fillMarkdown } from "../rich/markdown.ts";
 import { eidOf, MsgTime, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { iconHref } from "../../core/icons.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { teamRawText } from "../../lib/report-view.ts";
 import { teamPaused } from "../../lib/teams.ts";
 

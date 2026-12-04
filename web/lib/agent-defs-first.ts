@@ -1,7 +1,7 @@
 // (Stage 8.8w2, D432) What the first screen takes of agent-defs.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of agent-defs.ts (a chunk takes a module whole); agent-defs.ts
 // imports these back and exports them as before.
-import { registerSettingsTab } from "./core";
+import { registerSettingsTab } from "./core-models";
 
 /** The composer's @ matches among `list` ([{name, description, scope}]) for `query`: names that start with it first, then containing it. */
 export function agentMatches(list: any, query: any) {

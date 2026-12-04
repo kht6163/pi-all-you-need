@@ -13,7 +13,8 @@ import { openExtension } from "../extensions/shared.ts";
 import { Btn, Cost, fmtTok, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
 import { editing, spendStore, TAB, usage } from "./store.ts";
 import { loadSpend, pickSpend, postSpendSettings, refreshPrices, setDailyLimit, setPricesOn } from "./tab.ts";
-import { fullTime, relTime, stepIndex } from "../../lib/core.ts";
+import { stepIndex } from "../../lib/core-models.ts";
+import { fullTime, relTime } from "../../lib/core-sessions.ts";
 import { allBilled, fmtBilled, fmtEst, priceStatusView, raiseLimit, SPEND_GROUPS, SPEND_RANGES } from "../../lib/spend.ts";
 
 const RANGE_KEYS: Record<string, string> = { 1: "spend.range.today", 7: "spend.range.week", 30: "spend.range.month", 0: "spend.range.all" };

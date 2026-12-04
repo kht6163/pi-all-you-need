@@ -21,7 +21,7 @@
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { pageDeviceCache } from "../../core/device-cache.ts";
-import { icon } from "../../lib/core.ts";
+import { icon } from "../../lib/core-markdown.ts";
 import { DIAGRAM_LIMIT, MATH_LIMIT } from "../../lib/math.ts";
 
 const FRAME_URL = "/vendor/render/frame.html";

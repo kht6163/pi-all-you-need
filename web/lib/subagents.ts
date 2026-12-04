@@ -1,7 +1,7 @@
 // Subagents (Stage 3.2h; adapted from pi-pocket (MIT) web/ subagent views): the session state's children and parent
 // link, read safely, and how a status or a report reads. The cards, the list and the parent link: public/app.d/subagents.js.
 import type { LibRoot } from "./core";
-import { fmtElapsed } from "./core";
+import { fmtElapsed } from "./core-tools";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 // (Stage 5.2b, D273: queued, asked and not yet at work)
 const STATUSES = ["working", "queued", "idle", "failed", "stopped", "deleted"];

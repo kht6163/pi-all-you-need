@@ -13,7 +13,10 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { hiddenShown, newFolderPath, pickerAt, pickerGo, pickerMkdir, pickerOpenTarget, pickerSelect, pickerTarget, pkRecent, setHiddenShown } from "./actions.ts";
 import { closePicker, pk } from "./store.ts";
-import { displayPath, pathCrumbs, projectColor, projectLabel, stepIndex, typeAhead } from "../../lib/core.ts";
+import { stepIndex } from "../../lib/core-models.ts";
+import { displayPath, pathCrumbs } from "../../lib/core-pane-files.ts";
+import { typeAhead } from "../../lib/core-pane-providers.ts";
+import { projectColor, projectLabel } from "../../lib/core-sessions.ts";
 
 type Proj = { id: string; path?: string; name?: string; color?: string; host?: { id: string; name: string } | null; available?: boolean; [k: string]: unknown };
 

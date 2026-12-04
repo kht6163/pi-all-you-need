@@ -10,7 +10,7 @@ import { openExtension } from "../extensions/shared.ts";
 import { Btn, fmtTok, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
 import { spendStore, usage, type Dlg } from "./store.ts";
 import { closeSpendDialog, focus, openSpendDialog, openSpendTab, setSessionLimit } from "./usage.ts";
-import { sessionTitle } from "../../lib/core.ts";
+import { sessionTitle } from "../../lib/core-sessions.ts";
 import { raiseLimit } from "../../lib/spend.ts";
 
 /** The session's name as the list shows it ("#<id>" when it is not listed). */

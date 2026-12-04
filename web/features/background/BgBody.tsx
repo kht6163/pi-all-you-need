@@ -14,7 +14,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { bg, bgLoadOutput, bgShow, bgStop, closeBg, focusClose, openBg, panel, type Task } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { BG_VIEW_MAX, bgBadge, bgRan } from "../../lib/background.ts";
-import { relTime, sessionTitle } from "../../lib/core.ts";
+import { relTime, sessionTitle } from "../../lib/core-sessions.ts";
 
 const phone = () => typeof matchMedia === "function" && matchMedia("(max-width: 699px)").matches;
 const running = (task: Task) => task.status === "running" || task.status === "starting";

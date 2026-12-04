@@ -8,7 +8,7 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);
 export const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND

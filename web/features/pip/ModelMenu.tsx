@@ -11,7 +11,8 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { modelChoose, modelClose, modelMenu, modelNow } from "./actions.ts";
 import { pipStore } from "./store.ts";
-import { modelKey, requestErrorText, stepIndex, thinkingLabel } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { modelKey, stepIndex, thinkingLabel } from "../../lib/core-models.ts";
 import { pipModelLabel, pipModelOptions } from "../../lib/pip.ts";
 
 const mobile = () => matchMedia("(max-width: 899px)").matches;

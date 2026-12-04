@@ -4,7 +4,7 @@
 // places, kinds; the request error codes push_*, bad_push and PR watch's gh_* read their err.<code> texts, Stage 5.8l).
 // The dialog: public/app.d/push.js.
 import type { LibRoot } from "./core";
-import { requestErrorText } from "./core";
+import { requestErrorText } from "./core-errors";
 import { pushArg } from "./push-first";
 export { pushArg };
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;

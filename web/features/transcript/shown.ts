@@ -1,4 +1,5 @@
-import { groupItems, itemKeys, thinkingOpen } from "../../lib/core.ts";
+import { thinkingOpen } from "../../lib/core-models.ts";
+import { groupItems, itemKeys } from "../../lib/core-tools.ts";
 // The log's live rows in order (Stage 8.8g3, D432): the open session's items as #col shows them — keyed (lib itemKeys),
 // the working row before the queued ones, tool calls in a row under one group (lib groupItems) — without drawing them.
 // Transcript.tsx draws these; a feature that needs the rows' order (subagents: a group of spawn cards one right after

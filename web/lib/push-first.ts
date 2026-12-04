@@ -1,7 +1,7 @@
 // (Stage 8.8w2, D432) What the first screen takes of push.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of push.ts (a chunk takes a module whole); push.ts
 // imports these back and exports them as before.
-import { registerCommand } from "./core";
+import { registerCommand } from "./core-composer";
 import { registerExtensionGroup } from "./extensions";
 
 /** "/push" (nothing: the folder's origin, else upstream), "/push origin", "/push upstream": {remote?} or {usage: true}. */

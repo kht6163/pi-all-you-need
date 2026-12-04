@@ -7,7 +7,9 @@ import { api } from "../../core/api.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { pageStores } from "../../core/stores.ts";
-import { exportFileName, requestErrorText, sessionTitle } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { exportFileName } from "../../lib/core-pane-files.ts";
+import { sessionTitle } from "../../lib/core-sessions.ts";
 
 export type Row = { id: string; title?: unknown; archived?: boolean; worktree?: { branch?: string } | null; [k: string]: unknown };
 type Action = { label: () => string; run: () => void };

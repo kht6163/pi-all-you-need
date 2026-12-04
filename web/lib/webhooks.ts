@@ -4,7 +4,7 @@
 // hook's address, which holds it) reaches the page only in the answer to a create or a rotate. Stage 3.4y: a GitHub
 // hook's event filter (webhookEvents / webhookEventsText: the form's text and the server's list) and its ignored count.
 import type { LibRoot } from "./core";
-import { rawTitle } from "./core";
+import { rawTitle } from "./core-sessions";
 
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);

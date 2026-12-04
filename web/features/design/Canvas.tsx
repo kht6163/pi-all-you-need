@@ -22,7 +22,7 @@ import { dssClear, dssOptions } from "../design-system/store.ts";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { click, current, focusNext, frameLoad, gripDown, gripKey, modesOf, pick, rowsOf, sandboxOf, sentBefore, setMode, sizeKey, syncPins } from "./actions.ts";
 import { cv, dz, isMobile, look, memOf, read, render, write, type Canvas as Cv } from "./store.ts";
-import { formatBytes } from "../../lib/core.ts";
+import { formatBytes } from "../../lib/core-errors.ts";
 import { designCheck, designFit, designNewest, designOptions, designOrigin, designPageUrl, designSizeChoice, designSizeKeys, designTargetLabel, designTime, designVersionLine } from "../../lib/design.ts";
 import { DESIGN_SYSTEM_ROW } from "../../lib/design-system.ts";
 

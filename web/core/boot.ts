@@ -12,7 +12,7 @@ import { install } from "./bridge.ts";
 import "./chunk.ts"; // (Stage 8.8d, D435) a failed chunk import: "a new version" (its listener before any feature)
 import "virtual:features";
 import { installTestWindow } from "./test-window.ts";
-import { settingsRoute } from "../lib/core.ts";
+import { settingsRoute } from "../lib/core-models.ts";
 
 install();
 installTestWindow();

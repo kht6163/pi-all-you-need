@@ -2,7 +2,8 @@
 // read), apart, so the bundle's main chunk does not hold the rest of spend.ts (a chunk takes a module whole); spend.ts
 // imports these back and exports them as before.
 import type { LibRoot } from "./core";
-import { registerCommand, registerSettingsTab } from "./core";
+import { registerCommand } from "./core-composer";
+import { registerSettingsTab } from "./core-models";
 
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 export const I18N = () => root.PiaynI18n;

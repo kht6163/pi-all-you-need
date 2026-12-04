@@ -14,7 +14,8 @@ import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { smlStore, TAB as SML_TAB } from "../subagent-models/store.ts";
 import { loadModelsTab, mt, saveAutoTitles, saveCodeMode, saveDefault, type Msg } from "./store.ts";
-import { CODE_MODES, filterModelRows, groupModelRows, modelKey, modelRefLabel, thinkingLabel } from "../../lib/core.ts";
+import { filterModelRows, groupModelRows, modelKey, modelRefLabel, thinkingLabel } from "../../lib/core-models.ts";
+import { CODE_MODES } from "../../lib/core-pane-providers.ts";
 import { subagentModelChips } from "../../lib/subagent-models.ts";
 
 const shown = (m: Msg) => (m ? { text: m.fn(), kind: m.kind } : null);

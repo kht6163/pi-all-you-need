@@ -17,7 +17,7 @@ import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
 import { Badge, ModelChip, MoreButton, ReadOnlyChip } from "./Cards.tsx";
 import { saFold, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
-import { fmtElapsed } from "../../lib/core.ts";
+import { fmtElapsed } from "../../lib/core-tools.ts";
 import { subagentCounts, subagentGroupCounts, subagentGroupText, subagentProgressText } from "../../lib/subagents.ts";
 
 const cur = (): string => stores().session.getState().sid || "";

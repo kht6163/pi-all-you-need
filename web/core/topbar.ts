@@ -8,7 +8,8 @@
 // dictionary keys the React part says (useT).
 import type { StoreApi } from "zustand/vanilla";
 import type { TopbarState } from "./stores";
-import { branchPill, headerTitle, isArchived, projectColor, projectLabel, projectReasonText } from "../lib/core.ts";
+import { branchPill } from "../lib/core-drafts.ts";
+import { headerTitle, isArchived, projectColor, projectLabel, projectReasonText } from "../lib/core-sessions.ts";
 /** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
 const LIB: Record<string, any> = { branchPill, headerTitle, isArchived, projectColor, projectLabel, projectReasonText };
 

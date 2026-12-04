@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { cxp } from "./panel.ts";
-import { meterView } from "../../lib/core.ts";
+import { meterView } from "../../lib/core-models.ts";
 
 
 export function Meter(): ReactNode {

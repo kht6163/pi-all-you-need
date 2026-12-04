@@ -3,7 +3,8 @@
 // requests being lazy), apart, so the bundle's main chunk does not hold the rest of mcp.ts (a chunk takes a module whole); mcp.ts
 // imports these back and exports them as before.
 import type { LibRoot } from "./core";
-import { registerErrors, registerSettingsTab } from "./core";
+import { registerErrors } from "./core-errors";
+import { registerSettingsTab } from "./core-models";
 
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 export const I18N = () => root.PiaynI18n;

@@ -9,7 +9,9 @@ import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT, type t as T } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
-import { displayPath, projectLabel, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { displayPath } from "../../lib/core-pane-files.ts";
+import { projectLabel } from "../../lib/core-sessions.ts";
 
 export type LspServer = {
   key: string;

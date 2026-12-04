@@ -2,7 +2,7 @@
 // ctxView turns GET /api/sessions/:id/context (src/context-usage.ts ContextBreakdown) and the state's usage into rows of
 // texts and numbers; ctxUsage the session's totals (the meter's tooltip numbers). Pure: no DOM.
 import type { LibRoot } from "./core";
-import { fmtCost, fmtTokens } from "./core";
+import { fmtCost, fmtTokens } from "./core-models";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 const num = (x: any) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);

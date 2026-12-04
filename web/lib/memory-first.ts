@@ -1,7 +1,7 @@
 // (Stage 8.8w2, D432) What the first screen takes of memory.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of memory.ts (a chunk takes a module whole); memory.ts
 // imports these back and exports them as before.
-import { registerSettingsTab } from "./core";
+import { registerSettingsTab } from "./core-models";
 
 /** One note from the server (a malformed one is null). */
 function memoryNote(n: any) {

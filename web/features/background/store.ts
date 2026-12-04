@@ -8,7 +8,7 @@ import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { page } from "../../core/page-ref.ts";
 import { bgBound, bgCountsApply, bgCountsOf, bgMerge } from "../../lib/background.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 export type Task = { id: string; sessionId?: string; command?: string; status?: string; pid?: number; startedAt?: number; [k: string]: unknown };
 export type Buf = { from: number; to: number; text: string; trimmed: boolean };

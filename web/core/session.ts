@@ -7,7 +7,7 @@
 // One instance per page (pageSession, shared by lib.js and the module bundle); a test makes its own with createSession.
 import type { StoreApi } from "zustand/vanilla";
 import { earlierInitial, pageStores, type SessionState } from "./stores";
-import { liveClock } from "../lib/core.ts";
+import { liveClock } from "../lib/core-tools.ts";
 /** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
 const LIB: Record<string, any> = { liveClock };
 

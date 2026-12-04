@@ -13,7 +13,9 @@ import { openViewer } from "../viewer/store.ts";
 import { openChangeFile, refreshChanges, revertChange, setChangesFilter } from "./panel-actions.ts";
 import { backToChangeList, changes, closeChanges, type ChangeRow, type ChangesState } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { CHANGE_STATUS, changeCount, changeHunks, changeRows, diffDom, isBinaryDiff } from "../../lib/core.ts";
+import { diffDom } from "../../lib/core-highlight.ts";
+import { changeHunks, isBinaryDiff } from "../../lib/core-pane-files.ts";
+import { CHANGE_STATUS, changeCount, changeRows } from "../../lib/core-paths.ts";
 
 const cur = () => page.currentSession() ?? "";
 

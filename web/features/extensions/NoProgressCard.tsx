@@ -13,7 +13,7 @@ import { usePaneShown } from "../../core/settings.tsx";
 import { MsgLine } from "../../ui/controls.tsx";
 import { Listbox } from "../../ui/listbox.tsx";
 import { bgQuietChoices } from "../../lib/background.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { stallChoices } from "../../lib/subagents-board.ts";
 
 type T = ReturnType<typeof useT>;

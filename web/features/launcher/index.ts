@@ -15,7 +15,9 @@ import { sheetIsland } from "../../core/sheet.tsx";
 import { pageStores } from "../../core/stores.ts";
 import { LauncherHost } from "./Launcher.tsx";
 import { closeKeys, closeLauncher, isMac, keys, ln, lnView, openKeys, openLauncher } from "./store.ts";
-import { isTyping, sessionTitle, sessionWords, SETTINGS_TABS, shortcutAction } from "../../lib/core.ts";
+import { SETTINGS_TABS } from "../../lib/core-models.ts";
+import { sessionTitle, sessionWords } from "../../lib/core-sessions.ts";
+import { isTyping, shortcutAction } from "../../lib/core-ui.ts";
 import { collectEntries } from "../../lib/entries.ts";
 
 type Row = { id: string; title?: unknown; [k: string]: unknown };

@@ -9,7 +9,7 @@ import { t } from "../../core/i18n.ts";
 import { bp, closeBranchPicker, openBranchPicker, pickable, type Bp, type Row } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { branchCommandArg, branchesUrl, branchRows, branchStep } from "../../lib/branch.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 
 /** The rows for the list and query now, and the active row kept when it is still pickable (else the first). */

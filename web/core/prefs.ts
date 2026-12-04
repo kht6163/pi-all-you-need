@@ -13,7 +13,9 @@
 // - appearance (Stage 2.5u): text size, content width, density as data-font / data-width / data-density on <html> (no
 //   attribute = the default), piayn.<kind>
 import { pageStores } from "./stores.ts";
-import { APPEARANCE, appearanceChoice, foldActivityChoice, themeChoice, thinkingChoice, thinkingShown, toolOpen } from "../lib/core.ts";
+import { foldActivityChoice, themeChoice, thinkingChoice, thinkingShown } from "../lib/core-models.ts";
+import { toolOpen } from "../lib/core-tools.ts";
+import { APPEARANCE, appearanceChoice } from "../lib/core-ui.ts";
 
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* storage disabled */ } };

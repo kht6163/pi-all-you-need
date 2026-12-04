@@ -4,7 +4,7 @@
 // chooses, as do Space and a click. Server strings go in as text.
 import type { KeyboardEvent } from "react";
 import { useT } from "../core/i18n.ts";
-import { fmtContext, hasCodeTag, stepIndex } from "../lib/core.ts";
+import { fmtContext, hasCodeTag, stepIndex } from "../lib/core-models.ts";
 
 
 export function Tags({ m, cls = "pv-tags" }: { m: any; cls?: string }) {

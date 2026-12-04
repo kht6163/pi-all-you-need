@@ -7,7 +7,8 @@
 // (web/features/transcript items.tsx), PiP's and the session preview's (web/ui/pip-rows.tsx), a team message's (the
 // vanilla teams.js, through bridgeCall("fillMarkdown")).
 import { renderRich } from "./render.ts";
-import { carryFold, carryImages, renderMarkdown, viewUrl } from "../../lib/core.ts";
+import { carryFold, carryImages, renderMarkdown } from "../../lib/core-markdown.ts";
+import { viewUrl } from "../../lib/core-paths.ts";
 
 type Block = ChildNode & { __src?: string; __same?: boolean };
 

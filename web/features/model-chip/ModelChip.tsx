@@ -21,7 +21,7 @@ import type { ChipRef } from "../../core/stores.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { Tags } from "../../ui/model-rows.tsx";
 import { chipMenus, closeModelMenu, closeThinkMenu, focusModelMenu, models, openModelMenu, openThinkMenu } from "./menu.ts";
-import { filterModelRows, groupModelRows, modelKey, modelRefLabel, modelRowText, stepIndex, thinkingLabel } from "../../lib/core.ts";
+import { filterModelRows, groupModelRows, modelKey, modelRefLabel, modelRowText, stepIndex, thinkingLabel } from "../../lib/core-models.ts";
 import { thinkBars } from "../../lib/think-chip.ts";
 
 const sameRef = (a: { provider: string; modelId: string } | null, b: { provider: string; modelId: string } | null) => !!a && !!b && a.provider === b.provider && a.modelId === b.modelId;

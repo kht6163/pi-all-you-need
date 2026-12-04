@@ -3,7 +3,8 @@
 // its session's own (GET / POST /api/settings/subagent-models, src/features/subagent-models.ts). Its tab (after
 // "models"), the chips of the allowed models, the rows of the add card, the tab's badge count, and the list's error code
 // (an addition the registry does not know answers unknown_model, already registered).
-import { filterModelRows, groupModelRows, modelKey, modelRowText, registerErrors, registerSettingsTab } from "./core";
+import { registerErrors } from "./core-errors";
+import { filterModelRows, groupModelRows, modelKey, modelRowText, registerSettingsTab } from "./core-models";
 /** The listed keys: strings only, each once, in the list's order. */
 const listed = (allowed: any) => [...new Set(Array.isArray(allowed) ? allowed.filter((k) => typeof k === "string") : [])];
 

@@ -15,7 +15,7 @@ import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 import { bgBadge, bgDuration, bgGroupHead } from "../../lib/background.ts";
-import { fullTime, msgTime } from "../../lib/core.ts";
+import { fullTime, msgTime } from "../../lib/core-sessions.ts";
 
 const Body = lazy(() => chunk(withCss("background", import("./BgBody.tsx"))));
 

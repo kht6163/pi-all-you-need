@@ -4,7 +4,7 @@
 // the ones at work outside it, a wait's clock, the retry mark from the second attempt; its code is not copied). The card
 // itself: public/app.d/workflows.js. A working node's line is the subagents' progress line (lib.d/subagents.js).
 import type { LibRoot } from "./core";
-import { fmtElapsed } from "./core";
+import { fmtElapsed } from "./core-tools";
 import { subagentProgressText } from "./subagents";
 import { boardWorkflow, runningWorkflows, workflowRuns, wfHead, wfProgressText, tr, wfCounts } from "./workflows-first";
 export { boardWorkflow, runningWorkflows, workflowRuns, wfHead, wfProgressText, wfCounts };

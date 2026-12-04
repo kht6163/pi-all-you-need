@@ -8,7 +8,7 @@
 // Every scroll here runs in a layout-safe place: after a synchronous draw (the hub's state handlers 70 / 80, after
 // render's flushSync) or in a ResizeObserver callback.
 import { stores } from "../../core/store.ts";
-import { atBottom } from "../../lib/core.ts";
+import { atBottom } from "../../lib/core-sessions.ts";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const S = () => stores().session.getState();

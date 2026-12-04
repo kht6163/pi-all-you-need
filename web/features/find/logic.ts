@@ -13,7 +13,9 @@ import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { find, sync, view, now, type Match } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { findNeedle, findRanges, findStep, findTarget, oldestEntryId, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { oldestEntryId } from "../../lib/core-sessions.ts";
+import { findNeedle, findRanges, findStep, findTarget } from "../../lib/core-ui.ts";
 
 export const FIND_PAGES = 25, FIND_PAINT_MAX = 2000, FIND_DEBOUNCE = 250;
 

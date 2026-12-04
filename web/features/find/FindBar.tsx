@@ -11,7 +11,7 @@ import { useT } from "../../core/i18n.ts";
 import { closeFind, findMove, queuePaint, typed } from "./logic.ts";
 import { find, view } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
-import { findCount, findWho } from "../../lib/core.ts";
+import { findCount, findWho } from "../../lib/core-ui.ts";
 
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 

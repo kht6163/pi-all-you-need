@@ -8,7 +8,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { endpointBody, endpointDiscoverBody, endpointMetaDraft } from "../../lib/endpoints.ts";
 
 export type Model = { id: string; contextWindow?: number; [k: string]: unknown };

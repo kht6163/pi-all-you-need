@@ -24,7 +24,11 @@ import { openViewer } from "../viewer/store.ts";
 import { filesPhone } from "./FilesHost.tsx";
 import { closeFiles, files } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { CHANGE_STATUS, markedText, prepareFiles, projectLabel, requestErrorText, suggestFiles } from "../../lib/core.ts";
+import { prepareFiles, suggestFiles } from "../../lib/core-composer.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { markedText } from "../../lib/core-pane-files.ts";
+import { CHANGE_STATUS } from "../../lib/core-paths.ts";
+import { projectLabel } from "../../lib/core-sessions.ts";
 import { readOpenFolders, readTreeMarks, treeMarksNotes, treeParents, treeRows, treeStatusUrl, treeUrl, treeWanted, writeOpenFolders } from "../../lib/files.ts";
 
 const FT_FOUND_MAX = 50;

@@ -10,7 +10,7 @@ import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { CX_MAX, cxFailed, openCtxDialog } from "./dialog.ts";
 import { page } from "../../core/page-ref.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);
 const nameOf = (id: string): string => page.sessionName(id) ?? `#${id}`;

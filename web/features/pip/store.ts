@@ -12,7 +12,7 @@ import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
 import { iconHref } from "../../core/icons.ts";
-import { isTyping } from "../../lib/core.ts";
+import { isTyping } from "../../lib/core-ui.ts";
 import { PIP_OLD_QUOTE_KEY, pipGeoRead, pipGeoText, pipInfo, pipQuotesMigrate, pipShortcut, pipSwitch, pipUnread, readPipQuotes, writePipQuotes } from "../../lib/pip-first.ts";
 
 type Actions = typeof import("./actions.ts");

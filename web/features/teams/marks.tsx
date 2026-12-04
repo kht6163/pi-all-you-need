@@ -11,7 +11,7 @@ import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { iconHref } from "../../core/icons.ts";
-import { sessionTitle } from "../../lib/core.ts";
+import { sessionTitle } from "../../lib/core-sessions.ts";
 import { teamOf } from "../../lib/teams.ts";
 
 type Row = { id: string; title?: unknown; link?: { kind?: string; sessionId: string; name?: string } };

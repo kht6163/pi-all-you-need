@@ -10,7 +10,7 @@ import { page } from "../../core/page-ref.ts";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { hasTags, readTagFilter, rowTags, TAG_MAX, TAG_MAX_CHARS, tagList, writeTagFilter } from "../../lib/session-tags.ts";
 
 const tagStore = (): Storage | null => { try { return sessionStorage; } catch { return null; } };

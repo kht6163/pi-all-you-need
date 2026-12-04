@@ -11,7 +11,7 @@ import { useStore } from "../../core/store.ts";
 import { MsgLine } from "../../ui/controls.tsx";
 import { memUi } from "./calls.ts";
 import { act, add, cancelEdit, load, mem, pickProject, projects, saveEdit, startEdit, type MemTab, type Note } from "./tab.ts";
-import { projectLabel } from "../../lib/core.ts";
+import { projectLabel } from "../../lib/core-sessions.ts";
 import { memoryNoteMeta, memoryProjectText } from "../../lib/memory.ts";
 
 type Btn = [act: string, key: string, cls: string, run: () => unknown];

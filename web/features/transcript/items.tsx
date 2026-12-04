@@ -19,7 +19,14 @@ import { fillMarkdown } from "../rich/markdown.ts";
 import { QueuedPart } from "../queue/Queued.tsx";
 import { moreView } from "./more.tsx";
 import type { RowView } from "./rows.tsx";
-import { attachmentList, CALL_STATUS, carryFold, codeBlock, commandOfItem, diffDom, fmtDuration, fullTime, groupCut, groupOpen, groupSummary, longMessage, msgTime, requestErrorText, speedView, thinkingShown, TOOL, toolHunks, toolImages, toolOpen, toolSummary } from "../../lib/core.ts";
+import { commandOfItem } from "../../lib/core-composer.ts";
+import { longMessage } from "../../lib/core-drafts.ts";
+import { attachmentList, requestErrorText, toolImages } from "../../lib/core-errors.ts";
+import { diffDom } from "../../lib/core-highlight.ts";
+import { carryFold, codeBlock } from "../../lib/core-markdown.ts";
+import { thinkingShown } from "../../lib/core-models.ts";
+import { fullTime, msgTime } from "../../lib/core-sessions.ts";
+import { CALL_STATUS, fmtDuration, groupCut, groupOpen, groupSummary, speedView, TOOL, toolHunks, toolOpen, toolSummary } from "../../lib/core-tools.ts";
 
 const PATH_TOOLS = new Set(["read", "write", "edit"]);
 /** Rows of a script's calls the server keeps before the gap when it made over 256 calls (codemode.ts MAX_CALL_ROWS). */

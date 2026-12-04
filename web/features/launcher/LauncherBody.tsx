@@ -9,7 +9,8 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { isMac, keys, ln, pick, runRow, setQuery } from "./store.ts";
-import { markHits, shortcutKeys, SHORTCUTS } from "../../lib/core.ts";
+import { markHits, shortcutKeys } from "../../lib/core-pane-ui.ts";
+import { SHORTCUTS } from "../../lib/core-ui.ts";
 
 const mac = () => isMac;
 const KIND: Record<string, string> = { session: "launcher.kindSession", project: "launcher.kindProject", action: "launcher.kindAction" };

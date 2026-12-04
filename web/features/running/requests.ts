@@ -6,7 +6,7 @@ import { type ApiError } from "../../core/globals.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { peekOpen } from "../peek/store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { runningTake, runningView } from "../../lib/running.ts";
 import { boardGrid, boardMove, boardNeeds, boardNeedsList, boardRows, boardView } from "../../lib/subagents-board.ts";
 import { closeRunning, keep, plugRequests, pollLater, pollSoon, RN_IDLE_MS, RN_EVERY_MS, RN_STALE_MS, rnStore, rs, rset, SB_DOUBLE_MS, sbInitial, sbStore, ss, sset, stop, type Poll, type SbState } from "./store.ts";

@@ -2,7 +2,7 @@
 // GET /api/extensions (src/features/extensions.ts). The tab (before general) and the helpers
 // public/app.d/extensions.js renders with. A switch's texts are `ext.<id>.title` / `ext.<id>.desc` in the dictionaries.
 import type { LibRoot } from "./core";
-import { registerSettingsTab } from "./core";
+import { registerSettingsTab } from "./core-models";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);

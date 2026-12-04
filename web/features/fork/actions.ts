@@ -9,7 +9,8 @@ import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { setFork } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { requestErrorText, sessionTitle } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { sessionTitle } from "../../lib/core-sessions.ts";
 
 /** The page's api (a 401 shows the login): JSON of any shape. */
 const api = coreApi as (path: string, init?: RequestInit) => Promise<any>;

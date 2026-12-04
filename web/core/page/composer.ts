@@ -5,7 +5,8 @@
 // has one (a globalThis key). The actions themselves: web/core/composer.ts and attachments.ts (D427); the box and the
 // chips: web/features/composer. env: app.js's functions (new session, lists: P2b's), read when called.
 import { pageStores } from "../stores.ts";
-import { rawTitle, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { rawTitle } from "../../lib/core-sessions.ts";
 import { pageComposer, type Composer } from "../composer.ts";
 import { pageAttachments, type Attachments } from "../attachments.ts";
 import { $, bridgeCall, meMade, t } from "./me.ts";

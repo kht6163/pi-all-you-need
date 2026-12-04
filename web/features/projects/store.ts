@@ -10,7 +10,9 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
-import { errText, modelRefLabel, projectLabel, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { errText, modelRefLabel } from "../../lib/core-models.ts";
+import { projectLabel } from "../../lib/core-sessions.ts";
 
 export type SpRow = {
   id: string; path?: string; name?: string; display?: string; color?: string; colorAuto?: boolean; available?: boolean;

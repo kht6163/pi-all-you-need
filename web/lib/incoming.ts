@@ -4,7 +4,7 @@
 // Settings > Webhooks). incomingView gathers the three from what the page has: the session's state (/state or the open
 // one's), GET /api/webhooks and GET /api/extensions.
 import type { LibRoot } from "./core";
-import { scheduleWhen } from "./core";
+import { scheduleWhen } from "./core-composer";
 import { prWatchViews } from "./pr-watch";
 import { webhookMeta, webhookView } from "./webhooks";
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;

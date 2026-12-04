@@ -3,7 +3,8 @@
 // pageMade().lent) unless a test set its own (setPage); globals.ts legacy() went in Stage 8.8r. Functions and getters read the
 // page when called (its store-backed names, the render binding the e2e replaces, window.copyText).
 import { bridgeCall } from "./me.ts";
-import { groupHides, projectLabel, rawTitle } from "../../lib/core.ts";
+import { projectLabel, rawTitle } from "../../lib/core-sessions.ts";
+import { groupHides } from "../../lib/core-tools.ts";
 
 /** The lent object over page object `p` (web/core/page/app.ts). */
 export function pageLent(p: Record<string, any>): Record<string, unknown> {

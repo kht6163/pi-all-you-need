@@ -10,7 +10,7 @@ import { pageList } from "../../core/list.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { patchState } from "./goal.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 export const planUi = createStore(() => ({ kept: {} as Record<string, number | undefined>, approving: false }));
 /** The goal row's box and words (Stage 5.6i, D292), for session `sid`. */

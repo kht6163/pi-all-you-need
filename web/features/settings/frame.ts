@@ -10,7 +10,7 @@ import { flushSync } from "react-dom";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { providersBusy, providersEscape, providersHidden } from "../providers/state.ts";
-import { SETTINGS_TABS } from "../../lib/core.ts";
+import { SETTINGS_TABS } from "../../lib/core-models.ts";
 
 type Fn = (...a: any[]) => any;
 /** A name the page lends (web/core/page-ref.ts; one it does not lend does nothing). */

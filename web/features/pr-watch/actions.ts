@@ -6,7 +6,7 @@ import { type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { closePrWatch, cur, field, focus, openPrWatch, prw, type Dlg, type View } from "./store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { prWatchArg, prWatchViews } from "../../lib/pr-watch.ts";
 
 const prwPath = (sid: string) => `/api/sessions/${encodeURIComponent(sid)}/watch`;

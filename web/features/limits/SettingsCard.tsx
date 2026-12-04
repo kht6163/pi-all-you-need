@@ -8,7 +8,7 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { UiSeg } from "../../ui/controls.tsx";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { limitChoices, limitSeenLine } from "../../lib/limits.ts";
 
 /** How many of the observations the card shows. */

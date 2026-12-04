@@ -15,7 +15,7 @@ import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { cur, prcCalls, prcList, prcLoad, prcRender, prcTake, prcUi } from "./calls.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { prCommentConfirmRows, prCommentFind, prCommentReason, prCommentWarnings } from "../../lib/pr-comment.ts";
 
 export type PrcItem = { id: string; name: string; prComment: { id: number; nonce: string } };

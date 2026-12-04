@@ -15,7 +15,11 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { renderRich } from "../rich/render.ts";
 import { closeViewer, openViewer, toggleSource, viewer, type FileView } from "./store.ts";
-import { appendSegs, dirOf, formatBytes, fromBase, highlightFile, isMarkdown, renderMarkdown, requestErrorText, splitLine, viewerLang, viewUrl } from "../../lib/core.ts";
+import { formatBytes, requestErrorText } from "../../lib/core-errors.ts";
+import { appendSegs } from "../../lib/core-highlight.ts";
+import { renderMarkdown } from "../../lib/core-markdown.ts";
+import { dirOf, fromBase, highlightFile, isMarkdown, viewerLang } from "../../lib/core-pane-files.ts";
+import { splitLine, viewUrl } from "../../lib/core-paths.ts";
 
 /** The access codes (Stage 4.7r / 4.7w, D230 / D233) the image and the frame show as text; other failures stay as they were. */
 export const FV_ACCESS = new Set(["file_no_access", "folder_no_access"]);

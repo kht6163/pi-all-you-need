@@ -8,7 +8,7 @@ import { type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 export type QueueUi = { open: string | null; armed: string | null; moving: ReadonlySet<string>; heldBusy: boolean };
 export const queueUi = createStore<QueueUi>(() => ({ open: null, armed: null, moving: new Set(), heldBusy: false }));

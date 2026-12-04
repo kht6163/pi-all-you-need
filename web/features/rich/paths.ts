@@ -5,7 +5,7 @@
 // a click or Enter / Space. Inside a link, the link wins. Delegated on #log (the live rows in #col and the earlier ones
 // in #hist).
 import { openViewer } from "../viewer/store.ts";
-import { splitLine } from "../../lib/core.ts";
+import { splitLine } from "../../lib/core-paths.ts";
 
 /** A path in the log (an answer's inline code or image, a tool card's path): opened in the viewer. */
 export function openPathFrom(e: Event, p: HTMLElement): void {

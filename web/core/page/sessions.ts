@@ -16,7 +16,10 @@ import { headMade } from "../page-head.ts";
 import { pageSession } from "../session.ts";
 import { pageStores } from "../stores.ts";
 import { pageTopbarOf } from "../topbar.ts";
-import { checkSession, normalizeTitle, pruneSeen, rawTitle, rawTitleFromState, requestErrorText, resolveHash, sessionListFull, sessionProject, sessionTitle, setFold, settingsRoute } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { setFold } from "../../lib/core-markdown.ts";
+import { settingsRoute } from "../../lib/core-models.ts";
+import { checkSession, normalizeTitle, pruneSeen, rawTitle, rawTitleFromState, resolveHash, sessionListFull, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
 
 /** What app.js still owns (its functions and the `let`s of its other parts), read only when called. */
 export type PageSessionsEnv = {

@@ -2,7 +2,9 @@
 // read), apart, so the bundle's main chunk does not hold the rest of ssh.ts (a chunk takes a module whole); ssh.ts
 // imports these back and exports them as before.
 import type { LibRoot } from "./core";
-import { fmtClock, registerSettingsTab, requestErrorText } from "./core";
+import { requestErrorText } from "./core-errors";
+import { registerSettingsTab } from "./core-models";
+import { fmtClock } from "./core-sessions";
 
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;

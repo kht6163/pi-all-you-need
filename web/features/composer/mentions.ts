@@ -11,7 +11,7 @@ import { stores } from "../../core/store.ts";
 import type { MentionItem, MentionPop } from "../../core/stores.ts";
 import { close as closeCommands, update as updateCommands } from "./commands.ts";
 import { page } from "../../core/page-ref.ts";
-import { insertMention, mentionAt, prepareFiles, suggestFiles } from "../../lib/core.ts";
+import { insertMention, mentionAt, prepareFiles, suggestFiles } from "../../lib/core-composer.ts";
 
 const FILES_RECHECK_MS = 5000;
 type FileList = { list: unknown[] | null; version: string | null; truncated: boolean; at: number; loading: boolean; failed: boolean };

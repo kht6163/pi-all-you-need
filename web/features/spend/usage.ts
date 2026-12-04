@@ -19,7 +19,7 @@ import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet } from "../../core/sheet.tsx";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { editing, reload, usage, type Dlg, type SpendMsg } from "./store.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 import { parseTokenLimit, spendLimitView, spendSessionView } from "../../lib/spend-first.ts";
 
 const cur = (): string => stores().session.getState().sid || "";

@@ -12,7 +12,7 @@ import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
 import { page } from "../../core/page-ref.ts";
 import { askAnswers, askDraft, askKept, askOther, askPick, askReady, askStoreDrop, askStorePrune, askStoreRead, askStoreWrite } from "../../lib/ask.ts";
-import { requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
 
 export type AskQuestion = { header: string; question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
 export type AskCardData = { id: string; callId?: string; questions: AskQuestion[] };

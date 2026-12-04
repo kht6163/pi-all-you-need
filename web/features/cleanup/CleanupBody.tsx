@@ -12,7 +12,8 @@ import { Icon, UiSeg } from "../../ui/controls.tsx";
 import { CLEANUP_AGES, cleanupBatches, cleanupPlanView, cleanupRowMarks, cleanupTotalLines, type PlanSession, type PlanView } from "./plan.ts";
 import { cleanup, closeCleanup, cuStep, focus, type CleanupState, type Mode, type Result } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { formatBytes, projectLabel, relTime, requestErrorText, sessionTitle } from "../../lib/core.ts";
+import { formatBytes, requestErrorText } from "../../lib/core-errors.ts";
+import { projectLabel, relTime, sessionTitle } from "../../lib/core-sessions.ts";
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
 const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;

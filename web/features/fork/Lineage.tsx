@@ -10,7 +10,7 @@ import { pageStores } from "../../core/stores.ts";
 import { forks, setFork, type ForkOf } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
 import { page } from "../../core/page-ref.ts";
-import { sessionTitle } from "../../lib/core.ts";
+import { sessionTitle } from "../../lib/core-sessions.ts";
 
 const known = () => (page.knownSessions() ?? []);
 

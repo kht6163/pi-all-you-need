@@ -20,8 +20,23 @@ import { install as auxStreams } from "./aux-streams";
 import { install as background } from "./background";
 import { install as branch } from "./branch";
 import { install as contextPanel } from "./context-panel";
+import { install as coreComposer } from "./core-composer";
+import { install as coreDrafts } from "./core-drafts";
+import { install as coreErrors } from "./core-errors";
+import { install as coreHighlight } from "./core-highlight";
+import { install as coreMarkdown } from "./core-markdown";
+import { install as coreModels } from "./core-models";
+import { install as corePaneFiles } from "./core-pane-files";
+import { install as corePaneProviders } from "./core-pane-providers";
+import { install as corePaneTools } from "./core-pane-tools";
+import { install as corePaneUi } from "./core-pane-ui";
+import { install as corePaths } from "./core-paths";
+import { install as coreSessions } from "./core-sessions";
+import { install as coreTools } from "./core-tools";
+import { install as coreUi } from "./core-ui";
 import { install as designFirst } from "./design-first";
 import { install as designSystemFirst } from "./design-system-first";
+import { install as designSystemOps } from "./design-system-ops";
 import { install as designSystem } from "./design-system";
 import { install as design } from "./design";
 import { install as deviceCache } from "./device-cache";
@@ -36,6 +51,7 @@ import { install as incoming } from "./incoming";
 import { install as limits } from "./limits";
 import { install as lsp } from "./lsp";
 import { install as math } from "./math";
+import { install as mcpEdit } from "./mcp-edit";
 import { install as mcpFirst } from "./mcp-first";
 import { install as mcp } from "./mcp";
 import { install as memoryFirst } from "./memory-first";
@@ -88,8 +104,23 @@ const FEATURES: ((root: any) => void)[] = [
   background,
   branch,
   contextPanel,
+  coreComposer,
+  coreDrafts,
+  coreErrors,
+  coreHighlight,
+  coreMarkdown,
+  coreModels,
+  corePaneFiles,
+  corePaneProviders,
+  corePaneTools,
+  corePaneUi,
+  corePaths,
+  coreSessions,
+  coreTools,
+  coreUi,
   designFirst,
   designSystemFirst,
+  designSystemOps,
   designSystem,
   design,
   deviceCache,
@@ -104,6 +135,7 @@ const FEATURES: ((root: any) => void)[] = [
   limits,
   lsp,
   math,
+  mcpEdit,
   mcpFirst,
   mcp,
   memoryFirst,

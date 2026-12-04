@@ -7,7 +7,7 @@
 // default and pin, the project's default, the send gate's state. The chip and the menu are web/features/model-chip.
 import type { StoreApi } from "zustand/vanilla";
 import type { ChipRef, MeState, ModelRef, SessionState } from "./stores";
-import { mergeFavorites } from "../lib/core.ts";
+import { mergeFavorites } from "../lib/core-models.ts";
 /** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
 const LIB: Record<string, any> = { mergeFavorites };
 

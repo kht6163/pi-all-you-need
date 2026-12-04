@@ -7,7 +7,8 @@ import { t } from "../../core/i18n.ts";
 import { openViewer } from "../viewer/store.ts";
 import { changes, FILTER_KEY, loadChanges, type ChangeRow, type Focus } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { changeRows, changesUrl, requestErrorText } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { changeRows, changesUrl } from "../../lib/core-paths.ts";
 
 const cur = () => page.currentSession() ?? "";
 const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: requestErrorText(e.code, e.message, e.params) }); };

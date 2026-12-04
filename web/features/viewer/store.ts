@@ -8,7 +8,8 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
-import { requestErrorText, viewUrl } from "../../lib/core.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { viewUrl } from "../../lib/core-paths.ts";
 
 /** src/view.ts FileView, as the viewer reads it. */
 export type FileView = {
