@@ -499,7 +499,8 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p: { id: string }) => { openMcp(p.id); page.openSettings("mcp"); }');
     const idx = readFileSync(join(ROOT, "web/features/mcp/index.ts"), "utf8");
     expect(idx).toMatch(/^  entry\("headMenu", 27, \(menu: Menu\) => menu\.item\(\{ act: "mcp", /m);
-    for (const l of ['sse("mcp", onEvent, 77);', 'sse("extensions", (ev) => { const body = extEventBody(ev); if (body) onSwitch(body); }, 87);', 'sse("open", () => onStreamOpen(), 97);']) expect([l, idx.includes(l)]).toEqual([l, true]);
+    // (Stage 8.8w3) through state.ts's doors to the lazy store.ts's onEvent / onSwitch
+    for (const l of ['sse("mcp", mcpEvent, 77);', 'sse("extensions", (ev) => { const body = extEventBody(ev); if (body) mcpSwitch(body); }, 87);', 'sse("open", () => onStreamOpen(), 97);']) expect([l, idx.includes(l)]).toEqual([l, true]);
     expect(sseRegs(app).filter((r) => /^onMcp/.test(r.fn))).toEqual([]);
     // (Stage 8.7g) the vanilla listbox (app.d/mcp-listbox.js) is gone: the shared React one (web/ui/listbox.tsx) has the
     // overlay "mcp-listbox" at its numbers, registered by web/features/settings/index.ts (tests/web-settings.test.tsx)

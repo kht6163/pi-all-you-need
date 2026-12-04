@@ -44,6 +44,8 @@ afterAll(() => { setPage(null); });
 W.keep(() => sessionStores().session.setState({ sid: "5", state }));
 await act(async () => { await import("../web/features/running/index.ts"); });
 const S = await import("../web/features/running/store.ts");
+// (Stage 8.8w3) the asks are a lazy chunk on the page; here loaded at once, so the store calls them synchronously as before
+const RQ = await import("../web/features/running/requests.ts");
 const P = await import("../web/features/peek/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 
@@ -203,7 +205,7 @@ describe("Running now", () => {
       // a request on its way holds the next (the timer's ask comes again after its answer); the answers are numbered
       await act(async () => { tm.fire(15000); });
       expect(held.length).toBe(3);
-      await act(async () => { void S.loadRunning(); });
+      await act(async () => { void RQ.loadRunning(); });
       expect(held.length).toBe(3);
       await act(async () => { held[2]!.go({ sessions: [{ id: "8", title: "third" }], schedules: [], now: 3 }); });
       expect(held.length).toBe(4); // (the waiting one goes now)

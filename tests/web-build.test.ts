@@ -535,7 +535,8 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     const registering = files.filter((f) => registersIn(f, readFileSync(f, "utf8")).length);
     expect(registering.length).toBeGreaterThan(40);
     for (const f of registering) expect([f, inFirst(f)]).toEqual([f, true]);
-    for (const f of ["web/features/ssh/edits.ts", "web/features/ssh/AskDialog.tsx", "web/features/ssh/SshPane.tsx"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, false]);
+    // (Stage 8.8w3) stores whose requests and list merges are lazy (their state.ts / model.ts stays first)
+    for (const f of ["web/features/ssh/edits.ts", "web/features/ssh/AskDialog.tsx", "web/features/ssh/SshPane.tsx", "web/features/mcp/store.ts", "web/features/running/requests.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, false]);
     // (Stage 8.8w2) a web/lib module X.ts with an X-first.ts (what the first screen takes of it: registrations, the eager
     // stores' names) stays out of the first chunk: a chunk takes a module whole, so one name imported from X.ts by a
     // first-screen module would bring all of X.ts back (import that name from X-first.ts, or move it there)

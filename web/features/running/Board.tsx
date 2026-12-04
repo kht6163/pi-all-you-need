@@ -12,9 +12,8 @@ import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon, UiInput } from "../../ui/controls.tsx";
-import {
-  boardDismiss, boardStop, closeRunning, rnStore, sbChosen, sbFilter, sbGo, sbMove, sbPick, sbQuery, sbRows, sbStore, sbUnfold, sbUnpick, type SbState,
-} from "./store.ts";
+import { closeRunning, rnStore, sbStore, type SbState } from "./store.ts";
+import { boardDismiss, boardStop, sbChosen, sbFilter, sbGo, sbMove, sbPick, sbQuery, sbRows, sbUnfold, sbUnpick } from "./requests.ts";
 import { fmtElapsed, relTime, sessionTitle } from "../../lib/core.ts";
 import { priorityStalledText } from "../../lib/priority.ts";
 import { countsText, subagentNowText, subagentProgressText } from "../../lib/subagents.ts";
