@@ -4,12 +4,12 @@
 // tests/e2e.test.ts keeps the app's shared flows and the fragment registries. Loading this file has no side effects:
 // e2eModuleFile registers the tests when a module file calls it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { findChrome, launchBrowser, type Browser } from "./browser.ts";
 import { E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, loadE2ESteps, recoverAfterFailure, runStep, takeErrors, type E2ECtx, type E2EModule } from "./e2e.ts";
 import { cleanEnv, ROOT, tmpHome } from "./env.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./server.ts";
+import { startServer, TEST_PROJECT, TEST_WEB_CACHE, type Srv } from "./server.ts";
 
 /**
  * How many module files there are: tests/e2e-1.test.ts .. tests/e2e-<E2E_FILES>.test.ts (tests/helpers.test.ts checks
@@ -77,51 +77,22 @@ export function e2eShare<T>(mods: T[], n: number, files = E2E_FILES, weights: Re
 export const e2eModuleName = (m: unknown): string => String(typeof m === "string" ? m : (m as { file: string }).file).replace(/\.ts$/, "");
 
 /**
- * The fragments the fragment server's copy of public/ gets, one in app.d and css.d (fragment rules: public/app.d/README.md;
- * the steps of tests/e2e.test.ts check them, and the modules see them: a composer text that starts with "!" is taken by
- * the submit handler). The app.d one wraps fetch at load: boot's first request (/api/me) goes through it only when boot
- * starts after the whole script has run. (Stage 8.1f) lib.js is web/lib built from the checkout (8.1g: no lib.d): the app.d one
- * adds the lib's command entry itself, and names the page's PiaynLib (the web/lib bundle's: registerCommand a function).
+ * (Stage 8.8b, D431) The e2e's test feature folder (tests/fixtures/web-feature: entries, hooks, stream handlers, an
+ * overlay, a command, a stylesheet; it records in window.e2eFragment). The fragment server builds it in as one more
+ * feature (E2E_FEATURE_ENV); the steps of tests/e2e.test.ts check it, and the modules see it: a composer text that
+ * starts with "!" is taken by its submit handler. (Until then: the fragments app.d/zz-e2e.js and css.d/zz-e2e.css in a
+ * copy of public/, PIAYN_PUBLIC_DIR.)
  */
-export const E2E_FRAGMENTS: Record<string, string> = {
-  "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
-    + "const e2eRan = [];\n"
-    + "const e2eSse = [];\n"
-    + "const e2eClosed = [];\n"
-    + 'window.PiaynLib.registerCommand({ name: "e2e-cmd", args: true, session: true });\n'
-    + "window.e2eFragment = { fetches: e2eFetches, lib: typeof window.PiaynLib.registerCommand, app: typeof showApp, ran: e2eRan, sse: e2eSse, closed: e2eClosed };\n"
-    // (Stage 3.0r: handlers of the streams' `sessions` event, which each stream sends first when it opens: one on both
-    // streams says which it ran on, one on each stream alone runs right after it there)
-    + 'App.onSse("sessions", (ev) => e2eSse.push(ev.target === events ? "session" : ev.target === listEvents ? "list" : "?"), { stream: "both", order: 15 });\n'
-    + 'App.onSse("sessions", () => e2eSse.push("list-only"), { stream: "list", order: 16 });\n'
-    + 'App.onSse("sessions", () => e2eSse.push("session-only"), { stream: "session", order: 17 });\n'
-    // (Stage 3.0o: a feature's entries from its own fragment, no app.js line touched)
-    + 'App.on("launcher", (L) => L.act("e2e launcher entry", "plus", () => e2eRan.push("launcher")), 115);\n'
-    + 'App.on("sessionMenu", (menu, s) => menu.item({ act: "e2e", icon: "plus", text: "e2e menu item", run: (s) => e2eRan.push(`menu:${s.id}`) }), 145);\n'
-    + 'App.on("headMenu", (menu, p) => menu.item({ act: "e2e", icon: "plus", text: "e2e head item", run: (p) => e2eRan.push(`head:${p.id}`) }), 25);\n'
-    + 'App.on("headMenu", (menu) => menu.item({ act: "e2e-hidden", icon: "plus", text: "e2e hidden item", hidden: true, run: () => e2eRan.push("hidden") }), 5);\n'
-    + 'App.on("submit", ({ value }) => value.startsWith("!") && e2eRan.push(`submit:${value}`) > 0, 50);\n'
-    // (Stage 3.0p: the session's end; current is already null in sessionClose's later handlers)
-    + 'App.on("sessionForget", (id) => e2eRan.push(`forget:${id}`), 45);\n'
-    + 'App.on("sessionClose", (id) => e2eRan.push(`close:${id}:${current}`), 185);\n'
-    // (Stage 3.0s: an overlay of the fragment's own, closed on the occasions it names: the login form (after the
-    // launcher, at 45), a hash change, an overlay opening; it records the hash and whether the launcher is closed)
-    + 'App.overlay("e2e", { close: () => e2eClosed.push(`${location.hash}:${document.getElementById("launcher").hidden}`), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });\n'
-    // (Stage 3.2b: a slash command of the fragment's own: its entry above, its runner here)
-    + 'App.command("e2e-cmd", (arg, sid) => { e2eRan.push(`cmd:${arg}:${sid}`); });\n',
-  "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
-};
-
-/** A copy of public/ at `dir` with E2E_FRAGMENTS written in: the fragment server's PIAYN_PUBLIC_DIR. */
-export function fragmentPublic(dir: string): string {
-  cpSync(join(ROOT, "public"), dir, { recursive: true });
-  for (const [f, body] of Object.entries(E2E_FRAGMENTS)) { mkdirSync(join(dir, f.split("/")[0]!), { recursive: true }); writeFileSync(join(dir, f), body); }
-  return dir;
-}
+export const E2E_FEATURE = join(ROOT, "tests", "fixtures", "web-feature");
+/**
+ * The fragment server's environment: PIAYN_WEB_EXTRA (src/web-build.ts) and its own web build cache next to the test
+ * runs' (the bundle with the feature is another source hash; the production one's folder is left as it is).
+ */
+export const E2E_FEATURE_ENV = { PIAYN_WEB_EXTRA: E2E_FEATURE, PIAYN_WEB_CACHE: `${TEST_WEB_CACHE.PIAYN_WEB_CACHE}-e2e` } as const;
 
 /**
  * Module file `n` (tests/e2e-<n>.test.ts calls this, and nothing else): one headless Chrome (Korean) and two stub
- * servers, the fragment server (fragmentPublic, the seeded TEST_PROJECT, every module's serverEnv, as in one file
+ * servers, the fragment server (E2E_FEATURE_ENV: the test feature built in, the seeded TEST_PROJECT, every module's serverEnv, as in one file
  * before) and a main server with the seeded TEST_PROJECT (no fragments; a session made there is ctx.sid); then the steps
  * of this file's share of the modules (e2eShare), each a test named "<module>: <step>", and the console check. Without
  * Chrome: one skipped test.
@@ -149,12 +120,11 @@ export function e2eModuleFile(n: number): void {
     });
     const tmp = tmpHome(`piayn-e2e-${n}-`);
     beforeAll(async () => {
-      const pub = fragmentPublic(join(tmp, "public"));
       // all settle before a failure is thrown, so afterAll stops whichever did start
       const [s, f, b] = await Promise.allSettled([
         // (Stage 4.8b) lagProbe: a failing step says whether its server's event loop stalled
         startServer({ home: join(tmp, "home"), seedProject: true, lagProbe: true }).then((x) => (srv = x)),
-        startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: pub, ...e2eServerEnv(all) }, seedProject: true, lagProbe: true }).then((x) => (fragSrv = x)),
+        startServer({ home: join(tmp, "frag-home"), env: { ...E2E_FEATURE_ENV, ...e2eServerEnv(all) }, seedProject: true, lagProbe: true }).then((x) => (fragSrv = x)),
         // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile). With the
         // back/forward cache, as a person's Chrome has it (Stage 5.4n turned it off here: a page an earlier module left
         // for the other origin stayed frozen there with the device cache's IndexedDB write of its pagehide under way, so

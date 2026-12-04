@@ -25,8 +25,9 @@ export type E2ECtx = {
   /** The main server: the seeded TEST_PROJECT at projDir (not a git repository), no fragments (a "!" text runs there);
    * the page's origin there is in Korean. */
   srv: Srv;
-  /** The fragment server: a copy of public/ with the zz-e2e fragments, the seeded TEST_PROJECT, every module's
-   * serverEnv; the page's origin there is in Korean. A "!" text in its composer is taken by the zz-e2e submit handler. */
+  /** The fragment server: its web build has the test feature folder (tests/fixtures/web-feature, Stage 8.8b) in it,
+   * the seeded TEST_PROJECT, every module's serverEnv; the page's origin there is in Korean. A "!" text in its composer
+   * is taken by the test feature's submit handler. */
   fragSrv: Srv;
   /** The file's temp root and the main server's project folder. */
   tmp: string;

@@ -26,7 +26,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { I18N_LOCALES, LIB_UNBUILT, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
@@ -35,7 +35,7 @@ import { HOST_RUNNER_PROJECT, testHostRunner, testRunner } from "./helpers/runne
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, serverErrors, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
-import { E2E_FILES, E2E_FRAGMENTS, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
+import { E2E_FEATURE, E2E_FEATURE_ENV, E2E_FILES, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
 
@@ -1234,7 +1234,8 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     const sums = shares.map((s) => s.reduce((t, f) => t + (E2E_WEIGHTS[e2eModuleName(f)] ?? E2E_WEIGHT_NEW), 0));
     expect(Math.max(...sums) - Math.min(...sums)).toBeLessThanOrEqual(Math.max(...Object.values(E2E_WEIGHTS)));
     expect(e2eWeights("tests/e2e-1.test.ts:\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: one [1.20s]\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: two [349.60ms]\n(fail) browser e2e modules (file 1 of 3, headless Chrome) > ask: x [9.00s]\n(pass) browser e2e (headless Chrome) > a step [5.00s]\n(pass) browser e2e modules (file 2 of 3, headless Chrome) > all-designs: x [10.00ms]\n")).toEqual({ "all-designs": 100, pip: 1500 });
-    expect(Object.keys(E2E_FRAGMENTS).sort()).toEqual(["app.d/zz-e2e.js", "css.d/zz-e2e.css"]); // (Stage 8.1f: lib.js is web/lib built, no lib.d read; 8.1g: lib.d is gone)
+    // (Stage 8.8b, D431) the fragment server builds the test feature folder in (no fragments in a copy of public/ any more)
+    expect([existsSync(join(E2E_FEATURE, "index.ts")), E2E_FEATURE_ENV.PIAYN_WEB_EXTRA, E2E_FEATURE_ENV.PIAYN_WEB_CACHE === TEST_WEB_CACHE.PIAYN_WEB_CACHE]).toEqual([true, E2E_FEATURE, false]);
   });
 
   test("loadE2ESteps: byte order, README and other names skipped, serverEnv merged; a bad module throws naming its file", () => {

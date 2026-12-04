@@ -5,7 +5,7 @@
 //    tests/helpers/e2e.ts), nor
 //  - names one of the app's own top-level names (public/app.js and app.d, a classic script's shared scope: gone once the
 //    frontend is a bundle) other than through window.__piayn (public/app.d/x-piayn-window.js), the steps' one window.
-// tests/e2e.test.ts is kept as it is and not read; tests/helpers/e2e-suite.ts's zz-e2e fragments are app code, not steps.
+// tests/e2e.test.ts is kept as it is and not read; the test feature tests/fixtures/web-feature is app code, not steps.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

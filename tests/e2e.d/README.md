@@ -54,7 +54,7 @@ export default [
 | field | what |
 |---|---|
 | `page` | the module file's one shared page (CDP: `eval`, `until`, `send`, `key`, `errors`) |
-| `fragSrv` | the fragment server: a copy of `public/` with the `zz-e2e` fragments (`E2E_FRAGMENTS`), the seeded `TEST_PROJECT`, every module's `serverEnv`; the page's origin there is in Korean |
+| `fragSrv` | the fragment server: its web build has the test feature folder `tests/fixtures/web-feature` in it (`E2E_FEATURE_ENV`: `PIAYN_WEB_EXTRA`, Stage 8.8b), the seeded `TEST_PROJECT`, every module's `serverEnv`; the page's origin there is in Korean |
 | `srv` | the main server: the seeded `TEST_PROJECT` at `projDir` (not a git repository), no fragments; the page's origin there is in Korean |
 | `tmp`, `projDir`, `sid` | the file's temp root, the main server's project folder and a session made there over HTTP |
 
@@ -83,7 +83,7 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
    Every module file's fragment server gets every module's `serverEnv` (as when they shared one server), so two modules
    may not give one key different values (the loader throws). Env for the main server, a new fragment or a third server
    is a change to `tests/helpers/e2e-suite.ts` (rare; say why in the stage's log).
-5. **"!" texts** *(by hand)*. The fragment server's `zz-e2e` submit handler takes every composer text that starts with
+5. **"!" texts** *(by hand)*. The fragment server's test feature's submit handler takes every composer text that starts with
    `!` (nothing is sent): test `!` commands on `ctx.srv` (`freshSession(ctx, ctx.srv)`).
 6. **Refusals from the test process** *(by hand)*. The final test fails on any console error, and a 4xx response the
    page receives is one. A request meant to fail goes `fetch(ctx.fragSrv.base + …)` from the test process, not from

@@ -11,7 +11,8 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { loadStatic } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
-import { buildWeb, featureEntries, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { buildWeb, extraEntry, featureEntries, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
@@ -163,6 +164,43 @@ describe("webBundle: the cache", () => {
   });
 });
 
+describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's test feature)", () => {
+  const base = tmpHome("piayn-web-extra-");
+  const fx = fixture(join(base, "fx"));
+  const extra = join(base, "extra");
+  write(extra, "index.ts", `import "./x.css";\nconsole.log("feat-extra");\n`);
+  write(extra, "x.css", `:root{--x:"extra"}\n`);
+  test("imported after every web/features folder, its stylesheet a file of the bundle; the source hash covers its path and files", async () => {
+    const h = webSourceHash(fx);
+    const he = webSourceHash(fx, extra);
+    expect(he).not.toBe(h);
+    const b = await buildWeb(fx, he, extra);
+    const main = text(b.files.find((f) => f.name === b.main)!.body);
+    const at = ["A", "a10", "a9", "b", "extra"].map((n) => main.indexOf(`feat-${n}`));
+    expect([at.every((i) => i >= 0), [...at].sort((x, y) => x - y)]).toEqual([true, at]);
+    expect(b.css.length).toBe(1);
+    expect(text(b.files.find((f) => f.name === b.css[0])!.body)).toContain("--x");
+    write(extra, "x.css", `:root{--x:"extra2"}\n`);
+    expect(webSourceHash(fx, extra)).not.toBe(he);
+    expect(webSourceHash(fx)).toBe(h);
+  });
+  test("refused: a relative path, a folder without index.ts; webBundle then serves none (not a bundle without it)", async () => {
+    expect(() => extraEntry("tests/fixtures/web-feature")).toThrow("must be an absolute path");
+    expect(() => extraEntry(join(base, "nothing"))).toThrow("has no index.ts");
+    expect(extraEntry(E2E_FEATURE)).toBe(join(E2E_FEATURE, "index.ts"));
+    const lines: string[] = [];
+    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache"), extra: join(base, "nothing"), log: (l) => lines.push(l) });
+    expect([r.ok, r.from, r.bundle, lines.length]).toEqual([false, "none", undefined, 1]);
+  });
+  test("the checkout: the production bundle has nothing of the test feature; with it (the e2e's), its registrations and stylesheet", async () => {
+    const has = (b: WebBundle) => b.files.some((f) => /e2e launcher entry|--e2e-fragment|e2eFragment/.test(text(f.body)));
+    const prod = (await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE })).bundle!;
+    expect([has(prod), prod.css]).toEqual([false, []]);
+    const e2e = (await webBundle({ root: ROOT, cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE })).bundle!;
+    expect([has(e2e), e2e.css.length, e2e.hash === prod.hash]).toEqual([true, 1, false]);
+  });
+});
+
 describe("src/static.ts with a web build", () => {
   const base = tmpHome("piayn-web-static-");
   const fx = fixture(join(base, "fx"));
@@ -252,6 +290,19 @@ describe("a server", () => {
       expect([r.status, r.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
       await r.arrayBuffer();
       expect((await (await fetch(`${s.base}/api/me`)).json()).webBuild).toEqual({ ok: true });
+      expect(page.includes('rel="stylesheet" href="/assets/web/')).toBe(false); // (no test feature: PIAYN_WEB_EXTRA unset)
+    } finally {
+      await s.stop();
+    }
+  });
+  test("(Stage 8.8b) PIAYN_WEB_EXTRA when it starts: the test feature's stylesheet named on the page, its code in the entry", async () => {
+    const s = await startServer({ home: join(home, "extra"), env: E2E_FEATURE_ENV });
+    try {
+      const page = await (await fetch(`${s.base}/`)).text();
+      const css = /<link rel="stylesheet" href="(\/assets\/web\/[\w-]+\.css)">/.exec(page)?.[1];
+      expect(await (await fetch(`${s.base}${css}`)).text()).toContain("--e2e-fragment");
+      const main = /<script type="module" src="(\/assets\/web\/main-[0-9a-z]+\.js)"><\/script>/.exec(page)![1]!;
+      expect(await (await fetch(`${s.base}${main}`)).text()).toContain("e2e launcher entry");
     } finally {
       await s.stop();
     }

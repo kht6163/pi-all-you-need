@@ -242,8 +242,9 @@ export async function serve(opts: ServeOptions) {
   writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
   const lock = acquireLock(join(paths.data, "piayn.lock"));
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
-  // (Stage 8.1b, D414) the web build (src/web-build.ts): its cache folder, else built while the start goes on; pinned
-  const webBuilding = webBundle({ root: join(import.meta.dir, ".."), cacheRoot: webCacheRoot(paths.data), log }).catch((e): WebBuild => {
+  // (Stage 8.1b, D414) the web build (src/web-build.ts): its cache folder, else built while the start goes on; pinned.
+  // (Stage 8.8b, D431) PIAYN_WEB_EXTRA (tests only: the e2e's fixture feature folder) is read here, once
+  const webBuilding = webBundle({ root: join(import.meta.dir, ".."), cacheRoot: webCacheRoot(paths.data), extra: process.env.PIAYN_WEB_EXTRA || undefined, log }).catch((e): WebBuild => {
     log(`web: ${errLine(e)}`);
     return { ok: false, error: errLine(e), from: "none", ms: 0, compressed: Promise.resolve() };
   });

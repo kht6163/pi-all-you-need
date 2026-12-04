@@ -3,8 +3,8 @@
 // run in order (each starts from where the previous left it): on a server with an empty home, the first project is
 // made in the folder picker and the app's shared flows run (a message, a "!" command, menus and overlays with Esc and
 // Back, the language ko -> en, settings, the files tile, the branch picker, a memory proposal, New before the lists
-// arrive); then on a second server that serves a copy of public/ with one fragment in each of app.d / css.d
-// (PIAYN_PUBLIC_DIR, the seeded test project) the fragment registries run (hooks, menu entries, stream handlers,
+// arrive); then on a second server whose web build has the test feature folder tests/fixtures/web-feature in it
+// (PIAYN_WEB_EXTRA, the seeded test project; Stage 8.8b) the registries run (hooks, menu entries, stream handlers,
 // overlays and their occasions, the login form, slash commands); the last test fails on any console error.
 // Feature steps live in tests/e2e.d/<feature>.ts (Stage 3.3b, rules in tests/e2e.d/README.md, shared helpers in
 // tests/helpers/e2e.ts). Since Stage 4.6g they do not run here: the module files tests/e2e-1.test.ts ..
@@ -19,7 +19,7 @@ import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { findChrome, launchBrowser, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_STEP_MS, headMenu, layers, listed, menuActs, shown, submit } from "./helpers/e2e.ts";
-import { fragmentPublic } from "./helpers/e2e-suite.ts";
+import { E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
 const CHROME = findChrome();
@@ -40,17 +40,12 @@ if (!CHROME) {
   const tmp = tmpHome("piayn-e2e-");
   const projDir = join(tmp, "e2e-proj");
 
-  // public/ with a fragment in each directory (tests/helpers/e2e-suite.ts E2E_FRAGMENTS; fragment rules:
-  // public/app.d/README.md)
-  const fragPublic = join(tmp, "public");
-
   beforeAll(async () => {
     mkdirSync(projDir);
-    fragmentPublic(fragPublic);
     // all settle before a failure is thrown, so afterAll stops whichever did start
     const [s, f, b] = await Promise.allSettled([
       startServer({ home: join(tmp, "home") }).then((x) => (srv = x)),
-      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic }, seedProject: true }).then((x) => (fragSrv = x)),
+      startServer({ home: join(tmp, "frag-home"), env: E2E_FEATURE_ENV, seedProject: true }).then((x) => (fragSrv = x)),
       // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
       launchBrowser(CHROME!, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
     ]);
@@ -437,25 +432,25 @@ if (!CHROME) {
     }
   }, T);
 
-  test("fragments (app.d, css.d) load with the web/lib bundle's PiaynLib, and boot runs after the app.d one", async () => {
+  test("the test feature (tests/fixtures/web-feature, Stage 8.8b) loads with its stylesheet, the web/lib bundle's PiaynLib and the app's hub, and boot's first request is /api/me", async () => {
     await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
-    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment`, "the app with the fragments");
+    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment`, "the app with the test feature");
     const got = await page.eval(`(() => { const f = window.e2eFragment; return { first: f.fetches[0], lib: f.lib, app: f.app, css: getComputedStyle(document.documentElement).getPropertyValue("--e2e-fragment").trim() }; })()`);
     expect(got).toEqual({ first: "/api/me", lib: "function", app: "function", css: '"css.d"' });
     expect(await page.eval(`document.querySelector("#new span").textContent`)).toBe("새 세션"); // the app itself still boots (its own origin: ko)
-    // no session yet: the list's own feed is open, its first `sessions` event ran the fragment's handlers for it
+    // no session yet: the list's own feed is open, its first `sessions` event ran the test feature's handlers for it
     await page.until(`window.e2eFragment.sse.length >= 2`, "the list feed's first event");
     expect((await sseSeen()).slice(0, 2)).toEqual(["list", "list-only"]);
   }, T);
 
-  test("fragment entries (Stage 3.0o): the launcher entry, the session and project header menu items show in place and run; the submit handler takes its text, others still go", async () => {
+  test("the test feature's entries (Stage 3.0o): the launcher entry, the session and project header menu items show in place and run; the submit handler takes its text, others still go", async () => {
     const ran = () => page.eval(`window.e2eFragment.ran.slice()`) as Promise<string[]>;
     // a session in the seeded project (the only one: New session opens it there)
     await page.until(`!document.getElementById("new").disabled`, "New session ready");
     await page.eval(`document.getElementById("new").click()`);
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");
     const fsid = await page.eval(`location.hash.slice(1)`) as string;
-    // the session stream's first `sessions` event: the fragment's handlers for it ran (none of the list's)
+    // the session stream's first `sessions` event: the test feature's handlers for it ran (none of the list's)
     await page.until(`window.e2eFragment.sse.includes("session")`, "the session stream's first event");
     expect(ssePairs(await sseSeen())).toBe("");
     // the session menu: between reset and delete (order 145)
@@ -489,7 +484,7 @@ if (!CHROME) {
     expect((await ran()).at(-1)).toBe(`head:${TEST_PROJECT}`);
     await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
     await page.until(`${shown} === ${JSON.stringify(fsid)}`, "the recent list again");
-    // submit: "!..." is the fragment's (nothing is sent, the text stays); anything else is still a message
+    // submit: "!..." is the test feature's (nothing is sent, the text stays); anything else is still a message
     await submit(page, "!e2e");
     await page.until(`window.e2eFragment.ran.includes("submit:!e2e")`, "the submit handler");
     expect([await page.eval(`document.getElementById("text").value`), await page.eval(`window.e2eFragment.fetches.some((u) => u.includes("/messages"))`)]).toEqual(["!e2e", false]);
@@ -498,7 +493,7 @@ if (!CHROME) {
     expect(await ran()).toEqual([`menu:${fsid}`, "launcher", `head:${TEST_PROJECT}`, "submit:!e2e"]);
   }, T);
 
-  test("session end, overlays and login (Stage 3.0p, 3.0s): deleting the open session forgets it and closes it (the fragment's handlers run); the fragment's overlay closes on a hash change, a dialog and the login form", async () => {
+  test("session end, overlays and login (Stage 3.0p, 3.0s): deleting the open session forgets it and closes it (the test feature's handlers run); its overlay closes on a hash change, a dialog and the login form", async () => {
     const ran = () => page.eval(`window.e2eFragment.ran.slice()`) as Promise<string[]>;
     const fsid = await page.eval(`location.hash.slice(1)`) as string;
     expect(fsid).toMatch(/^\d+$/);
@@ -519,7 +514,7 @@ if (!CHROME) {
     // no session open again: the list's feed came back, and its first event ran the list's handlers
     await page.until(`window.e2eFragment.sse.lastIndexOf("list") > window.e2eFragment.sse.lastIndexOf("session")`, "the list feed again");
     expect(ssePairs(await sseSeen())).toBe("");
-    // the fragment's overlay (Stage 3.0s): a hash change closes it (an edited URL: settings by its route), and so does a
+    // the test feature's overlay (Stage 3.0s): a hash change closes it (an edited URL: settings by its route), and so does a
     // dialog opening ("open:overlay": the shortcuts list); the launcher opening does not (not one of its occasions)
     const closed = () => page.eval(`window.e2eFragment.closed.slice()`) as Promise<string[]>;
     let seen = (await closed()).length;
@@ -536,7 +531,7 @@ if (!CHROME) {
     expect((await closed()).slice(seen)).toEqual([":true"]);
     await page.eval(`document.getElementById("keys-close").click()`);
     await page.until(`document.getElementById("keys").hidden && ${layers(0)}`, "the shortcuts list closed");
-    // the login form (every 401 lands in showLogin): the open launcher is closed before the fragment's overlay is
+    // the login form (every 401 lands in showLogin): the open launcher is closed before the test feature's overlay is
     seen = (await closed()).length;
     await page.eval(`document.getElementById("launch-btn").click()`);
     await page.until(`!document.getElementById("launcher").hidden`, "the launcher");
@@ -546,11 +541,11 @@ if (!CHROME) {
   }, T);
 
   // Stage 3.2b: slash commands run through the App.command registry: every COMMANDS entry has a runner at run time, a
-  // built-in one (/stop with nothing running: its reason as an info notice, the text kept) and the fragment's own (its
+  // built-in one (/stop with nothing running: its reason as an info notice, the text kept) and the test feature's own (its
   // argument and the open session; done: the box empties) run from the composer
-  test("slash command runners (Stage 3.2b): a built-in and a fragment's command run from the composer", async () => {
+  test("slash command runners (Stage 3.2b): a built-in and the test feature's command run from the composer", async () => {
     await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
-    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment && !document.getElementById("new").disabled`, "the app with the fragments again");
+    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment && !document.getElementById("new").disabled`, "the app with the test feature again");
     expect(await page.eval(`(() => { const a = __piayn.commandNames().slice().sort(), b = PiaynLib.COMMANDS.map((c) => c.name).sort(); return [JSON.stringify(a) === JSON.stringify(b), a.includes("e2e-cmd"), a.includes("stop")]; })()`)).toEqual([true, true, true]);
     await page.eval(`document.getElementById("new").click()`);
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");
@@ -560,7 +555,7 @@ if (!CHROME) {
     await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent === ${JSON.stringify(why)}`, "/stop's reason");
     expect([await page.eval(`document.getElementById("text").value`), await page.eval(`document.getElementById("notice").classList.contains("info")`)]).toEqual(["/stop", true]);
     await submit(page, "/e2e-cmd hello");
-    await page.until(`window.e2eFragment.ran.includes(${JSON.stringify(`cmd:hello:${csid}`)})`, "the fragment's command");
+    await page.until(`window.e2eFragment.ran.includes(${JSON.stringify(`cmd:hello:${csid}`)})`, "the test feature's command");
     await page.until(`document.getElementById("text").value === ""`, "the box emptied");
     expect(await page.eval(`window.e2eFragment.fetches.some((u) => u.includes("/messages"))`)).toBe(false);
   }, T);

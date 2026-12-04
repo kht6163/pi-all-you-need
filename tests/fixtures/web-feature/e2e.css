@@ -1,0 +1,2 @@
+/* (Stage 8.8b, D431) the e2e's test feature's stylesheet (was css.d/zz-e2e.css): the step reads it on the page's root */
+:root { --e2e-fragment: "css.d"; }

@@ -8,6 +8,8 @@
 //       a plain object of its named exports). src/static.ts serves it as lib.js in place of public/lib.js + lib.d/.
 //   The virtual module "virtual:features" imports every web/features/<name>/index.ts, names in byte order (as
 //   src/static.ts fragmentFiles orders fragments): a new feature adds its folder and edits no list.
+//   (Stage 8.8b, D431) `extra` (the server's PIAYN_WEB_EXTRA, read once when it starts; tests only: the e2e's fixture
+//   feature tests/fixtures/web-feature) is one more feature folder, imported last; production builds have none.
 // The cache: <cache root>/<source hash>/ holds the built files, their .gz (9) and .br (11) and manifest.json; the cache
 // root is PIAYN_WEB_CACHE when set (the test runs: scripts/test-run.ts builds once, tests/helpers/server.ts serverEnv
 // names the folder), else $PIAYN_HOME/data/cache/web. The source hash covers web/**, src/shared/**, this file, bun.lock
@@ -18,7 +20,7 @@
 // without its modules: the plain scripts still run). /api/me says which (`webBuild`).
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import type { BunPlugin } from "bun";
 import { errLine } from "./mask.ts";
@@ -55,9 +57,28 @@ function filesUnder(root: string, dir: string): string[] {
   return out.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
 }
 
-/** The source hash (24 hex) of checkout `root`'s web build: web/**, src/shared/**, this file, bun.lock, Bun's version. */
-export function webSourceHash(root: string): string {
+/**
+ * (Stage 8.8b, D431) An extra feature folder's entry: `dir` must be an absolute path holding an index.ts. Throws
+ * otherwise (a server given a wrong PIAYN_WEB_EXTRA serves no bundle rather than one without the folder).
+ */
+export function extraEntry(dir: string): string {
+  if (!isAbsolute(dir)) throw new Error(`PIAYN_WEB_EXTRA must be an absolute path: ${dir}`);
+  const f = join(dir, "index.ts");
+  if (!existsSync(f)) throw new Error(`PIAYN_WEB_EXTRA has no index.ts: ${dir}`);
+  return f;
+}
+
+/**
+ * The source hash (24 hex) of checkout `root`'s web build: web/**, src/shared/**, this file, bun.lock, Bun's version;
+ * with `extra`, its folder's path and files too.
+ */
+export function webSourceHash(root: string, extra?: string): string {
   const h = createHash("sha256").update(`${BUILD_MARK}\0${Bun.version}\0`);
+  if (extra) {
+    extraEntry(extra);
+    h.update(`extra\0${extra}\0`);
+    for (const f of filesUnder(extra, ".")) { const b = readFileSync(join(extra, f)); h.update(`${f}\0${b.length}\0`).update(b); }
+  }
   h.update(readFileSync(import.meta.path)).update("\0");
   for (const f of ["bun.lock"]) if (existsSync(join(root, f))) h.update(f).update("\0").update(readFileSync(join(root, f))).update("\0");
   for (const f of [...filesUnder(root, "web"), ...filesUnder(root, join("src", "shared"))]) {
@@ -75,8 +96,12 @@ export function featureEntries(root: string): string[] {
     .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((n) => join(dir, n, "index.ts"));
 }
 
-/** The Bun plugin of the virtual modules: "virtual:features" and (2)'s entry "piayn:lib-entry". Also for a test's Bun.plugin. */
-export function webPlugin(root: string): BunPlugin {
+/**
+ * The Bun plugin of the virtual modules: "virtual:features" (with `extra`'s index.ts last) and (2)'s entry
+ * "piayn:lib-entry". Also for a test's Bun.plugin.
+ */
+export function webPlugin(root: string, extra?: string): BunPlugin {
+  const extraFile = extra ? extraEntry(extra) : undefined;
   return {
     name: "piayn-web",
     setup(b) {
@@ -85,7 +110,7 @@ export function webPlugin(root: string): BunPlugin {
       b.onLoad({ filter: /.*/, namespace: "piayn-virtual" }, (a) => ({
         loader: "js",
         contents: a.path === "features"
-          ? featureEntries(root).map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n"
+          ? [...featureEntries(root), ...(extraFile ? [extraFile] : [])].map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n"
           : `import * as m from ${JSON.stringify(join(root, "web", "lib", "index.ts"))};\nglobalThis.PiaynLib = m.default ?? { ...m };\n` + earlyPart(root),
       }));
     },
@@ -123,9 +148,9 @@ function staticChunks(entry: string, text: Map<string, string>): string[] {
   return out;
 }
 
-/** Builds checkout `root`'s web/ in memory (no compressed forms). Throws when a build fails. */
-export async function buildWeb(root: string, hash = webSourceHash(root)): Promise<WebBundle> {
-  const plugins = [webPlugin(root)];
+/** Builds checkout `root`'s web/ (and `extra`'s feature) in memory (no compressed forms). Throws when a build fails. */
+export async function buildWeb(root: string, hash = webSourceHash(root), extra?: string): Promise<WebBundle> {
+  const plugins = [webPlugin(root, extra)];
   const define = { "process.env.NODE_ENV": '"production"' };
   const built = await Bun.build({ entrypoints: [join(root, "web", "main.tsx")], splitting: true, format: "esm", target: "browser", minify: true, naming: "[name]-[hash].[ext]", define, plugins });
   if (!built.success) throw new Error(built.logs.map(String).join("; ") || "the build failed");
@@ -235,9 +260,11 @@ export type WebBundleOptions = {
   root: string;
   /** The cache root (PIAYN_WEB_CACHE, else $PIAYN_HOME/data/cache/web). */
   cacheRoot: string;
+  /** (Stage 8.8b, D431; tests only) One more feature folder (absolute, with an index.ts): PIAYN_WEB_EXTRA. */
+  extra?: string;
   log?: (line: string) => void;
   /** (tests) The build in place of buildWeb. */
-  build?: (root: string, hash: string) => Promise<WebBundle>;
+  build?: (root: string, hash: string, extra?: string) => Promise<WebBundle>;
 };
 
 /**
@@ -255,7 +282,7 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
   };
   if (!existsSync(join(o.root, "web", "main.tsx"))) return done({ ok: true, from: "none" });
   let hash: string;
-  try { hash = webSourceHash(o.root); } catch (e) { log(`web: cannot read the sources: ${errText(e)}`); return done({ ok: false, error: errText(e), from: "none" }); }
+  try { hash = webSourceHash(o.root, o.extra); } catch (e) { log(`web: cannot read the sources: ${errText(e)}`); return done({ ok: false, error: errText(e), from: "none" }); }
   const dir = join(o.cacheRoot, hash);
   mkdirSync(o.cacheRoot, { recursive: true, mode: 0o700 });
   let cached = readCached(dir);
@@ -272,7 +299,7 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
     if ((cached = readCached(dir))) return done({ ok: true, bundle: cached, from: "cache" }, dir);
     let b: WebBundle;
     try {
-      b = await (o.build ?? buildWeb)(o.root, hash);
+      b = await (o.build ?? buildWeb)(o.root, hash, o.extra);
     } catch (e) {
       const error = errText(e);
       log(`web: the build failed: ${error}`);
