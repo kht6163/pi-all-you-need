@@ -95,14 +95,14 @@ describe("app.js registrations", () => {
       "() => { if (lastMe) applyMe(lastMe); }",
       "renderSessions",
       '() => { if (!current) $("title").textContent = t("session.new"); }',
-      "() => { for (const list of drafts.values()) for (const a of list) a.li = null; renderAttachments(); }",
+      // (the attachment chips 90: web/features/composer, Stage 8.7b)
       "() => { if (current && lastState) render(lastState); }",
       "syncComposer",
       // (Settings > Providers' card 120 and the limits card 252: web/features/providers and limits since Stage 8.7h)
       "relocalizeProviders",
       // (the restart card's line: web/features/general since Stage 8.7g, drawn in the language shown)
       "renderCtxDialog",
-      "() => { if (mention) renderMention(fileLists.get(mention.sid)); }",
+      // (the @ popup 240: web/features/composer, Stage 8.7b)
       "() => { if (cmdPop) renderCommands(); }",
       // (the notice line 270: web/features/composer draws it again in the new language, Stage 8.7a)
     ])).toEqual([]);
@@ -139,14 +139,13 @@ describe("app.js registrations", () => {
     const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
     for (const w of ['opened: (id) => App.emit("sessionOpen", id),', "focus: (opened) => { if (opened && desktop() && text) text.focus(); }", "stream: (id) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
     expect(missingFrom(hookFns(app, "sessionOpen"), [
-      "closeMention",
+      // (closeMention 10 and the @ file lists 30: web/features/composer/mentions.ts onOpen 10, Stage 8.7b)
       "closeCommands",
-      "(id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }",
       "syncHash",
       // (markOpenRow 60: the list's rows read the open session from the store, web/features/sidebar, Stage 8.5d)
       // (syncRowStates 70: web/features/sidebar/marks.ts since Stage 8.5f)
       "() => { if (events) events.close(); SESSION.opening(); }", // (8.6a: the state and queue, web/core/session.ts; 3.8b's unused Interrupt and the Esc hint 90 go with the session store's id, web/core/composer.ts, Stage 8.7a)
-      "renderAttachments",
+      // (renderAttachments 100: the chips follow the session store's id, web/core/attachments.ts, Stage 8.7b)
       "resetEarlier", // (the log itself: one per open session, web/features/transcript, Stage 8.6d)
       "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
       "() => { stick = true; setView(true); }",
@@ -195,7 +194,7 @@ describe("app.js registrations", () => {
     expect(fnBody(app, "forgetSession").split("\n").slice(1).join("\n")).toBe('  App.emit("sessionForget", id);\n  if (current !== id) { if (render) renderSessions(); return; }\n  App.emit("sessionClose", id);');
     expect(missingFrom(hookFns(app, "sessionForget"), [
       "(id) => LIST.forget(id)", // (Stage 8.5a, D421: the lists, its own title and the left-out mark, web/core/list.ts)
-      "(id) => { for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } drafts.delete(id); }",
+      "(id) => ATTS.forget(id)", // (Stage 8.7b: its uploads and kept references, web/core/attachments.ts)
       "(id) => COMPOSER.dropDraft(id)", // (Stage 8.7a: its text, parked or stored, web/core/composer.ts)
       "(id) => COMPOSER.forgetPastes(id)",
     ])).toEqual([]);
@@ -205,7 +204,7 @@ describe("app.js registrations", () => {
       "() => SESSION.idle()", // (busy, compacting, queuedCount)
       // (hideEscHint 40: the session store's id, web/core/composer.ts, Stage 8.7a)
       '() => setStatus("status.idle", false)',
-      "renderAttachments",
+      // (renderAttachments 60: the session store's id, Stage 8.7b)
       '() => { $("title").textContent = t("session.new"); }',
       "() => resetEarlier(null)",
       "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)

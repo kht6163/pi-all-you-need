@@ -36,8 +36,6 @@ window.PiaynBridge = (() => {
       bridgeCall("pushFromExtList", body); // the "push" switch (Stage 3.7w; React since Stage 8.3g, web/features/push)
       bridgeCall("tagsFromExtList", body); // the "session-tags" switch (Stage 3.8h; React since Stage 8.5e, web/features/session-tags)
     },
-    // (Stage 8.2i) Settings > Agent definitions: its @ cache dropped on a save
-    agMentionsClear: () => agMentionCache.clear(),
     // (Stage 8.3k) the design canvas's System view: Ask Pi to scan's request
     putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
@@ -49,7 +47,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.2f) SSH: whether the folder picker is open (web/features/picker since 8.5j) and the sidebar's projects
     pickerOpen: () => !!pk,
     // (Stage 8.5j) the folder picker's Open: a session in the new project, what was dropped meanwhile
-    newSession: (pid) => newSession(pid), addFiles: (files, pasted) => addFiles(files, pasted),
+    newSession: (pid) => newSession(pid), addFiles: (files, pasted) => ATTS.add(files, pasted),
     // (Stage 8.5k) Settings > Projects: the send gate after its list, the open session's chip after a project's model
     syncReady: () => syncReady(), refreshSessionModel: () => refreshSessionModel(), get mePinned() { return mePinned; },
     // (Stage 8.5l) a new session (web/features/new-session): the page's per-session objects (changed there in place), the
@@ -67,8 +65,9 @@ window.PiaynBridge = (() => {
     get busyMode() { return busyMode; }, setBusyMode: (m) => setBusyMode(m), // (Stage 8.6g: the queue bar, web/features/queue)
     // (Stage 8.6h) plan mode, goals and limits (web/features/plan, limits): the goal editor's error, the notice cleared, Stop
     cxFailed: (err) => cxFailed(err), clearNotice: () => clearNotice(), stop: () => stop(),
-    get uploadMax() { return uploadMax; }, nextAttKey: () => ++attKey, retryable: (code) => RETRYABLE.has(code),
-    enqueueUpload: (sid, a) => enqueueUpload(sid, a), attachmentChip: (a, o) => attachmentChip(a, o), attMeta: (a) => attMeta(a),
+    get uploadMax() { return uploadMax; }, nextAttKey: () => ATTS.nextKey(), enqueueUpload: (sid, a, after) => ATTS.enqueue(sid, a, after), // (Stage 8.7b: web/core/attachments.ts)
+    // (Stage 8.7b) the composer's / popup (app.d/commands.js until 8.7c) for the @ popup (web/features/composer/mentions.ts)
+    updateCommands: () => updateCommands(), closeCommands: () => closeCommands(), get browsing() { return browsing; },
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
     onViewportResize: (fn, keyboard) => window.PiaynLib.onViewportResize(fn, keyboard), uuid: () => uuid(),

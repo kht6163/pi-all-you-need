@@ -195,14 +195,14 @@ describe("slash command wiring (source checks)", () => {
     expect(keys.indexOf("env.commandKey?.(e)")).toBeLessThan(keys.indexOf("env.mentionKey?.(e)"));
     expect(keys.indexOf("env.mentionKey?.(e)")).toBeLessThan(keys.indexOf("c.historyKey(e)"));
     expect(comp).toContain("if (env.popupShown?.() || el.selectionStart !== el.selectionEnd) return false;");
-    expect(app).toContain('popupShown: () => !$("mention").hidden || !$("cmd").hidden,');
+    expect(app).toContain('popupShown: () => !!STORES.composer.getState().mention || !$("cmd").hidden,'); // (the @ popup: the store's, Stage 8.7b)
     // Esc is consumed (the Esc-Esc stop ignores a defaultPrevented one); IME composition is left alone
     const ck = app.slice(app.indexOf("function commandKey(e)"), app.indexOf("function commandKey(e)") + 1200);
     expect(ck).toContain('if (e.key === "Escape") { e.preventDefault();');
     expect(ck).toContain("e.isComposing || e.keyCode === 229");
     // the popup is not offered for a recalled text, and updateMention asks the command popup first
     expect(app).toContain("const q = browsing || text.selectionStart !== text.selectionEnd ? null : commandQuery(text.value);");
-    expect(app).toContain('if (updateCommands()) return; // "/name" being typed');
+    expect(require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "composer", "mentions.ts"), "utf8")).toContain("if (V().updateCommands?.()) return;"); // (Stage 8.7b)
     expect(comp).toContain("set({ browsing: null }); // (before the popups follow");
     expect(app).toContain("typed: () => updateMention(),");
   });

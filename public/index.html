@@ -219,12 +219,13 @@
         <p id="model-msg" class="mm-note" role="status" hidden></p>
         <div class="mm-foot"><button type="button" id="model-default" class="btn btn-outline mm-default" hidden><svg class="i"><use href="#i-check"/></svg><span data-i18n="model.set_default"></span></button></div>
       </div>
-      <!-- @ file mentions: the open session's files matching the @path at the caret (rows built by app.js) -->
-      <div id="mention" class="mention-menu" role="listbox" data-i18n-aria-label="mention.label" hidden></div>
+      <!-- @ file mentions: the open session's files matching the @path at the caret (div#mention: web/features/composer, Stage 8.7b) -->
+      <span id="mention-host" class="host-part"></span>
       <!-- slash commands: the app's commands matching the "/name" being typed (rows built by app.js from lib.js COMMANDS) -->
       <div id="cmd" class="mention-menu" role="listbox" data-i18n-aria-label="cmd.label" hidden></div>
       <form id="form" class="composer">
-        <!-- attachment chips of this session's draft (uploaded at once into <project>/.piayn/uploads/<id>/, sent with the next message) -->
+        <!-- attachment chips of this session's draft (uploaded at once into <project>/.piayn/uploads/<id>/, sent with the next
+             message; the chips: web/features/composer, Stage 8.7b) -->
         <ul id="attachments" class="attachments" data-i18n-aria-label="composer.attachments" hidden></ul>
         <!-- (Stage 8.7a, D427) the box (textarea#text, uncontrolled) and the long paste's hint (#paste-hint): web/features/composer -->
         <span id="composer-box" class="host-part"></span>

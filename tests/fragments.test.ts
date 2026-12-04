@@ -136,11 +136,11 @@ const MOVED: [string, string[]][] = [
   // (app.d/file-paths.js, render.js: web/features/rich since Stage 8.6k)
   // (app.d/find.js, fork.js: web/features/find, fork since Stage 8.6i)
   // (app.d/launcher.js: web/features/launcher since Stage 8.5h)
-  ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload"]], // (insertPaste: web/core/composer.ts since Stage 8.7a)
+  // (app.d/attachments.js: web/core/attachments.ts since Stage 8.7b; insertPaste: web/core/composer.ts since 8.7a)
   // (app.d/settings-projects.js: web/features/projects since Stage 8.5k)
   // (app.d/plan.js: web/features/plan since Stage 8.6h)
   // (app.d/picker.js: web/features/picker since Stage 8.5j)
-  ["app.d/mentions.js", ["loadFileList", "closeMention", "updateMention", "renderMention", "pickMention", "mentionKey"]],
+  // (app.d/mentions.js: web/features/composer/mentions.ts since Stage 8.7b)
   // (app.d/drafts.js: web/core/composer.ts since Stage 8.7a)
   ["app.d/commands.js", ["loadCommands", "closeCommands", "updateCommands", "renderCommands", "commandKey", "runCommand", "clearCommandText", "submitCommand"]],
   ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],

@@ -2,11 +2,11 @@
 // box held still while a message is on its way. lib.js attachedKey / readAttached / writeAttached (references only,
 // checked, at most ATTACHED_MAX) / attachedBack (a reload puts back only unsent files the server still has) /
 // pruneDrafts (kept references of deleted sessions go) with a Map-backed (and a throwing) Storage; source checks of the
-// app.js wiring (where the references are written and put back, the send's hold) and the CSS. Browser-less; the
+// page's wiring and the CSS (where the references are written and put back: tests/web-attachments.test.tsx, Stage 8.7b). Browser-less; the
 // browser steps are tests/e2e.d/attachments.ts.
 import { describe, expect, test } from "bun:test";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, loadLib } from "./helpers/source.ts";
 
 const UI = loadLib();
 
@@ -67,35 +67,19 @@ describe("lib.js kept attachments", () => {
   });
 });
 
-describe("app.js wiring (source checks)", () => {
+describe("the page's wiring (source checks; the attachments themselves: tests/web-attachments.test.tsx since Stage 8.7b)", () => {
   const app = appSource();
 
-  test("the references are written where the done chips change and put back by the session's first state, once per load", () => {
-    expect(app).toContain("const touched = (sid) => { keepAttached(sid); if (sid === current) renderAttachments(); };");
-    const keep = fnBody(app, "keepAttached");
-    expect(keep).toContain('filter((a) => a.status === "done")'); // a file still uploading ends with the page
-    expect(keep).toContain("keptWaiting.get(sid)"); // a reload's list read before it was put back stays stored
-    const remove = fnBody(app, "chipFor"); // (Stage 5.5z: its remove, given to app.js attachmentChip)
-    expect(remove.indexOf("keepAttached(a.sid)")).toBeGreaterThan(remove.indexOf("list.splice(i, 1)"));
-    expect(fnBody(app, "putAttachments")).toContain("keepAttached(sid);");
-    // (Stage 8.7a: the send is web/core/composer.ts's; the sent files leave the draft through the page's attsSent)
-    expect(app).toContain("attsSent: (sid, keys) => { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !keys.has(a.key))); keepAttached(sid); renderAttachments(); },");
-    expect(hookFns(app, "state")).toContain("restoreAttached");
-    const back = fnBody(app, "restoreAttached");
-    for (const s of ["keptChecked.has(sid)", "/uploads?names=", "attachedBack(kept, state && state.items, files, sid)", "list.unshift(", "MAX_ATTACH - list.length", 'status: "done"', "touched(sid)"]) expect(back).toContain(s);
-    expect(back).toContain("catch { keptChecked.delete(sid); return; }"); // a failed check asks again; the list stays
-    expect(hookFns(app, "sessionForget")).toContain("(id) => { keptWaiting.delete(id); keptChecked.delete(id); writeAttached(store(), id, []); }");
-    expect(app).not.toMatch(/localStorage\.setItem\([^)]*attached/i); // through lib.js only
+  test("the session's first state puts the references back; a deleted session's go; through lib.js only", () => {
+    expect(hookFns(app, "state")).toContain("(state) => ATTS.restore(state)");
+    expect(hookFns(app, "sessionForget")).toContain("(id) => ATTS.forget(id)");
+    expect(app).not.toMatch(/localStorage\.setItem\([^)]*attached/i);
   });
 
-  test("a message on its way: the box holds still (read-only, dimmed, aria-busy) in its session; its files dim and keep their chips; files added meanwhile stay", () => {
-    // (Stage 8.7a: the box's hold, the form's marks and the send are web/core/composer.ts's: tests/web-composer.test.tsx;
-    // the history, a long paste and an empty-state suggestion check the box's readOnly there too)
-    expect(app).toContain('for (const a of atts) if (a.li) a.li.toggleAttribute("data-going", held && hold.going.has(a.key));');
+  test("a message on its way: the box holds still in its session; its files dim and take no clicks (CSS)", () => {
+    // (the hold itself, its chips' data-going and Remove refused: tests/web-composer.test.tsx, tests/web-attachments.test.tsx)
     const cm = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8") as string;
     expect(cm).toContain('set({ sending: true, hold: { sid: sid(), going: new Set(done.map((a) => a.key)) } });');
-    for (const s of ['if (!el || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || el.readOnly) return false;', "if (!el || el.readOnly) return; // a message on its way"]) expect(cm).toContain(s);
-    expect(app).toContain("if (sendHold && sendHold.going.has(a.key)) return; // on its way");
     const css = cssSource();
     expect(css).toContain(".composer[data-sending] #text, .att-chip[data-going]{ opacity:.5;");
     expect(css).toContain(".att-chip[data-going] .icon-btn{ pointer-events:none; }");

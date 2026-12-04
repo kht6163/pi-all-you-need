@@ -217,7 +217,7 @@ test("loggedOut (Stage 5.5v, 5.5w): api's 401 (\"unauthorized\" with no code), n
 
 // (pollLater / pollSoon, Stage 5.5y: the boards' timers moved with them to web/features/running/store.ts in Stage 8.4b: tests/web-running.test.tsx)
 
-describe("modelTags and attachmentChip (Stage 5.5z)", () => {
+describe("modelTags (Stage 5.5z; the attachment chip: tests/web-attachments.test.tsx since Stage 8.7b)", () => {
   const app = appSource();
   const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const icon = (name: string) => { const n = fakeDoc.createElement("svg"); n.setAttribute("data-icon", name); return n; };
@@ -230,22 +230,6 @@ describe("modelTags and attachmentChip (Stage 5.5z)", () => {
     const rows = readFileSync(join(import.meta.dir, "..", "web/ui/model-rows.tsx"), "utf8"), tags = rows.slice(rows.indexOf("export function Tags"));
     const order = ["prov.needs_sign_in", "fmtContext", "pv.tag.vision", "pv.tag.reasoning", "model.tag.codeMode"].map((k) => tags.indexOf(k));
     expect(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!))).toBe(true);
-  });
-  test("attachmentChip: the chip's status, thumbnail or icon, name and meta, Retry when asked (queued again, then after), Remove", () => {
-    const log: unknown[] = [];
-    const f = new Function("el", "icon", "t", "uploadUrl", "enqueueUpload", `${fnBody(app, "attachmentChip")}\n}\nreturn attachmentChip;`)(el, icon, (k: string, p?: any) => (p ? `T(${k}:${p.name})` : `T(${k})`), (sid: string, name: string) => `/u/${sid}/${name}`, (sid: string, a: any) => log.push(["queued", sid, a.status]));
-    const remove = () => log.push("removed");
-    const err: any = { sid: "7", display: "a.txt", status: "error", name: "a.txt" };
-    const c = f(err, { sid: "7", meta: () => "too big", doneIcon: "file", retry: true, after: () => log.push("after"), remove });
-    expect(ser(c.li)).toBe('<li class="att-chip"><span class="att-thumb"><svg data-icon="alert"></svg></span><div class="att-text"><span class="att-name">a.txt</span><span class="att-meta">too big</span></div><button aria-label="T(att.retryLabel:a.txt)" class="icon-btn"><svg data-icon="rotate-ccw"></svg></button><button aria-label="T(att.removeLabel:a.txt)" class="icon-btn"><svg data-icon="x"></svg></button></li>');
-    expect([c.li.dataset.status, c.li.__st, c.li.title, err.li === c.li, err.meta.textContent, c.x.onclick === remove]).toEqual(["error", "error", "a.txt · too big", true, "too big", true]);
-    c.li.childNodes[2].onclick();
-    expect([log, err.status]).toEqual([[["queued", "7", "reading"], "after"], "reading"]);
-    const img = f({ display: "p.png", status: "done", image: true, name: "p.png" }, { sid: "9", meta: () => "1 KB", doneIcon: "image", retry: false, after: () => {}, remove });
-    expect([img.li.childNodes[0].nodeName, img.li.childNodes[0].src, img.li.childNodes.length]).toEqual(["IMG", "/u/9/p.png", 3]);
-    const doc = f({ display: "d.pdf", status: "done", name: "d.pdf" }, { sid: "9", meta: () => "", doneIcon: "image", retry: false, after: () => {}, remove });
-    expect(ser(doc.li.childNodes[0])).toBe('<span class="att-thumb"><svg data-icon="image"></svg></span>');
-    expect([fnBody(app, "chipFor").includes('attachmentChip(a, { sid: current, meta: attMeta, doneIcon: "file", '), uiSources().map((x) => x.src).join("\n").split('r.title = t("att.retry");').length - 1]).toEqual([true, 1]); // (PiP's chips: tests/web-pip.test.tsx)
   });
 });
 

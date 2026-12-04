@@ -27,13 +27,10 @@ describe("a queued message's row (Stage 3.8c)", () => {
 
 describe("Edit a queued message (Stage 4.1g, D195)", () => {
   const app = appSource();
-  // (the words: web/core/composer.ts put, tests/web-composer.test.tsx; the files here)
-  test("putAttachments: files as done chips, a name once, MAX_ATTACH", () => {
-    const put = fnBody(app, "putAttachments");
+  // (the words: web/core/composer.ts put, tests/web-composer.test.tsx; the files: web/core/attachments.ts put,
+  // tests/web-attachments.test.tsx since Stage 8.7b)
+  test("putInComposer is the composer's put", () => {
     expect(fnBody(app, "putInComposer")).toContain("COMPOSER.put(sid, put);");
-    expect(put).toContain('status: "done", progress: 1, name: a.name, image: a.image === true');
-    expect(put).toContain("list.some((b) => b.name === a.name)");
-    expect(put).toContain("if (list.length >= MAX_ATTACH)");
   });
   test("its error codes have texts", () => {
     expect(libSource()).toContain('queue_not_editable: "queue.editNotEditable", queue_text_masked: "queue.editMasked",');

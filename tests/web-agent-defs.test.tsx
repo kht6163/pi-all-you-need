@@ -1,6 +1,6 @@
 // Settings > Agent definitions as a React settings tab (Stage 3.9l, D174; React since Stage 8.2i, D417):
 // web/features/agent-defs in happy-dom with a fake api and the vanilla parts it borrows (PiaynBridge.legacy: projects,
-// the current project, the model rows, confirmDanger, app.d/mcp.js's mcpSelect as a stand-in, agMentionsClear). The
+// the current project, the model rows, confirmDanger, app.d/mcp.js's mcpSelect as a stand-in; the composer's @ lists: ./mentions.ts). The
 // vanilla tab had no UI tests (only tests/e2e.d/agent-defs.ts, unchanged in what it checks); these are new.
 // Run: bun test tests/web-agent-defs.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
@@ -12,6 +12,7 @@ const { act, render, waitFor, fireEvent } = W;
 const g = globalThis as any;
 const { default: AgentDefsPane } = await import("../web/features/agent-defs/AgentDefsPane.tsx");
 const S = await import("../web/features/agent-defs/store.ts");
+const M = await import("../web/features/agent-defs/mentions.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
 const B = await import("../web/core/bridge.ts");
@@ -45,9 +46,9 @@ function host(o: { cur?: string; rows?: any[]; confirm?: boolean } = {}) {
     modelRows: o.rows ?? [{ provider: "x", id: "think", name: "Think", reasoning: true, thinkingLevels: ["off", "low", "high"] }],
     loadModels: () => Promise.resolve([]),
     confirmDanger: async (c: any) => { log.push(`confirm:${c.title()}`); return o.confirm ?? true; },
-    agMentionsClear: () => log.push("mentions"),
   };
   g.PiaynBridge = { legacy };
+  M.agMentionItems({ sid: "s1", m: { start: 0, query: "" } }); // (a session's @ list kept: a save or a delete clears it, Stage 8.7b)
   return { legacy, log };
 }
 function pane() {
@@ -131,7 +132,7 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     await waitFor(() => expect(document.getElementById("sag-msg")!.textContent).toBe(tt("agents.saved", { name: "e2e" })));
     expect(calls.find((c) => c[0] === "PUT")).toEqual(["PUT", "/api/agents?scope=global", { def: { name: "e2e", description: "an e2e reviewer", model: "x/think", thinking: "low", toolset: "read-only", use: ["subagent"], lock: [], instructions: "Review." } }]);
     await waitFor(() => expect(document.activeElement).toBe(key("ag-edit:e2e")));
-    expect(h.log).toEqual(["mentions"]);
+    expect([h.log, M.agMentionsCached()]).toEqual([[], 0]); // (the composer's @ lists ask again)
   });
 
   test("editing one: its name kept as `was`; a refusal shows in the problem line; Cancel gives the focus back to its Edit; Delete asks, then DELETE", async () => {
@@ -151,7 +152,8 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     expect(document.activeElement).toBe(key("ag-edit:rev"));
     act(() => { key("ag-del:rev").click(); });
     await waitFor(() => expect(document.querySelector(".ag-empty")).not.toBeNull());
-    expect([h.log, calls.find((c) => c[0] === "DELETE")![1], document.getElementById("sag-msg")!.textContent]).toEqual([[`confirm:${tt("agents.deleteTitle", { name: "rev" })}`, "mentions"], "/api/agents?scope=global&name=rev", tt("agents.deleted", { name: "rev" })]);
+    expect([h.log, calls.find((c) => c[0] === "DELETE")![1], document.getElementById("sag-msg")!.textContent]).toEqual([[`confirm:${tt("agents.deleteTitle", { name: "rev" })}`], "/api/agents?scope=global&name=rev", tt("agents.deleted", { name: "rev" })]);
+    expect(M.agMentionsCached()).toBe(0);
   });
 
   test("the vanilla `event: agents` reload: only while the tab shows and no editor is open; a failed load says so", async () => {
@@ -194,12 +196,12 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     } finally { act(() => B.resetBridge()); }
   });
 
-  test("the page: the empty pane; app.d/agent-defs.js keeps only the @ list, the agent-call item and the event; bridge.js lends agMentionsClear; CSS", () => {
-    const html = htmlSource(), app = appSource(), frag = publicSource("app.d/agent-defs.js");
+  test("the page: the empty pane; the @ list and the event are the feature's (app.d/agent-defs.js gone, Stage 8.7b); CSS", () => {
+    const html = htmlSource(), app = appSource(), idx = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "agent-defs", "index.ts"), "utf8") as string;
     expect(html).not.toContain('id="st-agent-defs"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     for (const gone of ["renderAgents", "agRenderEditor", "agFetch", 'settingsPane("agent-defs"', 'id="sag-col"']) expect([gone, app.includes(gone) || html.includes(gone)]).toEqual([gone, false]);
-    for (const kept of ['App.on("mentionItems", agMentionItems, 100);', 'App.onSse("agents", onAgentsEvent, { stream: "both", order: 174 });', 'bridgeCall("agentDefsReload");']) expect([kept, frag.includes(kept)]).toEqual([kept, true]);
-    expect(publicSource("app.d/bridge.js")).toContain("agMentionsClear: () => agMentionCache.clear(),");
+    for (const kept of ['hook("mentionItems", 100, agMentionItems);', 'sse("agents", () => { agMentionsClear(); reload(); }, 174);', "onForget(76, agMentionsForget);"]) expect([kept, idx.includes(kept)]).toEqual([kept, true]);
+    expect(app).not.toContain("agMention");
     expect(publicSource("app.d/bridge.js")).not.toContain("mcpSelect"); // (Stage 8.7g: the pickers are web/ui/listbox.tsx)
     for (const sel of [".ag-head{", ".ag-select-host{ display:contents; }"]) expect([sel, cssSource().includes(sel)]).toEqual([sel, true]);
   });

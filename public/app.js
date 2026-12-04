@@ -293,7 +293,6 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) DC.fl
 // (a Mermaid diagram the render frame drew, kept on the device: web/features/rich/render.ts reads the page's DC, Stage 5.7t4, D310)
 // (busy, compacting: store-backed, STORE_VARS, Stage 8.6a; sending: a message, a command or a !cmd on its way,
 // store-backed since Stage 8.7a)
-let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
 // the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
@@ -308,22 +307,15 @@ const COMPOSER = window.PiaynLib.pageComposer({
   el: () => $("text"), form: () => $("form"), storage: () => store(), t: (k, p) => t(k, p),
   mac: () => isMac, touch: () => coarse.matches,
   commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),
-  popupShown: () => !$("mention").hidden || !$("cmd").hidden, closePopups: () => { closeMention(); closeCommands(); },
+  popupShown: () => !!STORES.composer.getState().mention || !$("cmd").hidden, closePopups: () => { closeMention(); closeCommands(); },
   closeCommands: () => closeCommands(), typed: () => updateMention(),
-  gate: (hold) => {
-    const atts = draft(), held = !!hold && hold.sid === current;
-    // (Stage 4.6b) the files going with a message on its way dim and take no clicks; one added meanwhile does not
-    for (const a of atts) if (a.li) a.li.toggleAttribute("data-going", held && hold.going.has(a.key));
-    $("attach").disabled = !providerReady;
-    return { ready: providerReady, blocked: providerReady ? "" : blockText(), pending: atts.some((a) => a.status === "reading" || a.status === "uploading"), failed: atts.some((a) => a.status === "error"), done: atts.some((a) => a.status === "done") };
-  },
+  gate: () => { $("attach").disabled = !providerReady; return { ready: providerReady, blocked: providerReady ? "" : blockText() }; },
   sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || ""), // (oldest first; queued ones are not sent yet)
   keepNotice: (action) => action === signInAction && signInMarks.has(signInNoticeFor),
   first: (name, arg) => App.first(name, arg), emit: (name, arg) => App.emit(name, arg),
   refreshMe: () => refreshMe(), blockText: () => blockText(), creating: () => creating,
   ensureSession: (title) => ensureSession(title), rawTitle: (s) => rawTitle(s),
-  atts: () => draft(), attsSent: (sid, keys) => { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !keys.has(a.key))); keepAttached(sid); renderAttachments(); },
-  putAtts: (sid, list) => putAttachments(sid, list), addFiles: (files, pasted) => addFiles(files, pasted),
+  attachments: () => ATTS,
   api: (path, init) => api(path, init), uuid: () => uuid(), requestErrorText: (code, msg, params) => requestErrorText(code, msg, params),
   askedForProject: (err) => askedForProject(err), vision: () => vision,
   sent: (sid) => { stick = true; if (sid === current) refreshSessionModel(); }, refreshSessions: () => { refreshSessions().catch(() => {}); },
@@ -331,11 +323,19 @@ const COMPOSER = window.PiaynLib.pageComposer({
   escAllowed: () => !$("app").hidden && page !== "settings" && !pk && !document.body.classList.contains("drawer-open"),
 });
 COMPOSER.loadMode();
-// Attachments (see public/app.d/attachments.js): per-session drafts in memory, the server's limits from /api/me.
+// Attachments (Stage 8.7b: web/core/attachments.ts over the composer store, its chips web/features/composer's): per-session
+// drafts in memory, the server's limits from /api/me. ATTS.install (the paperclip, drag and drop): the React part.
 const { formatBytes, uploadUrl, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
-let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, attKey = 0, uploadChain = Promise.resolve(), creating = null;
-const drafts = new Map(); // session id -> [{ key, sid, file, uploadName, display, size, status: reading|uploading|done|error, progress, name, image, code, detail, xhr }]
-const draft = () => (current && drafts.get(current)) || [];
+let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, creating = null;
+const ATTS = window.PiaynLib.pageAttachments({
+  t: (k, p) => t(k, p), storage: () => store(), notice: (msg, kind) => notice(msg, kind), ready: () => providerReady, uploadMax: () => uploadMax,
+  ensureSession: (title, ask) => ensureSession(title, ask), askedForProject: (err) => askedForProject(err), showLogin: () => showLogin(), api: (path) => api(path),
+  focusBox: () => { if (!mobile.matches) text.focus(); }, appShown: () => !$("app").hidden, form: () => $("form"),
+});
+/** Files for the open session's next message (a paste, a drop, the paperclip, the folder picker's Open; the e2e). */
+function addFiles(files, pasted) { return ATTS.add(files, pasted); }
+App.on("sessionForget", (id) => ATTS.forget(id), 20); // its uploads (files stay in the project folder) and its kept references
+App.on("state", (state) => ATTS.restore(state), 184); // (Stage 4.6b, D213) its finished uploads back after a reload
 // (sendHold, store-backed since Stage 8.7a: a message on its way, { sid, going: the keys of its files }; that session's
 // box holds still. The composer's text is per session too, parked by COMPOSER.park when another one opens.)
 // Stage 2.4e: the composer text is also mirrored to localStorage (piayn.draft.<sid>, "new" with no session open; see
@@ -359,7 +359,6 @@ const pastesOf = (sid) => COMPOSER.pastesOf(sid);
 const setPastes = (sid, obj) => COMPOSER.setPastes(sid, obj);
 // a forgotten session's pastes; the open one's go with its text, which stays in the composer as the no-session draft
 App.on("sessionForget", (id) => COMPOSER.forgetPastes(id), 40);
-const MAX_ATTACH = 10;
 // Settings (#settings/<tab>; web/features/settings since Stage 8.7g). page (store-backed): "chat" or "settings" (the
 // dialog over the app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
 // answers: an old server without the field counts as configured). (Settings > Providers: web/features/providers since Stage 8.7h)
@@ -388,7 +387,11 @@ async function api(path, opts = {}) {
 function loggedOut(err) { return err.message === "unauthorized" && !err.code; }
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
-const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
+const { markedText } = window.PiaynLib;
+// The composer's @ popup (Stage 8.7b: web/features/composer/mentions.ts): what app.d/commands.js and the composer's keys call
+function closeMention() { bridgeCall("mentionClose"); }
+function updateMention() { bridgeCall("mentionUpdate"); }
+function mentionKey(e) { return !!bridgeCall("mentionKey", e); }
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
 const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
 
@@ -636,6 +639,34 @@ function askForProject(opts = {}) { bridgeCall("askForProject", opts); }
 function openPicker(mode, opts) { bridgeCall("openPicker", mode, opts); }
 /** ensureSession's error when it had to ask for a project instead: the caller shows nothing more. */
 const askedForProject = (err) => !!(err && err.askedForProject);
+/**
+ * The open session, or one made for a first message, attachment or !cmd (one shared promise: files added before the
+ * first session exists all go into the one it creates). No project yet: the folder picker asks (`ask`: what waits there).
+ */
+function ensureSession(title, ask) {
+  if (current) return Promise.resolve(current);
+  creating ??= (async () => {
+    const wait = targetReady(); // the lists may still be loading (as newSession)
+    if (wait) {
+      await wait;
+      if ($("app").hidden) throw new Error("unauthorized"); // a 401 meanwhile: the login shows (as api() throws it), no picker
+      if (current) return current; // a session opened meanwhile
+    }
+    const pid = newTarget();
+    if (!pid) { askForProject(ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
+    // (Stage 6.8g) one at a time per project, as newSession: a session on its way there (a click) is the one
+    return newOnce(pid, async () => {
+      const r = await postSession(pid), id = r.id;
+      // (Stage 6.8k) its worktree not made after all (heard first): the notice said why
+      if (!tookSession(r, pid)) throw Object.assign(new Error("worktree_failed"), { code: "worktree_failed", askedForProject: true });
+      App.emit("sessionCreated", String(id)); // (Stage 3.8h) e.g. the tag filter's tags
+      openSession(id, title || t("session.new"));
+      refreshSessions().catch(() => {});
+      return String(id);
+    });
+  })().finally(() => { creating = null; });
+  return creating;
+}
 /** GET /api/projects (one at a time; syncReady after it: LIST's onProjects). `via`: boot's own api. */
 function loadProjects(via) { return LIST.loadProjects(via); }
 /**
@@ -971,6 +1002,11 @@ function openTitle(id, title) {
 }
 /** The composer moves to session `id` (web/core/composer.ts park): whether it held another session's text (or none since the load). */
 function parkComposer(id) { return COMPOSER.park(id); }
+/**
+ * Put words and attached files into session `sid`'s composer (Stage 4.1g, D195: a queued message taken back to edit;
+ * reused by 4.1h; web/core/composer.ts put): the words above what is typed there, the files as done chips.
+ */
+function putInComposer(sid, put = {}) { COMPOSER.put(sid, put); }
 App.on("sessionOpen", () => hub.sessionOpened(), 81); // (Stage 5.7f2) an open ends the stream's rest; opened while hidden, its minute starts
 App.on("sessionClose", () => hub.sessionClosed(), 11);
 App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session", order: 40 }); // server closed the stream: logged out or token rotated

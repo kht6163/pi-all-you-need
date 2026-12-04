@@ -52,7 +52,7 @@ function page(over: Partial<Env> = {}) {
     gate: () => gate, sessionSent: () => ["first sent", "second sent"],
     first: (name) => { rec.order.push(name); return rec.took; }, emit: (name, x) => { rec.emits.push([name, { ...(x as object) }]); },
     refreshMe: async () => {}, blockText: () => "no provider", creating: () => null, ensureSession: async () => "new1", rawTitle: (s) => s,
-    atts: () => [], attsSent: () => {}, api: async (path, init) => {
+    api: async (path, init) => {
       calls.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
       const v = answer(path);
       if (v instanceof Error) throw v;
@@ -283,9 +283,9 @@ describe("drafts and the history", () => {
 });
 
 describe("long pastes", () => {
-  test("a long text goes in as a token at the caret (kept per session, in memory and storage; the hint shows); the send puts it back and drops it; files go to addFiles", async () => {
+  test("a long text goes in as a token at the caret (kept per session, in memory and storage; the hint shows); the send puts it back and drops it; files go to the attachments' add", async () => {
     const files: unknown[] = [];
-    const p = page({ addFiles: (f, pasted) => { files.push([f.length, pasted]); } });
+    const p = page({ attachments: () => ({ list: () => [], sent: () => {}, put: () => {}, add: (f, pasted) => { files.push([f.length, pasted]); } }) });
     act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
     await p.type("see ");
     p.text().setSelectionRange(4, 4);

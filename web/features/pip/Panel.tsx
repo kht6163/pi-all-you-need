@@ -2,7 +2,7 @@
 // chunk, fetched the first time the panel opens (Host.tsx), drawn hidden after it closed. Inside #app (a modal's
 // #app.inert covers it), its scrim beside it for the sheet form. Its log draws lib.d pipRows' rows by key
 // (web/ui/pip-rows.tsx, Stage 8.4a: the rows the session preview shares; answers through fillMarkdown, which streams in
-// place). The images' chips (app.d/attachments.js attachmentChip, the composer's) are DOM islands; the quotes' strips
+// place). The images' chips are the composer's AttChip (Stage 8.7b); the quotes' strips
 // are web/features/quote-reply's QuoteStrips (Stage 8.6j). The line under the log is written by an effect: a step may hide
 // it by hand, and the next line must show again even when it says the same. Esc closes it (never the main view's
 // Esc-Esc stop), or only its model menu while that shows, or only calls off a drag of the window; drops and pastes
@@ -12,6 +12,8 @@ import { legacy, pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { attMeta, canRetry } from "../../core/attachments.ts";
+import { AttChip } from "../composer/Popups.tsx";
 import { PipRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
 import { QuoteStrips } from "../quote-reply/QuoteBox.tsx";
 import * as A from "./actions.ts";
@@ -80,35 +82,23 @@ function Quotes() {
   );
 }
 
-/** The images' chips above the box (the composer's .att-chip): re-attached only when the chips changed, so a chip's
- *  focus and a held press on its ✕ survive the 250 ms ticks (a chip rebuilt for a new status that held the focus gives
- *  it to its new ✕). */
+/** The images' chips above the box (the composer's AttChip, Stage 8.7b): drawn again at each tick (the uploads change
+ *  their entries in place); a chip keeps its node across ticks and states (keyed), so its focus and a held press on its
+ *  ✕ survive. */
 function Atts({ text }: { text: RefObject<HTMLTextAreaElement | null> }) {
-  const ref = useRef<HTMLUListElement>(null), loc = useRef("");
-  const ver = useStore(pipStore, (s) => s.atts);
-  const locale = useLocale();
+  useStore(pipStore, (s) => s.atts);
   const t = useT();
-  useLayoutEffect(() => {
-    const ul = ref.current!;
-    if (loc.current !== locale) { loc.current = locale; for (const a of A.atts) a.li = null; } // (a language switch: rebuilt)
-    // a chip's second line: its state, its size, or what went wrong (requestErrorText: pip_images_only is a request error)
-    const meta = (a: any) => (a.status !== "error" ? V().attMeta(a) : a.code === "login" ? t("att.loginRequired") : L().requestErrorText(a.code, a.detail));
-    const chip = (a: any) => {
-      if (a.li && a.li.__st === a.status) { a.meta.textContent = meta(a); return a.li; }
-      const refocus = !!a.li && typeof a.li.matches === "function" && a.li.matches(":focus-within");
-      const { li, x } = V().attachmentChip(a, {
-        sid: a.sid, meta, doneIcon: "image", retry: a.status === "error" && !!a.file && (V().retryable(a.code) || a.code === "login"), after: A.attsTick,
-        remove: () => { if (A.going.has(a)) return; A.attRemove(a); if (!mobile()) text.current?.focus(); },
-      });
-      if (refocus) a.refocus = x;
-      return li;
-    };
-    const lis = A.atts.map(chip), now = ul.children;
-    if (lis.length !== now.length || lis.some((li: Element, i: number) => li !== now[i])) ul.replaceChildren(...lis);
-    for (const a of A.atts) if (a.refocus) { const b = a.refocus; a.refocus = null; b.focus(); }
-    for (const a of A.atts) if (a.li) a.li.toggleAttribute("data-going", A.going.has(a)); // (Stage 5.0r; app.css dims it)
-  }, [ver, locale]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <ul className="attachments pip-atts" id="pip-atts" hidden={!A.atts.length} ref={ref} />;
+  // a chip's second line: its state, its size, or what went wrong (requestErrorText: pip_images_only is a request error)
+  const meta = (a: any) => (a.status !== "error" ? attMeta(a, t) : a.code === "login" ? t("att.loginRequired") : L().requestErrorText(a.code, a.detail));
+  return (
+    <ul className="attachments pip-atts" id="pip-atts" hidden={!A.atts.length}>
+      {A.atts.map((a: any) => (
+        <AttChip key={a.key} a={a} sid={a.sid} meta={meta(a)} doneIcon="image" going={A.going.has(a)}
+          onRetry={a.status === "error" && canRetry(a) ? () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); V().enqueueUpload(a.sid, a, A.attsTick); A.attsTick(); } : undefined}
+          onRemove={() => { if (A.going.has(a)) return; A.attRemove(a); if (!mobile()) text.current?.focus(); }} />
+      ))}
+    </ul>
+  );
 }
 
 /** The meter: how full PiP's context is (lib meterView of its state's usage); the button that compacts it. */

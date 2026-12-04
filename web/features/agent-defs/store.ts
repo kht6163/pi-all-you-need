@@ -1,13 +1,13 @@
 // Settings > Agent definitions' state and its server calls (Stage 3.9l, D174; React since Stage 8.2i): the view the
 // scope picker chooses (global, or a project's .piayn/agents with the global ones below), the list or one definition's
-// editor; GET / PUT / DELETE /api/agents (src/features/agent-defs.ts). The composer's @ list, the "agent-call" item and
-// `event: agents` stay app.d/agent-defs.js's: the event calls reload() (PiaynBridge.provided agentDefsReload), a save
-// or a delete here clears its @ cache (legacy agMentionsClear).
+// editor; GET / PUT / DELETE /api/agents (src/features/agent-defs.ts). `event: agents` calls reload() (./index.ts); a
+// save or a delete here clears the composer's @ lists (./mentions.ts).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
+import { agMentionsClear } from "./mentions.ts";
 
 export const TAB = "agent-defs";
 const SCOPE_KEY = "piayn.agents.scope";
@@ -39,7 +39,7 @@ export function resetAgents(): void { seq = 0; agStore.setState(agentsInitial(),
 
 const set = (p: Partial<AgentsState>) => agStore.setState(p);
 const get = () => agStore.getState();
-type Host = { projects?: () => { id: string }[]; currentProjectId?: () => string; modelRows?: unknown[] | null; loadModels?: () => Promise<unknown>; confirmDanger?: (o: object) => Promise<boolean>; agMentionsClear?: () => void };
+type Host = { projects?: () => { id: string }[]; currentProjectId?: () => string; modelRows?: unknown[] | null; loadModels?: () => Promise<unknown>; confirmDanger?: (o: object) => Promise<boolean> };
 const host = () => legacy() as Host;
 const projects = () => host().projects?.() ?? [];
 const errFn = (err: any) => () => pageLib().requestErrorText(err?.code, err?.message, err?.params);
@@ -114,7 +114,7 @@ export async function agSave(): Promise<void> {
     const r = await api(`/api/agents?scope=${encodeURIComponent(pickScope())}`, { method: "PUT", body: JSON.stringify({ def: L.agentDefBody(e.d), ...(e.was ? { was: e.was } : {}) }) }) as any;
     const name = r.def && r.def.name;
     set({ edit: null, msg: { fn: () => t("agents.saved", { name }), kind: "" }, focus: `ag-edit:${name || ""}` });
-    host().agMentionsClear?.();
+    agMentionsClear();
     await agFetch();
   } catch (err) {
     const cur = get().edit;
@@ -130,7 +130,7 @@ export async function agDelete(name: string): Promise<void> {
   try {
     await api(`/api/agents?scope=${encodeURIComponent(pickScope())}&name=${encodeURIComponent(name)}`, { method: "DELETE" });
     set({ edit: null, msg: { fn: () => t("agents.deleted", { name }), kind: "" }, focus: "ag-add" });
-    host().agMentionsClear?.();
+    agMentionsClear();
     await agFetch();
   } catch (err) {
     set({ msg: { fn: errFn(err), kind: "error" } });

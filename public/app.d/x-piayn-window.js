@@ -64,7 +64,7 @@ window.__piayn = Object.freeze({
   get syncRowStates() { return syncRowStates; },
   // web/features/agent-defs (React since Stage 8.2i): PiaynBridge.provided
   get agScope() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.agentDefs; return p && p.agScope; }, // (React since Stage 8.2i)
-  // app.d/attachments.js
+  // web/core/attachments.ts (Stage 8.7b; addFiles, putInComposer: app.js's adapters)
   get addFiles() { return addFiles; },
   get putInComposer() { return putInComposer; },
   // web/features/background

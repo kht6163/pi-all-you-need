@@ -130,6 +130,27 @@ export type ComposerState = {
   notice: { msg: string | (() => string); kind?: string; action: { label: () => string; run: () => void } | null };
   /** Esc twice's hint while the first Esc waits ("": hidden). */
   escHint: string;
+  /** (Stage 8.7b) The open session's attachment chips: copies of web/core/attachments.ts's entries, made at each change. */
+  atts: AttView[];
+  /** (Stage 8.7b) The @ popup while it shows (web/features/composer/mentions.ts). */
+  mention: MentionPop | null;
+};
+
+/** (Stage 8.7b) An attachment of a session's draft as its chip shows it. */
+export type AttView = {
+  key: number; sid: string; display: string; size: number; status: "reading" | "uploading" | "done" | "error";
+  progress: number; name?: string; image?: boolean; code?: string; detail?: string; retry: boolean;
+};
+/** (Stage 8.7b) An @ popup row: a file (lib suggestFiles) or a feature's item (an agent definition, Stage 3.9l). */
+export type MentionItem = {
+  key?: string; name?: string; parent?: string; dir?: boolean; nameHits?: number[]; parentHits?: number[]; path?: string;
+  /** A feature's item: its group's head, the words it puts in place of the @, what it shows. */
+  label?: string; written?: string; agent?: { name: string; hits: number[]; description: string; scope: string };
+};
+export type MentionPop = {
+  sid: string; m: { start: number; end: number; query: string }; items: MentionItem[]; files: MentionItem[]; extra: MentionItem[]; pick: number;
+  /** The file list's state: loading (none yet), failed, truncated. */
+  list: { loading: boolean; failed: boolean; truncated: boolean; has: boolean };
 };
 
 export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState>; composer: StoreApi<ComposerState> };
@@ -154,7 +175,7 @@ export const sessionInitial = (): SessionState => ({
 export const composerInitial = (): ComposerState => ({
   sending: false, hold: null, shownFor: undefined, browsing: null, busyMode: "steer", sendInterrupt: false,
   value: "", pasteHint: false, gate: { ready: true, blocked: "", pending: false, failed: false, done: false },
-  notice: { msg: "", action: null }, escHint: "",
+  notice: { msg: "", action: null }, escHint: "", atts: [], mention: null,
 });
 
 /** A fresh set of stores (the page has one; a test makes its own). */

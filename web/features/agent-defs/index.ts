@@ -1,10 +1,20 @@
 // Settings > Agent definitions as a React settings tab (Stage 3.9l, D174; React since Stage 8.2i, D417): drawn into
-// index.html's #st-agent-defs, its code fetched when the tab first shows. app.d/agent-defs.js keeps the composer's @
-// list, the "agent-call" item and `event: agents`, which reloads the open view through agentDefsReload. (The tab's name
-// in SETTINGS_TABS stays web/lib/agent-defs.ts's registerSettingsTab.)
-import { provide } from "../../core/bridge.ts";
+// index.html's #st-agent-defs, its code fetched when the tab first shows. (Stage 8.7b) The composer's @ list
+// (./mentions.ts, hook "mentionItems" 100) and `event: agents` (a save or delete anywhere: the @ lists ask again, the
+// open view reloads) are here too (were app.d/agent-defs.js). (The tab's name in SETTINGS_TABS stays web/lib/agent-defs.ts's
+// registerSettingsTab; a person's call in the transcript: web/features/transcript/more.tsx.)
+import { hook, provide, sse } from "../../core/bridge.ts";
+import { legacy } from "../../core/globals.ts";
+import { onForget } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
+import { agMentionItems, agMentionsClear, agMentionsForget } from "./mentions.ts";
 import { agStore, reload } from "./store.ts";
+
+if (legacy().on) {
+  hook("mentionItems", 100, agMentionItems);
+  sse("agents", () => { agMentionsClear(); reload(); }, 174); // a definition saved or deleted (Stage 3.9l)
+  onForget(76, agMentionsForget);
+}
 
 settingsPane("agent-defs", () => import("./AgentDefsPane.tsx"));
 provide("agentDefsReload", reload);

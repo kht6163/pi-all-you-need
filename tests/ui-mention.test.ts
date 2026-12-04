@@ -1,11 +1,11 @@
 // @ file mentions in the composer (Stage 2.4c): lib.js mentionAt / mentionText / insertMention / prepareFiles /
-// mentionScore / suggestFiles / markedText, the i18n texts, and source checks of index.html / app.js / app.css (the
-// #mention listbox, the keys the popup takes before Enter sends, a click picks). Browser-less.
+// mentionScore / suggestFiles / markedText, the i18n texts, and source checks of index.html / app.css (the popup
+// itself: tests/web-mentions.test.tsx since Stage 8.7b). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -100,44 +100,16 @@ describe("lib.js @ mention helpers", () => {
 
 describe("@ mentions in the page (source checks)", () => {
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
-  test("index.html: a #mention listbox over the composer; the text field points at it", () => {
-    const i = html.indexOf('<div id="mention"');
+  test("index.html: the @ popup's host over the composer (div#mention: web/features/composer, Stage 8.7b); the text field points at it", () => {
+    const i = html.indexOf('<span id="mention-host" class="host-part"></span>');
     expect(i).toBeGreaterThan(html.indexOf('<div class="composer-wrap">'));
     expect(i).toBeLessThan(html.indexOf('<form id="form"'));
-    expect(html).toContain('<div id="mention" class="mention-menu" role="listbox" data-i18n-aria-label="mention.label" hidden></div>');
     // (the text field: web/features/composer's textarea since Stage 8.7a, role combobox, aria-controls "mention": tests/web-composer.test.tsx)
     expect(readFileSync(join(ROOT, "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('role="combobox" aria-label={t("composer.label")} aria-autocomplete="list" aria-controls="mention"');
-  });
-
-  test("app.js: the popup's keys come before Enter sends; the list from /files with ?since=; a click picks; closed on a switch; one list kept", () => {
-    // (the box's keys: web/core/composer.ts keydown, the popup's before the history and the send: tests/web-composer.test.tsx)
-    expect(app).toContain("commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),");
-    const keys = fnBody(app, "mentionKey");
-    for (const s of ['e.key === "Escape"', '"ArrowDown"', '"ArrowUp"', 'e.key === "Enter"', 'e.key === "Tab"', "e.isComposing", "pickMention(mention.pick)", "e.preventDefault()"]) expect(keys).toContain(s);
-    expect(fnBody(app, "loadFileList")).toContain("api(`/api/sessions/${sid}/files${since}`)");
-    expect(fnBody(app, "loadFileList")).toContain("prepareFiles(");
-    expect(fnBody(app, "updateMention")).toContain("mentionAt(text.value, text.selectionStart)");
-    expect(fnBody(app, "updateMention")).toContain("suggestFiles(entry.list, m.query)");
-    const pick = fnBody(app, "pickMention");
-    for (const s of ["insertMention(text.value, mention.m, it)", "text.setSelectionRange(r.caret, r.caret)", "syncComposer()", "updateMention()"]) expect(pick).toContain(s);
-    // mousedown only keeps the focus; the pick is on click (a finger scrolling the list fires no click)
-    expect(app).toContain('$("mention").addEventListener("mousedown", (e) => e.preventDefault());');
-    expect(app).not.toContain('$("mention").addEventListener("pointerdown"');
-    const click = app.slice(app.indexOf('$("mention").addEventListener("click"'));
-    expect(app.indexOf('$("mention").addEventListener("click"')).toBeGreaterThan(-1);
-    expect(click.slice(0, 200)).toContain("pickMention(Number(o.dataset.i))");
-    expect(app.split("pickMention(Number(").length).toBe(2); // nowhere else (not on mousedown / pointerdown)
-    // the caret moved by ↑/↓ (an empty popup does not take them) or PageUp/PageDown updates the popup
-    for (const k of ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]) expect(app).toContain(`"${k}"`);
-    expect(app).toContain('$("form").addEventListener("keyup", (e) => { if (e.target === text && CARET_KEYS.has(e.key)) updateMention(); });'); // (Stage 8.7a: the box is drawn after the fragments load)
-    expect(hookFns(app, "sessionOpen")).toContain("closeMention");
-    expect(hookFns(app, "sessionOpen")).toContain("(id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }");
-    expect(hookFns(app, "relocalize")).toContain("() => { if (mention) renderMention(fileLists.get(mention.sid)); }");
-    // rows built with createElement (markedText), never HTML
-    expect(fnBody(app, "renderMention")).not.toContain("innerHTML");
+    // (the popup's keys, its list from /files with ?since=, a click picks, closed on a switch, one list kept:
+    // web/features/composer/mentions.ts, tests/web-mentions.test.tsx since Stage 8.7b)
   });
 
   test("app.css: above the composer, touch-sized rows on phones", () => {

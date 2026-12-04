@@ -40,23 +40,8 @@ const V: Record<string, any> = {
   closeOverlays: (o: string) => rec.occasions.push(o), setDrawer: (open: boolean) => rec.drawer.push(open), leaveSettings: () => {},
   syncHash: () => { rec.syncHash++; }, emit: (...a: unknown[]) => rec.emitted.push(a), unknownBusy: () => {}, currentSession: () => "12",
   extEventBody: (ev: { data: string }) => JSON.parse(ev.data), listEvents: 0, lastActivity: null, busyMode: "steer", uuid: () => "u", uploadMax: 100,
-  nextAttKey: (() => { let k = 0; return () => ++k; })(), retryable: () => false,
-  enqueueUpload: (sid: string, a: any) => rec.enqueued.push([sid, a]),
-  attMeta: (a: any) => (a.status === "done" ? `${a.size} B` : a.status),
-  // app.d/attachments.js attachmentChip's shape: the chip and its ✕ (the composer's markup itself: tests/ui-sheets.test.ts)
-  attachmentChip: (a: any, o: any) => {
-    const li = document.createElement("li"), x = document.createElement("button");
-    li.className = "att-chip";
-    li.dataset.status = a.status;
-    (li as any).__st = a.status;
-    a.meta = document.createElement("span");
-    a.meta.className = "att-meta";
-    a.meta.textContent = o.meta(a);
-    x.onclick = o.remove;
-    li.append(a.meta, x);
-    a.li = li;
-    return { li, x };
-  },
+  nextAttKey: (() => { let k = 0; return () => ++k; })(),
+  enqueueUpload: (sid: string, a: any) => rec.enqueued.push([sid, a]), // (the chips: the composer's AttChip since Stage 8.7b, tests/web-attachments.test.tsx)
   confirmDanger: async () => rec.confirm, openCtxDialog: (o: any) => { rec.ctxDialog = o; }, cxMax: { compact: 8000 },
   modelRows: [] as any[], favoritesState: [], meDefault: null, meSeq: 1, modelsLoading: null, loadModels: () => Promise.resolve(),
   onViewportResize: (f: () => void) => rec.resize.push(f), pickerOpen: () => false,
@@ -325,8 +310,8 @@ describe("images for PiP (Stage 3.5f, D118) and the send", () => {
     const kids = [...$("pip-atts").children];
     await act(async () => { A.attsTick(); });
     expect([...$("pip-atts").children].every((c, i) => c === kids[i])).toBe(true);
-    const big = A.atts[2];
-    await act(async () => { (big.li.lastElementChild as HTMLButtonElement).click(); });
+    const big = A.atts[2], chipOf = (i: number) => $("pip-atts").children[i] as HTMLElement;
+    await act(async () => { (chipOf(2).lastElementChild as HTMLButtonElement).click(); });
     expect([A.atts.includes(big), big.removed, $("pip-atts").children.length]).toEqual([false, true, 3]);
     // the send: the text and the uploaded ones; they leave the chips; a model that sees none: the line
     answer = { images: { sent: 0, skipped: 3 } };
@@ -348,11 +333,11 @@ describe("images for PiP (Stage 3.5f, D118) and the send", () => {
     let held: Promise<boolean> = Promise.resolve(true);
     await act(async () => { held = A.send(); });
     const y = A.atts[0];
-    expect(y.li.hasAttribute("data-going")).toBe(true);
-    await act(async () => { (y.li.lastElementChild as HTMLButtonElement).click(); });
+    expect(chipOf(0).hasAttribute("data-going")).toBe(true);
+    await act(async () => { (chipOf(0).lastElementChild as HTMLButtonElement).click(); });
     expect([A.atts.includes(y), y.removed]).toEqual([true, undefined]);
     await act(async () => { fail(Object.assign(new Error("x"), { code: "boom" })); expect(await held).toBe(false); });
-    await act(async () => { (y.li.lastElementChild as HTMLButtonElement).click(); });
+    await act(async () => { (chipOf(0).lastElementChild as HTMLButtonElement).click(); });
     expect([A.atts.includes(y), y.removed]).toEqual([false, true]);
     // (5.0u; 5.6n) quotes over the box: the box's message goes with them first and about their sessions; alone nothing;
     // once taken the sent ones go; a quoted session deleted elsewhere meanwhile: the line names it, the quotes stay

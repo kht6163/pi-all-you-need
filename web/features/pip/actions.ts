@@ -238,7 +238,7 @@ export async function askAbout(s: { id: string }): Promise<void> {
   pipPut("local", DRAFT, text);
 }
 
-// ---- images for PiP (Stage 3.5f, D118): uploaded at once through app.d/attachments.js's enqueueUpload / upload (the
+// ---- images for PiP (Stage 3.5f, D118): uploaded at once through web/core/attachments.ts's enqueue (the
 // composer's queue: one at a time per tab) into PiP's folder, at most PIP_MAX_IMAGES; any other file gets the line
 /** Files for PiP's next message (the paperclip, a drop, a paste). PiP is made first when it does not exist yet. */
 export async function addFiles(files: File[], pasted: boolean): Promise<void> {
@@ -254,7 +254,7 @@ export async function addFiles(files: File[], pasted: boolean): Promise<void> {
     const a: any = { key: V().nextAttKey(), sid, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
     atts = [...atts, a];
     if (file.size > (V().uploadMax ?? Infinity)) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
-    V().enqueueUpload(sid, a);
+    V().enqueueUpload(sid, a, attsTick);
   }
   attsTick();
 }

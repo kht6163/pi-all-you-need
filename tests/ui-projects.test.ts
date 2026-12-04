@@ -308,7 +308,8 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
     expect(app).toContain("askedForProject: (err) => askedForProject(err),"); // (the send's catch: web/core/composer.ts, Stage 8.7a: the text stays for after it)
     expect(require("node:fs").readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8")).toContain("if (env.askedForProject(e)) { /* the folder picker asks for a project; the text stays for after it */ }");
-    expect(app).toContain('if (!askedForProject(err)) notice(() => t("att.sessionFailed"');
+    const atts = readFileSync(join(ROOT, "web", "core", "attachments.ts"), "utf8"); // (Stage 8.7b)
+    expect(atts).toContain('if (!env.askedForProject(err)) env.notice(() => env.t("att.sessionFailed"');
     expect(app).toContain('if (!askedForProject(err)) setModelMsg(() => t("model.change_failed"');
     // the new-session buttons go through newSession (no direct POST without a project)
     expect(app).toContain('$("new").onclick = () => newSession();');
@@ -347,11 +348,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect((app.match(/postSession\(/g) ?? []).length).toBe(2); // its shim and the one above
   });
 
-  test("chipFor (attachment chips) does not shadow t() with a local named t: it once did, and every chip threw", () => {
-    // (Stage 5.5z) the chip is app.js attachmentChip, which chipFor and PiP's call
-    for (const f of ["chipFor", "attachmentChip"]) expect([f, /\b(const|let|var) t\s*=/.test(fnBody(app, f))]).toEqual([f, false]);
-    expect(fnBody(app, "attachmentChip")).toContain('x.title = t("att.remove");');
-  });
+  // (the attachment chip that once shadowed t(): web/features/composer/Popups.tsx AttChip since Stage 8.7b, tests/web-attachments.test.tsx)
 
   test("projectAskReason: unreadable projects.json, only unusable projects, none at all", () => {
     expect(UI.projectAskReason([], true)).toBe("unreadable");
@@ -362,7 +359,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
   });
 
   test("files pasted or dropped with no project wait in the picker and are attached to the session Open starts", () => {
-    expect(fnBody(app, "addFiles")).toContain("await ensureSession(undefined, { files, pasted })");
+    expect(readFileSync(join(ROOT, "web", "core", "attachments.ts"), "utf8")).toContain("await env.ensureSession(undefined, { files, pasted })"); // (Stage 8.7b)
     // (they wait in the picker and the session Open starts gets them: tests/web-picker.test.tsx, Stage 8.5j)
     // (askForProject hands them on: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
   });

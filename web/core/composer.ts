@@ -4,15 +4,22 @@
 // part's (web/features/composer, uncontrolled: these actions assign its value only when a session switches or words
 // are put in; typing never goes back into it), read here through env.el(). app.js makes the page's one
 // (PiaynLib.pageComposer(env), before the React bundle: its old names - notice, syncComposer, putInComposer, ... - are
-// one-line adapters the vanilla fragments still call) and hands in what is still its own (the attachments until 8.7b,
-// the @ and / popups until 8.7b-c, the provider's gate, the new session). A test makes its own with createComposer.
+// one-line adapters the vanilla fragments still call) and hands in what is still its own (the @ and / popups until
+// 8.7b-c, the provider's gate, the new session) and the page's attachments (web/core/attachments.ts). A test makes its own with createComposer.
 import type { StoreApi } from "zustand/vanilla";
 import type { ComposerState, SessionState } from "./stores";
 
 export type Msg = string | (() => string);
 export type NoticeAction = { label: () => string; run: () => void };
-/** The vanilla attachments of a session's draft (8.7b moves them here): what the send and the gate read. */
+/** An attachment of a session's draft: what the send reads. */
 export type DraftAtt = { key: number; status: string; name?: string; display?: string };
+export type DraftAtts = {
+  list: (sid: string | null | undefined) => DraftAtt[];
+  /** The sent ones leave session `sid`'s draft. */
+  sent: (sid: string, keys: ReadonlySet<number>) => void;
+  put: (sid: string, attachments: unknown[]) => void;
+  add: (files: File[], pasted: boolean) => void | Promise<void>;
+};
 export type Gate = { ready: boolean; blocked: string; pending: boolean; failed: boolean; done: boolean };
 
 export type ComposerEnv = {
@@ -33,8 +40,8 @@ export type ComposerEnv = {
   closePopups?: () => void;
   closeCommands?: () => void;
   typed?: () => void;
-  /** The send button's other conditions (the provider, the attachments) and what follows a hold (the chips going). */
-  gate: (hold: ComposerState["hold"]) => Gate;
+  /** The send's other condition: a provider (and, when there is none, why). The attachments' part is the store's `atts`. */
+  gate: () => { ready: boolean; blocked: string };
   /** The open session's sent texts in the log, oldest first (↑ recalls them first). */
   sessionSent: () => string[];
   /** An expired sign-in's notice stays through a send while its provider is still marked (clearNotice). */
@@ -47,12 +54,9 @@ export type ComposerEnv = {
   creating: () => Promise<unknown> | null;
   ensureSession: (title: string) => Promise<string>;
   rawTitle: (s: string) => string;
-  atts: (sid: string | null) => DraftAtt[];
-  /** The sent attachments leave session `sid`'s draft. */
-  attsSent: (sid: string, keys: Set<number>) => void;
-  /** Files put back with words (a queued message taken back to edit): into session `sid`'s draft. */
-  putAtts?: (sid: string, attachments: unknown[]) => void;
-  addFiles?: (files: File[], pasted: boolean) => void;
+  /** (Stage 8.7b) The drafts' attachments (web/core/attachments.ts, the page's one): what a send takes, files put back
+   *  with words (a queued message taken back to edit), pasted files. */
+  attachments?: () => DraftAtts | undefined;
   api: (path: string, init?: RequestInit) => Promise<any>;
   uuid: () => string;
   requestErrorText: (code: unknown, message: unknown, params: unknown) => string;
@@ -140,7 +144,9 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
         f.toggleAttribute("data-sending", held);
         if (held) f.setAttribute("aria-busy", "true"); else f.removeAttribute("aria-busy");
       }
-      const gate = env.gate(hold), g = get().gate;
+      const p = env.gate(), atts = get().atts;
+      const gate = { ready: p.ready, blocked: p.ready ? "" : p.blocked, pending: atts.some((a) => a.status === "reading" || a.status === "uploading"), failed: atts.some((a) => a.status === "error"), done: atts.some((a) => a.status === "done") };
+      const g = get().gate;
       const pasteHint = !!L().hasPastes(v, pastesOf(sid()));
       const same = g.ready === gate.ready && g.blocked === gate.blocked && g.pending === gate.pending && g.failed === gate.failed && g.done === gate.done;
       if (v !== get().value || pasteHint !== get().pasteHint || !same) set({ value: v, pasteHint, gate: same ? g : gate });
@@ -280,7 +286,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     paste(e: ClipboardEvent) {
       const files = [...((e.clipboardData && e.clipboardData.files) || [])];
       const v = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-      if (files.length) { if (!v) e.preventDefault(); env.addFiles?.(files, true); }
+      if (files.length) { if (!v) e.preventDefault(); void env.attachments?.()?.add(files, true); }
       if (v && L().isLongPaste(v)) { e.preventDefault(); c.insertPaste(v); }
     },
     /** A long paste in as "[Pasted #n: …]" at the caret; its text kept (pastesOf) until the message is sent. */
@@ -334,7 +340,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const x: CX = { phase: "put", sid: id, text: String(words0 || "") };
       env.emit("composeText", x); // (Stage 4.1h: a quote reply's passage back into its strip)
       const words = String(x.text || "");
-      env.putAtts?.(id, Array.isArray(attachments) ? attachments : []);
+      env.attachments?.()?.put(id, Array.isArray(attachments) ? attachments : []);
       const join = (old: string) => (words && old ? `${words}\n${old}` : words || old);
       if (id !== sid()) {
         const v = join(texts.get(id) ?? L().readDraft(env.storage(), id));
@@ -371,15 +377,15 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       env.closeCommands?.(); // a template / skill typed out ("/review"): a message, sent as typed (the server expands it)
       const stillSending = c.stillSending;
       if (get().sending) { c.notice(stillSending, "info"); return; } // (Stage 4.9r) not sent: say so (the box keeps it)
-      if (!env.gate(get().hold).ready) {
+      if (!env.gate().ready) {
         await env.refreshMe().catch(() => {}); // another tab or device may have configured it since
-        if (!env.gate(get().hold).ready) { c.notice(() => env.blockText(), "info"); return; }
+        if (!env.gate().ready) { c.notice(() => env.blockText(), "info"); return; }
       }
       // the first attachment may be creating the session right now: wait for it, so the text and the files go there
       const making = env.creating();
       if (!sid() && making) { try { await making; } catch { /* ensureSession below tries again */ } }
       if (get().sending) { c.notice(stillSending, "info"); return; } // another submit went first while this one waited
-      const v = value(), atts = env.atts(sid());
+      const v = value(), atts = env.attachments?.()?.list(sid()) ?? [];
       // what goes out: the box with its paste tokens replaced, then what the "composeText" handlers make of it
       const cx: CX = { phase: "send", sid: sid(), text: L().expandPastes(v, pastesOf(sid())), sent: [] };
       env.emit("composeText", cx);
@@ -416,7 +422,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
         c.keepPastes(id, id === sid() ? c.draft() : texts.get(id) || "");
         L().rememberSent(env.storage(), full);
         // exactly the sent attachments leave the draft (files added meanwhile stay)
-        if (done.length) env.attsSent(id, new Set(done.map((a) => a.key)));
+        if (done.length) env.attachments?.()?.sent(id, new Set(done.map((a) => a.key)));
         for (const f of cx.sent || []) f(id); // (Stage 4.1h) e.g. the quote strip empties
         if (res && res.images && res.images.skipped > 0 && !env.vision()) c.notice(() => env.t("send.imagesSkipped"), "info");
         env.sent?.(id);
@@ -478,6 +484,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
     if (s.busy !== p.busy && !s.busy) { c.hideEscHint(); c.setInterrupt(false); }
     if (s.sid !== p.sid) c.sync(); // (a hold is the session's: the box follows)
   });
+  store.subscribe((s, p) => { if (s.atts !== p.atts) c.sync(); }); // (the chips changed: Send follows)
   return c;
 }
 
