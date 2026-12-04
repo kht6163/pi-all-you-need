@@ -41,7 +41,6 @@ const V: Record<string, any> = {
   newSession: (pid: string) => rec.news.push(pid), newBusy: (pid: string) => pid === "busy",
   renameSession: async (id: string, title: string) => { rec.renamed.push([id, title]); }, syncRowStates: () => { rec.synced++; },
   copyText: async (s: string) => { rec.copied.push(s); return true; },
-  askCardNode: (sid: string, card: { id: string; q: string }) => { const n = document.createElement("section"); n.className = "ask-card"; n.textContent = `${sid}:${card.q}`; return n; }, askSent: new Set<string>(),
 };
 g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
 const { pageStores, setStores, listInitial, sessionInitial } = await import("../web/core/store.ts");
@@ -307,10 +306,12 @@ describe("the view tabs and the Priority view", () => {
     expect(kids()).toEqual(["prio:needs", "row:2", "prio-sub", "row:4", "prio-sub", "prio:ready", "row:3", "prio:quiet", "row:1"]);
     expect([...nav.querySelectorAll(".prio-group")].map((h) => [(h as HTMLElement).dataset.group, h.querySelector(".prio-n")!.textContent])).toEqual([["needs", "2"], ["ready", "1"], ["quiet", "1"]]);
     expect(nav.querySelector('.prio-sub[data-for="4"] .prio-why')!.textContent).toBe(T("priority.failed", { why: "boom" }));
-    answers["/api/sessions/2/ask"] = { asks: [{ id: "a1", q: "Which?" }] };
+    answers["/api/sessions/2/ask"] = { asks: [{ id: "a1", questions: [{ header: "H", question: "Which?", options: [{ label: "A" }, { label: "B" }] }] }] };
     const answer = nav.querySelector<HTMLElement>('.prio-sub[data-for="2"] .prio-answer')!;
-    await act(async () => { fireEvent.click(answer); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
-    expect([answer.getAttribute("aria-expanded"), nav.querySelector('.prio-ask[data-for="2"] .ask-card')!.textContent]).toEqual(["true", "2:Which?"]);
+    // (Stage 8.6g) the card itself: web/features/ask's (a lazy chunk), with the dock's draft
+    const card = () => nav.querySelector('.prio-ask[data-for="2"] .ask-card');
+    await act(async () => { fireEvent.click(answer); for (let i = 0; i < 50 && !card(); i++) await new Promise((r) => setTimeout(r, 5)); });
+    expect([answer.getAttribute("aria-expanded"), (card() as HTMLElement).dataset.key, card()!.querySelector(".ask-question")!.textContent]).toEqual(["true", "2\u0000a1", "Which?"]);
     await act(() => { fireEvent.click(nav.querySelector(".prio-read")!); });
     expect([L().getState().seen["3"], kids().includes("row:3")]).toEqual([50, true]);
     expect([...nav.querySelectorAll(".prio-group")].map((h) => (h as HTMLElement).dataset.group)).toEqual(["needs", "quiet"]);

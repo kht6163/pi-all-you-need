@@ -16,11 +16,11 @@ import { askCall, AskAnswer, askingOf, ASK_MEMO, checkAnswers, CHAT, createAskTo
 import { parksCall } from "../src/codemode.ts";
 import { viewState } from "../src/durable-views.ts";
 import { personRequest } from "../src/mcp/tools.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, sseState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { appSource, fnBody, hooks, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, fnBody, loadLib } from "./helpers/source.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -165,7 +165,7 @@ describe("the Ask call in an agent (signals)", () => {
   }, 30_000);
 });
 
-describe("the card's UI (lib.d/ask.js, app.d/ask.js)", () => {
+describe("the card's UI (lib.d/ask.js, web/features/ask)", () => {
   const L = loadLib(), card = { id: "t:1", questions: QUESTIONS.map((q) => ({ ...q, multiSelect: q.multiSelect === true })) };
   test("picks, own words, ready and the answers POST /ask takes", () => {
     let d = L.askDraft(card);
@@ -182,19 +182,6 @@ describe("the card's UI (lib.d/ask.js, app.d/ask.js)", () => {
     expect(L.askOther(card, d, 1, "x").picked[1]).toEqual(["Redis", "Postgres"]); // not a multiple one's
     expect(L.askOther(card, d, 0, "y".repeat(900)).other[0].length).toBe(L.ASK_OTHER_MAX);
     expect(L.askSummary(card)).toBe("Which database? · Which parts?");
-  });
-  test("hooks at the allocated numbers; model text only as text", () => {
-    const app = appSource(), frag = publicSource("app.d/ask.js");
-    const at = (hook: string, f: (fn: string) => boolean) => hooks(app, hook).find((h) => f(h.fn))?.order;
-    expect(at("state", (f) => f === "askState")).toBe(187);
-    expect(at("sessionOpen", (f) => f.includes("askPaint()"))).toBe(187);
-    expect(at("sessionClose", (f) => f.includes("askPaint()"))).toBe(177);
-    expect(at("sessionForget", (f) => f.includes("askDrafts"))).toBe(67);
-    expect(at("relocalize", (f) => f.includes("askPaint(true)"))).toBe(257);
-    expect(at("toolCard", (f) => f === "askCallCard")).toBe(47);
-    expect(frag).not.toContain("innerHTML");
-    expect(frag).not.toContain("fillMarkdown");
-    expect(frag).not.toContain(".style.");
   });
   // (Stage 4.9p, D260) the answer not sent yet is kept in localStorage piayn.ask.<sid>
   const fakeStorage = () => {
@@ -259,16 +246,15 @@ describe("the card's UI (lib.d/ask.js, app.d/ask.js)", () => {
     expect(L.pruneDrafts(s, ["1"])).toBe(1);
     expect([s.getItem("piayn.ask.1") !== null, s.getItem("piayn.ask.2")]).toEqual([true, null]);
   });
-  test("the page keeps, restores and forgets (a send, the session gone); only the server's state prunes (not the device cache)", () => {
-    const app = appSource();
-    expect(fnBody(app, "askState")).toContain("askStorePrune(store(), current, state.items, Date.now())");
-    // askStorePrune is called from askState alone, which runs on the state hook: render(state, cached) returns before
-    // emitting it, so a page drawn from the device cache never forgets an answer (after pi-pocket f8b1fd22)
-    expect(app.split("askStorePrune(").length - 1).toBe(1);
-    expect(fnBody(app, "render")).toMatch(/if \(cached\) return;\n\s*\/\/[^\n]*\n\s*App\.emit\("state", state\);/);
-    expect(fnBody(app, "askCardNode")).toContain("askKept(card, askStoreRead(store(), sid)[card.id]) || askDraft(card)");
-    expect(fnBody(app, "askSend")).toMatch(/askSent\.add\(key\);\n\s*askStoreDrop\(store\(\), sid, card\.id\);/);
-    expect(hooks(app, "sessionForget").find((h) => h.fn.includes("askDrafts"))?.fn).toContain("askStoreDrop(store(), id)");
+  // (Stage 8.6g) the card is web/features/ask: its drawing, keeping, restoring and forgetting are tests/web-ask.test.tsx
+  test("only the server's state prunes (not the device cache): askStorePrune only in askState, on the state hook", () => {
+    const store = readFileSync(join(ROOT, "web", "features", "ask", "store.ts"), "utf8");
+    expect(store.split("askStorePrune(").length - 1).toBe(1);
+    expect(fnBody(store, "askState")).toContain("L().askStorePrune(storage(), sid, state.items, Date.now())");
+    expect(readFileSync(join(ROOT, "web", "features", "ask", "index.ts"), "utf8")).toContain("onState(187, askState);");
+    // render(state, cached) returns before emitting the state hook, so a page drawn from the device cache never forgets
+    // an answer (after pi-pocket f8b1fd22)
+    expect(fnBody(appSource(), "render")).toMatch(/if \(cached\) return;\n\s*\/\/[^\n]*\n\s*App\.emit\("state", state\);/);
   });
 });
 

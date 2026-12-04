@@ -1,0 +1,81 @@
+// One Ask card (Stage 4.1d, D192; React since Stage 8.6g; was public/app.d/ask.js askCardNode): each question's header
+// and text, its 2 to 4 answers as buttons (one, or several: "pick any"), a line for the person's own words (Enter sends
+// once every question has an answer; never during IME composition), Send answer and Decline. A lazy chunk: the dock
+// above the composer (AskDock) and the Priority view's asking row draw it. Every model text is put in as text.
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { pageLib } from "../../core/globals.ts";
+import { useT } from "../../core/i18n.ts";
+import { useStore } from "../../core/store.ts";
+import { Icon } from "../../ui/controls.tsx";
+import { askKey, askOtherAt, askPickAt, askSend, askUi, draftOf, sendState, type AskCardData, type AskDraft } from "./store.ts";
+
+const L = () => pageLib() as Record<string, any>;
+
+/** A question's own words: not controlled while typed (an IME composition is never written over); a draft that changed
+ *  elsewhere (restored after a reload, a single pick dropped them) is put in while it is not focused. */
+function Other({ sid, card, qi, d, off }: { sid: string; card: AskCardData; qi: number; d: AskDraft; off: boolean }): ReactNode {
+  const t = useT();
+  const ref = useRef<HTMLInputElement>(null);
+  const v = d.other[qi] ?? "";
+  useLayoutEffect(() => {
+    const inp = ref.current;
+    if (inp && inp.value !== v && document.activeElement !== inp) inp.value = v;
+  }, [v]);
+  const q = card.questions[qi]!;
+  return (
+    <div className="ui-input ask-other">
+      <input
+        ref={ref} className="ui-input-field" type="text" defaultValue={v} data-ui-key={`ask-other-${qi}`}
+        autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={L().ASK_OTHER_MAX} enterKeyHint="done"
+        placeholder={t("ask.otherPlaceholder")} aria-label={t("ask.otherLabel", { header: q.header })} disabled={off}
+        onInput={(e) => askOtherAt(sid, card, qi, e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          if (L().askReady(card, draftOf(sid, card))) void askSend(sid, card, false);
+        }}
+      />
+    </div>
+  );
+}
+
+export function AskCard({ sid, card }: { sid: string; card: AskCardData }): ReactNode {
+  const t = useT();
+  useStore(askUi, (s) => s.rev);
+  const hid = `ask-h-${useId().replace(/[^\w-]/g, "")}`;
+  const d = draftOf(sid, card), st = sendState(sid, card.id), off = st !== "";
+  const msg = st === "sent" ? t("ask.sent") : st === "sending" ? t("ask.sending") : "";
+  return (
+    <section className="ask-card" data-key={askKey(sid, card.id)} data-state={st} aria-labelledby={hid}>
+      <div className="ask-head">
+        <Icon name="message" />
+        <h3 className="ask-title" id={hid}>{t("ask.title")}</h3>
+        {card.questions.length > 1 ? <span className="ask-n">{t("ask.count", { count: card.questions.length })}</span> : null}
+      </div>
+      {card.questions.map((q, qi) => (
+        <fieldset key={qi} className="ask-q" data-q={String(qi)}>
+          <legend className="ask-legend"><span className="ask-chip">{q.header}</span><span className="ask-question">{q.question}</span></legend>
+          <p className="ask-how">{t(q.multiSelect ? "ask.pickAny" : "ask.pickOne")}</p>
+          <div className="ask-opts" role="group" aria-label={q.question}>
+            {q.options.map((o) => (
+              <button key={o.label} type="button" className="ask-opt" data-label={o.label} data-multi={q.multiSelect ? "1" : ""}
+                aria-pressed={(d.picked[qi] || []).includes(o.label)} disabled={off} onClick={() => askPickAt(sid, card, qi, o.label)}>
+                <span className="ask-mark" aria-hidden="true"><Icon name="check" /></span>
+                <span className="ask-words">
+                  <span className="ask-label">{o.label}</span>
+                  {o.description ? <span className="ask-desc">{o.description}</span> : null}
+                </span>
+              </button>
+            ))}
+          </div>
+          <Other sid={sid} card={card} qi={qi} d={d} off={off} />
+        </fieldset>
+      ))}
+      <div className="ask-acts">
+        <p className="ask-msg" role="status">{msg}</p>
+        <button type="button" className="btn btn-outline btn-sm ask-decline" disabled={off} onClick={() => void askSend(sid, card, true)}>{t("ask.decline")}</button>
+        <button type="button" className="btn btn-primary btn-sm ask-send" disabled={off || !L().askReady(card, d)} onClick={() => void askSend(sid, card, false)}>{t("ask.send")}</button>
+      </div>
+    </section>
+  );
+}

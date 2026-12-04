@@ -27,7 +27,7 @@ describe("bun run orders (Stage 5.1d)", () => {
     expect(web.filter((w) => w.hook === "sessionMenu").length).toBeGreaterThanOrEqual(7); // (the React features' menu entries: entry(...))
     expect(declared.reduce((n, d) => n + table(`hook ${d}`).used.length, 0)).toBe(lines);
     for (const d of declared) expect([d, nums(`hook ${d}`)]).toEqual([d, h.orders(d)]);
-    expect(nums("hook relocalize")).toEqual(expect.arrayContaining([10, 291, 301])); // (a few known ones)
+    expect(nums("hook relocalize")).toEqual(expect.arrayContaining([10, 110, 291])); // (a few known ones)
   });
 
   test("overlays and SSE: the order lib.js closes and attaches them in", () => {

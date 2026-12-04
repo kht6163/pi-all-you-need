@@ -23,6 +23,11 @@ export type UiState = {
   picker: boolean;
   /** (Stage 8.5l) "Own git worktree" for new sessions (web/features/new-session; app.js's store-backed `ownWorktree`). */
   ownWorktree: boolean;
+  /** (Stage 8.6g) What a message sent while the agent works does, remembered [busyMode], and Interrupt chosen for the
+   *  next one [sendInterrupt] (app.js setBusyMode / setInterrupt; the queue bar's buttons, web/features/queue). 8.7 C1
+   *  moves both to the composer's store. */
+  busyMode: "steer" | "followUp";
+  sendInterrupt: boolean;
 };
 
 /**
@@ -98,7 +103,7 @@ export type SessionState = {
 export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState> };
 
 export const meInitial = (): MeState => ({ me: null });
-export const uiInitial = (): UiState => ({ page: "chat", settingsTab: "general", tabShown: 0, picker: false, ownWorktree: false });
+export const uiInitial = (): UiState => ({ page: "chat", settingsTab: "general", tabShown: 0, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false });
 export const listInitial = (): ListState => ({
   sessions: [], more: undefined, loaded: false, archived: [], archivedMore: undefined,
   projects: [], projectsLoaded: false, projectsUnreadable: false, projLists: {},

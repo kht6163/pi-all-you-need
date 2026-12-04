@@ -2,12 +2,12 @@
 // web/sessions.js Priority mode; React since Stage 8.5d): the active list in four groups, Needs you (an Ask card waiting
 // first, then a failed run, then failed subagents, then a stalled one: the line under the row says which), Ready to read
 // (with Mark all read: every finished run in it seen, and one marked unread by hand read again), Working and Quiet. An
-// asking row's Answer unfolds its cards right under it (GET /api/sessions/:id/ask; app.d/ask.js askCardNode, the same
-// picks as the dock's, in a DOM island), so the person answers without opening the session. The view's tab counts what
+// asking row's Answer unfolds its cards right under it (GET /api/sessions/:id/ask; web/features/ask AskCards, the same
+// picks as the dock's), so the person answers without opening the session. The view's tab counts what
 // needs the person (in every view: SideView in List.tsx). The open session keeps the group it had when it was opened
 // (reading it does not move it under the finger) unless it then needs the person. Every row and group stays a flat child
 // of #sessions (session-tree rule). Failed runs and subagents also get a mark in every view's row (sessionRow slot 17).
-import { createElement, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createElement, type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
@@ -15,6 +15,8 @@ import { pageList } from "../../core/list.ts";
 import { useT, t } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { AskCards } from "../ask/Dock.tsx";
+import { askSent } from "../ask/store.ts";
 
 const L = () => pageLib();
 const V = () => legacy() as any;
@@ -98,16 +100,9 @@ export function prioCount(l: { seen: any; since: any; marked: any }): number {
   return L().priorityCount((pageList().knownSessions() as any[]).filter((s) => !s.archived), l.seen, l.since, l.marked);
 }
 
-/** An asking row's cards: app.d/ask.js's nodes, made again when the cards change (not while the person types in one). */
+/** An asking row's cards (web/features/ask: the same card as above the composer, its draft shared). */
 function AskBox({ sid, cards }: { sid: string; cards: any[] }): ReactNode {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (!box || (box.childElementCount && box.contains(document.activeElement))) return;
-    const make = V().askCardNode as ((sid: string, card: unknown) => Node) | undefined;
-    box.replaceChildren(...(make ? cards.map((c) => make(sid, c)) : []));
-  }, [sid, cards]);
-  return <div ref={ref} className="prio-ask" data-for={sid} />;
+  return <div className="prio-ask" data-for={sid}><AskCards sid={sid} cards={cards} /></div>;
 }
 
 /** A Needs-you row's line under it (and, for an asking one, its cards when unfolded). */
@@ -127,8 +122,7 @@ function Need({ s }: { s: any }): ReactNode {
   else if (need === "stalled") body = <><Icon name="triangle-alert" /><span className="prio-why">{L().priorityStalledText(s)}</span></>;
   const sub = <div className="prio-sub" data-for={s.id} data-need={need}>{body}</div>;
   if (need !== "ask" || !open) return sub;
-  const sent = V().askSent as Set<string> | undefined;
-  if (!c || (cards.length && cards.every((card) => sent && sent.has(`${s.id}\u0000${card.id}`)))) queueMicrotask(() => later(s.id));
+  if (!c || (cards.length && cards.every((card) => askSent.has(`${s.id}\u0000${card.id}`)))) queueMicrotask(() => later(s.id));
   return <>
     {sub}
     {cards.length ? <AskBox sid={s.id} cards={cards} /> : <div className="prio-ask" data-for={s.id}><p className="s-empty">{t(c && c.failed ? "priority.loadFailed" : "priority.loading")}</p></div>}

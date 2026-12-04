@@ -56,7 +56,8 @@ window.PiaynBridge = (() => {
     auxStream: (kind, h) => App.auxStream(kind, h), openAux: (kind, id) => App.openAux(kind, id), closeOverlays: (o) => App.closeOverlays(o),
     emit: (name, ...a) => App.emit(name, ...a), syncHash: () => syncHash(), setDrawer: (open) => setDrawer(open),
     unknownBusy: (id) => unknownBusy.add(id), get lastActivity() { return LIST.lastActivity; }, get listEvents() { return listOrder.events; },
-    get busyMode() { return busyMode; }, get uploadMax() { return uploadMax; }, nextAttKey: () => ++attKey, retryable: (code) => RETRYABLE.has(code),
+    get busyMode() { return busyMode; }, setBusyMode: (m) => setBusyMode(m), // (Stage 8.6g: the queue bar, web/features/queue)
+    get uploadMax() { return uploadMax; }, nextAttKey: () => ++attKey, retryable: (code) => RETRYABLE.has(code),
     enqueueUpload: (sid, a) => enqueueUpload(sid, a), attachmentChip: (a, o) => attachmentChip(a, o), attMeta: (a) => attMeta(a),
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
     qrStrips: (list, o) => qrStrips(list, o), qrLetGo: () => qrLetGo(), qrGet: (sid) => qrGet(sid), qrSet: (sid, list) => qrSet(sid, list), qrGoing: () => qrGoing(),
@@ -88,10 +89,9 @@ window.PiaynBridge = (() => {
     setOwnTitle: (id, raw) => { LIST.setTitle(id, rawTitle(raw)); syncHeader(); },
     // (Stage 8.3g) the branch picker: app.d/branch.js's view of the open session and the session lists after a switch
     // (Stage 8.5d) the sidebar's list (web/features/sidebar): a feature's filter, a project's "+" and its busy mark, a
-    // row's rename, the tab's marks, an asking session's cards in the Priority view
+    // row's rename, the tab's marks
     first: (name, ...a) => App.first(name, ...a), newSession: (pid) => newSession(pid), newBusy: (pid) => newPending.has(pid),
     renameSession: (id, title) => renameSession(id, title), syncRowStates: () => syncRowStates(),
-    askCardNode: (sid, card) => askCardNode(sid, card), get askSent() { return askSent; },
     // (Stage 8.5e) session tags' editor in the shared context dialog: drawn again after a Remove
     renderCtxDialog: () => renderCtxDialog(),
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,

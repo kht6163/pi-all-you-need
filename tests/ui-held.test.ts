@@ -1,12 +1,9 @@
-// Stage 5.0d (D263): the held bar's page code (app.d/held.js, lib.d/held.js, css.d/held.css): state.held made safe to
-// draw, the registrations, the error codes, text put in as text only, the Stop and Esc wording, and the four languages.
+// Stage 5.0d (D263): the held bar's page code (lib.d/held.js, css.d/held.css; the group: web/features/queue since 8.6g,
+// tests/web-queue.test.tsx): state.held made safe to draw, the error codes, the Stop and Esc wording, and the four languages.
 // The browser flow: tests/e2e.d/held.ts. Run: bun test tests/ui-held.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, loadLib, withLocale } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -24,26 +21,12 @@ describe("held bar (Stage 5.0d)", () => {
     expect(UI.HELD_FROM).toEqual(["person", "team", "schedule", "webhook", "subagent", "pip", "background", "prWatch", "agent", "unknown"]);
   });
 
-  test("registered on state, sessionOpen, sessionClose and relocalize; the route's codes; text only; the queue bar's first row", () => {
-    const app = appSource();
-    for (const [hook, fn] of [["state", "heldState"], ["sessionOpen", "() => { heldNow = []; heldOpen = false; heldPaint(); }"], ["sessionClose", "() => { heldNow = []; heldOpen = false; heldPaint(); }"], ["relocalize", "() => heldPaint()"]] as const) {
-      expect(hookFns(app, hook)).toContain(fn);
-    }
-    const frag = readFileSync(join(ROOT, "public", "app.d", "held.js"), "utf8");
-    expect(frag).not.toMatch(/innerHTML|insertAdjacentHTML|\.style\./);
-    // (Stage 5.6g, D263 supplement) the queue bar's held group, above the toggle's row (#queue-row); the bar shows while
-    // one of its rows does: the hub hides the row, not the bar
-    expect(frag).toContain('$("queue-bar").prepend(bar)');
-    expect(frag).not.toContain(".before(");
-    expect(appSource()).toContain('$("queue-row").hidden = !busy && queuedCount === 0;');
-    expect(appSource()).not.toContain('$("queue-bar").hidden');
-    expect(cssSource()).toContain(".queue-bar:not(:has(> :not([hidden]))){ display:none; }");
-    // × is the queued message's word (cancel sending), the held list's own key gone
-    expect(frag).toContain('mk("drop", "×", t("queue.withdraw"))');
-    expect(frag).not.toContain("held.drop");
+  // (Stage 8.6g) the group is web/features/queue (tests/web-queue.test.tsx: its rows, View, Send / Edit / ×, Send all)
+  test("the route's codes have texts; the queue bar shows while one of its rows does", () => {
     for (const code of ["held_gone", "held_not_editable", "held_text_masked", "held_queue_full", "bad_held_action"]) {
       expect(UI.requestErrorText(code, "x", { max: 10 })).not.toBe("x");
     }
+    expect(cssSource()).toContain(".queue-bar:not(:has(> :not([hidden]))){ display:none; }");
     expect(cssSource()).toContain(".held-group{");
   });
 

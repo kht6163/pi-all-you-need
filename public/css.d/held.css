@@ -1,4 +1,4 @@
-/* ---- what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's first row (Stage 5.6g), its list folded under it */
+/* ---- what a Stop held (Stage 5.0d, D263; web/features/queue since Stage 8.6g): the queue bar's first row (Stage 5.6g), its list folded under it */
 .held-group{ padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg-muted); }
 .held-head{ display:flex; align-items:center; gap:var(--s-3); flex-wrap:wrap; }
 .held-count{ color:var(--fg); font-weight:600; margin-right:auto; }

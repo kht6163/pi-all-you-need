@@ -231,7 +231,9 @@ const STORE_VARS = {
   liveActive: ["session", "liveActive"],
   liveFor: ["session", "liveFor"],
   stick: ["session", "stick"],
-  earlier: ["session", "earlier"]
+  earlier: ["session", "earlier"],
+  busyMode: ["ui", "busyMode"],
+  sendInterrupt: ["ui", "sendInterrupt"]
 };
 /** Makes window[name] read and write field `field` of store `st` (the same value again: no write, Stage 8.6a). */
 function storeVar(name, st, field) {
@@ -293,11 +295,11 @@ let planApproving = false;
 // (App.tick: fillWorking) and the midnight redraw's timer
 let liveTimer, dayTimer;
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
-// runs after the answer ends) and the Esc-Esc stop timing (the queued count from the last state: queuedCount, store-backed).
-let busyMode = "steer", escAt = 0, escTimer = 0;
-// Interrupt (Stage 3.8b, D145): the next message stops the run (as Stop: the queue withdrawn too), then goes. One use,
-// never remembered: a send, the agent going idle or another session puts it back to busyMode.
-let sendInterrupt = false;
+// runs after the answer ends; busyMode, store-backed since Stage 8.6g: the queue bar's buttons, web/features/queue) and
+// the Esc-Esc stop timing (the queued count from the last state: queuedCount, store-backed).
+// Interrupt (Stage 3.8b, D145; sendInterrupt, store-backed): the next message stops the run (as Stop: the queue
+// withdrawn too), then goes. One use, never remembered: a send, the agent going idle or another session puts it back to busyMode.
+let escAt = 0, escTimer = 0;
 try { const m = localStorage.getItem("piayn-busy-mode"); if (m === "steer" || m === "followUp") busyMode = m; } catch {}
 // Attachments (see public/app.d/attachments.js): per-session drafts in memory, the server's limits from /api/me.
 const { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
@@ -1380,32 +1382,8 @@ function fillUser(n, item) {
     if (when) bar.append(when);
     kids.push(bar);
   } else if (when) kids.push(when);
-  if (item.queued) {
-    // queued, not yet placed: its mode, and an x that withdraws it (not for a queued compaction/reset write)
-    const meta = el("div", "q-meta");
-    meta.append(icon("clock"), el("span", "", t(item.mode === "steer" ? "queue.metaSteer" : item.mode === "followUp" ? "queue.metaFollowUp" : "queue.metaOther")));
-    if (item.id && (item.mode === "steer" || item.mode === "followUp")) {
-      // its actions (Stage 3.8c): open a row under it to move it (Steer now / Move to queue) or send it now (Interrupt)
-      const more = el("button", "q-more");
-      more.type = "button";
-      more.dataset.qid = item.id;
-      more.title = t("queue.actions");
-      more.setAttribute("aria-label", t("queue.actions"));
-      more.setAttribute("aria-expanded", String(qOpen === item.id));
-      more.append(icon("more"));
-      meta.append(more);
-      const x = el("button", "q-withdraw");
-      x.type = "button";
-      x.dataset.qid = item.id;
-      x.title = t("queue.withdraw");
-      x.setAttribute("aria-label", t("queue.withdraw"));
-      x.append(icon("x"));
-      meta.append(x);
-    }
-    kids.push(meta);
-    if (qOpen === item.id && item.id && (item.mode === "steer" || item.mode === "followUp")) kids.push(queuedActions(item));
-  }
-  n.__qitem = item.queued ? item : null;
+  // queued, not yet placed (Stage 8.6g: web/features/queue): its mode, its actions' "…" and an x that withdraws it
+  if (item.queued) { const q = bridgeCall("queuedPart", n, item); if (q) kids.push(q); }
   // a refill (the next state: its mode moved) keeps the focus on the same control (once the new children are in)
   const a = document.activeElement, keep = a && n.contains(a) && a.dataset && a.dataset.qkey;
   if (keep) queueMicrotask(() => { const b = n.querySelector(`[data-qkey="${keep}"]`); if (b) b.focus(); });
@@ -1576,142 +1554,12 @@ async function copyText(s) {
   if (focus && focus.focus) focus.focus();
   return ok;
 }
-// Withdraw one queued message. The bubble goes away with the next SSE state (its key q:<id> vanishes). The text is not
-// put back into the composer: the bubble shows display-masked text, which can differ from what was typed.
-async function withdraw(path, btn, quiet) {
-  const sid = current;
-  if (btn) btn.disabled = true;
-  try {
-    const { withdrawn } = await api(`/api/sessions/${sid}/${path}`, { method: "DELETE" });
-    if (!withdrawn && !quiet && sid === current) notice(() => t("queue.alreadySent"));
-  } catch (err) {
-    if (sid === current) notice(() => t("queue.withdrawFailed", { error: err.message }));
-    if (btn) btn.disabled = false;
-  }
-}
-$("withdraw-all").onclick = () => current && withdraw("queue", null, true);
-// Move a queued message (Stage 3.8c, D146): the row its "…" (or a tap on its bubble) opens under it, one at a time:
-// Steer now / Move to queue, and Interrupt, which asks for a second tap ("Interrupt?") within 4 s. No overlay: the row
-// is part of the bubble; it follows the next SSE state as withdraw does (a moved mode refills the bubble).
-let qOpen = null, qArmed = null, qArmTimer = 0;
-const qMoving = new Set();
-function queuedActions(item) {
-  const row = el("div", "q-actions");
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", t("queue.actions"));
-  const to = item.mode === "steer" ? "followUp" : "steer", busyNow = qMoving.has(item.id), armed = qArmed === item.id;
-  // Edit (Stage 4.1g, D195): out of the queue, its words and files back into the composer (takeQueued)
-  const ed = el("button", "q-act q-edit", t("queue.edit"));
-  ed.title = t("queue.editTitle");
-  const mv = el("button", "q-act q-move", t(to === "steer" ? "queue.toSteer" : "queue.toFollowUp"));
-  mv.title = t(to === "steer" ? "queue.steerTitle" : "queue.followUpTitle");
-  const it = el("button", "q-act q-int", t(armed ? "queue.interruptConfirm" : "queue.interrupt"));
-  it.title = t(armed ? "queue.interruptConfirmTitle" : "queue.interruptQueuedTitle");
-  if (armed) it.dataset.armed = "1";
-  for (const [b, mode] of [[ed, "edit"], [mv, to], [it, "interrupt"]]) {
-    b.type = "button";
-    b.dataset.qid = item.id;
-    b.dataset.to = mode;
-    b.dataset.qkey = mode === "interrupt" ? "int" : mode === "edit" ? "edit" : "move";
-    if (busyNow) b.setAttribute("aria-disabled", "true"); // (not disabled: a disabled button would drop the focus)
-  }
-  row.append(ed, mv, it);
-  return row;
-}
-/** Redraws the open row (or none) on every queued bubble in the log. */
-function syncQueuedActions() {
-  for (const n of $("col").querySelectorAll(".msg-user.queued")) {
-    const item = n.__qitem;
-    const a = document.activeElement, keep = a && n.contains(a) && a.dataset && a.dataset.qkey;
-    const old = n.querySelector(":scope > .q-actions");
-    const want = item && qOpen === item.id && item.id && (item.mode === "steer" || item.mode === "followUp");
-    const more = n.querySelector(".q-more");
-    if (more) more.setAttribute("aria-expanded", String(!!want));
-    if (old) old.remove();
-    if (want) n.querySelector(":scope > .q-meta").after(queuedActions(item));
-    if (keep) { const b = n.querySelector(`[data-qkey="${keep}"]`); if (b) b.focus(); }
-  }
-}
-function disarmQueued() { clearTimeout(qArmTimer); qArmed = null; }
-function toggleQueued(id) {
-  disarmQueued();
-  qOpen = qOpen === id ? null : id;
-  syncQueuedActions();
-}
-async function moveQueued(id, to) {
-  if (qMoving.has(id) || !current) return;
-  const sid = current;
-  qMoving.add(id);
-  syncQueuedActions();
-  try {
-    await api(`/api/sessions/${sid}/queue/${id}`, { method: "POST", body: JSON.stringify({ mode: to }) });
-    if (to === "interrupt" && qOpen === id) qOpen = null; // it left the queue
-  } catch (err) {
-    if (sid === current) notice(() => t("queue.moveFailed", { error: requestErrorText(err.code, err.message, err.params) }));
-  } finally {
-    qMoving.delete(id);
-    syncQueuedActions();
-  }
-}
-/**
- * Edit a queued message (Stage 4.1g, D195): POST /queue/<id> {mode: "edit"} takes it out of the queue and gives back its
- * words and files (as typed: never display-masked, a message holding a masked part is refused, queue_text_masked), which
- * go into the composer above what is typed there (putInComposer). Refused: nothing changed, it says why.
- */
-async function takeQueued(id) {
-  if (qMoving.has(id) || !current) return;
-  const sid = current;
-  qMoving.add(id);
-  syncQueuedActions();
-  try {
-    const r = await api(`/api/sessions/${sid}/queue/${id}`, { method: "POST", body: JSON.stringify({ mode: "edit" }) });
-    if (qOpen === id) qOpen = null; // it left the queue
-    putInComposer(sid, { text: r.text, attachments: r.attachments });
-  } catch (err) {
-    if (sid === current) notice(() => t("queue.editFailed", { error: requestErrorText(err.code, err.message, err.params) }));
-  } finally {
-    qMoving.delete(id);
-    syncQueuedActions();
-  }
-}
-function queuedAct(b) {
-  const id = b.dataset.qid, to = b.dataset.to;
-  if (b.getAttribute("aria-disabled") === "true") return;
-  if (to === "edit") { disarmQueued(); takeQueued(id); return; }
-  if (to !== "interrupt") { disarmQueued(); moveQueued(id, to); return; }
-  if (qArmed !== id) {
-    // the first tap only asks: "Interrupt?" for 4 s
-    disarmQueued();
-    qArmed = id;
-    qArmTimer = setTimeout(() => { if (qArmed === id) { qArmed = null; syncQueuedActions(); } }, 4000);
-    syncQueuedActions();
-    return;
-  }
-  disarmQueued(); // (a quick third tap must not send it again)
-  moveQueued(id, "interrupt");
-}
-// Esc in the row closes it (before the composer's Esc-Esc stop, which skips a handled Esc)
-$("log").addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.defaultPrevented || !e.target.closest || !e.target.closest(".q-actions")) return;
-  e.preventDefault();
-  const n = e.target.closest(".msg-user"), id = n && n.__qitem && n.__qitem.id;
-  if (id && qOpen === id) { toggleQueued(id); const m = n.querySelector(".q-more"); if (m) m.focus(); }
-});
 // (on #log: the live items in #col and the earlier ones in #hist)
 $("log").addEventListener("click", async (e) => {
   const fp = e.target.closest("[data-path]"); // a file path (Stage 2.4a): opens the viewer; inside a link, the link wins
   if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }
   const full = e.target.closest(".tool-full");
   if (full) { showFullOutput(full); return; }
-  const w = e.target.closest(".q-withdraw");
-  if (w) { if (!w.disabled && current) withdraw(`queue/${w.dataset.qid}`, w, false); return; }
-  const qm = e.target.closest(".q-more");
-  if (qm) { toggleQueued(qm.dataset.qid); return; }
-  const qa = e.target.closest(".q-act");
-  if (qa) { queuedAct(qa); return; }
-  // a tap on a queued message's bubble opens its row too (not a text selection)
-  const qb = e.target.closest(".msg-user.queued > .bubble");
-  if (qb && !String(getSelection() || "")) { const it = qb.parentElement.__qitem; if (it && it.id && (it.mode === "steer" || it.mode === "followUp")) toggleQueued(it.id); return; }
   const fk = e.target.closest(".ans-fork");
   if (fk) { openForkMenu(fk, fk.closest(".msg-assistant").__entryId); return; }
   const mo = e.target.closest(".msg-more");
@@ -2161,15 +2009,8 @@ function syncComposer() {
   // Stop holds every queued message for the person to send (Stage 5.0d, app.d/held.js): say so while there are some.
   const stopLabel = t(queuedCount ? "stop.withQueue" : "stop");
   if ($("stop").title !== stopLabel) { $("stop").title = stopLabel; $("stop").setAttribute("aria-label", stopLabel); }
-  $("queue-row").hidden = !busy && queuedCount === 0; // (Stage 5.6g: the bar shows while a row of it does, app.css)
-  $("queue-count").textContent = queuedCount ? t("queue.count", { count: queuedCount }) : "";
-  $("withdraw-all").hidden = queuedCount === 0;
   $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n
   text.placeholder = !providerReady ? blocked : busy ? t(sendInterrupt ? "composer.busyInterrupt" : busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
-  // Interrupt: only while the agent works; the queue stays behind its message (Stage 5.0a; its title says so while there is one)
-  const ib = $("queue-bar").querySelector('[data-mode="interrupt"]'), it = t(queuedCount ? "queue.interruptTitleQueue" : "queue.interruptTitle");
-  ib.hidden = !busy;
-  if (ib.title !== it) ib.title = it;
 }
 App.on("state", syncComposer, 180);
 App.on("relocalize", syncComposer, 110);
@@ -2189,14 +2030,10 @@ function setInterrupt(on) {
   sendInterrupt = on;
   syncModeButtons();
 }
-function syncModeButtons() {
-  const m = sendMode();
-  for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
-  syncComposer();
-}
+/** (The queue bar's buttons follow the ui store: web/features/queue.) */
+function syncModeButtons() { syncComposer(); }
 /** What a message sent now does while the agent works (POST /messages whenBusy). */
 function sendMode() { return sendInterrupt ? "interrupt" : busyMode; }
-for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.onclick = () => { setBusyMode(b.dataset.mode); if (!mobile.matches) text.focus(); };
 setBusyMode(busyMode);
 /** The notice line above the composer: an error (red) by default, kind "info" for a neutral note. */
 // msg may be a function returning the text (what callers pass): relocalize() calls it again after a language switch.

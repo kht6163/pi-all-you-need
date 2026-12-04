@@ -31,7 +31,7 @@ describe("Stage 8.1d: stores", () => {
   test("me and ui start empty; useStore re-renders on its slice only", () => {
     const s = W.stores();
     expect(s.me.getState()).toEqual({ me: null });
-    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "general", tabShown: 0, picker: false, ownWorktree: false });
+    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "general", tabShown: 0, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false });
     let renders = 0;
     function Tab() { renders++; return <i id="tab">{S.useStore(S.stores().ui, (u) => u.settingsTab)}</i>; }
     render(<Tab />);
@@ -196,7 +196,7 @@ describe("Stage 8.1d: the bridge", () => {
     fns.bridgeMe({ model: "m" });
     fns.bridgeTab("general");
     fns.bridgeTab("mcp");
-    expect([s.me.getState().me, s.ui.getState()]).toEqual([{ model: "m" }, { page: "settings", settingsTab: "mcp", tabShown: 2, picker: false, ownWorktree: false }]);
+    expect([s.me.getState().me, s.ui.getState()]).toEqual([{ model: "m" }, { page: "settings", settingsTab: "mcp", tabShown: 2, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false }]);
     fns.bridgePage("chat");
     expect(s.ui.getState().page).toBe("chat");
   });

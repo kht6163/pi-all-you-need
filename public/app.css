@@ -255,6 +255,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 /* one that fits after all (app.js foldFits: no fade, no Show more) */
 .bubble.long.folded.fits{ -webkit-mask-image:none; mask-image:none; }
 .msg-user > .msg-more{ margin-top:2px; padding:2px 4px; }
+.q-host{ display:contents; } /* (Stage 8.6g) the queued part's React host: its rows are the bubble's own (web/features/queue) */
 .q-meta{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-subtle); }
 .q-meta .i{ width:12px; height:12px; }
 .q-withdraw{ display:inline-grid; place-items:center; width:28px; height:28px; border-radius:var(--r-full); color:var(--fg-muted); }

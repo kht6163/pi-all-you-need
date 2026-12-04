@@ -168,7 +168,7 @@ describe("keepFocus (Stage 5.5q)", () => {
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
     // (agent-defs: React since Stage 8.2i, keys keep the nodes; its focus after an action: tests/web-agent-defs.test.tsx; mcp: 8.2c, tests/web-mcp.test.tsx)
-    for (const [frag, line] of [/* (Stage 8.3j: all-designs' is React's; Stage 8.4b: Running now's and the subagents board's, keys keep the nodes) */ ["spend", 'keepFocus(body, "sspKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])']] /* (Stage 8.2f: ssh's is React's) */) {
+    for (const [frag, line] of [/* (Stage 8.3j: all-designs' is React's; Stage 8.4b: Running now's and the subagents board's, keys keep the nodes) */ ["spend", 'keepFocus(body, "sspKey")']] /* (Stage 8.2f: ssh's is React's; Stage 8.6g: held's, keys keep the nodes: tests/web-queue.test.tsx) */) {
       expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
     }
   });
