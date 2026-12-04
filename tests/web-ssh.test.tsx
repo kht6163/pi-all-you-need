@@ -4,7 +4,7 @@
 // and the fnBody part of its Stage 6.6u test. tests/e2e.d/ssh.ts drives it in Chrome against the fake ssh.
 // Run: bun test tests/web-ssh.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { htmlSource, withLocale } from "./helpers/source.ts";
+import { htmlSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -101,7 +101,7 @@ const ev = (name: string, data: unknown) => act(() => { fns[`sse ${name}`]!({ da
 
 describe("Stage 8.2f: SSH (React)", () => {
   test("the page and the hub: an empty panel, the dialog's box and the chip made by the feature; the registrations at ssh.js's orders", () => {
-    expect(htmlSource()).toContain('<section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden></section>');
+    expect(htmlSource()).not.toContain('id="st-ssh"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect([slots.list("pickerPlaces").map((c) => c.order), slots.list("settingsProjects").map((c) => c.order)]).toEqual([[19], [19]]); // (slot parts since Stage 8.5j / 8.5k)
     expect(regs.sort()).toEqual(["on sessionOpen 199", "sse extensions 169 both", "sse open 179 both", "sse ssh 159 both", "sse ssh-auth 189 both"]);
     expect(ui.overlay).toEqual({ name: "ssh-auth", closeOn: { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 } });

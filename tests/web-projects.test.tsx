@@ -5,7 +5,7 @@
 // "deleteProject asks the project's look first" check. Chrome: tests/e2e.d/cleanup.ts (__piayn.deleteProject).
 // Run: bun test tests/web-projects.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { htmlSource } from "./helpers/source.ts";
+import { htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -73,6 +73,7 @@ pageList({ api: (p) => fakeApi(p), storage: () => localStorage });
 slots.contribute("settingsProjects", { order: 19, id: "before", Component: () => <p id="t-before">before</p> });
 slots.contribute("settingsProjects", { order: 26, id: "after", Component: () => <p id="t-after">after</p> });
 await import("../web/features/projects/index.ts");
+await W.mountPane("projects"); // (Stage 8.7g: the settings dialog draws the registered pane in #st-projects)
 const S = await import("../web/features/projects/store.ts");
 const P = bridge.install().provided;
 
@@ -100,7 +101,7 @@ beforeEach(async () => {
 
 describe("Stage 8.5k: Settings > Projects (React)", () => {
   test("the page and the hub: an empty tab panel, the project menu's entries at 10 and 30, what it lends", async () => {
-    expect(htmlSource()).toContain('<section id="st-projects" class="st-pane" role="tabpanel" aria-labelledby="st-tab-projects" tabindex="-1" hidden></section>');
+    expect(htmlSource()).not.toContain('id="st-projects"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect([...page.hooks.keys()].sort()).toEqual(["headMenu 10", "headMenu 30"]);
     expect(["deleteProject", "openProjectModel", "projectAdded"].every((n) => typeof P[n] === "function")).toBe(true);
     // the entries (built when the menu opens): the project's model as its text; delete as danger

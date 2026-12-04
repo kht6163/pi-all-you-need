@@ -180,5 +180,5 @@ export function openMcp(pid: string): void {
   }
   set({ msg: null });
 }
-/** The open listbox's close (Listbox.tsx sets it while one is open): app.d/mcp-listbox.js's overlay calls it. */
-export const listboxCloser: { f: (() => void) | null } = { f: null };
+/** The open listbox's close (web/ui/listbox.tsx sets it while one is open; the "mcp-listbox" overlay calls it). */
+export { listboxCloser } from "../../ui/listbox-closer.ts";

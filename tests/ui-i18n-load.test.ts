@@ -144,7 +144,7 @@ describe("a dictionary fetched when picked (Stage 5.7t2, D309)", () => {
     };
     const sel = () => ({ options: [] as any[], value: "", append(o: any) { this.options.push(o); } });
     const pickers = [sel(), sel()];
-    const document = { querySelectorAll: (s: string) => (s === ".lang-select" ? pickers : []) };
+    const document = { querySelectorAll: (s: string) => (s === "#login .lang-select" ? pickers : []) }; // (the login card's: Settings > General's is React since Stage 8.7g, tests/web-general.test.tsx)
     const el = (_t: string, _c: string, text: string) => ({ text });
     const pickLang = new Function("I18N", "document", "el", `${fnBody(app, "syncLangPickers")}\n}\n${fnBody(app, "pickLang")}\n}\nreturn [syncLangPickers, pickLang];`)(I18N, document, el);
     pickLang[0]();

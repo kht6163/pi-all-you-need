@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -479,16 +479,13 @@ describe("lib.d/mcp.js: pure helpers", () => {
 describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's, tests/web-mcp.test.tsx)", () => {
   const html = htmlSource(), app = appSource(), css = cssSource();
   test("the tab button between extensions and memory, its empty panel (React draws it), the sprite's server icon; no native select, no markup from text", () => {
-    const tab = '<button id="st-tab-mcp" class="st-tab" type="button" role="tab" data-tab="mcp" aria-controls="st-mcp" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-server"/></svg><span data-i18n="settings.mcp"></span></button>';
-    expect(html).toContain(tab);
-    expect(html.indexOf('id="st-tab-extensions"')).toBeLessThan(html.indexOf('id="st-tab-mcp"'));
-    expect(html.indexOf('id="st-tab-mcp"')).toBeLessThan(html.indexOf('id="st-tab-memory"'));
-    expect(html.indexOf('<section id="st-extensions"')).toBeLessThan(html.indexOf('<section id="st-mcp"'));
-    expect(html.indexOf('<section id="st-mcp"')).toBeLessThan(html.indexOf('<section id="st-memory"'));
-    expect(html).toContain('<section id="st-mcp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-mcp" tabindex="-1" hidden></section>');
+    expect(settingsTabIcon("mcp")).toBe("server"); // (Stage 8.7g, D426: the settings dialog draws the tab)
+    expect(settingsTabs().indexOf("extensions")).toBeLessThan(settingsTabs().indexOf("mcp"));
+    expect(settingsTabs().indexOf("mcp")).toBeLessThan(settingsTabs().indexOf("memory"));
+    expect(html).not.toContain('id="st-mcp"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect((html.match(/<symbol id="i-server"/g) ?? []).length).toBe(1);
-    for (const f of ["McpPane.tsx", "Card.tsx", "AddCard.tsx", "Listbox.tsx", "parts.tsx", "actions.ts", "store.ts"]) {
-      const src = readFileSync(join(ROOT, "web/features/mcp", f), "utf8");
+    for (const f of ["features/mcp/McpPane.tsx", "features/mcp/Card.tsx", "features/mcp/AddCard.tsx", "ui/listbox.tsx", "features/mcp/parts.tsx", "features/mcp/actions.ts", "features/mcp/store.ts"]) {
+      const src = readFileSync(join(ROOT, "web", f), "utf8");
       expect([f, /<select|innerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|style=\{/.test(src), /sessionStorage|localStorage\.setItem\("(?!piayn\.mcp\.scope")/.test(src)]).toEqual([f, false, false]);
     }
   });
@@ -504,11 +501,11 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     const sse = sseRegs(app).filter((r) => /^onMcp/.test(r.fn)).map((r) => [r.event, r.fn, r.stream, r.order]);
     expect(sse).toEqual([["mcp", "onMcpEvent", "both", 77], ["extensions", "onMcpSwitch", "both", 87], ["open", "onMcpStreamOpen", "both", 97]]);
     for (const [fn, call] of [["onMcpEvent", 'bridgeCall("mcpEvent", ev)'], ["onMcpSwitch", 'bridgeCall("mcpSwitch", body)'], ["onMcpStreamOpen", 'bridgeCall("mcpStreamOpen")']]) expect([fn, fnBody(app, fn).includes(call)]).toEqual([fn, true]);
-    // the vanilla fragments' listbox stays (app.d/mcp-listbox.js); its overlay closes the React one too
-    const lb = overlayRegs(app).find((r) => r.name === "mcp-listbox");
-    expect(lb?.closeOn).toEqual({ login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });
-    expect(publicSource("app.d/mcp-listbox.js")).toContain('close: () => { mcpListboxClose(false); bridgeCall("mcpListboxClose"); }');
-    for (const n of ["mcpSelect", "mcpListboxTake", "mcpListboxKeep"]) expect([n, publicSource("app.d/mcp-listbox.js").includes(`function ${n}(`)]).toEqual([n, true]);
+    // (Stage 8.7g) the vanilla listbox (app.d/mcp-listbox.js) is gone: the shared React one (web/ui/listbox.tsx) has the
+    // overlay "mcp-listbox" at its numbers, registered by web/features/settings/index.ts (tests/web-settings.test.tsx)
+    expect(overlayRegs(app).find((r) => r.name === "mcp-listbox")).toBeUndefined();
+    expect(readFileSync(join(ROOT, "web/features/settings/index.ts"), "utf8")).toContain('overlay("mcp-listbox", () => listboxCloser.f?.(), { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });');
+    for (const n of ["mcpSelect", "mcpListboxTake", "mcpListboxKeep"]) expect([n, app.includes(`function ${n}(`)]).toEqual([n, false]);
     for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".ui-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });
 

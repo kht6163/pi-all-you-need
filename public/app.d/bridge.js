@@ -28,8 +28,16 @@ window.PiaynBridge = (() => {
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (projectsLoaded ? Promise.resolve() : loadProjects()),
     extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
-    // (Stage 8.2i) Settings > Agent definitions: app.d/mcp-listbox.js's listbox button for its pickers, its @ cache dropped on a save
-    mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),
+    // (Stage 8.2b) a feature's own setting on its switch's card (Stage 3.9v); the switches that read a GET's or save's
+    // answer (spend: app.d/spend.js; push and session-tags: React) — were app.d/extensions.js's until Stage 8.7g
+    extCard: (row, card) => App.emit("extCard", row, card),
+    extListTaken: (body) => {
+      if (typeof spendFromExtList === "function") spendFromExtList(body); // the "spend" switch (Stage 3.5n; events reach spend.js itself)
+      bridgeCall("pushFromExtList", body); // the "push" switch (Stage 3.7w; React since Stage 8.3g, web/features/push)
+      bridgeCall("tagsFromExtList", body); // the "session-tags" switch (Stage 3.8h; React since Stage 8.5e, web/features/session-tags)
+    },
+    // (Stage 8.2i) Settings > Agent definitions: its @ cache dropped on a save
+    agMentionsClear: () => agMentionCache.clear(),
     // (Stage 8.3k) the design canvas's System view: Ask Pi to scan's request
     putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
@@ -102,6 +110,12 @@ window.PiaynBridge = (() => {
     // (Stage 8.6i) the fork menu (web/features/fork): the session's model for Resend's "this model" and whether it is pinned
     chipRef: () => chipRef(),
     setUserFold: (u, open) => setUserFold(u, open), showFullOutput: (b) => showFullOutput(b), landLog: (f) => landLog(f), loadEarlier: () => loadEarlier(),
+    // (Stage 8.7g, D426) the settings dialog (web/features/settings): what its vanilla tabs do when one is selected, when
+    // it closes, whether a save or sign-in is under way, Esc on a running sign-in; /api/me again; the Esc-Esc hint.
+    // Settings > General (web/features/general): the choices app.js applies and stores
+    settingsLoad: (tab) => settingsLoad(tab), settingsHidden: () => settingsHidden(), settingsBusy: () => settingsBusy(), settingsEscape: () => settingsEscape(),
+    refreshMe: () => refreshMe().catch(() => {}), hideEscHint: () => hideEscHint(),
+    setTheme: (v) => setTheme(v), setAppearance: (k, v) => setAppearance(k, v), setShowThinking: (on) => setShowThinking(on), setFoldActivity: (on) => setFoldActivity(on),
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };
   return { ready, resolve: () => resolve(), legacy };
@@ -111,6 +125,11 @@ function bridgeCall(name, ...args) {
   const f = window.PiaynBridge.provided && window.PiaynBridge.provided[name];
   return typeof f === "function" ? f(...args) : undefined;
 }
+// (Stage 8.7g) What app.d/extensions.js shared, now web/features/extensions/shared.ts: the names the vanilla fragments
+// still call (spend.js, mcp.js) — they go with those fragments.
+function extSwitches() { return bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")); }
+function extEventBody(ev) { return bridgeCall("extEventBody", ev) ?? null; }
+function openExtension(id) { bridgeCall("openExtension", id); }
 /** (Stage 8.3l) The design canvas's opening function for other parts and window.__piayn.App.design (web/features/design). */
 App.design = { open: (want, sid) => bridgeCall("designOpen", want, sid) };
 /** Writes to a React store once the bundle has made them (before that, and without the bundle: nothing). */
@@ -120,10 +139,3 @@ function bridgeSet(store, patch) {
 }
 /** /api/me's answer for the React parts (applyMe). */
 function bridgeMe(me) { bridgeSet("me", { me }); }
-/** A settings tab shown (selectTab): the tab, and one more showing. */
-function bridgeTab(tab) {
-  const s = window.PiaynBridge.stores;
-  if (s) s.ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 }));
-}
-/** Settings closed (hideSettings). */
-function bridgePage(page) { bridgeSet("ui", { page }); }

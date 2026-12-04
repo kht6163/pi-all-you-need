@@ -31,11 +31,11 @@ describe("Stage 8.1d: stores", () => {
   test("me and ui start empty; useStore re-renders on its slice only", () => {
     const s = W.stores();
     expect(s.me.getState()).toEqual({ me: null });
-    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "general", tabShown: 0, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false });
+    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false, themePref: "dark", showThinking: true, foldActivity: false, appearance: {} });
     let renders = 0;
     function Tab() { renders++; return <i id="tab">{S.useStore(S.stores().ui, (u) => u.settingsTab)}</i>; }
     render(<Tab />);
-    expect(document.getElementById("tab")!.textContent).toBe("general");
+    expect(document.getElementById("tab")!.textContent).toBe("providers");
     act(() => s.ui.setState({ settingsTab: "mcp" }));
     expect(document.getElementById("tab")!.textContent).toBe("mcp");
     const n = renders;
@@ -176,7 +176,7 @@ describe("Stage 8.1d: the bridge", () => {
     const doc = { addEventListener: (ev: string, f: () => void) => { listeners[ev] = f; } };
     const api = () => {}, backStack = {}, App = { on: (...a: unknown[]) => on.push(a) };
     const projects = [{ id: "p1" }], notice = () => {};
-    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", `${src}\nreturn { bridgeMe, bridgeTab, bridgePage };`);
+    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", `${src}\nreturn { bridgeMe };`);
     const fns = run(win, doc, api, backStack, App, projects, notice);
     const shell = win.PiaynBridge;
     expect(shell.legacy.api).toBe(api);
@@ -194,19 +194,16 @@ describe("Stage 8.1d: the bridge", () => {
     const s = W.stores();
     shell.stores = s;
     fns.bridgeMe({ model: "m" });
-    fns.bridgeTab("general");
-    fns.bridgeTab("mcp");
-    expect([s.me.getState().me, s.ui.getState()]).toEqual([{ model: "m" }, { page: "settings", settingsTab: "mcp", tabShown: 2, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false }]);
-    fns.bridgePage("chat");
-    expect(s.ui.getState().page).toBe("chat");
+    expect(s.me.getState().me).toEqual({ model: "m" });
+    // (Stage 8.7g, D426) the settings dialog writes the ui store itself (web/features/settings/frame.ts): no bridgeTab / bridgePage
+    expect([src.includes("function bridgeTab("), src.includes("function bridgePage(")]).toEqual([false, false]);
   });
 
-  test("app.js: boot waits for ready; applyMe, selectTab and hideSettings write the stores", () => {
+  test("app.js: boot waits for ready; applyMe writes the me store (the settings dialog its ui store: tests/web-settings.test.tsx)", () => {
     const app = appSource();
     expect(app).toContain("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);");
     expect(between(app, "function applyMe(")).toContain("bridgeMe(me);");
-    expect(between(app, "function selectTab(")).toContain("bridgeTab(tab);");
-    expect(between(app, "function hideSettings(")).toContain("bridgePage(page);");
+    expect(app).not.toContain("bridgeTab(");
   });
 });
 

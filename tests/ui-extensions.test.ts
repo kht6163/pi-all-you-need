@@ -1,11 +1,9 @@
 // Settings > Extensions in the UI (Stage 3.1a): lib.d/extensions.js (the tab before general, its error codes,
-// extensionRows / extensionChoice / extensionNote), the texts in every language, and source checks of index.html (the tab
-// and its panel), app.js (App.settingsPane: selectTab and catchUp load a registered tab) and app.d/extensions.js (what
-// the vanilla page keeps since the tab is React's, Stage 8.2b: tests/web-extensions.test.tsx draws, loads and saves). Stage 3.2e: extensionRev / extensionNewer (a restarted server's lower revisions under another
-// boot are taken), and the live list (`event: extensions` replaces the list and re-renders the tab, no request; the newest
-// revision stays; a stream that (re)opens reloads the tab when it shows). Browser-less; tests/e2e.test.ts switches one in
-// a real page and sends it an event and a stream open. Stage 3.7k: the phone's settings tab bar (app.d/extensions.js
-// stTabIntoView, settingsTab 17; css.d/extensions.css), checked in a real page by tests/e2e.d/mcp.ts at 390 / 360 / 320 px.
+// extensionRows / extensionChoice / extensionNote) and the texts in every language. Stage 3.2e: extensionRev /
+// extensionNewer (a restarted server's lower revisions under another boot are taken). Browser-less. Since Stage 8.7g
+// (D426) the page's parts are React: the tab and the shared GET, event parsing and streams in
+// tests/web-extensions.test.tsx, the dialog and the phone's tab bar (Stage 3.7k) in tests/web-settings.test.tsx;
+// tests/e2e.test.ts switches one in a real page and sends it an event and a stream open.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { existsSync } from "node:fs";
@@ -101,105 +99,6 @@ describe("Settings > Extensions in the page", () => {
     const keys = Object.keys(dicts.en!).filter((k) => (k.startsWith("ext.") && !(/^ext\.[a-z0-9-]+\.(title|desc)$/.test(k) && !k.startsWith("ext.context-files."))) || k === "settings.extensions" || k === "settings.extensions.lede" || k.endsWith("_extension"));
     // (Stage 3.3c: Extensions' own keys in their order, not a count: another feature's key may match the filter too)
     expect(missingFrom(keys, ["settings.extensions", "settings.extensions.lede", "ext.on", "ext.off", "ext.stateOn", "ext.stateOff", "ext.note.default", "ext.note.changed", "ext.loading", "ext.loadFailed", "ext.none", "ext.saveFailed", "ext.savedOn", "ext.savedOff", "ext.context-files.title", "ext.context-files.desc", "err.unknown_extension", "err.bad_extension"])).toEqual([]);
-  });
-
-  test("index.html: the tab before general and its empty panel (React draws it since Stage 8.2b: tests/web-extensions.test.tsx)", () => {
-    const html = htmlSource();
-    expect(html).toContain('<button id="st-tab-extensions" class="st-tab" type="button" role="tab" data-tab="extensions" aria-controls="st-extensions" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-puzzle"/></svg><span data-i18n="settings.extensions"></span></button>');
-    expect(html.indexOf('id="st-tab-extensions"')).toBeLessThan(html.indexOf('id="st-tab-general"'));
-    expect(html).toContain('<section id="st-extensions" class="st-pane" role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden></section>');
-    expect((html.match(/id="i-puzzle"/g) ?? []).length).toBe(1);
-  });
-
-  test("app.js: a registered pane loads when its tab is selected and when the page catches up; registration checked", () => {
-    const app = appSource();
-    expect(between(app, "function selectTab(")).toContain("else if (settingsPanes.has(tab)) settingsPanes.get(tab)();\n  else if (tab === \"general\") syncSettingsGeneral();");
-    expect(fnBody(app, "catchUp")).toContain("else if (settingsPanes.has(settingsTab)) settingsPanes.get(settingsTab)();");
-    const reg = between(app, "App.settingsPane = ", "\n};\n");
-    expect(reg).toContain("settingsPanes.has(tab) || !SETTINGS_TABS.includes(tab) || !$(`st-tab-${tab}`) || !$(`st-${tab}`)");
-    // one registration per tab, on one line at column 0, from the feature's fragment
-    // (Stage 8.2e, 8.2f: memory's and ssh's went React — none is left; any new one is a line of that form)
-    const regs = app.split("\n").filter((l) => /^App\.settingsPane\(/.test(l));
-    expect(regs.every((l) => /^App\.settingsPane\("[\w-]+", \{ load: .*\}\);( \/\/.*)?$/.test(l))).toBe(true);
-    // (Stage 8.2b, D417) a React tab is not a registered pane: web/core/settings.tsx loads it on its showing
-    expect(app).not.toContain('App.settingsPane("extensions"');
-  });
-
-  // (Stage 5.3k, review fe-perf §2 / fe-dup §2) one GET at a stream's open for every switch reader, one parse of an event
-  // for its ten handlers; tests/e2e.d/ext-switches.ts counts the GETs in a real page
-  test("extSwitches: one GET while one is under way, a new one after; extEventBody: an event parsed once", async () => {
-    const app = appSource();
-    const calls: { go: (v: any) => void; fail: (e: any) => void }[] = [];
-    const api = (path: string) => { expect(path).toBe("/api/extensions"); return new Promise((go, fail) => calls.push({ go, fail })); };
-    const h = new Function("api", `${extSwitchSource(app)}\nreturn { extSwitches, extEventBody, under: () => extSwitchesLoad };`)(api);
-    const a = h.extSwitches(), b = h.extSwitches();
-    expect([a === b, calls.length]).toEqual([true, 1]);
-    const list = { extensions: [{ id: "sample", on: true }], rev: 1, boot: "b" };
-    calls[0]!.go(list);
-    expect([await a, await b]).toEqual([list, list]);
-    expect(h.under()).toBeNull();
-    // settled: the next asks again; a failure reaches every caller, and the one after asks again
-    const c = h.extSwitches(), d = h.extSwitches();
-    expect(calls.length).toBe(2);
-    calls[1]!.fail(new Error("offline"));
-    expect(await Promise.allSettled([c, d]).then((r) => r.map((x) => x.status))).toEqual(["rejected", "rejected"]);
-    void h.extSwitches();
-    expect(calls.length).toBe(3);
-    // an event's body: parsed at the first handler's call, the same object for the rest; not JSON: null
-    let reads = 0;
-    const ev = { get data() { reads++; return JSON.stringify(list); } };
-    const first = h.extEventBody(ev);
-    expect([first, h.extEventBody(ev) === first, h.extEventBody(ev) === first, reads]).toEqual([list, true, true, 1]);
-    expect(h.extEventBody({ data: "{" })).toBeNull();
-    // every reader of the switches uses them: no other GET of the list, no handler of the event parses it itself
-    for (const f of ["spend", "extensions"]) { // (ssh: React since Stage 8.2f; push: 8.3g, tests/web-push.test.tsx; design: 8.3l, tests/web-design.test.tsx; session tags: 8.5e, tests/web-session-tags.test.tsx)
-      const src = publicSource(`app.d/${f}.js`);
-      expect([f, [...src.matchAll(/api\("\/api\/extensions"\)/g)].length]).toEqual([f, f === "extensions" ? 1 : 0]);
-    }
-    const handlers = sseRegs(app).filter((r) => r.event === "extensions").map((r) => r.fn); // (memory's: React since Stage 8.2e, tests/web-memory.test.tsx; PiP's: 8.3a, tests/web-pip.test.tsx)
-    for (const fn of ["onExtensionsEvent", "onMcpSwitch", "onSpendSwitch"]) expect(handlers).toContain(fn);
-    for (const fn of handlers.filter((f) => /^\w+$/.test(f))) expect([fn, fnBody(app, fn).includes("JSON.parse(ev.data)"), fnBody(app, fn).includes("extEventBody(ev)")]).toEqual([fn, false, true]);
-    // a stream's open: the switch readers share it, also while Settings > Extensions shows (that tab's load joins it)
-    for (const fn of ["loadSpendSwitch"]) {
-      expect([fn, fnBody(app, fn).includes("await extSwitches()"), fnBody(app, fn).includes('settingsTab === "extensions"')]).toEqual([fn, true, false]);
-    }
-  });
-
-  test("the phone's settings tab bar (3.7k): scrolls on its own below 600px, the chosen tab kept in view (settingsTab 17, a resize)", () => {
-    const app = appSource(), css = cssSource();
-    expect(hooks(app, "settingsTab").find((h) => h.fn === "stTabIntoView")).toEqual({ fn: "stTabIntoView", order: 17 });
-    // a new tab only (catchUp announces the same one again: a bar a person scrolled stays), not before the bar is laid out
-    expect(fnBody(app, "stTabIntoView")).toContain("if (!bar || !bar.clientWidth || tab === stTabSeen) return;");
-    expect(fnBody(app, "stTabShow")).toContain("bar.scrollWidth > bar.clientWidth");
-    expect(app).toContain("for (const n of [$(\"st-tabs\"), ...$(\"st-tabs\").querySelectorAll('[role=\"tab\"]')]) ro.observe(n);");
-    const phone = between(css, "@media (max-width: 599px){\n  .st-tabs{", "}\n}");
-    for (const r of [".st-tabs{ overflow-x:auto;", ".st-tab{ flex:0 0 auto; }", ".st-tab:not([aria-selected=true]){ min-width:40px;"]) expect([r, phone.includes(r)]).toEqual([r, true]);
-    expect(css).toContain(".st-tab:not([aria-selected=true]){ min-width:44px; }");
-    expect(css).not.toContain("@media (max-width: 359px){ .st-tab .i{ display:none; } }");
-  });
-
-  test("live (3.2e): event: extensions and a stream's open on both streams go to the React tab's store (8.2b: bridgeCall)", () => {
-    const app = appSource();
-    // (other features may listen too, e.g. memory's banner (3.2f): the tab's own handler, first, on both streams)
-    const reg = sseRegs(app).filter((r) => r.event === "extensions" && r.fn === "onExtensionsEvent");
-    expect(reg.map((r) => [r.fn, r.stream])).toEqual([["onExtensionsEvent", "both"]]);
-    expect(reg[0]!.order % 10).toBe(3); // (track 3.2e's digit)
-    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "extensions")[0]).toBe("onExtensionsEvent");
-    const on = fnBody(app, "onExtensionsEvent");
-    expect(on).toContain('if (body) bridgeCall("extensionsEvent", body);');
-    expect(on).not.toMatch(/\bapi\(|fetch\(|loadExtensions\(/);
-    const open = sseRegs(app).filter((r) => r.event === "open" && r.fn === "onExtensionsStreamOpen");
-    expect(open.map((r) => r.stream)).toEqual(["both"]);
-    expect(open[0]!.order % 10).toBe(3);
-    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "open")).toContain("onExtensionsStreamOpen");
-    expect(fnBody(app, "onExtensionsStreamOpen")).toContain('bridgeCall("extensionsStreamOpen");');
-    // what the vanilla page keeps of the tab: openExtension (the card wanted, then the tab), renderExtensions (the cards a
-    // feature added to, drawn again: background's limit), and what the tab borrows
-    expect(fnBody(app, "openExtension")).toMatch(/bridgeCall\("extensionsWant", id\);[^\n]*\n  openSettings\("extensions"\);/);
-    expect(fnBody(app, "renderExtensions")).toContain('bridgeCall("extensionsRedraw");');
-    for (const s of ["extSwitches,", 'extCard: (row, card) => App.emit("extCard", row, card),', "if (typeof spendFromExtList === \"function\") spendFromExtList(body);"]) expect([s, app.includes(s)]).toEqual([s, true]);
-    for (const gone of ["takeExtensions", "extSwitchBlock", "setExtMsg", "let extList"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
-    expect(hookFns(app, "relocalize").some((f) => f.includes("renderExtensions"))).toBe(false);
   });
 
   // Stage 6.5b (D353): the host mode's switch "host-projects" (Stage 4.7c, D220) went from the server in 6.5a; its page

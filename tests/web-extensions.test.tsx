@@ -1,21 +1,24 @@
 // Settings > Extensions as a React settings tab (Stage 3.1a, 3.2e, 5.6k; React since Stage 8.2b, D417):
-// web/features/extensions' store and pane in happy-dom with a fake api and a fake vanilla side (what app.d/extensions.js
-// lends: extSwitches, extCard, extListTaken; no-progress's extensionsDrawn). Replaces tests/ui-extensions.test.ts's
+// web/features/extensions' store and pane in happy-dom with a fake api and a fake vanilla side (what bridge.js lends:
+// extSwitches, extCard, extListTaken). Stage 8.7g (D426): the "No progress" card (NoProgressCard.tsx, was
+// app.d/no-progress.js: replaces tests/ui-no-progress.test.ts) and the shared parts (shared.ts, was app.d/extensions.js:
+// replaces tests/ui-extensions.test.ts's extSwitches / extEventBody harness and its source checks). Replaces tests/ui-extensions.test.ts's
 // "the tab's cards" (fnBody of extSwitchBlock / extGroupCard / extCards) and "GET to load, POST the choice, the old value
 // back on a failure, relocalized while shown" (source regexes of loadExtensions / saveExtension / renderExtensions), and
 // that file's live checks of takeExtensions / onExtensionsEvent's body. tests/e2e.test.ts and tests/e2e.d/ext-switches.ts
 // click it in Chrome. Run: bun test tests/web-extensions.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, htmlSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act, render, waitFor } = W;
 const { default: ExtensionsPane, msgText } = await import("../web/features/extensions/ExtensionsPane.tsx");
 const S = await import("../web/features/extensions/store.ts");
+const { NoProgressCard, npSpan } = await import("../web/features/extensions/NoProgressCard.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { resetBridge, install } = await import("../web/core/bridge.ts");
@@ -25,9 +28,9 @@ const showTab = (tab: string) => act(() => { stores().ui.setState((u) => ({ page
 const ROWS = (on: Record<string, boolean> = {}) => ["context-files", "pr-watch", "push", "pr-comment", "background"].map((id) => ({ id, on: on[id] ?? id === "context-files", default: id === "context-files", set: false }));
 const LIST = (rev = 1, on?: Record<string, boolean>, boot = "a") => ({ extensions: ROWS(on), rev, boot });
 
-/** The vanilla side: extSwitches (counts its GETs), extCard (adds a marker to background's card), extListTaken, extensionsDrawn. */
+/** The vanilla side: extSwitches (counts its GETs), extCard (adds a marker to background's card), extListTaken. */
 function vanilla(get: () => unknown) {
-  const v = { gets: 0, taken: [] as unknown[], drawn: 0, emitted: [] as string[], notices: [] as unknown[] };
+  const v = { gets: 0, taken: [] as unknown[], emitted: [] as string[], notices: [] as unknown[] };
   (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
     extSwitches: async () => { v.gets++; const a = get(); if (a instanceof Error) throw a; return a; },
     extCard: (row: { id: string; on: boolean }, card: Element) => {
@@ -39,7 +42,6 @@ function vanilla(get: () => unknown) {
       card.append(box);
     },
     extListTaken: (body: unknown) => v.taken.push(body),
-    extensionsDrawn: () => { v.drawn++; },
   } };
   return v;
 }
@@ -59,6 +61,9 @@ function api(get: () => unknown) {
   const posts: unknown[] = [];
   const pending: { go: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
   setApi(async (path, init) => {
+    // (the No progress card's two reads)
+    if (path === "/api/subagents/settings") return { stalledMinutes: 30 };
+    if (path === "/api/background") return { quietMinutes: 60 };
     expect(path).toBe("/api/extensions");
     if (init?.method !== "POST") return get();
     posts.push(JSON.parse(String(init.body)));
@@ -77,20 +82,21 @@ async function inEnglish(f: () => Promise<void>) {
 beforeEach(() => { S.extStore.setState(S.extInitial()); delete (globalThis as any).PiaynBridge; });
 
 describe("Stage 8.2b: Settings > Extensions (React)", () => {
-  test("before the tab shows: the lede, no-progress's empty card, 'loading', a hidden line; nothing asked; no-progress told", async () => {
+  test("before the tab shows: the lede, the No progress card, 'loading', a hidden line; nothing asked", async () => {
     const v = vanilla(() => LIST());
+    api(() => LIST());
     pane();
     const col = document.querySelector("#st-extensions > .pv-col")!;
     expect([...col.children].map((n) => `${n.tagName}${n.id ? `#${n.id}` : ""}.${n.className}`)).toEqual(["P.pv-lede", "SECTION#np-card.card st-card se-card np-card", "DIV#se-list.se-list", "P#se-msg.pv-meta"]);
-    expect([col.firstElementChild!.textContent, document.getElementById("np-card")!.getAttribute("aria-labelledby"), document.getElementById("np-card")!.childNodes.length]).toEqual([W.I18N.t("settings.extensions.lede"), "np-title", 0]);
+    expect([col.firstElementChild!.textContent, document.getElementById("np-card")!.getAttribute("aria-labelledby"), document.getElementById("np-title")!.textContent]).toEqual([W.I18N.t("settings.extensions.lede"), "np-title", W.I18N.t("np.title")]);
     expect([list().textContent, msg().hidden, msg().getAttribute("role")]).toEqual([W.I18N.t("ext.loading"), true, "status"]);
+    // the card's rows wait for their times ("…", disabled): nothing read before the tab shows
+    expect([...document.querySelectorAll("#np-rows .smc-select")].map((b) => [b.getAttribute("data-ui-key"), (b as HTMLButtonElement).disabled, b.querySelector(".smc-select-value")!.textContent])).toEqual([["sb-stall", true, "…"], ["bg-quiet", true, "…"]]);
     await act(async () => {});
-    expect([v.gets, v.drawn]).toEqual([0, 1]);
-    // no-progress fills its card; a render of the pane leaves it (React draws no children there)
-    document.getElementById("np-card")!.append(Object.assign(document.createElement("h3"), { id: "np-title", textContent: "No progress" }));
+    expect(v.gets).toBe(0);
     showTab("extensions");
     await waitFor(() => expect(v.gets).toBe(1));
-    expect(document.getElementById("np-title")?.textContent).toBe("No progress");
+    await waitFor(() => expect(document.querySelector('#np-rows [data-ui-key="bg-quiet"]')!.textContent).toContain(W.I18N.t("np.hours", { count: 1 })));
   });
 
   test("the cards: one per switch, GitHub's three as blocks of one card, Off / On, the default line; extCard per block; extListTaken", () => inEnglish(async () => {
@@ -257,21 +263,135 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     expect(msgText({ kind: "error" }, null, t)).toBe(t("ext.saveFailed"));
   }));
 
-  test("the feature: island settings:extensions, and what the vanilla page calls (bridgeCall names) and reads", async () => {
+  test("the feature: its pane, and what the vanilla page calls (bridgeCall names) and reads", async () => {
     resetBridge();
     try {
       await act(async () => { await import("../web/features/extensions/index.ts"); });
       const b = install();
-      expect(b.islands()).toContain("settings:extensions");
+      const { paneOf } = await import("../web/core/settings.tsx");
+      const Sh = await import("../web/features/extensions/shared.ts");
+      expect(typeof paneOf("extensions")).toBe("object");
       expect([b.provided.extensions, b.provided.extensionsEvent, b.provided.extensionsStreamOpen, b.provided.extensionsWant, b.provided.extensionsRedraw])
-        .toEqual([S.extStore, S.onEvent, S.onStreamOpen, S.want, S.redraw]);
+        .toEqual([S.extStore, S.onEvent, S.onStreamOpen, S.want, Sh.renderExtensions]);
+      expect([b.provided.extSwitches, b.provided.extSwitchesLoad, b.provided.extEventBody, b.provided.openExtension]).toEqual([Sh.extSwitches, Sh.extSwitchesLoad, Sh.extEventBody, Sh.openExtension]);
     } finally { act(() => resetBridge()); delete (globalThis as any).PiaynBridge; }
   });
 
-  test("the page: an empty panel in index.html; the vanilla fragment keeps the shared parts only", () => {
-    const html = htmlSource(), app = appSource();
-    expect(html).toContain('<section id="st-extensions" class="st-pane" role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden></section>');
-    expect(existsSync(join(ROOT, "public", "app.d", "extensions.js"))).toBe(true);
-    for (const gone of ["se-msg", "extBusy = ", "extensionGroups", "extCards("]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
+  test("the page: no panel in index.html (the settings dialog draws it); the vanilla fragments gone, bridge.js's adapters", () => {
+    const html = htmlSource(), app = appSource(), bridge = publicSource("app.d/bridge.js");
+    expect(html).not.toContain('id="st-extensions"');
+    for (const f of ["extensions", "no-progress", "mcp-listbox"]) expect([f, existsSync(join(ROOT, "public", "app.d", `${f}.js`))]).toEqual([f, false]);
+    for (const gone of ["se-msg", "extBusy = ", "extensionGroups", "extCards(", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
+    // the names the vanilla fragments still call (spend.js, mcp.js): one-line adapters to the React side
+    for (const s of ['function extSwitches() { return bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")); }', 'function extEventBody(ev) { return bridgeCall("extEventBody", ev) ?? null; }', 'function openExtension(id) { bridgeCall("openExtension", id); }',
+      'extCard: (row, card) => App.emit("extCard", row, card),', 'if (typeof spendFromExtList === "function") spendFromExtList(body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
+  });
+});
+
+describe("Stage 8.7g: the shared parts (web/features/extensions/shared.ts; was app.d/extensions.js)", () => {
+  // (Stage 5.3k, review fe-perf §2 / fe-dup §2) one GET at a stream's open for every switch reader, one parse of an
+  // event for its ten handlers; tests/e2e.d/ext-switches.ts counts the GETs in a real page
+  test("extSwitches: one GET while one is under way, a new one after; extEventBody: an event parsed once", async () => {
+    const Sh = await import("../web/features/extensions/shared.ts");
+    const calls: { go: (v: any) => void; fail: (e: any) => void }[] = [];
+    setApi((path) => { expect(path).toBe("/api/extensions"); return new Promise((go, fail) => calls.push({ go, fail })); });
+    const a = Sh.extSwitches(), b = Sh.extSwitches();
+    expect([a === b, calls.length, Sh.extSwitchesLoad() === a]).toEqual([true, 1, true]);
+    const list = { extensions: [{ id: "sample", on: true }], rev: 1, boot: "b" };
+    calls[0]!.go(list);
+    expect([await a, await b]).toEqual([list, list]);
+    expect(Sh.extSwitchesLoad()).toBeNull();
+    // settled: the next asks again; a failure reaches every caller, and the one after asks again
+    const c = Sh.extSwitches(), d = Sh.extSwitches();
+    expect(calls.length).toBe(2);
+    calls[1]!.fail(new Error("offline"));
+    expect(await Promise.allSettled([c, d]).then((r) => r.map((x) => x.status))).toEqual(["rejected", "rejected"]);
+    void Sh.extSwitches().catch(() => {});
+    expect(calls.length).toBe(3);
+    calls[2]!.fail(new Error("offline"));
+    // an event's body: parsed at the first handler's call, the same object for the rest; not JSON: null
+    let reads = 0;
+    const ev = { get data() { reads++; return JSON.stringify(list); } };
+    const first = Sh.extEventBody(ev);
+    expect([first, Sh.extEventBody(ev) === first, Sh.extEventBody(ev) === first, reads]).toEqual([list, true, true, 1]);
+    expect(Sh.extEventBody({ data: "{" })).toBeNull();
+  });
+
+  test("the streams: event: extensions (63) and open (73) on both, to the tab's store; openExtension: the card wanted, then the tab", async () => {
+    const Sh = await import("../web/features/extensions/shared.ts");
+    const regs: [string, string, number][] = [], opened: string[] = [];
+    const fns: Record<string, (ev: { data: unknown }) => unknown> = {};
+    (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+      onSse: (event: string, fn: any, o: { stream: string; order: number }) => { regs.push([event, o.stream, o.order]); fns[event] = fn; },
+      openSettings: (tab: string) => opened.push(tab),
+      extSwitches: async () => LIST(),
+    } };
+    try {
+      Sh.startShared();
+      expect(regs).toEqual([["extensions", "both", 63], ["open", "both", 73]]);
+      act(() => { fns.extensions!({ data: JSON.stringify(LIST(4, { push: true })) }); });
+      expect([S.extStore.getState().rev, S.extStore.getState().list!.find((r) => r.id === "push")!.on]).toEqual([{ rev: 4, boot: "a" }, true]);
+      Sh.openExtension("pr-comment");
+      expect([S.extStore.getState().want, opened]).toEqual(["pr-comment", ["extensions"]]);
+    } finally { delete (globalThis as any).PiaynBridge; }
+  });
+});
+
+describe("Stage 8.7g: Settings > Extensions > No progress (NoProgressCard.tsx; was app.d/no-progress.js, Stage 5.6d)", () => {
+  const t = (k: string, p?: any) => W.I18N.t(k, p);
+
+  test("the times' names: never, whole hours, minutes", () => {
+    expect(withLocale("en", () => [0, 30, 60, 90, 120].map((m) => npSpan(t, m)))).toEqual(["Never", "30 minutes", "1 hour", "90 minutes", "2 hours"]);
+    expect(withLocale("ko", () => [0, 15, 240].map((m) => npSpan(t, m)))).toEqual(["멈추지 않음", "15분", "4시간"]);
+  });
+
+  test("the words: \"No progress\" wherever a person reads it; the card's keys in every language; the switches' cards carry neither time", () => {
+    const dict = (loc: string) => (globalThis as any).PiaynLocales[loc] as Record<string, string>;
+    expect(missingKeys(["np.title", "np.lede", "np.agents", "np.agentsHint", "np.bg", "np.bgHint", "np.never", "np.minutes", "np.hours", "np.failed", "np.loadFailed"])).toEqual([]);
+    const en = dict("en"), ko = dict("ko");
+    expect([en["sb.stalled"], ko["sb.stalled"], en["np.title"], ko["np.title"]]).toEqual([en["rn.stalled"], ko["rn.stalled"], en["rn.stalled"], ko["rn.stalled"]]);
+    expect([en["bg.status.quiet"], ko["bg.status.quiet"]]).toEqual(["stopped: no progress", "진행 없어 멈춤"]);
+    for (const k of ["sb.stalledTitle", "err.bad_stall_setting", "err.bad_background_quiet"]) expect([k, /no.progress/i.test(en[k]!), ko[k]!.includes("진행 없음")]).toEqual([k, true, true]);
+    for (const loc of ["en", "ko", "ja", "zh-CN"]) expect([loc, Object.keys(dict(loc)).filter((k) => /^ext\.subagents\.(stalled|minutes|hours)|^bg\.quiet/.test(k))]).toEqual([loc, []]);
+    expect(readFileSync(join(ROOT, "web/features/background/index.ts"), "utf8")).not.toContain("bg-quiet");
+    expect([L.stallChoices(45), L.bgQuietChoices(0)]).toEqual([[10, 15, 30, 45, 60, 120, 240], [0, 15, 30, 60, 120, 240, 480]]);
+    expect(cssSource()).toContain(".np-row{ display:grid; grid-template-columns:minmax(0, 1fr) auto;");
+  });
+
+  test("reads and saves: both read at each showing; an older read never undoes a save; a failed save says so and keeps the time; listbox picks", async () => {
+    const held: { path: string; body?: any; go: (v: any) => void; fail: (e: any) => void }[] = [];
+    setApi((path, init) => new Promise((go, fail) => held.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined, go, fail })));
+    render(<NoProgressCard />);
+    const sel = (k: string) => document.querySelector(`[data-ui-key="${k}"]`) as HTMLButtonElement;
+    const value = (k: string) => sel(k).querySelector(".smc-select-value")!.textContent;
+    expect(held.length).toBe(0);
+    showTab("extensions");
+    expect(held.map((h) => h.path)).toEqual(["/api/subagents/settings", "/api/background"]);
+    await act(async () => { held[0]!.go({ stalledMinutes: 30 }); held[1]!.go({ quietMinutes: 60 }); });
+    expect([value("sb-stall"), value("bg-quiet"), sel("sb-stall").disabled]).toEqual([t("np.minutes", { count: 30 }), t("np.hours", { count: 1 }), false]);
+    // shown again: read again; a save before its answer: the read's answer, older, is left out
+    showTab("extensions");
+    expect(held.length).toBe(4);
+    act(() => sel("sb-stall").click());
+    expect([...document.querySelectorAll('.smc-listbox [role="option"]')].map((o) => (o as HTMLElement).dataset.value)).toEqual(["10", "15", "30", "60", "120", "240"]);
+    act(() => (document.querySelector('.smc-listbox [role="option"][data-value="60"]') as HTMLElement).click());
+    expect([held[4]!.path, held[4]!.body, document.activeElement === sel("sb-stall")]).toEqual(["/api/subagents/settings", { stalledMinutes: 60 }, true]);
+    await act(async () => { held[4]!.go({ stalledMinutes: 60 }); });
+    await act(async () => { held[2]!.go({ stalledMinutes: 30 }); held[3]!.go({ quietMinutes: 15 }); });
+    expect([value("sb-stall"), value("bg-quiet")]).toEqual([t("np.hours", { count: 1 }), t("np.hours", { count: 1 })]);
+    // a failed save: the card's line, the saved time kept; the next save clears the line
+    act(() => sel("bg-quiet").click());
+    act(() => (document.querySelector('.smc-listbox [role="option"][data-value="0"]') as HTMLElement).click());
+    await act(async () => { held[5]!.fail(Object.assign(new Error("no"), { code: "bad_background_quiet", params: { max: 10080 } })); });
+    const line = document.getElementById("np-msg")!;
+    expect([value("bg-quiet"), line.hidden, line.className, line.textContent]).toEqual([t("np.hours", { count: 1 }), false, "pv-meta np-msg error", t("np.failed", { error: L.requestErrorText("bad_background_quiet", "no", { max: 10080 }) })]);
+    act(() => sel("bg-quiet").click());
+    act(() => (document.querySelector('.smc-listbox [role="option"][data-value="0"]') as HTMLElement).click());
+    await act(async () => { held[6]!.go({ quietMinutes: 0 }); });
+    expect([value("bg-quiet"), line.hidden]).toEqual([t("np.never"), true]);
+    // the same time picked again: nothing sent
+    act(() => sel("bg-quiet").click());
+    act(() => (document.querySelector('.smc-listbox [role="option"][data-value="0"]') as HTMLElement).click());
+    expect(held.length).toBe(7);
   });
 });

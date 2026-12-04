@@ -17,7 +17,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -267,14 +267,11 @@ describe("texts, index.html and CSS", () => {
   });
 
   test("the tab button between spend and webhooks, its panel, the i-remote sprite; no markup, native select or inline style in the fragments", () => {
-    const tab = '<button id="st-tab-ssh" class="st-tab" type="button" role="tab" data-tab="ssh" aria-controls="st-ssh" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-remote"/></svg><span data-i18n="settings.ssh"></span></button>';
-    expect(html).toContain(tab);
-    expect(html.indexOf('id="st-tab-spend"')).toBeLessThan(html.indexOf('id="st-tab-ssh"'));
-    expect(html.indexOf('id="st-tab-ssh"')).toBeLessThan(html.indexOf('id="st-tab-webhooks"'));
-    expect(html.indexOf('<section id="st-spend"')).toBeLessThan(html.indexOf('<section id="st-ssh"'));
-    expect(html.indexOf('<section id="st-ssh"')).toBeLessThan(html.indexOf('<section id="st-webhooks"'));
-    expect((html.match(/<symbol id="i-remote"/g) ?? []).length).toBe(1);
-    expect(html).toContain('<section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden></section>'); // (React draws the rest, Stage 8.2f)
+    expect(settingsTabIcon("ssh")).toBe("remote"); // (Stage 8.7g, D426: the settings dialog draws the tab)
+    expect(settingsTabs().indexOf("spend")).toBeLessThan(settingsTabs().indexOf("ssh"));
+    expect(settingsTabs().indexOf("ssh")).toBeLessThan(settingsTabs().indexOf("webhooks"));
+            expect((html.match(/<symbol id="i-remote"/g) ?? []).length).toBe(1);
+    expect(html).not.toContain('id="st-ssh"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws the rest, Stage 8.2f)
     for (const src of [frag, lib]) {
       expect(src).not.toMatch(/el\("select"|createElement\("select"|<select|innerHTML|outerHTML|insertAdjacentHTML|fillMarkdown|\.style\.|setAttribute\("style"|localStorage|sessionStorage|eval\(|new Function/);
     }

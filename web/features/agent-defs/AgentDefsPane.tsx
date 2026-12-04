@@ -4,35 +4,22 @@
 // lists the global ones it does not shadow, each with "Copy to the project") or one definition's editor (name,
 // description, model, tools, thinking lowest first and only the model's levels, who may start it, what a call may not
 // replace, the instructions, the file as it will be written) with its bar Delete / Cancel / Save. The two pickers are
-// app.d/mcp.js's mcpSelect (a vanilla listbox other fragments share), drawn into a host element. Text only.
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+// the shared listbox (web/ui/listbox.tsx). Text only.
+import { useEffect, useRef, type ReactNode } from "react";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
+import { Listbox } from "../../ui/listbox.tsx";
 import { agClose, agDelete, agFileText, agFetch, agLevels, agModelLabel, agOpen, agSave, agStore, draft, pickScope, setFileOpen, setScope, TAB, type Draft } from "./store.ts";
 
 type T = ReturnType<typeof useT>;
 type Opt = { value?: string; label?: string; hint?: string; icon?: string; sep?: boolean; caption?: string };
 
-/**
- * app.d/mcp.js's mcpSelect (a listbox button) in a host element: built again when what it shows changes; a trigger
- * that had the focus gives it to the new one (its pick closes the listbox and focuses the trigger first).
- */
+/** (Stage 8.7g) The shared listbox (web/ui/listbox.tsx; was app.d/mcp-listbox.js's mcpSelect in a host element). */
 function VSelect(p: { uiKey: string; label: string; name?: string; options: Opt[]; value: string; onPick: (v: string) => void; disabled?: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  const pick = useRef(p.onPick);
-  pick.current = p.onPick;
-  const sig = JSON.stringify([p.uiKey, p.label, p.name, p.options, p.value, !!p.disabled]);
-  useLayoutEffect(() => {
-    const box = host.current, make = legacy().mcpSelect as ((o: object) => HTMLElement) | undefined;
-    if (!box || !make) return;
-    const had = !!document.activeElement && box.contains(document.activeElement);
-    box.replaceChildren(make({ key: p.uiKey, label: p.label, name: p.name, options: p.options, value: p.value, onPick: (v: string) => pick.current(v), disabled: p.disabled }));
-    if (had) box.querySelector<HTMLElement>("button")?.focus();
-  }, [sig]);
-  return <div className="ag-select-host" ref={host} />;
+  return <div className="ag-select-host"><Listbox uiKey={p.uiKey} label={p.label} name={p.name} options={p.options} value={p.value} onPick={p.onPick} disabled={p.disabled} /></div>;
 }
 
 function Btn({ cls, icon, label, onClick, uiKey, busy, iconCls }: { cls: string; icon?: string; label: string; onClick: () => void; uiKey?: string; busy: boolean; iconCls?: string }) {

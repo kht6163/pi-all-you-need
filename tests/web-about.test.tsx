@@ -3,6 +3,9 @@
 // calls, the CSS, the texts). Replaces tests/ui-about.test.ts's aboutRows and "index.html card, app.js loading" tests.
 // Run: bun test tests/web-about.test.tsx
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, between, cssSource, hookFns, htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
@@ -114,25 +117,16 @@ describe("Stage 8.1d: the about card (React)", () => {
     } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
   });
 
-  test("the feature registers the island and mounts it into the page's #sg-about-card", async () => {
-    resetBridge();
-    const section = document.createElement("section");
-    section.id = "sg-about-card";
-    document.body.append(section);
-    try {
-      await act(async () => { await import("../web/features/about/index.ts"); });
-      expect(section.querySelector("#sg-about-h")?.textContent).toBe(W.I18N.t("settings.about"));
-      expect((globalThis as any).PiaynBridge).toBeUndefined(); // registering needs no vanilla page
-    } finally { act(() => resetBridge()); section.remove(); }
+  test("Settings > General draws it (Stage 8.7g: no island of its own, web/features/general's pane)", () => {
+    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
+    expect(pane).toContain('<section id="sg-about-card" className="card st-card" aria-labelledby="sg-about-h"><AboutCard /></section>');
+    expect(existsSync(join(ROOT, "web", "features", "about", "index.ts"))).toBe(false);
   });
 
-  test("index.html keeps the section; app.js feeds the ui store and draws nothing of it; CSS and texts", () => {
-    const html = htmlSource(), app = appSource(), css = cssSource();
-    expect(html).toContain('<section id="sg-about-card" class="card st-card" aria-labelledby="sg-about-h"></section>');
-    expect(html.indexOf('id="sg-about-card"')).toBeGreaterThan(html.indexOf('id="sg-restart-card"'));
-    const tab = between(app, "function selectTab(");
-    expect(tab).toContain("bridgeTab(tab);");
-    expect(tab).not.toContain("loadAbout");
+  test("app.js draws nothing of it (the card after the restart card in General's pane); CSS and texts", () => {
+    const app = appSource(), css = cssSource();
+    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
+    expect(pane.indexOf('id="sg-about-card"')).toBeGreaterThan(pane.indexOf("<RestartCard t={t} />"));
     for (const gone of ["function renderAbout(", "function loadAbout(", "aboutInfo", "sg-about"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
     expect(hookFns(app, "relocalize")).not.toContain("renderAbout");
     expect(css).toContain(".about-list{");

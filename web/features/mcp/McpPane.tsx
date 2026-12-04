@@ -16,7 +16,7 @@ import { Icon, MsgLine } from "../../ui/controls.tsx";
 import * as A from "./actions.ts";
 import { AddCard } from "./AddCard.tsx";
 import { Card, GlobalRow, ReadRow } from "./Card.tsx";
-import { Listbox, type Option } from "./Listbox.tsx";
+import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { Btn } from "./parts.tsx";
 import { hostName, isHost, load, mcpStore, projectOf, projects, scopeNow, set, setScope, type McpState } from "./store.ts";
 

@@ -7,7 +7,7 @@
 // clicks it in Chrome). Run: bun test tests/ui-subagent-models.test.ts
 import { describe, expect, test } from "bun:test";
 import { fakeDoc } from "./helpers/fakedom.ts";
-import { appSource, fnBody, htmlSource, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, fnBody, htmlSource, loadLib, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -107,10 +107,10 @@ describe("i18n section linked-models", () => {
 
 describe("index.html", () => {
   test("the tab after Models (users icon, the badge hidden from the name, described by the count's words), its pane (React draws it), the sprite's users", () => {
-    const tabs = [...html.matchAll(/id="st-tab-([\w-]+)"/g)].map((m) => m[1]);
+    const tabs = settingsTabs();
     expect(tabs.slice(tabs.indexOf("models"), tabs.indexOf("models") + 2)).toEqual(["models", "agent-models"]);
-    expect(html).toContain('<button id="st-tab-agent-models" class="st-tab" type="button" role="tab" data-tab="agent-models" aria-controls="st-agent-models" aria-selected="false" tabindex="-1" aria-describedby="sml-badge-sr"><svg class="i"><use href="#i-users"/></svg><span data-i18n="settings.agent-models"></span><b id="sml-badge" class="st-badge" aria-hidden="true" hidden></b></button>');
-    expect(html).toContain('<section id="st-agent-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-models" tabindex="-1" hidden></section>');
+    expect(settingsTabIcon("agent-models")).toBe("users"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
+    expect(html).not.toContain('id="st-agent-models"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect(html.match(/<symbol id="i-users" /g)?.length).toBe(1);
   });
 

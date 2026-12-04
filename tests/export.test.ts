@@ -3,7 +3,7 @@
 // atBottom / exportFileName / thinkingChoice, and the app.js / index.html / app.css / i18n wiring (source checks).
 // Run: bun test tests/export.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { attachmentDisposition, clipped, EXPORT_MAX_OUTPUT, exportFileName, fence, rfc5987, transcriptMarkdown } from "../src/export.ts";
@@ -155,8 +155,9 @@ describe("UI wiring (source checks)", () => {
     for (const s of ['<symbol id="i-download"', '<symbol id="i-arrow-down"']) expect(html).toContain(s);
     const wrap = html.slice(html.indexOf('<div class="composer-wrap">'));
     expect(wrap.slice(0, 600)).toContain('<button id="jump-latest" class="jump-latest" type="button"');
-    expect(html).toContain('<div id="sg-think" class="seg st-seg" role="radiogroup" aria-labelledby="sg-think-h">');
-    for (const o of ["show", "hide"]) expect(html).toContain(`data-think-opt="${o}"`);
+    // (Settings > General: React since Stage 8.7g, tests/web-general.test.tsx)
+    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
+    expect(pane).toContain('<Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => call("setShowThinking", v === "show")}');
   });
 
   test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {
@@ -168,7 +169,7 @@ describe("UI wiring (source checks)", () => {
     // (tests/web-transcript.test.tsx "live rows", "following the end")
     expect(fnBody(app, "setShowThinking")).toContain('localStorage.setItem("piayn.showThinking"');
     expect(app).toContain('root.classList.toggle("hide-thinking", !showThinking);');
-    expect(app).toContain('radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));');
+    expect(app).not.toContain('$("sg-think")'); // (the pane's: web/features/general)
   });
 
   test("app.css: hidden thinking, the jump button's [hidden], the answer actions", () => {

@@ -4,6 +4,7 @@
 // wiring (source checks), with the new texts in all four locales.
 // Run: bun test tests/ui-launcher.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, overlayNames, overlayRegs, publicSource } from "./helpers/source.ts";
@@ -67,18 +68,16 @@ describe("Stage 2.5u: appearance", () => {
     expect(css).toContain(":root[data-density=compact] .col{");
     expect(css).toContain(":root[data-density=compact] .session{");
   });
-  test("settings > general: an Appearance card with three radio groups; app.js applies, saves and syncs them", () => {
-    for (const k of ["font", "width", "density"]) {
-      expect(html).toContain(`<div id="sg-${k}" class="seg st-seg" role="radiogroup" aria-labelledby="sg-${k}-h">`);
-      for (const v of UI.APPEARANCE[k]) expect(html).toContain(`data-${k}-opt="${v}"`);
-    }
+  test("settings > general: an Appearance card with three radio groups (React since Stage 8.7g); app.js applies and saves them", () => {
+    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
+    for (const k of ["font", "width", "density"]) expect(UI.APPEARANCE[k].every((v: string) => pane.includes(`["${v}", "appearance.`))).toBe(true);
+    expect(pane).toContain('<Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => call("setAppearance", kind, v)}');
     const set = between(app, "function setAppearance(kind, v) {");
     expect(set).toContain("v = appearanceChoice(kind, v);");
+    expect(set).toContain("appearance = { ...appearance, [kind]: v };"); // (store-backed: the pane follows the ui store)
     expect(set).toContain("if (v === APPEARANCE[kind][0]) delete root.dataset[kind]; else root.dataset[kind] = v;");
     expect(set).toContain("try { localStorage.setItem(`piayn.${kind}`, v); } catch {}");
-    expect(between(app, "function syncSettingsGeneral() {")).toContain("for (const k of Object.keys(APPEARANCE)) for (const b of $(`sg-${k}`).querySelectorAll(`[data-${k}-opt]`)) setRadio(b, b.getAttribute(`data-${k}-opt`) === appearance[k]);");
-    expect(app).toContain("for (const k of Object.keys(APPEARANCE)) radioGroup($(`sg-${k}`), (b) => setAppearance(k, b.getAttribute(`data-${k}-opt`)));");
-    expect(app).toContain('$("sg-keys").onclick = () => bridgeCall("openKeys");'); // (Stage 8.5h: web/features/launcher)
+    expect(pane).toContain('onClick={() => (window as any).PiaynBridge?.provided?.openKeys?.()}'); // (Stage 8.5h: web/features/launcher)
   });
 });
 

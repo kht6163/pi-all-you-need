@@ -4,7 +4,7 @@
 // vanilla tab had no UI tests (only tests/e2e.d/agent-defs.ts, unchanged in what it checks); these are new.
 // Run: bun test tests/web-agent-defs.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
-import { appSource, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -35,7 +35,8 @@ function fakeApi(answers: Record<string, unknown>) {
   });
   return calls;
 }
-/** The vanilla parts the tab borrows; mcpSelect: a button per option (data-ui-key `<key>=<value>`) as the listbox stand-in. */
+/** The vanilla parts the tab borrows (its pickers: the shared React listbox since Stage 8.7g; `option` finds an open one's row). */
+const option = (v: string) => document.querySelector(`.smc-listbox [role="option"][data-value="${v}"]`) as HTMLElement | null;
 function host(o: { cur?: string; rows?: any[]; confirm?: boolean } = {}) {
   const log: string[] = [];
   const legacy: any = {
@@ -45,25 +46,6 @@ function host(o: { cur?: string; rows?: any[]; confirm?: boolean } = {}) {
     loadModels: () => Promise.resolve([]),
     confirmDanger: async (c: any) => { log.push(`confirm:${c.title()}`); return o.confirm ?? true; },
     agMentionsClear: () => log.push("mentions"),
-    mcpSelect: ({ key, label, name, options, value, onPick, disabled }: any) => {
-      const wrap = document.createElement("div");
-      wrap.className = "smc-pick";
-      const b = document.createElement("button");
-      b.className = "smc-select";
-      b.dataset.uiKey = key;
-      b.disabled = !!disabled;
-      b.textContent = `${label || name}:${value}`;
-      wrap.append(b);
-      for (const opt of options.filter((x: any) => x.value !== undefined)) {
-        const c = document.createElement("button");
-        c.dataset.uiKey = `${key}=${opt.value}`;
-        c.textContent = opt.label;
-        c.title = opt.hint || "";
-        c.onclick = () => onPick(opt.value);
-        wrap.append(c);
-      }
-      return wrap;
-    },
   };
   g.PiaynBridge = { legacy };
   return { legacy, log };
@@ -91,8 +73,8 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     showTab();
     await waitFor(() => expect(document.querySelector(".ag-where")).not.toBeNull());
     expect(calls.map((c) => c[1])).toEqual(["/api/agents?scope=p1", "/api/settings/subagent-models"]);
-    expect([document.querySelector(".ag-head .card-title")!.textContent, key("ag-scope").textContent, document.querySelector(".ag-where code")!.textContent, document.querySelector(".ag-where span")!.textContent])
-      .toEqual([tt("agents.title"), `${tt("agents.view")}:p1`, "/p/.piayn/agents", tt("agents.whereProject", { count: 1 })]);
+    expect([document.querySelector(".ag-head .card-title")!.textContent, key("ag-scope").getAttribute("aria-label"), document.querySelector(".ag-where code")!.textContent, document.querySelector(".ag-where span")!.textContent])
+      .toEqual([tt("agents.title"), `${tt("agents.view")}: Proj`, "/p/.piayn/agents", tt("agents.whereProject", { count: 1 })]);
     const own = document.querySelector('.ag-card[data-agent="rev"]:not(.ag-inherited)')!;
     expect([own.className, own.querySelector(".ag-desc")!.textContent, [...own.querySelectorAll(".badge")].map((b) => b.textContent), [...own.querySelectorAll("[data-ui-key]")].map((b) => (b as HTMLElement).dataset.uiKey)])
       .toEqual(["card st-card ag-card", "rev does it", [tt("agents.shadows", { name: "rev" })], ["ag-edit:rev", "ag-dup:rev", "ag-del:rev"]]);
@@ -103,14 +85,15 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     expect(S.agStore.getState().scope).toBe("p1");
   });
 
-  test("the scope picker (mcpSelect): global saved for next time, the view loads again; a broken file and a cut list say so", async () => {
+  test("the scope picker (the shared listbox): global saved for next time, the view loads again; a broken file and a cut list say so", async () => {
     host({ cur: "p1" });
     const calls = fakeApi({ "/api/agents": (_m: string, _b: unknown, path: string) => (path.includes("scope=global") ? ANSWER("global", { broken: [{ file: "bad.md", error: "<b>no</b>" }], truncated: true }) : ANSWER("p1")), "/api/settings/subagent-models": { subagentModels: [] } });
     pane();
     showTab();
-    await waitFor(() => expect(key("ag-scope=")).not.toBeNull());
-    expect(key("ag-scope=p1").textContent).toBe("Proj");
-    act(() => { key("ag-scope=").click(); });
+    await waitFor(() => expect(key("ag-scope")).not.toBeNull());
+    act(() => { key("ag-scope").click(); });
+    expect(option("p1")!.querySelector(".smc-option-label")!.textContent).toBe("Proj");
+    act(() => { option("")!.click(); });
     await waitFor(() => expect(document.querySelector(".ag-broken")).not.toBeNull());
     expect([calls.filter((c) => c[1].startsWith("/api/agents")).map((c) => c[1]), localStorage.getItem("piayn.agents.scope"), document.querySelector(".ag-sub")]).toEqual([["/api/agents?scope=p1", "/api/agents?scope=global"], "global", null]);
     expect([document.querySelector(".ag-broken .ag-name")!.textContent, document.querySelector(".ag-broken .ag-desc")!.textContent, document.querySelector(".ag-broken b")!.childElementCount]).toEqual(["bad.md", "<b>no</b>", 0]);
@@ -136,8 +119,9 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     expect([key("ag-save").disabled, document.querySelector(".ag-problem")!.hidden, document.querySelector(".ag-path code")!.textContent]).toEqual([false, true, "/h/agents/e2e.md"]);
     act(() => { key("ag-toolset:read-only").click(); });
     act(() => { key("ag-use:team").click(); });
-    // the model: one of the allowed (mcpSelect); its levels only
-    act(() => { key("ag-model=x/think").click(); });
+    // the model: one of the allowed (the shared listbox); its levels only
+    act(() => { key("ag-model").click(); });
+    act(() => { option("x/think")!.click(); });
     expect([...document.querySelectorAll(".ag-think [role=radio]")].map((b) => (b as HTMLElement).dataset.value)).toEqual(["", "off", "low", "high"]);
     act(() => { key("ag-thinking:low").click(); });
     act(() => { fireEvent.change(key("ag-instructions"), { target: { value: "Review." } }); });
@@ -201,6 +185,7 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     document.body.append(section);
     try {
       await act(async () => { await import("../web/features/agent-defs/index.ts"); });
+      await W.mountPane("agent-defs");
       const provided = B.install().provided as any;
       expect([section.childElementCount, typeof provided.agentDefsReload, provided.agentDefs.agScope]).toEqual([0, "function", null]);
       showTab();
@@ -209,12 +194,13 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     } finally { act(() => B.resetBridge()); }
   });
 
-  test("the page: the empty pane; app.d/agent-defs.js keeps only the @ list, the agent-call item and the event; bridge.js lends mcpSelect and agMentionsClear; CSS", () => {
+  test("the page: the empty pane; app.d/agent-defs.js keeps only the @ list, the agent-call item and the event; bridge.js lends agMentionsClear; CSS", () => {
     const html = htmlSource(), app = appSource(), frag = publicSource("app.d/agent-defs.js");
-    expect(html).toContain('<section id="st-agent-defs" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-defs" tabindex="-1" hidden></section>');
+    expect(html).not.toContain('id="st-agent-defs"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     for (const gone of ["renderAgents", "agRenderEditor", "agFetch", 'settingsPane("agent-defs"', 'id="sag-col"']) expect([gone, app.includes(gone) || html.includes(gone)]).toEqual([gone, false]);
     for (const kept of ['App.on("mentionItems", agMentionItems, 100);', 'App.onSse("agents", onAgentsEvent, { stream: "both", order: 174 });', 'bridgeCall("agentDefsReload");']) expect([kept, frag.includes(kept)]).toEqual([kept, true]);
-    expect(publicSource("app.d/bridge.js")).toContain("mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),");
+    expect(publicSource("app.d/bridge.js")).toContain("agMentionsClear: () => agMentionCache.clear(),");
+    expect(publicSource("app.d/bridge.js")).not.toContain("mcpSelect"); // (Stage 8.7g: the pickers are web/ui/listbox.tsx)
     for (const sel of [".ag-head{", ".ag-select-host{ display:contents; }"]) expect([sel, cssSource().includes(sel)]).toEqual([sel, true]);
   });
 });

@@ -3,13 +3,14 @@
 // move and choose) and a line with its default. A choice is saved at once; the buttons are disabled while a save is in
 // flight; a failed save puts the switch back and says so. Switches a feature groups (lib registerExtensionGroup:
 // GitHub's pr-watch, push, pr-comment; Stage 5.6k, D294) share one card, a block each. Each switch's block is the card
-// a vanilla feature adds its own setting to (App.emit("extCard"): app.d/background.js's limit), and the empty
-// #np-card before the list is app.d/no-progress.js's to fill. Every string is text.
+// a vanilla feature adds its own setting to (App.emit("extCard"): app.d/background.js's limit), and the "No
+// progress" card stands before the list (NoProgressCard.tsx, Stage 8.7g). Every string is text.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
+import { NoProgressCard } from "./NoProgressCard.tsx";
 import { extStore, load, onRedraw, save, type ExtMsg, type ExtRow } from "./store.ts";
 
 /** The tab's line as text (a save's in the language shown, with the switch's title as shown now). */
@@ -85,8 +86,6 @@ export default function ExtensionsPane() {
   const s = useStore(extStore, (x) => x);
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (shown) void load(); }, [shown]);
-  // (app.d/no-progress.js's card before the list: its fragment fills the empty section once it is there)
-  useLayoutEffect(() => { legacy().extensionsDrawn?.(); }, []);
   const card = (id: string) => listRef.current?.querySelector<HTMLElement>(`[data-ext="${CSS.escape(id)}"]`) ?? null;
   // (a link asked for a card: scrolled into view, its switch focused, once the list shows)
   useEffect(() => {
@@ -109,7 +108,7 @@ export default function ExtensionsPane() {
   return (
     <div className="pv-col">
       <p className="pv-lede">{t("settings.extensions.lede")}</p>
-      <section id="np-card" className="card st-card se-card np-card" aria-labelledby="np-title" />
+      <NoProgressCard />
       <div id="se-list" className="se-list" ref={listRef}>
         {!rows ? <p className="field-hint">{t(s.loadFailed ? "ext.loadFailed" : "ext.loading")}</p>
           : !rows.length ? <p className="field-hint">{t("ext.none")}</p>

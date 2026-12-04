@@ -1,6 +1,6 @@
 // Stage 8.1d (D415): the first React island in the real page. The bundle (web/main.tsx, track B's build) runs after
-// app.js, fills window.PiaynBridge and mounts web/features/about into index.html's #sg-about-card; Settings > General
-// shows GET /api/version's rows there with the vanilla card's ids, classes and ARIA, and a language switch redraws it
+// app.js, fills window.PiaynBridge; since Stage 8.7g (D426) the settings dialog is React (island "settings") and
+// Settings > General's pane draws the about card in its #sg-about-card; it shows GET /api/version's rows there with the vanilla card's ids, classes and ARIA, and a language switch redraws it
 // through useT.
 import { expect } from "bun:test";
 import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
@@ -9,7 +9,7 @@ const CARD = `(() => {
   const s = document.getElementById("sg-about-card"), h = document.getElementById("sg-about-h"), m = document.getElementById("sg-about-msg");
   return { labelled: s.getAttribute("aria-labelledby"), kids: [...s.children].map((n) => n.tagName + "#" + n.id + "." + n.className),
     h: h.textContent, rows: [...document.querySelectorAll("#sg-about > *")].map((n) => n.tagName + ":" + n.textContent),
-    msg: [m.getAttribute("role"), m.hidden], islands: PiaynBridge.islands().includes("about") };
+    msg: [m.getAttribute("role"), m.hidden], islands: PiaynBridge.islands().includes("settings") };
 })()`;
 
 export default [
@@ -37,7 +37,7 @@ export default [
       await page.until(`PiaynI18n.locale() === ${JSON.stringify(lang)} && document.getElementById("sg-about-h").textContent === PiaynI18n.t("settings.about")`, "the title back");
       // (Stage 8.2a, D417) a React settings tab: empty until it first shows, then its lazy chunk draws the pane (CSP: an
       // own-origin module chunk) — Settings > LSP, no server used yet
-      expect(await page.eval(`[document.getElementById("st-lsp").childElementCount, PiaynBridge.islands().includes("settings:lsp")]`)).toEqual([0, true]);
+      expect(await page.eval(`[document.getElementById("st-lsp").childElementCount, PiaynBridge.islands().includes("settings")]`)).toEqual([0, true]);
       await page.eval(`document.getElementById("st-tab-lsp").click()`);
       await page.until(`location.hash === "#settings/lsp" && !document.getElementById("st-lsp").hidden && document.getElementById("slsp-list")?.textContent === PiaynI18n.t("lsp.empty")`, "Settings > LSP drawn by its chunk");
       await page.eval(`document.getElementById("st-close").click()`);

@@ -202,6 +202,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ti
 // (tests/fragments.test.ts keeps app.d's names apart from these); the list grows wave by wave and goes in 8.8.
 // (Stage 8.5j) pk: the folder picker is open (web/features/picker); only read here.
 // (Stage 8.5l) ownWorktree: "Own git worktree" for new sessions (web/features/new-session reads it from storage at load).
+// (Stage 8.7g) page, settingsTab: the settings dialog (web/features/settings); themePref, showThinking, foldActivity,
+// appearance: Settings > General's choices (web/features/general draws them; set here with setTheme … until 8.7i).
 const STORES = window.PiaynLib.pageStores();
 const STORE_VARS = {
   current: ["session", "sid"],
@@ -233,7 +235,13 @@ const STORE_VARS = {
   stick: ["session", "stick"],
   earlier: ["session", "earlier"],
   busyMode: ["ui", "busyMode"],
-  sendInterrupt: ["ui", "sendInterrupt"]
+  sendInterrupt: ["ui", "sendInterrupt"],
+  page: ["ui", "page"],
+  settingsTab: ["ui", "settingsTab"],
+  themePref: ["ui", "themePref"],
+  showThinking: ["ui", "showThinking"],
+  foldActivity: ["ui", "foldActivity"],
+  appearance: ["ui", "appearance"]
 };
 /** Makes window[name] read and write field `field` of store `st` (the same value again: no write, Stage 8.6a). */
 function storeVar(name, st, field) {
@@ -349,11 +357,11 @@ function keepPastes(sid, value) {
 // a forgotten session's pastes; the open one's go with its text, which stays in the composer as the no-session draft
 App.on("sessionForget", (id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }, 40);
 const MAX_ATTACH = 10;
-// Settings (#settings/<tab>; see the settings section near the end). page: "chat" or "settings" (the dialog over the
-// app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
+// Settings (#settings/<tab>; web/features/settings since Stage 8.7g). page (store-backed): "chat" or "settings" (the
+// dialog over the app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
 // answers: an old server without the field counts as configured). provider: the last GET /api/provider body (never
 // holds the key, only whether one is stored).
-let page = "chat", providerReady = true, provider = null, pvBusy = false, pvModelBusy = false, pvSig = "", pvLocalError = "", pvLastQ = null, pvGroupOpen = false;
+let providerReady = true, provider = null, pvBusy = false, pvModelBusy = false, pvSig = "", pvLocalError = "", pvLastQ = null, pvGroupOpen = false;
 const rowById = new Map(); // model id -> its row in the list (never looked up with a selector built from a server id)
 const { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom } = window.PiaynLib;
 
@@ -611,7 +619,7 @@ function worktreeItem(checked, label, hint) {
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
 const darkOS = matchMedia("(prefers-color-scheme: dark)");
-let themePref = "dark";
+themePref = "dark";
 try { themePref = window.PiaynLib.themeChoice(localStorage.getItem("piayn-theme")); } catch {}
 function syncThemeColor() {
   const dark = themePref === "system" ? darkOS.matches : themePref === "dark";
@@ -622,26 +630,24 @@ function setTheme(v) {
   if (v === "system") delete root.dataset.theme; else root.dataset.theme = v;
   try { localStorage.setItem("piayn-theme", v); } catch {}
   syncThemeColor();
-  syncSettingsGeneral();
 }
 darkOS.addEventListener("change", syncThemeColor);
 syncThemeColor();
 // ---- settings > general > thinking: the model's reasoning blocks shown (folded, the default) or hidden altogether (a
 // root class, so a switch needs no re-render).
-let showThinking = true;
+showThinking = true;
 try { showThinking = window.PiaynLib.thinkingChoice(localStorage.getItem("piayn.showThinking")); } catch {}
 root.classList.toggle("hide-thinking", !showThinking);
 function setShowThinking(on) {
   showThinking = !!on;
   root.classList.toggle("hide-thinking", !showThinking);
   try { localStorage.setItem("piayn.showThinking", showThinking ? "1" : "0"); } catch {}
-  syncSettingsGeneral();
 }
 // ---- settings > general > thinking > keep activity folded (Stage 3.9z2, D185; pi-pocket 0.26.0 #175, off by default,
 // this browser only: localStorage piayn.foldActivity): thinking, tool cards and tool groups stay on their one line until
 // opened by hand, also while the agent works (lib.js toolOpen / groupOpen / thinkingShown get it). A switch refolds or
 // reopens what the log already shows, except what the reader opened or closed by hand.
-let foldActivity = false;
+foldActivity = false;
 try { foldActivity = window.PiaynLib.foldActivityChoice(localStorage.getItem("piayn.foldActivity")); } catch {}
 function setFoldActivity(on) {
   foldActivity = !!on;
@@ -651,31 +657,30 @@ function setFoldActivity(on) {
     if (d.dataset.user) continue;
     if (d.classList.contains("tool")) { if (d.__item) d.open = toolOpen(d.__item.status, foldActivity); } else d.open = thinkingShown(d.__auto, foldActivity);
   }
-  syncSettingsGeneral();
 }
 // ---- settings > general > appearance (Stage 2.5u): text size, content width, density as data-font / data-width /
 // data-density on <html> (app.css; no attribute = the default). theme.js applied the saved ones before the first paint;
 // a choice here is saved in this browser only (localStorage piayn.<kind>).
 const { APPEARANCE, appearanceChoice } = window.PiaynLib;
-const appearance = {}; // kind -> its choice
-for (const k of Object.keys(APPEARANCE)) {
-  appearance[k] = APPEARANCE[k][0];
-  try { appearance[k] = appearanceChoice(k, localStorage.getItem(`piayn.${k}`)); } catch {}
-}
+// appearance (store-backed): kind -> its choice, a new object on each change
+appearance = Object.fromEntries(Object.keys(APPEARANCE).map((k) => {
+  let v = APPEARANCE[k][0];
+  try { v = appearanceChoice(k, localStorage.getItem(`piayn.${k}`)); } catch {}
+  return [k, v];
+}));
 function setAppearance(kind, v) {
   v = appearanceChoice(kind, v);
   if (v === undefined) return;
-  appearance[kind] = v;
+  appearance = { ...appearance, [kind]: v };
   if (v === APPEARANCE[kind][0]) delete root.dataset[kind]; else root.dataset[kind] = v;
   try { localStorage.setItem(`piayn.${kind}`, v); } catch {}
-  syncSettingsGeneral();
 }
 
-// ---- language: a picker in settings > general and one on the login card. PiaynI18n picked the locale at load (saved
+// ---- language: a picker in settings > general (web/features/general since Stage 8.7g) and one on the login card (here). PiaynI18n picked the locale at load (saved
 // choice, else navigator.languages) and filled the data-i18n texts; a switch re-renders everything app.js built itself,
 // in place: the open session, its stream, the composer text, the drafts and the scroll position are kept.
 function syncLangPickers() {
-  for (const sel of document.querySelectorAll(".lang-select")) {
+  for (const sel of document.querySelectorAll("#login .lang-select")) {
     if (!sel.options.length) for (const code of I18N.LOCALES) { const o = el("option", "", I18N.nameOf(code)); o.value = code; o.lang = code; sel.append(o); }
     if (sel.value !== I18N.locale()) sel.value = I18N.locale();
   }
@@ -689,7 +694,7 @@ function pickLang(sel) {
   I18N.setLocale(sel.value);
   I18N.ready().then(syncLangPickers);
 }
-for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change", () => pickLang(sel));
+for (const sel of document.querySelectorAll("#login .lang-select")) sel.addEventListener("change", () => pickLang(sel));
 syncLangPickers();
 /** A language switch: each feature registers its rebuild next to its own code (App.on("relocalize", ...)). */
 function relocalize() {
@@ -1594,7 +1599,6 @@ function setBusyMode(m) {
   sendInterrupt = false;
   try { localStorage.setItem("piayn-busy-mode", m); } catch {}
   syncModeButtons();
-  syncSettingsGeneral();
 }
 /** Interrupt on or off (Stage 3.8b): busyMode, the remembered choice, stays as it is. */
 function setInterrupt(on) {
@@ -1769,137 +1773,50 @@ addEventListener("keydown", (e) => {
 });
 
 
-// ---- settings (#settings/<tab>): one dialog over the app with three tabs ----------------------------------------------
-// providers: the built-in providers and the CLIProxyAPI card (address + key, the fetched model list, its default model);
-// models: the default model and its thinking level; general: language, theme, the busy-input mode. Opening pushes a
-// history entry (the phone's Back button closes it); switching tabs replaces it (Back never steps through tabs).
+// ---- settings (#settings/<tab>): one dialog over the app, a tab per page part — web/features/settings since Stage 8.7g
+// (D426): the dialog, its tabs, the history entry it pushes (Back closes it), the hash, Esc, catching up. These names stay
+// for the page's callers. The providers and models tabs are still drawn here (index.html's #st-vanilla, moved into the
+// dialog by it): settingsLoad, settingsHidden, settingsBusy and settingsEscape are what the dialog asks of them.
 // The CLIProxyAPI key field is write-only: it is sent once in the POST body and then cleared; it never goes into texts,
 // drafts, localStorage, the URL, notice() or the console. GET /api/provider never returns it.
-const { SETTINGS_TABS, settingsRoute } = window.PiaynLib;
-let settingsTab = "providers", settingsOpener = null;
-// A feature's own settings tab (Stage 3.1a): its name in lib's SETTINGS_TABS (registerSettingsTab, before general), its
-// tab button and panel in index.html (#st-tab-<tab>, #st-<tab>), and its loader registered from its fragment with
-// App.settingsPane("<tab>", { load }) at the top level, on one line. load() runs each time the tab is selected and when
-// the page catches up (back to this browser tab). A tab registered twice, or one without its markup, throws at load.
-const settingsPanes = new Map();
-App.settingsPane = (tab, { load }) => {
-  if (settingsPanes.has(tab) || !SETTINGS_TABS.includes(tab) || !$(`st-tab-${tab}`) || !$(`st-${tab}`)) throw new Error(`settings tab ${tab}: registered twice, or not in SETTINGS_TABS / index.html`);
-  settingsPanes.set(tab, load);
-};
-const stTabs = () => [...$("st-tabs").querySelectorAll('[role="tab"]')];
-/** Show settings on a tab (or switch tabs while it is open); independent of data-view, so SSE renders cannot close it. */
-function showSettings(tab) {
-  tab = SETTINGS_TABS.includes(tab) ? tab : "providers";
-  const opening = page !== "settings";
-  if (opening) {
-    const a = document.activeElement;
-    settingsOpener = a && a !== document.body ? a : null; // focus returns here on close
-    page = "settings";
-    App.closeOverlays("settings");
-    hideEscHint();
-    $("settings").hidden = false;
-    $("settings-btn").setAttribute("aria-expanded", "true");
-    setDrawer(false); // also makes the sidebar and the chat inert
-  }
-  selectTab(tab, opening);
-}
-/** Selects a tab: its panel shows, its data loads, the URL names it (replaced: no history entry per tab). */
-function selectTab(tab, focus) {
-  settingsTab = tab;
-  for (const b of stTabs()) {
-    const on = b.dataset.tab === tab;
-    b.setAttribute("aria-selected", String(on));
-    b.tabIndex = on ? 0 : -1;
-    $(b.getAttribute("aria-controls")).hidden = !on;
-  }
-  $("st-tabs").setAttribute("aria-orientation", mobile.matches ? "horizontal" : "vertical");
-  if (focus) $(`st-tab-${tab}`).focus();
+const { settingsRoute } = window.PiaynLib;
+function showSettings(tab) { bridgeCall("showSettings", tab); }
+function hideSettings() { bridgeCall("hideSettings"); }
+function syncHash() { bridgeCall("syncHash"); }
+App.on("sessionOpen", syncHash, 50); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
+App.on("sessionClose", syncHash, 20); // no #id left (#settings/<tab> stays while settings is open: a delete from settings > projects)
+function openSettings(tab) { bridgeCall("openSettings", tab); }
+function closeSettings() { bridgeCall("closeSettings"); }
+/** Opening a session (list click, new session, search Enter) leaves settings without growing the history. */
+function leaveSettings() { bridgeCall("leaveSettings"); }
+/** A vanilla tab selected, or the page catching up while it shows: its data loads. */
+function settingsLoad(tab) {
   if (tab === "providers") loadProvider();
   else if (tab === "models") loadSettingsModels();
-  else if (settingsPanes.has(tab)) settingsPanes.get(tab)();
-  else if (tab === "general") syncSettingsGeneral(); // (Stage 8.1d) the about card is React's (web/features/about): it loads on bridgeTab
-  // (Stage 8.2a, D417) a React tab (web/core/settings.tsx settingsPane) loads on bridgeTab below
-  bridgeTab(tab); // (Stage 8.1d) the React parts' ui store
-  App.emit("settingsTab", tab); // (Stage 3.4b) what features add to a built-in tab
-  syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
 }
-/** Closes the dialog without touching the history (Back, an edited URL, or a session opened while it is open). */
-function hideSettings() {
-  if (page !== "settings") return;
-  page = "chat";
-  bridgePage(page); // (Stage 8.1d) the React parts' ui store
-  $("settings").hidden = true;
-  $("settings-btn").setAttribute("aria-expanded", "false");
-  syncInert();
+/** The dialog closed. */
+function settingsHidden() {
   $("pv-start").hidden = true; // only right after the first setup, never on a later visit
   closeFlow(); // leaving the page cancels a running sign-in (frees its callback port on the server)
   syncRowStates(); // the session shows again: a run that ended under settings is seen now (seeOpen)
-  // focus back where settings was opened from (the gear, the footer model, a link); on phones the gear sits in the
-  // closed drawer (inert), so the menu button that opens the drawer gets it
-  const o = settingsOpener;
-  settingsOpener = null;
-  if (focusBack(o)) return;
-  if (mobile.matches) $("menu").focus();
-  else text.focus();
 }
-/** The URL hash for what is shown: #settings/<tab> while settings is open, else #<open session>. */
-function syncHash() {
-  // (after the back stack's own go(-n) lands, if one is under way: written to the entry it lands on, backStack.whenIdle)
-  backStack.whenIdle(() => {
-    const want = page === "settings" ? `#settings/${settingsTab}` : current ? `#${current}` : "";
-    if (location.hash !== want) history.replaceState(history.state, "", want || location.pathname + location.search);
-  });
+/** No catching up now: a save or a sign-in under way (its card holds typed input). */
+function settingsBusy() { return pvBusy || pvModelBusy || flowActive(); }
+/** Esc in settings: a running sign-in closes first (its provider's button gets the focus); true when it did. */
+function settingsEscape() {
+  if (settingsTab !== "providers" || !flowActive()) return false;
+  const pid = flow.provider;
+  closeFlow();
+  const b = $("prov-list").querySelector(`.prov-row[data-id="${CSS.escape(pid)}"] .prov-actions button`);
+  if (b) b.focus();
+  return true;
 }
-App.on("sessionOpen", syncHash, 50); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
-App.on("sessionClose", syncHash, 20); // no #id left (#settings/<tab> stays while settings is open: a delete from settings > projects)
-function openSettings(tab) {
-  if (page === "settings") { selectTab(tab, true); return; }
-  // our own go(-n) under way (a layer closed just before): pushed now, the landing would leave the settings entry
-  if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }
-  // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer's, the
-  // model menu's) becomes the settings entry instead of staying under it as a Back that shows nothing
-  App.closeOverlays("open:settings");
-  const st = history.state, n = backStack.size(), reuse = !!(st && st.piaynLayers > n) && backStack.idle();
-  const entry = { piaynSettings: 1, piaynLayers: n };
-  if (reuse) history.replaceState(entry, "", `#settings/${tab}`); else history.pushState(entry, "", `#settings/${tab}`); // pushed: the phone's Back button closes it
-  showSettings(tab);
-}
-function closeSettings() {
-  if (page !== "settings") return;
-  if (history.state && history.state.piaynSettings) { history.back(); return; } // hashchange closes it
-  hideSettings();
-  syncHash();
-}
-/** Opening a session (list click, new session, search Enter) leaves settings without growing the history. */
-function leaveSettings() { if (page === "settings") { hideSettings(); syncHash(); } }
 // the gear: the providers tab while something needs attention there (its dot), else the tab used last
 $("settings-btn").onclick = () => openSettings(!anyConfigured || meNeedsSignIn > 0 ? "providers" : settingsTab);
 $("setup-cta").onclick = () => openSettings("providers");
 // the setup bar's link: a missing default model is chosen in the model menu, everything else in settings > providers
 $("setup-link").onclick = () => { if (needsChoice()) openModelMenu(); else openSettings("providers"); };
-$("st-close").onclick = closeSettings;
-$("st-backdrop").onclick = closeSettings;
 $("pv-start").onclick = closeSettings;
-$("st-tabs").addEventListener("click", (e) => { const b = e.target.closest('[role="tab"]'); if (b) selectTab(b.dataset.tab, false); });
-// a tablist: arrows (either orientation) / Home / End move and select (automatic activation; panels are cheap)
-$("st-tabs").addEventListener("keydown", (e) => {
-  const tabs = stTabs(), i = tabs.indexOf(document.activeElement);
-  const k = { ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" }[e.key];
-  if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
-  e.preventDefault();
-  selectTab(tabs[stepIndex(tabs.length, i, k)].dataset.tab, true);
-});
-mobile.addEventListener("change", () => { if (page === "settings") $("st-tabs").setAttribute("aria-orientation", mobile.matches ? "horizontal" : "vertical"); });
-addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || page !== "settings" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-  const a = document.activeElement;
-  // only a filled search box keeps its Esc (it clears itself first; its own handler normally stops it before here).
-  // Every other field (the CLIProxyAPI address, the key, a sign-in answer) cancels the sign-in / closes settings.
-  if (a && a.tagName === "INPUT" && a.type === "search" && a.value) return;
-  e.preventDefault();
-  if (settingsTab === "providers" && flowActive()) { const pid = flow.provider; closeFlow(); const b = $("prov-list").querySelector(`.prov-row[data-id="${CSS.escape(pid)}"] .prov-actions button`); if (b) b.focus(); return; } // innermost first: the sign-in card
-  closeSettings();
-});
 $("pv-q").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("pv-q").value) { e.preventDefault(); e.stopPropagation(); $("pv-q").value = ""; applyFilter(); }
 });
@@ -1930,10 +1847,7 @@ function applyMe(me) {
   lastModel = me.model || "";
   meVision = me.vision !== false;
   if (Number(me.uploadMax) > 0) uploadMax = Number(me.uploadMax);
-  $("sg-restart-card").hidden = !me.supervised; // only `serve --supervise` can start the server again
-  // (Stage 6.7e, D363) as a systemd service the restart is the whole service's, the supervisor too
-  const restartHint = me.service ? "settings.restart.hintService" : "settings.restart.hint";
-  if ($("sg-restart-hint").dataset.i18n !== restartHint) { $("sg-restart-hint").dataset.i18n = restartHint; $("sg-restart-hint").textContent = t(restartHint); }
+  // (Settings > General's restart card follows the me store: web/features/general, Stage 8.7g)
   syncReady();
   if (page === "settings" && settingsTab === "models") renderSettingsModels();
   // the default may have changed (another tab, a sign-in): the open session's chip follows it
@@ -1957,19 +1871,7 @@ async function loadProvider() {
   renderProvider();
   await refreshMe().catch(() => {}); // composer, setup bar, footer model: the page may show a change made elsewhere
 }
-/** Back to this tab: catch up with changes made in another tab or device (provider set up, default model changed). */
-function catchUp() {
-  if (pvBusy || pvModelBusy || flowActive()) return; // never under a running sign-in (its card holds typed input)
-  if (page !== "settings") refreshMe().catch(() => {});
-  else if (settingsTab === "providers") loadProvider();
-  else if (settingsTab === "models") loadSettingsModels();
-  else if (settingsPanes.has(settingsTab)) settingsPanes.get(settingsTab)();
-  else refreshMe().catch(() => {});
-  if (page === "settings") bridgeTab(settingsTab); // (Stage 8.2a, D417) a React tab loads again, as a registered pane
-  if (page === "settings") App.emit("settingsTab", settingsTab); // (Stage 3.4b) as selectTab
-}
-document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUp(); });
-addEventListener("focus", catchUp);
+// (Back to this tab: the page catches up with changes made in another tab or device — web/features/settings listens.)
 
 // msg may be a function returning the text: kept in pvErrorMsg so relocalize() shows it again in the new language
 let pvErrorMsg = "";
@@ -3168,7 +3070,7 @@ radioGroup($("sm-think"), (b) => {
   saveDefault({ ...ref, thinkingLevel: b.dataset.level }, (d) => t("settings.models.thinkingSaved", { level: thinkingLabel(d.thinkingLevel || b.dataset.level) }));
 }, true);
 
-// -- settings > general: language (the select is filled by syncLangPickers), theme, the busy-input mode
+// -- (settings > general: web/features/general since Stage 8.7g; the role="radio" rows below are the models tab's until 8.7h)
 /**
  * A row of role="radio" buttons: arrows / Home / End move the focus and choose (moveOnly: only move; for choices that
  * save to the server), Space / Enter / a click choose.
@@ -3186,22 +3088,6 @@ function radioGroup(group, pick, moveOnly) {
   group.addEventListener("click", (e) => { const b = e.target.closest('[role="radio"]'); if (b && !b.disabled && group.contains(b)) pick(b); });
 }
 function setRadio(b, on) { b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
-function syncSettingsGeneral() {
-  for (const b of $("sg-theme").querySelectorAll("[data-theme-opt]")) setRadio(b, b.dataset.themeOpt === themePref);
-  for (const b of $("sg-busy").querySelectorAll("[data-busy-opt]")) setRadio(b, b.dataset.busyOpt === busyMode);
-  for (const b of $("sg-think").querySelectorAll("[data-think-opt]")) setRadio(b, (b.dataset.thinkOpt === "show") === showThinking);
-  $("sg-fold").checked = foldActivity;
-  for (const k of Object.keys(APPEARANCE)) for (const b of $(`sg-${k}`).querySelectorAll(`[data-${k}-opt]`)) setRadio(b, b.getAttribute(`data-${k}-opt`) === appearance[k]);
-}
-radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
-for (const k of Object.keys(APPEARANCE)) radioGroup($(`sg-${k}`), (b) => setAppearance(k, b.getAttribute(`data-${k}-opt`)));
-$("sg-keys").onclick = () => bridgeCall("openKeys"); // (the shortcuts list: web/features/launcher, Stage 8.5h)
-radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
-radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
-$("sg-fold").onchange = () => setFoldActivity($("sg-fold").checked);
-syncSettingsGeneral();
-
-// (settings > general > about: React since Stage 8.1d, web/features/about)
 
 // -- settings > models: session titles (Stage 2.5r, src/titles.ts): by the first message (off) or written by the
 // session's model after its first answer (on), from GET /api/models (autoTitles). Saved on the server (POST
@@ -3240,50 +3126,7 @@ async function saveAutoTitles(on) {
 radioGroup($("sm-titles"), (b) => saveAutoTitles(b.dataset.titlesOpt === "on"));
 renderTitles();
 
-// Settings > General > Restart server (Stage 2.5g; shown when /api/me says supervised): POST /api/restart, then
-// /api/me until a new process (another boot id) answers, then a reload: a restart is mostly for changed server or
-// public/ files, so the page loads afresh rather than only reconnecting its streams. Gives up after 60 s. Only this tab
-// reloads: other tabs and devices just reconnect their streams (settings.restart.hint asks to reload them by hand).
-let restartMsg = null, restarting = false;
-function setRestartMsg(fn, kind) {
-  restartMsg = fn ? { fn, kind } : null;
-  msgLine($("sg-restart-msg"), fn, kind);
-}
-App.on("relocalize", () => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }, 170);
-$("sg-restart").addEventListener("click", async () => {
-  if (restarting) return;
-  const ok = await confirmDanger({
-    title: () => t("settings.restart.title"),
-    body: () => [["", t("settings.restart.confirm")]],
-    ok: () => t("settings.restart.button"),
-    cancel: () => t("ctx.cancel"),
-  });
-  if (!ok || restarting) return;
-  restarting = true;
-  $("sg-restart").disabled = true;
-  setRestartMsg(null);
-  const before = lastMe && lastMe.boot;
-  try {
-    await api("/api/restart", { method: "POST", body: "{}" });
-  } catch (err) {
-    restarting = false;
-    $("sg-restart").disabled = false;
-    if (!loggedOut(err)) setRestartMsg(() => t("settings.restart.error", { error: err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : err.message }), "error");
-    return;
-  }
-  setRestartMsg(() => t("settings.restart.waiting"), "");
-  const until = Date.now() + 60000;
-  while (Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 500));
-    const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-    if (r && r.status === 401) { location.reload(); return; } // (the new process wants a login)
-    const me = r && r.ok ? await r.json().catch(() => null) : null;
-    if (restartedServer(before, me)) { location.reload(); return; }
-  }
-  restarting = false;
-  $("sg-restart").disabled = false;
-  setRestartMsg(() => t("settings.restart.timeout"), "error");
-});
+// (Settings > General > Restart server: web/features/general since Stage 8.7g)
 
 // ---- scheduled messages: web/features/schedules (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet; React since Stage 8.2k)
 

@@ -28,6 +28,12 @@ export type UiState = {
    *  moves both to the composer's store. */
   busyMode: "steer" | "followUp";
   sendInterrupt: boolean;
+  /** (Stage 8.7g) Settings > General's choices, this browser's (app.js sets them: setTheme, setShowThinking,
+   *  setFoldActivity, setAppearance — store-backed [themePref] [showThinking] [foldActivity] [appearance]). */
+  themePref: string;
+  showThinking: boolean;
+  foldActivity: boolean;
+  appearance: Record<string, string>;
 };
 
 /**
@@ -103,7 +109,10 @@ export type SessionState = {
 export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState> };
 
 export const meInitial = (): MeState => ({ me: null });
-export const uiInitial = (): UiState => ({ page: "chat", settingsTab: "general", tabShown: 0, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false });
+export const uiInitial = (): UiState => ({
+  page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false,
+  themePref: "dark", showThinking: true, foldActivity: false, appearance: {},
+});
 export const listInitial = (): ListState => ({
   sessions: [], more: undefined, loaded: false, archived: [], archivedMore: undefined,
   projects: [], projectsLoaded: false, projectsUnreadable: false, projLists: {},

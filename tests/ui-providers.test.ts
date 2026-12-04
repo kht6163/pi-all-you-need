@@ -254,7 +254,7 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
     expect(flowPart).toMatch(/addEventListener\("pagehide", \(\) => \{ if \(flow && flow\.id && flow\.state === "running"\) cancelFlowId\(flow\.id, true\); \}\)/);
     expect(flowPart).toContain("keepalive: !!keepalive");
     expect(app).toContain("closeFlow(); // leaving the page cancels a running sign-in");
-    expect(app).toContain("if (pvBusy || pvModelBusy || flowActive()) return;");
+    expect(app).toContain("function settingsBusy() { return pvBusy || pvModelBusy || flowActive(); }"); // (no catching up then: web/features/settings asks)
     // DOM-only: no HTML parsing anywhere
     expect(app).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   });
@@ -297,41 +297,38 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     for (const gone of ["foot-model", "foot-meta"]) expect(html).not.toContain(gone);
     for (const gone of ["provider-btn", "theme-toggle", "lang-pick", "pv-close", "page-title", 'id="provider"', "view-provider"]) expect(html).not.toContain(gone);
     expect((html.match(/id="i-settings"/g) ?? []).length).toBe(1);
-    const st = html.slice(html.indexOf('<div id="settings"'));
+    // (Stage 8.7g, D426) the dialog, its tablist and a section per tab are drawn by React (web/features/settings,
+    // tests/web-settings.test.tsx); index.html keeps the empty host and the vanilla tabs' panes in #st-vanilla
+    expect(html).toContain('<div id="settings" class="settings" hidden></div>');
     expect(html.indexOf('<div id="settings"')).toBeGreaterThan(html.indexOf("</main>")); // a sibling of .main (inert behind it)
-    expect(st).toContain('role="dialog" aria-modal="true" aria-labelledby="st-title"');
-    expect(st).toContain('role="tablist"');
-    for (const tab of UI.SETTINGS_TABS) {
-      expect(st).toContain(`id="st-tab-${tab}" class="st-tab" type="button" role="tab" data-tab="${tab}" aria-controls="st-${tab}"`);
-      expect(st).toContain(`<section id="st-${tab}" class="st-pane`);
-      expect(st).toContain(`role="tabpanel" aria-labelledby="st-tab-${tab}"`);
-    }
-    // the providers sheet moved as a whole (the CLIProxyAPI card before the built-in list), language, theme and busy mode in general
+    const frame = readFileSync(join(ROOT, "web", "features", "settings", "Frame.tsx"), "utf8");
+    for (const s of ['role="dialog" aria-modal="true" aria-labelledby="st-title"', 'role="tablist"', 'role="tab" data-tab={x} aria-controls={`st-${x}`}', 'role="tabpanel" aria-labelledby={`st-tab-${tab}`}']) expect([s, frame.includes(s)]).toEqual([s, true]);
+    const st = html.slice(html.indexOf('<div id="st-vanilla" hidden>'));
+    // the providers sheet moved as a whole (the CLIProxyAPI card before the built-in list)
     const prov = st.slice(st.indexOf('id="st-providers"'), st.indexOf('id="st-models"'));
     for (const id of ["prov-q", "prov-check", "pv-card", "pv-form", "pv-key", "pv-models", "prov-list"]) expect(prov).toContain(`id="${id}"`);
     expect(prov.indexOf('id="pv-card"')).toBeLessThan(prov.indexOf('id="prov-list"'));
-    const models = st.slice(st.indexOf('id="st-models"'), st.indexOf('id="st-general"'));
+    const models = st.slice(st.indexOf('id="st-models"'));
     for (const id of ["sm-list", "sm-think", "sm-q", "sm-lock"]) expect(models).toContain(`id="${id}"`);
-    const general = st.slice(st.indexOf('id="st-general"'));
-    expect(general).toContain('id="lang-select"');
-    for (const v of ["light", "dark", "system"]) expect(general).toContain(`data-theme-opt="${v}"`);
-    for (const v of ["steer", "followUp"]) expect(general).toContain(`data-busy-opt="${v}"`);
-    expect((html.match(/class="input lang-select"|class="lang-select"/g) ?? []).length).toBe(2); // login card + settings
+    expect(html).not.toContain('id="st-general"'); // (language, theme and busy mode: web/features/general, tests/web-general.test.tsx)
+    expect((html.match(/class="input lang-select"|class="lang-select"/g) ?? []).length).toBe(1); // the login card's (Settings > General's: React)
   });
   test("app.js: push on open, replace on tab switch, #provider redirect, Esc / Back close, focus in and back, inert behind", () => {
+    // (Stage 8.7g, D426) the dialog's moves: web/features/settings/frame.ts (behaviour: tests/web-settings.test.tsx)
+    const frame = readFileSync(join(ROOT, "web", "features", "settings", "frame.ts"), "utf8");
     // pushed (or taking over a layer entry just left, Stage 2.5t tests/ui-back.test.ts), the depth under it recorded
-    expect(app).toContain("const entry = { piaynSettings: 1, piaynLayers: n };");
-    expect(app).toContain('else history.pushState(entry, "", `#settings/${tab}`);');
-    const sel = app.slice(app.indexOf("function selectTab"), app.indexOf("function hideSettings"));
+    expect(frame).toContain("const entry = { piaynSettings: 1, piaynLayers: n };");
+    expect(frame).toContain('else history.pushState(entry, "", `#settings/${tab}`);');
+    const sel = fnBody(frame, "selectTab");
     expect(sel).toContain("syncHash();"); // (a replace, once the back stack is idle: tests/ui-back.test.ts)
     expect(sel).not.toContain("pushState");
     expect(app).toContain("if (tab) { showSettings(tab); return; }");
-    expect(app).toContain('if (history.state && history.state.piaynSettings) { history.back(); return; }');
-    expect(app).toMatch(/if \(e\.key !== "Escape" \|\| page !== "settings" \|\| e\.defaultPrevented/);
-    expect(app).toContain("settingsOpener = a && a !== document.body ? a : null;");
+    expect(frame).toContain('if (history.state && history.state.piaynSettings) { history.back(); return; }');
+    expect(frame).toMatch(/if \(e\.key !== "Escape" \|\| ui\(\)\.getState\(\)\.page !== "settings" \|\| e\.defaultPrevented/);
+    expect(frame).toContain("opener = a && a !== document.body ? a : null;");
     // Esc is kept only by a filled search box; the CLIProxyAPI address (always filled), the key and a sign-in answer
     // fall through to cancel the sign-in / close settings
-    const esc = app.slice(app.indexOf('if (e.key !== "Escape" || page !== "settings"'), app.indexOf("closeSettings();\n});"));
+    const esc = fnBody(frame, "onEscape");
     expect(esc).toContain('if (a && a.tagName === "INPUT" && a.type === "search" && a.value) return;');
     expect(esc).not.toContain('a.tagName === "TEXTAREA"');
     // a login after a 401 refreshes /api/me (footer model, gear target) and puts focus back into an open settings view

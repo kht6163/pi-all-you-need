@@ -1,20 +1,20 @@
-// A custom single-choice listbox (Stage 3.7h; React since Stage 8.2c) styled like the model chip / .menu (user rule
-// 2026-10-22: no native select), the same markup as app.d/mcp-listbox.js mcpSelect (which the vanilla fragments keep):
+// A custom single-choice listbox (Stage 3.7h; React since Stage 8.2c; shared web/ui since Stage 8.7g, when the vanilla
+// app.d/mcp-listbox.js mcpSelect went) styled like the model chip / .menu (user rule 2026-10-22: no native select):
 // the trigger (icon, value, muted hint, chevron; aria-haspopup=listbox) opens a .menu of role=option rows, the chosen
 // one accent-soft with a check; arrows, Home / End move, Enter / Space pick, Esc and Tab close, the focus goes back to
 // the trigger. It stands on the back stack as "mcp-listbox" while open (Back closes it) and closes on a pointerdown
-// outside and on the occasions app.d/mcp-listbox.js's overlay registration names (login, hashchange, another overlay,
-// settings closed or opened: that overlay's close calls bridgeCall("mcpListboxClose")).
+// outside and on the occasions the "mcp-listbox" overlay names (login, hashchange, another overlay, settings closed or
+// opened: web/features/settings/index.ts registers it; its close calls listboxCloser.f).
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
-import { useLayer } from "../../core/layers.ts";
-import { Icon } from "../../ui/controls.tsx";
-import { listboxCloser } from "./store.ts";
+import { legacy, pageLib } from "../core/globals.ts";
+import { useLayer } from "../core/layers.ts";
+import { Icon } from "./controls.tsx";
+import { listboxCloser } from "./listbox-closer.ts";
 
 export type Option = { value?: string; label?: string; hint?: string; icon?: string; caption?: string; sep?: boolean };
 
-// (the open one's close, one at a time: app.d/mcp-listbox.js's overlay — closeOn login, hashchange, open:overlay,
-// settings, open:settings — calls it through index.ts's provide("mcpListboxClose"))
+// (the open one's close, one at a time: the "mcp-listbox" overlay — closeOn login, hashchange, open:overlay, settings,
+// open:settings — calls it)
 const holder = listboxCloser;
 
 export function Listbox({ uiKey, label, name, options, value, onPick, disabled, wide }: {

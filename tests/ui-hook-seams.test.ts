@@ -36,50 +36,5 @@ describe("the hook list (Stage 3.4b)", () => {
 
 // (Stage 8.5g) deleteConfirm: removeSession is web/features/menus/actions.ts', its tests moved to tests/web-menus.test.tsx
 
-describe("settingsTab", () => {
-  // selectTab and catchUp over stubs that record the calls in order
-  function setup(over: Record<string, unknown> = {}) {
-    const App = makeApp(), calls: string[] = [];
-    App.on("settingsTab", (tab: string) => calls.push(`hook:${tab}`), 10);
-    const node = () => ({ setAttribute: () => {}, focus: () => {}, hidden: false });
-    const env = {
-      App, $: () => node(), stTabs: () => [], mobile: { matches: false }, pvBusy: false, pvModelBusy: false, flowActive: () => false, page: "settings",
-      loadProvider: () => calls.push("providers"), loadSettingsModels: () => calls.push("models"),
-      settingsPanes: new Map([["sample", () => calls.push("sample-pane")]]), syncSettingsGeneral: () => calls.push("general"), bridgeTab: (tab: string) => calls.push(`bridge:${tab}`),
-      syncHash: () => calls.push("hash"), refreshMe: () => { calls.push("me"); return Promise.resolve(); },
-      ...over,
-    };
-    const fns = load(["selectTab", "catchUp"], env, "{ selectTab, catchUp, tab: (x) => { settingsTab = x; } }", "let settingsTab = null;");
-    return { calls, ...fns };
-  }
-
-  test("selectTab: emits (tab) once after the tab's own load and the React stores' showing, before the URL names it; every tab, built-in or a feature's", () => {
-    for (const [tab, load] of [["models", "models"], ["providers", "providers"], ["sample", "sample-pane"], ["general", "general"]]) {
-      const { calls, selectTab } = setup();
-      selectTab(tab, false);
-      expect(calls).toEqual([load, `bridge:${tab}`, `hook:${tab}`, "hash"]);
-    }
-    // (Stage 8.2a, D417) a React tab (web/core/settings.tsx) has no vanilla load: only the showing
-    const { calls, selectTab } = setup();
-    selectTab("lsp", false);
-    expect(calls).toEqual(["bridge:lsp", "hook:lsp", "hash"]);
-    const p2 = setup(); // (Stage 8.5k) Settings > Projects too
-    p2.selectTab("projects", false);
-    expect(p2.calls).toEqual(["bridge:projects", "hook:projects", "hash"]);
-  });
-
-  test("catchUp: emits (the open tab) after its reload only while settings is open; never under a running sign-in", () => {
-    const open = setup();
-    open.tab("models");
-    open.catchUp();
-    expect(open.calls).toEqual(["models", "bridge:models", "hook:models"]); // (Stage 8.2a) a React tab loads again on its showing
-    const chat = setup({ page: "chat" });
-    chat.tab("models");
-    chat.catchUp();
-    expect(chat.calls).toEqual(["me"]);
-    const busy = setup({ pvBusy: true });
-    busy.tab("models");
-    busy.catchUp();
-    expect(busy.calls).toEqual([]);
-  });
-});
+// (settingsTab: selectTab and catchUp are web/features/settings/frame.ts's since Stage 8.7g, D426 — the hook's order
+// after the tab's own load and before the URL, never under a running sign-in: tests/web-settings.test.tsx)

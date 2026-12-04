@@ -4,6 +4,7 @@
 // index.html with the home-screen metas.
 // Run: bun test tests/ui-back.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { appSource, fnBody, htmlSource, loadLib, missingFrom, overlayNames } from "./helpers/source.ts";
@@ -245,28 +246,30 @@ describe("app.js wiring", () => {
   });
 
   test("settings stays a route: its entry carries the depth under it and takes over a layer entry just left", () => {
-    const f = fnBody(app, "openSettings");
-    expect(f).toContain('App.closeOverlays("open:settings");');
-    expect(missingFrom(overlayNames(app, "open:settings"), ["drawer", "session-menu", "model-menu"])).toEqual([]); // (Stage 3.0s; 8.5g: "session-menu" is web/features/menus')
-    expect(f).toContain("reuse = !!(st && st.piaynLayers > n) && backStack.idle();");
+    // (Stage 8.7g, D426) the dialog's moves are web/features/settings/frame.ts (behaviour: tests/web-settings.test.tsx)
+    const frame = readFileSync(join(ROOT, "web", "features", "settings", "frame.ts"), "utf8");
+    const f = fnBody(frame, "openSettings");
+    expect(f).toContain('call("closeOverlays", "open:settings");');
+    expect(missingFrom(overlayNames(app, "open:settings"), ["drawer", "model-menu"])).toEqual([]); // (Stage 3.0s; 8.5g: "session-menu" is web/features/menus')
+    expect(f).toContain("reuse = !!(st && st.piaynLayers > n) && (!stack || stack.idle());");
     // the session route is written once our own go(-n) has landed (not onto the layer entry being left)
-    expect(fnBody(app, "syncHash")).toMatch(/backStack\.whenIdle\(\(\) => \{\n    const want = [^\n]*\n    if \(location\.hash !== want\) history\.replaceState\(history\.state, /);
+    const hash = fnBody(frame, "syncHash");
+    expect(hash).toContain("if (location.hash !== want) history.replaceState(history.state, ");
+    expect(hash).toContain("if (stack?.whenIdle) stack.whenIdle(run); else run();");
     expect(f).toContain("const entry = { piaynSettings: 1, piaynLayers: n };");
     expect(f).toMatch(/if \(reuse\) history\.replaceState\(entry, "", `#settings\/\$\{tab\}`\); else history\.pushState\(entry, "", `#settings\/\$\{tab\}`\);/);
-    expect(fnBody(app, "closeSettings")).toContain("if (history.state && history.state.piaynSettings) { history.back(); return; }");
+    expect(fnBody(frame, "closeSettings")).toContain("if (history.state && history.state.piaynSettings) { history.back(); return; }");
     // route rewrites keep the entry's state (its depth), never null
     expect(app).not.toMatch(/replaceState\(null, "", location\.pathname/);
     expect(app).toContain("else if (r === \"missing\" && current) syncHash(); // no such session");
     // every route write after the load goes through syncHash (whenIdle) or openSettings (pushed only while idle): one
     // made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
-    expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(6); // the stack's push and replace, syncHash, openSettings (2), the load's
-    expect(fnBody(app, "selectTab")).toContain("syncHash();");
+    expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // the stack's push and replace, the load's
+    expect(frame.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // syncHash, openSettings (2)
+    expect(fnBody(frame, "selectTab")).toContain("syncHash();");
     expect(fnBody(app, "refreshSessions")).not.toContain("history.");
-    // New session (the drawer's or the top bar's): the drawer closes in the same task as openSession, after the await,
-    // so its entry stays as the new session's and Back returns to the one before (as a row tap)
-    // (newSession: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
-    expect(f.indexOf("if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf('App.closeOverlays("open:settings");'));
-    expect(f.indexOf('App.closeOverlays("open:settings");')).toBeLessThan(f.indexOf("const st = history.state"));
+    expect(f.indexOf("if (stack && !stack.idle()) { stack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf('call("closeOverlays", "open:settings");'));
+    expect(f.indexOf('call("closeOverlays", "open:settings");')).toBeLessThan(f.indexOf("const st = history.state"));
     // the hashchange handler still closes the picker first (Stage 3.0s: its occasion, tests/ui-overlays.test.ts; the
     // viewer's and the Changes view's registrations are React's since Stage 8.3d / 8.3e: tests/web-viewer.test.tsx,
     // tests/web-changes.test.tsx)

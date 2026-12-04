@@ -5,7 +5,7 @@
 // and its store. The Usage dialog, the chip and the switch stay app.d/spend.js's (tests/ui-spend.test.ts).
 // Run: bun test tests/web-spend.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
-import { appSource, cssSource, htmlSource, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -248,6 +248,7 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
     document.body.append(section);
     try {
       await act(async () => { await import("../web/features/spend/index.ts"); });
+      await W.mountPane("spend");
       const provided = B.install().provided as any;
       expect([section.childElementCount, typeof provided.spendTabReload, provided.spendPrices()]).toEqual([0, "function", null]);
       showTab();
@@ -258,7 +259,7 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
 
   test("the page: the empty pane, the tab's code gone from app.d/spend.js (which lends the switch and reloads it), the CSS", () => {
     const html = htmlSource(), app = appSource(), frag = publicSource("app.d/spend.js");
-    expect(html).toContain('<section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden></section>');
+    expect(html).not.toContain('id="st-spend"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     for (const gone of ["renderSpendTab", "loadSpend(", "spendLimitsCard", "spendPricesCard", "postSpendSettings", "sspDailyDraft", "spendTeamsNode", 'id="ssp-body"']) expect([gone, app.includes(gone) || html.includes(gone)]).toEqual([gone, false]);
     expect(frag).toContain('Object.defineProperty(window.PiaynBridge.legacy, "spendOn", { get: () => spendOn, set: (v) => { spendOn = v; }, enumerable: true });');
     expect(frag).toContain('bridgeCall("spendTabReload", true, false);');

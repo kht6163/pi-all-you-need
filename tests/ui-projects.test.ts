@@ -125,14 +125,13 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(seg).toContain('role="radiogroup"');
     // (its four radios - recent, projects, priority, archived - are React since Stage 8.5d: tests/web-sidebar.test.tsx)
     expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["priority", "priority.tab"], ["archived", "sidebar.archived"]];');
-    for (const id of ["new", "new-pick", "proj-chip", "proj-chip-name", "picker", "st-tab-projects", "st-projects"]) expect(html).toContain(`id="${id}"`);
+    for (const id of ["new", "new-pick", "proj-chip", "proj-chip-name", "picker"]) expect(html).toContain(`id="${id}"`); // (the settings tab and pane: the React dialog's since Stage 8.7g)
     expect(html.indexOf('id="proj-chip"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
     // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
     for (const sym of ["i-folder", "i-folder-plus", "i-home", "i-hard-drive", "i-corner-left-up", "i-link"]) expect((html.match(new RegExp(`id="${sym}"`, "g")) ?? []).length).toBe(1);
-    // the tab order of settings follows SETTINGS_TABS
-    const order = [...html.matchAll(/id="st-tab-([\w-]+)"/g)].map((m) => m[1]); // (a tab id may have a hyphen: Stage 3.3c)
-    expect(order).toEqual(UI.SETTINGS_TABS);
+    // (the tab order of settings follows SETTINGS_TABS: the React dialog draws one tab per name since Stage 8.7g,
+    // tests/web-settings.test.tsx)
     expect(html).not.toMatch(/\sstyle="/); // CSP style-src 'self': no inline style attributes
   });
   test("app.js: colors as data-color (never an inline style), POST /api/sessions names the project, picker consumes its Esc", () => {

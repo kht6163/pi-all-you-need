@@ -103,7 +103,7 @@ window.__piayn = Object.freeze({
   get dcSignedOut() { return DC.signedOut; },
   get dcTimers() { return DC.timers; },
   // app.d/extensions.js
-  get extSwitchesLoad() { return extSwitchesLoad; },
+  get extSwitchesLoad() { const f = window.PiaynBridge.provided && window.PiaynBridge.provided.extSwitchesLoad; return f ? f() : null; }, // (web/features/extensions/shared.ts since Stage 8.7g)
   get openExtension() { return openExtension; },
   // the Files tile (React since Stage 8.3f, web/features/files; the names: app.d/file-paths.js)
   get closeFiles() { return closeFiles; },

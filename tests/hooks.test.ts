@@ -100,7 +100,7 @@ describe("app.js registrations", () => {
       "syncComposer",
       '() => { if (!provider) return; const shown = pvErrorMsg; pvSig = ""; renderProvider(); if (!pvBusy) showPvError(shown); }',
       "relocalizeProviders",
-      "() => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }",
+      // (the restart card's line: web/features/general since Stage 8.7g, drawn in the language shown)
       "renderConfirm",
       "renderCtxDialog",
       "() => { if (mention) renderMention(fileLists.get(mention.sid)); }",

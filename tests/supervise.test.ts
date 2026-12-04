@@ -418,16 +418,15 @@ describe("Settings > General > Restart server", () => {
     expect(withLocale("ko", () => I18N.t("settings.restart.hintService"))).toContain("감독 프로세스까지");
   });
 
-  test("index.html / app.js: a hidden card shown from /api/me supervised; POST /api/restart, then a reload", () => {
-    const html = htmlSource();
-    const app = appSource();
-    expect(html).toMatch(/<section id="sg-restart-card"[^>]* hidden>/);
-    expect(html).toContain('id="sg-restart"');
-    expect(app).toContain('$("sg-restart-card").hidden = !me.supervised');
+  test("Settings > General's card (React since Stage 8.7g, web/features/general): hidden unless /api/me says supervised; POST /api/restart, then a reload", () => {
+    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
+    // (behaviour: tests/web-general.test.tsx)
+    expect(pane).toContain('<section id="sg-restart-card" className="card st-card" aria-labelledby="sg-restart-h" hidden={!me?.supervised}>');
+    expect(pane).toContain('<button id="sg-restart" className="btn btn-outline" type="button" disabled={busy}');
     // (Stage 6.7e) the text as /api/me's service says: the whole service's restart, or the server's
-    expect(html).toContain('<p id="sg-restart-hint" class="field-hint" data-i18n="settings.restart.hint"></p>');
-    expect(app).toContain('const restartHint = me.service ? "settings.restart.hintService" : "settings.restart.hint";');
-    expect(app).toContain('api("/api/restart", { method: "POST"');
-    expect(app).toMatch(/restartedServer\(before, me\)\) \{ location\.reload\(\)/);
+    expect(pane).toContain('const hint = me?.service ? "settings.restart.hintService" : "settings.restart.hint";');
+    expect(pane).toContain('await api("/api/restart", { method: "POST", body: "{}" });');
+    expect(pane).toContain("if (pageLib().restartedServer(before, next)) { location.reload(); return; }");
+    expect(htmlSource()).not.toContain('id="sg-restart-card"');
   });
 });

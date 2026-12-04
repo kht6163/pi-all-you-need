@@ -1,0 +1,259 @@
+// The settings dialog as React (Stage 8.7g, D426): web/features/settings — Frame.tsx (the backdrop, the panel, a tab
+// per lib SETTINGS_TABS name, a section per tab with its pane; the vanilla providers and models panes moved in from
+// index.html's #st-vanilla) and frame.ts (open with a history entry, select, close, Esc, catching up, the hash) in
+// happy-dom with a fake vanilla side. Replaces tests/ui-hook-seams.test.ts's "settingsTab" (selectTab / catchUp over app.js
+// stubs), tests/ui-extensions.test.ts's phone tab bar and index.html checks, and the settings source checks of
+// tests/ui-providers.test.ts / ui-back.test.ts that read app.js (those now read frame.ts). The e2e (tests/e2e.test.ts,
+// about-card, agent-models-tab, ext-switches, lang-load) open it in Chrome. Run: bun test tests/web-settings.test.tsx
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { between, cssSource, htmlSource, missingFrom } from "./helpers/source.ts";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, render } = W;
+const F = await import("../web/features/settings/frame.ts");
+const { SettingsFrame } = await import("../web/features/settings/Frame.tsx");
+const { settingsPane, settingsPaneNow, resetPanes } = await import("../web/core/settings.tsx");
+const { stores } = await import("../web/core/store.ts");
+const L = (globalThis as any).PiaynLib;
+const g = globalThis as any;
+
+/** The page's vanilla side the dialog asks (app.d/bridge.js legacy), each call recorded in order. */
+function vanilla(o: { busy?: boolean; escape?: boolean; focusBack?: boolean; layers?: number; idle?: boolean } = {}) {
+  const calls: string[] = [];
+  const later: (() => void)[] = [];
+  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+    closeOverlays: (x: string) => calls.push(`overlays:${x}`), hideEscHint: () => calls.push("escHint"), setDrawer: (on: boolean) => calls.push(`drawer:${on}`),
+    syncInert: () => calls.push("inert"), settingsLoad: (tab: string) => calls.push(`load:${tab}`), settingsHidden: () => calls.push("hidden"),
+    settingsBusy: () => !!o.busy, settingsEscape: () => { calls.push("escape"); return !!o.escape; }, refreshMe: () => calls.push("me"),
+    focusBack: (n: Element | null) => { calls.push(`focusBack:${n ? (n as HTMLElement).id : ""}`); return !!o.focusBack; },
+    emit: (name: string, ...a: unknown[]) => calls.push(`emit:${name}:${a.join(",")}`),
+    backStack: { size: () => o.layers ?? 0, idle: () => o.idle ?? true, whenIdle: (f: () => void) => { if (o.idle === false) later.push(f); else f(); } },
+  } };
+  return { calls, later };
+}
+/** The page around the dialog: its host, the gear, the vanilla panes' holder (providers and models), the composer. */
+function page() {
+  document.body.innerHTML = `<button id="settings-btn" aria-expanded="false"></button><button id="menu"></button><textarea id="text"></textarea>
+    <div id="settings" class="settings" hidden></div>
+    <div id="st-vanilla" hidden><section id="st-providers" class="st-pane provider" role="tabpanel" aria-labelledby="st-tab-providers" tabindex="-1"><input id="pv-q" type="search"></section>
+    <section id="st-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-models" tabindex="-1" hidden><p id="sm-lock"></p></section></div>`;
+  return render(<SettingsFrame />, { container: document.getElementById("settings")! });
+}
+const tab = (t: string) => document.getElementById(`st-tab-${t}`) as HTMLButtonElement;
+const pane = (t: string) => document.getElementById(`st-${t}`) as HTMLElement;
+
+beforeEach(() => { history.replaceState(null, "", "/"); });
+afterEach(() => { delete g.PiaynBridge; document.body.innerHTML = ""; });
+
+describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
+  test("the dialog: its head, a tab per SETTINGS_TABS name (ids, roles, icons, texts, the badge), a section per tab; the vanilla panes moved in", () => {
+    vanilla();
+    page();
+    const panel = document.querySelector("#settings > .st-panel")!;
+    expect([document.querySelector("#settings > .st-backdrop")!.id, panel.getAttribute("role"), panel.getAttribute("aria-modal"), panel.getAttribute("aria-labelledby")]).toEqual(["st-backdrop", "dialog", "true", "st-title"]);
+    expect([document.getElementById("st-title")!.textContent, document.getElementById("st-close")!.getAttribute("aria-label")]).toEqual([W.I18N.t("settings.title"), W.I18N.t("settings.close")]);
+    const list = document.getElementById("st-tabs")!;
+    expect([list.getAttribute("role"), list.getAttribute("aria-label")]).toEqual(["tablist", W.I18N.t("settings.tabs")]);
+    const tabs = [...list.querySelectorAll('[role="tab"]')] as HTMLElement[];
+    expect(tabs.map((b) => b.dataset.tab)).toEqual([...L.SETTINGS_TABS]);
+    expect(missingFrom(L.SETTINGS_TABS, ["providers", "models", "agent-models", "agent-defs", "projects", "extensions", "lsp", "mcp", "memory", "spend", "ssh", "webhooks", "general"])).toEqual([]);
+    for (const b of tabs) {
+      const t = b.dataset.tab!;
+      expect([t, b.id, b.className, b.getAttribute("aria-controls"), b.getAttribute("aria-selected"), b.tabIndex, b.querySelector("span")!.textContent])
+        .toEqual([t, `st-tab-${t}`, "st-tab", `st-${t}`, t === "providers" ? "true" : "false", t === "providers" ? 0 : -1, W.I18N.t(`settings.${t}`)]);
+    }
+    const icon = (t: string) => tab(t).querySelector("use")!.getAttribute("href");
+    expect(["providers", "models", "agent-models", "agent-defs", "projects", "extensions", "lsp", "mcp", "memory", "spend", "ssh", "webhooks", "general"].map(icon))
+      .toEqual(["#i-plug", "#i-box", "#i-users", "#i-sparkle", "#i-folder", "#i-puzzle", "#i-code", "#i-server", "#i-lightbulb", "#i-gauge", "#i-remote", "#i-link", "#i-settings"]);
+    // (Stage 3.8k) the Subagents & team tab: the count's badge (hidden from the name) and its words as the description
+    expect([tab("agent-models").getAttribute("aria-describedby"), tab("agent-models").querySelector("#sml-badge.st-badge")!.getAttribute("aria-hidden"), (document.getElementById("sml-badge") as HTMLElement).hidden, document.getElementById("sml-badge-sr")!.hidden]).toEqual(["sml-badge-sr", "true", true, true]);
+    // a section per tab; the vanilla ones are index.html's, moved in (a host-part, display: contents)
+    for (const t of L.SETTINGS_TABS) expect([t, pane(t).getAttribute("role"), pane(t).getAttribute("aria-labelledby"), pane(t).closest("#settings") !== null]).toEqual([t, "tabpanel", `st-tab-${t}`, true]);
+    expect([pane("providers").parentElement!.className, document.getElementById("st-vanilla")!.childElementCount, pane("providers").hidden, pane("models").hidden, pane("general").hidden]).toEqual(["host-part", 0, false, true, true]);
+    // index.html: the empty host and the holder; the gear outside it
+    const html = htmlSource();
+    expect(html).toContain('<div id="settings" class="settings" hidden></div>');
+    expect(html.indexOf('<div id="st-vanilla" hidden>')).toBeGreaterThan(html.indexOf('<div id="settings"'));
+    expect(html).not.toMatch(/id="st-tab-|id="st-general"|id="st-extensions"/);
+  });
+
+  test("openSettings: a history entry (or the layer entry just left), the layers closed, the dialog shown, the tab focused, loaded, announced, named", () => {
+    const { calls } = vanilla();
+    page();
+    act(() => F.openSettings("models"));
+    expect([history.state, location.hash, (document.getElementById("settings") as HTMLElement).hidden, document.getElementById("settings-btn")!.getAttribute("aria-expanded")]).toEqual([{ piaynSettings: 1, piaynLayers: 0 }, "#settings/models", false, "true"]);
+    expect(calls).toEqual(["overlays:open:settings", "overlays:settings", "escHint", "drawer:false", "load:models", "emit:settingsTab:models"]);
+    expect([document.activeElement, tab("models").getAttribute("aria-selected"), pane("models").hidden, pane("providers").hidden, stores().ui.getState().page]).toEqual([tab("models"), "true", false, true, "settings"]);
+    // open already: a tab switch replaces the hash (no entry), a React tab has no vanilla load
+    calls.length = 0;
+    act(() => F.openSettings("general"));
+    expect([calls, location.hash, history.state, document.activeElement]).toEqual([["emit:settingsTab:general"], "#settings/general", { piaynSettings: 1, piaynLayers: 0 }, tab("general")]);
+    // an unknown tab: the first
+    act(() => F.showSettings("nope"));
+    expect(stores().ui.getState().settingsTab).toBe("providers");
+  });
+
+  test("a layer entry just left is taken over; our own go(-n) under way: the open waits for it", () => {
+    const a = vanilla({ layers: 1 });
+    page();
+    history.replaceState({ piaynLayers: 2 }, "", "#5");
+    act(() => F.openSettings("general"));
+    expect(history.state).toEqual({ piaynSettings: 1, piaynLayers: 1 });
+    act(() => F.hideSettings());
+    const b = vanilla({ idle: false });
+    act(() => F.openSettings("general"));
+    expect([stores().ui.getState().page, b.calls]).toEqual(["chat", []]);
+    act(() => { (g.PiaynBridge.legacy.backStack as any).idle = () => true; b.later.shift()!(); });
+    expect(stores().ui.getState().page).toBe("settings");
+    void a;
+  });
+
+  test("the tablist: arrows of either orientation, Home and End move and select; the orientation follows the phone layout", () => {
+    vanilla();
+    page();
+    act(() => F.openSettings("providers"));
+    const key = (k: string) => act(() => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+    key("ArrowDown");
+    expect([document.activeElement, stores().ui.getState().settingsTab, location.hash]).toEqual([tab("models"), "models", "#settings/models"]);
+    key("ArrowRight");
+    expect(stores().ui.getState().settingsTab).toBe(L.SETTINGS_TABS[2]);
+    key("End");
+    expect([document.activeElement, stores().ui.getState().settingsTab]).toEqual([tab("general"), "general"]);
+    key("ArrowDown"); // (wraps)
+    expect(stores().ui.getState().settingsTab).toBe("providers");
+    key("Home");
+    key("ArrowLeft");
+    expect(stores().ui.getState().settingsTab).toBe("general");
+    // a click selects without moving the focus there first
+    act(() => tab("models").click());
+    expect([stores().ui.getState().settingsTab, pane("models").hidden]).toEqual(["models", false]);
+    expect(["vertical", "horizontal"]).toContain(document.getElementById("st-tabs")!.getAttribute("aria-orientation"));
+  });
+
+  test("closing: the focus back where it was opened from (else the composer, the menu button on a phone); the vanilla tab told; Back through our entry", () => {
+    const { calls } = vanilla({ focusBack: false });
+    page();
+    document.getElementById("settings-btn")!.focus();
+    act(() => F.openSettings("general"));
+    calls.length = 0;
+    act(() => F.hideSettings());
+    expect([calls, (document.getElementById("settings") as HTMLElement).hidden, document.getElementById("settings-btn")!.getAttribute("aria-expanded"), stores().ui.getState().page]).toEqual([["inert", "hidden", "focusBack:settings-btn"], true, "false", "chat"]);
+    expect(["text", "menu"]).toContain(document.activeElement!.id);
+    // closeSettings: our own entry goes back (hashchange then hides it); another entry: closed in place, the hash rewritten
+    act(() => F.openSettings("general"));
+    let backs = 0;
+    const back = history.back;
+    history.back = () => { backs++; };
+    try { act(() => F.closeSettings()); } finally { history.back = back; }
+    expect([backs, stores().ui.getState().page]).toEqual([1, "settings"]);
+    history.replaceState(null, "", "#settings/general");
+    stores().session.setState({ sid: "7" });
+    act(() => F.closeSettings());
+    expect([stores().ui.getState().page, location.hash]).toEqual(["chat", "#7"]);
+    // leaveSettings: closed, the hash names the open session
+    act(() => F.showSettings("general"));
+    act(() => F.leaveSettings());
+    expect([stores().ui.getState().page, location.hash]).toEqual(["chat", "#7"]);
+    // the close button and the backdrop
+    act(() => F.showSettings("general"));
+    act(() => document.getElementById("st-close")!.click());
+    expect(stores().ui.getState().page).toBe("chat");
+    act(() => F.showSettings("general"));
+    act(() => document.getElementById("st-backdrop")!.click());
+    expect(stores().ui.getState().page).toBe("chat");
+  });
+
+  test("Esc: closes settings; a filled search box keeps it; a running sign-in closes first; never during a composition or after a handled Esc", () => {
+    const v = vanilla();
+    page();
+    const esc = (o: KeyboardEventInit = {}) => { const e = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, ...o }); act(() => F.onEscape(e)); return e.defaultPrevented; };
+    expect(esc()).toBe(false); // (settings shut: nothing)
+    act(() => F.showSettings("providers"));
+    const q = document.getElementById("pv-q") as HTMLInputElement;
+    q.value = "x";
+    q.focus();
+    expect([esc(), stores().ui.getState().page]).toEqual([false, "settings"]);
+    q.value = "";
+    expect([esc({ isComposing: true }), stores().ui.getState().page]).toEqual([false, "settings"]);
+    g.PiaynBridge.legacy.settingsEscape = () => { v.calls.push("escape"); return true; };
+    expect([esc(), stores().ui.getState().page, v.calls.at(-1)]).toEqual([true, "settings", "escape"]);
+    g.PiaynBridge.legacy.settingsEscape = () => false;
+    expect([esc(), stores().ui.getState().page]).toEqual([true, "chat"]);
+  });
+
+  test("catchUp (back to this tab): /api/me with settings shut; the open tab loads again and is announced; never under a save or sign-in", () => {
+    const chat = vanilla();
+    page();
+    act(() => F.catchUp());
+    expect(chat.calls).toEqual(["me"]);
+    act(() => F.showSettings("models"));
+    chat.calls.length = 0;
+    const shown = stores().ui.getState().tabShown;
+    act(() => F.catchUp());
+    expect([chat.calls, stores().ui.getState().tabShown]).toEqual([["load:models", "emit:settingsTab:models"], shown + 1]);
+    act(() => F.selectTab("lsp", false));
+    chat.calls.length = 0;
+    act(() => F.catchUp());
+    expect(chat.calls).toEqual(["me", "emit:settingsTab:lsp"]); // (a React tab loads on its showing: usePaneShown)
+    const busy = vanilla({ busy: true });
+    act(() => F.catchUp());
+    expect(busy.calls).toEqual([]);
+  });
+
+  test("panes: a lazy one drawn the first time its tab shows (kept after), an eager one from the start", async () => {
+    vanilla();
+    let loads = 0;
+    resetPanes();
+    try {
+      settingsPane("lsp", () => { loads++; return Promise.resolve({ default: () => <p id="lazy-pane">lazy</p> }); });
+      settingsPaneNow("general", () => <p id="eager-pane">eager</p>);
+      page();
+      expect([document.getElementById("eager-pane") !== null, document.getElementById("lazy-pane"), loads]).toEqual([true, null, 0]);
+      // the tab chosen while settings is shut: still nothing
+      act(() => stores().ui.setState({ settingsTab: "lsp" }));
+      await act(async () => {});
+      expect(document.getElementById("lazy-pane")).toBeNull();
+      act(() => F.showSettings("lsp"));
+      await act(async () => {});
+      expect([document.getElementById("lazy-pane")!.textContent, loads]).toEqual(["lazy", 1]);
+      act(() => F.selectTab("general", false));
+      expect([document.getElementById("lazy-pane") !== null, pane("lsp").hidden]).toEqual([true, true]);
+    } finally { resetPanes(); }
+  });
+
+  test("the feature: the dialog in #settings, the names app.js calls, catching up and Esc on the window, the shared listbox's overlay", async () => {
+    const regs: [string, Record<string, number>][] = [];
+    vanilla();
+    g.PiaynBridge.legacy.overlay = (n: string, o: { closeOn: Record<string, number> }) => regs.push([n, o.closeOn]);
+    document.body.innerHTML = '<div id="settings" class="settings" hidden></div>';
+    const B = await import("../web/core/bridge.ts");
+    B.resetBridge();
+    try {
+      await act(async () => { await import("../web/features/settings/index.ts"); });
+      const p = B.install().provided as Record<string, unknown>;
+      expect(["openSettings", "showSettings", "selectTab", "hideSettings", "closeSettings", "leaveSettings", "syncHash", "catchUp"].map((n) => p[n])).toEqual([F.openSettings, F.showSettings, F.selectTab, F.hideSettings, F.closeSettings, F.leaveSettings, F.syncHash, F.catchUp]);
+      expect([B.install().islands(), regs, document.querySelector("#settings > .st-panel #st-tabs") !== null]).toEqual([["settings"], [["mcp-listbox", { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 }]], true]);
+    } finally { act(() => B.resetBridge()); }
+    // app.js keeps one-line adapters for its callers
+    const app = readFileSync(join(ROOT, "public", "app.js"), "utf8");
+    for (const n of ["showSettings", "hideSettings", "syncHash", "openSettings", "closeSettings", "leaveSettings"]) expect([n, new RegExp(`^function ${n}\\([^)]*\\) \\{ bridgeCall\\("${n}"`, "m").test(app)]).toEqual([n, true]);
+    for (const gone of ["App.settingsPane", "settingsPanes", "settingsOpener", "stTabs", "function catchUp", "function syncSettingsGeneral"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
+    expect(between(app, "function settingsLoad(tab) {")).toContain('if (tab === "providers") loadProvider();\n  else if (tab === "models") loadSettingsModels();');
+  });
+
+  test("the phone's tab bar (Stage 3.7k): scrolls on its own below 600px; the chosen tab kept in view (CSS kept)", () => {
+    const css = cssSource();
+    const phone = between(css, "@media (max-width: 599px){\n  .st-tabs{", "}\n}");
+    for (const r of [".st-tabs{ overflow-x:auto;", ".st-tab{ flex:0 0 auto; }", ".st-tab:not([aria-selected=true]){ min-width:40px;"]) expect([r, phone.includes(r)]).toEqual([r, true]);
+    expect(css).toContain(".st-tab:not([aria-selected=true]){ min-width:44px; }");
+    const frame = readFileSync(join(ROOT, "web", "features", "settings", "Frame.tsx"), "utf8");
+    // a new tab only (catchUp announces the same one again: a bar a person scrolled stays), only when the bar overflows
+    expect(frame).toContain("if (!box || !box.clientWidth || tab === seen.current) return;");
+    expect(frame).toContain("box.scrollWidth > box.clientWidth");
+    expect(frame).toContain("for (const n of [box, ...box.querySelectorAll('[role=\"tab\"]')]) ro.observe(n);");
+  });
+});

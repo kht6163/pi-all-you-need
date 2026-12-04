@@ -196,7 +196,7 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
     expect([document.getElementById("sample-pane") !== null, loads]).toEqual([true, 1]); // kept (its state too), fetched once
   });
 
-  test("the feature registers island settings:lsp and mounts it into the page's #st-lsp", async () => {
+  test("the feature registers its pane (Stage 8.7g: the settings dialog draws it in #st-lsp)", async () => {
     resetBridge();
     vanilla();
     W.fakeApi({ "/api/lsp": { enabled: true, servers: [] } });
@@ -205,17 +205,18 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
     document.body.append(section);
     try {
       await act(async () => { await import("../web/features/lsp/index.ts"); });
+      await W.mountPane("lsp");
       expect(section.innerHTML).toBe("");
       showTab("lsp");
       await waitFor(() => expect(section.querySelector("#slsp-list")?.textContent).toBe(W.I18N.t("lsp.empty")));
-      const { install } = await import("../web/core/bridge.ts");
-      expect(install().islands()).toContain("settings:lsp");
+      const { paneOf } = await import("../web/core/settings.tsx");
+      expect(typeof paneOf("lsp")).toBe("object"); // (lazy)
     } finally { act(() => resetBridge()); section.remove(); delete (globalThis as any).PiaynBridge; }
   });
 
   test("the page: index.html keeps an empty panel; no vanilla fragment; app.js lends projects and notice; texts", () => {
     const html = htmlSource(), app = appSource();
-    expect(html).toContain('<section id="st-lsp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-lsp" tabindex="-1" hidden></section>');
+    expect(html).not.toContain('id="st-lsp"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect(existsSync(join(ROOT, "public", "app.d", "lsp.js"))).toBe(false);
     for (const gone of ["slsp-", "loadLsp", 'settingsPane("lsp"']) expect([gone, app.includes(gone)]).toEqual([gone, false]);
     expect(app).toContain("api, backStack, on: App.on, projects: () => projects, notice,"); // (Stage 8.2d: more lent after them)

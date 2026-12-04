@@ -1,0 +1,176 @@
+// Settings > General (Stage 2.4; React since Stage 8.7g, D426: was index.html's #st-general markup and app.js's
+// syncSettingsGeneral, radioGroup wiring and restart). The ids, classes, data-*-opt, ARIA and texts it had: the language
+// (a native select, as the login card's), the theme, the appearance (text size, width, density) with the shortcuts
+// list's button, the thinking (shown or hidden, keep activity folded), the busy-input mode, the server's restart (only
+// under `serve --supervise`) and About. Each row of choices is a role="radio" group: arrows, Home and End move and
+// choose, Space / Enter / a click choose. The choices are this browser's: app.js applies and stores them (setTheme,
+// setAppearance, setShowThinking, setFoldActivity, setBusyMode) and the ui store holds them.
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { api } from "../../core/api.ts";
+import { i18nApi, legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { useLocale, useT } from "../../core/i18n.ts";
+import { stores, useStore } from "../../core/store.ts";
+import { Icon, MsgLine } from "../../ui/controls.tsx";
+import { AboutCard } from "../about/AboutCard.tsx";
+
+type T = ReturnType<typeof useT>;
+const L = () => legacy() as Record<string, any>;
+const call = (name: string, ...a: unknown[]): any => { const f = L()[name]; return typeof f === "function" ? f(...a) : undefined; };
+
+/** A role="radio" row (app.js radioGroup + setRadio): `attr` is the data attribute naming each choice. */
+function Radios({ id, labelledBy, attr, choices, value, pick }: { id: string; labelledBy: string; attr: string; choices: { v: string; label: ReactNode; title?: string; icon?: string }[]; value: string; pick: (v: string) => void }) {
+  const keys = (e: KeyboardEvent<HTMLDivElement>) => {
+    const bs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')].filter((b) => !b.disabled), i = bs.indexOf(document.activeElement as HTMLButtonElement);
+    const k = ({ ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" } as Record<string, string>)[e.key];
+    if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const b = bs[pageLib().stepIndex(bs.length, i, k)]!;
+    b.focus();
+    pick(b.getAttribute(`data-${attr}`)!);
+  };
+  return (
+    <div id={id} className="seg st-seg" role="radiogroup" aria-labelledby={labelledBy} onKeyDown={keys}>
+      {choices.map((c) => {
+        const on = c.v === value;
+        return (
+          <button key={c.v} type="button" className="seg-btn" role="radio" {...{ [`data-${attr}`]: c.v }} title={c.title} aria-checked={on ? "true" : "false"} tabIndex={on ? 0 : -1} onClick={() => pick(c.v)}>
+            {c.icon ? <Icon name={c.icon} /> : null}<span>{c.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The language picker (the dictionaries' own names): a pick fetches a dictionary not on the page first (D309). */
+function LangSelect() {
+  const locale = useLocale();
+  const ref = useRef<HTMLSelectElement>(null);
+  const i18n = i18nApi() as (ReturnType<typeof i18nApi> & { LOCALES?: string[]; nameOf?: (c: string) => string; setLocale?: (c: string) => void; ready?: () => Promise<unknown> }) | undefined;
+  // (a native listener: the page and the e2e dispatch a plain, non-bubbling "change")
+  useEffect(() => {
+    const sel = ref.current;
+    if (!sel || !i18n?.setLocale) return;
+    const pick = () => { i18n.setLocale!(sel.value); void i18n.ready?.().then(() => { if (sel.value !== i18n.locale()) sel.value = i18n.locale(); }); };
+    sel.addEventListener("change", pick);
+    return () => sel.removeEventListener("change", pick);
+  }, []);
+  useEffect(() => { const sel = ref.current; if (sel && sel.value !== locale) sel.value = locale; }, [locale]);
+  return (
+    <select id="lang-select" ref={ref} className="input lang-select" defaultValue={locale}>
+      {(i18n?.LOCALES ?? [locale]).map((c) => <option key={c} value={c} lang={c}>{i18n?.nameOf ? i18n.nameOf(c) : c}</option>)}
+    </select>
+  );
+}
+
+/**
+ * Restart server (Stage 2.5g; shown when /api/me says supervised): after the confirmation, POST /api/restart, then
+ * /api/me until a new process (another boot id) answers, then a reload (a restart is mostly for changed server or
+ * public/ files). Gives up after 60 s. Only this tab reloads: other tabs and devices reconnect their streams.
+ */
+function RestartCard({ t }: { t: T }) {
+  const me = useStore(stores().me, (s) => s.me) as { supervised?: boolean; service?: boolean; boot?: string } | null;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: () => string; kind: string } | null>(null);
+  const restart = async () => {
+    if (busy) return;
+    const ok = await call("confirmDanger", {
+      title: () => t("settings.restart.title"),
+      body: () => [["", t("settings.restart.confirm")]],
+      ok: () => t("settings.restart.button"),
+      cancel: () => t("ctx.cancel"),
+    });
+    if (!ok) return;
+    setBusy(true);
+    setMsg(null);
+    const before = stores().me.getState().me?.boot;
+    try {
+      await api("/api/restart", { method: "POST", body: "{}" });
+    } catch (e) {
+      const err = e as ApiError;
+      setBusy(false);
+      const has = (i18nApi() as { has?: (k: string) => boolean } | undefined)?.has;
+      if (!loggedOut(err)) setMsg({ text: () => t("settings.restart.error", { error: err.code && has?.(`err.${err.code}`) ? pageLib().errText(err.code, err.message, err.params) : err.message }), kind: "error" });
+      return;
+    }
+    setMsg({ text: () => t("settings.restart.waiting"), kind: "" });
+    const until = Date.now() + 60000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 500));
+      const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
+      if (r && r.status === 401) { location.reload(); return; } // (the new process wants a login)
+      const next = r && r.ok ? await r.json().catch(() => null) : null;
+      if (pageLib().restartedServer(before, next)) { location.reload(); return; }
+    }
+    setBusy(false);
+    setMsg({ text: () => t("settings.restart.timeout"), kind: "error" });
+  };
+  // (Stage 6.7e, D363) as a systemd service the restart is the whole service's, the supervisor too
+  const hint = me?.service ? "settings.restart.hintService" : "settings.restart.hint";
+  return (
+    <section id="sg-restart-card" className="card st-card" aria-labelledby="sg-restart-h" hidden={!me?.supervised}>
+      <h3 id="sg-restart-h" className="card-title">{t("settings.restart")}</h3>
+      <p id="sg-restart-hint" className="field-hint">{t(hint)}</p>
+      <div><button id="sg-restart" className="btn btn-outline" type="button" disabled={busy} onClick={() => void restart()}><Icon name="rotate-ccw" /><span>{t("settings.restart.button")}</span></button></div>
+      <MsgLine id="sg-restart-msg" msg={msg ? { text: msg.text(), kind: msg.kind } : null} />
+    </section>
+  );
+}
+
+export default function GeneralPane() {
+  const t = useT();
+  const ui = stores().ui;
+  const theme = useStore(ui, (s) => s.themePref);
+  const look = useStore(ui, (s) => s.appearance);
+  const thinking = useStore(ui, (s) => s.showThinking);
+  const fold = useStore(ui, (s) => s.foldActivity);
+  const busyMode = useStore(ui, (s) => s.busyMode);
+  const ap = (kind: string, opts: [string, string][]) => (
+    <div className="ap-row"><span id={`sg-${kind}-h`} className="ap-label">{t(`appearance.${kind}`)}</span>
+      <Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => call("setAppearance", kind, v)}
+        choices={opts.map(([v, k]) => ({ v, label: t(k) }))} />
+    </div>
+  );
+  return (
+    <div className="pv-col">
+      <p className="pv-lede">{t("settings.general.lede")}</p>
+      <section className="card st-card">
+        <label className="field"><span className="field-label">{t("lang.label")}</span><LangSelect /></label>
+      </section>
+      <section className="card st-card" aria-labelledby="sg-theme-h">
+        <h3 id="sg-theme-h" className="card-title">{t("settings.theme")}</h3>
+        <Radios id="sg-theme" labelledBy="sg-theme-h" attr="theme-opt" value={theme} pick={(v) => call("setTheme", v)}
+          choices={[{ v: "light", icon: "sun", label: t("theme.light") }, { v: "dark", icon: "moon", label: t("theme.dark") }, { v: "system", icon: "monitor", label: t("theme.system") }]} />
+      </section>
+      {/* appearance (Stage 2.5u): text size, content width, density; saved in this browser, applied by theme.js */}
+      <section className="card st-card" aria-labelledby="sg-look-h">
+        <h3 id="sg-look-h" className="card-title">{t("settings.appearance")}</h3>
+        {ap("font", [["s", "appearance.fontS"], ["m", "appearance.fontM"], ["l", "appearance.fontL"]])}
+        {ap("width", [["normal", "appearance.widthNormal"], ["wide", "appearance.widthWide"], ["full", "appearance.widthFull"]])}
+        {ap("density", [["comfortable", "appearance.densityComfortable"], ["compact", "appearance.densityCompact"]])}
+        <div><button id="sg-keys" className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => (window as any).PiaynBridge?.provided?.openKeys?.()}><Icon name="keyboard" /><span>{t("keys.title")}</span></button></div>
+      </section>
+      <section className="card st-card" aria-labelledby="sg-think-h">
+        <h3 id="sg-think-h" className="card-title">{t("settings.thinking")}</h3>
+        <p className="field-hint">{t("settings.thinkingHint")}</p>
+        <Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => call("setShowThinking", v === "show")}
+          choices={[{ v: "show", label: t("settings.thinkingShow") }, { v: "hide", label: t("settings.thinkingHide") }]} />
+        {/* Keep activity folded (Stage 3.9z2, D185): this browser only (localStorage piayn.foldActivity), off by default */}
+        <label className="ui-check sg-fold">
+          <input id="sg-fold" className="ui-check-input" type="checkbox" checked={fold} onChange={(e) => call("setFoldActivity", e.currentTarget.checked)} />
+          <span className="ui-check-box" aria-hidden="true"><Icon name="check" cls="ui-check-mark" /></span>
+          <span className="ui-check-text"><span className="ui-check-label">{t("settings.foldActivity")}</span><span className="field-hint">{t("settings.foldActivityHint")}</span></span>
+        </label>
+      </section>
+      <section className="card st-card" aria-labelledby="sg-busy-h">
+        <h3 id="sg-busy-h" className="card-title">{t("queue.groupLabel")}</h3>
+        <p className="field-hint">{t("settings.busyHint")}</p>
+        <Radios id="sg-busy" labelledBy="sg-busy-h" attr="busy-opt" value={busyMode} pick={(v) => call("setBusyMode", v)}
+          choices={[{ v: "steer", label: t("queue.steer"), title: t("queue.steerTitle") }, { v: "followUp", label: t("queue.followUp"), title: t("queue.followUpTitle") }]} />
+      </section>
+      <RestartCard t={t} />
+      {/* GET /api/version: piayn's version, the git commit of this checkout, Bun's version */}
+      <section id="sg-about-card" className="card st-card" aria-labelledby="sg-about-h"><AboutCard /></section>
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
-// Settings > General > About (Stage 2.5v; React since Stage 8.1d, D415 — the first island). Rendered inside
-// index.html's <section id="sg-about-card">: the title, the rows (<dl id="sg-about">) and the failure line
+// Settings > General > About (Stage 2.5v; React since Stage 8.1d, D415 — the first island; since Stage 8.7g drawn by
+// web/features/general's pane, no island). Rendered inside its <section id="sg-about-card">: the title, the rows (<dl id="sg-about">) and the failure line
 // (#sg-about-msg), the same ids, classes, ARIA and texts as the vanilla card it replaces. GET /api/version is
 // fetched the first time the general tab shows (a restart reloads the page, so once per page); a failure is tried
 // again on the next showing. Text only, never markup.

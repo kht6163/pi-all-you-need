@@ -2,6 +2,7 @@
 // goes after ARCHIVE_UNDO_MS); every confirmation goes through #confirm (confirmDanger), none through window.confirm /
 // alert / prompt; the new texts in all four locales. Source checks of app.js, browser-less.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { appSource, between, menuEntry, uiCode } from "./helpers/source.ts";
 
@@ -41,9 +42,12 @@ describe("Stage 2.5q: in-app confirmations", () => {
     const lo = between(app, "async function logoutProvider", "\n}\n");
     expect(lo).toContain('title: () => t("prov.logout_title", { name: r.name })');
     expect(lo.indexOf("await confirmDanger(")).toBeLessThan(lo.indexOf("/logout`"));
-    const rs = between(app, '$("sg-restart").addEventListener("click"', "/api/restart");
+    // (Settings > General's restart: web/features/general since Stage 8.7g)
+    const gp = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
+    const rs = gp.slice(gp.indexOf("const restart = async () => {"), gp.indexOf("/api/restart", gp.indexOf("const restart = async () => {")));
     expect(rs).toContain('title: () => t("settings.restart.title")');
-    expect(rs).toContain("if (!ok || restarting) return;");
+    expect(rs).toContain('const ok = await call("confirmDanger", {');
+    expect(rs).toContain("if (!ok) return;");
   });
   test("renderConfirm: plain uses the primary button, otherwise the red one", () => {
     const r = between(app, "function renderConfirm()", "\n}\n");

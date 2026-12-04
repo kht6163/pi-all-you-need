@@ -1,0 +1,128 @@
+// Settings > General as React (Stage 8.7g, D426): web/features/general/GeneralPane.tsx in happy-dom with a fake vanilla
+// side (app.js's setTheme / setAppearance / setShowThinking / setFoldActivity / setBusyMode, confirmDanger) — the
+// language picker, the role="radio" rows (their ids, data-*-opt, ARIA, arrows that choose), keep activity folded, the
+// shortcuts button, the restart card (shown under --supervise, its confirmation, POST /api/restart, waiting for a new
+// boot, its line) and About in it. Replaces the general-tab source checks of tests/ui-launcher.test.ts (appearance),
+// export.test.ts (thinking), supervise.test.ts and ui-archive.test.ts (restart) and ui-i18n-load.test.ts's settings
+// picker, which read app.js; e2e: lang-load, activity-fold, about-card, tests/e2e.test.ts's language switch.
+// Run: bun test tests/web-general.test.tsx
+import { afterEach, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, render, waitFor } = W;
+const { default: GeneralPane } = await import("../web/features/general/GeneralPane.tsx");
+const { stores } = await import("../web/core/store.ts");
+const { setApi } = await import("../web/core/api.ts");
+const g = globalThis as any;
+
+/** app.js's side: the setters write the ui store (as its store-backed globals do), each call recorded. */
+function vanilla(o: { confirm?: boolean } = {}) {
+  const calls: string[] = [];
+  const ui = () => stores().ui;
+  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, provided: { openKeys: () => calls.push("keys") }, legacy: {
+    setTheme: (v: string) => { calls.push(`theme:${v}`); ui().setState({ themePref: v }); },
+    setAppearance: (k: string, v: string) => { calls.push(`${k}:${v}`); ui().setState((u) => ({ appearance: { ...u.appearance, [k]: v } })); },
+    setShowThinking: (on: boolean) => { calls.push(`thinking:${on}`); ui().setState({ showThinking: on }); },
+    setFoldActivity: (on: boolean) => { calls.push(`fold:${on}`); ui().setState({ foldActivity: on }); },
+    setBusyMode: (m: string) => { calls.push(`busy:${m}`); ui().setState({ busyMode: m as "steer" }); },
+    confirmDanger: async (c: any) => { calls.push(`confirm:${c.title()}`); return o.confirm ?? true; },
+  } };
+  return calls;
+}
+const radios = (id: string) => [...document.querySelectorAll(`#${id} [role="radio"]`)] as HTMLButtonElement[];
+const checked = (id: string, attr: string) => radios(id).filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.getAttribute(`data-${attr}`));
+
+afterEach(() => { delete g.PiaynBridge; });
+
+describe("Stage 8.7g: Settings > General (web/features/general)", () => {
+  test("the cards in order with the ids, data-*-opt and ARIA they had; the choices from the ui store", () => {
+    vanilla();
+    stores().ui.setState({ themePref: "system", appearance: { font: "l", width: "wide", density: "compact" }, showThinking: false, foldActivity: true, busyMode: "followUp" });
+    render(<GeneralPane />);
+    const col = document.querySelector(".pv-col")!;
+    expect([...col.children].map((n) => `${n.tagName}${n.id ? `#${n.id}` : ""}`)).toEqual(["P", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION#sg-restart-card", "SECTION#sg-about-card"]);
+    for (const [id, attr, want] of [["sg-theme", "theme-opt", ["light", "dark", "system"]], ["sg-font", "font-opt", ["s", "m", "l"]], ["sg-width", "width-opt", ["normal", "wide", "full"]], ["sg-density", "density-opt", ["comfortable", "compact"]], ["sg-think", "think-opt", ["show", "hide"]], ["sg-busy", "busy-opt", ["steer", "followUp"]]] as const) {
+      const grp = document.getElementById(id)!;
+      expect([id, grp.className, grp.getAttribute("role"), grp.getAttribute("aria-labelledby"), radios(id).map((b) => b.getAttribute(`data-${attr}`))]).toEqual([id, "seg st-seg", "radiogroup", `${id}-h`, [...want]]);
+      expect(radios(id).every((b) => b.className === "seg-btn" && b.type === "button")).toBe(true);
+    }
+    expect([checked("sg-theme", "theme-opt"), checked("sg-font", "font-opt"), checked("sg-width", "width-opt"), checked("sg-density", "density-opt"), checked("sg-think", "think-opt"), checked("sg-busy", "busy-opt")])
+      .toEqual([["system"], ["l"], ["wide"], ["compact"], ["hide"], ["followUp"]]);
+    // roving tabindex: the chosen one only
+    expect(radios("sg-theme").map((b) => b.tabIndex)).toEqual([-1, -1, 0]);
+    expect([(document.getElementById("sg-fold") as HTMLInputElement).checked, document.getElementById("sg-fold")!.closest("label")!.className]).toEqual([true, "ui-check sg-fold"]);
+    expect(radios("sg-busy").map((b) => b.title)).toEqual([W.I18N.t("queue.steerTitle"), W.I18N.t("queue.followUpTitle")]);
+    expect(radios("sg-theme").map((b) => b.querySelector("use")!.getAttribute("href"))).toEqual(["#i-sun", "#i-moon", "#i-monitor"]);
+  });
+
+  test("a click or an arrow chooses (app.js applies and stores it); the row follows the store; the box; the shortcuts", () => {
+    const calls = vanilla();
+    stores().ui.setState({ themePref: "dark", appearance: { font: "m", width: "normal", density: "comfortable" } });
+    render(<GeneralPane />);
+    act(() => radios("sg-theme")[0]!.click());
+    expect([calls, checked("sg-theme", "theme-opt")]).toEqual([["theme:light"], ["light"]]);
+    radios("sg-font")[1]!.focus();
+    act(() => { radios("sg-font")[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    expect([calls.at(-1), document.activeElement, checked("sg-font", "font-opt")]).toEqual(["font:l", radios("sg-font")[2], ["l"]]);
+    act(() => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })); });
+    expect(calls.at(-1)).toBe("font:s");
+    act(() => radios("sg-think")[1]!.click());
+    act(() => document.getElementById("sg-fold")!.click());
+    act(() => radios("sg-busy")[1]!.click());
+    act(() => document.getElementById("sg-keys")!.click());
+    expect(calls.slice(-4)).toEqual(["thinking:false", "fold:true", "busy:followUp", "keys"]);
+    expect([checked("sg-think", "think-opt"), (document.getElementById("sg-fold") as HTMLInputElement).checked]).toEqual([["hide"], true]);
+  });
+
+  test("the language: the dictionaries' names; a pick (the page's plain change event) switches, and the picker follows the language shown", async () => {
+    vanilla();
+    render(<GeneralPane />);
+    const sel = document.getElementById("lang-select") as HTMLSelectElement;
+    expect([sel.className, [...sel.options].map((o) => o.value), [...sel.options].map((o) => o.lang), sel.value]).toEqual(["input lang-select", [...W.I18N.LOCALES], [...W.I18N.LOCALES], W.I18N.locale()]);
+    const prev = W.I18N.locale();
+    try {
+      sel.value = "en";
+      await act(async () => { sel.dispatchEvent(new Event("change")); await W.I18N.ready(); });
+      expect([W.I18N.locale(), sel.value, document.getElementById("sg-theme-h")!.textContent]).toEqual(["en", "en", "Theme"]);
+      // a switch made elsewhere (the login card's picker): this one follows
+      act(() => { W.I18N.setLocale("ja", { persist: false }); });
+      expect(sel.value).toBe("ja");
+    } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
+  });
+
+  test("restart: hidden unless supervised; the hint as /api/me's service says; asks first; POST, then waits for a new boot and reloads; a failure says so", async () => {
+    const calls = vanilla({ confirm: false });
+    stores().me.setState({ me: { boot: "b1" } as any });
+    render(<GeneralPane />);
+    const card = () => document.getElementById("sg-restart-card")!;
+    expect(card().hidden).toBe(true);
+    act(() => stores().me.setState({ me: { boot: "b1", supervised: true, service: true } as any }));
+    expect([card().hidden, document.getElementById("sg-restart-hint")!.textContent]).toEqual([false, W.I18N.t("settings.restart.hintService")]);
+    act(() => stores().me.setState({ me: { boot: "b1", supervised: true } as any }));
+    expect(document.getElementById("sg-restart-hint")!.textContent).toBe(W.I18N.t("settings.restart.hint"));
+    // no: nothing sent
+    const posts: string[] = [];
+    let fail: Error | null = Object.assign(new Error("busy"), { code: "nope_code" });
+    setApi(async (path) => { posts.push(path); if (fail) throw fail; return {}; });
+    await act(async () => { document.getElementById("sg-restart")!.click(); });
+    expect([calls, posts]).toEqual([[`confirm:${W.I18N.t("settings.restart.title")}`], []]);
+    // yes, refused: the line says why, the button back
+    g.PiaynBridge.legacy.confirmDanger = async () => true;
+    await act(async () => { document.getElementById("sg-restart")!.click(); });
+    const line = document.getElementById("sg-restart-msg")!;
+    expect([posts, line.hidden, line.className, line.textContent, (document.getElementById("sg-restart") as HTMLButtonElement).disabled]).toEqual([["/api/restart"], false, "pv-meta error", W.I18N.t("settings.restart.error", { error: "busy" }), false]);
+    // yes: waiting, /api/me until another boot, then a reload
+    fail = null;
+    const reload = location.reload, fetch0 = g.fetch;
+    let reloads = 0, mes = 0;
+    location.reload = () => { reloads++; };
+    g.fetch = async (p: string) => { mes++; return new Response(JSON.stringify({ ok: true, boot: mes < 2 ? "b1" : "b2" }), { status: 200, headers: { "content-type": "application/json" } }); };
+    try {
+      await act(async () => { document.getElementById("sg-restart")!.click(); });
+      expect([line.textContent, (document.getElementById("sg-restart") as HTMLButtonElement).disabled]).toEqual([W.I18N.t("settings.restart.waiting"), true]);
+      await waitFor(() => expect(reloads).toBe(1), { timeout: 3000 });
+      expect(mes).toBe(2);
+    } finally { location.reload = reload; g.fetch = fetch0; }
+  });
+});

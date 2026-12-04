@@ -255,32 +255,11 @@
        sign-in card) and CLIProxyAPI, the custom provider, as a foldable card holding its address + key form, fetched
        model list and default model; no key or token is ever sent back by the server. Models: the default model and its
        thinking level (rows built by app.js from GET /api/models). General: language, theme, the busy-input mode. -->
-  <div id="settings" class="settings" hidden>
-    <div class="st-backdrop" id="st-backdrop"></div>
-    <div class="st-panel" role="dialog" aria-modal="true" aria-labelledby="st-title">
-      <header class="st-head">
-        <h2 id="st-title" class="st-title" data-i18n="settings.title"></h2>
-        <button id="st-close" class="icon-btn" type="button" data-i18n-aria-label="settings.close" data-i18n-title="settings.close"><svg class="i"><use href="#i-x"/></svg></button>
-      </header>
-      <div class="st-body">
-        <div id="st-tabs" class="st-tabs" role="tablist" data-i18n-aria-label="settings.tabs">
-          <button id="st-tab-providers" class="st-tab" type="button" role="tab" data-tab="providers" aria-controls="st-providers" aria-selected="true"><svg class="i"><use href="#i-plug"/></svg><span data-i18n="settings.providers"></span></button>
-          <button id="st-tab-models" class="st-tab" type="button" role="tab" data-tab="models" aria-controls="st-models" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-box"/></svg><span data-i18n="settings.models"></span></button>
-          <!-- Subagents & team (Stage 3.8k, D153): #sml-badge, the number of allowed models (a dot on a phone's icon tab),
-               filled by web/features/subagent-models; aria-describedby names the number in words -->
-          <button id="st-tab-agent-models" class="st-tab" type="button" role="tab" data-tab="agent-models" aria-controls="st-agent-models" aria-selected="false" tabindex="-1" aria-describedby="sml-badge-sr"><svg class="i"><use href="#i-users"/></svg><span data-i18n="settings.agent-models"></span><b id="sml-badge" class="st-badge" aria-hidden="true" hidden></b></button>
-          <!-- Agent definitions (Stage 3.9l, D174): drawn by web/features/agent-defs (React, Stage 8.2i) -->
-          <button id="st-tab-agent-defs" class="st-tab" type="button" role="tab" data-tab="agent-defs" aria-controls="st-agent-defs" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-sparkle"/></svg><span data-i18n="settings.agent-defs"></span></button>
-          <button id="st-tab-projects" class="st-tab" type="button" role="tab" data-tab="projects" aria-controls="st-projects" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="settings.projects"></span></button>
-          <button id="st-tab-extensions" class="st-tab" type="button" role="tab" data-tab="extensions" aria-controls="st-extensions" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-puzzle"/></svg><span data-i18n="settings.extensions"></span></button>
-          <button id="st-tab-lsp" class="st-tab" type="button" role="tab" data-tab="lsp" aria-controls="st-lsp" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-code"/></svg><span data-i18n="settings.lsp"></span></button>
-          <button id="st-tab-mcp" class="st-tab" type="button" role="tab" data-tab="mcp" aria-controls="st-mcp" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-server"/></svg><span data-i18n="settings.mcp"></span></button>
-          <button id="st-tab-memory" class="st-tab" type="button" role="tab" data-tab="memory" aria-controls="st-memory" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-lightbulb"/></svg><span data-i18n="settings.memory"></span></button>
-          <button id="st-tab-spend" class="st-tab" type="button" role="tab" data-tab="spend" aria-controls="st-spend" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-gauge"/></svg><span data-i18n="settings.spend"></span></button>
-          <button id="st-tab-ssh" class="st-tab" type="button" role="tab" data-tab="ssh" aria-controls="st-ssh" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-remote"/></svg><span data-i18n="settings.ssh"></span></button>
-          <button id="st-tab-webhooks" class="st-tab" type="button" role="tab" data-tab="webhooks" aria-controls="st-webhooks" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-link"/></svg><span data-i18n="settings.webhooks"></span></button>
-          <button id="st-tab-general" class="st-tab" type="button" role="tab" data-tab="general" aria-controls="st-general" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="settings.general"></span></button>
-        </div>
+  <!-- (Stage 8.7g, D426) the dialog is drawn by React (web/features/settings): the backdrop, the panel, the tabs and a
+       section per tab (#st-<tab>; a React tab's pane in it once the tab shows) -->
+  <div id="settings" class="settings" hidden></div>
+  <!-- the providers and models tabs' panes, still built by app.js (until 8.7h): the dialog moves each into its place -->
+  <div id="st-vanilla" hidden>
         <section id="st-providers" class="st-pane provider" role="tabpanel" aria-labelledby="st-tab-providers" tabindex="-1">
           <div class="pv-col">
             <p class="pv-lede" data-i18n="prov.lede"></p>
@@ -381,112 +360,6 @@
             <button id="sml-link" type="button" class="sml-link"><svg class="i"><use href="#i-users"/></svg><span id="sml-link-t"></span><svg class="i"><use href="#i-chevron"/></svg></button>
           </div>
         </section>
-        <!-- Subagents & team (Stage 3.8k, D153): the models a subagent or a team member may run on (GET / POST
-             /api/settings/subagent-models). Drawn by React (web/features/subagent-models, Stage 8.2g), which also writes
-             #sml-badge in the tab, its words #sml-badge-sr (the tab's aria-describedby) and #sml-link-t in the Models tab -->
-        <p id="sml-badge-sr" hidden></p>
-        <section id="st-agent-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-models" tabindex="-1" hidden></section>
-        <!-- Agent definitions (Stage 3.9l, D174): the subagents and team members defined ahead, global ($PIAYN_HOME/agents)
-             or a project's (.piayn/agents), in the view #sag-scope picks (GET / PUT / DELETE /api/agents); a list, or one
-             definition's editor. Every string a file holds is drawn as text. Drawn by React (web/features/agent-defs, Stage 8.2i) -->
-        <section id="st-agent-defs" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-defs" tabindex="-1" hidden></section>
-        <!-- Projects: every project with its color, name, path, session counts, status, default model and delete; drawn by
-             React (web/features/projects, Stage 8.5k) -->
-        <section id="st-projects" class="st-pane" role="tabpanel" aria-labelledby="st-tab-projects" tabindex="-1" hidden></section>
-        <!-- Extensions (Stage 3.1a): the on/off switches of optional features (GET / POST /api/extensions); one card per
-             switch, drawn by React (web/features/extensions, Stage 8.2b) -->
-        <section id="st-extensions" class="st-pane" role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden></section>
-        <!-- MCP (Stage 3.7h, D142): the MCP servers (GET / POST / DELETE /api/mcp[/<id>[/<verb>]], src/features/mcp.ts) in
-             a global or a project's view (#smc-scope, a listbox), the banners (switch off, an unsafe project, an outside
-             change to accept, an unusable file), the runtimes, the add card (#smc-add: paste and parse, or one command
-             line / URL) and one card per server; approval and acceptance go through the #confirm dialog. Every string a
-             server sends is drawn as text. Drawn by React (web/features/mcp, Stage 8.2c) -->
-        <!-- Settings > LSP (Stage 3.9p, D176): the projects' language servers, drawn by React (web/features/lsp, Stage 8.2a) -->
-        <section id="st-lsp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-lsp" tabindex="-1" hidden></section>
-        <section id="st-mcp" class="st-pane" role="tabpanel" aria-labelledby="st-tab-mcp" tabindex="-1" hidden></section>
-        <!-- Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>[/<id>]): the agent's
-             proposals wait for approval, approved notes go into the project's sessions' prompt. Drawn by React
-             (web/features/memory, Stage 8.2e) the first time the tab shows -->
-        <section id="st-memory" class="st-pane" role="tabpanel" aria-labelledby="st-tab-memory" tabindex="-1" hidden></section>
-        <!-- Spend (Stage 3.4h): tokens by day, model, session and project (GET /api/spend), estimated at list prices where
-             the price is known, and the price list (GET / POST /api/prices, /api/prices/refresh); drawn by React
-             (web/features/spend, Stage 8.2h; the gauge icon: app.d/spend.js) -->
-        <section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden></section>
-        <!-- SSH (Stage 3.9f, D166; the SSH remote projects design §9): the SSH hosts (GET / POST /api/ssh[/hosts[/<id>[/<verb>]]],
-             src/features/ssh.ts). Drawn by React (web/features/ssh, Stage 8.2f) the first time the tab shows; the login
-             question's dialog (#ssh-ask) and the header's #ssh-chip are made by web/features/ssh/index.ts -->
-        <section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden></section>
-        <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE
-             /api/webhooks[/<id>[/rotate]]). Drawn by React (web/features/webhooks, Stage 8.2d) the first time the tab shows -->
-        <section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden></section>
-        <section id="st-general" class="st-pane" role="tabpanel" aria-labelledby="st-tab-general" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="settings.general.lede"></p>
-            <section class="card st-card">
-              <label class="field"><span class="field-label" data-i18n="lang.label"></span>
-                <select id="lang-select" class="input lang-select"></select></label>
-            </section>
-            <section class="card st-card" aria-labelledby="sg-theme-h">
-              <h3 id="sg-theme-h" class="card-title" data-i18n="settings.theme"></h3>
-              <div id="sg-theme" class="seg st-seg" role="radiogroup" aria-labelledby="sg-theme-h">
-                <button type="button" class="seg-btn" role="radio" data-theme-opt="light"><svg class="i"><use href="#i-sun"/></svg><span data-i18n="theme.light"></span></button>
-                <button type="button" class="seg-btn" role="radio" data-theme-opt="dark"><svg class="i"><use href="#i-moon"/></svg><span data-i18n="theme.dark"></span></button>
-                <button type="button" class="seg-btn" role="radio" data-theme-opt="system"><svg class="i"><use href="#i-monitor"/></svg><span data-i18n="theme.system"></span></button>
-              </div>
-            </section>
-            <!-- appearance (Stage 2.5u): text size, content width, density; saved in this browser, applied by theme.js -->
-            <section class="card st-card" aria-labelledby="sg-look-h">
-              <h3 id="sg-look-h" class="card-title" data-i18n="settings.appearance"></h3>
-              <div class="ap-row"><span id="sg-font-h" class="ap-label" data-i18n="appearance.font"></span>
-                <div id="sg-font" class="seg st-seg" role="radiogroup" aria-labelledby="sg-font-h">
-                  <button type="button" class="seg-btn" role="radio" data-font-opt="s"><span data-i18n="appearance.fontS"></span></button>
-                  <button type="button" class="seg-btn" role="radio" data-font-opt="m"><span data-i18n="appearance.fontM"></span></button>
-                  <button type="button" class="seg-btn" role="radio" data-font-opt="l"><span data-i18n="appearance.fontL"></span></button>
-                </div></div>
-              <div class="ap-row"><span id="sg-width-h" class="ap-label" data-i18n="appearance.width"></span>
-                <div id="sg-width" class="seg st-seg" role="radiogroup" aria-labelledby="sg-width-h">
-                  <button type="button" class="seg-btn" role="radio" data-width-opt="normal"><span data-i18n="appearance.widthNormal"></span></button>
-                  <button type="button" class="seg-btn" role="radio" data-width-opt="wide"><span data-i18n="appearance.widthWide"></span></button>
-                  <button type="button" class="seg-btn" role="radio" data-width-opt="full"><span data-i18n="appearance.widthFull"></span></button>
-                </div></div>
-              <div class="ap-row"><span id="sg-density-h" class="ap-label" data-i18n="appearance.density"></span>
-                <div id="sg-density" class="seg st-seg" role="radiogroup" aria-labelledby="sg-density-h">
-                  <button type="button" class="seg-btn" role="radio" data-density-opt="comfortable"><span data-i18n="appearance.densityComfortable"></span></button>
-                  <button type="button" class="seg-btn" role="radio" data-density-opt="compact"><span data-i18n="appearance.densityCompact"></span></button>
-                </div></div>
-              <div><button id="sg-keys" class="btn btn-outline" type="button" aria-haspopup="dialog"><svg class="i"><use href="#i-keyboard"/></svg><span data-i18n="keys.title"></span></button></div>
-            </section>
-            <section class="card st-card" aria-labelledby="sg-think-h">
-              <h3 id="sg-think-h" class="card-title" data-i18n="settings.thinking"></h3>
-              <p class="field-hint" data-i18n="settings.thinkingHint"></p>
-              <div id="sg-think" class="seg st-seg" role="radiogroup" aria-labelledby="sg-think-h">
-                <button type="button" class="seg-btn" role="radio" data-think-opt="show"><span data-i18n="settings.thinkingShow"></span></button>
-                <button type="button" class="seg-btn" role="radio" data-think-opt="hide"><span data-i18n="settings.thinkingHide"></span></button>
-              </div>
-              <!-- Keep activity folded (Stage 3.9z2, D185): this browser only (localStorage piayn.foldActivity), off by default -->
-              <label class="ui-check sg-fold"><input id="sg-fold" class="ui-check-input" type="checkbox"><span class="ui-check-box" aria-hidden="true"><svg class="i ui-check-mark"><use href="#i-check"/></svg></span><span class="ui-check-text"><span class="ui-check-label" data-i18n="settings.foldActivity"></span><span class="field-hint" data-i18n="settings.foldActivityHint"></span></span></label>
-            </section>
-            <section class="card st-card" aria-labelledby="sg-busy-h">
-              <h3 id="sg-busy-h" class="card-title" data-i18n="queue.groupLabel"></h3>
-              <p class="field-hint" data-i18n="settings.busyHint"></p>
-              <div id="sg-busy" class="seg st-seg" role="radiogroup" aria-labelledby="sg-busy-h">
-                <button type="button" class="seg-btn" role="radio" data-busy-opt="steer" data-i18n-title="queue.steerTitle"><span data-i18n="queue.steer"></span></button>
-                <button type="button" class="seg-btn" role="radio" data-busy-opt="followUp" data-i18n-title="queue.followUpTitle"><span data-i18n="queue.followUp"></span></button>
-              </div>
-            </section>
-            <section id="sg-restart-card" class="card st-card" aria-labelledby="sg-restart-h" hidden>
-              <h3 id="sg-restart-h" class="card-title" data-i18n="settings.restart"></h3>
-              <p id="sg-restart-hint" class="field-hint" data-i18n="settings.restart.hint"></p>
-              <div><button id="sg-restart" class="btn btn-outline" type="button"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="settings.restart.button"></span></button></div>
-              <p id="sg-restart-msg" class="pv-meta" role="status" hidden></p>
-            </section>
-            <!-- GET /api/version: piayn's version, the git commit of this checkout, Bun's version (app.js renderAbout) -->
-            <!-- (Stage 8.1d) React draws the card's title, #sg-about and #sg-about-msg: web/features/about -->
-            <section id="sg-about-card" class="card st-card" aria-labelledby="sg-about-h"></section>
-          </div>
-        </section>
-      </div>
-    </div>
   </div>
 </div>
 <!-- the folder picker (a modal over everything, settings included; outside #app: #app is inert behind it): places, a

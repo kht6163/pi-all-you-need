@@ -19,7 +19,7 @@ import { useStore } from "../../core/store.ts";
 import { Icon, UiSeg } from "../../ui/controls.tsx";
 import SystemView from "../design-system/View.tsx";
 import { dssClear, dssOptions } from "../design-system/store.ts";
-import { Listbox, type Option } from "../mcp/Listbox.tsx";
+import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { click, current, focusNext, frameLoad, gripDown, gripKey, modesOf, pick, rowsOf, sandboxOf, sentBefore, setMode, sizeKey, syncPins } from "./actions.ts";
 import { cv, dz, isMobile, lib, look, memOf, read, render, write, type Canvas as Cv } from "./store.ts";
 

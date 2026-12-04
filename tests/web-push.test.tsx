@@ -128,7 +128,7 @@ describe("Stage 8.3g: push (React)", () => {
     for (const rule of [".psh-repo-name{", ".psh-subject{", ".psh-error{", ".psh-vis[data-vis=public]{", ".psh-kind[data-kind=new]{", ".psh-error[data-tone=info]{ color:var(--fg); }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain("unicode-bidi:isolate");
     expect(cssSource()).toContain(".psh-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; }");
-    expect(publicSource("app.d/extensions.js")).toContain('bridgeCall("pushFromExtList", body);');
+    expect(publicSource("app.d/bridge.js")).toContain('bridgeCall("pushFromExtList", body);'); // (extListTaken: app.d/extensions.js's until Stage 8.7g)
   });
 
   test("Stage 3.7w: the open session menu's Push entry follows the switch (shown, hidden: web/core/menus.ts setHidden; the host places it and moves the focus, tests/web-menus.test.tsx); Settings > Extensions' own list sets it", () => {

@@ -15,7 +15,7 @@ import { useLayoutEffect, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
-import { Listbox } from "../mcp/Listbox.tsx";
+import { Listbox } from "../../ui/listbox.tsx";
 import { dirtyOf, focus, input, lib, modeName, onClick, onKey, partInput, partsNow } from "./actions.ts";
 import { bump, dss, memOf, paint, type Edit, type Resync, type SysState } from "./store.ts";
 

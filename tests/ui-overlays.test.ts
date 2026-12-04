@@ -129,6 +129,9 @@ describe("app.js registrations", () => {
     // (Stage 8.6i) find opens from React too (the project chooser since 8.5i): web/features/find/logic.ts
     expect(readFileSync(join(ROOT, "web", "features", "find", "logic.ts"), "utf8")).toContain('L().closeOverlays?.("open:menu");');
     called.add("open:menu");
+    // (Stage 8.7g, D426) the settings dialog opens and closes from React: web/features/settings/frame.ts
+    const frame = readFileSync(join(ROOT, "web", "features", "settings", "frame.ts"), "utf8");
+    for (const o of ["settings", "open:settings"]) { expect(frame).toContain(`call("closeOverlays", "${o}");`); called.add(o); }
     const named = new Set(overlayRegs(app).flatMap((r) => Object.keys(r.closeOn)));
     expect([...named].filter((o) => !called.has(o))).toEqual([]);
     expect([...called].filter((o) => !named.has(o))).toEqual([]);
@@ -139,13 +142,12 @@ describe("app.js registrations", () => {
     const at: [string, string, string][] = [
       // [function, the text around the call, what], the call where the close calls stood
       ["showLogin", 'if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList();', "login"],
-      ["showSettings", '    page = "settings";\n    App.closeOverlays("settings");\n    hideEscHint();', "settings"],
-      ["openSettings", '{ backStack.whenIdle(() => openSettings(tab)); return; }\n  // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer\'s, the\n  // model menu\'s) becomes the settings entry instead of staying under it as a Back that shows nothing\n  App.closeOverlays("open:settings");\n  const st = history.state', "open:settings"],
       // (openFind "open:menu", openForkMenu / openResendMenu "open:overlay": web/features/find and fork since Stage 8.6i,
       // tests/web-find.test.tsx, tests/web-fork.test.tsx)
       ["confirmDanger", '  closeConfirm(false);\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
       ["openCtxDialog", '  closeCtxDialog();\n  App.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement;', "open:ctx-dialog"],
-      // (openKeys / openLauncher: web/features/launcher/store.ts since Stage 8.5h, tests/web-launcher.test.tsx)
+      // (openKeys / openLauncher: web/features/launcher/store.ts since Stage 8.5h, tests/web-launcher.test.tsx; showSettings
+      // and openSettings: web/features/settings/frame.ts since Stage 8.7g, tests/web-settings.test.tsx)
     ];
     for (const [fn, text, occasion] of at) {
       const body = fnBody(app, fn);

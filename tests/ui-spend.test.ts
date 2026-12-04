@@ -9,7 +9,7 @@
 // no inline style. Browser-less (tests/e2e.d/spend.ts runs it in Chrome). Run: bun test tests/ui-spend.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, between, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -307,10 +307,10 @@ describe("the page", () => {
 
   test("index.html: the tab between Memory and Webhooks (SETTINGS_TABS' order), its pane; the icon is the fragment's; CSS; no inline style", () => {
     const html = htmlSource();
-    expect(html).toContain('<button id="st-tab-spend" class="st-tab" type="button" role="tab" data-tab="spend" aria-controls="st-spend" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-gauge"/></svg><span data-i18n="settings.spend"></span></button>');
-    expect(html.indexOf('id="st-tab-memory"')).toBeLessThan(html.indexOf('id="st-tab-spend"'));
-    expect(html.indexOf('id="st-tab-spend"')).toBeLessThan(html.indexOf('id="st-tab-webhooks"'));
-    expect(html).toContain('<section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden></section>'); // (React draws it since Stage 8.2h)
+    expect(settingsTabIcon("spend")).toBe("gauge"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
+    expect(settingsTabs().indexOf("memory")).toBeLessThan(settingsTabs().indexOf("spend"));
+    expect(settingsTabs().indexOf("spend")).toBeLessThan(settingsTabs().indexOf("webhooks"));
+    expect(html).not.toContain('id="st-spend"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws it since Stage 8.2h)
     expect(html).not.toContain('id="i-gauge"');
     expect(frag).toContain('sym.id = "i-gauge";');
     expect(`${frag}\n${libFrag}`).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);

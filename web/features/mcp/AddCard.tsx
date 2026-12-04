@@ -7,7 +7,7 @@ import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import * as A from "./actions.ts";
-import { Listbox, type Option } from "./Listbox.tsx";
+import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { Btn, Field, Pill } from "./parts.tsx";
 import { redraw, type McpState } from "./store.ts";
 

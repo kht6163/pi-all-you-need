@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -71,9 +71,9 @@ async function pane() {
 describe("Stage 8.2d: Settings > Webhooks (React)", () => {
   test("index.html keeps the tab before general and an empty panel; the pane draws the same ids, classes and limits; CSS kept", async () => {
     const html = htmlSource();
-    expect(html).toContain('<button id="st-tab-webhooks" class="st-tab" type="button" role="tab" data-tab="webhooks" aria-controls="st-webhooks" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-link"/></svg><span data-i18n="settings.webhooks"></span></button>');
-    expect(html.indexOf('id="st-tab-webhooks"')).toBeLessThan(html.indexOf('id="st-tab-general"'));
-    expect(html).toContain('<section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden></section>');
+    expect(settingsTabIcon("webhooks")).toBe("link"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
+    expect(settingsTabs().indexOf("webhooks")).toBeLessThan(settingsTabs().indexOf("general"));
+    expect(html).not.toContain('id="st-webhooks"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect((html.match(/id="i-link"/g) ?? []).length).toBe(1);
     server(() => ({ enabled: false, limits: { ...limits, name: 40 }, hooks: [] }));
     await pane();

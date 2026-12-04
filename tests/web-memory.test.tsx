@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -80,9 +80,9 @@ async function pane() {
 describe("Stage 8.2e: memory (React)", () => {
   test("index.html: the tab before general, an empty panel, no pill in the markup; the hub's hooks at memory.js's orders; CSS kept", () => {
     const html = htmlSource();
-    expect(html).toContain('<button id="st-tab-memory" class="st-tab" type="button" role="tab" data-tab="memory" aria-controls="st-memory" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-lightbulb"/></svg><span data-i18n="settings.memory"></span></button>');
-    expect(html.indexOf('id="st-tab-memory"')).toBeLessThan(html.indexOf('id="st-tab-general"'));
-    expect(html).toContain('<section id="st-memory" class="st-pane" role="tabpanel" aria-labelledby="st-tab-memory" tabindex="-1" hidden></section>');
+    expect(settingsTabIcon("memory")).toBe("lightbulb"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
+    expect(settingsTabs().indexOf("memory")).toBeLessThan(settingsTabs().indexOf("general"));
+    expect(html).not.toContain('id="st-memory"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect(html).not.toContain('id="mem-chip"');
     expect(regs.map(([h, o]) => `${h} ${o}`).sort()).toEqual(["headMenu 22", "sessionClose 157", "sessionOpen 193", "sessionOpen 195", "state 155", "toolCard 53"]);
     expect(sses.map(([e, o, s]) => `${e} ${o} ${s}`)).toEqual(["extensions 83 both"]);

@@ -93,6 +93,14 @@ export async function webEnv() {
     calls,
     /** Fresh stores for the test (also after each test). */
     stores: () => setStores(null),
+    /** (Stage 8.7g) A settings tab's registered pane drawn in the page's #st-<tab>, as the settings dialog draws it. */
+    async mountPane(tab: string) {
+      const { paneHost } = await import("../../web/core/settings.tsx");
+      const { mountComponent } = await import("../../web/core/bridge.ts");
+      const el = document.getElementById(`st-${tab}`);
+      if (!el) throw new Error(`no #st-${tab} in the test's page`);
+      await rtl.act(async () => { mountComponent(el, paneHost(tab)); });
+    },
     /** The api answers by path; a path not given: Error("HTTP 404"). An answer may be a function (called each time). */
     fakeApi(answers: Record<string, Answer>) {
       setApi(async (path) => {

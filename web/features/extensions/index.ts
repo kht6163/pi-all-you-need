@@ -1,14 +1,22 @@
-// Settings > Extensions as a React settings tab (Stage 8.2b, D417): drawn into index.html's #st-extensions, its pane
-// fetched when the tab first shows; its data (store.ts) in this chunk. What the vanilla page calls (app.d/extensions.js
-// bridgeCall): the stream's `event: extensions` and `open`, openExtension's card, renderExtensions' redraw of the cards
-// a vanilla feature added to. "extensions" is the store itself (e2e: a card made stale by hand; __piayn.extBusy).
+// Settings > Extensions as a React settings tab (Stage 8.2b, D417): its pane fetched when the tab first shows, its data
+// (store.ts) and what the page shares about the switches (shared.ts, Stage 8.7g: was app.d/extensions.js) in this chunk:
+// the shared GET, an event's body parsed once, openExtension, the redraw of the cards a feature added to, and the
+// streams' `event: extensions` (63) and `open` (73). "extensions" is the store itself (e2e: a card made stale by hand;
+// __piayn.extBusy).
 import { provide } from "../../core/bridge.ts";
+import { legacy } from "../../core/globals.ts";
 import { settingsPane } from "../../core/settings.tsx";
-import { extStore, onEvent, onStreamOpen, redraw, want } from "./store.ts";
+import { extEventBody, extSwitches, extSwitchesLoad, openExtension, renderExtensions, startShared } from "./shared.ts";
+import { extStore, onEvent, onStreamOpen, want } from "./store.ts";
 
 settingsPane("extensions", () => import("./ExtensionsPane.tsx"));
 provide("extensions", extStore);
 provide("extensionsEvent", onEvent);
 provide("extensionsStreamOpen", onStreamOpen);
 provide("extensionsWant", want);
-provide("extensionsRedraw", redraw);
+provide("extensionsRedraw", renderExtensions);
+provide("extSwitches", extSwitches);
+provide("extSwitchesLoad", extSwitchesLoad);
+provide("extEventBody", extEventBody);
+provide("openExtension", openExtension);
+if (legacy().onSse) startShared();

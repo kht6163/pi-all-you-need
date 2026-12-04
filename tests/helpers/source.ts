@@ -150,13 +150,19 @@ export function fnBody(src: string, name: string): string {
 }
 
 /**
- * (Stage 5.3k) app.d/extensions.js' shared GET of the switches and its `event: extensions` parser (extSwitches over the
- * harness's own `api`, extEventBody) as source, for a harness that runs a fragment's code calling them: put it before
- * that code, with `api` in scope.
+ * (Stage 5.3k) The shared GET of the switches and the `event: extensions` parser (extSwitches over the harness's own
+ * `api`, extEventBody) as source, for a harness that runs a vanilla fragment's code calling them (app.d/spend.js): put it
+ * before that code, with `api` in scope. Since Stage 8.7g the page's are web/features/extensions/shared.ts (its rules,
+ * tests/web-extensions.test.tsx); this is the same rule in the fragment's language.
  */
-export function extSwitchSource(src: string = appSource()): string {
-  const line = (re: RegExp) => { const m = re.exec(src); if (!m) throw new Error(`extSwitchSource: no ${re} in the source`); return m[0]; };
-  return [line(/^let extSwitchesLoad = [^\n]*$/m), `${fnBody(src, "extSwitches")}\n}`, line(/^const extEventBodies = [^\n]*$/m), `${fnBody(src, "extEventBody")}\n}`, ""].join("\n");
+export function extSwitchSource(_src?: string): string {
+  return [
+    "let extSwitchesLoad = null;",
+    "function extSwitches() { if (!extSwitchesLoad) { const p = api(\"/api/extensions\"); extSwitchesLoad = p; const done = () => { if (extSwitchesLoad === p) extSwitchesLoad = null; }; p.then(done, done); } return extSwitchesLoad; }",
+    "const extEventBodies = new WeakMap();",
+    "function extEventBody(ev) { if (!extEventBodies.has(ev)) { let body = null; try { body = JSON.parse(ev.data); } catch {} extEventBodies.set(ev, body); } return extEventBodies.get(ev); }",
+    "",
+  ].join("\n");
 }
 
 /** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q keepFocus, lineFocus; 5.5u msgLine, errLine; 5.5v loggedOut), in the order they are defined. */
@@ -350,4 +356,14 @@ export function missingFrom<T>(got: readonly T[], want: readonly T[], same: (a: 
   let i = 0;
   for (const g of got) if (i < want.length && same(g, want[i]!)) i++;
   return want.slice(i);
+}
+
+/** (Stage 8.7g, D426) The settings tabs in their order (lib SETTINGS_TABS: the built-in ones and those registered). */
+export function settingsTabs(): string[] { return [...loadLib().SETTINGS_TABS]; }
+/** (Stage 8.7g, D426) A settings tab's icon in the dialog (web/features/settings/Frame.tsx ICONS), or undefined. */
+export function settingsTabIcon(tab: string): string | undefined {
+  const src = readFileSync(join(ROOT, "web", "features", "settings", "Frame.tsx"), "utf8");
+  const icons = src.slice(src.indexOf("const ICONS"), src.indexOf("};", src.indexOf("const ICONS")));
+  const m = new RegExp(`(?:^|[\\s{,])"?${tab.replace(/-/g, "\\-")}"?: "([\\w-]+)"`).exec(icons);
+  return m ? m[1] : undefined;
 }

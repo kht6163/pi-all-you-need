@@ -4,7 +4,7 @@
 // tab drawn, the focus after a removal, a burst of changes, a load, a load joining the Models tab's): the same
 // assertions on the component and its store. Run: bun test tests/web-subagent-models.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
-import { appSource, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -275,6 +275,7 @@ describe("Stage 8.2g: the Subagents & team tab (React)", () => {
     document.body.append(section);
     try {
       await act(async () => { await import("../web/features/subagent-models/index.ts"); });
+      await W.mountPane("agent-models");
       expect([section.childElementCount, B.install().provided.subagentModels.store === smlStore]).toEqual([0, true]);
       showTab("models");
       await act(async () => {});
@@ -286,7 +287,7 @@ describe("Stage 8.2g: the Subagents & team tab (React)", () => {
 
   test("the page: the empty pane in index.html, no vanilla fragment, what bridge.js lends, the CSS", () => {
     const html = htmlSource(), app = appSource();
-    expect(html).toContain('<p id="sml-badge-sr" hidden></p>\n        <section id="st-agent-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-models" tabindex="-1" hidden></section>');
+    expect(html).not.toContain('id="st-agent-models"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect(() => publicSource("app.d/subagent-models.js")).toThrow();
     for (const gone of ["smlLoad", "smlToggle", "sml-q"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
     expect(publicSource("app.d/bridge.js")).toContain("loadModels: (force) => loadModels(force), get modelRows() { return modelRows; }, get modelsLoading() { return modelsLoading; },");
