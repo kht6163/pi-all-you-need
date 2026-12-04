@@ -435,8 +435,11 @@ if (!CHROME) {
   test("the test feature (tests/fixtures/web-feature, Stage 8.8b) loads with its stylesheet, the web/lib bundle's PiaynLib and the app's hub, and boot's first request is /api/me", async () => {
     await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
     await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment`, "the app with the test feature");
-    const got = await page.eval(`(() => { const f = window.e2eFragment; return { first: f.fetches[0], lib: f.lib, app: f.app, css: getComputedStyle(document.documentElement).getPropertyValue("--e2e-fragment").trim() }; })()`);
-    expect(got).toEqual({ first: "/api/me", lib: "function", app: "function", css: '"css.d"' });
+    // (Stage 8.8y4) boot's first request is /api/me: asked, and nothing started before it. Boot asks the list, the projects
+    // and the models in the same go (8.5a), so a start the page's coarse clock gives /api/me too is not before it (by the
+    // order the entries ended in, /api/sessions came first under load)
+    const got = await page.eval(`(() => { const f = window.e2eFragment, s = f.starts, me = s.find((c) => c.url === "/api/me"); return { me: !!me, before: me ? s.filter((c) => c.t < me.t).map((c) => c.url) : null, lib: f.lib, app: f.app, css: getComputedStyle(document.documentElement).getPropertyValue("--e2e-fragment").trim() }; })()`);
+    expect(got).toEqual({ me: true, before: [], lib: "function", app: "function", css: '"css.d"' });
     expect(await page.eval(`document.querySelector("#new span").textContent`)).toBe("새 세션"); // the app itself still boots (its own origin: ko)
     // no session yet: the list's own feed is open, its first `sessions` event ran the test feature's handlers for it
     await page.until(`window.e2eFragment.sse.length >= 2`, "the list feed's first event");

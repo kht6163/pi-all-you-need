@@ -34,6 +34,9 @@ const closed: string[] = [];
 pageLib().registerCommand({ name: "e2e-cmd", args: true, session: true });
 w.e2eFragment = {
   get fetches() { return [...calls].sort((a, b) => a.t - b.t).map((c) => c.url); },
+  // (Stage 8.8y4) with their start times: boot asks /api/me and the list in one go (8.5a), so their starts can be the
+  // same in the page's clock (coarsened) and the sort above then keeps the order the entries ended in
+  get starts() { return [...calls].sort((a, b) => a.t - b.t); },
   // the page's lib and the app's hub as this feature found them when it loaded
   lib: typeof pageLib().registerCommand,
   app: typeof legacy().on,
