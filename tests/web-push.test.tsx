@@ -60,7 +60,9 @@ afterAll(() => { delete g.PiaynBridge; });
 const P = await import("../web/features/push/index.ts");
 const S = await import("../web/features/push/store.ts");
 const M = await import("../web/core/menus.ts");
-await act(async () => { await import("../web/features/push/dialog.ts"); });
+// (Stage 8.8y) the body's lazy chunk loaded here, inside act: PushSheet's lazy() then resolves on a microtask of the
+// first open's act. Loaded later (slow in a loaded worker), React's retry came outside act and the body stayed empty.
+await act(async () => { await import("../web/features/push/dialog.ts"); await import("../web/features/push/Body.tsx"); });
 const D = await import("../web/features/push/dialog.ts");
 
 const H = "0123456789abcdef0123456789abcdef01234567";
@@ -90,7 +92,9 @@ beforeEach(() => {
 });
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const actBtn = (a: string) => document.querySelector(`#psh-body [data-psh-act="${a}"]`) as HTMLButtonElement | null;
-const phase = () => $("psh-body")?.dataset.phase;
+// (Stage 8.8y) the frame draws data-phase before the body's lazy chunk is there (store.ts): a phase counts once the body
+// shows it — waiting for the attribute alone read a body not drawn yet when the chunk came late (a loaded worker)
+const phase = () => { const b = $("psh-body"); return b?.firstElementChild ? b.dataset.phase : undefined; };
 const posts = () => calls.filter((c) => c.method === "POST").map((c) => c.body);
 const type = (v: string) => fireEvent.change(document.querySelector('#psh-body [data-ui-key="psh-retype"]')!, { target: { value: v } });
 async function close() { await act(async () => { S.closePush(false); }); }
