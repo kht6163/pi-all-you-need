@@ -103,8 +103,27 @@ export function cssSource(): string {
 }
 /** (Stage 8.8l) One stylesheet source file under web/: "styles/shell.css", "features/pip/pip.css". */
 export const cssFile = (rel: string) => readFileSync(join(ROOT, "web", rel), "utf8");
-/** public/index.html as written (placeholders not filled). */
-export const htmlSource = () => publicSource("index.html");
+/** public/index.html as written (placeholders not filled; Stage 8.8t: its body is #root and #layers). */
+export const templateSource = () => publicSource("index.html");
+let shell: string | undefined;
+/**
+ * (Stage 8.8t, D430) The page's frame as markup: web/core/Shell.tsx's ShellView drawn with its keys as its texts and
+ * "{{ICONS_SVG}}" as the sprite's URL (the icons' hrefs read as index.html's did), boolean attributes bare (`hidden`).
+ */
+export function shellMarkup(): string {
+  if (shell === undefined) {
+    const { renderToStaticMarkup } = require("react-dom/server");
+    const { createElement } = require("react");
+    const { ShellView } = require("../../web/core/Shell.tsx");
+    shell = (renderToStaticMarkup(createElement(ShellView, { t: (k: string) => k, icons: "{{ICONS_SVG}}" })) as string).replace(/ (hidden|multiple)=""/g, " $1");
+  }
+  return shell;
+}
+/**
+ * The page as the browser builds it before the scripts run, placeholders not filled: index.html with #root holding
+ * the frame (shellMarkup; was index.html's own body until Stage 8.8t). What the markup checks read.
+ */
+export const htmlSource = () => templateSource().replace('<div id="root"></div>', () => `<div id="root">${shellMarkup()}</div>`);
 /** (Stage 8.8h, D430) The icons' sprite (web/icons.svg; the page names it as /assets/icons.<hash>.svg): its <symbol>s. */
 export const spriteSource = () => readFileSync(join(ROOT, "web/icons.svg"), "utf8");
 /** (Stage 8.6e) The log's basic item views (React, web/features/transcript/items.tsx). */
@@ -137,7 +156,7 @@ export const uiScripts = (publicDir = PUBLIC) => uiSources(publicDir).filter((s)
  * STATIC_ASSETS name). Throws on a tag naming no asset (loadStatic would refuse the page too) or on a non-placeholder src.
  */
 export function pageScripts(publicDir = PUBLIC): string[] {
-  const html = publicDir === PUBLIC ? htmlSource() : readFileSync(join(publicDir, "index.html"), "utf8");
+  const html = publicDir === PUBLIC ? templateSource() : readFileSync(join(publicDir, "index.html"), "utf8");
   const byPlaceholder = new Map(STATIC_ASSETS.map((n) => [placeholder(n), n]));
   return [...html.matchAll(/<script\b[^>]*\bsrc="([^"]*)"/g)].map((m) => {
     const name = byPlaceholder.get(/^\{\{(\w+)\}\}$/.exec(m[1]!)?.[1] ?? "");

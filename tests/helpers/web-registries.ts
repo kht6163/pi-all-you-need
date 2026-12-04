@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   const { readFileSync } = await import("node:fs");
   const { I18N_LOCALES } = await import("../../src/static.ts");
   const { webPlugin } = await import("../../src/web-build.ts");
-  const { publicSource } = await import("./source.ts");
+  const { htmlSource } = await import("./source.ts");
   GlobalRegistrator.register({ url: "http://localhost/" });
   const g = globalThis as any;
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
   g.PiaynLib = Object.assign({ ...(await import("../../web/lib/index.ts")).PiaynLib }, await import("../../web/core/early.ts"));
   g.fetch = () => new Promise(() => {}); // (boot's /api/me never answers: nothing after the registrations runs)
   g.EventSource = class { close() {} addEventListener() {} };
-  document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(publicSource("index.html"))![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
+  document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(htmlSource())![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
 
   const { pageHead } = await import("../../web/core/page-head.ts");
   const head = pageHead({ current: () => null, resume: () => undefined, render() {}, setStatus() {}, showLogin() {}, probe: async () => "ok", setDrawer() {} });

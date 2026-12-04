@@ -9,7 +9,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { publicSource } from "./helpers/source.ts";
+import { htmlSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 // (before webEnv's: the page's language listener stays on the process's i18n runtime, and webEnv's locale put back would
@@ -21,7 +21,7 @@ const realFetch = g.fetch, realES = g.EventSource, realLib = g.PiaynLib;
 g.PiaynLib = Object.assign({ ...realLib }, await import("../web/core/early.ts"));
 g.fetch = () => new Promise(() => {}); // (nothing answers: the page's own requests wait)
 g.EventSource = class { readyState = 0; close() {} addEventListener() {} };
-document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(publicSource("index.html"))![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
+document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(htmlSource())![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
 const P = g.PiaynLib.pageApp();
 const { installTestWindow } = await import("../web/core/test-window.ts");
 installTestWindow();
@@ -100,8 +100,8 @@ describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)",
     const imports = (f: string) => new Bun.Transpiler({ loader: f.endsWith(".tsx") ? "tsx" : "ts" }).scanImports(readFileSync(join(ROOT, f), "utf8")).map((i) => i.path);
     expect(imports("web/main.tsx")).toEqual(["./core/boot"]);
     const boot = imports("web/core/boot.ts");
-    expect(boot.slice(0, 2)).toEqual(["./i18n-page.ts", "./page-start.ts"]);
-    expect(boot.indexOf("virtual:features")).toBeGreaterThan(1);
+    expect(boot.slice(0, 3)).toEqual(["./i18n-page.ts", "./shell-start.ts", "./page-start.ts"]); // (Stage 8.8t: the frame before the page)
+    expect(boot.indexOf("virtual:features")).toBeGreaterThan(2);
     expect(imports("web/core/page-start.ts")).toEqual(["../lib/index.ts", "./early.ts"]);
     // (one runtime: only boot imports i18n-page; the page modules are early.ts's, nothing but page-start imports early)
     const web = (readdirSync(join(ROOT, "web"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/${f}`);

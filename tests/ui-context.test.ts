@@ -29,7 +29,7 @@ describe("the session's context in the UI", () => {
     expect(spriteSource()).toContain('<symbol id="i-shrink"');
     // (Stage 8.7e: #meter and #ctx-dialog's inside are React's, web/features/ctx: tests/web-ctx.test.tsx, web-ctx.test.tsx)
     expect(html).toContain('<button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>');
-    expect(html).toMatch(/<button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden>/);
+    expect(html).toContain('<button id="instr-chip" class="pill instr-chip" type="button" title="ctx.instructionsEdit" hidden>pill.instructions</button>'); // (Stage 8.8t: web/core/Shell.tsx, its texts t()'s)
     expect(html.indexOf('<div id="ctx-dialog" class="confirm" hidden></div>')).toBeGreaterThan(html.indexOf('<div id="confirm"'));
     expect(css).toMatch(/\.meter\[hidden\]\{ display:none; \}/); // a button's display would otherwise beat [hidden]
     expect(css).toContain(".note .handoff{");

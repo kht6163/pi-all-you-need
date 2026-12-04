@@ -6,6 +6,7 @@
 // them still shows.
 import { createStore } from "zustand/vanilla";
 import { pageLib } from "../../core/globals.ts";
+import { OPEN_MODALS } from "../../core/host-modal.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
@@ -59,7 +60,7 @@ export function peekOpen(id: unknown, o: { label?: string; kind?: string; opener
   if (s.open) { if (s.id !== sid) peekSwitch(sid, label, kind); return; }
   // over another sheet (a board): that one stays, inert behind this one; else what a sheet's opening closes closes
   const box = document.getElementById("peek");
-  const under = [...document.querySelectorAll("body > .confirm:not([hidden])")].filter((b) => b !== box);
+  const under = [...document.querySelectorAll(OPEN_MODALS)].filter((b) => b !== box);
   const was = under.length ? document.activeElement : page.sheetOpener() ?? null;
   for (const b of under) (b as HTMLElement).inert = true;
   if (box) document.body.append(box); // (after every sheet: it shows above the one it opened over)

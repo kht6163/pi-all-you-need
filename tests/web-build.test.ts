@@ -328,7 +328,7 @@ describe("src/static.ts with a web build", () => {
     expect(head).toContain(`<link rel="preload" id="icons" href="${url}" as="image" type="image/svg+xml">`);
     expect([/<symbol\b/.test(page), /<svg class="sprite"/.test(page), /href="#i-/.test(page)]).toEqual([false, false, false]);
     const uses = [...page.matchAll(/<use href="([^"]*)"/g)].map((m) => m[1]!);
-    expect([uses.length > 5, uses.every((u) => u.startsWith(`${url}#i-`))]).toEqual([true, true]);
+    expect(uses).toEqual([]); // (Stage 8.8t, D430: the frame is web/core/Shell.tsx's: its icons read #icons's href, tests/web-shell.test.tsx)
     const s = serve(req(url, { "accept-encoding": "gzip" }), url)!;
     expect([s.status, s.headers.get("cache-control"), s.headers.get("content-type"), s.headers.get("content-encoding"), s.headers.get("content-security-policy")]).toEqual([200, "public, max-age=31536000, immutable", "image/svg+xml", "gzip", SECURITY_HEADERS["content-security-policy"]]);
     expect(new Uint8Array(await s.arrayBuffer())).toEqual(b.icons!.gz!);

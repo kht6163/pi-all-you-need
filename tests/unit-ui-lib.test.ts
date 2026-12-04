@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, minifyScript, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale, sessionsSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, templateSource, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale, sessionsSource } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
@@ -747,11 +747,12 @@ describe("i18n (web UI languages)", () => {
     }
   });
 
-  test("every key the UI names exists: data-i18n* in index.html, dotted key literals in every UI script but the dictionaries", () => {
-    const html = htmlSource();
-    const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
-    expect(htmlKeys.length).toBeGreaterThan(30); // (fewer as the page moves to React: Stage 8.7h took the settings panes)
-    for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
+  test("every key the UI names exists: the frame's t() keys (web/core/Shell.tsx), dotted key literals in every UI script but the dictionaries", () => {
+    // (Stage 8.8t, D430) index.html has no data-i18n* any more: its frame is web/core/Shell.tsx's, texts t("key")
+    expect(templateSource()).not.toContain("data-i18n");
+    const shellKeys = [...readFileSync(join(ROOT, "web/core/Shell.tsx"), "utf8").matchAll(/\bt\("([^"]+)"\)/g)].map((m) => m[1]);
+    expect(shellKeys.length).toBeGreaterThan(20);
+    for (const k of shellKeys) expect([k, k in KO]).toEqual([k, true]);
     // a dotted literal whose first segment is a dictionary namespace (derived from ko's keys: a new namespace is covered)
     const NAMESPACES = new Set(Object.keys(KO).map((k) => k.split(".")[0]));
     // (Stage 7.8h) a segment may have a "-" (ext.pr-watch.title, cmd.design-open; 19 keys of ko): [\w.] missed them

@@ -10,6 +10,14 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useLayer } from "./layers.ts";
 import { page } from "./page-ref.ts";
 
+/**
+ * (Stage 8.8t) The page's modals: the frame's hosts (web/core/Shell.tsx: #picker, #changes, #confirm, #ctx-dialog,
+ * #viewer, in #root) and the sheets in the body's end (web/core/sheet.tsx, the launcher, peek).
+ */
+export const MODALS = "body > .confirm, #root > .confirm";
+/** The open ones. */
+export const OPEN_MODALS = "body > .confirm:not([hidden]), #root > .confirm:not([hidden])";
+
 /** The panel's focus stops in order (shown, enabled, in the Tab order). */
 export function tabStops(panel: Element | null): HTMLElement[] {
   if (!panel) return [];
@@ -38,7 +46,7 @@ export type HostModal = {
 
 /** The lazy inside of a modal with reveal "drawn" has drawn: its host shows (call before focusing in it). */
 export function revealHost(inside: Element | null): void {
-  const host = inside?.closest("body > .confirm") as HTMLElement | null;
+  const host = inside?.closest(MODALS) as HTMLElement | null;
   if (host) host.hidden = false;
 }
 
@@ -54,7 +62,7 @@ export function useHostModal(host: HTMLElement | null, o: HostModal): void {
     if (o.open) { if (app) app.inert = true; was.current = true; return; }
     if (!was.current) return;
     was.current = false;
-    const other = [...document.querySelectorAll("body > .confirm:not([hidden])")].some((n) => n !== host);
+    const other = [...document.querySelectorAll(OPEN_MODALS)].some((n) => n !== host);
     if (app) app.inert = other;
     page.syncInert();
     const opener = latest.current.opener;

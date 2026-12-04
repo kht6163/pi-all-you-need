@@ -26,7 +26,7 @@ describe("static compression (Stage 5.3l)", () => {
     expect([gz.status, gz.headers.get("content-encoding"), gz.headers.get("vary"), gz.headers.get("etag")]).toEqual([200, "gzip", PAGE_VARY, `${etag.slice(0, -1)}-gz"`]);
     const body = Buffer.from(await gz.arrayBuffer());
     expect(gunzipSync(body).equals(html)).toBe(true);
-    expect(body.length).toBeLessThan(html.length / 3);
+    expect(body.length).toBeLessThan(html.length / 2); // (Stage 8.8t: the page is its head and #root, about 2.5 KB: 1/3 was the old body's markup)
     expect(gz.headers.get("content-security-policy")).toContain("default-src 'self'");
     // the same page again: 304 for its gzip ETag; /index.html is the same asset
     expect(serve(req("/", { "accept-encoding": "gzip", "if-none-match": gz.headers.get("etag")! }), "/")!.status).toBe(304);
