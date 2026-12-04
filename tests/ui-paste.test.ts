@@ -152,7 +152,7 @@ describe("i18n and app.js wiring", () => {
     const fs = fnBody(app, "forgetSession");
     expect(fs.indexOf('App.emit("sessionForget", id);')).toBeLessThan(fs.indexOf("if (current !== id)"));
     expect(app).toContain('writeDraft(store(), checked, "");\n    setPastes(null, pastesOf(checked)); setPastes(checked, {});'); // a #id gone missing
-    expect(fnBody(app, "openSession")).toContain("setPastes(id, pastesOf(null)); setPastes(null, {});");
+    expect(fnBody(app, "parkComposer")).toContain("setPastes(id, pastesOf(null)); setPastes(null, {});"); // (Stage 8.6a: openSession's composer part)
   });
   test("a long user message: folded bubble + Show more (delegated click), find unfolds it, the text stays whole", () => {
     const ub = fnBody(app, "userBubble");

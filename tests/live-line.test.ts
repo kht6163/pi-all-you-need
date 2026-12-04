@@ -135,15 +135,12 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(tick).toContain("liveTimer = App.tick(");
     expect(tick).toContain("liveTimer(); liveTimer = undefined;");
     const r = fnBody(app, "render");
-    // the clock is taken once per arriving state (a locale switch re-renders the same state and keeps it)
-    expect(r).toContain("if (state !== liveFor) { liveFor = state; liveNow = liveClock(state.live, Date.now(), liveSeen); }");
+    // (Stage 8.6a, D424) the clock once per arriving state, compacting, "Working…" while the log shows progress and the
+    // row for a manual compaction of an idle session: web/core/session.ts take (tests/web-session.test.ts); render takes
+    // them before the row is filled
+    expect(r.indexOf("SESSION.take(state, !!cached)")).toBeLessThan(r.indexOf("reconcile("));
     expect(hookFns(app, "state")).toContain("syncLiveTimer");
-    // compacting is known before the row is filled
-    expect(r.indexOf("compacting = !!state.compacting")).toBeLessThan(r.indexOf("reconcile("));
-    // a manual compaction of an idle session shows the row too
     expect(app).toContain("function working(state) { return !!state.busy || !!state.compacting; }");
-    // "Working…" while the log shows progress (a streaming answer, a running tool)
-    expect(r).toContain("liveActive = progressShown(done)");
     // switching sessions resets the tab's first sight and the tick
     expect(hookFns(app, "sessionOpen")).toContain("() => { liveSeen = undefined; syncLiveTimer(); }");
   });

@@ -54,11 +54,14 @@ export const GUARD_CALL = /\btoolGuards\.register/;
  */
 export function webRegs(): { hook: string; order: number; who: string }[] {
   const dir = join(ROOT, "web", "features"), out: { hook: string; order: number; who: string }[] = [];
-  const re = /\b(?:hook|entry)\("(\w+)", (\d+),|\bcontribute\("(\w+)", \{ order: (\d+)/g;
+  // (Stage 8.6a, D424: web/core/lifecycle.ts onState / onOpen / onClose / onForget(N, fn) are the hooks state,
+  // sessionOpen, sessionClose, sessionForget)
+  const life: Record<string, string> = { onState: "state", onOpen: "sessionOpen", onClose: "sessionClose", onForget: "sessionForget" };
+  const re = /\b(?:hook|entry)\("(\w+)", (\d+),|\bcontribute\("(\w+)", \{ order: (\d+)|\b(onState|onOpen|onClose|onForget)\((\d+),/g;
   for (const f of (readdirSync(dir, { recursive: true }) as string[]).filter((x) => /\.tsx?$/.test(x)).sort()) {
     for (const l of readFileSync(join(dir, f), "utf8").split("\n")) {
       if (/^\s*(\/\/|\/\*|\*)/.test(l)) continue;
-      for (const m of l.matchAll(re)) out.push({ hook: m[1] ?? m[3]!, order: Number(m[2] ?? m[4]), who: `web/features/${f}` });
+      for (const m of l.matchAll(re)) out.push({ hook: m[1] ?? m[3] ?? life[m[5]!]!, order: Number(m[2] ?? m[4] ?? m[6]), who: `web/features/${f}` });
     }
   }
   return out;

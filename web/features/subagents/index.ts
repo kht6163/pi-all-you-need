@@ -12,6 +12,7 @@ import { hook, mount, mountNow, overlay, provide, registerIsland } from "../../c
 import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { Line, LpSheet, Panel } from "./Area.tsx";
 import { ParentLine, SaCard, SaMessage, SaReport } from "./Cards.tsx";
@@ -100,9 +101,9 @@ if (V().on) {
   overlay("subagents", () => saSheetClose(), { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 });
   matchMedia("(max-width: 899px)").addEventListener("change", (e) => { if (!e.matches) saSheetClose(false); }); // (a phone's sheet only)
   lpRoomy.addEventListener("change", () => { saSyncArea(); saStore.setState((s) => ({ fold: s.fold + 1 })); }); // (folded or not by the width, while this browser chose neither)
-  hook("state", 189, syncSubagents);
-  hook("sessionOpen", 189, saClear);
-  hook("sessionClose", 159, saClear);
+  onState(189, syncSubagents);
+  onOpen(189, saClear);
+  onClose(159, saClear);
   // a delete confirmation (Stage 3.4w, D113): the open session's subagents are deleted with it (from the state, no fetch)
   hook("deleteConfirm", 22, (s: { id: string }, add: (f: () => [string, string]) => void) => {
     const n = s.id === V().currentSession?.() ? L().subagentCounts(saChildren().filter((c) => !saTeam(c))) : null;

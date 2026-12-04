@@ -37,7 +37,7 @@ window.PiaynBridge = (() => {
     knownSessions: () => knownSessions(), openSession: (id) => openSession(id),
     // (Stage 8.2k) scheduled messages
     command: App.command, sessionName: (id) => sessionName(id), lastState: () => lastState,
-    setLastSchedules: (items) => { if (!lastState) return; lastState = { ...lastState }; if (items.length) lastState.schedules = items; else delete lastState.schedules; },
+    setLastSchedules: (items) => { if (!lastState) return; const { schedules: _s, ...rest } = lastState; lastState = items.length ? { ...rest, schedules: items } : rest; },
     // (Stage 8.2f) SSH: whether the folder picker is open (web/features/picker since 8.5j) and the sidebar's projects
     pickerOpen: () => !!pk,
     // (Stage 8.5j) the folder picker's Open: a session in the new project, what was dropped meanwhile; settings > projects told

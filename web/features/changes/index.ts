@@ -4,10 +4,11 @@
 // launcher 40, the overlay "changes" (login 70, hashchange 30). What the vanilla page calls through bridgeCall:
 // changesOpen (the /changes command, the Files tile's deleted count) and, for window.__piayn, changeLooks and
 // refreshChangeCount.
-import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { ChangesButton, ChangesHost } from "./ChangesHost.tsx";
 import { changeLooks, changes, changesSessionClose, changesSessionForget, changesSessionOpen, closeChanges, openChanges, refreshChangeCount, syncChangesAfter } from "./store.ts";
 
@@ -30,10 +31,10 @@ type Launcher = { act: (label: string, icon: string, run: () => void, more: obje
 type Lent = { on?: unknown; currentSession?: () => string; leaveSettings?: () => void };
 const lent = () => legacy() as Lent;
 if (lent().on) {
-  hook("state", 100, syncChangesAfter);
-  hook("sessionOpen", 40, changesSessionOpen);
-  hook("sessionClose", 160, changesSessionClose);
-  hook("sessionForget", 41, changesSessionForget);
+  onState(100, syncChangesAfter);
+  onOpen(40, changesSessionOpen);
+  onClose(160, changesSessionClose);
+  onForget(41, changesSessionForget);
   entry("sessionMenu", 50, (menu: Menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s: { id: string }) => openChanges(s.id) }));
   entry("launcher", 40, (L: Launcher) => { if (lent().currentSession?.()) L.act(t("changes.open"), "file-diff", () => { lent().leaveSettings?.(); openChanges(); }, { keywords: "diff git" }); });
   overlay("changes", () => closeChanges(), { login: 70, hashchange: 30 });

@@ -8,7 +8,7 @@
 // tests/e2e.d/{stream-watch,stream-park,aux-streams,device-cache,session-gone,peek,pip}.ts and tests/e2e.test.ts.
 import { describe, expect, test } from "bun:test";
 import { sseHub } from "../web/core/sse.ts";
-import { appSource, fnBody, hookFns, loadLib, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
+import { appSource, between, fnBody, hookFns, loadLib, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
@@ -386,14 +386,14 @@ describe("app.js: the page's one hub", () => {
     expect(line("logout", "list")).toEqual([["() => { hub.closeList(); showLogin(); }", 40]]);
     expect(line("gone", "session")).toEqual([["sessionGone", 50]]);
     expect(line("gone", "list")).toEqual([]);
-    const gone = fnBody(app, "sessionGone");
-    expect(gone).toContain("hub.closeSession();\n");
-    expect(gone).toContain('if (id) { forgetSession(id); if (id !== deleting) notice(() => t("session.deleted")); }');
-    expect(gone).toContain("else hub.syncList();");
+    // (Stage 8.6a, D424: web/core/session.ts gone — the stream closed, forgotten or the feed, the lists: tests/web-session.test.ts)
+    expect(fnBody(app, "sessionGone")).toContain("SESSION.gone();");
+    const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
+    for (const w of ["closeStream: () => hub.closeSession(),", "forget: (id) => forgetSession(id),", 'goneNotice: (id) => { if (id !== deleting) notice(() => t("session.deleted")); }', "syncList: () => hub.syncList(),"]) expect(env).toContain(w);
   });
 
   test("the page's opens and closes: openSession ends with the hub's stream; the rest at sessionOpen 81 (after 80 closes the old one), sessionClose 11; the feed at sessionClose 190, last", () => {
-    expect(fnBody(app, "openSession").trimEnd().endsWith("\n  hub.openSession(id);")).toBe(true);
+    expect(between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n")).toContain("stream: (id) => hub.openSession(id),"); // (session.ts open: the stream last, tests/web-session.test.ts)
     const open = hookFns(app, "sessionOpen");
     expect(open.indexOf("() => hub.sessionOpened()")).toBeGreaterThan(open.findIndex((f) => f.startsWith("() => { if (events) events.close();")));
     expect(app).toContain('App.on("sessionOpen", () => hub.sessionOpened(), 81);');

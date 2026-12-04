@@ -61,9 +61,36 @@ export type ListState = {
   renaming: string | null;
 };
 
-/** (Stage 8.5a, D421) The open session: its id [current]. The rest (state, busy, stick, ...) comes with 8.6a. */
+/** The loaded earlier history above the live window [earlier] (Stage 2.3d; replaced on each change, never changed in place). */
+export type EarlierState = { sid: string | null; items: any[]; hasMore: boolean; loading: boolean; anchor: number | undefined };
+
+/**
+ * (Stage 8.5a, D421; Stage 8.6a, D424) The open session. The vanilla names in brackets are app.js's store-backed globals
+ * (STORE_VARS). web/core/session.ts has the actions (open, take, gone, ...).
+ */
 export type SessionState = {
+  /** The open session's id [current]. */
   sid: string | null;
+  /** One more on each open: an answer asked for an older open is dropped (session.ts fresh). */
+  gen: number;
+  /** The open session's last state from its stream [lastState] (not a device copy). */
+  state: any | null;
+  /** The state the log shows now, and whether it is the device's copy (drawn before the stream answered). */
+  drawn: any | null;
+  cached: boolean;
+  /** The agent works [busy], a compaction runs [compacting], queued messages (not writes) [queuedCount]. */
+  busy: boolean;
+  compacting: boolean;
+  queuedCount: number;
+  /** The working row's clock (liveClock) [liveNow], when this tab first saw the row [liveSeen], whether the log shows
+   *  progress above it [liveActive], the state the clock was taken from [liveFor]. */
+  liveNow: any | null;
+  liveSeen: number | undefined;
+  liveActive: boolean;
+  liveFor: any | null;
+  /** The log follows new output (off while the reader has scrolled up) [stick]. */
+  stick: boolean;
+  earlier: EarlierState;
 };
 
 export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState> };
@@ -76,7 +103,11 @@ export const listInitial = (): ListState => ({
   view: "recent", closed: new Set(), titles: {}, seen: {}, since: null, marked: new Set(), rev: 0,
   search: "", renaming: null,
 });
-export const sessionInitial = (): SessionState => ({ sid: null });
+export const earlierInitial = (sid: string | null = null): EarlierState => ({ sid, items: [], hasMore: true, loading: false, anchor: undefined });
+export const sessionInitial = (): SessionState => ({
+  sid: null, gen: 0, state: null, drawn: null, cached: false, busy: false, compacting: false, queuedCount: 0,
+  liveNow: null, liveSeen: undefined, liveActive: false, liveFor: null, stick: true, earlier: earlierInitial(),
+});
 
 /** A fresh set of stores (the page has one; a test makes its own). */
 export function createStores(): Stores {

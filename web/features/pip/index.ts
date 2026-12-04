@@ -13,6 +13,7 @@ import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/b
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { onForget, onOpen } from "../../core/lifecycle.ts";
 import { PipButton, PipHost } from "./Host.tsx";
 import { pipPut } from "./storage.ts";
 import * as P from "./store.ts";
@@ -63,9 +64,9 @@ if (V().on) {
   hook("quoteOffer", 4, P.quoteOffer);
   hook("quoteStrips", 13, P.stripsOffer);
   hook("notAPage", 41, P.elsewhere);
-  hook("sessionOpen", 34, P.notAPage);
-  hook("sessionForget", 54, P.forget); // PiP deleted here (its attachments too)
-  hook("sessionForget", 83, (id: string) => { void P.actions().then((a) => a.quotesForget(id)); }); // (Stage 5.6n) a deleted session's quotes leave PiP's list
+  onOpen(34, P.notAPage);
+  onForget(54, P.forget); // PiP deleted here (its attachments too)
+  onForget(83, (id: string) => { void P.actions().then((a) => a.quotesForget(id)); }); // (Stage 5.6n) a deleted session's quotes leave PiP's list
   entry("launcher", 46, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => {
     if (P.pipStore.getState().now.enabled) L.act(t("pip.title"), "message", () => { V().leaveSettings?.(); void P.openPip(); }, { keys: "Alt A", keywords: "pip assistant pocket ask" });
   });

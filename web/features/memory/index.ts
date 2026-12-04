@@ -6,6 +6,7 @@
 import { hook, mount, provide, registerIsland, sse, unmount } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
+import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { CallPart, type CallItem } from "./CallPart.tsx";
 import { Chip } from "./Chip.tsx";
@@ -30,10 +31,10 @@ function chip(): HTMLButtonElement | null {
   mount(b, "memory:chip", { el: b });
   return b;
 }
-hook("state", 155, (state) => { chip(); syncMemChip(state); });
-hook("sessionOpen", 195, () => { chip(); hideChip(); });
-hook("sessionClose", 157, () => { chip(); hideChip(); });
-hook("sessionOpen", 193, resetCalls);
+onState(155, (state) => { chip(); syncMemChip(state); });
+onOpen(195, () => { chip(); hideChip(); });
+onClose(157, () => { chip(); hideChip(); });
+onOpen(193, resetCalls);
 entry("headMenu", 22, (menu: { item(o: object): void }) => menu.item({ act: "memory", icon: "lightbulb", label: "mem.open", run: (p: { id: string }) => openMemory(p.id) }));
 
 let nonce = 0;

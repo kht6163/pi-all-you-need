@@ -8,6 +8,7 @@
 //     own nodes (a row's listener, its data-*) moves to React with its host (design 8.5 §3.3).
 // An equal order: the vanilla handler first (its number was there first). Gone with the bridge in 8.8 (contribute stays).
 import { createElement, Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
+import { mountComponentNow } from "./bridge.ts";
 import { legacy } from "./globals.ts";
 import { list } from "./slots.ts";
 
@@ -51,4 +52,26 @@ export function HostSlot({ name, args }: { name: string; args: unknown[] }): Rea
   return createElement(Fragment, null, ...parts.map((p) => (p.kind === "react"
     ? createElement(p.Component, { key: p.key, args })
     : createElement(VanillaPart, { key: p.key, fn: p.fn, args }))));
+}
+
+/**
+ * (Stage 8.6a, D424) A host place in a vanilla node (the vanilla log's tool card and user message: fillTool's
+ * "toolCard", fillUser's "userCard"), the parts of `name` in their order (as HostSlot): a vanilla handler is called with
+ * `args` as App.emit did (it adds where it adds), a React part (contribute(name, ...)) is drawn with { args } in its own
+ * span.host-part[data-part] at the end of `el`, made once and drawn again on each call (mountComponentNow: there before
+ * the vanilla code reads the node).
+ */
+export function hostSlotDom(name: string, args: unknown[], el: Element): void {
+  for (const p of hostParts(name)) {
+    if (p.kind === "vanilla") { p.fn(...args); continue; }
+    const key = `${name}:${p.key}`;
+    let part = [...el.children].find((c) => c.classList.contains("host-part") && (c as HTMLElement).dataset.part === key) as HTMLElement | undefined;
+    if (!part) {
+      part = el.ownerDocument.createElement("span");
+      part.className = "host-part";
+      part.dataset.part = key;
+      el.append(part);
+    }
+    mountComponentNow(part, p.Component, { args });
+  }
 }

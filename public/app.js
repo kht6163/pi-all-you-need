@@ -224,29 +224,57 @@ const STORE_VARS = {
   seen: ["list", "seen"],
   marked: ["list", "marked"],
   since: ["list", "since"],
-  pk: ["ui", "picker"]
+  pk: ["ui", "picker"],
+  lastState: ["session", "state"],
+  busy: ["session", "busy"],
+  compacting: ["session", "compacting"],
+  queuedCount: ["session", "queuedCount"],
+  liveNow: ["session", "liveNow"],
+  liveSeen: ["session", "liveSeen"],
+  liveActive: ["session", "liveActive"],
+  liveFor: ["session", "liveFor"],
+  stick: ["session", "stick"],
+  earlier: ["session", "earlier"]
 };
-/** Makes window[name] read and write field `field` of store `st`. */
+/** Makes window[name] read and write field `field` of store `st` (the same value again: no write, Stage 8.6a). */
 function storeVar(name, st, field) {
-  Object.defineProperty(window, name, { get: () => st.getState()[field], set: (v) => st.setState({ [field]: v }), configurable: true, enumerable: false });
+  Object.defineProperty(window, name, { get: () => st.getState()[field], set: (v) => { if (!Object.is(st.getState()[field], v)) st.setState({ [field]: v }); }, configurable: true, enumerable: false });
 }
 for (const [name, [s, field]] of Object.entries(STORE_VARS)) storeVar(name, STORES[s], field);
 // The sidebar's data actions (web/core/list.ts): the lists' order rules, the projects, the seen marks
 const LIST = window.PiaynLib.pageList({ api: (p) => api(p), storage: () => store(), onProjects: () => syncReady() });
-let busy = false, compacting = false, sending = false;
+// The open session's actions (web/core/session.ts, Stage 8.6a, D424): opening one, its states' data, its end; what they
+// do to the page is here (functions declared below, called only once a session opens)
+const SESSION = window.PiaynLib.pageSession({
+  notAPage: (id) => { if (!App.first("notAPage", id)) return false; syncHash(); return true; },
+  title: (id, title) => openTitle(id, title),
+  streamOpen: () => !!events && events.readyState !== EventSource.CLOSED,
+  park: (id) => parkComposer(id),
+  opened: (id) => App.emit("sessionOpen", id),
+  focus: (opened) => { if (opened && desktop()) text.focus(); }, // desktop: ready to type in (a phone would pop its keyboard over the transcript)
+  stream: (id) => hub.openSession(id),
+  closeStream: () => hub.closeSession(),
+  forget: (id) => forgetSession(id),
+  goneNotice: (id) => { if (id !== deleting) notice(() => t("session.deleted")); }, // (not for this tab's own delete)
+  syncList: () => hub.syncList(),
+  refresh: () => { refreshSessions().catch(() => {}); },
+});
+// (busy, compacting: store-backed, STORE_VARS, Stage 8.6a)
+let sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // plan mode (see public/app.d/plan.js; here because syncHeader reads them and the fragment loads after app.js): the newest answer's time
 // per session when "Keep planning" was chosen, and an approval in flight
 const planKept = new Map();
 let planApproving = false;
-let stick = true; // the log follows new output (see syncJump: off while the reader has scrolled up)
-// the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick's stop (App.tick: fillWorking),
-// whether the log shows progress above it (progressShown)
-let liveNow = null, liveSeen, liveTimer, dayTimer, liveActive = false, liveFor = null;
+// (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
+// the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
+// is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them) the working row's 1 s tick's stop
+// (App.tick: fillWorking) and the midnight redraw's timer
+let liveTimer, dayTimer;
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
-// runs after the answer ends), the queued count from the last state, and the Esc-Esc stop timing.
-let busyMode = "steer", queuedCount = 0, escAt = 0, escTimer = 0;
+// runs after the answer ends) and the Esc-Esc stop timing (the queued count from the last state: queuedCount, store-backed).
+let busyMode = "steer", escAt = 0, escTimer = 0;
 // Interrupt (Stage 3.8b, D145): the next message stops the run (as Stop: the queue withdrawn too), then goes. One use,
 // never remembered: a send, the agent going idle or another session puts it back to busyMode.
 let sendInterrupt = false;
@@ -941,7 +969,7 @@ function pathTail(cls, text) {
   return s;
 }
 /** Keep the header in step with the open session's title (list refresh, state updates), not only on openSession. */
-let lastState = null;
+// (lastState: the open session's last state, store-backed, STORE_VARS, Stage 8.6a)
 function syncHeader(state) {
   // before the early return: with no open session there is nothing to rename and nothing archived
   $("title-btn").disabled = !current;
@@ -1668,18 +1696,25 @@ function forgetSession(id, render = true) {
 // (Stage 8.5a, D421) out of every list, its own title gone, and (Stage 4.8f, D242) left out of a list asked before it
 // went that still has it (web/core/list.ts forget; was two handlers, 10 and 11)
 App.on("sessionForget", (id) => LIST.forget(id), 10);
-App.on("sessionClose", () => { hub.closeSession(); current = null; lastState = null; shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
-App.on("sessionClose", () => { busy = false; compacting = false; queuedCount = 0; }, 30);
+App.on("sessionClose", () => { hub.closeSession(); SESSION.closed(); shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
+App.on("sessionClose", () => SESSION.idle(), 30);
 
-function openSession(id, title) {
-  id = String(id);
-  // (Stage 4.7z, D236) a session another view shows ("notAPage": PiP's id as this page knows it) is never a page: no
-  // stream, none of a page's requests; what is open stays, its address too
-  if (App.first("notAPage", id)) { syncHash(); return; }
+/**
+ * Opens session `id` (web/core/session.ts open, Stage 8.6a, D424): (Stage 4.7z, D236) a session another view shows
+ * ("notAPage": PiP's id as this page knows it) is never a page: no stream, none of a page's requests; what is open
+ * stays, its address too. Then the title; the open one with its stream stays; else the composer moves (parkComposer),
+ * the parts reset (App.on("sessionOpen", ...)), the session's stream (the hub's; EventSource reconnects on its own, so a
+ * restarted server reappears here: cookie auth, no token in the URL), with what this tab kept of it ("sessionStream",
+ * Stage 4.5c).
+ */
+function openSession(id, title) { SESSION.open(id, title); }
+function openTitle(id, title) {
   if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? sessionTitle(s.title) : extraTitle[id] || ""; }
   $("title").textContent = title || `#${id}`;
   $("title").title = `#${id}`;
-  if (current === id && events && events.readyState !== EventSource.CLOSED) return; // already open: no second stream
+}
+/** The composer moves to session `id` (8.7 C1's): whether it held another session's text (or none since the load). */
+function parkComposer(id) {
   // opened: the composer held another session's text (or none since the load: a reload on #id sets current early)
   const opened = shownFor !== id;
   // a recalled history text is not the draft: the typed one comes back before it is parked, stored or moved in
@@ -1692,30 +1727,17 @@ function openSession(id, title) {
   } else if (opened && !text.value) { text.value = readDraft(store(), id); autosize(); } // the first session after a load
   else if (opened) { writeDraft(store(), id, text.value); writeDraft(store(), null, ""); setPastes(id, pastesOf(null)); setPastes(null, {}); } // typed with no session open: moves in (its pastes too)
   if (opened) { texts.delete(id); browsing = null; } // restored into the composer (or replaced by text typed with no session open)
-  current = id;
   shownFor = id;
-  // the old session's parts are reset: each feature registers its reset next to its own code (App.on("sessionOpen", ...))
-  App.emit("sessionOpen", id);
-  // desktop: the composer is ready to type in (a phone would pop its keyboard over the transcript)
-  if (opened && desktop()) text.focus();
-  // the session's stream (the hub's; EventSource reconnects on its own, so a restarted server reappears here: cookie
-  // auth, no token in the URL), with what this tab kept of it ("sessionStream", Stage 4.5c)
-  hub.openSession(id);
+  return opened;
 }
 App.on("sessionOpen", () => hub.sessionOpened(), 81); // (Stage 5.7f2) an open ends the stream's rest; opened while hidden, its minute starts
 App.on("sessionClose", () => hub.sessionClosed(), 11);
 App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session", order: 40 }); // server closed the stream: logged out or token rotated
 // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
-// Without this, EventSource would keep retrying against a 404.
-function sessionGone() {
-  const id = current;
-  hub.closeSession();
-  if (id) { forgetSession(id); if (id !== deleting) notice(() => t("session.deleted")); } // (not for this tab's own delete)
-  else hub.syncList();
-  refreshSessions().catch(() => {});
-}
+// Without this, EventSource would keep retrying against a 404. (web/core/session.ts gone, Stage 8.6a)
+function sessionGone() { SESSION.gone(); }
 App.onSse("gone", sessionGone, { stream: "session", order: 50 });
-App.on("sessionOpen", () => { if (events) events.close(); lastState = null; queuedCount = 0; setInterrupt(false); }, 80); // (the new session's state brings its own queue)
+App.on("sessionOpen", () => { if (events) events.close(); SESSION.opening(); setInterrupt(false); }, 80); // (the new session's state brings its own queue)
 App.on("sessionOpen", () => $("col").replaceChildren(), 110); // a different session: start from an empty log
 App.on("sessionClose", () => $("col").replaceChildren(), 80);
 App.on("sessionOpen", () => { stick = true; setView(true); }, 150);
@@ -1743,8 +1765,17 @@ function speedNode(speed) {
   n.title = v.title;
   return n;
 }
-// A log row (reconcile's make): its type's make, or a plain <div> filled by its type's fill (App.itemType, Stage 3.0n).
+// (Stage 8.6a, D424) A log item type's React view (web/core/item-views.ts registerItemView): looked up before App.itemType's
+// (undefined: none, or no React bundle)
+const itemView = (type) => { const f = window.PiaynBridge.itemView; return typeof f === "function" ? f(type) : undefined; };
+// A host place's parts (web/core/host-slot.tsx hostSlotDom: the hub's handlers and React's contributions, in one order);
+// without the React bundle, the hub's handlers
+const hostSlot = (name, args, el) => { const f = window.PiaynBridge.hostSlotDom; if (typeof f === "function") f(name, args, el); else App.emit(name, ...args); };
+// A log row (reconcile's make): its React view's node, its type's make, or a plain <div> filled by its type's fill
+// (App.itemType, Stage 3.0n).
 function makeItem(item, key, parent) {
+  const view = itemView(item.type);
+  if (view) { const n = el(view.tag); fillItem(n, item); return n; }
   const type = App.itemTypeOf(item.type);
   if (type.make) return type.make(item, key, parent);
   const n = el("div");
@@ -1812,7 +1843,8 @@ function fillItem(n, item) {
   // the stored entry it shows (find in session, Stage 2.5i: a match is placed by its entryId and type)
   if (typeof item.entryId === "number" && !item.queued) { n.dataset.eid = String(item.entryId); n.dataset.itype = item.type; }
   else if (n.dataset.eid !== undefined) { delete n.dataset.eid; delete n.dataset.itype; }
-  App.itemTypeOf(item.type).fill(n, item);
+  const view = itemView(item.type);
+  if (view) view.fill(n, item); else App.itemTypeOf(item.type).fill(n, item);
 }
 // A user message: its attachments, bubble (or the typed command), actions and time; queued: its mode and withdraw.
 function fillUser(n, item) {
@@ -1875,7 +1907,7 @@ function fillUser(n, item) {
   const a = document.activeElement, keep = a && n.contains(a) && a.dataset && a.dataset.qkey;
   if (keep) queueMicrotask(() => { const b = n.querySelector(`[data-qkey="${keep}"]`); if (b) b.focus(); });
   n.replaceChildren(...kids);
-  App.emit("userCard", n, item);
+  hostSlot("userCard", [n, item], n);
 }
 App.itemType("user", { fill: fillUser });
 // A note: one quiet line (also every item type nobody registered: its text). A note's own parts (a server note's
@@ -2342,7 +2374,7 @@ function fillTool(n, item) {
   if (pre.textContent !== out) pre.textContent = out;
   pre.hidden = out === "";
   syncFullButton(body, item);
-  App.emit("toolCard", n, item, body);
+  hostSlot("toolCard", [n, item, body], body);
 }
 App.itemType("tool", { make: makeFoldCard, fill: fillTool });
 // A clipped tool output (the server keeps its last 8000 characters: item.truncated) loads in full from the result's
@@ -2520,11 +2552,7 @@ setStatus("status.idle", false);
  * a compaction runs in an idle session, a manual one): what it does, for how long.
  */
 function working(state) { return !!state.busy || !!state.compacting; }
-/** Whether the log already shows progress (a streaming answer, a running tool): the row then says "Working…". */
-function progressShown(items) {
-  const last = items[items.length - 1];
-  return !!last && ((last.type === "assistant" && last.live) || (last.type === "tool" && last.status === "running"));
-}
+// (progressShown, whether the log already shows progress: web/core/session.ts, Stage 8.6a)
 let lastModel = "";
 /** The empty state's model: the one the open session's next message uses (the chip's), else the default. */
 function readyModelText() {
@@ -2597,19 +2625,19 @@ function syncDayTimer() {
   dayTimer = setTimeout(() => { if (current && lastState) render(lastState); }, next - Date.now());
 }
 App.on("state", syncDayTimer, 30);
-// ---- earlier messages (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History): the state holds the newest
+// ---- the earlier messages (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History): the state holds the newest
 // 400 items of the view, which starts at the last compaction or reset (state.earlier: there is more). "Load earlier
 // messages" at the top pages back through GET /history?before=<oldest entryId shown> into #hist, above #col, keyed
 // "h:..." (PiaynLib.earlierView), keeping the reading position. anchor: the live list's oldest entry when the loaded
 // items end; when the live window moves past it (new items, a compaction) the dropped items are fetched back
 // (PiaynLib.mergeEarlier), or the loaded ones are dropped if a gap would remain.
-let earlier = { sid: null, items: [], hasMore: true, loading: false, anchor: undefined };
+// (earlier: store-backed, STORE_VARS, Stage 8.6a; a new object on each change: SESSION.patchEarlier / resetEarlier)
 // find in session's state (public/app.d/find.js; declared here: resetEarlier closes it)
 let find = { sid: null, q: "", matches: [], total: 0, i: -1, seq: 0, loading: false, error: "", timer: 0 };
 let findObserver = null, findPaintQueued = false;
 function resetEarlier(sid) {
   if (sid !== earlier.sid) closeFind(false); // another session (or none): its matches are not this one's
-  earlier = { sid, items: [], hasMore: true, loading: false, anchor: undefined };
+  SESSION.resetEarlier(sid);
   $("hist").replaceChildren();
   $("earlier").hidden = true;
 }
@@ -2644,32 +2672,32 @@ function syncEarlier(state) {
 }
 App.on("state", syncEarlier, 10);
 async function loadEarlier() {
-  const sid = current;
+  const sid = current, gen = SESSION.ask();
   if (!sid || earlier.sid !== sid || earlier.loading) return;
   const live = lastState ? lastState.items : [];
   const before = oldestEntryId([...earlier.items, ...live]);
   if (before === undefined) return;
-  earlier.loading = true;
+  SESSION.patchEarlier({ loading: true });
   syncEarlier(lastState);
   try {
     const r = await api(`/api/sessions/${sid}/history?before=${before}`);
-    if (current !== sid || earlier.sid !== sid) return; // another session opened meanwhile
+    if (!SESSION.fresh(gen) || earlier.sid !== sid) return; // another session opened meanwhile (or this one again: Stage 8.6a)
     const log = $("log"), keep = log.scrollHeight - log.scrollTop; // the reading position, from the bottom
-    if (earlier.anchor === undefined) earlier.anchor = oldestEntryId(lastState ? lastState.items : live);
-    earlier.items = [...(Array.isArray(r.items) ? r.items : []), ...earlier.items];
-    earlier.hasMore = !!r.hasMore;
-    earlier.loading = false;
+    SESSION.patchEarlier({
+      anchor: earlier.anchor === undefined ? oldestEntryId(lastState ? lastState.items : live) : earlier.anchor,
+      items: [...(Array.isArray(r.items) ? r.items : []), ...earlier.items], hasMore: !!r.hasMore, loading: false,
+    });
     syncEarlier(lastState);
     log.scrollTop = log.scrollHeight - keep;
   } catch (err) {
     if (current === sid) notice(() => t("log.loadEarlierFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally {
-    if (earlier.sid === sid && earlier.loading) { earlier.loading = false; syncEarlier(lastState); }
+    if (earlier.sid === sid && earlier.loading) { SESSION.patchEarlier({ loading: false }); syncEarlier(lastState); }
   }
 }
 async function fillEarlierGap(liveMin) {
   const sid = earlier.sid, anchor = earlier.anchor;
-  earlier.loading = true;
+  SESSION.patchEarlier({ loading: true });
   let page = null;
   try { page = await api(`/api/sessions/${sid}/history?before=${liveMin}&limit=400`); } catch { page = null; }
   if (earlier.sid !== sid || earlier.anchor !== anchor) return;
@@ -2677,7 +2705,7 @@ async function fillEarlierGap(liveMin) {
   // (browsers without scroll anchoring, iOS Safari, would jump by their height)
   const log = $("log"), keep = log.scrollHeight - log.scrollTop;
   const m = page ? mergeEarlier(earlier.items, anchor, liveMin, page) : null;
-  if (m) { earlier.items = m.items; earlier.anchor = m.anchor; earlier.loading = false; }
+  if (m) SESSION.patchEarlier({ items: m.items, anchor: m.anchor, loading: false });
   else { resetEarlier(sid); }
   syncEarlier(lastState);
   log.scrollTop = stick ? log.scrollHeight : log.scrollHeight - keep;
@@ -2687,22 +2715,13 @@ $("earlier-btn").onclick = () => loadEarlier();
 
 // cached: a state kept on the device (Stage 4.3d, app.d/device-cache.js): only the log shows it, nothing follows it
 function render(state, cached) {
-  queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
-  // The "thinking" row goes before the queued bubbles (they wait for the work it stands for). summarize always puts
-  // queued items last, so splitting at the first one is exact.
-  const qi = state.items.findIndex((i) => i.queued);
-  const done = qi < 0 ? state.items : state.items.slice(0, qi);
+  // its data (web/core/session.ts take, Stage 8.6a): the queued count, compacting (before the working row is filled: it
+  // says "Compacting context…"), the working row's clock, the open session's last state. The "thinking" row goes before
+  // the queued bubbles (they wait for the work it stands for): summarize always puts queued items last, so `done`, the
+  // items before the first one, is exact.
+  const { done, working: showWorking } = SESSION.take(state, !!cached);
   // a thinking item carries whether it shows open (part of its signature: it folds when the answer starts)
   const items = state.items.map((it, i) => (it.type === "thinking" ? { ...it, open: thinkingOpen(state.items, i) } : it)), keys = itemKeys(state.items);
-  compacting = !!state.compacting; // (before the working row is filled: it says "Compacting context…")
-  const showWorking = working(state);
-  liveActive = progressShown(done);
-  // the row's start: the server's (the run task's start), else when this tab first saw the row
-  if (!showWorking) liveSeen = undefined;
-  else liveSeen ??= Date.now();
-  // the clock once per arriving state: a re-render of the same state (a locale switch) keeps it, since its live.now is
-  // only the server's time when the state arrived
-  if (state !== liveFor) { liveFor = state; liveNow = liveClock(state.live, Date.now(), liveSeen); }
   // its signature: what the row shows apart from the ticking seconds (the tick refills those)
   if (showWorking) { items.splice(done.length, 0, { type: "working", compacting, active: liveActive, retry: state.live?.retry ?? null, startedAt: state.live?.startedAt ?? null }); keys.splice(done.length, 0, "working"); }
   // the locale is part of every signature: after a language switch each node is refilled in place (open cards stay open).

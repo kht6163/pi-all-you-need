@@ -36,23 +36,25 @@ afterAll(() => { delete g.PiaynBridge; });
 await act(async () => { await import("../web/features/workflows/index.ts"); });
 const { wf } = await import("../web/features/workflows/store.ts");
 const B = await import("../web/core/bridge.ts");
+const IV = await import("../web/core/item-views.ts");
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, state, wave: 1, dependsOn: [], attempt: 1, ...extra });
 const stateOf = (nodes: unknown[], extra: Record<string, unknown> = {}) => ({ workflows: [{ id: "wf1", name: "auth", status: "running", waves: { total: 2, current: 1 }, nodes, ...extra }] });
 const push = (state: unknown) => act(() => { page.fns.get("state")!(state); });
-/** A log row as the vanilla page makes it, filled through the item type. */
+/** A log row as the vanilla page makes it, filled through the item's view (app.js makeItem / fillItem, Stage 8.6a). */
 async function card(item = { type: "workflow", run: "wf1", name: "auth" }) {
-  const n = document.createElement("div");
+  const v = IV.vanillaItemView("workflow")!;
+  const n = document.createElement(v.tag);
   document.body.append(n);
-  await act(async () => { page.types.get("workflow")!.fill(n, item); });
+  await act(async () => { v.fill(n, item); });
   return n;
 }
 const rows = (n: HTMLElement) => [...n.querySelectorAll(".wf-node")].map((r) => (r as HTMLElement).dataset.node);
 
 describe("the workflow card (React)", () => {
-  test("registered: item type workflow, hooks toolCard 63, state 183, sessionOpen 173, sessionClose 183; nothing for relocalize", () => {
-    expect(page.types.has("workflow")).toBe(true);
+  test("registered: item view workflow, hooks toolCard 63, state 183, sessionOpen 173, sessionClose 183; nothing for relocalize", () => {
+    expect([IV.itemViewTypes(), page.types.size]).toEqual([["workflow"], 0]);
     expect(page.hooks).toEqual([["toolCard", 63], ["state", 183], ["sessionOpen", 173], ["sessionClose", 183]]);
   });
 
@@ -137,7 +139,6 @@ describe("the workflow card (React)", () => {
     n.remove();
     const m = await card();
     await act(async () => {});
-    expect(B.install().islands()).toContain("workflowCard");
     expect([n.childNodes.length > 0, m.childNodes.length > 0]).toEqual([false, true]); // (n emptied by its unmount)
     m.remove();
   });

@@ -6,10 +6,11 @@
 // sessionOpen 196 / sessionClose 166, and openPrWatch for the incoming sheet (app.d/pr-event.js's shim). A watch's
 // message to the agent is a transcript card (item "pr-event": app.d/pr-event.js, vanilla with the transcript).
 import { createElement } from "react";
-import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { PrwChip, PrwSheet } from "./PrwSheet.tsx";
 import { closePrWatch, cur, openPrWatch, prwIsSub, resetPrWatch, syncPrWatch } from "./store.ts";
@@ -33,9 +34,9 @@ if (sched && !document.getElementById("prw-chip")) {
 
 const lent = () => legacy() as { command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void };
 if (legacy().on) {
-  hook("state", 196, syncPrWatch);
-  hook("sessionOpen", 196, resetPrWatch);
-  hook("sessionClose", 166, resetPrWatch);
+  onState(196, syncPrWatch);
+  onOpen(196, resetPrWatch);
+  onClose(166, resetPrWatch);
   // (Stage 5.6l, D295) not in the session ⋯ menu: its "Incoming automation…" sheet has the button
   entry("launcher", 66, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && !prwIsSub()) L.act(t("prw.menu"), "git-pull-request", () => openPrWatch(), { keywords: "github pull request pr watch ci review" }); });
   overlay("pr-watch", () => closePrWatch(), { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 });

@@ -5,6 +5,7 @@
 import { createElement, lazy, Suspense } from "react";
 import { hook, mount, registerIsland, unmount } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";
+import { onOpen, onState } from "../../core/lifecycle.ts";
 import { cur, resetPrc, syncPrcState } from "./calls.ts";
 import type { PrcItem } from "./CallPart.tsx";
 
@@ -29,6 +30,6 @@ if (legacy().on) {
     }
     mount(host, "prComment:call", { n, item, host, nonce: ++nonce });
   });
-  hook("state", 198, syncPrcState);
-  hook("sessionOpen", 198, resetPrc);
+  onState(198, syncPrcState);
+  onOpen(198, resetPrc);
 }

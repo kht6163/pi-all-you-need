@@ -6,10 +6,11 @@
 // bridgeCall("pushFromExtList")). Hooks at push.js's orders: sessionMenu 68, launcher 68, sessionOpen 178,
 // sessionClose 168, the overlay's occasions. The upload icon is in index.html's sprite.
 import { createElement } from "react";
-import { hook, overlay, provide, sse } from "../../core/bridge.ts";
+import { overlay, provide, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { onClose, onOpen } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { PushSheet } from "./PushSheet.tsx";
 import { closePush, dlgLink, push, sw } from "./store.ts";
@@ -102,8 +103,8 @@ if (legacy().on) {
   entry("sessionMenu", 68, (menu: { item: (o: object) => void }, s: { id?: string }) => { askPushSwitch(); menu.item({ act: "push", icon: "upload", label: "push.menu", hidden: !pushMenuShown(s), run: () => openPush() }); }); // the open session's (not a subagent's), while the switch is on; not known yet: asked now, the entry follows (pushMenuFollow)
   entry("launcher", 68, (l: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && sw.on === true && !pushIsSub()) l.act(t("push.menu"), "upload", () => openPush(), { keywords: "git push github upload branch" }); });
   // another session opened, or this one closed: the dialog goes (its preview cancelled); the switch read when not known yet
-  hook("sessionOpen", 178, () => { closePush(false); askPushSwitch(); });
-  hook("sessionClose", 168, () => closePush(false));
+  onOpen(178, () => { closePush(false); askPushSwitch(); });
+  onClose(168, () => closePush(false));
   overlay("push", () => closePush(false), { login: 68, hashchange: 28, "open:overlay": 18, "open:menu": 18, "open:launcher": 38, "open:settings": 48, settings: 38 });
   sse("extensions", onPushSwitch as (ev: { data: unknown }) => unknown, 108); // the "push" switch (Stage 3.5e)
   sse("open", () => loadPushSwitch(), 118); // the "push" switch as it is now

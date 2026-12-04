@@ -93,7 +93,7 @@ describe("the toolCard hook and the part under the call", () => {
     const names = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(names).toContain("toolCard");
     const fill = fnBody(app, "fillTool");
-    expect(fill.trimEnd().split("\n").slice(-2).map((l) => l.trim())).toEqual(["syncFullButton(body, item);", 'App.emit("toolCard", n, item, body);']); // (fnBody ends before the closing brace)
+    expect(fill.trimEnd().split("\n").slice(-2).map((l) => l.trim())).toEqual(["syncFullButton(body, item);", 'hostSlot("toolCard", [n, item, body], body);']); // (fnBody ends before the closing brace)
     expect(fill.indexOf('if (item.name === "codemode") { fillScript(body, item); return; }')).toBeGreaterThan(0); // (a script card has none)
   });
   // (Stage 8.2e) the part under the call and its hooks: tests/web-memory.test.tsx (React)

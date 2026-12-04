@@ -22,13 +22,23 @@ export function registerIsland<P>(name: string, Component: ComponentType<P>): vo
 export function mount<P extends object>(el: Element, name: string, props?: P): void {
   const C = islands.get(name);
   if (!C) throw new Error(`unknown island: ${name}`);
+  mountComponent(el, C, props);
+}
+
+/** (Stage 8.6a, D424) Renders `C` into `el` (again: new props, the same root): an island without a name (item views, host parts). */
+export function mountComponent<P extends object>(el: Element, C: ComponentType<P>, props?: P): void {
   let root = roots.get(el);
   if (!root) {
     root = createRoot(el);
     roots.set(el, root);
     sweepSoon();
   }
-  root.render(createElement(C, props ?? {}));
+  root.render(createElement(C as ComponentType<any>, props ?? {}));
+}
+
+/** mountComponent, drawn before it returns (as mountNow). */
+export function mountComponentNow<P extends object>(el: Element, C: ComponentType<P>, props?: P): void {
+  flushSync(() => mountComponent(el, C, props));
 }
 
 let sweeping = false;

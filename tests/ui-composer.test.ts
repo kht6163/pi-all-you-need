@@ -142,10 +142,10 @@ describe("composer drafts / history / focus in the page (source checks)", () => 
     expect(app).toContain("browsing = null; updateMention(); scheduleDraft(); });");
     expect(app).toContain('addEventListener("pagehide", flushDraft);');
     expect(fnBody(app, "scheduleDraft")).toContain("setTimeout(flushDraft");
-    const open = fnBody(app, "openSession");
+    const open = fnBody(app, "parkComposer"); // (Stage 8.6a: openSession's composer part)
     expect(open.indexOf("flushDraft()")).toBeLessThan(open.indexOf("readDraft(store(), id)"));
     expect(open).toContain("texts.get(id) ?? readDraft(store(), id)");
-    expect(open).toContain("if (opened && desktop()) text.focus();");
+    expect(app).toContain("focus: (opened) => { if (opened && desktop()) text.focus(); }"); // (web/core/session.ts open calls it after the parts)
     expect(hookFns(app, "sessionForget")).toContain('(id) => { texts.delete(id); if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; } writeDraft(store(), id, ""); }'); // forgetSession (Stage 3.0p)
     // a recalled history text is never stored or parked as the draft
     expect(fnBody(app, "flushDraft")).toContain("sid === current ? composerDraft()");

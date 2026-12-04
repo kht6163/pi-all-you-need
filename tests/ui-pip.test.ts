@@ -257,8 +257,8 @@ describe("the page", () => {
 
   test("the userCard hook: declared, emitted once at the end of fillUser with the row and its item", () => {
     expect(app).toMatch(/hookRegistry\(\[[^\]]*"userCard"[^\]]*\]\)/);
-    expect(app.split('App.emit("userCard"').length).toBe(2);
-    expect(fnBody(app, "fillUser").trimEnd().endsWith('n.replaceChildren(...kids);\n  App.emit("userCard", n, item);')).toBe(true);
+    expect(app.split('hostSlot("userCard"').length).toBe(2); // (Stage 8.6a: hostSlotDom, the hub's handlers and React's parts in one order)
+    expect(fnBody(app, "fillUser").trimEnd().endsWith('n.replaceChildren(...kids);\n  hostSlot("userCard", [n, item], n);')).toBe(true);
   });
 
 

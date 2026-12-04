@@ -141,10 +141,11 @@ describe("app.js registrations", () => {
   });
 
   test("sessionOpen: openSession parks the composer text, emits, then opens the stream; the handlers run in the old order", () => {
-    const o = fnBody(app, "openSession");
-    expect(o.indexOf("shownFor = id;\n")).toBeLessThan(o.indexOf('App.emit("sessionOpen", id);'));
-    expect(o.indexOf('App.emit("sessionOpen", id);')).toBeLessThan(o.indexOf("if (opened && desktop()) text.focus();"));
-    expect(o.indexOf("if (opened && desktop()) text.focus();")).toBeLessThan(o.indexOf("hub.openSession(id);")); // (Stage 5.7r; the SSE hub's since 8.5c)
+    // (Stage 8.6a, D424: the order is web/core/session.ts open's — park, sid, emit, focus, stream: tests/web-session.test.ts)
+    expect(fnBody(app, "openSession")).toContain("SESSION.open(id, title);");
+    expect(fnBody(app, "parkComposer").trimEnd().endsWith("shownFor = id;\n  return opened;")).toBe(true);
+    const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
+    for (const w of ['opened: (id) => App.emit("sessionOpen", id),', "focus: (opened) => { if (opened && desktop()) text.focus(); }", "stream: (id) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
     expect(missingFrom(hookFns(app, "sessionOpen"), [
       "closeMention",
       "closeCommands",
@@ -152,7 +153,7 @@ describe("app.js registrations", () => {
       "syncHash",
       // (markOpenRow 60: the list's rows read the open session from the store, web/features/sidebar, Stage 8.5d)
       "syncRowStates",
-      "() => { if (events) events.close(); lastState = null; queuedCount = 0; setInterrupt(false); }", // (3.8b: an unused Interrupt goes)
+      "() => { if (events) events.close(); SESSION.opening(); setInterrupt(false); }", // (3.8b: an unused Interrupt goes; 8.6a: the state and queue, web/core/session.ts)
       "hideEscHint",
       "renderAttachments",
       '() => $("col").replaceChildren()',
@@ -222,9 +223,9 @@ describe("app.js registrations", () => {
       "(id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }",
     ])).toEqual([]);
     expect(missingFrom(hookFns(app, "sessionClose"), [
-      "() => { hub.closeSession(); current = null; lastState = null; shownFor = null; }",
+      "() => { hub.closeSession(); SESSION.closed(); shownFor = null; }", // (Stage 8.6a: current and lastState, web/core/session.ts)
       "syncHash",
-      "() => { busy = false; compacting = false; queuedCount = 0; }",
+      "() => SESSION.idle()", // (busy, compacting, queuedCount)
       "hideEscHint",
       '() => setStatus("status.idle", false)',
       "renderAttachments",
@@ -241,7 +242,7 @@ describe("app.js registrations", () => {
       "() => hub.syncList()",
     ])).toEqual([]);
     // current is cleared first (syncHash, renderSessions and the hub's syncList read it); the list's feed opens last
-    expect(hooks(app, "sessionClose")[0]!.fn).toContain("current = null;");
+    expect(hooks(app, "sessionClose")[0]!.fn).toContain("SESSION.closed();");
     expect(hookFns(app, "sessionClose").at(-1)).toBe("() => hub.syncList()");
   });
 

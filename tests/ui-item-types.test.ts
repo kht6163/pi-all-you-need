@@ -88,9 +88,10 @@ describe("app.js makeItem / fillItem on a fake DOM", () => {
   const App = lib.itemTypeRegistry("note");
   const texts: Record<string, string> = { "note.aborted": "Stopped", "note.compaction_summary": "Summary", "note.goal_output": "Output", "resend.retry": "Retry", "resend.retryMenu": "Retry menu" };
   const fns = ["makeItem", "makeFoldCard", "fillItem", "fillNote"].map((n) => `${fnBody(app, n)}\n}\n`).join("");
-  const { makeItem, fillItem, fillNote, makeFoldCard } = new Function("App", "el", "icon", "t", "I18N", "fullTime",
+  // (Stage 8.6a: itemView, a type's React view — none here: tests/web-item-views.test.tsx)
+  const { makeItem, fillItem, fillNote, makeFoldCard } = new Function("App", "itemView", "el", "icon", "t", "I18N", "fullTime",
     `"use strict";\n${fns}return { makeItem, fillItem, fillNote, makeFoldCard };`)(
-    App, el, (name: string) => el("svg", `i ${name}`), (k: string) => texts[k] ?? k, { has: (k: string) => k in texts }, (at: number) => `T${at}`);
+    App, () => undefined, el, (name: string) => el("svg", `i ${name}`), (k: string) => texts[k] ?? k, { has: (k: string) => k in texts }, (at: number) => `T${at}`);
   App.itemType("note", { fill: fillNote });
   App.itemType("tool", { make: makeFoldCard, fill: (n: any, item: any) => { n.className = "tool"; n.textContent = item.name; } });
   const show = (item: any) => { const n = makeItem(item, "k", null); return [n.nodeName, ser(n), n.title ?? null, { ...n.dataset }]; };

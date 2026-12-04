@@ -11,6 +11,7 @@ import { hook, mount, mountNow, overlay, provide, registerIsland, sse } from "..
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
@@ -172,9 +173,9 @@ contribute("sessionRow", { order: 23, Component: BgRowMark }); // (a row's runni
 
 if (lent().on) {
   lent().itemType?.("background", { make: makeBgCard, fill: fillBgCard });
-  hook("state", 193, bgFromState);
-  hook("sessionOpen", 183, bgOpened);
-  hook("sessionClose", 173, bgClosed);
+  onState(193, bgFromState);
+  onOpen(183, bgOpened);
+  onClose(173, bgClosed);
   hook("extCard", 13, bgLimitCard);
   entry("launcher", 73, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("bg.menu"), "terminal", () => { lent().leaveSettings?.(); openBg(L().currentSession?.() ? "session" : "all"); }, { keywords: "background tasks running now dev server" }));
   sse("background", onBgEvent, 153, "both"); // a session's running tasks changed (Stage 3.9v)

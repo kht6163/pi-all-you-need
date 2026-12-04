@@ -99,7 +99,7 @@ describe("the session's context in the UI", () => {
     expect(stop).toContain("const waited = compactPending.delete(id);");
     expect(stop).toContain('if (waited && id === current) notice(() => t("ctx.compactAborted"), "info");');
     // Stop shows during a compaction of an idle session too (it is not busy)
-    expect(fnBody(app, "render")).toContain("compacting = !!state.compacting;");
+    expect(fnBody(app, "render")).toContain("const { done, working: showWorking } = SESSION.take(state, !!cached);"); // (Stage 8.6a: take sets compacting, tests/web-session.test.ts)
     expect(fnBody(app, "syncComposer")).toContain('$("stop").hidden = !(busy || compacting);');
     const fill = fnBody(app, "fillNote");
     expect(fill).toContain('el("div", "handoff", item.handoff)'); // textContent, never HTML

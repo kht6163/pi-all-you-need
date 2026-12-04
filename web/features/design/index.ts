@@ -14,6 +14,7 @@ import { hook, mount, overlay, provide, registerIsland, sse, unmount } from "../
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { canvas, dssForget } from "../design-system/store.ts";
 import { closeViewer, viewerNow } from "../viewer/store.ts";
 import { ArchifyCard, DesignToolCard, Pill, type ArcItem, type DsgItem } from "./Cards.tsx";
@@ -67,7 +68,7 @@ function pill(): void {
 }
 
 /** The open session's state: its design {count, rev}; the open canvas reads its list again when rev grew. */
-function onState(state: { design?: { count?: unknown; rev?: unknown } } | null): void {
+function designState(state: { design?: { count?: unknown; rev?: unknown } } | null): void {
   const sid = cur();
   if (!sid) return;
   pill();
@@ -129,10 +130,10 @@ function viewerBtn(v: { preview?: unknown } | null, head: HTMLElement | null): v
 if (lent().on) {
   lookRead();
   setSplit(look.split, false);
-  hook("state", 181, onState);
-  hook("sessionOpen", 181, (id: string) => { pill(); if (cv && cv.sid !== id) close(false); render(); });
-  hook("sessionClose", 181, () => { close(false); render(); });
-  hook("sessionForget", 61, (id: string) => { forget(String(id)); dssForget(String(id)); });
+  onState(181, designState);
+  onOpen(181, (id: string) => { pill(); if (cv && cv.sid !== id) close(false); render(); });
+  onClose(181, () => { close(false); render(); });
+  onForget(61, (id: string) => { forget(String(id)); dssForget(String(id)); });
   entry("sessionMenu", 81, (menu: { item(o: object): void }, s: { id: string }) => menu.item({ act: "design", icon: "panel", label: "design.menuOpen", hidden: dz.getState().on !== true && !seen.get(String(s.id))?.count, run: (x: { id: string }) => openDesign(x.id, { mark: true }) }));
   entry("launcher", 81, (L: { act(label: string, icon: string, run: () => void, more: object): void }) => {
     const sid = cur();

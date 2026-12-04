@@ -6,9 +6,10 @@
 // 16 (the tree's folded count) and 17 (the priority mark), sessionMenu 19 / 49 / 59, sessionOpen 66 / 167 / 197, SSE
 // sessions 157; relocalize 20 / 277 gone (useT).
 import { flushSync } from "react-dom";
-import { hook, mountNow, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { mountNow, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
+import { onOpen } from "../../core/lifecycle.ts";
 import { pageList } from "../../core/list.ts";
 import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
@@ -34,10 +35,10 @@ if (V().on) {
   entry("sessionMenu", 49, ctxLinkEntry);
   entry("sessionMenu", 59, ctxPathEntry);
   // a member opened: its lead unfolds at the next drawing that lists it (the open session's change draws the list)
-  hook("sessionOpen", 66, (id: string) => revealOpened(id, pageList().knownSessions()));
-  hook("sessionOpen", 167, prioOpened);
+  onOpen(66, (id: string) => revealOpened(id, pageList().knownSessions()));
+  onOpen(167, prioOpened);
   // opening a session reads it: its hand mark goes (the session opened from another tab: that tab's mark stays until it opens it)
-  hook("sessionOpen", 197, (id: string) => { if (pageList().markUnread(id, false)) V().syncRowStates?.(); });
+  onOpen(197, (id: string) => { if (pageList().markUnread(id, false)) V().syncRowStates?.(); });
   sse("sessions", prioOnActivity, 157); // (Stage 4.1e) after onActivity (10) patched the rows
 
   const nav = document.getElementById("sessions"), views = document.getElementById("side-view");

@@ -18,7 +18,7 @@ async function setPlan(sid, on) {
     throw err;
   }
   // the answer's plan until the stream's state brings it (the server's time: answers are compared with it)
-  if (sid === current && lastState) { lastState = { ...lastState }; if (r.plan) lastState.plan = r.plan; else delete lastState.plan; syncPlan(); }
+  if (sid === current && lastState) { const { plan: _p, ...rest } = lastState; lastState = r.plan ? { ...rest, plan: r.plan } : rest; syncPlan(); } // (a new object: store-backed, Stage 8.6a)
   notice(() => t(on ? "plan.turnedOn" : "plan.turnedOff"), "info");
   refreshSessions().catch(() => {});
 }
@@ -114,7 +114,7 @@ async function postGoal(sid, body) {
   const r = await api(`/api/sessions/${sid}/goal`, { method: "POST", body: JSON.stringify(body) });
   if (r.goal) rememberGoal(r.session && r.session.projectId, r.goal.command);
   // the answer's goal until the stream's state brings it (a clear drops how the last one ended too)
-  if (sid === current && lastState) { lastState = { ...lastState }; if (r.goal) lastState.goal = r.goal; else delete lastState.goal; delete lastState.goalEnd; progState(lastState); }
+  if (sid === current && lastState) { const { goal: _g, goalEnd: _e, ...rest } = lastState; lastState = r.goal ? { ...rest, goal: r.goal } : rest; progState(lastState); }
   if (body.clear) { if (r.changed) notice(() => t("goal.dropped"), "info"); }
   else notice(() => t("goal.set", { command: r.goal ? r.goal.command : "" }), "info");
   refreshSessions().catch(() => {});

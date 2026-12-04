@@ -4,6 +4,7 @@
 // pickerPlaces 19 (a slot part since 8.5j), SSE ssh 159 / extensions 169 / open 179 / ssh-auth 189 on both streams, the ssh-auth overlay).
 import { hook, mount, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";
+import { onOpen } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { contribute } from "../../core/slots.ts";
 import { AskDialog } from "./AskDialog.tsx";
@@ -50,7 +51,7 @@ sse("ssh", (ev) => onEvent(ev, chipShown), 159); // a host's state changed
 sse("extensions", onSwitch, 169); // the "ssh" switch
 sse("open", onStreamOpen, 179); // a stream (re)opened
 legacy().overlay?.("ssh-auth", { close: () => closeAsk(false), closeOn: { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 } });
-hook("sessionOpen", 199, () => { chip(); bump(); });
+onOpen(199, () => { chip(); bump(); });
 
 /** The folder picker's remote group (Outside.tsx PickerHosts): each host, its dot; a click browses its home on that host. */
 contribute("pickerPlaces", { order: 19, Component: PickerHosts });
