@@ -4,7 +4,7 @@
 // GET /api/sessions/:id/history and /entry/:entryId over HTTP (stub server, temp home).
 // Run: bun test tests/history.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -242,62 +242,22 @@ describe("UI wiring (source checks)", () => {
   });
 
   test("app.js: history is fetched by the oldest entry shown, kept in #hist, the reading position kept; full output on the card", () => {
-    expect(app).toContain("/history?before=${before}");
-    expect(app).toContain('reconcile($("hist"), shown.keys, shown.items');
-    expect(fnBody(app, "loadEarlier")).toContain("keepMark(log, mark);"); // (Stage 8.6b: the item read back at its place, every item drawn: tests/e2e.d/device-cache.ts)
-    expect(fnBody(app, "keepMark")).toContain("landLog((l) => {");
+    const early = readFileSync(join(ROOT, "web/features/transcript/earlier.ts"), "utf8"); // (Stage 8.6d)
+    expect(early).toContain("/history?before=${before}");
+    expect(fnBody(early, "loadEarlier")).toContain("keepMark(l, mark);"); // (Stage 8.6b: the item read back at its place, every item drawn: tests/e2e.d/device-cache.ts)
+    expect(fnBody(early, "keepMark")).toContain("landLog((x) => {");
     expect(hookFns(app, "sessionOpen")).toContain("resetEarlier");
     expect(app).toContain("/api/sessions/${sid}/entry/${id}");
     expect(app).toContain('$("log").addEventListener("click"');
     expect(app).toContain("const out = toolOutput(body, item);");
     // the gap refill keeps the reading position too (or the end when following)
-    expect(app).toMatch(/async function fillEarlierGap[^]*?if \(stick\) log\.scrollTop = log\.scrollHeight; else keepMark\(log, mark\);\n  syncJump\(\);/);
+    expect(early).toMatch(/async function fillEarlierGap[^]*?if \(S\(\)\.stick\) l\.scrollTop = l\.scrollHeight; else keepMark\(l, mark!\);\n  syncJump\(\);/);
     expect(app).toContain('el("div", "call-cut", t("tool.callCut"))');
   });
 
-  // (Stage 5.3j, review fe-perf §1) syncEarlier runs on every state; #hist is drawn again only when what it shows can
-  // change: other loaded items (a load, a gap fill, a reset), other live entries among them (earlierView leaves those
-  // out), another locale or day (the signatures'). A streaming tick redraws nothing of it; the button still follows.
-  test("syncEarlier: #hist is reconciled only when its items, the live entries among them or the locale change", () => {
-    const decl = /^let histDrawn = [^\n]*;$/m.exec(app)?.[0] ?? ""; // (what it was drawn from, kept between states)
-    const calls = { reconcile: 0, view: 0 };
-    const span = { textContent: "" };
-    const els: any = { hist: { id: "hist" }, earlier: { hidden: true }, "earlier-btn": { hidden: true, disabled: false, querySelector: () => span } };
-    let locale = "en", drawn: any[] = [];
-    const earlier: any = { sid: "1", items: [], hasMore: true, loading: false, anchor: undefined };
-    const env: any = {
-      $: (id: string) => els[id], oldestEntryId: UI.oldestEntryId, groupItems: UI.groupItems, makeItem: () => ({}), fillItem: () => {},
-      earlierView: (h: any, l: any) => { calls.view++; return UI.earlierView(h, l); },
-      reconcile: (_p: any, keys: string[], items: any[]) => { calls.reconcile++; drawn = items.map((i) => i.entryId); expect(keys.every((k) => k.startsWith("h:"))).toBe(true); },
-      I18N: { locale: () => locale }, t: (k: string) => k, fillEarlierGap: () => {}, earlier,
-    };
-    const sync = new Function("env", `with (env) { ${decl}\n${fnBody(app, "syncEarlier")}\n}\nreturn syncEarlier; }`)(env);
-    const msg = (e: number, text = `m${e}`) => ({ type: "user", text, entryId: e });
-    const live = [msg(10), msg(11), { type: "assistant", text: "stream", live: true }];
-    sync({ items: live, earlier: true });
-    expect([calls.reconcile, els["earlier-btn"].hidden, els.earlier.hidden]).toEqual([1, false, false]); // (nothing loaded yet)
-    earlier.items = [msg(1), msg(2), msg(3)]; earlier.anchor = 10; earlier.hasMore = false;
-    sync({ items: live });
-    expect([calls.reconcile, drawn]).toEqual([2, [1, 2, 3]]);
-    // streaming ticks: new live text, the loading button: #hist is not drawn again
-    for (let i = 0; i < 5; i++) sync({ items: [...live.slice(0, 2), { type: "assistant", text: `stream ${i}`, live: true }] });
-    earlier.loading = true; sync({ items: live });
-    expect([calls.reconcile, calls.view, span.textContent, els["earlier-btn"].hidden, els.earlier.hidden]).toEqual([2, 2, "log.loadingEarlier", true, false]);
-    earlier.loading = false;
-    // a live window that shows a loaded entry (a compaction kept it): drawn without it; gone again: with it
-    sync({ items: [msg(3), ...live] });
-    expect([calls.reconcile, drawn]).toEqual([3, [1, 2]]);
-    sync({ items: [msg(3), ...live] });
-    sync({ items: live });
-    expect([calls.reconcile, drawn]).toEqual([4, [1, 2, 3]]);
-    // another locale; other loaded items (a new array: loads and gap fills never change it in place)
-    locale = "ko"; sync({ items: live });
-    earlier.items = [msg(0), ...earlier.items]; sync({ items: live }); sync({ items: live });
-    expect([calls.reconcile, drawn]).toEqual([6, [0, 1, 2, 3]]);
-    // a reset: nothing loaded, nothing more: the column hides
-    earlier.items = []; sync({ items: live });
-    expect([calls.reconcile, drawn, els.earlier.hidden]).toEqual([7, [], true]);
-  });
+  // (Stage 5.3j, review fe-perf §1) #hist drawn again only when what it shows can change: since Stage 8.6d
+  // web/features/transcript/Transcript.tsx (useMemo on the loaded items, the live entries among them, the locale and
+  // day): tests/web-transcript.test.tsx "earlier rows"
 
   test("app.css: the button's [hidden] and the full-output button", () => {
     for (const s of [".earlier[hidden], .earlier-btn[hidden]{ display:none; }", ".tool-full{", ".hist{", ".call-cut{"]) expect(css).toContain(s);

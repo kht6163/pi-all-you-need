@@ -20,29 +20,10 @@ describe("the log's items skip layout and paint out of view (Stage 5.7q)", () =>
   });
 });
 
-describe("the log's end and landing (Stage 5.7p)", () => {
-  test("a ResizeObserver on #col and #hist puts a following log at its end, not within 500 ms of a hand in the log", () => {
-    const ro = between(app, "const logEnd = new ResizeObserver(", "\n});\n");
-    expect(ro).toContain('if (!stick || log.classList.contains("log-drawn") || performance.now() - logTouchedAt < 500) return;');
-    expect(ro).toContain("log.scrollTop = log.scrollHeight;");
-    expect(app).toContain("logEnd.observe($(\"col\"));\nlogEnd.observe($(\"hist\"));");
-    // the hand: a pointer, a wheel, a touch or a key in the log takes the time (passive: scrolling is never held)
-    expect(app).toContain('for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) $("log").addEventListener(ev, () => { logTouchedAt = performance.now(); }, { passive: true });');
-    // the state's own scroll to the end stays (the next state follows, as before)
-    expect(app).toContain('App.on("state", () => { if (stick) $("log").scrollTop = $("log").scrollHeight; }, 70);');
-  });
-
-  test("landLog: #log.log-drawn while the scroll lands, off two frames later (the newest landing's)", () => {
-    const f = fnBody(app, "landLog");
-    expect(f).toContain('log.classList.add("log-drawn");');
-    expect(f).toContain("try { scroll(log); }");
-    expect(f).toContain('requestAnimationFrame(() => requestAnimationFrame(() => { if (seq === landSeq) log.classList.remove("log-drawn"); }))');
-  });
-
-  test("Jump to latest, Find's match and the context panel's jump land through landLog; no other scroll into the log's items", () => {
-    const jump = between(app, '$("jump-latest").onclick = () => {', "\n};\n");
-    expect(jump).toContain('landLog((log) => log.scrollTo({ top: log.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));');
-    expect(jump.indexOf("stick = true;")).toBeLessThan(jump.indexOf("landLog("));
+// the log's end (a ResizeObserver, the state's scroll, the hand's 500 ms), landLog and Jump to latest moved to
+// web/features/transcript/scroll.ts (Stage 8.6d): tests/web-transcript.test.tsx "following the end"
+describe("the log's landing (Stage 5.7p)", () => {
+  test("Find's match and the context panel's jump land through landLog; no other scroll into the log's items", () => {
     const land = 'landLog(() => node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }));';
     expect(fnBody(app, "findGo")).toContain(land);
     expect(app.split(land).length - 1).toBe(2); // findGo's and the context panel's (cxpJump)

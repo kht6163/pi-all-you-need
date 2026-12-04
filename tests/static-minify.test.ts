@@ -60,10 +60,11 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
       expect([name, (got.match(/\bexports\b/g) ?? []).length]).toEqual([name, 0]);
       expect([name, got.includes("// ----")]).toEqual([name, false]); // the sections' comments are gone
     }
-    // the names the page and the e2e steps call stay (app.js: over a thousand top-level functions)
+    // the names the page and the e2e steps call stay (app.js: hundreds of top-level functions, fewer as wave 8.x moves
+    // them to React — Stage 8.6d went under a thousand)
     const names = topLevelNames(out.get("app.js")!.text);
     expect(names).toEqual(topLevelNames(publicSource("app.js")));
-    expect(names.length).toBeGreaterThan(1000);
+    expect(names.length).toBeGreaterThan(300);
     expect(names).toContain("openSession");
   }, 30000);
 

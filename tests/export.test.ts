@@ -166,10 +166,8 @@ describe("UI wiring (source checks)", () => {
     const th = fnBody(app, "fillThinking");
     for (const s of ["if (!n.dataset.user) n.open = thinkingShown(item.open, foldActivity)", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(th).toContain(s);
     expect(app).toContain('\nApp.itemType("thinking", { make: makeFoldCard, fill: fillThinking });\n'); // a <details> like a tool card (Stage 3.0n)
-    expect(fnBody(app, "render")).toContain("thinkingOpen(state.items, i)");
-    expect(hookFns(app, "state")).toContain("syncJump");
-    expect(fnBody(app, "syncJump")).toContain('!stick && root.dataset.view === "chat" && !!current');
-    expect(app).toContain("stick = atBottom(log.scrollHeight, log.scrollTop, log.clientHeight); syncJump();");
+    // (Stage 8.6d) a thinking item's open (thinkingOpen), stick and Jump to latest: web/features/transcript
+    // (tests/web-transcript.test.tsx "live rows", "following the end")
     expect(fnBody(app, "setShowThinking")).toContain('localStorage.setItem("piayn.showThinking"');
     expect(app).toContain('root.classList.toggle("hide-thinking", !showThinking);');
     expect(app).toContain('radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));');

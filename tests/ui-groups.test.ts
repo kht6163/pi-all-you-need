@@ -2,6 +2,7 @@
 // language, and source checks of app.js / app.css (the group's line, its body reconciled with the members' keys, #col
 // and #hist both grouped). Browser-less.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, cssSource, loadLib, withLocale } from "./helpers/source.ts";
@@ -161,8 +162,10 @@ describe("tool-call group texts and wiring", () => {
 
   test("app.js: both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept", () => {
     const app = appSource();
-    expect(app).toContain("const shown = groupItems(items, keys);");
-    expect(app).toContain("groupItems(items, v.keys, { recent: false })");
+    // (Stage 8.6d) the live and earlier lists grouped: web/features/transcript (tests/web-transcript.test.tsx "live rows")
+    const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8");
+    expect(tr).toContain("const shown = L().groupItems(items, keys);");
+    expect(tr).toContain("L().groupItems(items, v.keys, { recent: false })");
     expect(app).toContain("reconcile(n.lastChild, cut.keys, cut.members,");
     expect(app).toContain("showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n)), foldActivity));");
     // the log's cards move into a group's body before it is reconciled (a new group: from the log passed to make)

@@ -138,7 +138,9 @@ describe("the live line and the summary in the UI (source checks)", () => {
     // (Stage 8.6a, D424) the clock once per arriving state, compacting, "Working…" while the log shows progress and the
     // row for a manual compaction of an idle session: web/core/session.ts take (tests/web-session.test.ts); render takes
     // them before the row is filled
-    expect(r.indexOf("SESSION.take(state, !!cached)")).toBeLessThan(r.indexOf("reconcile("));
+    // them before the log is drawn (Stage 8.6d: web/features/transcript, synchronously), then the state's handlers
+    expect(r).toContain('const take = () => SESSION.take(state, !!cached);\n  if (!bridgeCall("transcriptDraw", take)) take();');
+    expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state", state)'));
     expect(hookFns(app, "state")).toContain("syncLiveTimer");
     expect(app).toContain("function working(state) { return !!state.busy || !!state.compacting; }");
     // switching sessions resets the tab's first sight and the tick

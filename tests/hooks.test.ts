@@ -112,19 +112,18 @@ describe("app.js registrations", () => {
   });
 
   test("state: render reconciles the log, then emits; the handlers run in the old body's order", () => {
+    // (Stage 8.6d) the log is drawn by web/features/transcript before render goes on (transcriptDraw: synchronous; the
+    // earlier part, was syncEarlier 10, in the same draw; the end it follows, state 70 / 80, its onState lines)
     const r = fnBody(app, "render");
-    expect(r).toContain("reconcile($(\"col\"), shown.keys");
+    expect(r).toContain('if (!bridgeCall("transcriptDraw", take)) take();');
     expect(r.trimEnd().endsWith('App.emit("state", state);')).toBe(true);
-    expect(r.indexOf("reconcile(")).toBeLessThan(r.indexOf('App.emit("state"'));
+    expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state"'));
     expect(missingFrom(hookFns(app, "state"), [
-      "syncEarlier",
       "syncForked",
       "syncDayTimer",
       "syncHeader",
       "(state) => setView(!state.items.length && !working(state))", // (was setView(items.length === 0): no item, no working row)
       "syncLiveTimer",
-      '() => { if (stick) $("log").scrollTop = $("log").scrollHeight; }',
-      "syncJump",
       // (syncOwnRow 90: web/features/sidebar/marks.ts since Stage 8.5f, the same list: tests/web-sidebar.test.tsx)
       "syncBusy",
       "(state) => renderMeter(state.usage)",
@@ -153,8 +152,7 @@ describe("app.js registrations", () => {
       "() => { if (events) events.close(); SESSION.opening(); setInterrupt(false); }", // (3.8b: an unused Interrupt goes; 8.6a: the state and queue, web/core/session.ts)
       "hideEscHint",
       "renderAttachments",
-      '() => $("col").replaceChildren()',
-      "resetEarlier",
+      "resetEarlier", // (the log itself: one per open session, web/features/transcript, Stage 8.6d)
       "() => syncForked()",
       "() => { liveSeen = undefined; syncLiveTimer(); }",
       "() => { stick = true; setView(true); }",
@@ -216,7 +214,6 @@ describe("app.js registrations", () => {
       '() => setStatus("status.idle", false)',
       "renderAttachments",
       '() => { $("title").textContent = t("session.new"); }',
-      '() => $("col").replaceChildren()',
       "() => resetEarlier(null)",
       "() => syncForked()",
       "() => { liveSeen = undefined; syncLiveTimer(); }",

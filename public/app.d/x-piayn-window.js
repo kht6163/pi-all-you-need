@@ -24,7 +24,8 @@ window.__piayn = Object.freeze({
   get listEvents() { return hub.list; },
   get listOrder() { return listOrder; },
   get loadProjects() { return loadProjects; },
-  get logTouchedAt() { return logTouchedAt; }, set logTouchedAt(v) { logTouchedAt = v; },
+  // (Stage 8.6d) when a person last touched the log: web/features/transcript/scroll.ts
+  get logTouchedAt() { return window.PiaynBridge.provided.logTouched.get(); }, set logTouchedAt(v) { window.PiaynBridge.provided.logTouched.set(v); },
   // (Stage 8.5a, D421) the seen marks are in the list store: lib's signature kept for the steps, the store's copy changed
   get markSeen() { return (_storage, _seen, id, at) => LIST.markSeen(id, at); },
   get markUnread() { return (_storage, _marked, id, on) => LIST.markUnread(id, on); },

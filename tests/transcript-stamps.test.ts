@@ -4,6 +4,7 @@
 // so a live answer that is stored keeps its node. The UI shows the time small under a message (PiaynLib.msgTime, with
 // fullTime as the tooltip). Browser-less: summarize, lib.js / i18n under no DOM, source checks of app.js / app.css.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
@@ -110,12 +111,13 @@ describe("message times in the UI", () => {
     // a new day relabels: the answer's time when its text changes, every item through the day in its signature and a
     // re-render just after local midnight
     expect(ans).toContain("if (old && (relabel || old.textContent !== msgTime(at))) {");
-    expect(app).toContain("const loc = I18N.locale() + new Date().toDateString();");
+    const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8"); // (Stage 8.6d: the log's rows)
+    expect(tr).toContain("const loc = useLocale() + new Date().toDateString();");
     const day = fnBody(app, "syncDayTimer");
     for (const s of ["clearTimeout(dayTimer);", "next.setHours(24, 0, 1, 0);", "if (current && lastState) render(lastState);"]) expect(day).toContain(s);
     expect(hookFns(app, "state")).toContain("syncDayTimer");
     // keys stay as they were: itemKeys is not given entry ids
-    expect(app).toContain("keys = itemKeys(state.items)");
+    expect(tr).toContain("const keys: string[] = L().itemKeys(all);");
     for (const s of [".msg-time{", ".msg-user > .msg-time{", ".msg-user:hover > .msg-time{ opacity:1; }"]) expect(css).toContain(s);
   });
 });

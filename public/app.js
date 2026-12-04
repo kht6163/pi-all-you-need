@@ -1337,14 +1337,13 @@ App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session",
 function sessionGone() { SESSION.gone(); }
 App.onSse("gone", sessionGone, { stream: "session", order: 50 });
 App.on("sessionOpen", () => { if (events) events.close(); SESSION.opening(); setInterrupt(false); }, 80); // (the new session's state brings its own queue)
-App.on("sessionOpen", () => $("col").replaceChildren(), 110); // a different session: start from an empty log
-App.on("sessionClose", () => $("col").replaceChildren(), 80);
 App.on("sessionOpen", () => { stick = true; setView(true); }, 150);
 App.on("sessionClose", () => setView(true), 170);
 
-// #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
+// #log is drawn by web/features/transcript (Stage 8.6d): keyed rows, only items whose content changed are drawn again, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, groupCut, groupHides, toolHunks, toolOpen, thinkingShown, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+// The item types below are its DOM islands until they move (makeItem / fillItem, lent to it).
+const { reconcile, oldestEntryId, toolSummary, adoptNodes, groupSummary, groupOpen, groupCut, groupHides, toolHunks, toolOpen, thinkingShown, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -2094,48 +2093,10 @@ function fillCall(li, c) {
 }
 const diffView = (hunks) => diffDom(document, hunks); // (lib.js: also ```diff fences in answers)
 
-// Auto-scroll only while the reader is at the bottom; scrolling up stops it, scrolling back down resumes it. While it is
-// off, a "Jump to latest" button over the composer scrolls back to the end (and turns it on again).
-function syncJump() {
-  const show = !stick && root.dataset.view === "chat" && !!current;
-  if ($("jump-latest").hidden === show) $("jump-latest").hidden = !show;
-}
-App.on("state", () => { if (stick) $("log").scrollTop = $("log").scrollHeight; }, 70);
-App.on("state", syncJump, 80);
-$("log").addEventListener("scroll", () => { const log = $("log"); stick = atBottom(log.scrollHeight, log.scrollTop, log.clientHeight); syncJump(); }, { passive: true });
-// (Stage 5.7p, D303; review R8 P6) The end moves after the state's scroll when an item's height comes later: an item off
-// screen is laid out with an estimate until it is drawn (content-visibility, app.css), an image or a diagram grows when it
-// loads. While the log follows (stick), a change of #col's or #hist's size puts it at its end again; not within 500 ms of
-// a person's hand in the log (a card opened at the end stays where it was opened; the next state follows, as before).
-let logTouchedAt = -Infinity;
-for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) $("log").addEventListener(ev, () => { logTouchedAt = performance.now(); }, { passive: true });
-const logEnd = new ResizeObserver(() => {
-  const log = $("log");
-  // (while a scroll lands every item is drawn: the sizes change for it, and the landing places the log, landLog)
-  if (!stick || log.classList.contains("log-drawn") || performance.now() - logTouchedAt < 500) return;
-  if (log.scrollHeight - log.scrollTop - log.clientHeight > 0.5) log.scrollTop = log.scrollHeight;
-});
-logEnd.observe($("col"));
-logEnd.observe($("hist"));
-/**
- * (Stage 5.7p, D303) A scroll that lands on a place in the log (Jump to latest, Find's match, the context panel's jump):
- * every item is drawn for it (#log.log-drawn: none skipped, app.css), so the place and the end are the real ones, not
- * estimates of items never drawn; two frames later items off screen may be skipped again, with the sizes they were drawn
- * at (contain-intrinsic-size: auto), so the place stays. `scroll(log)` scrolls.
- */
-let landSeq = 0;
-function landLog(scroll) {
-  const log = $("log"), seq = ++landSeq;
-  log.classList.add("log-drawn");
-  try { scroll(log); }
-  finally { requestAnimationFrame(() => requestAnimationFrame(() => { if (seq === landSeq) log.classList.remove("log-drawn"); })); }
-}
-$("jump-latest").onclick = () => {
-  stick = true;
-  syncJump();
-  landLog((log) => log.scrollTo({ top: log.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
-  $("text").focus({ preventScroll: true });
-};
+// The log's end (stick, Jump to latest, a landing scroll) and its earlier pages: web/features/transcript (Stage 8.6d)
+function syncJump() { bridgeCall("syncJump"); }
+function landLog(scroll) { bridgeCall("landLog", scroll); }
+function loadEarlier() { return bridgeCall("loadEarlier") || Promise.resolve(); }
 let statusKey = "status.idle";
 /** Status word in the top bar, by dictionary key (kept, so a language switch re-renders it). */
 function setStatus(key, working) {
@@ -2236,119 +2197,16 @@ let find = { sid: null, q: "", matches: [], total: 0, i: -1, seq: 0, loading: fa
 let findObserver = null, findPaintQueued = false;
 function resetEarlier(sid) {
   if (sid !== earlier.sid) closeFind(false); // another session (or none): its matches are not this one's
-  SESSION.resetEarlier(sid);
-  $("hist").replaceChildren();
-  $("earlier").hidden = true;
+  SESSION.resetEarlier(sid); // (#hist and its button follow: web/features/transcript)
 }
 App.on("sessionOpen", resetEarlier, 120);
 App.on("sessionClose", () => resetEarlier(null), 90);
-// (Stage 5.3j, review fe-perf §1) what #hist was drawn from: the loaded items (one array until a load, a gap fill or a
-// reset puts a new one; never changed in place), their entry ids, the live entries among them (earlierView leaves those
-// out) and the signatures' locale and day. All the same, #hist would be drawn the same: a streaming tick skips it (with
-// 3,000 loaded items each state signed and reconciled all of them, several ms a tick).
-let histDrawn = null;
-function syncEarlier(state) {
-  const live = state ? state.items : [];
-  const liveMin = oldestEntryId(live);
-  if (earlier.items.length && earlier.anchor !== undefined && liveMin !== undefined && liveMin > earlier.anchor && !earlier.loading) fillEarlierGap(liveMin);
-  const loc = I18N.locale() + new Date().toDateString();
-  if (!histDrawn || histDrawn.items !== earlier.items) histDrawn = { items: earlier.items, ids: new Set(earlier.items.map((it) => it.entryId).filter((id) => typeof id === "number")), shared: null, loc: null, count: 0 };
-  const shared = histDrawn.ids.size ? live.filter((it) => histDrawn.ids.has(it.entryId)).map((it) => it.entryId).join(",") : "";
-  if (shared !== histDrawn.shared || loc !== histDrawn.loc) {
-    const v = earlierView(earlier.items, live);
-    const items = v.items.map((it) => (it.type === "thinking" ? { ...it, open: false } : it));
-    const shown = groupItems(items, v.keys, { recent: false }); // (earlier turns: folded unless opened)
-    reconcile($("hist"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
-    Object.assign(histDrawn, { shared, loc, count: items.length });
-  }
-  // the button: before anything is loaded, while the state says there is more; after, while the server said so
-  const more = liveMin !== undefined && (earlier.items.length ? earlier.hasMore : !!(state && state.earlier));
-  const btn = $("earlier-btn");
-  btn.hidden = !more;
-  btn.disabled = earlier.loading;
-  btn.querySelector("span").textContent = t(earlier.loading ? "log.loadingEarlier" : "log.loadEarlier");
-  $("earlier").hidden = !more && !histDrawn.count;
-}
-App.on("state", syncEarlier, 10);
-async function loadEarlier() {
-  const sid = current, gen = SESSION.ask();
-  if (!sid || earlier.sid !== sid || earlier.loading) return;
-  const live = lastState ? lastState.items : [];
-  const before = oldestEntryId([...earlier.items, ...live]);
-  if (before === undefined) return;
-  SESSION.patchEarlier({ loading: true });
-  syncEarlier(lastState);
-  try {
-    const r = await api(`/api/sessions/${sid}/history?before=${before}`);
-    if (!SESSION.fresh(gen) || earlier.sid !== sid) return; // another session opened meanwhile (or this one again: Stage 8.6a)
-    const log = $("log"), mark = readingMark(log); // the reading position (Stage 8.6b: an item and its place)
-    SESSION.patchEarlier({
-      anchor: earlier.anchor === undefined ? oldestEntryId(lastState ? lastState.items : live) : earlier.anchor,
-      items: [...(Array.isArray(r.items) ? r.items : []), ...earlier.items], hasMore: !!r.hasMore, loading: false,
-    });
-    syncEarlier(lastState);
-    keepMark(log, mark);
-  } catch (err) {
-    if (current === sid) notice(() => t("log.loadEarlierFailed", { error: requestErrorText(err.code, err.message, err.params) }));
-  } finally {
-    if (earlier.sid === sid && earlier.loading) { SESSION.patchEarlier({ loading: false }); syncEarlier(lastState); }
-  }
-}
-async function fillEarlierGap(liveMin) {
-  const sid = earlier.sid, anchor = earlier.anchor;
-  SESSION.patchEarlier({ loading: true });
-  let page = null;
-  try { page = await api(`/api/sessions/${sid}/history?before=${liveMin}&limit=400`); } catch { page = null; }
-  if (earlier.sid !== sid || earlier.anchor !== anchor) return;
-  // items appear (or go) above what is read: keep the reading position like loadEarlier, or the end when following
-  // (browsers without scroll anchoring, iOS Safari, would jump by their height)
-  const log = $("log"), mark = stick ? null : readingMark(log);
-  const m = page ? mergeEarlier(earlier.items, anchor, liveMin, page) : null;
-  if (m) SESSION.patchEarlier({ items: m.items, anchor: m.anchor, loading: false });
-  else { resetEarlier(sid); }
-  syncEarlier(lastState);
-  if (stick) log.scrollTop = log.scrollHeight; else keepMark(log, mark);
-  syncJump();
-}
-$("earlier-btn").onclick = () => loadEarlier();
-/**
- * (Stage 8.6b, D425) The place read before items come above it (Load earlier, a gap filled): the first item whose end is
- * below the log's top and how far its top is from the log's, or null (an empty log).
- */
-function readingMark(log) {
-  const top = log.getBoundingClientRect().top;
-  for (const n of [...$("hist").children, ...$("col").children]) { const r = n.getBoundingClientRect(); if (r.bottom > top) return { n, at: r.top - top, keep: log.scrollHeight - log.scrollTop }; }
-  return { n: null, at: 0, keep: log.scrollHeight - log.scrollTop };
-}
-/**
- * That item back at its place once the new items are in. Every item drawn for it (landLog: the items off screen have
- * only estimated heights, content-visibility, app.css; those just put above were drawn a frame later and moved the
- * place read, with a short first window, Stage 8.6b); an item gone meanwhile: the distance from the bottom, as before.
- */
-function keepMark(log, mark) {
-  landLog((l) => {
-    if (mark.n && mark.n.isConnected) l.scrollTop += mark.n.getBoundingClientRect().top - l.getBoundingClientRect().top - mark.at;
-    else l.scrollTop = l.scrollHeight - mark.keep;
-  });
-}
-
 // cached: a state kept on the device (Stage 4.3d, app.d/device-cache.js): only the log shows it, nothing follows it
 function render(state, cached) {
-  // its data (web/core/session.ts take, Stage 8.6a): the queued count, compacting (before the working row is filled: it
-  // says "Compacting context…"), the working row's clock, the open session's last state. The "thinking" row goes before
-  // the queued bubbles (they wait for the work it stands for): summarize always puts queued items last, so `done`, the
-  // items before the first one, is exact.
-  const { done, working: showWorking } = SESSION.take(state, !!cached);
-  // a thinking item carries whether it shows open (part of its signature: it folds when the answer starts)
-  const items = state.items.map((it, i) => (it.type === "thinking" ? { ...it, open: thinkingOpen(state.items, i) } : it)), keys = itemKeys(state.items);
-  // its signature: what the row shows apart from the ticking seconds (the tick refills those)
-  if (showWorking) { items.splice(done.length, 0, { type: "working", compacting, active: liveActive, retry: state.live?.retry ?? null, startedAt: state.live?.startedAt ?? null }); keys.splice(done.length, 0, "working"); }
-  // the locale is part of every signature: after a language switch each node is refilled in place (open cards stay open).
-  // So is the local day: message times say "8:05" today and "yesterday at 8:05" after midnight (syncDayTimer).
-  const loc = I18N.locale() + new Date().toDateString();
-  // tool calls in a row fold under one line (Stage 2.5h): the group keeps its members' keys for its own body
-  const shown = groupItems(items, keys);
-  reconcile($("col"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  // its data (web/core/session.ts take, Stage 8.6a): the queued count, compacting, the working row's clock, the open
+  // session's last state, what the log shows; the log (web/features/transcript, Stage 8.6d) is drawn before this goes on
+  const take = () => SESSION.take(state, !!cached);
+  if (!bridgeCall("transcriptDraw", take)) take();
   if (cached) return;
   // the rest of the page follows the state: each feature registers its part next to its own code (App.on("state", ...))
   App.emit("state", state);
