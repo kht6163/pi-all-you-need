@@ -136,6 +136,17 @@ export function cursorState(out: Record<string, any>, bind: string, have?: State
 // got, is the whole state. Clients of one hub share their base after each push, so one cut serves them all. `rev` and
 // `delta` are this protocol's keys: no state field (summarize, a state contributor) may be named so.
 
+/**
+ * (Stage 8.6b, D425) A stream's own window (`?win=N`, 1..HAVE_COUNT_MAX): its states hold only the newest N items of the
+ * state (src/transcript.ts windowState; the rest through GET /history, "Load earlier messages"), so a long session's
+ * first state is small. undefined (anything else): the state's own window, as before. The page asks it on every stream.
+ */
+export function streamWindow(text: string | null | undefined): number | undefined {
+  if (typeof text !== "string" || !/^[1-9][0-9]{0,2}$/.test(text)) return undefined;
+  const n = Number(text);
+  return n <= HAVE_COUNT_MAX ? n : undefined;
+}
+
 /** Whether a stream asked for every later state as only what changed (`?delta=1`, or `?delta=2`: Stage 5.7t5). */
 export function streamDeltas(text: string | null | undefined): boolean {
   return text === "1" || text === "2";

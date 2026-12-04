@@ -1,10 +1,10 @@
-// The session cache on the device, browser side (Stage 4.3d, D206; lib.d/device-cache.js, app.d/device-cache.js): the
+// The session cache on the device, browser side (Stage 4.3d, D206; lib.d/device-cache.js, web/core/device-cache.ts): the
 // pure parts (context from /api/me, record validity by owner and build, LRU eviction by size, warm-up, memory LRU, the
-// cached view), the fragment run against a small in-memory IndexedDB (stored only for its owner and build, shown only
+// cached view), the page's device cache run against a small in-memory IndexedDB (stored only for its owner and build, shown only
 // into an empty log of a listed session, evicted, cleared on a sign-out's 401 and with cache.device false), and its
 // registrations. In Chrome: tests/e2e.d/device-cache.ts. The server side: tests/device-cache.test.ts.
 // Stage 4.5c (D210): only what is new: a kept state's cursor, the delta merged into it (lib deviceCacheMerge), the index
-// of the device's cursors, and the fragment's "sessionStream" handler (the cursor from memory or the index, a delta that
+// of the device's cursors, and its stream (the hub's resume; the hook "sessionStream" until 8.6b) (the cursor from memory or the index, a delta that
 // waits for the device's state, the stream again without a cursor when it does not fit). Server: tests/state-cursor.test.ts.
 // Stage 4.6a (D212): every push: lib deviceCacheIsPush / deviceCachePush (merged only into its base), and the fragment's
 // stream asking for deltas (delta=1; delta=2 since Stage 5.7t6: a growing item too) for every session, also with the device cache off or nothing kept; a push merged
@@ -12,8 +12,7 @@
 // again without a cursor or deltas.
 // Run: bun test tests/ui-device-cache.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createDeviceCache } from "../web/core/device-cache.ts";
 import { poll } from "./helpers/poll.ts";
 import { appSource, fnBody, hookFns, loadLib, overlayRegs, sseRegs } from "./helpers/source.ts";
 
@@ -26,7 +25,6 @@ function fakeStorage() {
   const m = new Map<string, string>();
   return { m, getItem: (k: string) => (m.has(k) ? m.get(k)! : null), setItem: (k: string, v: string) => { m.set(k, String(v)); }, removeItem: (k: string) => { m.delete(k); } };
 }
-const FRAG = readFileSync(join(import.meta.dir, "../public/app.d/device-cache.js"), "utf8");
 
 describe("lib.d/device-cache.js", () => {
   test("deviceCacheCtx: /api/me's cache when well formed, not the answer from before a sign-out", () => {
@@ -179,21 +177,35 @@ function fakeIdb() {
   };
 }
 
-/** The fragment run with stand-ins for what it uses of app.js; `env` changes what it sees. */
+/**
+ * The page's device cache (web/core/device-cache.ts, Stage 8.6b; was the fragment web/core/device-cache.ts) made with
+ * stand-ins for app.js's side (its env, as app.js's DC gives it); `env` changes what it sees. The tab's leaving
+ * (pagehide, a hidden tab: app.js's two listeners) is env.listeners, as the fragment's own were.
+ */
 function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
-  const env: any = { lastMe: me(), current: null, lastState: null, known: [{ id: "1" }, { id: "2" }], painted: [] as any[], col: 0, status: 401, hooks: [] as any[], opened: [] as string[], closed: 0, storage, listeners: [] as any[], hidden: false };
+  const env: any = { lastMe: me(), current: null, lastState: null, known: [{ id: "1" }, { id: "2" }], painted: [] as any[], col: 0, status: 401, opened: [] as string[], closed: 0, storage, listeners: [] as any[], hidden: false, view: undefined };
   const el = () => ({ dataset: {} as Record<string, string>, scrollTop: 0, scrollHeight: 10, get childElementCount() { return env.col; } });
   const nodes: Record<string, any> = { log: el(), col: el() };
-  const App = { on: (h: string, fn: any, o: number) => env.hooks.push([h, fn, o]), overlay: (n: string, o: any) => env.hooks.push(["overlay:" + n, o.close]), onSse: (e: string, fn: any) => env.hooks.push(["sse:" + e, fn]) };
-  const f = new Function("env", "window", "App", "indexedDB", "addEventListener", "document", "fetch", "requestIdleCallback", "$", "localStorage",
-    `let stick = true;
-     const knownSessions = () => env.known, render = (v, cached) => { env.painted.push([env.current, v, cached]); env.col = v.items.length; }, setView = (e) => { env.view = e; };
-     const events = { close: () => { env.closed++; } }, openSession = (id) => { env.opened.push(id); };
-     ${FRAG.replace(/\blastMe\b/g, "env.lastMe").replace(/\bcurrent\b/g, "env.current").replace(/\blastState\b/g, "env.lastState")}
-     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, dcNoCursor, dcDiagram, dcDiagramKeep, resumed: () => dcResumed, pushed: () => dcPushed, grown: () => dcGrown };`);
-  const doc = { addEventListener: (t: string, fn: any) => env.listeners.push(["document:" + t, fn]), get hidden() { return env.hidden; } };
-  const api = f(env, { PiaynLib: { ...L, ...lib } }, App, idb, (t: string, fn: any) => env.listeners.push([t, fn]), doc,
-    async () => ({ status: env.status }), (cb: () => void) => setTimeout(cb, 0), (id: string) => nodes[id], storage);
+  const render = (v: any, cached?: boolean) => { env.painted.push([env.current, v, cached]); env.col = v.items.length; };
+  const dc = createDeviceCache({
+    me: () => env.lastMe, current: () => env.current, lastState: () => env.lastState,
+    listed: (id) => env.known.some((s: { id: string }) => s.id === id),
+    logEmpty: () => !nodes.col.childElementCount,
+    paint: (state) => { render(state, true); env.view = false; nodes.log.dataset.cached = "1"; nodes.log.scrollTop = nodes.log.scrollHeight; },
+    unmark: () => { delete nodes.log.dataset.cached; },
+    render: (state) => render(state),
+    reopen: (id) => { env.closed++; env.opened.push(id); },
+    lib: () => ({ ...L, ...lib }), idb: () => idb, storage: () => storage,
+    fetch: (async () => ({ status: env.status })) as any,
+    idle: (f) => setTimeout(f, 0),
+  });
+  env.listeners.push(["pagehide", () => dc.flushAll(true)], ["document:visibilitychange", () => { if (env.hidden) dc.flushAll(true); }]);
+  const api = {
+    dcShow: (id: string) => dc.show(id), dcSaw: (st: any) => dc.saw(st), dcSignedOut: () => dc.signedOut(), dcForget: (id: string) => dc.forget(id),
+    dcFlushAll: (leaving?: boolean) => dc.flushAll(leaving), dcCtx: () => dc.ctx(), dcMem: dc.mem, dcStream: (id: string) => dc.stream(id)!,
+    dcNoHave: dc.noHave, dcNoCursor: dc.noCursor, dcDiagram: (k: string) => dc.diagram(k), dcDiagramKeep: (k: string, svg: unknown, sid: string) => dc.diagramKeep(k, svg, sid),
+    resumed: () => dc.resumed, pushed: () => dc.pushed, grown: () => dc.grown,
+  };
   return { env, api, nodes };
 }
 const tick = (ms = 20) => Bun.sleep(ms);
@@ -201,7 +213,7 @@ const tick = (ms = 20) => Bun.sleep(ms);
  * reopen's setTimeout came after 20 ms once in a full run); then the step's own expects say what is wrong. */
 const until = (ok: () => boolean, ms = 3000) => poll("the condition", ok, { ms, every: 5 });
 
-describe("app.d/device-cache.js (a stand-in IndexedDB)", () => {
+describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
   test("a state is kept in memory and on the device for its owner and build, shown into an empty log at the next open", async () => {
     const idb = fakeIdb();
     const { env, api, nodes } = runFragment(idb);
@@ -374,7 +386,7 @@ describe("app.d/device-cache.js (a stand-in IndexedDB)", () => {
 });
 
 // (Stage 5.7t4, D310) Drawn Mermaid diagrams in the same database (version 2: dviews / dinfo), under the same rules.
-describe("app.d/device-cache.js: drawn diagrams (Stage 5.7t4, D310)", () => {
+describe("web/core/device-cache.ts: drawn diagrams (Stage 5.7t4, D310)", () => {
   const K1 = "dark\ngraph TD\n  A --> B", K2 = "light\ngraph TD\n  A --> B", SVG = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
   const store = (idb: any, n: string) => idb.dbs.get("piayn-sessions")!.stores.get(n)!;
   test("version 1 to 2: the diagrams' stores are added, the kept sessions stay", async () => {
@@ -447,7 +459,7 @@ describe("app.d/device-cache.js: drawn diagrams (Stage 5.7t4, D310)", () => {
   });
 });
 
-describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
+describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
   const kept = { items: [{ type: "user", text: "a", entryId: 3 }, { type: "assistant", text: "b", entryId: 4 }, { type: "user", text: "q", queued: true }], busy: true, cursor: CUR };
   const delta = { items: [{ type: "user", text: "c", entryId: 5 }], busy: false, cursor: CUR2, delta: { from: 0, to: 2 } };
   const want = { items: [kept.items[0], kept.items[1], delta.items[0]], busy: false, cursor: CUR2 };
@@ -456,31 +468,31 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     env.current = "1";
     api.dcSaw(kept);
     const via = api.dcStream("1");
-    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}&delta=2`);
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}&delta=2&win=60`);
     expect(via.take(delta)).toEqual(want);
     expect(api.resumed()).toBe(1);
     const full = { items: [], busy: false };
     expect(via.take(full)).toBe(full);
     // nothing kept with a cursor: no cursor, only deltas (another session, a state without one, an unlisted one, no
     // /api/me cache, the device cache off: Stage 4.6a)
-    expect(api.dcStream("2").query).toBe("delta=2");
+    expect(api.dcStream("2").query).toBe("delta=2&win=60");
     env.current = "2";
     api.dcSaw({ items: [{ type: "user", text: "x" }] });
-    expect(api.dcStream("2").query).toBe("delta=2");
+    expect(api.dcStream("2").query).toBe("delta=2&win=60");
     env.known = [{ id: "2" }];
-    expect(api.dcStream("1").query).toBe("delta=2");
+    expect(api.dcStream("1").query).toBe("delta=2&win=60");
     env.known = [{ id: "1" }, { id: "2" }];
     env.lastMe = me({ device: false });
-    expect(api.dcStream("1").query).toBe(`have=${encodeURIComponent(CUR)}&delta=2`); // (memory only: still kept)
+    expect(api.dcStream("1").query).toBe(`have=${encodeURIComponent(CUR)}&delta=2&win=60`); // (memory only: still kept)
     env.lastMe = { ok: true };
-    expect(api.dcStream("1").query).toBe("delta=2");
+    expect(api.dcStream("1").query).toBe("delta=2&win=60");
   });
   test("a growing item (Stage 5.7t6, D311): the stream asks delta=2; a growth merged into the stream's last state (counted); one that does not fit: the stream again without a cursor or deltas", async () => {
     const { env, api } = runFragment(fakeIdb());
     env.current = "3";
     env.known.push({ id: "3" });
     const via = api.dcStream("3");
-    expect(via.query).toBe("delta=2");
+    expect(via.query).toBe("delta=2&win=60");
     const first = { busy: true, items: [{ type: "user", text: "go", entryId: 9 }, { type: "assistant", text: "w1", live: true }], rev: "g.1" };
     via.take(first);
     const g2 = { busy: true, items: [], rev: "g.2", delta: { base: "g.1", from: 0, to: 1, grow: { key: "text", at: 2, text: " w2" } } };
@@ -499,7 +511,7 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     env.current = "3";
     env.known.push({ id: "3" });
     const via = api.dcStream("3");
-    expect(via.query).toBe("delta=2");
+    expect(via.query).toBe("delta=2&win=60");
     const first = { busy: true, items: [{ type: "user", text: "go", entryId: 9 }, { type: "assistant", text: "w1", live: true }], rev: "r.1" };
     expect(via.take(first)).toBe(first);
     const p2 = { busy: true, items: [{ type: "assistant", text: "w1 w2", live: true }], rev: "r.2", delta: { base: "r.1", from: 0, to: 1 } };
@@ -515,7 +527,7 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     expect([env.closed, env.opened]).toEqual([1, ["3"]]);
     expect(api.dcStream("3")).toBeUndefined(); // (the stream as before 4.6a, until the session's next state)
     api.dcSaw({ items: [], busy: false });
-    expect(api.dcStream("3").query).toBe("delta=2");
+    expect(api.dcStream("3").query).toBe("delta=2&win=60");
     // a whole state right after one that did not fit: drawn, no reopen, and the next push merges into it
     const v2 = api.dcStream("3");
     v2.take(first);
@@ -543,7 +555,7 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     env.current = "1";
     api.dcShow("1"); // (the device's state is on its way)
     const via = api.dcStream("1");
-    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}&delta=2`);
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}&delta=2&win=60`);
     expect(via.take({ ...delta, rev: "r.1" })).toBe(null);
     const later = { items: [], busy: true, cursor: CUR2, rev: "r.2", delta: { base: "r.1", from: 0, to: 3 } }; // (Stage 4.6a: a push after it)
     expect(via.take(later)).toBe(null); // (after it, in order)
@@ -574,14 +586,14 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     env.current = "1";
     api.dcShow("1");
     const via = api.dcStream("1");
-    expect(via.query).toBe(`have=${encodeURIComponent(CUR2)}&delta=2`);
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR2)}&delta=2&win=60`);
     expect(via.take({ ...delta, cursor: CUR })).toBe(null);
     await until(() => env.opened.length > 0);
     expect([env.closed, env.opened]).toEqual([1, ["1"]]);
     // (Stage 5.7t7, D311) only the cursor was wrong: the stream again without it, the deltas still asked for (before:
     // none, and every push of that stream came whole: 17.9 MB for one 38 KB answer)
     expect([api.dcNoCursor.has("1"), api.dcNoHave.has("1")]).toEqual([true, false]);
-    expect(api.dcStream("1").query).toBe("delta=2"); // (until the session's next state)
+    expect(api.dcStream("1").query).toBe("delta=2&win=60"); // (until the session's next state)
     api.dcSaw({ items: [], busy: false });
     expect(api.dcNoCursor.has("1")).toBe(false);
     // from memory: a delta past the kept items
@@ -622,28 +634,27 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
 
 describe("registrations and app.js", () => {
   const app = appSource();
-  test("hooks: shown after the empty view (sessionOpen 157), stored after the state (197), a deleted session (sessionForget 77)", () => {
-    expect(hookFns(app, "sessionOpen")).toContain("dcShow");
-    expect(hookFns(app, "state")).toContain("dcSaw");
-    expect(hookFns(app, "sessionForget")).toContain("dcForget");
-    expect(app).toContain('App.on("sessionOpen", dcShow, 157);');
+  test("hooks: shown after the empty view (sessionOpen 157), stored after the state (197), a deleted session (sessionForget 77); the hub's resume (Stage 8.6b: was the hook sessionStream 156)", () => {
+    expect(app).toContain('App.on("sessionOpen", (id) => DC.show(id), 157);');
     expect(app).toContain('App.on("sessionOpen", () => { stick = true; setView(true); }, 150);');
-    expect(app).toContain('App.on("state", dcSaw, 197);');
-    expect(overlayRegs(app).find((o) => o.name === "device-cache")).toMatchObject({ close: "dcSignedOut", closeOn: { login: 87 } });
-    expect(sseRegs(app).find((r) => r.fn === "() => { dcCtx(); }")).toMatchObject({ event: "open", stream: "both", order: 137 });
-    expect(app).toContain('App.on("sessionStream", dcStream, 156);'); // (Stage 4.5c)
-    expect(hookFns(app, "sessionStream")).toEqual(["dcStream"]);
+    expect(app).toContain('App.on("state", (state) => DC.saw(state), 197);');
+    expect(app).toContain('App.on("sessionForget", (id) => DC.forget(id), 77);');
+    expect(app).toContain('App.on("sessionClose", () => DC.closed(), 187);');
+    expect(overlayRegs(app).find((o) => o.name === "device-cache")).toMatchObject({ close: "() => DC.signedOut()", closeOn: { login: 87 } });
+    expect(sseRegs(app).find((r) => r.fn === "() => { DC.ctx(); }")).toMatchObject({ event: "open", stream: "both", order: 137 });
+    expect(app).toContain("  resume: (id) => DC.stream(id),");
+    expect(app).toContain('addEventListener("pagehide", () => DC.flushAll(true));');
+    expect(app).toContain('document.addEventListener("visibilitychange", () => { if (document.hidden) DC.flushAll(true); });');
+    expect(hookFns(app, "sessionStream")).toEqual([]);
   });
   test("render(state, cached): a cached view reconciles the log and returns before the state hook", () => {
     const r = fnBody(app, "render");
     expect(r).toContain("function render(state, cached) {");
     expect(r.indexOf("if (cached) return;")).toBeGreaterThan(r.indexOf("reconcile("));
     expect(r.indexOf("if (cached) return;")).toBeLessThan(r.indexOf('App.emit("state", state);'));
-    // only the fragment draws a cached view; the stream's states render as before, through "sessionStream"'s take when
-    // a handler named what the tab kept (Stage 4.5c)
+    // only the device cache's paint draws a cached view; the stream's states render as before, through its take
     // (Stage 8.5c: the SSE hub's openSession takes them, tests/web-sse.test.ts)
-    expect(app).toContain('  resume: (id) => App.first("sessionStream", id),');
     expect(app).toContain("  state: (s) => render(s),");
-    expect([...app.matchAll(/render\([^()]*, true\)/g)].map((m) => m[0])).toEqual(["render(v, true)"]);
+    expect([...app.matchAll(/render\([^()]*, true\)/g)].map((m) => m[0])).toEqual(["render(state, true)"]);
   });
 });

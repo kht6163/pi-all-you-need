@@ -30,7 +30,7 @@ import { designSkills } from "./design/mounts.ts"; // the built-in /skill:design
 import { designStore } from "./design/store.ts"; // design mode's store (Stage 4.0a, D189)
 import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the session cache on the device (Stage 4.3d, D206)
 import { owning, taskGraphState, viewOnce, viewState } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
-import { cursorBind, cursorMemo, cursorState, parseHave, pushMessage, revState, revToken, sameJson, streamDeltas, streamGrows, type CursorMemo, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), every push (Stage 4.6a, D212), a growing item (Stage 5.7t5, D311)
+import { cursorBind, cursorMemo, cursorState, parseHave, pushMessage, revState, revToken, sameJson, streamDeltas, streamGrows, streamWindow, type CursorMemo, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), every push (Stage 4.6a, D212), a growing item (Stage 5.7t5, D311)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
@@ -116,6 +116,7 @@ import { modelProblem } from "./agent.ts"; // (why a linked session's model cann
 import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's card from its start: the session project's tool index, Stage 3.7m)
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
+import { windowState } from "./agent.ts"; // (a stream's own window, ?win=N: a long session's first state small, Stage 8.6b)
 import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no queue cap, Stage 5.0d)
 import { clearWorktreeClaim, registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j; its make's claim, 6.9a)
 import { addrClass, bindRefusal, checkPort, listenError, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
@@ -662,7 +663,8 @@ export async function serve(opts: ServeOptions) {
   // state it got last (src/state-cursor.ts PushBase; after a push every such client shares the push's), revs: the hub's
   // token and count for its states' `rev`. grows: it also asked for a growing item as what it grew by (delta=2, Stage
   // 5.7t5, D311).
-  type HubClient = { send: (s: string) => void; deltas: boolean; grows?: boolean; base?: PushBase };
+  // win: the stream's own window (?win=N, Stage 8.6b, D425): its states hold only the newest N items (windowState).
+  type HubClient = { send: (s: string) => void; deltas: boolean; grows?: boolean; base?: PushBase; win?: number };
   // (Stage 5.3g) last: the state of the last push (latest is its JSON): a state the same as JSON (sameJson) is not made
   // into JSON again; cursor: the cursor's memo (src/state-cursor.ts CursorMemo: the same settled items are not hashed
   // again); work: the states it made and the JSON texts it made of them (GET /api/debug/streams?work=1, tests only).
@@ -686,15 +688,18 @@ export async function serve(opts: ServeOptions) {
    * cursor (Stage 4.5c, D210, src/state-cursor.ts). `have`: what a tab opening the stream kept (its first state, `first`):
    * then only the items after the kept ones and `delta`, when the kept ones are the session's own now; else `out`.
    */
-  const hubState = (h: Hub, have?: StateHave) => {
+  const hubState = (h: Hub, have?: StateHave, win?: number) => {
     h.work.states++;
     let all: any[] | undefined;
     const opts = { ...summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard, String(h.conv.id)), maskMemo: h.maskMemo };
-    const out: Record<string, any> = { ...summarize(h.view.value, have ? { ...opts, unwindowed: (items) => { all = items; } } : opts), ...branchField(h.head, h.headKnown) };
+    let out: Record<string, any> = { ...summarize(h.view.value, have ? { ...opts, unwindowed: (items) => { all = items; } } : opts), ...branchField(h.head, h.headKnown) };
     for (const c of hubContributors()) Object.assign(out, h.state[c.key]);
     const { build, owner } = deviceCache();
-    const first = cursorState(out, cursorBind(String(h.conv.id), build, owner, h.view.value), have, all, h.cursor);
-    return { out, first };
+    const bind = cursorBind(String(h.conv.id), build, owner, h.view.value);
+    // (Stage 8.6b) a stream's own window: the newest `win` items, their own cursor (the hub's memo is the full window's)
+    if (win) { const cut = windowState(out, win); if (cut !== out) return { out: cut, first: cursorState(cut, bind, have, all), bind }; out = cut; }
+    const first = cursorState(out, bind, have, all, h.cursor);
+    return { out, first, bind };
   };
   /**
    * Load state contributor `key` again for every open hub of a session (hubs are keyed by the URL's id: "07" and "7"
@@ -733,7 +738,7 @@ export async function serve(opts: ServeOptions) {
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
   progressChanged = (id, row) => { agent.activity.setProgress(id, row); void refreshState(id, "progress").catch(() => {}); };
-  async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave, deltas = false, grows = false) {
+  async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave, deltas = false, grows = false, win?: number) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
@@ -750,23 +755,36 @@ export async function serve(opts: ServeOptions) {
           // the state once for every client (sent only when it changed); a client that asked for deltas gets what changed
           // since its base (Stage 4.6a: one cut per base, and after a push they all share this one; Stage 5.7t5: one per
           // base for the clients that asked for a growing item's growth, delta=2, and one for those that did not)
+          // (Stage 8.6b, D425) a stream with its own window (?win=N) gets that window of the state: one cut and JSON per
+          // window, its own snap (the clients of one window share their base after a push, as before)
           const push = () => {
-            const { out } = hubState(h);
+            const { out, bind } = hubState(h);
             if (h.last !== undefined && sameJson(out, h.last)) return; // (Stage 5.3g) the same state: no JSON made
             h.last = out;
             const next = JSON.stringify(out);
             h.work.json++;
             if (next === h.latest) return;
             h.latest = next;
-            let snap: PushBase | undefined;
-            const cuts = new Map<PushBase | undefined, string>(), growCuts = new Map<PushBase | undefined, string>();
+            type Win = { out: Record<string, any>; next: string; snap?: PushBase; cuts: Map<PushBase | undefined, string>; growCuts: Map<PushBase | undefined, string> };
+            const wins = new Map<number, Win>();
+            const winOf = (n = 0): Win => {
+              let w = wins.get(n);
+              if (!w) {
+                const o = n ? windowState(out, n) : out;
+                if (o !== out) cursorState(o, bind);
+                w = { out: o, next: o === out ? next : JSON.stringify(o), cuts: new Map(), growCuts: new Map() };
+                wins.set(n, w);
+              }
+              return w;
+            };
             for (const c of h.clients) {
-              if (!c.deltas) { c.send(next); continue; }
-              snap ??= { rev: nextRev(h), items: out.items };
-              const by = c.grows ? growCuts : cuts;
+              const w = winOf(c.win);
+              if (!c.deltas) { c.send(w.next); continue; }
+              w.snap ??= { rev: nextRev(h), items: w.out.items };
+              const by = c.grows ? w.growCuts : w.cuts;
               let m = by.get(c.base);
-              if (m === undefined) by.set(c.base, (m = pushMessage(out, next, snap.rev, c.base, c.grows)));
-              c.base = snap;
+              if (m === undefined) by.set(c.base, (m = pushMessage(w.out, w.next, w.snap.rev, c.base, c.grows)));
+              c.base = w.snap;
               c.send(m);
             }
           };
@@ -818,7 +836,7 @@ export async function serve(opts: ServeOptions) {
       p.catch(() => hubs.delete(id));
     }
     const hub = await p;
-    const client: HubClient = { send, deltas, grows };
+    const client: HubClient = { send, deltas, grows, win };
     hub.clients.add(client);
     let done = false;
     const detach = () => {
@@ -837,7 +855,7 @@ export async function serve(opts: ServeOptions) {
     // during a backoff or a long tool run (the client takes live.now as the server's current time); with `have` only what
     // is new when it matches (Stage 4.5c); with `deltas` it names itself (rev) and is the base of the next push (Stage 4.6a)
     try {
-      const { out, first } = hubState(hub, have);
+      const { out, first } = hubState(hub, have, win);
       if (!deltas) send(JSON.stringify(first));
       else {
         const rev = nextRev(hub);
@@ -1253,11 +1271,13 @@ export async function serve(opts: ServeOptions) {
   // state then leaves out what it kept when that is the session's own now (hubState). Bounded and checked by parseHave.
   // ?delta=1 (Stage 4.6a, D212): every later state as only what changed since the one before (src/state-cursor.ts
   // "every push"); without it every state is whole, as before. ?delta=2 (Stage 5.7t5, D311): that, and a growing item as
-  // what it grew by (src/state-cursor.ts "a growing item").
+  // what it grew by (src/state-cursor.ts "a growing item"). ?win=N (Stage 8.6b, D425): the stream's states hold only the
+  // newest N items (streamWindow; the rest through GET /history), so a long session's first state is small.
   sessionRoute("events", {}, async ({ req, srv, url, isValid, conv, id }) => {
     if (req.method !== "GET") return;
     const have = parseHave(url.searchParams.get("have"));
     const deltas = streamDeltas(url.searchParams.get("delta")), grows = streamGrows(url.searchParams.get("delta"));
+    const win = streamWindow(url.searchParams.get("win"));
     srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
     const enc = new TextEncoder();
     let cleanup: (() => void) | undefined;
@@ -1286,7 +1306,7 @@ export async function serve(opts: ServeOptions) {
         pingNow(true); // (Stage 7.9i: with the reconnection time)
         if (!closed) ping = setInterval(() => pingNow(), SSE_PING_MS);
         if (goneIds.has(id)) { close("gone"); return; }
-        const d = await attach(id, conv, send, have, deltas, grows);
+        const d = await attach(id, conv, send, have, deltas, grows, win);
         if (closed) { d(); return; } // the client went away while the view was opening
         detach = d;
         entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down

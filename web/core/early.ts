@@ -6,3 +6,4 @@
 export { pageStores } from "./stores.ts";
 export { pageList } from "./list.ts";
 export { pageSession } from "./session.ts";
+export { pageDeviceCache } from "./device-cache.ts";

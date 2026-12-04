@@ -65,7 +65,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
     renderRich: (root) => renderRich(root),
     // (Stage 8.3f, 8.3l) the Files tile and the design canvas: a person's open and close recorded for the session's panels (app.d/panels.js)
-    pnlNote: (sid, k, v) => pnlNote(sid, k, v),
+    pnlNote: (sid, k, v) => bridgeCall("pnlNote", sid, k, v), // (web/features/panels since Stage 8.6b)
     // (Stage 8.5g) the session and project header menus (web/features/menus): app.js's menu helpers (kept: the project
     // chooser, the fork and model menus use them), the notice's action, a removed worktree's cache, the login form
     menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),

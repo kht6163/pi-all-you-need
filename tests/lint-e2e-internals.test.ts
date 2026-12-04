@@ -70,7 +70,7 @@ const appFiles = () => {
 /** window.__piayn's keys (its getters). */
 const KEYS = [...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\)/gm)].map((m) => m[1]!);
 /** (Stage 8.2d) The keys a React feature lends (their getter reads PiaynBridge.provided): not app declarations. */
-const PROVIDED = new Set([...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\).*(PiaynBridge\.provided|return hub\.)/gm)].map((m) => m[1]!)); // (Stage 8.5c: the SSE hub's streams too)
+const PROVIDED = new Set([...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\).*(PiaynBridge\.provided|return hub\.|return DC\.)/gm)].map((m) => m[1]!)); // (Stage 8.5c: the SSE hub's streams too; 8.6b: the device cache's, web/core/device-cache.ts)
 /** The names a step must not use bare: the app's top-level names (while it is a classic script) and __piayn's keys. */
 const NAMES = new Set([...appFiles().flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...KEYS]);
 

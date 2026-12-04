@@ -24,7 +24,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { cursorBind, cursorMemo, cursorState, GROW_KEYS, HAVE_COUNT_MAX, HAVE_MAX, itemGrowth, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, streamGrows, withRev, type PushBase } from "../src/state-cursor.ts";
+import { cursorBind, cursorMemo, cursorState, GROW_KEYS, HAVE_COUNT_MAX, HAVE_MAX, itemGrowth, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, streamGrows, streamWindow, withRev, type PushBase } from "../src/state-cursor.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, sseEvents, type Client } from "./helpers/http.ts";
@@ -598,6 +598,39 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     expect(JSON.stringify(UI.deviceCacheMerge(st, d2))).toBe(full2);
     console.log(`state cursor (HTTP, ${st.items.length} items): first state ${full.length} B, with the cursor ${back.length} B; two turns later ${full2.length} B, with the old cursor ${JSON.stringify(d2).length} B`);
     expect(back.length * 20).toBeLessThan(full.length);
+  }, 60_000);
+
+  test("(Stage 8.6b, D425) ?win=N: the newest N items (an entry boundary), earlier, their own cursor; a reopen with it only what is new; a push is that window's; GET /history has the rest", async () => {
+    expect([streamWindow("60"), streamWindow("400"), streamWindow("401"), streamWindow("0"), streamWindow("06"), streamWindow("x"), streamWindow(null)]).toEqual([60, 400, undefined, undefined, undefined, undefined, undefined]);
+    const full = JSON.parse(await settled(a));
+    const raw = await settled(a, "?win=10");
+    const w = JSON.parse(raw);
+    expect(full.items.length).toBeGreaterThan(20);
+    expect(w.items.length).toBeLessThanOrEqual(10);
+    expect(w.items.length).toBeGreaterThan(0);
+    expect(JSON.stringify(w.items)).toBe(JSON.stringify(full.items.slice(-w.items.length)));
+    const first = w.items[0].entryId;
+    expect(full.items[full.items.length - w.items.length - 1].entryId).not.toBe(first); // (whole entries only)
+    expect(w.earlier).toBe(true);
+    expect(w.cursor).toMatch(new RegExp(`^1\\.${first}\\.`));
+    console.log(`first window (HTTP, ${full.items.length} items): the whole state ${JSON.stringify(full).length} B, ?win=10 ${raw.length} B`);
+    // a reopen with the window's cursor: only what is new, merged it is the window's state
+    const back = JSON.parse(await settled(a, `${have(raw)}&win=10`));
+    expect(back.delta).toEqual({ from: 0, to: w.items.length });
+    expect(JSON.stringify(UI.deviceCacheMerge(w, back))).toBe(raw);
+    // the rest: GET /history before the window's first entry ends where the window starts
+    const h = (await c.get(`/api/sessions/${a}/history?before=${first}`)).j;
+    expect(h.items.at(-1).entryId).toBe(full.items[full.items.length - w.items.length - 1].entryId);
+    // a push to a ?win=10&delta=2 stream next to a plain one: merged, the window of the plain one's state
+    const plain = await openStream(s, a), win = await openStream(s, a, "?win=10&delta=2");
+    await until("the first states", () => plain.msgs.length && win.msgs.length);
+    await send(a, "a turn with a window open");
+    await until("the turn's states", () => plain.msgs.some((m) => m.includes("a turn with a window open") && !JSON.parse(m).busy) && mergedAll(win.msgs).some((m) => m.includes("a turn with a window open") && !JSON.parse(m).busy));
+    const lastPlain = JSON.parse(plain.msgs.at(-1)!), lastWin = JSON.parse(mergedAll(win.msgs).at(-1)!);
+    await plain.close(); await win.close();
+    expect(lastWin.items.length).toBeLessThanOrEqual(10);
+    expect(JSON.stringify(lastWin.items)).toBe(JSON.stringify(lastPlain.items.slice(-lastWin.items.length)));
+    expect(lastWin.earlier).toBe(true);
   }, 60_000);
 
   test("the full state for another session's cursor (a fork's items start the same), an odd one, one from before a compaction", async () => {

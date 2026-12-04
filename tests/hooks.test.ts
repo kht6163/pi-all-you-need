@@ -257,7 +257,6 @@ describe("app.js registrations", () => {
       extCard: ["", "row", "row, card"], // (Stage 3.9v)
       fileViewer: ["", "v", "v, head"], // (Stage 4.0b)
       composeText: ["", "x"], // (Stage 4.1h)
-      sessionStream: ["", "id", "sid"], // (Stage 4.5c)
       notAPage: ["", "id", "id, state"], // (Stage 4.7z)
       quoteOffer: ["", "row", "row, passage"], // (Stage 5.0u)
       quoteStrips: ["", "row", "row, sid", "row, sid, count"], // (Stage 5.6n)

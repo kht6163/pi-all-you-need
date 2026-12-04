@@ -48,7 +48,7 @@ export default [
         // shown: the stream again, by itself, with the cursor; what is new comes as a delta; the old nodes stay
         await page.eval(HIDE(false));
         await page.until(answered("while hidden"), "the answer drawn once shown", 10000);
-        const got = await page.eval<any>(`({ url: window.__e2eUrls.at(-1), urls: window.__e2eUrls.filter((u) => u.startsWith("/api/sessions/${sid}/events")).length, feed: window.__e2eUrls.includes("/api/sessions/events"), resumed: dcResumed - window.__e2eResumed, opens: window.__e2eOpens,
+        const got = await page.eval<any>(`({ url: window.__e2eUrls.at(-1), urls: window.__e2eUrls.filter((u) => u.startsWith("/api/sessions/${sid}/events")).length, feed: window.__e2eUrls.includes("/api/sessions/events"), resumed: __piayn.dcResumed - window.__e2eResumed, opens: window.__e2eOpens,
           mark: document.querySelector("#col > [data-key]").__e2eMark, list: !__piayn.listEvents, open: !!__piayn.events && __piayn.events.readyState !== EventSource.CLOSED })`);
         expect(got.url).toMatch(new RegExp(`^/api/sessions/${sid}/events\\?.*\\bhave=`));
         expect(got).toMatchObject({ urls: 1, feed: true, opens: 0, mark: 1, list: true, open: true });

@@ -77,12 +77,8 @@ addEventListener("popstate", () => backStack.onPop());
 //   the empty check: x.sid, x.text the message with its pastes put back, which a handler may change; x.sent, a list
 //   of functions run once the server accepted it) or "put" (putInComposer: x.sid, x.text the words going into the box,
 //   a handler may take part of them). A quote reply puts its passage first (app.d/quote-reply.js)
-// Stage 4.5c (D210): the session's stream:
-// - "sessionStream" (id): openSession, before it opens the session's stream, through App.first: a handler that returns
-//   { query, take } names what this tab kept of the session (query: the stream URL's search, "have=<cursor>", so the
-//   server sends only what is new; Stage 4.6a: also "delta=1", every later state as only what changed) and takes each
-//   state the stream sends (take(state): the state to draw, or null for none now). None (or a throw): the stream as
-//   before (app.d/device-cache.js)
+// (Stage 4.5c's "sessionStream", what this tab kept of the session for its stream, had one handler, the device cache:
+// the hub's resume calls web/core/device-cache.ts stream since Stage 8.6b, D425)
 // (Stage 4.7c's "projectRow" and 4.7g's "projectChip" and "pickerFoot", the host mode's seams, had no handler since
 // Stage 6.5b, D353: gone since Stage 6.6r)
 // Stage 4.7z (D236): a session that is not a page:
@@ -123,7 +119,6 @@ const App = window.PiaynLib.hookRegistry([
   "extCard",
   "fileViewer",
   "composeText",
-  "sessionStream",
   "notAPage",
   "quoteOffer",
   "quoteStrips"
@@ -143,7 +138,7 @@ const hub = window.PiaynLib.sseHub({
   open: (url) => new EventSource(url),
   now: () => Date.now(), later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id), hidden: () => document.hidden,
   appHidden: () => $("app").hidden, current: () => current,
-  resume: (id) => App.first("sessionStream", id), // (Stage 4.5c: what this tab kept, so the stream starts with only what is new)
+  resume: (id) => DC.stream(id), // (Stage 4.5c: what this tab kept, so the stream starts with only what is new; web/core/device-cache.ts, called once a session opens)
   state: (s) => render(s), down: () => setStatus("status.reconnecting", false),
   authCheck: async () => { const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null); if (r && r.status === 401) showLogin(); },
   probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"), // (all declared below; called only once a stream opened)
@@ -261,6 +256,29 @@ const SESSION = window.PiaynLib.pageSession({
   syncList: () => hub.syncList(),
   refresh: () => { refreshSessions().catch(() => {}); },
 });
+// The session cache on the device (web/core/device-cache.ts, Stage 4.3d, D206; TypeScript since Stage 8.6b, D425): a
+// session this browser showed before shows again at once (its kept state drawn into the empty log, marked
+// #log[data-cached] until the server's state comes), and its stream asks for only what is new (the hub's resume)
+const DC = window.PiaynLib.pageDeviceCache({
+  me: () => lastMe, current: () => current, lastState: () => lastState,
+  listed: (id) => knownSessions().some((s) => s.id === id),
+  logEmpty: () => !$("col").childElementCount,
+  paint: (state) => { render(state, true); setView(false); $("log").dataset.cached = "1"; if (stick) $("log").scrollTop = $("log").scrollHeight; },
+  unmark: () => { delete $("log").dataset.cached; },
+  render: (state) => render(state),
+  reopen: (id) => { if (events) events.close(); openSession(id); },
+});
+App.on("sessionOpen", (id) => DC.show(id), 157); // (after 150's empty view)
+App.on("state", (state) => DC.saw(state), 197);
+App.on("sessionClose", () => DC.closed(), 187);
+App.on("sessionForget", (id) => DC.forget(id), 77);
+App.overlay("device-cache", { close: () => DC.signedOut(), closeOn: { login: 87 } }); // (not a layer: what the login form ends, as aux-streams)
+App.onSse("open", () => { DC.ctx(); }, { stream: "both", order: 137 }); // a load's first stream: prune and warm up (or delete when off)
+addEventListener("pagehide", () => DC.flushAll(true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) DC.flushAll(true); });
+// a Mermaid diagram the render frame drew, kept on the device (app.d/render.js, Stage 5.7t4, D310)
+const dcDiagram = (key) => DC.diagram(key);
+const dcDiagramKeep = (key, svg, sid) => DC.diagramKeep(key, svg, sid);
 // (busy, compacting: store-backed, STORE_VARS, Stage 8.6a)
 let sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
@@ -1337,7 +1355,7 @@ App.on("sessionClose", () => SESSION.idle(), 30);
  * ("notAPage": PiP's id as this page knows it) is never a page: no stream, none of a page's requests; what is open
  * stays, its address too. Then the title; the open one with its stream stays; else the composer moves (parkComposer),
  * the parts reset (App.on("sessionOpen", ...)), the session's stream (the hub's; EventSource reconnects on its own, so a
- * restarted server reappears here: cookie auth, no token in the URL), with what this tab kept of it ("sessionStream",
+ * restarted server reappears here: cookie auth, no token in the URL), with what this tab kept of it (the device cache,
  * Stage 4.5c).
  */
 function openSession(id, title) { SESSION.open(id, title); }
@@ -2315,13 +2333,13 @@ async function loadEarlier() {
   try {
     const r = await api(`/api/sessions/${sid}/history?before=${before}`);
     if (!SESSION.fresh(gen) || earlier.sid !== sid) return; // another session opened meanwhile (or this one again: Stage 8.6a)
-    const log = $("log"), keep = log.scrollHeight - log.scrollTop; // the reading position, from the bottom
+    const log = $("log"), mark = readingMark(log); // the reading position (Stage 8.6b: an item and its place)
     SESSION.patchEarlier({
       anchor: earlier.anchor === undefined ? oldestEntryId(lastState ? lastState.items : live) : earlier.anchor,
       items: [...(Array.isArray(r.items) ? r.items : []), ...earlier.items], hasMore: !!r.hasMore, loading: false,
     });
     syncEarlier(lastState);
-    log.scrollTop = log.scrollHeight - keep;
+    keepMark(log, mark);
   } catch (err) {
     if (current === sid) notice(() => t("log.loadEarlierFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally {
@@ -2336,15 +2354,35 @@ async function fillEarlierGap(liveMin) {
   if (earlier.sid !== sid || earlier.anchor !== anchor) return;
   // items appear (or go) above what is read: keep the reading position like loadEarlier, or the end when following
   // (browsers without scroll anchoring, iOS Safari, would jump by their height)
-  const log = $("log"), keep = log.scrollHeight - log.scrollTop;
+  const log = $("log"), mark = stick ? null : readingMark(log);
   const m = page ? mergeEarlier(earlier.items, anchor, liveMin, page) : null;
   if (m) SESSION.patchEarlier({ items: m.items, anchor: m.anchor, loading: false });
   else { resetEarlier(sid); }
   syncEarlier(lastState);
-  log.scrollTop = stick ? log.scrollHeight : log.scrollHeight - keep;
+  if (stick) log.scrollTop = log.scrollHeight; else keepMark(log, mark);
   syncJump();
 }
 $("earlier-btn").onclick = () => loadEarlier();
+/**
+ * (Stage 8.6b, D425) The place read before items come above it (Load earlier, a gap filled): the first item whose end is
+ * below the log's top and how far its top is from the log's, or null (an empty log).
+ */
+function readingMark(log) {
+  const top = log.getBoundingClientRect().top;
+  for (const n of [...$("hist").children, ...$("col").children]) { const r = n.getBoundingClientRect(); if (r.bottom > top) return { n, at: r.top - top, keep: log.scrollHeight - log.scrollTop }; }
+  return { n: null, at: 0, keep: log.scrollHeight - log.scrollTop };
+}
+/**
+ * That item back at its place once the new items are in. Every item drawn for it (landLog: the items off screen have
+ * only estimated heights, content-visibility, app.css; those just put above were drawn a frame later and moved the
+ * place read, with a short first window, Stage 8.6b); an item gone meanwhile: the distance from the bottom, as before.
+ */
+function keepMark(log, mark) {
+  landLog((l) => {
+    if (mark.n && mark.n.isConnected) l.scrollTop += mark.n.getBoundingClientRect().top - l.getBoundingClientRect().top - mark.at;
+    else l.scrollTop = l.scrollHeight - mark.keep;
+  });
+}
 
 // cached: a state kept on the device (Stage 4.3d, app.d/device-cache.js): only the log shows it, nothing follows it
 function render(state, cached) {

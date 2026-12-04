@@ -799,12 +799,25 @@ export const MAX_ITEMS = 400;
  * falls inside an entry, its kept items go too (GET /history returns it whole). One entry wider than the window keeps
  * the plain cut (never an empty list).
  */
-export function windowItems(items: any[]): any[] {
-  let cut = items.length - MAX_ITEMS;
+export function windowItems(items: any[], max = MAX_ITEMS): any[] {
+  let cut = items.length - max;
   if (cut <= 0) return items;
   const id = items[cut - 1].entryId;
   if (typeof id === "number") while (cut < items.length && items[cut].entryId === id) cut++;
-  return items.slice(cut < items.length ? cut : items.length - MAX_ITEMS);
+  return items.slice(cut < items.length ? cut : items.length - max);
+}
+/**
+ * (Stage 8.6b, D425) A stream's own window (`?win=N`, state-cursor.ts streamWindow): the state `out` with only its newest
+ * `n` items, cut at an entry boundary as the state's own window (windowItems), and `earlier` (the rest is GET /history's,
+ * "Load earlier messages"); `out` itself when it has no more. Its `cursor` is not the cut state's: the caller makes it
+ * again (cursorState). Nothing else changes: the items left are the state's own objects, the end of `out.items`.
+ */
+export function windowState(out: Record<string, any>, n: number): Record<string, any> {
+  const items: any[] = Array.isArray(out.items) ? out.items : [];
+  const kept = windowItems(items, n);
+  if (kept.length === items.length) return out;
+  const { cursor: _, ...rest } = out;
+  return { ...rest, items: kept, earlier: true };
 }
 /** Longest tool output on a card (the end is kept); calls' running output in a script card. */
 export const MAX_TOOL_OUTPUT = 8000;

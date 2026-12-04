@@ -37,6 +37,6 @@ describe("server.ts attach (source)", () => {
     expect(attach.indexOf("return owning(view, async () => {")).toBeLessThan(attach.indexOf("await headWithin(firstHead)"));
   });
   test("a client whose first state throws detaches (the last one disposes the hub's view)", () => {
-    expect(attach).toMatch(/try \{\n\s+const \{ out, first \} = hubState\(hub, have\);[\s\S]*?\} catch \(e\) \{[\s\S]*?detach\(\);\n\s+throw e;\n\s+\}\n\s+return detach;/);
+    expect(attach).toMatch(/try \{\n\s+const \{ out, first \} = hubState\(hub, have, win\);[\s\S]*?\} catch \(e\) \{[\s\S]*?detach\(\);\n\s+throw e;\n\s+\}\n\s+return detach;/);
   });
 });

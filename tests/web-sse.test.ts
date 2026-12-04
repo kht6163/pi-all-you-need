@@ -351,7 +351,7 @@ describe("app.js: the page's one hub", () => {
     expect(made).toBeLessThan(app.indexOf("\n// Store-backed globals (Stage 8.5a")); // (the main view's variables: STORE_VARS, then lets)
     expect(app.split("sseHub(").length).toBe(2);
     expect(app).toContain('  open: (url) => new EventSource(url),\n'); // (a page that replaced window.EventSource gets its own)
-    expect(app).toContain('  resume: (id) => App.first("sessionStream", id),');
+    expect(app).toContain("  resume: (id) => DC.stream(id),"); // (Stage 8.6b: the device cache, web/core/device-cache.ts)
     expect(app).toContain('Object.defineProperty(window, "events", { get: () => hub.session });');
     expect(app).toContain('Object.defineProperty(window, "listEvents", { get: () => hub.list });');
     expect(app).toContain("App.onSse = (event, fn, opts) => hub.on(event, fn, opts);");

@@ -3,7 +3,7 @@
 // held back by the DevTools Fetch domain, and the server's own state replaces it once the stream goes through. An
 // /api/me answer of another build drops what is kept, and so does the login form once /api/me answers 401 (the
 // fragment server runs with auth off: the 401 comes from a stand-in fetch in the page, put back at the end). Nothing
-// is left behind: the module ends with the database deleted.
+// is left behind: the module ends with the database deleted. (Stage 8.6b, D425: web/core/device-cache.ts; the first window, last step)
 // Stage 4.5c (D210): the reload's stream names the kept state's cursor (?have=, from the index in localStorage), so its
 // first state is only what is new (a delta: dcResumed), and what the log ends with is the server's full state.
 // Stage 4.6a (D212): the stream also asks for every later state as only what changed (&delta=1; &delta=2 since Stage
@@ -22,8 +22,10 @@
 // module files ran without the back/forward cache since Stage 5.4n for it). The module ends with the database deleted.
 import { expect } from "bun:test";
 import { holdRequests, type Page } from "../helpers/browser.ts";
-import { freshSession, leave, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, postFromPage, submit, type E2EStep } from "../helpers/e2e.ts";
 
+/** Two frames (the layout after a change). */
+const FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
 const kept = (sid: string) => `__piayn.dcRead(${JSON.stringify(sid)}, false).then((r) => !!r, () => false)`;
 const hasDb = `indexedDB.databases().then((l) => l.some((d) => d.name === "piayn-sessions"))`;
 /** Polls an expression whose value is a promise (page.until would take the promise itself as truthy). */
@@ -89,7 +91,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await page.eval<string>(`__piayn.current`);
-      expect(await page.eval<string>(`__piayn.events.url`)).toMatch(new RegExp(`/api/sessions/${sid}/events\\?have=1\\.[^&]+&delta=2$`));
+      expect(await page.eval<string>(`__piayn.events.url`)).toMatch(new RegExp(`/api/sessions/${sid}/events\\?have=1\\.[^&]+&delta=2&win=60$`));
       const before = await page.eval<number>(`__piayn.dcPushed`), grownBefore = await page.eval<number>(`__piayn.dcGrown`);
       await submit(page, "STUB_LONG:300@400");
       await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("w300"))`, "the long answer");
@@ -197,6 +199,47 @@ export default [
       await go(page, `${fresh}/#${sid2}`, "a new page of that origin");
       expect(await page.eval<string>(within(`__piayn.dcOpen().then(() => "open")`, 3000))).toBe("open");
       await page.eval(`__piayn.dcSignedOut(); __piayn.dcClear()`);
+      await settles(page, `${hasDb}.then((h) => !h)`, "its database deleted");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    // (Stage 8.6b, D425) the first window: the session's stream asks ?win=60, so a long session's states hold its newest
+    // 60 items (whole entries) and say there are earlier ones; Load earlier brings the rest (GET /history) above them,
+    // the place read where it was (read at the window's first item: the items put above it were drawn a frame later and
+    // moved it by about 500 px before app.js keepMark); the log then holds every turn once
+    name: "device-cache (Stage 8.6b): a long session's stream holds its newest 60 items (?win=60); Load earlier brings the rest above the place read",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const TURNS = 36;
+      for (let i = 0; i < TURNS; i++) {
+        expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: `window turn ${i}` })).toBe(202);
+        await page.until(`(() => { const s = __piayn.lastState; if (!s || __piayn.busy) return false; const it = s.items, l = it[it.length - 1];
+          return it.some((x) => x.type === "user" && x.text === "window turn ${i}") && !!l && l.type === "assistant" && !l.live && !it.some((x) => x.queued); })()`, `turn ${i} answered`);
+      }
+      expect(await page.eval<string>(`__piayn.events.url`)).toMatch(/&win=60$/);
+      const st = await page.eval<{ n: number; earlier: boolean; first: number }>(`({ n: __piayn.lastState.items.length, earlier: __piayn.lastState.earlier, first: __piayn.lastState.items[0].entryId })`);
+      expect(st.n).toBeLessThanOrEqual(60);
+      expect(st.n).toBeGreaterThan(50);
+      expect(st.earlier).toBe(true);
+      await page.until(`!document.getElementById("earlier-btn").hidden && document.querySelectorAll("#hist > [data-key]").length === 0`, "Load earlier, nothing loaded yet");
+      // the window's first item read: its place against the log's top, then Load earlier
+      const top = `(() => { const n = document.querySelector('#col [data-eid="${st.first}"]'); return n.getBoundingClientRect().top - document.getElementById("log").getBoundingClientRect().top; })()`;
+      await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop += ${top} - 40; l.dispatchEvent(new Event("scroll")); })()`);
+      await page.eval(FRAMES);
+      const before = await page.eval<number>(top);
+      await page.eval(`document.getElementById("earlier-btn").click()`);
+      await page.until(`document.querySelectorAll("#hist > [data-key]").length > 0 && !__piayn.earlier.loading`, "the earlier items in #hist");
+      await page.eval(FRAMES);
+      expect(Math.abs((await page.eval<number>(top)) - before)).toBeLessThan(2);
+      // every turn once: the history's above, the window's below; nothing more to load
+      const users = await page.eval<string[]>(`[...document.querySelectorAll("#hist .msg-user, #col .msg-user")].map((n) => n.__text)`);
+      expect(users).toEqual(Array.from({ length: TURNS }, (_, i) => `window turn ${i}`));
+      await page.until(`document.getElementById("earlier-btn").hidden`, "no more to load");
+      // (the module ends with the database deleted, as before this step)
+      await page.eval(`(() => { for (const id of [...__piayn.dcTimers.keys()]) clearTimeout(__piayn.dcTimers.get(id).timer); __piayn.dcTimers.clear(); __piayn.dcClear(); })()`);
       await settles(page, `${hasDb}.then((h) => !h)`, "its database deleted");
       expect(page.errors).toEqual([]);
     },

@@ -2,7 +2,7 @@
 // list's own feed and the aux streams (D96: PiP, peek), with what used to sit around them in app.js and two fragments:
 // the handlers' table (Stage 3.0r, App.onSse), a stream gone quiet made again (Stage 6.0f, D331, app.d/stream-watch.js)
 // and the session's stream resting while the tab is hidden (Stage 5.7f2, D304, app.d/stream-park.js). Transport only:
-// what a state draws, what an event does and the device cache's cursor (?have=, the "sessionStream" pipeline) stay
+// what a state draws, what an event does and the device cache's cursor (?have=, web/core/device-cache.ts stream since Stage 8.6b) stay
 // with the page, which gives them in `env`. A lib module so the vanilla page has it before itself (PiaynLib.sseHub:
 // app.js's head makes the page's one hub; app.js's App.onSse / auxStream / openAux call it, one line each); the React
 // side's typed face is web/core/sse.ts.

@@ -1,4 +1,4 @@
-// A session's side panels come back with it (Stage 5.0w, D272; lib.d/panels.js, app.d/panels.js): the record's shape
+// A session's side panels come back with it (Stage 5.0w, D272; lib.d/panels.js, web/features/panels since Stage 8.6b): the record's shape
 // and its ring of PANELS_MAX sessions, a broken or foreign value dropped, the device keeping no empty value, the tab's
 // record first; pruneDrafts taking the Files tile's open folders of sessions that are gone (piayn.files.open.<id>, a leak
 // before); the hooks (sessionOpen 194, state 194, sessionForget 84) and the lend of pnlNote that records only a person's
@@ -6,7 +6,10 @@
 // tests/web-design.test.tsx). The browser flow: tests/e2e.d/files.ts, tests/e2e.d/design.ts.
 // Run: bun test tests/ui-panels.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, fnBody, hooks, loadLib } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { appSource, loadLib } from "./helpers/source.ts";
 
 const L = loadLib();
 const app = appSource();
@@ -45,20 +48,23 @@ describe("lib.d/panels.js", () => {
   });
 });
 
-describe("app.d/panels.js and its calls", () => {
+describe("web/features/panels (Stage 8.6b, D425; was app.d/panels.js) and its calls", () => {
+  const src = readFileSync(join(ROOT, "web/features/panels/index.ts"), "utf8");
+  const body = (name: string) => { const i = src.indexOf(`function ${name}(`); return src.slice(i, src.indexOf("\n}\n", i)); };
   test("the hooks: restored after files (65, web/features/files) and design (181), a waiting canvas on the state, forgotten with the session", () => {
-    expect(hooks(app, "sessionOpen").find((h) => h.fn === "pnlRestore")?.order).toBe(194);
-    expect(hooks(app, "state").find((h) => h.fn === "pnlState")?.order).toBe(194);
-    expect(hooks(app, "sessionForget").find((h) => h.fn.includes("panelsDrop"))?.order).toBe(84);
-    const r = fnBody(app, "pnlRestore");
-    expect(r).toContain("if (v.f && !filesOpen && innerWidth >= 600) openFiles({ quiet: true });");
-    expect(r).toContain("else if (!v.f && filesOpen) closeFiles(false);");
+    expect(src).toContain("  onOpen(194, pnlRestore);");
+    expect(src).toContain("  onState(194, waitState);");
+    expect(src).toMatch(/ {2}onForget\(84, \(id\) => \{ write\("tab", lib\(\)\.panelsDrop/);
+    const r = body("pnlRestore");
+    expect(r).toContain('if (v.f && !filesOpen && innerWidth >= 600) call("filesOpen", { quiet: true });');
+    expect(r).toContain('else if (!v.f && filesOpen) call("filesClose", false);');
     expect(r).toContain("if (!v) return;"); // (no record: what shows stays)
-    expect(fnBody(app, "pnlDesign")).toContain("if (innerWidth < 900 ||");
-    expect(fnBody(app, "pnlDesignOk")).toContain("if (on === true) return true;"); // (Stage 8.3l: the switch through bridgeCall("dsnSwitch"))
+    expect(body("openDesign")).toContain("if (innerWidth < 900 ||");
+    expect(body("designOk")).toContain("if (on === true) return true;"); // (the switch through the design feature's dsnSwitch)
   });
   test("only a person's open and close are recorded: the Files tile and the design canvas borrow pnlNote (tests/web-files.test.tsx, tests/web-design.test.tsx)", () => {
-    expect(app).toContain("pnlNote: (sid, k, v) => pnlNote(sid, k, v),");
-    expect(app.split("pnlNote(").length - 1).toBe(2); // (its declaration and the bridge's lend: no other caller)
+    expect(src).toContain('  provide("pnlNote", pnlNote);');
+    expect(app).toContain('pnlNote: (sid, k, v) => bridgeCall("pnlNote", sid, k, v),');
+    expect(app.split("pnlNote").length - 1).toBe(2); // (the bridge's lend only: no other caller in the page)
   });
 });

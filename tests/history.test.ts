@@ -244,13 +244,14 @@ describe("UI wiring (source checks)", () => {
   test("app.js: history is fetched by the oldest entry shown, kept in #hist, the reading position kept; full output on the card", () => {
     expect(app).toContain("/history?before=${before}");
     expect(app).toContain('reconcile($("hist"), shown.keys, shown.items');
-    expect(app).toContain("log.scrollTop = log.scrollHeight - keep;");
+    expect(fnBody(app, "loadEarlier")).toContain("keepMark(log, mark);"); // (Stage 8.6b: the item read back at its place, every item drawn: tests/e2e.d/device-cache.ts)
+    expect(fnBody(app, "keepMark")).toContain("landLog((l) => {");
     expect(hookFns(app, "sessionOpen")).toContain("resetEarlier");
     expect(app).toContain("/api/sessions/${sid}/entry/${id}");
     expect(app).toContain('$("log").addEventListener("click"');
     expect(app).toContain("const out = toolOutput(body, item);");
     // the gap refill keeps the reading position too (or the end when following)
-    expect(app).toMatch(/async function fillEarlierGap[^]*?log\.scrollTop = stick \? log\.scrollHeight : log\.scrollHeight - keep;\n  syncJump\(\);/);
+    expect(app).toMatch(/async function fillEarlierGap[^]*?if \(stick\) log\.scrollTop = log\.scrollHeight; else keepMark\(log, mark\);\n  syncJump\(\);/);
     expect(app).toContain('el("div", "call-cut", t("tool.callCut"))');
   });
 
