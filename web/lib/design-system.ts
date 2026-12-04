@@ -447,7 +447,7 @@ export function designEditJoin(type: any, texts: any, old: any) {
   return bad.length ? { bad } : { value: keepOrder(old, got) };
 }
 /** An example value per type (the Add form's placeholder). */
-export const DESIGN_EDIT_EXAMPLES = Object.freeze({ color: "#1a73e8", dimension: "16px", number: "1.5", fontFamily: "Inter, sans-serif", fontWeight: "600", duration: "200ms", cubicBezier: "cubic-bezier(0.2, 0, 0, 1)", shadow: "0 2px 8px 0 #00000033", strokeStyle: "dashed", border: "1px solid #d0d7de", transition: "200ms ease-out", gradient: "#1a73e8 0%, #7c3aed 100%", typography: "600 16px/1.5 Inter, sans-serif" });
+export const DESIGN_EDIT_EXAMPLES: Readonly<Record<string, string>> = Object.freeze({ color: "#1a73e8", dimension: "16px", number: "1.5", fontFamily: "Inter, sans-serif", fontWeight: "600", duration: "200ms", cubicBezier: "cubic-bezier(0.2, 0, 0, 1)", shadow: "0 2px 8px 0 #00000033", strokeStyle: "dashed", border: "1px solid #d0d7de", transition: "200ms ease-out", gradient: "#1a73e8 0%, #7c3aed 100%", typography: "600 16px/1.5 Inter, sans-serif" });
 /**
  * A `$value`'s CSS as the system holds it ({css, alias?}): a reference as var(--its-variable) with the alias, a
  * composite's references inside it the same way; "" for a value that does not resolve or is not CSS here.
@@ -617,7 +617,7 @@ export function designEditAdd(ed: any, path: any, type: any, values: any) {
   return id;
 }
 /** A token removed or renamed (Stage 4.6c). */
-export function designEditOp(ed: any, op: any, id: any, to: any) {
+export function designEditOp(ed: any, op: any, id: any, to?: any) {
   ed.changes.push(op === "rename" ? { op, id, to } : { op: "remove", id });
   ed.open = null;
   ed.problems = [];
@@ -674,7 +674,7 @@ export function designEditName(s: any) {
  * Why `name` cannot be a token of `sys` (the view's system, its removed tokens free): {why: "taken" | "group" |
  * "under", token?}, or null when it can (`id`: the token being renamed).
  */
-export function designEditNameTaken(sys: any, name: any, id: any) {
+export function designEditNameTaken(sys: any, name: any, id?: any) {
   for (const x of tokensOf(sys)) {
     if (x.removed || (id !== undefined && (x.id || x.name) === id)) continue;
     if (x.name === name) return { why: "taken" };

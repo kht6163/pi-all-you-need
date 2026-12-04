@@ -9,17 +9,17 @@
 import { createElement } from "react";
 import { overlay, provide } from "../../core/bridge.ts";
 import { entry, type LaunchBuilder } from "../../core/entries.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { pageStores } from "../../core/stores.ts";
 import { LauncherHost } from "./Launcher.tsx";
 import { closeKeys, closeLauncher, isMac, keys, ln, lnView, openKeys, openLauncher } from "./store.ts";
+import { isTyping, sessionTitle, sessionWords, SETTINGS_TABS, shortcutAction } from "../../lib/core.ts";
+import { collectEntries } from "../../lib/entries.ts";
 
 type Row = { id: string; title?: unknown; [k: string]: unknown };
 type Project = { id: string; path?: string; display?: string; available?: boolean };
-const lib = () => pageLib() as { sessionTitle: (raw: unknown) => string; sessionWords: (s: Row) => string; shortcutAction: (e: KeyboardEvent, env: object) => any; isTyping: (n: unknown) => boolean; SETTINGS_TABS: string[] };
 const list = () => pageStores().list.getState();
 const projects = () => list().projects as Project[];
 
@@ -27,7 +27,7 @@ sheetIsland("launcher", () => createElement(LauncherHost));
 provide("openLauncher", openLauncher);
 provide("openKeys", openKeys);
 // (window.__piayn: openLauncher, closeLauncher, launcherItems, ln)
-provide("launcher", { open: openLauncher, close: (refocus?: boolean) => closeLauncher(!!refocus), items: () => (pageLib().collectEntries as (e: unknown, n: string) => unknown[])(page.emit, "launcher"), get ln() { return lnView(); } });
+provide("launcher", { open: openLauncher, close: (refocus?: boolean) => closeLauncher(!!refocus), items: () => (collectEntries as (e: unknown, n: string) => unknown[])(page.emit, "launcher"), get ln() { return lnView(); } });
 
 /** The sessions of the lists this tab has, each once: the active list (newest first), the projects' own lists (older ones), the archived last. */
 function launcherSessions(b: LaunchBuilder): void {
@@ -35,9 +35,9 @@ function launcherSessions(b: LaunchBuilder): void {
   const add = (s: Row | undefined, archived: boolean) => {
     if (!s || ids.has(s.id)) return;
     ids.add(s.id);
-    const p = page.projectOfSession(s), label = lib().sessionTitle(s.title);
+    const p = page.projectOfSession(s), label = sessionTitle(s.title);
     // (sessionWords: a feature's words, Stage 3.8h: its tags)
-    b.add({ kind: "session", icon: "message", label, detail: [p ? page.projectLabel(p) ?? "" : "", archived ? t("launcher.archived") : "", `#${s.id}`].filter(Boolean).join(" · "), keywords: (p ? p.path ?? "" : "") + lib().sessionWords(s), run: () => { page.leaveSettings(); page.openSession(s.id, label); page.setDrawer(false); } });
+    b.add({ kind: "session", icon: "message", label, detail: [p ? page.projectLabel(p) ?? "" : "", archived ? t("launcher.archived") : "", `#${s.id}`].filter(Boolean).join(" · "), keywords: (p ? p.path ?? "" : "") + sessionWords(s), run: () => { page.leaveSettings(); page.openSession(s.id, label); page.setDrawer(false); } });
   };
   for (const s of s0.sessions as Row[]) add(s, false);
   for (const e of Object.values(s0.projLists)) if (Array.isArray(e.rows)) for (const s of e.rows as Row[]) add(s, false);
@@ -57,7 +57,7 @@ export function openNthSession(n: number): void {
 export function onGlobalKey(e: KeyboardEvent): void {
   const app = document.getElementById("app");
   if (!app || app.hidden || pageStores().ui.getState().picker || e.defaultPrevented) return;
-  const act = lib().shortcutAction(e, { mac: isMac, typing: lib().isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) });
+  const act = shortcutAction(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) });
   if (!act) return;
   if (act === "launcher") {
     e.preventDefault();
@@ -82,7 +82,7 @@ if (page.has("on")) {
   entry("launcher", 80, (b: LaunchBuilder) => b.act(t("project.add"), "folder-plus", () => { page.leaveSettings(); page.openPicker("new"); }));
   // (after the launcher's own Back entry is gone: openSettings would wait for it, and the card must be shown to scroll to)
   entry("launcher", 90, (b: LaunchBuilder) => b.act(t("settings.appearance"), "monitor", () => page.backStack?.whenIdle?.(() => { page.openSettings("general"); document.getElementById("sg-look-h")?.scrollIntoView({ block: "nearest" }); }), { keywords: "font text size width density theme" }));
-  entry("launcher", 100, (b: LaunchBuilder) => { for (const tab of lib().SETTINGS_TABS) b.act(t("launcher.settings", { tab: t(`settings.${tab}`) }), "settings", () => page.openSettings(tab)); });
+  entry("launcher", 100, (b: LaunchBuilder) => { for (const tab of SETTINGS_TABS) b.act(t("launcher.settings", { tab: t(`settings.${tab}`) }), "settings", () => page.openSettings(tab)); });
   entry("launcher", 110, (b: LaunchBuilder) => b.act(t("keys.title"), "keyboard", () => openKeys(), { keys: "?" }));
   entry("launcher", 120, (b: LaunchBuilder) => { for (const p of projects()) b.add({ kind: "project", icon: "folder", label: page.projectLabel(p) ?? "", detail: p.display || p.path || "", run: () => { page.leaveSettings(); page.showProject(p.id); } }); });
   overlay("launcher", () => closeLauncher(false), { login: 40 });

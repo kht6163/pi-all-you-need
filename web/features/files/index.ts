@@ -7,13 +7,14 @@
 // panels put back, window.__piayn).
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { stores } from "../../core/store.ts";
 import { FilesHost } from "./FilesHost.tsx";
 import { closeFiles, files, filesAfterRun, filesSessionClose, filesSessionForget, filesSessionOpen, openFiles } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { isTyping } from "../../lib/core.ts";
+import { filesShortcut } from "../../lib/files.ts";
 
 registerIsland("files", FilesHost);
 provide("filesOpen", openFiles);
@@ -52,8 +53,7 @@ if (page.has("on")) {
   addEventListener("keydown", (e) => {
     const app = document.getElementById("app");
     if (!app || app.hidden || app.inert || page.pickerOpen() || e.defaultPrevented) return;
-    const L = pageLib();
-    if (!L.filesShortcut(e, { mac: isMac, typing: L.isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
+    if (!filesShortcut(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
     if (files.getState().open) { e.preventDefault(); closeFiles(true); return; }
     if (!cur() || stores().ui.getState().page === "settings") return;
     e.preventDefault();

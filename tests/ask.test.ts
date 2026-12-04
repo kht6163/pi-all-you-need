@@ -250,7 +250,7 @@ describe("the card's UI (lib.d/ask.js, web/features/ask)", () => {
   test("only the server's state prunes (not the device cache): askStorePrune only in askState, on the state hook", () => {
     const store = readFileSync(join(ROOT, "web", "features", "ask", "store.ts"), "utf8");
     expect(store.split("askStorePrune(").length - 1).toBe(1);
-    expect(fnBody(store, "askState")).toContain("L().askStorePrune(storage(), sid, state.items, Date.now())");
+    expect(fnBody(store, "askState")).toContain("askStorePrune(storage(), sid, state.items, Date.now())");
     expect(readFileSync(join(ROOT, "web", "features", "ask", "index.ts"), "utf8")).toContain("onState(187, askState);");
     // render(state, cached) returns before emitting the state hook, so a page drawn from the device cache never forgets
     // an answer (after pi-pocket f8b1fd22)

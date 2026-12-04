@@ -426,7 +426,7 @@ describe("Settings > General > Restart server", () => {
     // (Stage 6.7e) the text as /api/me's service says: the whole service's restart, or the server's
     expect(pane).toContain('const hint = me?.service ? "settings.restart.hintService" : "settings.restart.hint";');
     expect(pane).toContain('await api("/api/restart", { method: "POST", body: "{}" });');
-    expect(pane).toContain("if (pageLib().restartedServer(before, next)) { location.reload(); return; }");
+    expect(pane).toContain("if (restartedServer(before, next)) { location.reload(); return; }");
     expect(htmlSource()).not.toContain('id="sg-restart-card"');
   });
 });

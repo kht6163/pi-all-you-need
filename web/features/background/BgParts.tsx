@@ -10,10 +10,12 @@ import { Icon } from "../../ui/controls.tsx";
 import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
 import { cardChoice } from "../transcript/folds.ts";
 import type { RowView } from "../transcript/rows.tsx";
-import { bg, closeBg, lib, openBg, panel, pillCount } from "./store.ts";
+import { bg, closeBg, openBg, panel, pillCount } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
+import { bgBadge, bgDuration, bgGroupHead } from "../../lib/background.ts";
+import { fullTime, msgTime } from "../../lib/core.ts";
 
 const Body = lazy(() => chunk(withCss("background", import("./BgBody.tsx"))));
 
@@ -47,13 +49,13 @@ type CardItem = { command?: string; ms?: number; output?: string; clipped?: bool
 function When({ at }: { at?: number }) {
   const d = new Date(at || NaN);
   if (!Number.isFinite(d.getTime())) return null;
-  return <time className="msg-time" dateTime={d.toISOString()} title={lib().fullTime(at)}>{lib().msgTime(at)}</time>;
+  return <time className="msg-time" dateTime={d.toISOString()} title={fullTime(at)}>{msgTime(at)}</time>;
 }
 
 /** The card's summary and body (a fold card like "!cmd"'s): how it ended, how long it ran, the end of its output, Output, Copy. */
 export function BgCard({ item }: { item: CardItem }) {
   const t = useT();
-  const badge = lib().bgBadge(item);
+  const badge = bgBadge(item);
   const [copied, setCopied] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -68,7 +70,7 @@ export function BgCard({ item }: { item: CardItem }) {
     <>
       <summary title={item.command || ""}>
         <Icon name="terminal" cls="ti" /><span className="bg-card-label">{t("bg.cardLabel")}</span><code className="target">{item.command || ""}</code>
-        <span className={`badge badge-${tone}`}>{t(badge.key, badge.params)}</span><span className="bg-card-ms">{lib().bgDuration(item.ms)}</span><Icon name="chevron" cls="chev" />
+        <span className={`badge badge-${tone}`}>{t(badge.key, badge.params)}</span><span className="bg-card-ms">{bgDuration(item.ms)}</span><Icon name="chevron" cls="chev" />
       </summary>
       <div className="tool-body">
         <div className="bg-card-actions">
@@ -100,7 +102,7 @@ function BgFold({ item, rowKey, row }: { item: CardItem; rowKey: string; row?: (
   const choice = cardChoice(rowKey);
   const open = choice ?? true;
   const toggle = useFold(rowKey, open);
-  const badge = lib().bgBadge(item);
+  const badge = bgBadge(item);
   const g = item.group ?? 0, gi = item.gi ?? 0;
   const cls = g > 1 ? `tool bg-card bg-grouped${gi ? "" : " bg-group-first"}${gi === g - 1 ? " bg-group-last" : ""}` : "tool bg-card";
   const ref = useRef<HTMLDetailsElement & { __item?: unknown }>(null);
@@ -120,7 +122,7 @@ function BgFold({ item, rowKey, row }: { item: CardItem; rowKey: string; row?: (
  * with the group's line (the box is the row, the card in it names the entry).
  */
 export const BgRow: RowView = ({ item, rowKey, rowRef }) => {
-  const h = lib().bgGroupHead(item);
+  const h = bgGroupHead(item);
   const [, cb] = useRow<HTMLElement>(rowRef, {});
   if (!h) return <BgFold item={item} rowKey={rowKey} row={cb} />;
   return (

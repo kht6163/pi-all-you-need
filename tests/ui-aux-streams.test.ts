@@ -446,7 +446,7 @@ describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the r
     expect(hs).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
     expect(he).toBeGreaterThan(hs);
     expect(end).toBeGreaterThan(start);
-    expect(app).toContain('probe: (id) => L().checkSession(id, [], fetchState).then((r: any) => r.status, () => "error"),');
+    expect(app).toContain('probe: (id) => checkSession(id, [], fetchState).then((r: any) => r.status, () => "error"),');
     const block = code(head.slice(hs, he));
     expect(block).toContain("App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);");
     expect(block).toContain("App.closeAux = (why: string, which?: unknown) => hub.aux.closeAux(why, which);");

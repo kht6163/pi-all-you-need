@@ -7,16 +7,17 @@
 // itself is a lazy chunk (AskCard.tsx).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
 import { page } from "../../core/page-ref.ts";
+import { askAnswers, askDraft, askKept, askOther, askPick, askReady, askStoreDrop, askStorePrune, askStoreRead, askStoreWrite } from "../../lib/ask.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
 export type AskQuestion = { header: string; question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
 export type AskCardData = { id: string; callId?: string; questions: AskQuestion[] };
 export type AskDraft = { picked: string[][]; other: string[] };
 
-const L = () => pageLib() as Record<string, any>;
 /** One more on each change of a draft or a send: the cards draw again. */
 export const askUi = createStore(() => ({ rev: 0 }));
 const bump = () => askUi.setState((s) => ({ rev: s.rev + 1 }));
@@ -33,7 +34,7 @@ export function draftOf(sid: string, card: AskCardData): AskDraft {
   const key = askKey(sid, card.id);
   let d = drafts.get(key);
   if (!d) {
-    d = L().askKept(card, L().askStoreRead(storage(), sid)[card.id]) || L().askDraft(card);
+    d = askKept(card, askStoreRead(storage(), sid)[card.id]) || askDraft(card);
     drafts.set(key, d!);
   }
   return d!;
@@ -44,16 +45,16 @@ export function sendState(sid: string, id: string): "sending" | "sent" | "" {
   return askSent.has(key) ? "sent" : sending.has(key) ? "sending" : "";
 }
 /** Keep a card's draft in this browser (Stage 4.9p): what the person picked and wrote, until it is sent. */
-function keep(sid: string, card: AskCardData): void { L().askStoreWrite(storage(), sid, card, drafts.get(askKey(sid, card.id)), Date.now()); }
+function keep(sid: string, card: AskCardData): void { askStoreWrite(storage(), sid, card, drafts.get(askKey(sid, card.id)), Date.now()); }
 /** A tap on an answer of question `qi`. */
 export function askPickAt(sid: string, card: AskCardData, qi: number, label: string): void {
-  drafts.set(askKey(sid, card.id), L().askPick(card, draftOf(sid, card), qi, label));
+  drafts.set(askKey(sid, card.id), askPick(card, draftOf(sid, card), qi, label));
   keep(sid, card);
   bump();
 }
 /** The own words typed for question `qi`. */
 export function askOtherAt(sid: string, card: AskCardData, qi: number, text: string): void {
-  drafts.set(askKey(sid, card.id), L().askOther(card, draftOf(sid, card), qi, text));
+  drafts.set(askKey(sid, card.id), askOther(card, draftOf(sid, card), qi, text));
   keep(sid, card);
   bump();
 }
@@ -62,16 +63,16 @@ export async function askSend(sid: string, card: AskCardData, decline: boolean):
   const key = askKey(sid, card.id);
   if (sending.has(key) || askSent.has(key)) return;
   const d = draftOf(sid, card);
-  if (!decline && !L().askReady(card, d)) return;
+  if (!decline && !askReady(card, d)) return;
   sending.add(key);
   bump();
   try {
-    await api(`/api/sessions/${encodeURIComponent(sid)}/ask`, { method: "POST", body: JSON.stringify(decline ? { id: card.id, decline: true } : { id: card.id, answers: L().askAnswers(card, d) }) });
+    await api(`/api/sessions/${encodeURIComponent(sid)}/ask`, { method: "POST", body: JSON.stringify(decline ? { id: card.id, decline: true } : { id: card.id, answers: askAnswers(card, d) }) });
     askSent.add(key);
-    L().askStoreDrop(storage(), sid, card.id);
+    askStoreDrop(storage(), sid, card.id);
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(e)) page.notice(() => L().requestErrorText(e.code, e.message, e.params), "info");
+    if (!loggedOut(e)) page.notice(() => requestErrorText(e.code, e.message, e.params), "info");
   } finally {
     sending.delete(key);
     bump();
@@ -93,7 +94,7 @@ export function askState(state: any): void {
   const live = new Set(cards.map((c) => askKey(sid ?? "", c.id)));
   let changed = false;
   for (const k of [...askSent]) if (k.startsWith(`${sid}\u0000`) && !live.has(k)) { askSent.delete(k); drafts.delete(k); changed = true; }
-  if (sid && state) L().askStorePrune(storage(), sid, state.items, Date.now());
+  if (sid && state) askStorePrune(storage(), sid, state.items, Date.now());
   if (changed) bump();
   const on = cards.length > 0;
   let moved = false;
@@ -104,7 +105,7 @@ export function askState(state: any): void {
 /** A session deleted (sessionForget 67): its drafts and kept answers go. */
 export function askForget(id: string): void {
   for (const m of [drafts, sending, askSent]) for (const k of [...m.keys()]) if (k.startsWith(`${id}\u0000`)) m.delete(k);
-  L().askStoreDrop(storage(), id);
+  askStoreDrop(storage(), id);
 }
 
 /** Test only. */

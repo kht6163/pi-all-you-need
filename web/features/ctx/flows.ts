@@ -5,13 +5,14 @@
 // compaction still summarizing when POST /compact answered (202 with its task id) is told from the session's state
 // (watchCompaction, also for a session opened only later); Stop drops it (stopCompaction: its end reads as aborted).
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { CX_MAX, cxFailed, openCtxDialog } from "./dialog.ts";
 import { page } from "../../core/page-ref.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
-const errText = (e: ApiError): string => pageLib().requestErrorText(e.code, e.message, e.params);
+const errText = (e: ApiError): string => requestErrorText(e.code, e.message, e.params);
 const nameOf = (id: string): string => page.sessionName(id) ?? `#${id}`;
 const session = () => stores().session.getState();
 

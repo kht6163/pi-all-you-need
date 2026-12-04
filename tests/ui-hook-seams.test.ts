@@ -10,7 +10,7 @@ import { fakeDoc, ser } from "./helpers/fakedom.ts";
 
 const app = appSource();
 const { hookRegistry } = loadLib();
-const declared: string[] = JSON.parse(/const App: any = L\.hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!);
+const declared: string[] = JSON.parse(/const App: any = hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!);
 const makeApp = () => hookRegistry(declared);
 /** Runs app.js's functions `names` in a scope holding `env` (as parameters) and `lets` (declared with let); returns `ret`. */
 function load(names: string[], env: Record<string, unknown>, ret: string, lets = "") {
@@ -22,7 +22,7 @@ const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls
 
 describe("the hook list (Stage 3.4b)", () => {
   test("one name per line, the three seams declared", () => {
-    const list = /const App: any = L\.hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!;
+    const list = /const App: any = hookRegistry\((\[[^\]]*\])\);/.exec(headSource())![1]!;
     const lines = list.split("\n").slice(1, -1);
     expect(lines.length).toBe(declared.length);
     for (const l of lines) expect(l).toMatch(/^ {2}"\w+",?$/);

@@ -11,18 +11,20 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { bg, bgLoadOutput, bgShow, bgStop, closeBg, focusClose, lib, openBg, panel, type Task } from "./store.ts";
+import { bg, bgLoadOutput, bgShow, bgStop, closeBg, focusClose, openBg, panel, type Task } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { BG_VIEW_MAX, bgBadge, bgRan } from "../../lib/background.ts";
+import { relTime, sessionTitle } from "../../lib/core.ts";
 
 const phone = () => typeof matchMedia === "function" && matchMedia("(max-width: 699px)").matches;
 const running = (task: Task) => task.status === "running" || task.status === "starting";
 
 function meta(task: Task, all: boolean, t: (k: string, p?: Record<string, unknown>) => string): string {
-  const b = lib().bgBadge(task), parts = [t(b.key, b.params)];
-  if (task.startedAt) parts.push(t("bg.started", { time: lib().relTime(task.startedAt) }));
-  parts.push(t(running(task) ? "bg.runningFor" : "bg.ranFor", { time: lib().bgRan(task) }));
+  const b = bgBadge(task), parts = [t(b.key, b.params)];
+  if (task.startedAt) parts.push(t("bg.started", { time: relTime(task.startedAt) }));
+  parts.push(t(running(task) ? "bg.runningFor" : "bg.ranFor", { time: bgRan(task) }));
   if (task.pid && running(task)) parts.push(`pid ${task.pid}`);
-  if (all) { const s = (page.knownSessions() ?? []).find((x) => x.id === task.sessionId); parts.push(s ? lib().sessionTitle(s.title) : `#${task.sessionId}`); }
+  if (all) { const s = (page.knownSessions() ?? []).find((x) => x.id === task.sessionId); parts.push(s ? sessionTitle(s.title) : `#${task.sessionId}`); }
   return parts.join(" · ");
 }
 
@@ -37,7 +39,7 @@ function choose(task: Task): void {
 
 function Row({ task, all, selected }: { task: Task; all: boolean; selected: boolean }) {
   const t = useT();
-  const b = lib().bgBadge(task);
+  const b = bgBadge(task);
   const p = useStore(panel, (x) => x);
   const stop = useRef<HTMLButtonElement>(null);
   return (
@@ -85,7 +87,7 @@ function Output({ sel }: { sel: Task | null }) {
     (document.querySelector("#bg-list .bg-row-main") as HTMLElement | null)?.focus();
   };
   return (
-    <div id="bg-out" className="bg-out" hidden={!sel} data-tone={sel ? lib().bgBadge(sel).tone : undefined}>
+    <div id="bg-out" className="bg-out" hidden={!sel} data-tone={sel ? bgBadge(sel).tone : undefined}>
       <div className="bg-out-head">
         <button className="icon-btn bg-back" type="button" aria-label={t("bg.back")} title={t("bg.back")} onClick={back}><Icon name="arrow-left" /></button>
         <div className="bg-out-title"><code className="bg-out-cmd" title={sel?.command || ""}>{sel?.command || ""}</code><span className="bg-out-meta">{sel ? meta(sel, false, t) : ""}</span></div>
@@ -93,7 +95,7 @@ function Output({ sel }: { sel: Task | null }) {
         <button ref={stop} id="bg-out-stop" className="btn btn-outline btn-sm bg-stop" type="button" hidden={!(sel && running(sel))} aria-label={sel ? t("bg.stopTitle", { command: sel.command || sel.id }) : undefined}
           onClick={() => { const q = panel.getState(); if (q.selected) void bgStop(q.sid, q.selected, stop.current); }}><Icon name="square" /><span>{t("bg.stop")}</span></button>
       </div>
-      <p className="bg-trim" hidden={!(buf && buf.trimmed)}>{buf && buf.trimmed ? t("bg.trimmed", { kb: Math.round(lib().BG_VIEW_MAX / 1024) }) : ""}</p>
+      <p className="bg-trim" hidden={!(buf && buf.trimmed)}>{buf && buf.trimmed ? t("bg.trimmed", { kb: Math.round(BG_VIEW_MAX / 1024) }) : ""}</p>
       <pre ref={pre} id="bg-pre" className="term bg-pre" tabIndex={0} aria-label={t("bg.output")} onScroll={onScroll}>
         {!buf ? <span className="bg-wait">{t("bg.loading")}</span> : buf.text ? buf.text : <span className="bg-wait">{t("bg.noOutput")}</span>}
       </pre>

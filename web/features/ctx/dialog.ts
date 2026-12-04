@@ -11,9 +11,10 @@
 import { flushSync } from "react-dom";
 import { mountComponentNow } from "../../core/bridge.ts";
 import { createStore } from "zustand/vanilla";
-import { pageLib, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -60,7 +61,7 @@ export function now(f: () => void): void {
 }
 
 /** The error of a request made from the dialog (a 401 already showed the login form: the dialog closed with it). */
-export const cxFailed = (err: ApiError) => (): string => pageLib().requestErrorText(err.code, err.message, err.params);
+export const cxFailed = (err: ApiError) => (): string => requestErrorText(err.code, err.message, err.params);
 
 let drawn: Promise<void> | null = null;
 /** #ctx-dialog's inside, loaded and drawn once (its chunk at the first opening). */
@@ -124,7 +125,7 @@ export async function submitCtxDialog(): Promise<void> {
   if (value.trim().length > mine.o.max) return;
   now(() => ctxDialog.setState({ busy: true, msg: null }));
   let err: (() => string) | void | undefined;
-  try { err = await mine.o.submit(value, !!(box && box.checked)); } catch (x) { const e = x as ApiError; err = () => pageLib().requestErrorText(e.code, e.message, e.params); }
+  try { err = await mine.o.submit(value, !!(box && box.checked)); } catch (x) { const e = x as ApiError; err = () => requestErrorText(e.code, e.message, e.params); }
   if (ctxDialog.getState().open !== mine) return; // closed meanwhile (login, Esc)
   if (err) {
     now(() => ctxDialog.setState({ busy: false, msg: err as () => string }));

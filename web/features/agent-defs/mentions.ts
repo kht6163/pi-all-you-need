@@ -2,10 +2,10 @@
 // definitions the open session may call (GET /api/sessions/<id>/agents), above the files (hook "mentionItems" 100,
 // web/features/composer/mentions.ts), only at the start of the text (the server starts "@<name> <work>" only there); a
 // pick writes "@<name> ". `event: agents` (a save or delete anywhere) asks again and reloads the tab's open view.
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import type { MentionItem } from "../../core/stores.ts";
+import { agentMatches } from "../../lib/agent-defs.ts";
 
 const AG_RECHECK_MS = 5000;
 type Agent = { name: string; description: string; scope?: string };
@@ -48,7 +48,7 @@ export function agMentionItems({ sid, m }: { sid: string; m: { start: number; qu
   if (!c.list || !c.list.length) return null;
   const hit = c.memo.get(m.query);
   if (hit) return hit;
-  const items: MentionItem[] = (pageLib().agentMatches(c.list, m.query) as (Agent & { at: number })[]).map((a) => ({
+  const items: MentionItem[] = (agentMatches(c.list, m.query) as (Agent & { at: number })[]).map((a) => ({
     key: `agent:${a.name}`, label: t("mention.agents"), written: `@${a.name}`,
     agent: { name: a.name, hits: Array.from({ length: m.query.length }, (_, k) => a.at + k), description: a.description, scope: a.scope || "project" },
   }));

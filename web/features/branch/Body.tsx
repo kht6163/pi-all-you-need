@@ -5,18 +5,18 @@
 // with where), a row that makes a new branch from HEAD when the typed name is none, and a refusal's line. The pointer
 // makes a row active as it moves over it; a click picks it (the focus stays in the field). Every name is text.
 import { useEffect, useLayoutEffect } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pickBranch, setActive, typed } from "./actions.ts";
 import { bp, closeBranchPicker, type Row } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
+import { branchTrack } from "../../lib/branch.ts";
+import { relTime } from "../../lib/core.ts";
 
 const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;
 
 function Opt({ r, i, active, list }: { r: Row; i: number; active: boolean; list: any }) {
   const t = useT();
-  const lib = pageLib();
   if (r.kind === "create") {
     const from = list && list.head ? (list.head.branch || list.head.detached || "") : "";
     return (
@@ -26,8 +26,8 @@ function Opt({ r, i, active, list }: { r: Row; i: number; active: boolean; list:
     );
   }
   const b = r.branch;
-  const detail = r.block ? t(r.block.key, r.block.params) : [b.subject || "", b.at ? lib.relTime(b.at) : ""].filter(Boolean).join(" · ");
-  const track = b.current ? lib.branchTrack(list) : null; // its upstream, as of the last fetch (Stage 3.2c)
+  const detail = r.block ? t(r.block.key, r.block.params) : [b.subject || "", b.at ? relTime(b.at) : ""].filter(Boolean).join(" · ");
+  const track = b.current ? branchTrack(list) : null; // its upstream, as of the last fetch (Stage 3.2c)
   return (
     <li className={`ln-opt bp-opt${b.current ? " bp-current" : ""}${r.block ? " bp-blocked" : ""}`} id={`bp-opt-${i}`} data-i={String(i)} role="option" aria-selected={active} aria-disabled={r.block ? "true" : undefined}>
       <I n={b.current ? "check" : "git-branch"} />

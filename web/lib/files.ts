@@ -21,7 +21,7 @@ const TREE_MARK_STATUS = ["M", "A", "R", "??"];
  */
 export function readTreeMarks(r: any) {
   if (!r || typeof r !== "object" || !r.git) return null;
-  const files = new Map(), dirs = new Set();
+  const files = new Map<string, string>(), dirs = new Set<string>();
   for (const f of Array.isArray(r.files) ? r.files : []) if (f && typeof f.path === "string" && f.path && TREE_MARK_STATUS.includes(f.status)) files.set(f.path, f.status);
   for (const d of Array.isArray(r.dirs) ? r.dirs : []) if (typeof d === "string" && d) dirs.add(d);
   const n = (x: any) => (Number.isInteger(x) && x > 0 ? x : 0);

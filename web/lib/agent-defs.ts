@@ -48,7 +48,7 @@ export function agentDraftProblem(d: any) {
 }
 /** The chips a card shows: [kind, text-key, params] (app.d renders them). */
 export function agentChips(d: any) {
-  const c = [];
+  const c: [string, string, any][] = [];
   c.push(d.model ? ["model", "", { model: d.model }] : ["model-parent", "agents.chip.parentModel", {}]);
   if (d.thinking) c.push(["thinking", "agents.chip.thinking", { level: d.thinking }]);
   c.push(d.toolset === "read-only" ? [d.lock.includes("toolset") ? "ro-locked" : "ro", d.lock.includes("toolset") ? "agents.chip.readOnlyLocked" : "agents.chip.readOnly", {}] : ["all", "agents.chip.allTools", {}]);

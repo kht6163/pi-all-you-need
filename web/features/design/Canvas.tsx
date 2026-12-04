@@ -21,7 +21,10 @@ import SystemView from "../design-system/View.tsx";
 import { dssClear, dssOptions } from "../design-system/store.ts";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { click, current, focusNext, frameLoad, gripDown, gripKey, modesOf, pick, rowsOf, sandboxOf, sentBefore, setMode, sizeKey, syncPins } from "./actions.ts";
-import { cv, dz, isMobile, lib, look, memOf, read, render, write, type Canvas as Cv } from "./store.ts";
+import { cv, dz, isMobile, look, memOf, read, render, write, type Canvas as Cv } from "./store.ts";
+import { formatBytes } from "../../lib/core.ts";
+import { designCheck, designFit, designNewest, designOptions, designOrigin, designPageUrl, designSizeChoice, designSizeKeys, designTargetLabel, designTime, designVersionLine } from "../../lib/design.ts";
+import { DESIGN_SYSTEM_ROW } from "../../lib/design-system.ts";
 
 /** A button of the canvas: its icon, text, data-act and label (data-cid / data-n for a row's). */
 function Btn({ cls, icon, text, act, label, cid, n, disabled, pressed, expanded }: { cls: string; icon?: string; text?: string; act: string; label?: string; cid?: string; n?: number; disabled?: boolean; pressed?: boolean; expanded?: boolean }) {
@@ -101,12 +104,12 @@ export default function Canvas({ box, grip }: { box: HTMLElement; grip: HTMLElem
   });
   if (!c || !m) return null;
   const list: any[] = c.list ? c.list.designs : [];
-  const keys: string[] = lib().designSizeKeys(mobile);
-  const size: string = lib().designSizeChoice(read(sizeKey()), mobile);
-  const chk = v ? lib().designCheck(v) : null;
+  const keys: string[] = designSizeKeys(mobile);
+  const size: string = designSizeChoice(read(sizeKey()), mobile);
+  const chk = v ? designCheck(v) : null;
   const switchOn = c.list ? c.list.on !== false : on !== false;
   // the single frame's fit to the board as it is now (the scale chip, the label, the frame's attributes)
-  const fit = d && v && !c.compare ? lib().designFit(size, boardSize) as { w: number; h: number; scale: number } : null;
+  const fit = d && v && !c.compare ? designFit(size, boardSize) as { w: number; h: number; scale: number } : null;
   return (
     <>
       <div className="dsn-top">
@@ -116,8 +119,8 @@ export default function Canvas({ box, grip }: { box: HTMLElement; grip: HTMLElem
       </div>
       <div className="dsn-tool">
         {list.length || c.system || sysOn ? (
-          <Listbox uiKey="dsn-pick" label="" name={t("design.pick")} options={(dssOptions(list, c.sid, !!m.sys) || lib().designOptions(list)) as Option[]}
-            value={sysOn ? lib().DESIGN_SYSTEM_ROW : d ? d.id : ""} onPick={pick} />
+          <Listbox uiKey="dsn-pick" label="" name={t("design.pick")} options={(dssOptions(list, c.sid, !!m.sys) || designOptions(list)) as Option[]}
+            value={sysOn ? DESIGN_SYSTEM_ROW : d ? d.id : ""} onPick={pick} />
         ) : null}
         {!sysOn ? <UiSeg uiKey="dsn-size" label={t("design.size")} choices={keys.map((k) => [k, t(`design.size.${k}`)] as [string, string])} value={size} onPick={(k) => { write(sizeKey(), k); render(); }} disabled={!d} /> : null}
         {!sysOn ? <UiSeg uiKey="dsn-mode" label={t("design.mode")} choices={modesOf(d).map((k) => [k, t(`design.mode.${k}`)] as [string, string])} value={m.mode} onPick={(k) => setMode(k)} disabled={!d} /> : null}
@@ -169,7 +172,7 @@ function Board({ c, d, v, size, sysOn, switchOn, fit, boardRef }: { c: Cv; d: an
       <div key="note" className="dsn-note" id="dsn-note" hidden={!c.navigated && !c.quiet}>
         {c.navigated ? <><span>{t("design.navigated")}</span><Btn cls="link-btn" text={t("design.reload")} act="reload" /></> : c.quiet ? <span>{t("design.quiet")}</span> : null}
       </div>,
-      <Frame key={key} fkey={key} src={lib().designPageUrl(c.sid, d.id, v.n)} sandbox={sandboxOf(d)} title={t("design.frameTitle", { name: d.title || d.name, n: v.n })} w={f.w} h={f.h} scale={f.scale} bridge />,
+      <Frame key={key} fkey={key} src={designPageUrl(c.sid, d.id, v.n)} sandbox={sandboxOf(d)} title={t("design.frameTitle", { name: d.title || d.name, n: v.n })} w={f.w} h={f.h} scale={f.scale} bridge />,
     ];
   } else {
     c.frameKey = "";
@@ -189,12 +192,12 @@ function Board({ c, d, v, size, sysOn, switchOn, fit, boardRef }: { c: Cv; d: an
 function Cell({ c, d, n, size }: { c: Cv; d: any; n: number; size: string }) {
   const t = useT();
   const [ref, box] = useSize<HTMLDivElement>();
-  const f = lib().designFit(size, box);
+  const f = designFit(size, box);
   const key = `cmp/${c.sid}/${d.id}/${n}/${c.gen}`;
   return (
     <div className="dsn-cmp-cell" data-n={String(n)} ref={ref}>
       <div className="dsn-label dsn-cmp-label">{`v${n} · ${f.w} × ${f.h}${size === "fit" ? "" : ` · ${f.scale}%`}`}</div>
-      <Frame fkey={key} src={lib().designPageUrl(c.sid, d.id, n)} sandbox={sandboxOf(d)} title={t("design.frameTitle", { name: d.title || d.name, n })} w={f.w} h={f.h} scale={f.scale} bridge={false} />
+      <Frame fkey={key} src={designPageUrl(c.sid, d.id, n)} sandbox={sandboxOf(d)} title={t("design.frameTitle", { name: d.title || d.name, n })} w={f.w} h={f.h} scale={f.scale} bridge={false} />
     </div>
   );
 }
@@ -214,7 +217,7 @@ function EditBar({ c, d, v }: { c: Cv; d: any; v: any }) {
           <Btn cls="btn btn-sm btn-outline dsn-discard" text={t("design.discard")} act="txt-discard" disabled={!!c.applying} />
         </>
       ) : <span className="dsn-hint">{t(d.source === "archify" ? "design.editHintArchify" : "design.editHint")}</span>}
-      {show && v.n !== lib().designNewest(d) ? <span className="dsn-hint">{t("design.editOlder", { n: v.n, newest: lib().designNewest(d) })}</span> : null}
+      {show && v.n !== designNewest(d) ? <span className="dsn-hint">{t("design.editOlder", { n: v.n, newest: designNewest(d) })}</span> : null}
     </div>
   );
 }
@@ -245,13 +248,12 @@ function Side({ c, d, v, mobile }: { c: Cv; d: any; v: any; mobile: boolean }) {
 function Info({ c, d, v }: { c: Cv; d: any; v: any }) {
   const t = useT();
   if (!d || !v) return <div className="dsn-info" />;
-  const L = lib();
   const rows: [string, string][] = [
     [t("design.info.source"), t(d.source === "archify" ? "design.src.archify" : "design.src.html") + (d.type ? ` · ${d.type}` : "")],
     [t("design.info.name"), d.name],
-    [t("design.info.version"), L.designVersionLine(v, Date.now())],
-    [t("design.info.versions"), String(d.versions.length) + (L.designNewest(d) !== v.n ? ` · ${t("design.info.newest", { n: L.designNewest(d) })}` : "")],
-    [t("design.info.size"), L.formatBytes(v.size)],
+    [t("design.info.version"), designVersionLine(v, Date.now())],
+    [t("design.info.versions"), String(d.versions.length) + (designNewest(d) !== v.n ? ` · ${t("design.info.newest", { n: designNewest(d) })}` : "")],
+    [t("design.info.size"), formatBytes(v.size)],
   ];
   if (d.pruned) rows.push([t("design.info.pruned"), String(d.pruned)]);
   if (!modesOf(d).includes("edit")) rows.push([t("design.info.text"), t("design.info.noEdit")]);
@@ -264,7 +266,6 @@ function Info({ c, d, v }: { c: Cv; d: any; v: any }) {
 function Comments({ c, d, v, rows }: { c: Cv; d: any; v: any; rows: any[] }) {
   const t = useT();
   if (!d || !v) return <div className="dsn-comments" />;
-  const L = lib();
   const m = memOf(c.sid);
   const sent = sentBefore(d, rows);
   const open = rows.filter((r) => r.here && !r.c.resolved);
@@ -272,16 +273,16 @@ function Comments({ c, d, v, rows }: { c: Cv; d: any; v: any; rows: any[] }) {
   const draft = c.draft && c.draft.design === d.id && c.draft.version === v.n ? c.draft : null;
   return (
     <div className="dsn-comments">
-      {sent.length && m.asked !== L.designNewest(d) ? (
+      {sent.length && m.asked !== designNewest(d) ? (
         <div className="dsn-ask" role="status">
-          <p>{t("design.askResolve", { count: sent.length, n: L.designNewest(d) })}</p>
+          <p>{t("design.askResolve", { count: sent.length, n: designNewest(d) })}</p>
           <Btn cls="btn btn-sm btn-primary" icon="check" text={t("design.resolveSent")} act="resolve-sent" />
           <Btn cls="btn btn-sm btn-ghost" text={t("design.later")} act="ask-later" />
         </div>
       ) : null}
       {draft ? (
         <div className="cm cm-new">
-          <div className="cm-h">{t("design.newComment", { target: L.designTargetLabel(draft.target) })}</div>
+          <div className="cm-h">{t("design.newComment", { target: designTargetLabel(draft.target) })}</div>
           {draft.target.text ? <div className="cm-tgt">{`"${draft.target.text.slice(0, 80)}"`}</div> : null}
           <textarea className="cm-text" id="dsn-new-text" maxLength={2000} rows={3} aria-label={t("design.commentLabel")} placeholder={t("design.commentPlaceholder")} />
           <div className="cm-acts"><Btn cls="btn btn-sm btn-primary" text={t("design.pin")} act="pin" /><Btn cls="btn btn-sm btn-outline" text={t("design.cancel")} act="draft-cancel" /></div>
@@ -294,9 +295,9 @@ function Comments({ c, d, v, rows }: { c: Cv; d: any; v: any; rows: any[] }) {
           return (
             <div key={x.id} className={`cm${x.resolved ? " done" : ""}${r.here ? "" : " other"}`}>
               <button type="button" className="cm-h" data-act="focus" data-n={String(r.n)} disabled={!r.here}>
-                <span className="cm-num">{String(r.n)}</span><span>{`${L.designTime(x.createdAt, now)} · ${where}${x.sentAt ? ` · ${t("design.sent")}` : ""}`}</span>
+                <span className="cm-num">{String(r.n)}</span><span>{`${designTime(x.createdAt, now)} · ${where}${x.sentAt ? ` · ${t("design.sent")}` : ""}`}</span>
               </button>
-              <div className="cm-tgt">{L.designTargetLabel(x.target) + (x.target.text ? ` "${x.target.text.slice(0, 60)}"` : "")}</div>
+              <div className="cm-tgt">{designTargetLabel(x.target) + (x.target.text ? ` "${x.target.text.slice(0, 60)}"` : "")}</div>
               {c.editing === x.id ? (
                 <>
                   <textarea className="cm-text" id="dsn-edit-text" maxLength={2000} rows={3} defaultValue={x.text} aria-label={t("design.commentLabel")} />
@@ -327,24 +328,23 @@ function Comments({ c, d, v, rows }: { c: Cv; d: any; v: any; rows: any[] }) {
 /** The version row (a phone: the sheet's Versions tab): each version, the one shown pressed, Restore. */
 function Versions({ c, d, v, vertical }: { c: Cv; d: any; v: any; vertical: boolean }) {
   const t = useT();
-  const L = lib();
   const now = Date.now();
-  const back = c.compare ? c.compare.a : v.n !== L.designNewest(d) ? v.n : 0;
+  const back = c.compare ? c.compare.a : v.n !== designNewest(d) ? v.n : 0;
   return (
     <div className={`dsn-vlist${vertical ? " vertical" : ""}`}>
       <span className="dsn-vlbl">{t("design.versions")}</span>
       {d.pruned ? <span className="dsn-vnote">{t("design.pruned", { count: d.pruned })}</span> : null}
       {d.versions.map((x: any) => {
         const on = c.compare ? x.n === c.compare.b : x.n === v.n, cmp = !!c.compare && x.n === c.compare.a;
-        const chk = L.designCheck(x);
+        const chk = designCheck(x);
         return (
-          <button key={x.n} type="button" className={`dsn-ver${cmp ? " cmp" : ""}`} data-act="ver" data-n={String(x.n)} aria-pressed={String(!!on) as "true" | "false"} title={L.designVersionLine(x, now)}>
-            <b>{`v${x.n}`}</b><small>{L.designTime(x.at, now)}</small><span className="dsn-vo">{[L.designOrigin(x), chk ? chk.text : ""].filter(Boolean).join(" · ")}</span>
+          <button key={x.n} type="button" className={`dsn-ver${cmp ? " cmp" : ""}`} data-act="ver" data-n={String(x.n)} aria-pressed={String(!!on) as "true" | "false"} title={designVersionLine(x, now)}>
+            <b>{`v${x.n}`}</b><small>{designTime(x.at, now)}</small><span className="dsn-vo">{[designOrigin(x), chk ? chk.text : ""].filter(Boolean).join(" · ")}</span>
           </button>
         );
       })}
       <span className="dsn-grow" />
-      {back ? <Btn cls="btn btn-sm btn-outline dsn-restore" icon="rotate-ccw" text={t("design.restore", { n: back, next: L.designNewest(d) + 1 })} act="restore" n={back} /> : null}
+      {back ? <Btn cls="btn btn-sm btn-outline dsn-restore" icon="rotate-ccw" text={t("design.restore", { n: back, next: designNewest(d) + 1 })} act="restore" n={back} /> : null}
     </div>
   );
 }

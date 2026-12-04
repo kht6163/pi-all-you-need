@@ -73,9 +73,9 @@ describe("Stage 2.5u: appearance", () => {
     for (const k of ["font", "width", "density"]) expect(UI.APPEARANCE[k].every((v: string) => pane.includes(`["${v}", "appearance.`))).toBe(true);
     expect(pane).toContain('<Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => page.setAppearance(kind, v)}'); // (Stage 8.8q: web/core/page-ref.ts)
     const set = between(readFileSync(join(ROOT, "web", "core", "prefs.ts"), "utf8"), "export function setAppearance(kind: string, v: string): void {"); // (Stage 8.7i: web/core/prefs.ts)
-    expect(set).toContain("c = L.appearanceChoice(kind, v);");
+    expect(set).toContain("c = appearanceChoice(kind, v);");
     expect(set).toContain("ui().setState((u) => ({ appearance: { ...u.appearance, [kind]: c } }));"); // (the pane follows the ui store)
-    expect(set).toContain("if (c === L.APPEARANCE[kind][0]) delete html().dataset[kind]; else html().dataset[kind] = c;");
+    expect(set).toContain("if (c === APPEARANCE[kind][0]) delete html().dataset[kind]; else html().dataset[kind] = c;");
     expect(set).toContain("write(`piayn.${kind}`, c);");
     expect(pane).toContain('onClick={() => (window as any).PiaynBridge?.provided?.openKeys?.()}'); // (Stage 8.5h: web/features/launcher)
   });

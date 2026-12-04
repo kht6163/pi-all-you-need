@@ -6,10 +6,10 @@
 // it. The "lsp" switch (Settings > Extensions) off: a banner says so. Every string the server sends is text.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT, type t as T } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
+import { displayPath, projectLabel, requestErrorText } from "../../lib/core.ts";
 
 export type LspServer = {
   key: string;
@@ -53,9 +53,8 @@ export function lspFacts(s: LspServer, t: typeof T, now: number): [string, strin
 
 function LspCard({ s, busy, act }: { s: LspServer; busy: string; act: (key: string, action: string) => void }) {
   const t = useT();
-  const L = pageLib();
   const p = (page.projects() ?? []).find((x) => x.id === s.projectId);
-  const folder = (f: string) => (p ? String(L.displayPath(f, p.path === f ? "" : p.path)).replace(/^~\//, "./") : f);
+  const folder = (f: string) => (p ? String(displayPath(f, p.path === f ? "" : p.path)).replace(/^~\//, "./") : f);
   const btn = (action: "restart" | "stop") => (
     <button className="btn" type="button" onClick={() => act(s.key, action)}
       disabled={busy === s.key || (action === "stop" && s.state !== "running" && s.state !== "starting")}>{t(`lsp.${action}`)}</button>
@@ -65,7 +64,7 @@ function LspCard({ s, busy, act }: { s: LspServer; busy: string; act: (key: stri
       <div className="slsp-head">
         <span className="slsp-server">{s.version || s.server}</span>
         <span className="slsp-state">{t(`lsp.state.${s.state}`) || s.state}</span>
-        <span className="slsp-project">{p ? L.projectLabel(p) : s.projectName || s.projectId}</span>
+        <span className="slsp-project">{p ? projectLabel(p) : s.projectName || s.projectId}</span>
       </div>
       <div className="slsp-facts">
         {lspFacts(s, t, Date.now()).map(([k, v]) => (
@@ -111,7 +110,7 @@ export default function LspPane() {
     try { await api("/api/lsp", { method: "POST", body: JSON.stringify({ action, key }) }); }
     catch (e) {
       const err = e as { code?: string; message?: string; params?: unknown };
-      page.notice(err.code ? pageLib().requestErrorText(err.code, err.message, err.params) : t("lsp.actFailed"), "error");
+      page.notice(err.code ? requestErrorText(err.code, err.message, err.params) : t("lsp.actFailed"), "error");
     } finally { busyRef.current = ""; setBusy(""); setReloads((n) => n + 1); }
   };
   const r = got?.r ?? null;

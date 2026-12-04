@@ -16,6 +16,7 @@ import { headMade } from "../page-head.ts";
 import { pageSession } from "../session.ts";
 import { pageStores } from "../stores.ts";
 import { pageTopbarOf } from "../topbar.ts";
+import { checkSession, normalizeTitle, pruneSeen, rawTitle, rawTitleFromState, requestErrorText, resolveHash, sessionListFull, sessionProject, sessionTitle, setFold, settingsRoute } from "../../lib/core.ts";
 
 /** What app.js still owns (its functions and the `let`s of its other parts), read only when called. */
 export type PageSessionsEnv = {
@@ -33,7 +34,6 @@ export type PageSessionsEnv = {
 };
 
 const g = () => globalThis as unknown as Record<string, any>;
-const lib = (): any => g().PiaynLib;
 /** What a React feature provided (web/core/bridge.ts provide), by name; none (or no bridge yet): undefined. */
 function call(name: string, ...a: unknown[]): any {
   const f = g().PiaynBridge?.provided?.[name];
@@ -128,7 +128,7 @@ export function editTitle(input: HTMLInputElement, old: string, save: (t: string
   const end = async (commit: boolean) => {
     if (done) return;
     done = true;
-    const t = lib().normalizeTitle(input.value);
+    const t = normalizeTitle(input.value);
     try { if (commit && (t || opts.allowEmpty) && t !== old) await save(t); } finally { finish(); }
   };
   input.addEventListener("keydown", (e) => {
@@ -156,13 +156,13 @@ const storage = (): Storage | null => { try { return localStorage; } catch { ret
 
 const knownSessions = (): any[] => LIST().knownSessions();
 const projectById = (id: string | null | undefined): any => list().projects.find((p: any) => p.id === id);
-const projectOfSession = (s: any): any => projectById(lib().sessionProject(s));
+const projectOfSession = (s: any): any => projectById(sessionProject(s));
 /** The open session's project id (its list row, else what its creation or /state said), or null. */
 function currentProjectId(): string | null {
   const cur = current();
   if (!cur) return null;
   const e = knownSessions().find((s) => s.id === cur);
-  return e ? lib().sessionProject(e) : sessionProjects[cur] || null;
+  return e ? sessionProject(e) : sessionProjects[cur] || null;
 }
 /** GET /api/projects (one at a time; syncReady after it: LIST's onProjects). `via`: boot's own api. */
 const loadProjects = (via?: unknown): Promise<unknown> => LIST().loadProjects(via as any);
@@ -226,13 +226,13 @@ function syncHeader(state?: unknown): void { TOPBAR().sync(state as any); }
  * keeps the #id ("login"); any other failure keeps it and shows an error ("ok").
  */
 export async function sessionUsable(id: string): Promise<string> {
-  const r = await lib().checkSession(id, knownSessions(), fetchState); // a known archived session needs no request
+  const r = await checkSession(id, knownSessions(), fetchState); // a known archived session needs no request
   if (r.status === "login") { call("showLogin"); return "login"; }
   if (r.status === "missing") return "missing";
   // (Stage 4.7z, D236) a session another view shows (PiP: the panel), by the server's word: never opened as a page
   if (r.state && head().App.first("notAPage", id, r.state)) return "elsewhere";
   if (r.status === "error") COMPOSER().notice(() => t("session.checkFailed", { id, error: r.error }));
-  if (r.state && !list().titles[id]) LIST().setTitle(id, lib().rawTitleFromState(r.state)); // (a title kept already wins: see extraTitle)
+  if (r.state && !list().titles[id]) LIST().setTitle(id, rawTitleFromState(r.state)); // (a title kept already wins: see extraTitle)
   if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
   if (r.state) { if (r.state.worktree) sessionWorktrees[id] = r.state.worktree; else delete sessionWorktrees[id]; } // the branch pill
   if (r.state) { if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id); } // (Stage 6.8k) its worktree being made
@@ -279,7 +279,7 @@ async function refreshSessions(pre?: { list?: any; projects?: Promise<unknown> }
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = list().sessions[0];
-  if (!current() && first) openSession(first.id, lib().sessionTitle(first.title));
+  if (!current() && first) openSession(first.id, sessionTitle(first.title));
   if (!current()) {
     COMPOSER().showNewDraft(); TOPBAR().none(); SESSION().closed(); resetEarlier(null);
     if (S().session.getState().liveSeen !== undefined) S().session.setState({ liveSeen: undefined });
@@ -307,7 +307,7 @@ function onTitleEvent(data: string): void {
   if (LIST().applyTitle(ev)) { renderSessions(); return; } // (also the open session's header; kept for the lists on their way, D243)
   const cur = current();
   if (ev && ev.id === cur && typeof ev.title === "string" && ev.title && !knownSessions().some((s) => s.id === cur)) {
-    LIST().setTitle(cur!, lib().rawTitle(ev.title));
+    LIST().setTitle(cur!, rawTitle(ev.title));
     syncHeader();
   }
 }
@@ -318,13 +318,13 @@ function onTitleEvent(data: string): void {
  */
 function onHashChange(): void {
   head().App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session
-  const h = location.hash.slice(1), tab = lib().settingsRoute(h);
+  const h = location.hash.slice(1), tab = settingsRoute(h);
   if (tab) { call("showSettings", tab); return; }
   if (S().ui.getState().page === "settings") call("hideSettings"); // Back from settings (or an edited URL) returns to the chat
   if (!/^\d+$/.test(h) || h === current()) return;
   // resolveHash returns "stale" if the hash changed again while the list or the id check was loading: then the newer
   // hashchange handles it, and this (earlier) one must not open its session.
-  lib().resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r: string) => {
+  resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r: string) => {
     if (r === "ok") openSession(h, "");
     else if (r === "login") setCurrent(h); // login form shown, hash kept: opened after signing in
     else if (r === "missing" && current()) call("syncHash"); // no such session (404): stay (#current, once our go(-n) has landed)
@@ -355,10 +355,10 @@ async function renameSession(id: string, title: string): Promise<void> {
     const { session } = await head().api(`/api/sessions/${id}/rename`, { method: "POST", body: JSON.stringify({ title }) });
     const found = list().sessions.some((x: any) => x.id === id) || list().archived.some((x: any) => x.id === id);
     LIST().patchRow(id, session); // (every list that holds it)
-    LIST().setTitle(id, found ? undefined : lib().rawTitle(session.title)); // opened via #id, outside the known lists: its own title
+    LIST().setTitle(id, found ? undefined : rawTitle(session.title)); // opened via #id, outside the known lists: its own title
     renderSessions();
     syncHeader();
-  } catch (err: any) { COMPOSER().notice(() => t("rename.failed", { error: lib().requestErrorText(err.code, err.message, err.params) })); }
+  } catch (err: any) { COMPOSER().notice(() => t("rename.failed", { error: requestErrorText(err.code, err.message, err.params) })); }
 }
 
 /**
@@ -381,7 +381,7 @@ function forgetSession(id: string, render = true): void {
  */
 function openSession(id: string, title?: string): void { SESSION().open(id, title as any); }
 function openTitle(id: string, title?: string): void {
-  if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? lib().sessionTitle(s.title) : list().titles[id] || ""; }
+  if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? sessionTitle(s.title) : list().titles[id] || ""; }
   TOPBAR().opening(id, title!); // (the header: web/core/topbar.ts, Stage 8.7j)
 }
 /** The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form (web/core/session.ts gone). */
@@ -400,7 +400,7 @@ async function onLogClick(e: MouseEvent): Promise<void> {
   const f = tg.closest(".cb-fold");
   if (f) {
     const w = f.closest(".codeblock") as HTMLElement, open = w.dataset.fold !== "open";
-    lib().setFold(w, open, true); // by hand: carryFold keeps it through streaming ticks and the fence's close
+    setFold(w, open, true); // by hand: carryFold keeps it through streaming ticks and the fence's close
     // collapsing a long block whose top is above the view: bring its top back instead of leaving the reader far below it
     if (!open && w.getBoundingClientRect().top < $("log").getBoundingClientRect().top) w.scrollIntoView({ block: "start" });
     return;
@@ -430,7 +430,7 @@ function setView(empty: boolean): void {
   $("empty-sub").textContent = env().providerReady() ? readyModelText() : env().anyConfigured() ? env().blockText() : t("empty.noModel");
 }
 /** A session's title as the dialogs, the schedules sheet and incoming name it (its row's, else #id). */
-const sessionName = (id: string | number): string => { const s = knownSessions().find((x) => x.id === String(id)); return s ? lib().sessionTitle(s.title) : `#${id}`; };
+const sessionName = (id: string | number): string => { const s = knownSessions().find((x) => x.id === String(id)); return s ? sessionTitle(s.title) : `#${id}`; };
 /** The earlier messages start again for session `sid` (null: none open); another session's find matches go. */
 function resetEarlier(sid: string | null): void {
   if (sid !== S().session.getState().earlier.sid) call("findClose", false); // another session (or none): its matches are not this one's (web/features/find, Stage 8.6i)
@@ -464,14 +464,14 @@ function syncBusy(state: any): void {
  */
 export async function pruneStaleDrafts(): Promise<void> {
   const L0 = list();
-  if (draftsPruned || lib().sessionListFull(L0.sessions, L0.more)) return;
+  if (draftsPruned || sessionListFull(L0.sessions, L0.more)) return;
   draftsPruned = true;
   let archived = L0.archived, more = L0.archivedMore;
   if (L0.view !== "archived") { try { ({ sessions: archived, more } = await head().api("/api/sessions?archived=1")); } catch { return; } }
-  if (!Array.isArray(archived) || lib().sessionListFull(archived, more)) return;
+  if (!Array.isArray(archived) || sessionListFull(archived, more)) return;
   const ids = [...list().sessions, ...archived].map((s: any) => s.id);
   COMPOSER().pruneDrafts(ids);
-  if (!seenPruned) { seenPruned = true; lib().pruneSeen(storage(), ids.concat(current())); } // (row status marks too)
+  if (!seenPruned) { seenPruned = true; pruneSeen(storage(), ids.concat(current())); } // (row status marks too)
 }
 
 /** refreshSessions' first request until the list has answered once (targetReady waits for it). */

@@ -100,8 +100,8 @@ describe("app.js registrations", () => {
     const all = app.split("\n").filter((l) => l.includes("App.overlay(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
     expect(overlayRegs(app).length).toBe(all.length); // none the parser would miss (indented, split over lines, ...)
     // (Stage 8.8e, D429) the registry is the page head's (web/core/page-head.ts), made with App before app.js's first line
-    const head = headSource(), made = head.indexOf("\n  Object.assign(App, L.overlayRegistry());\n");
-    expect(made).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
+    const head = headSource(), made = head.indexOf("\n  Object.assign(App, overlayRegistry());\n");
+    expect(made).toBeGreaterThan(head.indexOf("\n  const hub = sseHub({\n"));
     expect(app.indexOf("} = pageHead({")).toBeLessThan(app.search(OVERLAY_LINE));
     expect([app.split("overlayRegistry(").length, head.split("overlayRegistry(").length]).toEqual([2, 2]); // (appSource holds the head since Stage 8.8m)
     const orders: Record<string, number[]> = {};
@@ -167,7 +167,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     // (Stage 8.8j: web/core/page/sessions.ts onHashChange, app.js adds it)
     expect(app).toContain('addEventListener("hashchange", onHashChange);');
-    expect(sessionsSource()).toContain('function onHashChange(): void {\n  head().App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = lib().settingsRoute(h);');
+    expect(sessionsSource()).toContain('function onHashChange(): void {\n  head().App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
     // (their adapters: web/core/page/me.ts since Stage 8.8i, one line each)
     for (const fn of ["openSettings", "showSettings"]) {

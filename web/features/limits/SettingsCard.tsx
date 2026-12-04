@@ -4,10 +4,12 @@
 // server strings, as text). Loaded each time the providers tab shows. Drawn at the end of the providers pane.
 import { useEffect, useState } from "react";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { UiSeg } from "../../ui/controls.tsx";
+import { requestErrorText } from "../../lib/core.ts";
+import { limitChoices, limitSeenLine } from "../../lib/limits.ts";
 
 /** How many of the observations the card shows. */
 const SHOWN = 5;
@@ -42,13 +44,13 @@ export function LimitsCard() {
     } catch (err) {
       setHours(prev);
       const e = err as ApiError;
-      if (!loggedOut(err)) setMsg({ fn: () => pageLib().requestErrorText(e.code, t("limits.error"), e.params), kind: "error" });
+      if (!loggedOut(err)) setMsg({ fn: () => requestErrorText(e.code, t("limits.error"), e.params), kind: "error" });
     } finally { setSaving(false); }
   };
   const now = Date.now();
-  const rows: string[] = seen ? seen.seen.slice(0, SHOWN).map((o) => pageLib().limitSeenLine(o, now, seen.off)).filter(Boolean) : [];
+  const rows: string[] = seen ? seen.seen.slice(0, SHOWN).map((o) => limitSeenLine(o, now, seen.off)).filter(Boolean) : [];
   const lines = rows.length ? rows : seen ? [t("limits.seenNone")] : [];
-  const choices = pageLib().limitChoices() as [number, string][];
+  const choices = limitChoices() as [number, string][];
   return (
     <section id="lim-card" className="card pv-sub lim-card" aria-labelledby="lim-h">
       <h3 id="lim-h" className="card-title">{t("limits.title")}</h3>

@@ -3,7 +3,7 @@
 // loads first. What it owns: the open session's stream, the list's own feed, the aux streams, their watch (Stage 6.0f)
 // and the session stream's rest while the tab is hidden (Stage 5.7f2); App.onSse and the bridge's sse() fill its
 // handlers' table. Notes and env: web/lib/sse-hub.ts.
-import { PiaynLib } from "../lib/index.ts";
+import { sseHub as libSseHub } from "../lib/sse-hub.ts";
 
 /** Which stream a handler listens on ("both": either). */
 export type SseStream = "session" | "list";
@@ -58,5 +58,5 @@ export type SseHub = {
 
 /** A new hub on `env` (tests; the page has one, made by app.js). */
 export function sseHub(env: SseHubEnv): SseHub {
-  return PiaynLib.sseHub(env) as SseHub;
+  return libSseHub(env) as SseHub;
 }

@@ -1407,7 +1407,7 @@ export function projectColor(project: any) {
   return PROJECT_COLORS[h % PROJECT_COLORS.length];
 }
 /** "~", "~/a/b" for a path inside home, else the path itself (the server's displayPath). */
-export function displayPath(path: any, home: any) {
+export function displayPath(path: any, home?: any) {
   const p = String(path ?? ""), h = String(home ?? "");
   if (!h || h === "/") return p;
   if (p === h) return "~";
@@ -1676,7 +1676,7 @@ const STORED_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
  * built from unchecked text). `owner`: the session whose folder holds the file (state items: a fork's inherited
  * messages hold the source's files), as ?from=<owner> when it is another session (the server allows ancestors only).
  */
-export function uploadUrl(sessionId: any, name: any, owner: any) {
+export function uploadUrl(sessionId: any, name: any, owner?: any) {
   const id = String(sessionId ?? "");
   if (!/^\d+$/.test(id) || typeof name !== "string" || !STORED_NAME.test(name)) return undefined;
   const from = typeof owner === "string" && /^\d{1,15}$/.test(owner) && owner !== id ? `?from=${owner}` : "";
@@ -2269,9 +2269,9 @@ export const viewUrl = (sid: any, path: any, raw: any) => `/api/sessions/${encod
 /** The most diff lines one file shows (the rest: "N more lines"). */
 export const CHANGE_DIFF_LINES = 5000;
 /** The list (no path) or one file's diff URL. */
-export const changesUrl = (sid: any, path: any) => `/api/sessions/${encodeURIComponent(sid)}/changes${path === undefined ? "" : `/diff?path=${encodeURIComponent(path)}`}`;
+export const changesUrl = (sid: any, path?: any) => `/api/sessions/${encodeURIComponent(sid)}/changes${path === undefined ? "" : `/diff?path=${encodeURIComponent(path)}`}`;
 /** A git status letter's label key; "" for a file the agent edited that has no uncommitted change (piOnly). */
-export const CHANGE_STATUS = { M: "changes.status.M", A: "changes.status.A", D: "changes.status.D", R: "changes.status.R", "??": "changes.status.new" };
+export const CHANGE_STATUS: Record<string, string> = { M: "changes.status.M", A: "changes.status.A", D: "changes.status.D", R: "changes.status.R", "??": "changes.status.new" };
 /**
  * The rows the list shows: the changed files (only the agent's with `piOnly`), then the files the agent edited that
  * have no uncommitted change (status "", noChange: true; in both views: they are the agent's by definition).

@@ -12,11 +12,11 @@ import { Icon, UiSeg } from "../../ui/controls.tsx";
 import { CLEANUP_AGES, cleanupBatches, cleanupPlanView, cleanupRowMarks, cleanupTotalLines, type PlanSession, type PlanView } from "./plan.ts";
 import { cleanup, closeCleanup, cuStep, focus, type CleanupState, type Mode, type Result } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { formatBytes, projectLabel, relTime, requestErrorText, sessionTitle } from "../../lib/core.ts";
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
-const lib = (): any => (globalThis as any).PiaynLib ?? {};
 const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
-const errText = (err: ApiError | null | undefined) => lib().requestErrorText(err?.code, err?.message, err?.params);
+const errText = (err: ApiError | null | undefined) => requestErrorText(err?.code, err?.message, err?.params);
 const set = (p: Partial<CleanupState>) => cleanup.setState(p);
 const panelSel = "#cu-sheet .cu-pnl";
 
@@ -77,13 +77,13 @@ function Row({ s }: { s: PlanSession }) {
   const p = s.projectId ? page.projectById(s.projectId) : null;
   return (
     <li className="cu-row" data-id={s.id}>
-      <span className="cu-name">{lib().sessionTitle(s.title)}</span>
-      <span className="cu-meta">{[p ? lib().projectLabel(p) : "", lib().relTime(s.updatedAt)].filter(Boolean).join(" · ")}</span>
+      <span className="cu-name">{sessionTitle(s.title)}</span>
+      <span className="cu-meta">{[p ? projectLabel(p) : "", relTime(s.updatedAt)].filter(Boolean).join(" · ")}</span>
       {s.worktree ? (
         <span className="cu-wt">
           <Icon name="git-branch" />
           <span className="cu-branch">{s.worktree.branch}</span>
-          <span className="cu-size">{s.worktree.bytes === null || s.worktree.bytes === undefined ? t("cleanup.sizeNA") : lib().formatBytes(s.worktree.bytes)}</span>
+          <span className="cu-size">{s.worktree.bytes === null || s.worktree.bytes === undefined ? t("cleanup.sizeNA") : formatBytes(s.worktree.bytes)}</span>
           {cleanupRowMarks(s).map(([cls, key, params]) => <span key={key} className={`cu-badge ${cls}`}>{t(key, params)}</span>)}
         </span>
       ) : null}
@@ -100,7 +100,7 @@ function Acts({ v, s }: { v: PlanView; s: CleanupState }) {
     return (
       <div className="cu-acts">
         <div className="cu-ask" role="group" aria-label={t("cleanup.title")}>
-          <Note cls="cf-warn" text={wts ? t("cleanup.askWorktrees", { count: v.worktreeIds.length, size: lib().formatBytes(v.bytes) }) : t("cleanup.askSessions", { count: v.ids.length })} />
+          <Note cls="cf-warn" text={wts ? t("cleanup.askWorktrees", { count: v.worktreeIds.length, size: formatBytes(v.bytes) }) : t("cleanup.askSessions", { count: v.ids.length })} />
           {cleanupTotalLines(v.totals).map(([cls, key, params]) => <Note key={key} cls={cls} text={t(key, params)} />)}
           <div className="cu-ask-acts">
             <button id="cu-no" className="btn btn-outline" type="button" onClick={() => cuStep("list")}>{t("cleanup.cancel")}</button>
@@ -143,7 +143,7 @@ function Body() {
     if (!v.sessions.length) out.push(<Note key="none" text={t("cleanup.none")} />);
     else {
       out.push(<Note key="sum" cls="cu-sum" text={t("cleanup.summary", { count: v.sessions.length })} />);
-      if (v.worktreeIds.length) out.push(<Note key="wts" text={t("cleanup.worktrees", { count: v.worktreeIds.length, size: lib().formatBytes(v.bytes) })} />);
+      if (v.worktreeIds.length) out.push(<Note key="wts" text={t("cleanup.worktrees", { count: v.worktreeIds.length, size: formatBytes(v.bytes) })} />);
       for (const [cls, key, params] of cleanupTotalLines(v.totals).filter((l) => l[0] === "cf-warn")) out.push(<Note key={`w:${key}`} cls={cls} text={t(key, params)} />);
       if (v.bytesUnknown) out.push(<Note key="unk" text={t("cleanup.sizeUnknown", { count: v.bytesUnknown })} />);
       if (v.more) out.push(<Note key="more" text={t("cleanup.more", { count: v.sessions.length })} />);

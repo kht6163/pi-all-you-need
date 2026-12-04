@@ -3,9 +3,11 @@
 // the search, and each opening's number (an answer for an older or closed one is dropped).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { openDesign } from "../design/store.ts";
+import { allDesignsView, allDesignsWant } from "../../lib/all-designs.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
 export type AdDesign = { id: string; source: string; name: string; title: string; type: string; version: number; at: number; versions: number; pruned: number; open: number };
 export type AdSession = { id: string; title?: string; projectId?: string; branch?: string; at: number; more: number; designs: AdDesign[] };
@@ -24,11 +26,11 @@ export async function adLoad(): Promise<void> {
   try {
     const data = await api("/api/design/all");
     if (!mine()) return;
-    ad.setState({ view: pageLib().allDesignsView(data), error: "" });
+    ad.setState({ view: allDesignsView(data), error: "" });
   } catch (err) {
     if (!mine() || loggedOut(err)) return;
     const e = err as ApiError;
-    ad.setState({ error: pageLib().requestErrorText(e.code || "", e.message, e.params) });
+    ad.setState({ error: requestErrorText(e.code || "", e.message, e.params) });
   }
 }
 
@@ -47,5 +49,5 @@ export function adPick(sid: string, did: string): void {
   const d = g ? g.designs.find((x) => x.id === did) : null;
   if (!d) return;
   closeAllDesigns(false);
-  void openDesign(sid, pageLib().allDesignsWant(d));
+  void openDesign(sid, allDesignsWant(d));
 }

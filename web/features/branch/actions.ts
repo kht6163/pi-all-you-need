@@ -4,16 +4,17 @@
 // branch to the pill), the filter and the active row, and /branch. What the page's session lists need after a switch is
 // app.d/branch.js's branchSwitched (lent).
 import { api } from "../../core/api.ts";
-import { pageLib, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { bp, closeBranchPicker, openBranchPicker, pickable, type Bp, type Row } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { branchCommandArg, branchesUrl, branchRows, branchStep } from "../../lib/branch.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
-const lib = () => pageLib();
 
 /** The rows for the list and query now, and the active row kept when it is still pickable (else the first). */
 export function rowsFor(s: Bp): { rows: Row[]; i: number } {
-  const { rows, first } = lib().branchRows(s.list, s.q) as { rows: Row[]; first: number };
+  const { rows, first } = branchRows(s.list, s.q) as { rows: Row[]; first: number };
   const i = s.i >= 0 && s.i < rows.length && !rows[s.i]!.block ? s.i : first;
   return { rows, i };
 }
@@ -29,7 +30,7 @@ export async function loadBranches(keepError = false): Promise<void> {
   const seq = s0.seq + 1, sid = s0.sid;
   bp.setState({ seq });
   try {
-    const list = await api(lib().branchesUrl(sid));
+    const list = await api(branchesUrl(sid));
     const s = bp.getState();
     if (!s.open || s.seq !== seq || s.sid !== sid) return;
     set({ list, ...(keepError ? {} : { error: null }) });
@@ -37,7 +38,7 @@ export async function loadBranches(keepError = false): Promise<void> {
     const s = bp.getState();
     if (!s.open || s.seq !== seq || s.sid !== sid) return;
     const e = err as ApiError;
-    set({ error: t("branch.loadFailed", { error: lib().requestErrorText(e.code, e.message, e.params) }) });
+    set({ error: t("branch.loadFailed", { error: requestErrorText(e.code, e.message, e.params) }) });
   }
 }
 /** The typed filter: the list again from its top. */
@@ -47,11 +48,11 @@ export function setActive(i: number): void { bp.setState({ i }); }
 export function step(dir: 1 | -1): void {
   const s = bp.getState();
   if (!s.rows.length) return;
-  bp.setState({ i: lib().branchStep(s.rows, s.i < 0 ? (dir === 1 ? -1 : 0) : s.i, dir) });
+  bp.setState({ i: branchStep(s.rows, s.i < 0 ? (dir === 1 ? -1 : 0) : s.i, dir) });
 }
 
 /** POSTs a switch of session sid's folder: body {name, create?}; throws a refusal. */
-export const postBranch = (sid: string, body: object): Promise<any> => api(lib().branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });
+export const postBranch = (sid: string, body: object): Promise<any> => api(branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });
 /** Picks row i: the current branch closes it, a blocked one says why, another one or a new name switches. */
 export async function pickBranch(i: number): Promise<void> {
   const s = bp.getState();
@@ -75,7 +76,7 @@ export async function pickBranch(i: number): Promise<void> {
     const now = bp.getState();
     if (!now.open || now.sid !== sid) return;
     const e = err as ApiError;
-    bp.setState({ working: false, error: t("branch.failed", { error: lib().requestErrorText(e.code, e.message, e.params) }) });
+    bp.setState({ working: false, error: t("branch.failed", { error: requestErrorText(e.code, e.message, e.params) }) });
     void loadBranches(true); // (what refused it may have changed: uncommitted files, another worktree; the refusal stays)
   }
 }
@@ -85,7 +86,7 @@ export async function pickBranch(i: number): Promise<void> {
  * Already on it, or no branch here: an info notice, the text stays.
  */
 export async function branchCommand(arg: unknown, sid: string): Promise<unknown> {
-  const c = lib().branchCommandArg(arg);
+  const c = branchCommandArg(arg);
   if (c.usage) return () => t("branch.cmdUsage");
   if (c.open) { if (!pickable()) return () => t("branch.cmdUnavailable"); openBranchPicker(); return; }
   let res;

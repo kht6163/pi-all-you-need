@@ -31,7 +31,7 @@ export function ctxView(b: any) {
   const total = num(b.context), win = num(b.contextWindow), at = num(b.compactAt), bg = num(b.compactBackgroundAt);
   const pct = win > 0 ? Math.min(100, (total * 100) / win) : null;
   const level = at && total >= at ? "high" : bg && total >= bg ? "warn" : "";
-  const marks = win > 0 ? [bg && { kind: "bg", at: bg / win, text: t("cxp.markBg", { tokens: fmtTokens(bg) }) }, at && { kind: "at", at: at / win, text: t("cxp.markAt", { tokens: fmtTokens(at) }) }].filter(Boolean) : [];
+  const marks = win > 0 ? [bg && { kind: "bg", at: bg / win, text: t("cxp.markBg", { tokens: fmtTokens(bg) }) }, at && { kind: "at", at: at / win, text: t("cxp.markAt", { tokens: fmtTokens(at) }) }].filter(Boolean) as { kind: string; at: number; text: string }[] : [];
   const sub = (list: any) => list.filter((x: any) => num(x.tokens) > 0).sort((x: any, y: any) => y.tokens - x.tokens).map((x: any) => ({ label: x.label, tokens: fmtTokens(x.tokens) }));
   const s = b.system || {}, tl = b.tools || {}, m = b.messages || {}, r = b.toolResults || {}, sm = b.summary || {}, im = b.images || {};
   const kinds = [

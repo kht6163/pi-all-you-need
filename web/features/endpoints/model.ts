@@ -5,9 +5,11 @@
 // the save answers. The draft is a mutable object (Sets and Maps for the models): a change mutates it and bump()s.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib, loggedOut, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { endpointBody, endpointDiscoverBody, endpointMetaDraft } from "../../lib/endpoints.ts";
 
 export type Model = { id: string; contextWindow?: number; [k: string]: unknown };
 export type Row = { id: string; name: string; baseUrl: string; key: "set" | "missing" | "none"; models: Model[]; [k: string]: unknown };
@@ -34,7 +36,7 @@ export const setMsg = (fn: (() => string) | null, kind = "") => set({ msg: fn ? 
 
 // (Stage 5.0f) ep_bad_model_meta names the field in the page's language
 const FIELDS = ["contextWindow", "maxTokens", "images", "thinking", "price"];
-export const errText = (err: ApiError): string => pageLib().requestErrorText(err.code, err.message, err.code === "ep_bad_model_meta" && err.params
+export const errText = (err: ApiError): string => requestErrorText(err.code, err.message, err.code === "ep_bad_model_meta" && err.params
   ? { ...err.params, field: t(`ep.meta.field.${FIELDS.includes(String(err.params.field)) ? err.params.field : "contextWindow"}`) } : err.params);
 
 let loading: Promise<void> | null = null;
@@ -48,9 +50,8 @@ export function load(): Promise<void> {
 
 /** The form: a new endpoint (r null) or an edit of r (its models picked, its key kept unless one is typed). */
 export function open(r: Row | null): void {
-  const L = pageLib();
   const draft: Draft = r
-    ? { id: r.id, name: r.name, baseUrl: r.baseUrl, apiKey: "", noKey: r.key === "none", keyState: r.key, found: r.models.map((m) => ({ ...m })), picked: new Set(r.models.map((m) => m.id)), typed: "", allowLocal: false, metas: new Map(r.models.map((m) => [m.id, L.endpointMetaDraft(m)])), metaOpen: new Set() }
+    ? { id: r.id, name: r.name, baseUrl: r.baseUrl, apiKey: "", noKey: r.key === "none", keyState: r.key, found: r.models.map((m) => ({ ...m })), picked: new Set(r.models.map((m) => m.id)), typed: "", allowLocal: false, metas: new Map(r.models.map((m) => [m.id, endpointMetaDraft(m)])), metaOpen: new Set() }
     : { id: null, name: "", baseUrl: "", apiKey: "", noKey: false, keyState: null, found: [], picked: new Set(), typed: "", allowLocal: false, metas: new Map(), metaOpen: new Set() };
   set({ draft, msg: null, focus: ['#ep-card input[data-ui-key="ep-name"]'] });
 }
@@ -111,12 +112,12 @@ export async function find(): Promise<void> {
   if (!d || get().busy) return;
   set({ busy: "find", msg: null });
   try {
-    const r = await call("/api/endpoints/discover", () => pageLib().endpointDiscoverBody(get().draft));
+    const r = await call("/api/endpoints/discover", () => endpointDiscoverBody(get().draft));
     if (r && get().draft === d) {
       const had = new Set(d.found.map((m) => m.id));
       d.found = Array.isArray(r.models) ? r.models : [];
       // (Stage 5.0f) a model found again keeps its meta draft; a new one starts from what the list says (its window)
-      for (const m of d.found) if (!d.metas.has(m.id)) d.metas.set(m.id, pageLib().endpointMetaDraft(m));
+      for (const m of d.found) if (!d.metas.has(m.id)) d.metas.set(m.id, endpointMetaDraft(m));
       // a first list picks everything; a list found again keeps the choice and picks what is new
       for (const m of d.found) if (!had.size || !had.has(m.id)) d.picked.add(m.id);
       setMsg(() => (d.found.length ? t("ep.found", { count: d.found.length }) : t("ep.foundNone")), d.found.length ? "ok" : "warn");
@@ -131,7 +132,7 @@ export async function save(): Promise<void> {
   if (!d || get().busy) return;
   set({ busy: "busy", msg: null });
   try {
-    const r = await call(d.id ? `/api/endpoints/${encodeURIComponent(d.id)}` : "/api/endpoints", () => pageLib().endpointBody(get().draft));
+    const r = await call(d.id ? `/api/endpoints/${encodeURIComponent(d.id)}` : "/api/endpoints", () => endpointBody(get().draft));
     if (r && r.endpoint) {
       const name = r.endpoint.name;
       d.apiKey = ""; // the key is gone from the page once the server has it

@@ -8,10 +8,10 @@
 // "mentionItems": web/features/agent-defs/mentions.ts). The popup's rows: MentionPopup (Popups.tsx) from the store's
 // `mention`; the box's aria (expanded, active option) is set here at once, as the / popup's (./commands.ts). The composer's keys reach mentionKey after the / popup's (web/core/composer.ts keydown).
 import { stores } from "../../core/store.ts";
-import { pageLib } from "../../core/globals.ts";
 import type { MentionItem, MentionPop } from "../../core/stores.ts";
 import { close as closeCommands, update as updateCommands } from "./commands.ts";
 import { page } from "../../core/page-ref.ts";
+import { insertMention, mentionAt, prepareFiles, suggestFiles } from "../../lib/core.ts";
 
 const FILES_RECHECK_MS = 5000;
 type FileList = { list: unknown[] | null; version: string | null; truncated: boolean; at: number; loading: boolean; failed: boolean };
@@ -49,7 +49,7 @@ function loadFileList(id: string) {
   const ask = (page.has("api") ? page.api : undefined) as ((path: string) => Promise<any>) | undefined;
   if (!ask) return;
   ask(`/api/sessions/${id}/files${since}`).then((r) => {
-    if (!r || !r.same) Object.assign(entry, { list: pageLib().prepareFiles(Array.isArray(r && r.files) ? r.files : []), version: (r && r.version) || null, truncated: !!(r && r.truncated) });
+    if (!r || !r.same) Object.assign(entry, { list: prepareFiles(Array.isArray(r && r.files) ? r.files : []), version: (r && r.version) || null, truncated: !!(r && r.truncated) });
     entry.failed = false;
   }, () => { entry.failed = !entry.list; }).finally(() => {
     entry.loading = false; entry.at = now();
@@ -68,13 +68,13 @@ export function close(): void {
 export function update(): void {
   if (updateCommands()) return;
   const el = box(), id = sid();
-  const m = id && el && el.selectionStart === el.selectionEnd ? pageLib().mentionAt(el.value, el.selectionStart) as MentionPop["m"] | null : null;
+  const m = id && el && el.selectionStart === el.selectionEnd ? mentionAt(el.value, el.selectionStart) as MentionPop["m"] | null : null;
   if (!m) closedAt = null;
   if (!m || !id || m.start === closedAt) { close(); return; }
   const was = get(), fresh = !was || was.sid !== id || was.m.start !== m.start;
   if (fresh) loadFileList(id); // a new mention checks the list again (in the background)
   const entry = fileLists.get(id);
-  const files: MentionItem[] = entry && entry.list ? pageLib().suggestFiles(entry.list, m.query) : [];
+  const files: MentionItem[] = entry && entry.list ? suggestFiles(entry.list, m.query) : [];
   const extra = (() => { try { const x = page.first("mentionItems", { sid: id, m }); return Array.isArray(x) ? x as MentionItem[] : []; } catch { return []; } })();
   const items = extra.length ? [...extra, ...files] : files;
   const same = was && !fresh && was.m.query === m.query && was.files === files && was.extra.length === extra.length && was.extra.every((x, i) => x.key === extra[i]!.key);
@@ -92,7 +92,7 @@ export function pick(i: number): void {
   const v = el.value;
   const r = it.written
     ? { text: `${v.slice(0, pop.m.start)}${it.written} ${v.slice(pop.m.end).replace(/^[ \t]+/, "")}`, caret: pop.m.start + it.written.length + 1 }
-    : pageLib().insertMention(v, pop.m, it) as { text: string; caret: number };
+    : insertMention(v, pop.m, it) as { text: string; caret: number };
   el.value = r.text;
   el.focus();
   el.setSelectionRange(r.caret, r.caret);

@@ -3,8 +3,8 @@
 // to: `focusN` (a person opened it, or opened it again: the focus goes into it) and `reload` (a run of its session
 // ended or its branch changed: the open tree is listed again in place). Kept small: this is the first chunk.
 import { createStore } from "zustand/vanilla";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
+import { treeRunEnded, writeOpenFolders } from "../../lib/files.ts";
 
 export type FilesState = {
   open: boolean;
@@ -60,12 +60,12 @@ export function filesSessionClose(id: string): void {
 }
 /** A deleted session: its remembered open folders go. */
 export function filesSessionForget(id: string): void {
-  pageLib().writeOpenFolders(storage(), id, null);
+  writeOpenFolders(storage(), id, null);
 }
 
 /** The open session's runs (Stage 3.2d, lib treeRunEnded): tracked while the tile is closed too (a tile opened mid-run). */
 const run = {};
 export function filesAfterRun(state: unknown): void {
   const id = cur();
-  if (pageLib().treeRunEnded(run, state, id) && files.getState().open && files.getState().sid === id) files.setState((s) => ({ reload: s.reload + 1 }));
+  if (treeRunEnded(run, state, id) && files.getState().open && files.getState().sid === id) files.setState((s) => ({ reload: s.reload + 1 }));
 }

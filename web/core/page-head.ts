@@ -9,6 +9,8 @@
 import { pageStores } from "./stores.ts";
 import { pageCommands } from "./commands.ts";
 import { okBody } from "./api.ts";
+import { hookRegistry, icon as libIcon, layerStack, overlayRegistry } from "../lib/core.ts";
+import { sseHub } from "../lib/sse-hub.ts";
 
 /** What app.js gives the head: its own functions, called only once the page runs (all declared after the call). */
 export type PageHeadEnv = {
@@ -32,7 +34,6 @@ export type PageHead = ReturnType<typeof makeHead>;
 
 const KEY = "__piaynPageHead";
 const g = () => globalThis as unknown as Record<string, any>;
-const lib = (): any => g().PiaynLib;
 
 /** The page's one head (made by app.js's first line; a second call returns the same one). */
 export function pageHead(env: PageHeadEnv): PageHead {
@@ -95,7 +96,6 @@ export function pageApi(showLogin: () => void) {
 }
 
 function makeHead(env: PageHeadEnv) {
-  const L = lib();
   // UI texts: web/core/i18n.ts's window.PiaynI18n (t(key, params), the active locale) with the dictionaries in public/i18n/*.js.
   const I18N = g().PiaynI18n;
   const t = I18N.t;
@@ -104,7 +104,7 @@ function makeHead(env: PageHeadEnv) {
   // the file viewer, the Changes view, the find bar, the folder picker - instead of leaving the session (Stage 2.5t,
   // lib layerStack). Each layer's open registers it, its close takes it off. Made here, before any close function can
   // run (closeMenu and setDrawer run while app.js loads).
-  const backStack = L.layerStack({
+  const backStack = layerStack({
     state: () => history.state, href: () => location.href,
     push: (st: unknown, url: string) => history.pushState(st, "", url), replace: (st: unknown, url: string) => history.replaceState(st, "", url), go: (n: number) => history.go(n),
     defer: (f: () => void) => setTimeout(f, 0), later: (f: () => void, ms: number) => setTimeout(f, ms), clear: (id: number) => clearTimeout(id),
@@ -116,7 +116,7 @@ function makeHead(env: PageHeadEnv) {
   // entries.ts, lifecycle.ts). Orders run ascending; today's are pinned by tests/hooks.test.ts, and a new handler takes
   // a free number between the ones it must follow and precede. What each hook is: the notes at app.js's head.
   // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
-  const App: any = L.hookRegistry([
+  const App: any = hookRegistry([
   "state",
   "sessionOpen",
   "relocalize",
@@ -148,7 +148,7 @@ function makeHead(env: PageHeadEnv) {
   // order }) at the top level, on one line; a stream takes its handlers when it opens. stream: "session", "list" or
   // "both"; order: ascending. window.events and window.listEvents read the hub's two streams.
   const $app = () => document.getElementById("app") as HTMLElement;
-  const hub = L.sseHub({
+  const hub = sseHub({
     open: (url: string) => new EventSource(url),
     now: () => Date.now(), later: (f: () => void, ms: number) => setTimeout(f, ms), clear: (id: number) => clearTimeout(id), hidden: () => document.hidden,
     appHidden: () => $app().hidden, current: () => env.current(),
@@ -166,7 +166,7 @@ function makeHead(env: PageHeadEnv) {
   // overlays by ascending order. Occasions today: "login" (showLogin: before the login form), "hashchange" (another
   // route), "settings" (showSettings), "open:<what>" (an opener: "open:menu", "open:overlay", "open:ctx-dialog",
   // "open:launcher", "open:picker", "open:settings"). Back and Esc stay with backStack (the newest layer only).
-  Object.assign(App, L.overlayRegistry());
+  Object.assign(App, overlayRegistry());
   // (Stage 8.7j) each occasion is noted in the ui store first (ui.occasion: a React layer's useOccasion, web/core/layers.ts)
   { const closeAll = App.closeOverlays, ui = pageStores().ui; App.closeOverlays = (o: string) => { ui.setState({ occasion: { name: o, n: ui.getState().occasion.n + 1 } }); return closeAll(o); }; }
   // Slash command runners (Stage 3.2b; the page's registry: web/core/commands.ts since Stage 8.7c, the React parts import
@@ -186,7 +186,7 @@ function makeHead(env: PageHeadEnv) {
   addEventListener("online", () => hub.online());
   const api = pageApi(() => env.showLogin());
   /** A Lucide icon from the sprite file (web/icons.svg, Stage 8.8h: lib icon()). */
-  const icon = (name: string, cls?: string) => L.icon(document, name, cls);
+  const icon = (name: string, cls?: string) => libIcon(document, name, cls);
   /**
    * (Stage 5.5o, review F1) A sheet opens: what closes for one closes (occasion "open:overlay"), and the drawer; returns
    * where the focus was (its opener), or null. The sheets are React's (web/core/sheet.tsx).

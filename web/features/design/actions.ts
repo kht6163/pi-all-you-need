@@ -17,8 +17,10 @@
 import { api } from "../../core/api.ts";
 import { loggedOut } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { close, compareOff, cv, errorText, isMobile, lib, look, memOf, portClose, render, sending, setSplit, takeSwitch, write } from "./store.ts";
+import { close, compareOff, cv, errorText, isMobile, look, memOf, portClose, render, sending, setSplit, takeSwitch, write } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { checkDesignMessage, DESIGN_SPLIT, designFind, designLabelDiff, designListUrl, designNewest, designPinMsg, designPins, designSendText, designSplitAt, designSplitKey, designTextDiff } from "../../lib/design.ts";
+import { DESIGN_SYSTEM_ROW } from "../../lib/design-system.ts";
 
 export const DESIGN_MODES = ["view", "comment", "edit"];
 /** The modes a design offers: an Archify explainer has no Text mode in phase 1 (Q9: comments only; its Details say so). */
@@ -27,7 +29,7 @@ export const modesOf = (d: any): string[] => (d && d.source === "archify" && d.t
 export const sandboxOf = (d: any): string => (d && d.source === "archify" ? "allow-scripts allow-downloads" : "allow-scripts");
 /** A field the next draw focuses (a selector; `scroll`: false keeps the page where it is). */
 export const focusNext: { sel: string | null } = { sel: null };
-const listUrl = (sid: string): string => lib().designListUrl(sid);
+const listUrl = (sid: string): string => designListUrl(sid);
 const commentUrl = (sid: string, did: string, cid?: string) => `${listUrl(sid)}/${encodeURIComponent(did)}/comments${cid ? `/${encodeURIComponent(cid)}` : ""}`;
 
 /** A list answer of the right shape (Stage 8.6c: a reply cut while the page reloads came back from api() as {}; since 8.8s it throws code "bad_json", read the same way below). */
@@ -62,7 +64,7 @@ export async function load(): Promise<void> {
     c.error = "";
     if (typeof r.on === "boolean") takeSwitch(r.on);
     const m = memOf(sid);
-    if (m.want) { const d = lib().designFind(r.designs, m.want); if (d) { m.did = d.id; m.want = null; } }
+    if (m.want) { const d = designFind(r.designs, m.want); if (d) { m.did = d.id; m.want = null; } }
   }
   render();
   if (!error) void loadComments();
@@ -72,7 +74,7 @@ export async function load(): Promise<void> {
 export function current(): { d?: any; v?: any } {
   if (!cv || !cv.list) return {};
   const m = memOf(cv.sid);
-  const d = (m.did && cv.list.designs.find((x: any) => x.id === m.did)) || lib().designFind(cv.list.designs, m.want || {});
+  const d = (m.did && cv.list.designs.find((x: any) => x.id === m.did)) || designFind(cv.list.designs, m.want || {});
   if (!d) return {};
   const v = d.versions.find((x: any) => x.n === m.n) || d.versions[d.versions.length - 1];
   return { d, v };
@@ -96,7 +98,7 @@ export function frameLoad(frame: HTMLIFrameElement & { __loaded?: boolean }, key
 export function fromPage(port: MessagePort, data: unknown): void {
   const c = cv;
   if (!c || c.port !== port) return;
-  const msg = lib().checkDesignMessage(data);
+  const msg = checkDesignMessage(data);
   if (!msg) return;
   const m = memOf(c.sid);
   if (msg.type === "piayn-design-ready") {
@@ -138,12 +140,12 @@ export function setMode(k: string, quiet?: boolean): void {
 /** The comments of the design shown, as rows (designPins: numbered, `here` on this version). */
 export function rowsOf(d: any, v: any): any[] {
   const list = cv && cv.comments && cv.comments.did === d.id ? cv.comments.list : [];
-  return lib().designPins(list, d.id, v.n, cv ? cv.ready : null);
+  return designPins(list, d.id, v.n, cv ? cv.ready : null);
 }
 export function syncPins(): void {
   if (!cv || !cv.port || !cv.ready) return;
   const { d, v } = current();
-  portSend(lib().designPinMsg(d && v ? rowsOf(d, v) : []));
+  portSend(designPinMsg(d && v ? rowsOf(d, v) : []));
 }
 
 // ---- text edits
@@ -174,7 +176,7 @@ function discardEdits(): void {
   if (!cv || cv.applying) return;
   cv.edits.clear();
   const { d } = current(), m = memOf(cv.sid);
-  if (d && m.n === lib().designNewest(d)) m.n = null;
+  if (d && m.n === designNewest(d)) m.n = null;
   reload(); // (the page as it is: loaded again)
 }
 /** The page loaded again (a new frame). */
@@ -256,7 +258,7 @@ function send(): void {
   if (!cv || !d || !v || !text || page.currentSession() !== cv.sid) return;
   const rows = rowsOf(d, v).filter((r) => r.here && !r.c.resolved);
   if (!rows.length) return;
-  const body: string = lib().designSendText(d, v.n, rows);
+  const body: string = designSendText(d, v.n, rows);
   const before = text.value;
   text.value = before ? `${before.replace(/\s+$/, "")}\n\n${body}` : body;
   text.dispatchEvent(new Event("input"));
@@ -298,8 +300,8 @@ async function loadDiff(): Promise<void> {
   let rows;
   if (d.source === "archify") {
     const j = (x: any) => { try { return x && x.candidate && x.candidate.lang === "json" ? JSON.parse(x.candidate.text) : null; } catch { return null; } };
-    rows = lib().designLabelDiff(j(sa), j(sb));
-  } else rows = lib().designTextDiff(pidTexts(sa.text), pidTexts(sb.text));
+    rows = designLabelDiff(j(sa), j(sb));
+  } else rows = designTextDiff(pidTexts(sa.text), pidTexts(sb.text));
   c.diff.rows = rows;
   render();
 }
@@ -338,7 +340,7 @@ async function restore(n: number): Promise<void> {
 export function pick(id: string): void {
   if (!cv) return;
   const m = memOf(cv.sid);
-  if (id === lib().DESIGN_SYSTEM_ROW) m.sys = true;
+  if (id === DESIGN_SYSTEM_ROW) m.sys = true;
   else { m.sys = false; m.did = id; m.n = null; m.want = null; }
   cv.draft = null;
   render();
@@ -372,23 +374,23 @@ export function click(e: Event): void {
   else if (act === "ver") {
     const n = Number(b.dataset.n);
     if (cv.compare) { if (n !== cv.compare.b) cv.compare = { a: n, b: cv.compare.b }; }
-    else { const { d } = current(); m.n = d && n === lib().designNewest(d) ? null : n; cv.draft = null; }
+    else { const { d } = current(); m.n = d && n === designNewest(d) ? null : n; cv.draft = null; }
     render();
   }
   else if (act === "compare") { if (cv.compare) compareOff(true); else compareOn(); }
   else if (act === "restore") void restore(Number(b.dataset.n));
   else if (act === "resolve-sent") void resolveSent();
-  else if (act === "ask-later") { const { d } = current(); m.asked = d ? lib().designNewest(d) : 0; render(); }
+  else if (act === "ask-later") { const { d } = current(); m.asked = d ? designNewest(d) : 0; render(); }
   else if (act === "txt-apply") void applyEdits();
   else if (act === "txt-discard") discardEdits();
 }
 
 /** The grip's keys: arrows move the split, Home puts it back. */
 export function gripKey(e: KeyboardEvent): void {
-  const v = lib().designSplitKey(e, look.split);
+  const v = designSplitKey(e, look.split);
   if (v === null) return;
   e.preventDefault();
-  setSplit(v === "reset" ? lib().DESIGN_SPLIT.def : v, true);
+  setSplit(v === "reset" ? DESIGN_SPLIT.def : v, true);
 }
 /**
  * The grip's drag. (Stage 4.9g; after pi-pocket (MIT) 71f52db6, as PiP's drags) the drag also ends when the grip loses
@@ -406,7 +408,7 @@ export function gripDown(e: PointerEvent): void {
     if (ev.pointerId !== id) return;
     if (ev.buttons === 0) { up(); return; }
     const r = main.getBoundingClientRect();
-    setSplit(lib().designSplitAt(ev.clientX, r.left, r.width), false);
+    setSplit(designSplitAt(ev.clientX, r.left, r.width), false);
   };
   const end = (ev: PointerEvent) => { if (ev.pointerId === id) up(); };
   const up = () => {

@@ -3,13 +3,12 @@
 // once every question has an answer; never during IME composition), Send answer and Decline. A lazy chunk: the dock
 // above the composer (AskDock) and the Priority view's asking row draw it. Every model text is put in as text.
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { askKey, askOtherAt, askPickAt, askSend, askUi, draftOf, sendState, type AskCardData, type AskDraft } from "./store.ts";
+import { ASK_OTHER_MAX, askReady } from "../../lib/ask.ts";
 
-const L = () => pageLib() as Record<string, any>;
 
 /** A question's own words: not controlled while typed (an IME composition is never written over); a draft that changed
  *  elsewhere (restored after a reload, a single pick dropped them) is put in while it is not focused. */
@@ -26,13 +25,13 @@ function Other({ sid, card, qi, d, off }: { sid: string; card: AskCardData; qi: 
     <div className="ui-input ask-other">
       <input
         ref={ref} className="ui-input-field" type="text" defaultValue={v} data-ui-key={`ask-other-${qi}`}
-        autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={L().ASK_OTHER_MAX} enterKeyHint="done"
+        autoComplete="off" spellCheck={false} autoCapitalize="off" maxLength={ASK_OTHER_MAX} enterKeyHint="done"
         placeholder={t("ask.otherPlaceholder")} aria-label={t("ask.otherLabel", { header: q.header })} disabled={off}
         onInput={(e) => askOtherAt(sid, card, qi, e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
           e.preventDefault();
-          if (L().askReady(card, draftOf(sid, card))) void askSend(sid, card, false);
+          if (askReady(card, draftOf(sid, card))) void askSend(sid, card, false);
         }}
       />
     </div>
@@ -74,7 +73,7 @@ export function AskCard({ sid, card }: { sid: string; card: AskCardData }): Reac
       <div className="ask-acts">
         <p className="ask-msg" role="status">{msg}</p>
         <button type="button" className="btn btn-outline btn-sm ask-decline" disabled={off} onClick={() => void askSend(sid, card, true)}>{t("ask.decline")}</button>
-        <button type="button" className="btn btn-primary btn-sm ask-send" disabled={off || !L().askReady(card, d)} onClick={() => void askSend(sid, card, false)}>{t("ask.send")}</button>
+        <button type="button" className="btn btn-primary btn-sm ask-send" disabled={off || !askReady(card, d)} onClick={() => void askSend(sid, card, false)}>{t("ask.send")}</button>
       </div>
     </section>
   );

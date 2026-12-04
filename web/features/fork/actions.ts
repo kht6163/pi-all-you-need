@@ -4,16 +4,16 @@
 // The new one opens at once. With the worktree option, a project that cannot have a worktree (400
 // worktree_unavailable) gets a session without one, and an info notice says why (as postSession).
 import { api as coreApi } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { setFork } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { requestErrorText, sessionTitle } from "../../lib/core.ts";
 
 /** The page's api (a 401 shows the login): JSON of any shape. */
 const api = coreApi as (path: string, init?: RequestInit) => Promise<any>;
-const lib = () => pageLib() as { requestErrorText: (code?: string, msg?: string, params?: unknown) => string; sessionTitle: (raw: unknown) => string };
-const errText = (err: unknown) => { const e = err as ApiError; return lib().requestErrorText(e.code, e.message, e.params); };
+const errText = (err: unknown) => { const e = err as ApiError; return requestErrorText(e.code, e.message, e.params); };
 
 type Made = { id: unknown; projectId?: string; worktree?: unknown; forkedFrom?: { sessionId: string; entryId?: number }; skipped?: unknown[] };
 
@@ -47,7 +47,7 @@ export async function forkFrom(sid: string, entryId: number, worktree: boolean):
   }
   // no title from here once the source is in no list: its row names it while listed; /state says otherwise
   const src = page.knownSessions()?.find((x) => x.id === sid);
-  const id = took(r, src ? `${lib().sessionTitle(src.title)} (fork)` : undefined);
+  const id = took(r, src ? `${sessionTitle(src.title)} (fork)` : undefined);
   if (Array.isArray(r.skipped) && r.skipped.length) page.notice?.(() => t("worktree.skipped", { count: r.skipped!.length }), "info");
   page.refreshSessions()?.catch(() => {});
   return id;

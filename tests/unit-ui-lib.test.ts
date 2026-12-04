@@ -259,7 +259,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     for (const r of ["ok", "missing", "login"]) expect(await UI.resolveHash("5", async () => {}, async () => r, () => hash)).toBe(r);
     // app.js wiring: the hashchange handler goes through resolveHash and only acts on its result
     const handler = fnBody(sessionsSource(), "onHashChange"); // (Stage 8.8j: web/core/page/sessions.ts)
-    expect(handler).toContain("lib().resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
+    expect(handler).toContain("resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
     expect(handler).toMatch(/if \(r === "ok"\) openSession\(h, ""\);/);
     expect(handler).not.toMatch(/await sessionUsable/);
   });
@@ -281,7 +281,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     // (the browser proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open)
     const app = appSource(), ss = sessionsSource(); // (Stage 8.8j: web/core/page/sessions.ts)
     const usable = fnBody(ss, "sessionUsable");
-    expect(usable).toContain("if (r.state && !list().titles[id]) LIST().setTitle(id, lib().rawTitleFromState(r.state));"); // (Stage 8.5a: extraTitle is the list store's titles)
+    expect(usable).toContain("if (r.state && !list().titles[id]) LIST().setTitle(id, rawTitleFromState(r.state));"); // (Stage 8.5a: extraTitle is the list store's titles)
     const render = fnBody(ss, "renderSessions"); // (the list drawn by React since Stage 8.5d: drawList)
     expect(render).toContain('const menuKept = call("menuCloseRow") || ""; // a row menu stays on its row\'s ⋯ (keepRowMenu)');
     expect(render).toMatch(/call\("drawList"\);\n  if \(menuKept\) call\("menuKeepRow", menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)

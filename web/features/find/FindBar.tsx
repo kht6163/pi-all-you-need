@@ -5,15 +5,14 @@
 // composing. While open it is a back-stack layer ("find"). The snippet is the server's (masked), text only, its hit in
 // a <mark>.
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
 import { useT } from "../../core/i18n.ts";
 import { closeFind, findMove, queuePaint, typed } from "./logic.ts";
 import { find, view } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
+import { findCount, findWho } from "../../lib/core.ts";
 
-const lib = () => pageLib() as { findWho: (m: unknown) => string; findCount: (s: unknown) => string };
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
 /** The chosen match's snippet, or the error (drawn again with the bar: `find` changes in place). */
@@ -22,7 +21,7 @@ function Snip(): ReactNode {
   if (find.error) return <div id="find-snip" className="find-snip find-error">{find.error}</div>;
   if (!m) return <div id="find-snip" className="find-snip" hidden />;
   const s = String(m.snippet || ""), a = Math.max(0, Number(m.from) || 0), b = a + Math.max(0, Number(m.len) || 0);
-  return <div id="find-snip" className="find-snip" title={s}><span className="find-who">{lib().findWho(m)}</span>{s.slice(0, a)}<mark>{s.slice(a, b)}</mark>{s.slice(b)}</div>;
+  return <div id="find-snip" className="find-snip" title={s}><span className="find-who">{findWho(m)}</span>{s.slice(0, a)}<mark>{s.slice(a, b)}</mark>{s.slice(b)}</div>;
 }
 
 export function FindBar({ host }: { host: HTMLElement }): ReactNode {
@@ -41,7 +40,7 @@ export function FindBar({ host }: { host: HTMLElement }): ReactNode {
   }, [v.open, v.opened, host]);
   useLayoutEffect(() => { if (v.open) queuePaint(); }, [v.rev, v.open]);
   const n = find.matches.length;
-  const count = v.notShown ? t("find.notShown") : find.error ? "" : lib().findCount(find);
+  const count = v.notShown ? t("find.notShown") : find.error ? "" : findCount(find);
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     // consumed: never also an Esc-Esc stop press, nor the drawer's Esc
     if (e.key === "Escape" && !composing(e)) { e.preventDefault(); e.stopPropagation(); closeFind(true); return; }

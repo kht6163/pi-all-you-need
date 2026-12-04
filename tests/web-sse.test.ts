@@ -351,8 +351,8 @@ describe("app.js: the page's one hub", () => {
   test("made once at the head, after the registries' App; events and listEvents read its streams; App.onSse / auxStream / openAux are one line each", () => {
     // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it, with App, before app.js's first line; behaviour:
     // tests/web-page-head.test.ts
-    const head = headSource(), made = head.indexOf("\n  const hub = L.sseHub({\n");
-    expect(made).toBeGreaterThan(head.indexOf("\n  const App: any = L.hookRegistry(["));
+    const head = headSource(), made = head.indexOf("\n  const hub = sseHub({\n");
+    expect(made).toBeGreaterThan(head.indexOf("\n  const App: any = hookRegistry(["));
     expect(head.split("sseHub(").length).toBe(2);
     expect(app.split("sseHub(").length).toBe(2); // (appSource holds the head since Stage 8.8m)
     expect(app.indexOf("} = pageHead({")).toBeLessThan(app.indexOf("const S = pageSessions({")); // (web/core/page/app.ts: the head first)

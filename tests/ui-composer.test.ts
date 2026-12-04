@@ -141,8 +141,8 @@ describe("composer drafts in the page (source checks; the drafts, the history an
     expect(refresh).toContain("pruneStaleDrafts()");
     expect(refresh).toContain("COMPOSER().showNewDraft();");
     const prune = fnBody(sessionsSource(), "pruneStaleDrafts");
-    expect(prune).toContain("lib().sessionListFull(L0.sessions, L0.more)");
-    expect(prune).toContain("lib().sessionListFull(archived, more)");
+    expect(prune).toContain("sessionListFull(L0.sessions, L0.more)");
+    expect(prune).toContain("sessionListFull(archived, more)");
     expect(prune).toContain("const ids = [...list().sessions, ...archived].map((s: any) => s.id);\n  COMPOSER().pruneDrafts(ids);");
     // drafts are stored through lib.js only (Stage 4.6b: a finished upload's reference too, tests/ui-attached.test.ts)
     expect(app).not.toMatch(/localStorage\.setItem\([^)]*draft/i);

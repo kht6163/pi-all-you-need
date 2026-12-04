@@ -6,19 +6,20 @@
 // a vanilla feature adds its own setting to (App.emit("extCard"): app.d/background.js's limit), and the "No
 // progress" card stands before the list (NoProgressCard.tsx, Stage 8.7g). Every string is text.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { NoProgressCard } from "./NoProgressCard.tsx";
 import { extStore, load, onRedraw, save, type ExtMsg, type ExtRow } from "./store.ts";
+import { requestErrorText, stepIndex } from "../../lib/core.ts";
+import { extensionGroups, extensionNote, extensionRows } from "../../lib/extensions.ts";
 
 /** The tab's line as text (a save's in the language shown, with the switch's title as shown now). */
 export function msgText(msg: ExtMsg, rows: ExtRow[] | null, t: (k: string, p?: Record<string, unknown>) => string): string {
   if (!msg) return "";
   if (msg.kind === "ok") return t(msg.on ? "ext.savedOn" : "ext.savedOff", { name: (rows ?? []).find((r) => r.id === msg.id)?.title ?? msg.title });
-  return msg.code ? pageLib().requestErrorText(msg.code, msg.message, msg.params) : t("ext.saveFailed");
+  return msg.code ? requestErrorText(msg.code, msg.message, msg.params) : t("ext.saveFailed");
 }
 
 /** While mounted, a vanilla feature's own setting on this card (App.emit("extCard")), drawn again on renderExtensions. */
@@ -49,7 +50,7 @@ function radioKeys(e: KeyboardEvent<HTMLElement>, pick: (b: HTMLElement) => void
   const k = ({ ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" } as Record<string, string>)[e.key];
   if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
-  const b = bs[pageLib().stepIndex(bs.length, i, k)]!;
+  const b = bs[stepIndex(bs.length, i, k)]!;
   b.focus();
   pick(b);
 }
@@ -73,7 +74,7 @@ function SwitchBlock({ row, inGroup, busy, choose }: { row: ExtRow; inGroup: boo
           );
         })}
       </div>
-      <p className="field-hint se-note">{pageLib().extensionNote(row)}</p>
+      <p className="field-hint se-note">{extensionNote(row)}</p>
     </>
   );
   return inGroup
@@ -104,7 +105,7 @@ export default function ExtensionsPane() {
   }, [s.refocus, s.busy]);
   const choose = (id: string, on: boolean) => { void save(id, on, !!listRef.current?.contains(document.activeElement)); };
   // (texts again on a language switch: the rows keep the server's values, extensionRows only adds the texts)
-  const rows: ExtRow[] | null = s.list ? pageLib().extensionRows({ extensions: s.list }) : null;
+  const rows: ExtRow[] | null = s.list ? extensionRows({ extensions: s.list }) : null;
   const msg = msgText(s.msg, rows, t);
   return (
     <div className="pv-col">
@@ -113,7 +114,7 @@ export default function ExtensionsPane() {
       <div id="se-list" className="se-list" ref={listRef}>
         {!rows ? <p className="field-hint">{t(s.loadFailed ? "ext.loadFailed" : "ext.loading")}</p>
           : !rows.length ? <p className="field-hint">{t("ext.none")}</p>
-          : (pageLib().extensionGroups(rows) as ({ row: ExtRow; group?: undefined } | { group: string; rows: ExtRow[]; row?: undefined })[]).map((g) => (g.group !== undefined
+          : (extensionGroups(rows) as ({ row: ExtRow; group?: undefined } | { group: string; rows: ExtRow[]; row?: undefined })[]).map((g) => (g.group !== undefined
             ? (
               <section key={`g:${g.group}`} className="card st-card se-card se-group" data-ext-group={g.group} aria-labelledby={`se-g-${g.group}`}>
                 <h3 id={`se-g-${g.group}`} className="card-title">{t(`ext.group.${g.group}.title`)}</h3>

@@ -7,12 +7,13 @@
 // setAppearance, setShowThinking, setFoldActivity, setBusyMode) and the ui store holds them.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { i18nApi, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { i18nApi, loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { AboutCard } from "../about/AboutCard.tsx";
+import { errText, restartedServer, stepIndex } from "../../lib/core.ts";
 
 type T = ReturnType<typeof useT>;
 
@@ -23,7 +24,7 @@ function Radios({ id, labelledBy, attr, choices, value, pick }: { id: string; la
     const k = ({ ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" } as Record<string, string>)[e.key];
     if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    const b = bs[pageLib().stepIndex(bs.length, i, k)]!;
+    const b = bs[stepIndex(bs.length, i, k)]!;
     b.focus();
     pick(b.getAttribute(`data-${attr}`)!);
   };
@@ -89,7 +90,7 @@ function RestartCard({ t }: { t: T }) {
       const err = e as ApiError;
       setBusy(false);
       const has = (i18nApi() as { has?: (k: string) => boolean } | undefined)?.has;
-      if (!loggedOut(err)) setMsg({ text: () => t("settings.restart.error", { error: err.code && has?.(`err.${err.code}`) ? pageLib().errText(err.code, err.message, err.params) : err.message }), kind: "error" });
+      if (!loggedOut(err)) setMsg({ text: () => t("settings.restart.error", { error: err.code && has?.(`err.${err.code}`) ? errText(err.code, err.message, err.params) : err.message }), kind: "error" });
       return;
     }
     setMsg({ text: () => t("settings.restart.waiting"), kind: "" });
@@ -99,7 +100,7 @@ function RestartCard({ t }: { t: T }) {
       const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
       if (r && r.status === 401) { location.reload(); return; } // (the new process wants a login)
       const next = r && r.ok ? await r.json().catch(() => null) : null;
-      if (pageLib().restartedServer(before, next)) { location.reload(); return; }
+      if (restartedServer(before, next)) { location.reload(); return; }
     }
     setBusy(false);
     setMsg({ text: () => t("settings.restart.timeout"), kind: "error" });

@@ -6,12 +6,12 @@
 // costs; its line says it in short. The key field is a password the page never fills again. A div, not a form: no
 // login-form heuristics over the key field. Only the app's own controls (UiCheck, UiInput).
 import { useEffect, useLayoutEffect, type KeyboardEvent, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput } from "../../ui/controls.tsx";
 import { bump, close, ep, find, load, open, remove, save, type Draft, type EpState, type Model, type Row } from "./model.ts";
+import { ENDPOINT_LEVELS, ENDPOINT_MAX_MODELS, endpointMetaDraft, endpointMetaSummary, endpointStatus, endpointThinkingOn, endpointWindow } from "../../lib/endpoints.ts";
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   const t = useT();
@@ -30,7 +30,7 @@ function RowView({ r, s }: { r: Row; s: EpState }) {
         <div className="prov-text">
           <span className="prov-name"><span className="prov-dot" data-tone={r.key === "missing" ? "warn" : "ok"} /><span>{r.name}</span></span>
           <span className="prov-status ep-url">{r.baseUrl}</span>
-          <span className="prov-hint ep-status">{pageLib().endpointStatus(r)}</span>
+          <span className="prov-hint ep-status">{endpointStatus(r)}</span>
         </div>
         <div className="prov-actions">
           {b(t("ep.edit"), "pencil", "ep-edit", () => open(r), "btn-outline")}
@@ -44,8 +44,7 @@ function RowView({ r, s }: { r: Row; s: EpState }) {
 /** A model's meta under its row (Stage 5.0f): folded, its line saying it in short; open, the controls. */
 function Meta({ d, m, busy }: { d: Draft; m: Model; busy: boolean }) {
   const t = useT();
-  const L = pageLib();
-  if (!d.metas.has(m.id)) d.metas.set(m.id, L.endpointMetaDraft(m));
+  if (!d.metas.has(m.id)) d.metas.set(m.id, endpointMetaDraft(m));
   const x = d.metas.get(m.id), k = (s: string) => `ep-meta:${m.id}:${s}`;
   const isOpen = d.metaOpen.has(m.id);
   const change = (f: () => void) => { f(); bump(); };
@@ -55,14 +54,14 @@ function Meta({ d, m, busy }: { d: Draft; m: Model; busy: boolean }) {
   return (
     // (its controls are made only while it is open: the form stays small with hundreds of models)
     <details className="ep-meta" open={isOpen} onToggle={(e) => { const o = e.currentTarget.open; if (o !== d.metaOpen.has(m.id)) change(() => { if (o) d.metaOpen.add(m.id); else d.metaOpen.delete(m.id); }); }}>
-      <summary className="ep-meta-sum" data-ui-key={k("sum")}><span className="ep-meta-more">{t("ep.meta.more")}</span><span className="ep-meta-line">{L.endpointMetaSummary(x) || t("ep.meta.sumNone")}</span></summary>
+      <summary className="ep-meta-sum" data-ui-key={k("sum")}><span className="ep-meta-more">{t("ep.meta.more")}</span><span className="ep-meta-line">{endpointMetaSummary(x) || t("ep.meta.sumNone")}</span></summary>
       {isOpen ? (
         <div className="ep-meta-body">
           <UiCheck uiKey={k("images")} label={t("ep.meta.images")} hint={t("ep.meta.imagesHint")} checked={x.images} onChange={(on) => change(() => { x.images = on; })} disabled={busy} />
-          <UiCheck uiKey={k("thinking")} label={t("ep.meta.thinking")} hint={t("ep.meta.thinkingHint")} checked={x.thinking} onChange={(on) => change(() => { if (on) L.endpointThinkingOn(x); else x.thinking = false; })} disabled={busy} />
+          <UiCheck uiKey={k("thinking")} label={t("ep.meta.thinking")} hint={t("ep.meta.thinkingHint")} checked={x.thinking} onChange={(on) => change(() => { if (on) endpointThinkingOn(x); else x.thinking = false; })} disabled={busy} />
           {x.thinking ? (
             <div className="ep-meta-levels" role="group" aria-label={t("ep.meta.thinking")}>
-              {(L.ENDPOINT_LEVELS as string[]).map((l) => {
+              {(ENDPOINT_LEVELS as string[]).map((l) => {
                 const tier = x.tiers[l];
                 return (
                   <div key={l} className="ep-meta-level">
@@ -96,7 +95,6 @@ function Meta({ d, m, busy }: { d: Draft; m: Model; busy: boolean }) {
 
 function Editor({ d, s }: { d: Draft; s: EpState }) {
   const t = useT();
-  const L = pageLib();
   const busy = !!s.busy;
   const edit = (f: () => void) => { f(); bump(); };
   const title = t(d.id ? "ep.editTitle" : "ep.addTitle");
@@ -117,9 +115,9 @@ function Editor({ d, s }: { d: Draft; s: EpState }) {
         {d.found.length ? (
           <>
             <span className="field-label">{t("ep.models")}</span>
-            {d.found.slice(0, L.ENDPOINT_MAX_MODELS).map((m) => (
+            {d.found.slice(0, ENDPOINT_MAX_MODELS).map((m) => (
               <div key={m.id} className="ep-model">
-                <UiCheck uiKey={`ep-m:${m.id}`} label={m.id} hint={L.endpointWindow(m.contextWindow)} checked={d.picked.has(m.id)} onChange={(on) => edit(() => { if (on) d.picked.add(m.id); else d.picked.delete(m.id); })} disabled={busy} />
+                <UiCheck uiKey={`ep-m:${m.id}`} label={m.id} hint={endpointWindow(m.contextWindow)} checked={d.picked.has(m.id)} onChange={(on) => edit(() => { if (on) d.picked.add(m.id); else d.picked.delete(m.id); })} disabled={busy} />
                 <Meta d={d} m={m} busy={busy} />
               </div>
             ))}

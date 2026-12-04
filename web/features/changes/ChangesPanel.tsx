@@ -5,7 +5,6 @@
 // server refuses a renamed file and a merge conflict, so those have no Revert.
 import { useLayoutEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import { useDomIsland } from "../../core/dom-island.ts";
-import { pageLib } from "../../core/globals.ts";
 import { revealHost } from "../../core/host-modal.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
@@ -14,6 +13,7 @@ import { openViewer } from "../viewer/store.ts";
 import { openChangeFile, refreshChanges, revertChange, setChangesFilter } from "./panel-actions.ts";
 import { backToChangeList, changes, closeChanges, type ChangeRow, type ChangesState } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { CHANGE_STATUS, changeCount, changeHunks, changeRows, diffDom, isBinaryDiff } from "../../lib/core.ts";
 
 const cur = () => page.currentSession() ?? "";
 
@@ -26,10 +26,9 @@ function Nums({ f }: { f: ChangeRow }) {
 
 function ListBody({ s, rows: rowRefs }: { s: ChangesState; rows: Map<string, HTMLButtonElement> }) {
   const t = useT();
-  const L = pageLib();
   const c = s.data;
   if (!c) return null;
-  const rows = L.changeRows(c, s.filter === "pi") as ChangeRow[];
+  const rows = changeRows(c, s.filter === "pi") as ChangeRow[];
   const notes = !c.git ? <p className="fv-note">{t("changes.notGit")}</p> : c.noCommits ? <p className="fv-note">{t("changes.noCommits")}</p> : null;
   if (!rows.length) return <>{notes}<p className="fv-note">{t(s.filter === "pi" || !c.git ? "changes.nonePi" : "changes.none")}</p></>;
   const current = cur();
@@ -39,7 +38,7 @@ function ListBody({ s, rows: rowRefs }: { s: ChangesState; rows: Map<string, HTM
       <ul className="ch-list">
         {rows.map((f, i) => {
           const cls = f.status ? (f.status === "??" ? "new" : f.status) : "none";
-          const mark = f.status ? t(L.CHANGE_STATUS[f.status]) : t("changes.noChange");
+          const mark = f.status ? t(CHANGE_STATUS[f.status]) : t("changes.noChange");
           // a path that holds a known secret comes masked: it cannot be asked for; a file without a change opens in the
           // viewer, which shows the current session's files only
           const off = f.masked ? t("changes.masked") : f.noChange && s.sid !== current ? t("changes.otherSession") : null;
@@ -67,19 +66,18 @@ function Diff({ hunks }: { hunks: unknown[] }) {
   // lib diffDom's <div class="diff" role="table">: this element is it, its rows (the lines as text, their numbers and
   // marks) the builder's
   const locale = useLocale();
-  const ref = useDomIsland<HTMLDivElement>(() => [...pageLib().diffDom(document, hunks).childNodes], [hunks, locale]);
+  const ref = useDomIsland<HTMLDivElement>(() => [...diffDom(document, hunks).childNodes], [hunks, locale]);
   return <div ref={ref} className="diff" role="table" aria-label={t("diff.label")} />;
 }
 
 function FileBody({ s }: { s: ChangesState }) {
   const t = useT();
-  const L = pageLib();
   const raw = s.diff?.diff;
-  const hunks = useMemo(() => (typeof raw === "string" && !L.isBinaryDiff(raw) ? (L.changeHunks(raw) as { lines: { t: string }[] }[]) : []), [raw]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hunks = useMemo(() => (typeof raw === "string" && !isBinaryDiff(raw) ? (changeHunks(raw) as { lines: { t: string }[] }[]) : []), [raw]); // eslint-disable-line react-hooks/exhaustive-deps
   if (s.diffError) return <p className="fv-error">{s.diffError()}</p>;
   const d = s.diff;
   if (!d) return <p className="fv-note">{t("changes.loading")}</p>;
-  if (L.isBinaryDiff(d.diff)) return <p className="fv-note">{t("changes.binary")}</p>;
+  if (isBinaryDiff(d.diff)) return <p className="fv-note">{t("changes.binary")}</p>;
   if (!hunks.some((h) => h.lines.some((l) => l.t !== "meta"))) return <>{hunks.length ? <Diff hunks={hunks} /> : null}<p className="fv-note">{t("changes.noDiff")}</p></>;
   return <><Diff hunks={hunks} />{d.truncated ? <p className="fv-note">{t("changes.truncated")}</p> : null}</>;
 }
@@ -87,7 +85,6 @@ function FileBody({ s }: { s: ChangesState }) {
 export default function ChangesPanel() {
   const t = useT();
   const s = useStore(changes, (x) => x);
-  const L = pageLib();
   const f = s.file, c = s.data;
   const head = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
@@ -104,9 +101,9 @@ export default function ChangesPanel() {
   }, [s.focus.n]); // eslint-disable-line react-hooks/exhaustive-deps
   let meta = "";
   if (s.msg) meta = s.msg.text();
-  else if (f) meta = [t(L.CHANGE_STATUS[f.status] || "changes.status.M"), typeof f.added === "number" ? `+${f.added} −${f.removed}` : "", f.from ? t("changes.renamedFrom", { path: f.from }) : "", f.conflict ? t("deny.conflict") : ""].filter(Boolean).join(" · ");
+  else if (f) meta = [t(CHANGE_STATUS[f.status] || "changes.status.M"), typeof f.added === "number" ? `+${f.added} −${f.removed}` : "", f.from ? t("changes.renamedFrom", { path: f.from }) : "", f.conflict ? t("deny.conflict") : ""].filter(Boolean).join(" · ");
   else if (s.loading && !c) meta = t("changes.loading");
-  else if (c) meta = t(c.git ? "changes.count" : "changes.countPi", { count: L.changeCount(c) }); // (Stage 8.8s: lib's count reads a list without files / piOnly as 0)
+  else if (c) meta = t(c.git ? "changes.count" : "changes.countPi", { count: changeCount(c) }); // (Stage 8.8s: lib's count reads a list without files / piOnly as 0)
   const pick = (filter: "all" | "pi", e: { currentTarget: HTMLButtonElement }) => { setChangesFilter(filter); e.currentTarget.focus(); };
   const filterKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;

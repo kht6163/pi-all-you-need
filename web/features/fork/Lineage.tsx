@@ -4,16 +4,15 @@
 // answer, /state: the forks store), the title from the source's row; a fork whose source is in no list asks /state
 // (deleted since, or older than the lists): one request at a time per fork, a failed one asked again on the next draw.
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { forks, setFork, type ForkOf } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
 import { page } from "../../core/page-ref.ts";
+import { sessionTitle } from "../../lib/core.ts";
 
 const known = () => (page.knownSessions() ?? []);
-const lib = () => pageLib() as { sessionTitle: (raw: unknown) => string };
 
 const asked = new Set<string>();
 /** /state for fork `id`: its lineage, final for a source in no list (`asked`). */
@@ -40,7 +39,7 @@ function lineage(id: string | null, of: Record<string, ForkOf>): { gone: boolean
   const src = rows.find((x) => x.id === f.sessionId);
   if (!src && !(cached && (cached.asked || cached.gone))) queueMicrotask(() => lookup(id));
   const gone = !src && !!(cached && cached.gone);
-  const title = src ? lib().sessionTitle(src.title) : cached && typeof cached.title === "string" ? lib().sessionTitle(cached.title) : `#${f.sessionId}`;
+  const title = src ? sessionTitle(src.title) : cached && typeof cached.title === "string" ? sessionTitle(cached.title) : `#${f.sessionId}`;
   return { gone, title, src: f.sessionId };
 }
 

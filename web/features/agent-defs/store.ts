@@ -3,12 +3,13 @@
 // editor; GET / PUT / DELETE /api/agents (src/features/agent-defs.ts). `event: agents` calls reload() (./index.ts); a
 // save or a delete here clears the composer's @ lists (./mentions.ts).
 import { api } from "../../core/api.ts";
-import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { agMentionsClear } from "./mentions.ts";
 import { agStore, agentsInitial, TAB, type AgentsState, type Draft } from "./state.ts";
 import { page } from "../../core/page-ref.ts";
+import { agentDefBody, agentDefsView, agentDraft, agentDraftProblem } from "../../lib/agent-defs.ts";
+import { modelRefLabel, requestErrorText } from "../../lib/core.ts";
 
 // (Stage 8.8g2, D432) the tab's lazy chunk: the store itself is ./state.ts's (first chunk)
 export { agStore, agentsInitial, TAB, type AgentsState, type Draft, type Edit } from "./state.ts";
@@ -22,7 +23,7 @@ export function resetAgents(): void { seq = 0; agStore.setState(agentsInitial(),
 const set = (p: Partial<AgentsState>) => agStore.setState(p);
 const get = () => agStore.getState();
 const projects = () => page.projects() ?? [];
-const errFn = (err: any) => () => pageLib().requestErrorText(err?.code, err?.message, err?.params);
+const errFn = (err: any) => () => requestErrorText(err?.code, err?.message, err?.params);
 
 /** The view the tab opens on: the last one chosen, else the open session's project, else global. */
 export function pickScope(): string {
@@ -49,7 +50,7 @@ export async function agFetch(): Promise<void> {
   try {
     const r = await api(`/api/agents?scope=${encodeURIComponent(scope)}`);
     if (my !== seq) return;
-    set({ data: pageLib().agentDefsView(r) });
+    set({ data: agentDefsView(r) });
   } catch (err) {
     if (my !== seq) return;
     set({ loadFailed: true, msg: { fn: errFn(err), kind: "error" } });
@@ -69,9 +70,9 @@ export function reload(): void {
 
 /** Opens the editor: a new definition (d null), `d` itself, or a copy (`copy`; `fromGlobal`: into this project, its name kept). */
 export function agOpen(d: any, copy = false, fromGlobal = false): void {
-  const L = pageLib(), data = get().data;
+  const data = get().data;
   const taken = (n: string) => !!data && data.defs.some((x: any) => x.name === n);
-  const draft = d ? (copy ? L.agentDraft(d, fromGlobal ? () => false : taken) : L.agentDraft(d)) : L.agentDraft(null);
+  const draft = d ? (copy ? agentDraft(d, fromGlobal ? () => false : taken) : agentDraft(d)) : agentDraft(null);
   set({ edit: { was: d && !copy ? d.name : "", d: draft, msg: null, fresh: !d || copy, fileOpen: false }, msg: null, focus: "ag-name" });
 }
 export function agClose(): void {
@@ -86,11 +87,11 @@ export function draft(patch: Partial<Draft>): void {
 export function setFileOpen(open: boolean): void { const e = get().edit; if (e && e.fileOpen !== open) set({ edit: { ...e, fileOpen: open } }); }
 
 export async function agSave(): Promise<void> {
-  const e = get().edit, L = pageLib();
-  if (!e || get().busy || L.agentDraftProblem(e.d)) return;
+  const e = get().edit;
+  if (!e || get().busy || agentDraftProblem(e.d)) return;
   set({ busy: true });
   try {
-    const r = await api(`/api/agents?scope=${encodeURIComponent(pickScope())}`, { method: "PUT", body: JSON.stringify({ def: L.agentDefBody(e.d), ...(e.was ? { was: e.was } : {}) }) }) as any;
+    const r = await api(`/api/agents?scope=${encodeURIComponent(pickScope())}`, { method: "PUT", body: JSON.stringify({ def: agentDefBody(e.d), ...(e.was ? { was: e.was } : {}) }) }) as any;
     const name = r.def && r.def.name;
     set({ edit: null, msg: { fn: () => t("agents.saved", { name }), kind: "" }, focus: `ag-edit:${name || ""}` });
     agMentionsClear();
@@ -119,7 +120,7 @@ export async function agDelete(name: string): Promise<void> {
 /** "provider/id" -> {provider, modelId} (null: not a key). */
 export const agRef = (key: string) => { const i = String(key).indexOf("/"); return i > 0 ? { provider: key.slice(0, i), modelId: key.slice(i + 1) } : null; };
 const rows = (): any[] => { const r = page.modelRows; return Array.isArray(r) ? r : []; };
-export const agModelLabel = (key: string): string => { const r = agRef(key); return r ? pageLib().modelRefLabel(r, page.modelRows) : key; };
+export const agModelLabel = (key: string): string => { const r = agRef(key); return r ? modelRefLabel(r, page.modelRows) : key; };
 /** The levels the editor offers: the chosen model's (when it is known and reasons), else every level; lowest first. */
 export function agLevels(d: Draft): string[] {
   const data = get().data;
@@ -131,7 +132,7 @@ export function agLevels(d: Draft): string[] {
 }
 /** The file as it will be written (the server's formatDef, for the preview). */
 export function agFileText(d: Draft): string {
-  const b = pageLib().agentDefBody(d);
+  const b = agentDefBody(d);
   const lines = ["---", `name: ${b.name}`, `description: ${JSON.stringify(b.description)}`];
   if (b.model) lines.push(`model: ${b.model}`);
   if (b.thinking) lines.push(`thinking: ${b.thinking}`);

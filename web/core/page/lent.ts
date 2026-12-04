@@ -3,6 +3,7 @@
 // pageMade().lent) unless a test set its own (setPage); globals.ts legacy() went in Stage 8.8r. Functions and getters read the
 // page when called (its store-backed names, the render binding the e2e replaces, window.copyText).
 import { bridgeCall } from "./me.ts";
+import { groupHides, projectLabel, rawTitle } from "../../lib/core.ts";
 
 /** The lent object over page object `p` (web/core/page/app.ts). */
 export function pageLent(p: Record<string, any>): Record<string, unknown> {
@@ -71,7 +72,7 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     // (Stage 8.5g) the menus: a menu next to its opener, the page's size
     followOpener: (btn: Element, place: () => void, close: () => void) => p.followOpener(btn, place, close), coarse: () => p.coarse.matches,
     // (Stage 8.5h) the launcher's entries and its close; the open session's row (a stand-in when it is in none)
-    newTarget: () => p.newTarget(), syncNewTarget: () => p.syncNewTarget(), fetchProjects: () => p.loadProjects(), projectLabel: (x: unknown) => (globalThis as any).PiaynLib.projectLabel(x), openPicker: (mode: string, o: unknown) => p.openPicker(mode, o), showProject: (pid: string) => bridgeCall("showProject", pid),
+    newTarget: () => p.newTarget(), syncNewTarget: () => p.syncNewTarget(), fetchProjects: () => p.loadProjects(), projectLabel: (x: unknown) => projectLabel(x), openPicker: (mode: string, o: unknown) => p.openPicker(mode, o), showProject: (pid: string) => bridgeCall("showProject", pid),
     focusComposer: () => { if (p.page !== "settings" && !p.mobile.matches) $("text").focus(); },
     currentRow: () => p.knownSessions().find((s: any) => s.id === p.current) || { id: p.current, title: p.TOPBAR.title() },
     noticeAction: () => p.noticeNow().action, dropWorktree: (id: string) => { delete p.sessionWorktrees[id]; }, showLogin: () => p.showLogin(),
@@ -84,14 +85,14 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     openMenu: (s: unknown, btn: unknown, at: unknown) => p.openMenu(s, btn, at), teamResume: (b: unknown) => bridgeCall("teamResume", b),
     // (Stage 8.5b, D422) the project header's menu; web/core/host-slot.tsx: a hook's vanilla handlers
     openHeadMenu: (x: unknown, btn: unknown) => p.openHeadMenu(x, btn), handlers: (name: string) => App.handlers(name),
-    setOwnTitle: (id: string, raw: unknown) => { p.LIST.setTitle(id, (globalThis as any).PiaynLib.rawTitle(raw)); p.syncHeader(); },
+    setOwnTitle: (id: string, raw: unknown) => { p.LIST.setTitle(id, rawTitle(raw)); p.syncHeader(); },
     // (Stage 8.5d) the sidebar's list: a feature's filter, a project's "+" and its busy mark, a row's rename, the tab's marks
     first: (name: string, ...a: unknown[]) => App.first(name, ...a), newSession: (pid: string) => p.newSession(pid), newBusy: (pid: string) => p.newPending.has(pid),
     renameSession: p.renameSession, syncRowStates: () => p.syncRowStates(),
     // (Stage 8.5e) session tags' editor in the shared context dialog: drawn again after a Remove
     renderCtxDialog: () => p.renderCtxDialog(),
     // (Stage 8.6i) find in session: the log's folds it opens for a match
-    groupReveal: (eid: string) => { for (const gr of $("log").querySelectorAll(".tool-group")) if (gr.__item && (globalThis as any).PiaynLib.groupHides(gr.__item, p.groupWhole.has(p.groupChoiceKey(gr)), eid)) p.showGroupWhole(gr, false); },
+    groupReveal: (eid: string) => { for (const gr of $("log").querySelectorAll(".tool-group")) if (gr.__item && groupHides(gr.__item, p.groupWhole.has(p.groupChoiceKey(gr)), eid)) p.showGroupWhole(gr, false); },
     groupUnfold: (node: any) => { for (let n = node.parentElement; n && n !== $("log"); n = n.parentElement) if (n.classList.contains("tool-group") && !n.classList.contains("open")) p.groupChoice.set(p.groupChoiceKey(n), true); },
     // (Stage 8.6i) the fork menu: the session's model for Resend's "this model" and whether it is pinned
     chipRef: p.chipRef,

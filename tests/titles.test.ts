@@ -299,7 +299,7 @@ describe("browser side", () => {
     expect(pageSource()).toContain('taken: (r) => bridgeCall("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d; its env: web/core/page/me.ts, Stage 8.8i)
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
     expect(sessionsSource()).toContain("if (LIST().applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
-    expect(sessionsSource()).toContain("LIST().setTitle(cur!, lib().rawTitle(ev.title));");
+    expect(sessionsSource()).toContain("LIST().setTitle(cur!, rawTitle(ev.title));");
     // (Stage 4.9a) the title request carries the conversation's provider session: it stays out of its Anthropic thread (Pi 1.5.1)
     expect(readFileSync(join(ROOT, "src/agent.ts"), "utf8")).toContain('cacheRetention: "none", disableContinuation: true, signal: ac.signal');
   });

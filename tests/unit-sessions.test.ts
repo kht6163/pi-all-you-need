@@ -330,7 +330,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     // (the rows: React since Stage 8.5d, web/features/sidebar, tests/web-sidebar.test.tsx)
     expect(fnBody(ss, "renderSessions")).toMatch(/call\("drawList"\);\s*if \(menuKept\) call\("menuKeepRow", menuKept\);[^\n]*\n\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)
     // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
-    expect(ss).toContain("lib().checkSession(id, knownSessions(), fetchState)");
+    expect(ss).toContain("checkSession(id, knownSessions(), fetchState)");
     const html = htmlSource();
     for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((spriteSource().match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
     for (const id of ["side-view", "title-input"]) expect(html).toContain(`id="${id}"`);

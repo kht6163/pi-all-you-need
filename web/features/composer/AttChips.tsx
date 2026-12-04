@@ -6,11 +6,11 @@
 //     index.html's ul#attachments (kept static: the quote strip goes before it), hidden while there are none
 import { useLayoutEffect, type ReactNode } from "react";
 import { attMeta, pageAttachmentsOf } from "../../core/attachments.ts";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import type { AttView } from "../../core/stores.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { uploadUrl } from "../../lib/core.ts";
 
 type ChipProps = {
   a: Pick<AttView, "display" | "status" | "image" | "name">;
@@ -27,7 +27,7 @@ type ChipProps = {
 /** An attachment's chip (Stage 5.5z, review F5: the composer's and PiP's). */
 export function AttChip({ a, sid, meta, doneIcon, going, onRetry, onRemove }: ChipProps): ReactNode {
   const t = useT();
-  const url = a.status === "done" && a.image && a.name ? pageLib().uploadUrl(sid, a.name) as string : undefined;
+  const url = a.status === "done" && a.image && a.name ? uploadUrl(sid, a.name) as string : undefined;
   return (
     <li className="att-chip" data-status={a.status} data-going={going ? "" : undefined} title={a.status === "error" ? `${a.display} · ${meta}` : a.display}>
       {url ? <img className="att-thumb" src={url} alt="" /> : <span className="att-thumb"><Icon name={a.status === "error" ? "alert" : a.status === "done" ? doneIcon : "loader"} /></span>}

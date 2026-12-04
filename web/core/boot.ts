@@ -12,6 +12,7 @@ import { install } from "./bridge.ts";
 import "./chunk.ts"; // (Stage 8.8d, D435) a failed chunk import: "a new version" (its listener before any feature)
 import "virtual:features";
 import { installTestWindow } from "./test-window.ts";
+import { settingsRoute } from "../lib/core.ts";
 
 install();
 installTestWindow();
@@ -26,7 +27,7 @@ boot();
  * after the sign-in. (The models' answer is only a cache: a 401 rejects it.)
  */
 async function boot(): Promise<void> {
-  const P = (globalThis as any).__piaynPage, L = (globalThis as any).PiaynLib;
+  const P = (globalThis as any).__piaynPage;
   const asked = fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
   const quiet = (p: string) => fetch(p, { credentials: "same-origin" }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status === 401 ? "unauthorized" : res.statusText))));
   const pre = { list: P.LIST.startActive(quiet), projects: P.loadProjects(quiet) };
@@ -43,7 +44,7 @@ async function boot(): Promise<void> {
     if (/^\d+$/.test(h)) P.current = h;
     // not configured: settings > providers first (replace, not push: Back never lands on a view that cannot send);
     // #settings/<tab> (or the old #provider) opens that tab
-    const tab = L.settingsRoute(h) || (!P.anyConfigured ? "providers" : null);
+    const tab = settingsRoute(h) || (!P.anyConfigured ? "providers" : null);
     if (tab) { history.replaceState(null, "", `#settings/${tab}`); P.showSettings(tab); }
     await P.showApp(pre);
     if (P.page === "settings" && !P.$("app").hidden) P.$(`st-tab-${P.settingsTab}`).focus();

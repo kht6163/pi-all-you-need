@@ -9,12 +9,13 @@ import { flushSync } from "react-dom";
 import { mountComponentNow } from "../../core/bridge.ts";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { pageLib, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { compactDialog, editInstructions, resetDialog } from "./flows.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
+import { oldestEntryId, requestErrorText } from "../../lib/core.ts";
 
 const $ = (id: string) => document.getElementById(id);
 export const CXP_REFRESH_MS = 1200, CXP_JUMP_PAGES = 25;
@@ -90,7 +91,7 @@ export async function loadCtx(): Promise<void> {
   const mine = ++seq;
   if (!cxp.getState().loading) now(() => cxp.setState({ loading: true }));
   let r: any, error = "";
-  try { r = await api(`/api/sessions/${sid}/context`); } catch (err) { const e = err as ApiError; error = pageLib().requestErrorText(e.code, e.message, e.params); }
+  try { r = await api(`/api/sessions/${sid}/context`); } catch (err) { const e = err as ApiError; error = requestErrorText(e.code, e.message, e.params); }
   if (cxp.getState().sid !== sid || mine !== seq) return;
   if (error) now(() => cxp.setState({ loading: false, error }));
   else { readAt = Number(r && r.context) || 0; now(() => cxp.setState({ loading: false, data: r, error: "" })); }
@@ -148,7 +149,7 @@ function cxpNode(eid: number, call: string): HTMLElement | undefined {
 export async function cxpJump(sid: string, eid: number, call: string): Promise<void> {
   const mine = ++jumpSeq;
   const session = () => stores().session.getState();
-  const oldest = () => { const s = session(); return pageLib().oldestEntryId([...s.earlier.items, ...(s.state ? s.state.items : [])]); };
+  const oldest = () => { const s = session(); return oldestEntryId([...s.earlier.items, ...(s.state ? s.state.items : [])]); };
   let node = cxpNode(eid, call);
   for (let k = 0; !node && k < CXP_JUMP_PAGES; k++) {
     const s = session(), was = oldest();

@@ -90,7 +90,7 @@ export function askStoreWrite(storage: any, sid: any, card: any, draft: any, now
   return askStoreSet(storage, sid, cards);
 }
 /** Forget one card's kept answer, or (no `cardId`) all of the session's. */
-export function askStoreDrop(storage: any, sid: any, cardId: any) {
+export function askStoreDrop(storage: any, sid: any, cardId?: any) {
   if (cardId == null) { try { if (storage) storage.removeItem(askStoreKey(sid)); return true; } catch { return false; } }
   const cards: any = askStoreRead(storage, sid);
   if (!(cardId in cards)) return true;

@@ -2,15 +2,16 @@
 import { type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { requestErrorText, sessionTitle } from "../../lib/core.ts";
+import { limitLine, limitNotice } from "../../lib/limits.ts";
 
-const L = () => pageLib() as Record<string, any>;
 /** The open session's limit (with the offset of this browser's clock), and Retry on its way. */
 export const limUi = createStore(() => ({ lim: null as any, busy: false }));
 
@@ -25,7 +26,7 @@ async function limRetry(): Promise<void> {
     if (stores().session.getState().sid === id && r && r.limit && now) limUi.setState({ lim: { ...r.limit, off: Number.isFinite(r.limit.now) ? clockNow() - r.limit.now : now.off } });
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(e)) page.notice(() => L().requestErrorText(e.code, e.message, e.params), "info");
+    if (!loggedOut(e)) page.notice(() => requestErrorText(e.code, e.message, e.params), "info");
   } finally { limUi.setState({ busy: false }); }
 }
 
@@ -34,7 +35,7 @@ export function LimitLine(): ReactNode {
   const t = useT();
   const lim = useStore(limUi, (s) => s.lim), busy = useStore(limUi, (s) => s.busy);
   const now = useNow();
-  const v = lim ? L().limitLine(lim, now, lim.off) : null;
+  const v = lim ? limitLine(lim, now, lim.off) : null;
   if (!v) return null;
   return (
     <>
@@ -75,6 +76,6 @@ export function onLimitEvent(ev: { data: unknown }): void {
   try { d = JSON.parse(String(ev.data)); } catch { return; }
   if (!d || typeof d.id !== "string") return;
   const row = (pageList().knownSessions() as any[]).find((s) => s.id === d.id);
-  const title = row ? L().sessionTitle(row.title) : `#${d.id}`;
-  page.notice(() => L().limitNotice(d, title, clockNow()), "info");
+  const title = row ? sessionTitle(row.title) : `#${d.id}`;
+  page.notice(() => limitNotice(d, title, clockNow()), "info");
 }

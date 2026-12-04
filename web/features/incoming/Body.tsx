@@ -5,17 +5,16 @@
 // Extensions at a switch that is off. A focused button keeps the focus across a redraw (its key); one that went hands it
 // to the panel, never the page behind.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { i18nApi, pageLib, type ApiError } from "../../core/globals.ts";
+import { i18nApi, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeIncoming, inc, incGo, provided } from "./store.ts";
+import { fullTime, requestErrorText } from "../../lib/core.ts";
+import { incomingView } from "../../lib/incoming.ts";
+import { prWatchChecksKey, prWatchStatusKey } from "../../lib/pr-watch.ts";
 
-const lib = () => pageLib() as {
-  incomingView: (o: object) => any; fullTime: (at: unknown) => string; requestErrorText: (c?: string, m?: string, p?: unknown) => string;
-  prWatchStatusKey: (s: unknown) => string; prWatchChecksKey: (c: unknown) => string;
-};
 
 function Group({ kind, icon, title, children }: { kind: string; icon: string; title: string; children: ReactNode }): ReactNode {
   const t = useT();
@@ -35,14 +34,14 @@ export default function IncomingBody(): ReactNode {
   const s = useStore(inc, (x) => x);
   const body = useRef<HTMLDivElement>(null);
   const sid = s.sid;
-  const v = lib().incomingView({ state: s.state, hooks: s.hooks, switches: s.switches, sid, lang: i18nApi()?.locale() ?? "en", when: lib().fullTime });
+  const v = incomingView({ state: s.state, hooks: s.hooks, switches: s.switches, sid, lang: i18nApi()?.locale() ?? "en", when: fullTime });
   // (a focused button that went: the sheet keeps the focus, never the page behind)
   useLayoutEffect(() => {
     const a = document.activeElement;
     if (s.open && (!a || a === document.body)) document.querySelector<HTMLElement>("#inc-sheet .inc-pnl")?.focus({ preventScroll: true });
   });
   const err = s.stateErr as ApiError | null;
-  const stateLine = err ? <Line text={t("inc.stateFailed", { error: lib().requestErrorText(err.code, err.message, err.params) })} cls="inc-error" /> : <Line text={t("inc.loading")} />;
+  const stateLine = err ? <Line text={t("inc.stateFailed", { error: requestErrorText(err.code, err.message, err.params) })} cls="inc-error" /> : <Line text={t("inc.loading")} />;
   const sch = v.schedules, prw = v.prw, hk = v.hooks;
   return (
     <>
@@ -84,7 +83,7 @@ export default function IncomingBody(): ReactNode {
                   {prw.items.map((w: any, i: number) => (
                     <li key={`${w.host ?? ""}/${w.repo}#${w.number}:${i}`} className="inc-item inc-prw" data-status={w.status}>
                       <span className="inc-name">{t("prw.pr", { number: w.number, repo: w.host ? `${w.host}/${w.repo}` : w.repo })}</span>
-                      <span className="inc-meta">{[t(lib().prWatchStatusKey(w.status)), ...(w.status === "watching" ? [t(lib().prWatchChecksKey(w.checks))] : [])].join(" · ")}</span>
+                      <span className="inc-meta">{[t(prWatchStatusKey(w.status)), ...(w.status === "watching" ? [t(prWatchChecksKey(w.checks))] : [])].join(" · ")}</span>
                     </li>
                   ))}
                 </ul>

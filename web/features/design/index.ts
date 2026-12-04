@@ -18,11 +18,12 @@ import { canvas, dssForget } from "../design-system/store.ts";
 import { closeViewer, viewerNow } from "../viewer/store.ts";
 import type { ArcItem, DsgItem } from "./Cards.tsx";
 import { Pill } from "./Pill.tsx";
-import { close, compareOff, cv, dz, forget, lib, load, look, lookRead, memOf, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
+import { close, compareOff, cv, dz, forget, load, look, lookRead, memOf, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { page } from "../../core/page-ref.ts";
+import { DESIGN_NAME_RE, designArchifyName } from "../../lib/design.ts";
 
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
 const ArchifyCard = lazyPart(() => import("./Cards.tsx").then((m) => m.ArchifyCard));
@@ -118,7 +119,7 @@ function viewerBtn(v: { preview?: unknown } | null, head: HTMLElement | null): v
     b.onclick = () => {
       const st = viewerNow(), view = st && st.view;
       if (!st || !view) return;
-      const name: string = lib().designArchifyName(view.path);
+      const name: string = designArchifyName(view.path);
       const want = name && view.path.includes(`/archify/${st.sid}/`) ? { archify: name } : { path: view.path };
       closeViewer();
       void openDesign(st.sid, want);
@@ -180,7 +181,7 @@ if (page.has("on")) {
   }, 171);
   page.command("design-open", async (arg: unknown, sid: string) => {
     const name = String(arg || "").trim();
-    if (name && !lib().DESIGN_NAME_RE.test(name)) return () => t("design.badName");
+    if (name && !DESIGN_NAME_RE.test(name)) return () => t("design.badName");
     // (Stage 4.2d) /design-open system: the System view (a design named "system" stays in the picker)
     await openDesign(sid, name === "system" ? { system: true, mark: true } : name ? { name, mark: true } : { mark: true });
   });

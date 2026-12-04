@@ -11,6 +11,7 @@ import type { Composer } from "../../core/composer.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { parseShell } from "../../lib/shell.ts";
 
 /** The page's composer actions (app.js made them; a test sets its own: web/core/composer.ts setPageComposer). */
 const actions = (): Composer | undefined => (globalThis as unknown as { __piaynPageComposer?: Composer }).__piaynPageComposer;
@@ -29,7 +30,7 @@ export function ComposerBox(): ReactNode {
   const mode = useStore(stores().composer, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode));
   const pasteHint = useStore(stores().composer, (s) => s.pasteHint);
   const value = useStore(stores().composer, (s) => s.value);
-  const shell = (globalThis as { PiaynLib?: { parseShell?: (v: string) => { context: boolean } | null } }).PiaynLib?.parseShell?.(value) ?? null;
+  const shell = parseShell?.(value) ?? null;
   const placeholder = !ready ? blocked : busy ? t(mode === "interrupt" ? "composer.busyInterrupt" : mode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
   // the box's own listeners, on the element (not React's root delegation): an input event a script dispatches without
   // bubbling (a vanilla part setting the value, the e2e) still reaches them, and they run before the page's own

@@ -24,10 +24,10 @@ import { pageComposerPart } from "./composer.ts";
 import { pageLent } from "./lent.ts";
 import { bridgeCall, meMade, pageMe } from "./me.ts";
 import { pageSessions } from "./sessions.ts";
+import { checkSession, projectLabel } from "../../lib/core.ts";
 
 const KEY = "__piaynPage";
 const g = () => globalThis as unknown as Record<string, any>;
-const L = (): any => g().PiaynLib;
 
 /**
  * Store-backed names (Stage 8.5a, D421; design 8.5 §2.2): each reads and writes a field of the page's stores (the React
@@ -125,7 +125,7 @@ function makeApp(): PageApp {
   // and the helpers. What it calls here runs only once the page does.
   const { $, I18N, backStack, App: AppAny, hub, api, loggedOut, el, icon, uuid, sheetOpener, focusBack } = pageHead({
     current: () => P.current, resume: (id) => DC.stream(id), render: (s) => render(s), setStatus: (key, working) => setStatus(key, working),
-    showLogin: () => showLogin(), probe: (id) => L().checkSession(id, [], fetchState).then((r: any) => r.status, () => "error"), setDrawer: (open) => setDrawer(open),
+    showLogin: () => showLogin(), probe: (id) => checkSession(id, [], fetchState).then((r: any) => r.status, () => "error"), setDrawer: (open) => setDrawer(open),
   }) as any;
   const App = AppAny as Hub;
   App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)
@@ -333,7 +333,7 @@ function makeApp(): PageApp {
     mobile, coarse, desktop, isMac, setDrawer, syncInert, showLogin, showApp, newPending, newTarget, openPicker, askedForProject, listOrder,
     syncRowStates, syncTab, newSession, syncNewTarget, closeProjectMenu, openMenu, openHeadMenu, parkComposer, putInComposer, setUserFold, copyText,
     groupChoiceKey, groupChoice, groupWhole, showGroupWhole, showFullOutput, landLog, loadEarlier, setStatus, openCtxDialog, renderCtxDialog, cxFailed,
-    confirmDanger, thinkingArgs, projectLabel: L().projectLabel, onViewportResize, followOpener, setTheme, setAppearance, setShowThinking, setFoldActivity,
+    confirmDanger, thinkingArgs, projectLabel, onViewportResize, followOpener, setTheme, setAppearance, setShowThinking, setFoldActivity,
   };
   Object.assign(P, names);
   Object.defineProperty(P, "render", { get: () => render, set: (v) => { render = v; }, enumerable: true });

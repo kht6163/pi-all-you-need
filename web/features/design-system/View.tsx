@@ -16,8 +16,9 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import { Listbox } from "../../ui/listbox.tsx";
-import { dirtyOf, focus, input, lib, modeName, onClick, onKey, partInput, partsNow } from "./actions.ts";
+import { dirtyOf, focus, input, modeName, onClick, onKey, partInput, partsNow } from "./actions.ts";
 import { bump, dss, memOf, paint, type Edit, type Resync, type SysState } from "./store.ts";
+import { DESIGN_EDIT_EXAMPLES, DESIGN_EDIT_STROKES, DESIGN_EDIT_TYPES, DESIGN_EDIT_WEIGHTS, designColorHex, designContrastBadge, designEditCount, designEditKey, designEditPreview, designEditPut, designEditText, designEditValueOf, designIssueText, designResolve, designResyncEmpty, designSystemGroups, designSystemMode, designSystemModes, designTokenValue } from "../../lib/design-system.ts";
 
 /** A button of the canvas (web/features/design/Canvas.tsx Btn): its icon, text, data-act and label. */
 function Btn({ cls, icon, text, act, label, disabled, id, k }: { cls: string; icon?: string; text?: string; act: string; label?: string; disabled?: boolean; id?: string; k?: string }) {
@@ -85,13 +86,12 @@ function Blank({ sid, on }: { sid: string; on: boolean }) {
 
 function Full({ sid, on, st }: { sid: string; on: boolean; st: SysState }) {
   const t = useT();
-  const L = lib();
   const m = memOf(sid);
   const ed = m.edit && m.edit.state && m.edit.state.system ? m.edit : null;
   const canEdit = !!(on && st.base);
-  const from = ed ? ed.state.system : st.system, shown = ed ? L.designEditPreview(from, ed) : st.system;
-  const mode: string = L.designSystemMode(from, m.mode);
-  const modes: string[] = L.designSystemModes(from);
+  const from = ed ? ed.state.system : st.system, shown = ed ? designEditPreview(from, ed) : st.system;
+  const mode: string = designSystemMode(from, m.mode);
+  const modes: string[] = designSystemModes(from);
   const resync = ed || !canEdit ? null : m.resync;
   // (the memory as drawn: an edit without its state goes, the mode chosen, no resync panel while editing or read-only)
   useLayoutEffect(() => {
@@ -102,10 +102,10 @@ function Full({ sid, on, st }: { sid: string; on: boolean; st: SysState }) {
   const rows: PaintRow[] = [];
   const dirty = ed ? dirtyOf(ed) : new Set<string>();
   const sections: ReactNode[] = [];
-  for (const g of L.designSystemGroups(shown) as { key: string; tokens: any[] }[]) {
+  for (const g of designSystemGroups(shown) as { key: string; tokens: any[] }[]) {
     if (!g.tokens.length) continue;
     const toks = g.tokens.map((tok) => {
-      const v = L.designTokenValue(shown, tok, mode);
+      const v = designTokenValue(shown, tok, mode);
       const kind = kindOf(g.key, tok);
       let i: number | null = null;
       if (kind) { i = rows.length; rows.push({ i, kind, css: v.resolved, id: tok.id || tok.name }); }
@@ -139,7 +139,7 @@ function Full({ sid, on, st }: { sid: string; on: boolean; st: SysState }) {
       <Section k="problems" count={errs.length + warns.length}>
         <ul className="dss-problems">
           {([["error", errs], ["warning", warns]] as [string, any[]][]).flatMap(([kind, list]) => list.map((x, i) => (
-            <li key={`${kind}${i}`} className={`dss-issue ${kind}`}><b>{t(`design.sys.${kind}`)}</b><span>{L.designIssueText(x)}</span></li>
+            <li key={`${kind}${i}`} className={`dss-issue ${kind}`}><b>{t(`design.sys.${kind}`)}</b><span>{designIssueText(x)}</span></li>
           )))}
           {!errs.length && !warns.length ? <li className="dss-issue none">{t("design.sys.noProblems")}</li> : null}
           {from.skipped ? <li className="dss-issue none">{t("design.sys.skipped", { count: from.skipped })}</li> : null}
@@ -164,7 +164,6 @@ function Section({ k, count, children }: { k: string; count: number | null; chil
 /** One token's row: its sample (painted), its variable, its value in `mode` and what goes with it; editing: its field. */
 function Token({ sid, sys, tok, v, mode, sec, paintI, ed, dirty }: { sid: string; sys: any; tok: any; v: any; mode: string; sec: string; paintI: number | null; ed: Edit | null; dirty: Set<string> }) {
   const t = useT();
-  const L = lib();
   const id: string = tok.id || tok.name;
   const p = paintI === null ? {} : { "data-dss-i": String(paintI) };
   const pc = (cls: string) => `${cls} dss-p`;
@@ -174,9 +173,9 @@ function Token({ sid, sys, tok, v, mode, sec, paintI, ed, dirty }: { sid: string
   else if (sec === "borders") sample = <div className={pc(tok.type === "border" ? "dss-border" : "dss-stroke")} {...p} />;
   else if (sec === "shadows") sample = <div className={pc("dss-shadow")} {...p} />;
   else if (sec === "space" && tok.type === "dimension") after = <div className="dss-track"><div className={pc("dss-bar")} {...p} /></div>;
-  const key = ed ? L.designEditKey(mode, id) : "";
+  const key = ed ? designEditKey(mode, id) : "";
   const cls = `dss-tok dss-t-${sec}${tok.type === "gradient" ? " dss-wide" : ""}${ed && (dirty.has(key) || dirty.has(`op:${id}`)) ? " dse-changed" : ""}${ed && ed.bad.has(key) ? " dse-bad" : ""}${ed && tok.removed ? " dse-removed" : ""}`;
-  const badge = sec === "colors" ? L.designContrastBadge(tok, mode) : null;
+  const badge = sec === "colors" ? designContrastBadge(tok, mode) : null;
   return (
     <div className={cls} data-token={tok.name}>
       {sample}
@@ -214,8 +213,7 @@ function Token({ sid, sys, tok, v, mode, sec, paintI, ed, dirty }: { sid: string
 /** The edit bar: how many changes, Add token, Undo, Discard all, Save, Done; a note, a refused save's problems. */
 function Bar({ ed, mode }: { ed: Edit; mode: string }) {
   const t = useT();
-  const L = lib();
-  const n: number = L.designEditCount(ed);
+  const n: number = designEditCount(ed);
   return (
     <div className="dse-bar" id="dse-bar" role="group" aria-label={t("design.sys.edit.bar")}>
       <span className="dse-status" role="status">{n ? t("design.sys.edit.count", { count: n }) : t("design.sys.edit.none", { mode: modeName(mode) })}</span>
@@ -230,7 +228,7 @@ function Bar({ ed, mode }: { ed: Edit; mode: string }) {
       {ed.problems.length ? (
         <div className="dse-problems" role="alert">
           <p>{t("design.sys.edit.problems")}</p>
-          <ul>{ed.problems.slice(0, 20).map((x, i) => <li key={i}>{L.designIssueText(x)}</li>)}</ul>
+          <ul>{ed.problems.slice(0, 20).map((x, i) => <li key={i}>{designIssueText(x)}</li>)}</ul>
         </div>
       ) : null}
     </div>
@@ -252,32 +250,31 @@ function ColorPick({ value, uiKey, label, disabled, onPick }: { value: string; u
 /** A token's field for its value in `mode` (a color: the text and the native color input; a weight, a stroke: a list; a composite: its members). */
 function Field({ ed, tok, mode, sys }: { ed: Edit; tok: any; mode: string; sys: any }) {
   const t = useT();
-  const L = lib();
-  const id: string = tok.id || tok.name, key: string = L.designEditKey(mode, id), gone = !!tok.removed;
-  const now = L.designEditValueOf(ed, key);
+  const id: string = tok.id || tok.name, key: string = designEditKey(mode, id), gone = !!tok.removed;
+  const now = designEditValueOf(ed, key);
   const shownCss: string = (tok.modes[mode] || tok.modes.default || {}).css || "";
-  const text: string = ed.text.has(key) ? ed.text.get(key)! : L.designEditText(tok.type, now.value, shownCss);
+  const text: string = ed.text.has(key) ? ed.text.get(key)! : designEditText(tok.type, now.value, shownCss);
   const label = t("design.sys.edit.value", { name: tok.name, mode: modeName(mode) });
   // (a weight from the list; a reference stays text: {font.weight.bold})
   const ref = typeof now.value === "string" && /^\{.*\}$/.test(now.value);
-  const weight = tok.type === "fontWeight" && !ref && !ed.text.has(key) && /^\d+$/.test(L.designResolve(sys, tok, mode));
+  const weight = tok.type === "fontWeight" && !ref && !ed.text.has(key) && /^\d+$/.test(designResolve(sys, tok, mode));
   const parts = ed.text.has(key) ? null : partsNow(ed, key, tok.type, now.value);
-  const stroke = tok.type === "strokeStyle" && !ref && !ed.text.has(key) && L.DESIGN_EDIT_STROKES.includes(now.value);
+  const stroke = tok.type === "strokeStyle" && !ref && !ed.text.has(key) && DESIGN_EDIT_STROKES.includes(now.value);
   const off = ed.saving || gone;
   const close = () => { if (ed.open === key) ed.open = null; };
   let body: ReactNode;
   if (parts) body = <Parts ed={ed} tok={tok} mode={mode} k={key} parts={parts} gone={gone} sys={sys} />;
-  else if (stroke) body = <Listbox uiKey={`dse:${key}`} name={t("design.sys.edit.stroke", { name: tok.name })} options={(L.DESIGN_EDIT_STROKES as string[]).map((x) => ({ value: x, label: x }))} value={now.value} disabled={off}
-    onPick={(x) => { if (!L.DESIGN_EDIT_STROKES.includes(x)) return; L.designEditPut(ed, key, tok.type, x); ed.open = null; ed.bad.delete(key); ed.note = ""; bump(); }} />;
+  else if (stroke) body = <Listbox uiKey={`dse:${key}`} name={t("design.sys.edit.stroke", { name: tok.name })} options={(DESIGN_EDIT_STROKES as string[]).map((x) => ({ value: x, label: x }))} value={now.value} disabled={off}
+    onPick={(x) => { if (!DESIGN_EDIT_STROKES.includes(x)) return; designEditPut(ed, key, tok.type, x); ed.open = null; ed.bad.delete(key); ed.note = ""; bump(); }} />;
   else if (weight) {
     // a weight from the list (the value it has first when it is none of them)
-    const cur = Number(L.designResolve(sys, tok, mode));
-    const opts = [...new Set([...(L.DESIGN_EDIT_WEIGHTS.includes(cur) ? [] : [cur]), ...L.DESIGN_EDIT_WEIGHTS])].filter(Number.isFinite).map((w) => ({ value: String(w), label: String(w) }));
+    const cur = Number(designResolve(sys, tok, mode));
+    const opts = [...new Set([...(DESIGN_EDIT_WEIGHTS.includes(cur) ? [] : [cur]), ...DESIGN_EDIT_WEIGHTS])].filter(Number.isFinite).map((w) => ({ value: String(w), label: String(w) }));
     body = <Listbox uiKey={`dse:${key}`} name={t("design.sys.edit.weight", { name: tok.name })} options={opts} value={String(cur)} disabled={off}
-      onPick={(w) => { const n = Number(w); if (!Number.isInteger(n)) return; L.designEditPut(ed, key, tok.type, n); ed.open = null; ed.text.delete(key); ed.bad.delete(key); ed.note = ""; bump(); }} />;
+      onPick={(w) => { const n = Number(w); if (!Number.isInteger(n)) return; designEditPut(ed, key, tok.type, n); ed.open = null; ed.text.delete(key); ed.bad.delete(key); ed.note = ""; bump(); }} />;
   } else body = (
     <>
-      {tok.type === "color" ? <ColorPick value={L.designColorHex(L.designResolve(sys, tok, mode)) || "#000000"} uiKey={`dsec:${key}`} label={t("design.sys.edit.pick", { name: tok.name })} disabled={off} onPick={(hex) => input(ed, key, tok.type, hex)} /> : null}
+      {tok.type === "color" ? <ColorPick value={designColorHex(designResolve(sys, tok, mode)) || "#000000"} uiKey={`dsec:${key}`} label={t("design.sys.edit.pick", { name: tok.name })} disabled={off} onPick={(hex) => input(ed, key, tok.type, hex)} /> : null}
       <UiInput uiKey={`dse:${key}`} value={text} onInput={(s) => input(ed, key, tok.type, s)} mono label={label} invalid={ed.bad.has(key)} disabled={off} />
     </>
   );
@@ -299,7 +296,6 @@ function partLabel(t: (k: string, p?: Record<string, unknown>) => string, part: 
 /** (Stage 4.6d, D215) The member fields (a color's with the native color input); a gradient's stop buttons. */
 function Parts({ ed, tok, mode, k, parts, gone, sys }: { ed: Edit; tok: any; mode: string; k: string; parts: { part: string; text: string; type?: string; optional?: boolean }[]; gone: boolean; sys: any }) {
   const t = useT();
-  const L = lib();
   const off = ed.saving || gone;
   const n = parts.length / 2;
   return (
@@ -310,7 +306,7 @@ function Parts({ ed, tok, mode, k, parts, gone, sys }: { ed: Edit; tok: any; mod
         if (p.type === "color") {
           // (a reference: the color it resolves to)
           const to = /^\{(.+)\}$/.exec(p.text.trim()), target = to && sys.tokens.find((x: any) => x.name === to[1]);
-          hex = L.designColorHex(target ? L.designResolve(sys, target, mode) : p.text) || "#000000";
+          hex = designColorHex(target ? designResolve(sys, target, mode) : p.text) || "#000000";
         }
         return (
           <div key={p.part} className="dse-part">
@@ -343,14 +339,13 @@ function Labeled({ text, children }: { text: string; children: ReactNode }) {
  */
 function AddForm({ sid, ed, from }: { sid: string; ed: Edit; from: any }) {
   const t = useT();
-  const L = lib();
   const a = ed.adding!;
   const set = (f: () => void) => { f(); bump(); };
   const value = (mode: string) => (
     <Labeled key={`v:${mode}`} text={t("design.sys.edit.valueIn", { mode: modeName(mode) })}>
       <div className="dse-add-value">
-        {a.type === "color" ? <ColorPick value={L.designColorHex(a.text[mode] || "") || "#000000"} uiKey={`dsec:add:${mode}`} label={t("design.sys.edit.pick", { name: modeName(mode) })} disabled={ed.saving} onPick={(hex) => set(() => { a.text[mode] = hex; })} /> : null}
-        <UiInput uiKey={`dse:add:v:${mode}`} value={a.text[mode] || ""} onInput={(s) => set(() => { a.text[mode] = s; })} mono label={t("design.sys.edit.value", { name: t("design.sys.edit.addTitle"), mode: modeName(mode) })} placeholder={L.DESIGN_EDIT_EXAMPLES[a.type] || ""} disabled={ed.saving} />
+        {a.type === "color" ? <ColorPick value={designColorHex(a.text[mode] || "") || "#000000"} uiKey={`dsec:add:${mode}`} label={t("design.sys.edit.pick", { name: modeName(mode) })} disabled={ed.saving} onPick={(hex) => set(() => { a.text[mode] = hex; })} /> : null}
+        <UiInput uiKey={`dse:add:v:${mode}`} value={a.text[mode] || ""} onInput={(s) => set(() => { a.text[mode] = s; })} mono label={t("design.sys.edit.value", { name: t("design.sys.edit.addTitle"), mode: modeName(mode) })} placeholder={DESIGN_EDIT_EXAMPLES[a.type] || ""} disabled={ed.saving} />
       </div>
     </Labeled>
   );
@@ -361,12 +356,12 @@ function AddForm({ sid, ed, from }: { sid: string; ed: Edit; from: any }) {
         <Labeled text={t("design.sys.edit.group")}><UiInput uiKey="dse:add:group" value={a.group} onInput={(s) => set(() => { a.group = s; })} mono label={t("design.sys.edit.group")} placeholder="color" disabled={ed.saving} /></Labeled>
         <Labeled text={t("design.sys.edit.name")}><UiInput uiKey="dse:add:name" value={a.name} onInput={(s) => set(() => { a.name = s; })} mono label={t("design.sys.edit.name")} placeholder="accent" disabled={ed.saving} /></Labeled>
         <Labeled text={t("design.sys.edit.type")}>
-          <Listbox uiKey="dse:add:type" name={t("design.sys.edit.type")} options={(L.DESIGN_EDIT_TYPES as string[]).map((x) => ({ value: x, label: x }))} value={a.type} disabled={ed.saving}
-            onPick={(x) => { if (L.DESIGN_EDIT_TYPES.includes(x)) set(() => { a.type = x; a.error = ""; }); }} />
+          <Listbox uiKey="dse:add:type" name={t("design.sys.edit.type")} options={(DESIGN_EDIT_TYPES as string[]).map((x) => ({ value: x, label: x }))} value={a.type} disabled={ed.saving}
+            onPick={(x) => { if (DESIGN_EDIT_TYPES.includes(x)) set(() => { a.type = x; a.error = ""; }); }} />
         </Labeled>
       </div>
       {value("default")}
-      {(L.designSystemModes(from) as string[]).filter((x) => x !== "default").map((mode) => {
+      {(designSystemModes(from) as string[]).filter((x) => x !== "default").map((mode) => {
         const on = !!a.also[mode];
         return [
           <UiCheck key={`c:${mode}`} uiKey={`dse:add:also:${mode}`} label={t("design.sys.edit.alsoIn", { mode })} hint={on ? "" : t("design.sys.edit.alsoHint", { mode })} checked={on} onChange={(c) => set(() => { a.also[mode] = c; })} disabled={ed.saving} />,
@@ -399,7 +394,6 @@ function RenameBox({ ed, tok }: { sid: string; ed: Edit; tok: any }) {
 /** (Stage 4.7t) The resync panel of `r`: the counts, the lists, Add and Close. */
 function ResyncPanel({ r }: { r: Resync }) {
   const t = useT();
-  const L = lib();
   const busy = r.busy || r.saving;
   const p = r.plan;
   const head = <h3 className="dss-h">{t("design.sys.resync.title")}</h3>;
@@ -413,7 +407,7 @@ function ResyncPanel({ r }: { r: Resync }) {
   );
   if (!p) return frame(<>{r.error ? <p className="dse-add-err">{r.error}</p> : null}{acts}</>);
   // (Stage 5.0o) nothing read, or no token in what was read: nothing was compared, so one line instead of the counts and the lists
-  const empty = L.designResyncEmpty(r.read, p);
+  const empty = designResyncEmpty(r.read, p);
   const figs: any[] = r.read && Array.isArray(r.read.figs) ? r.read.figs : [];
   const list = (title: string, items: string[], cls: string) => (!items.length ? null : (
     <>

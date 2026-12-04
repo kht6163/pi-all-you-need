@@ -6,13 +6,12 @@
 //     state: every tick) and the actions (compact, new context, instructions). The bars are SVG attributes (CSP).
 // The focus stays on a control across a redraw (the same node: rows keyed by kind and call).
 import { Fragment, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeCtxPanel, cxp, panelAct, panelJump, toggleKind } from "./panel.ts";
+import { ctxUsage, ctxView } from "../../lib/context-panel.ts";
 
-const lib = () => pageLib() as { ctxView: (d: unknown) => any; ctxUsage: (u: unknown) => [string, string][] };
 
 /** A bar of `parts` ([{frac, cls}], fractions of the whole) and `marks` ([{at, kind}]) as an SVG of 1000 units. */
 function Bar({ cls, parts, marks }: { cls: string; parts: { frac: number; cls: string }[]; marks?: { at: number; kind: string }[] }) {
@@ -35,7 +34,7 @@ function Bar({ cls, parts, marks }: { cls: string; parts: { frac: number; cls: s
 function Usage() {
   const t = useT();
   const usage = useStore(stores().session, (s) => (s.state ? s.state.usage : undefined));
-  const pairs = lib().ctxUsage(usage);
+  const pairs = ctxUsage(usage);
   return (
     <section id="cxp-usage" className="cxp-sec cxp-usage" hidden={!pairs.length}>
       <h3>{t("cxp.usage")}</h3>
@@ -50,7 +49,7 @@ const toolIcon = (name: string) => (name === "bash" ? "terminal" : name === "rea
 export function Panel(): ReactNode {
   const t = useT();
   const s = useStore(cxp, (x) => x);
-  const v = s.sid && s.data ? lib().ctxView(s.data) : null;
+  const v = s.sid && s.data ? ctxView(s.data) : null;
   const ref = useRef<HTMLElement>(null), seen = useRef(0);
   useLayoutEffect(() => {
     if (s.sid && seen.current !== s.n) { seen.current = s.n; ref.current?.focus({ preventScroll: true }); }

@@ -11,8 +11,9 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openViewer } from "../viewer/store.ts";
-import { cv, dz, lib, openDesign } from "./store.ts";
+import { cv, dz, openDesign } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { designArchifyName } from "../../lib/design.ts";
 
 const cur = (): string => page.currentSession() || "";
 
@@ -26,7 +27,7 @@ export function ArchifyCard({ host, item }: { host: HTMLElement; item: ArcItem }
   const ok = a.status === "pass";
   useLayoutEffect(() => { host.dataset.state = ok ? "pass" : "fail"; });
   const failed = ARC_GATES.find((g) => a.gates[g] && a.gates[g] !== "pass" && a.gates[g] !== "skipped");
-  const name: string = a.artifact ? lib().designArchifyName(a.artifact) : "";
+  const name: string = a.artifact ? designArchifyName(a.artifact) : "";
   const stop = (e: { preventDefault(): void; stopPropagation(): void }) => { e.preventDefault(); e.stopPropagation(); };
   return (
     <>

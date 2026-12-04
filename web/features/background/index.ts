@@ -16,8 +16,9 @@ import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
 import { BgPill, BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
-import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, lib, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
+import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { icon as libIcon, requestErrorText } from "../../lib/core.ts";
 
 sheetIsland("background", () => createElement(BgSheet));
 registerIsland("bgPill", BgPill);
@@ -42,7 +43,7 @@ if (form) {
 function bgMark(count: number): HTMLElement {
   const m = document.createElement("span");
   m.className = "s-bg";
-  m.append(lib().icon(document, "terminal"));
+  m.append(libIcon(document, "terminal"));
   const c = document.createElement("span");
   c.className = "s-bg-n";
   c.textContent = String(count);
@@ -88,7 +89,7 @@ async function bgSaveLimit(n: number, d: number): Promise<void> {
     bg.setState((x) => ({ info: { ...x.info, limit: r.limit ?? null } }));
   } catch (err) {
     const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    if (!(e.message === "unauthorized" && !e.code)) page.notice(() => t("bg.limitFailed", { error: lib().requestErrorText(e.code, e.message, e.params) }));
+    if (!(e.message === "unauthorized" && !e.code)) page.notice(() => t("bg.limitFailed", { error: requestErrorText(e.code, e.message, e.params) }));
   }
   if (redrawExtensions()) {
     // (the card's part was built again: the focus goes back to the button pressed, or the other one at an end)
@@ -112,7 +113,7 @@ function bgLimitCard(row: { id: string }, card: HTMLElement): void {
     b.className = "icon-btn bg-limit-step";
     b.type = "button";
     b.dataset.bgStep = String(d);
-    b.append(lib().icon(document, ic));
+    b.append(libIcon(document, ic));
     b.setAttribute("aria-label", label);
     b.title = label;
     b.disabled = n === null || n + d < 1 || n + d > 50;

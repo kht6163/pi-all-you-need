@@ -7,7 +7,9 @@
 // the picker's rows, the sheet's clearing.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib } from "../../core/globals.ts";
+import { loggedOut } from "../../core/globals.ts";
+import { designListUrl, designOptions } from "../../lib/design.ts";
+import { designSystemOption, designSystemSheet } from "../../lib/design-system.ts";
 
 export type SysState = { system: any; base: Record<string, unknown> | null; raw: Record<string, unknown> };
 export type Edit = {
@@ -72,7 +74,7 @@ export async function dssLoad(sid: string): Promise<void> {
   const seq = dss.getState().seq + 1;
   dss.setState({ seq });
   let r: unknown;
-  try { r = await api(`${pageLib().designListUrl(sid)}/system`); } catch (err) { if (loggedOut(err)) return; r = null; }
+  try { r = await api(`${designListUrl(sid)}/system`); } catch (err) { if (loggedOut(err)) return; r = null; }
   const now = dss.getState();
   if (now.sid !== sid || now.seq !== seq) return;
   if (r === null && now.state !== undefined) return; // (a failed read keeps what was shown)
@@ -87,11 +89,10 @@ export async function dssLoad(sid: string): Promise<void> {
 
 /** The picker's rows: "Design system" first when the folder has one (or its view, chosen, shows the way to one), then the designs. */
 export function dssOptions(list: unknown, sid: string, chosen: boolean): unknown[] {
-  const lib = pageLib();
-  const rows = lib.designOptions(list) as unknown[];
+  const rows = designOptions(list) as unknown[];
   const sys = dssSystem(sid);
   const blank = sys === null && chosen;
-  return sys || blank ? [lib.designSystemOption(sys), ...(rows.length ? [{ sep: true }] : []), ...rows] : rows;
+  return sys || blank ? [designSystemOption(sys), ...(rows.length ? [{ sep: true }] : []), ...rows] : rows;
 }
 
 // ---- the samples' sheet (under the app's CSP, style-src 'self': no style attribute, no inline style element): one
@@ -112,7 +113,7 @@ function sheet(): (text: string) => void {
 }
 /** Writes the view's sheet from checked rows only (designSystemSheet); [] empties it. */
 export function paint(rows: { i: number; kind: string; css: string; id: string }[]): void {
-  const text: string = pageLib().designSystemSheet(rows);
+  const text: string = designSystemSheet(rows);
   if (text === last) return;
   last = text;
   try { sheet()(text); } catch {}

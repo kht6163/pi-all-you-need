@@ -6,11 +6,11 @@
 // outside and on the occasions the "mcp-listbox" overlay names (login, hashchange, another overlay, settings closed or
 // opened: web/features/settings/index.ts registers it; its close calls listboxCloser.f).
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { pageLib } from "../core/globals.ts";
 import { useLayer } from "../core/layers.ts";
 import { Icon } from "./controls.tsx";
 import { listboxCloser } from "./listbox-closer.ts";
 import { page } from "../core/page-ref.ts";
+import { stepIndex } from "../lib/core.ts";
 
 export type Option = { value?: string; label?: string; hint?: string; icon?: string; caption?: string; sep?: boolean };
 
@@ -58,7 +58,7 @@ export function Listbox({ uiKey, label, name, options, value, onPick, disabled, 
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (rows.includes(at)) pick(at.dataset.value ?? ""); return; }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
-    rows[pageLib().stepIndex(rows.length, rows.indexOf(at), e.key)]?.focus();
+    rows[stepIndex(rows.length, rows.indexOf(at), e.key)]?.focus();
   };
   const id = `smc-lb-${uiKey}`;
   // (a listbox holds options and groups only: the separator is hidden from assistive tech, a caption names a group)

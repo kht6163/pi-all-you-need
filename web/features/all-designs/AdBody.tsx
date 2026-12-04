@@ -7,13 +7,14 @@
 // (a view, not a mark: also while the "design" switch is off); the session's title opens the session. A search keeps
 // the designs and sessions whose words hold every word typed. Server strings go in as text only.
 import { useLayoutEffect, type MouseEvent } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiInput } from "../../ui/controls.tsx";
 import { SEARCH } from "./AdSheet.tsx";
 import { ad, adPick, closeAllDesigns, type AdSession } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { allDesignsCount, allDesignsGroups, allDesignsLabel, allDesignsMore, allDesignsVersion, allDesignsWhat } from "../../lib/all-designs.ts";
+import { fullTime, projectColor, projectLabel, relTime, sessionTitle } from "../../lib/core.ts";
 
 const project = (id: string | undefined) => (id ? page.projectById(id) : undefined);
 const desktop = () => typeof matchMedia === "function" ? !matchMedia("(max-width: 899px)").matches && !matchMedia("(pointer: coarse)").matches : true;
@@ -21,28 +22,27 @@ const desktop = () => typeof matchMedia === "function" ? !matchMedia("(max-width
 /** One session's card: its head and a row per design; "N more designs" when the server left some out. */
 export function AdGroup({ g, now }: { g: AdSession; now: number }) {
   const t = useT();
-  const lib = pageLib();
   const p = project(g.projectId);
-  const name: string = lib.sessionTitle(g.title);
-  const where = [p ? lib.projectLabel(p) : "", g.branch].filter(Boolean).join(" · ");
+  const name: string = sessionTitle(g.title);
+  const where = [p ? projectLabel(p) : "", g.branch].filter(Boolean).join(" · ");
   return (
     <section className="ad-group" data-sid={g.id} aria-label={name}>
       <div className="ad-head">
-        <span className="proj-sq ad-sq" data-color={lib.projectColor(p)} aria-hidden="true" />
+        <span className="proj-sq ad-sq" data-color={projectColor(p)} aria-hidden="true" />
         <a className="ad-session" href={`#${g.id}`} data-go={g.id} data-ad-key={`s:${g.id}`} title={t("ad.openSession", { title: name })}>
           <span className="ad-session-name">{name}</span>
           {where ? <span className="ad-where">{where}</span> : null}
         </a>
-        <span className="ad-when" title={lib.fullTime(g.at)}>{lib.relTime(g.at, now)}</span>
+        <span className="ad-when" title={fullTime(g.at)}>{relTime(g.at, now)}</span>
       </div>
       {g.designs.map((d) => {
-        const label: string = lib.allDesignsLabel(d), v = lib.allDesignsVersion(d) as { text: string; title: string }, at: string = lib.relTime(d.at, now);
+        const label: string = allDesignsLabel(d), v = allDesignsVersion(d) as { text: string; title: string }, at: string = relTime(d.at, now);
         return (
           <button key={d.id} className="ad-row" type="button" data-sid={g.id} data-did={d.id} data-ad-key={`d:${g.id}:${d.id}`} aria-label={t("ad.rowLabel", { name: label, version: v.title, time: at })}>
             <Icon name={d.source === "archify" ? "git-branch" : "code"} cls="ad-icon" />
-            <span className="ad-main"><span className="ad-name">{label}</span><span className="ad-what">{lib.allDesignsWhat(d)}</span></span>
+            <span className="ad-main"><span className="ad-name">{label}</span><span className="ad-what">{allDesignsWhat(d)}</span></span>
             {d.open ? <span className="ad-open" title={t("ad.openComments", { count: d.open })}><Icon name="message" /><span>{String(d.open)}</span></span> : null}
-            <span className="ad-side"><span className="ad-version" title={v.title}>{v.text}</span><span className="ad-time" title={lib.fullTime(d.at)}>{at}</span></span>
+            <span className="ad-side"><span className="ad-version" title={v.title}>{v.text}</span><span className="ad-time" title={fullTime(d.at)}>{at}</span></span>
           </button>
         );
       })}
@@ -72,16 +72,15 @@ export default function AdBody() {
   let sub = "";
   if (!v) out.push(<p key="empty" className="ad-empty">{s.error ? t("ad.failed", { error: s.error }) : t("ad.loading")}</p>);
   else {
-    const lib = pageLib();
-    const groups: AdSession[] = lib.allDesignsGroups(v, s.query, (id: string) => { const p = project(id); return p ? lib.projectLabel(p) : ""; });
-    const n = lib.allDesignsCount(groups);
+    const groups: AdSession[] = allDesignsGroups(v, s.query, (id: string) => { const p = project(id); return p ? projectLabel(p) : ""; });
+    const n = allDesignsCount(groups);
     sub = v.sessions.length ? t("ad.sub", { count: n.designs, sessions: n.sessions }) : "";
     if (s.error) out.push(<p key="stale" className="ad-empty ad-stale">{t("ad.failed", { error: s.error })}</p>);
     if (!v.on && v.sessions.length) out.push(<p key="off" className="ad-note">{t("ad.off")}</p>);
     if (!v.sessions.length) out.push(<p key="none" className="ad-empty">{t(v.on ? "ad.emptyOn" : "ad.empty")}</p>);
     else if (!groups.length) out.push(<p key="nomatch" className="ad-empty">{t("ad.noMatch", { q: s.query.trim() })}</p>);
     for (const g of groups) out.push(<AdGroup key={`g:${g.id}`} g={g} now={now} />);
-    const more: string = lib.allDesignsMore(v);
+    const more: string = allDesignsMore(v);
     if (more) out.push(<p key="more" className="ad-more ad-more-sessions">{more}</p>);
   }
   return (

@@ -6,8 +6,8 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { collect, type LaunchEntry } from "../../core/entries.ts";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
+import { rankLauncher } from "../../lib/core.ts";
 
 export type Row = { item: LaunchEntry; hits: number[] };
 export type LnState = { open: boolean; opener: Element | null; items: LaunchEntry[]; q: string; rows: Row[]; i: number; refocus: boolean };
@@ -15,7 +15,7 @@ export const ln = createStore<LnState>(() => ({ open: false, opener: null, items
 export type KeysState = { open: boolean; opener: Element | null };
 export const keys = createStore<KeysState>(() => ({ open: false, opener: null }));
 
-const rank = (items: LaunchEntry[], q: string): Row[] => (pageLib().rankLauncher as (i: LaunchEntry[], q: string) => Row[])(items, q);
+const rank = (items: LaunchEntry[], q: string): Row[] => (rankLauncher as (i: LaunchEntry[], q: string) => Row[])(items, q);
 
 /** A Mac (⌘ for Ctrl; the shortcuts' keys shown its way). */
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

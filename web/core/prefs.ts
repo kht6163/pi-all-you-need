@@ -13,8 +13,8 @@
 // - appearance (Stage 2.5u): text size, content width, density as data-font / data-width / data-density on <html> (no
 //   attribute = the default), piayn.<kind>
 import { pageStores } from "./stores.ts";
+import { APPEARANCE, appearanceChoice, foldActivityChoice, themeChoice, thinkingChoice, thinkingShown, toolOpen } from "../lib/core.ts";
 
-const lib = (): any => (globalThis as any).PiaynLib;
 const read = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* storage disabled */ } };
 const ui = () => pageStores().ui;
@@ -29,9 +29,8 @@ function syncThemeColor(): void {
 /** The saved choices into the ui store and onto <html> (once, while app.js loads; again: nothing). */
 export function prefsInit(): void {
   if (os) return;
-  const L = lib();
-  const appearance = Object.fromEntries(Object.keys(L.APPEARANCE).map((k) => [k, L.appearanceChoice(k, read(`piayn.${k}`)) ?? L.APPEARANCE[k][0]]));
-  ui().setState({ themePref: L.themeChoice(read("piayn-theme")), showThinking: L.thinkingChoice(read("piayn.showThinking")), foldActivity: L.foldActivityChoice(read("piayn.foldActivity")), appearance });
+  const appearance = Object.fromEntries(Object.keys(APPEARANCE).map((k) => [k, appearanceChoice(k, read(`piayn.${k}`)) ?? APPEARANCE[k][0]]));
+  ui().setState({ themePref: themeChoice(read("piayn-theme")), showThinking: thinkingChoice(read("piayn.showThinking")), foldActivity: foldActivityChoice(read("piayn.foldActivity")), appearance });
   html().classList.toggle("hide-thinking", !ui().getState().showThinking);
   os = matchMedia("(prefers-color-scheme: dark)");
   os.addEventListener("change", syncThemeColor);
@@ -60,19 +59,19 @@ export function setFoldActivity(on: boolean): void {
   write("piayn.foldActivity", fold ? "1" : "0");
   const changed = (globalThis as any).PiaynBridge?.provided?.foldsChanged;
   if (typeof changed === "function") changed(); // (web/features/transcript)
-  const L = lib(), log = document.getElementById("log");
+  const log = document.getElementById("log");
   if (!log) return;
   for (const d of log.querySelectorAll<HTMLDetailsElement & { __item?: { status: string }; __auto?: unknown }>("details.tool, details.reasoning")) {
     if (d.dataset.user) continue;
-    if (d.classList.contains("tool")) { if (d.__item) d.open = L.toolOpen(d.__item.status, fold); } else d.open = L.thinkingShown(d.__auto, fold);
+    if (d.classList.contains("tool")) { if (d.__item) d.open = toolOpen(d.__item.status, fold); } else d.open = thinkingShown(d.__auto, fold);
   }
 }
 
 /** Appearance `kind` (font, width, density) to `v` (an unknown one: nothing). */
 export function setAppearance(kind: string, v: string): void {
-  const L = lib(), c = L.appearanceChoice(kind, v);
+  const c = appearanceChoice(kind, v);
   if (c === undefined) return;
   ui().setState((u) => ({ appearance: { ...u.appearance, [kind]: c } }));
-  if (c === L.APPEARANCE[kind][0]) delete html().dataset[kind]; else html().dataset[kind] = c;
+  if (c === APPEARANCE[kind][0]) delete html().dataset[kind]; else html().dataset[kind] = c;
   write(`piayn.${kind}`, c);
 }

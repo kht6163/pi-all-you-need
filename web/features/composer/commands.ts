@@ -9,12 +9,12 @@
 // app.d/commands.js's thinkingArgs makes from the page's model state. The rows: CommandPopup (Popups.tsx) from the
 // store's `cmd`. Adapted from pi-pocket (MIT) composer.js / commands.js.
 import { command, pageCommands } from "../../core/commands.ts";
-import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import type { CmdPop } from "../../core/stores.ts";
 import { close as closeMention, syncAria } from "./mentions.ts";
 import { page } from "../../core/page-ref.ts";
+import { commandQuery, COMMANDS, commandText, commandTyped, parseCommand, requestErrorText, serverCommands, suggestCommands, thinkingArgQuery } from "../../lib/core.ts";
 
 const CMD_LIST_MS = 30000; // a list is fetched again after this (someone may be writing a template)
 const lists = new Map<string, { at: number; list: any[]; loading: boolean }>(); // "s:<sid>" / "p:<pid>" -> templates and skills
@@ -24,7 +24,6 @@ let now = () => Date.now();
 /** Test only: the clock. */
 export function setCmdNow(f: () => number): void { now = f; }
 
-const L = () => pageLib();
 const box = () => document.getElementById("text") as HTMLTextAreaElement | null;
 const sid = () => stores().session.getState().sid;
 const get = () => stores().composer.getState().cmd;
@@ -48,15 +47,15 @@ function load(src: { key: string; url: string } | null) {
   if (had && (had.loading || now() - had.at < CMD_LIST_MS)) return;
   lists.set(src.key, { at: now(), list: had ? had.list : [], loading: true });
   ask(src.url).then((r) => {
-    lists.set(src.key, { at: now(), list: L().serverCommands(r && r.commands), loading: false });
+    lists.set(src.key, { at: now(), list: serverCommands(r && r.commands), loading: false });
     // (also when "/rev" matched no built-in and the popup is closed: the list may have it)
     const at = source(), el = box();
-    if (at && at.key === src.key && el && L().commandQuery(el.value) !== null) update();
+    if (at && at.key === src.key && el && commandQuery(el.value) !== null) update();
   }, () => { lists.set(src.key, { at: now(), list: had ? had.list : [], loading: false }); });
 }
 /** The commands the popup offers now: the built-in ones (those needing a session only with one), then the templates and skills. */
 function available(): any[] {
-  const C = L().COMMANDS as any[];
+  const C = COMMANDS as any[];
   if (all) return C;
   const src = source(), extra = (src && (lists.get(src.key) || { list: [] }).list) || [];
   return [...(sid() ? C : C.filter((c) => !c.session)), ...extra];
@@ -72,13 +71,13 @@ export function update(): boolean {
   const el = box();
   if (!el) return false;
   const browsing = !!stores().composer.getState().browsing, caret = el.selectionStart === el.selectionEnd;
-  const q: string | null = browsing || !caret ? null : L().commandQuery(el.value);
+  const q: string | null = browsing || !caret ? null : commandQuery(el.value);
   // (Stage 3.6h) "/thinking <level>" being typed in a session: the open model's levels (or models that have them)
-  const ta: string | null = q === null && sid() && !browsing && caret ? L().thinkingArgQuery(el.value) : null;
+  const ta: string | null = q === null && sid() && !browsing && caret ? thinkingArgQuery(el.value) : null;
   if (ta !== null) {
     if (el.value === closedFor) { close(); return false; }
     closedFor = null;
-    const r = page.thinkingArgs(ta, () => { const b = box(); if (b && L().thinkingArgQuery(b.value) !== null) update(); });
+    const r = page.thinkingArgs(ta, () => { const b = box(); if (b && thinkingArgQuery(b.value) !== null) update(); });
     if (!r) { close(); return false; }
     const was = get(), again = was && was.arg && was.key === el.value;
     const pick = again ? Math.min(was!.pick, Math.max(0, r.items.length - 1)) : Math.max(0, r.items.findIndex((x: any) => x.now));
@@ -89,7 +88,7 @@ export function update(): boolean {
   if (q === null || el.value !== closedFor) closedFor = null;
   if (q === null || sid()) all = false;
   if (q !== null) load(source());
-  const items: any[] = q === null || closedFor !== null ? [] : L().suggestCommands(q, available());
+  const items: any[] = q === null || closedFor !== null ? [] : suggestCommands(q, available());
   if (!items.length) { close(); return false; }
   const was = get();
   closeMention();
@@ -108,7 +107,7 @@ function put(words: string) {
   c?.autosize(); c?.sync(); c?.scheduleDraft();
 }
 /** "/name" (and a space for its argument) into the box. */
-function fill(c: any) { put(L().commandText(c)); update(); }
+function fill(c: any) { put(commandText(c)); update(); }
 /** A picked "/thinking" row: its text into the box; `run` sends it (the command runs). */
 function chooseArg(it: any, run: boolean) {
   if (!it) return;
@@ -147,7 +146,7 @@ export function key(e: KeyboardEvent): boolean {
   }
   if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); fill(c); return true; }
   // Enter picks, unless the picked name is typed out already: then it is sent as typed (and runs)
-  if (e.key === "Enter" && !e.shiftKey && !L().commandTyped(el.value, c)) { e.preventDefault(); choose(c); return true; }
+  if (e.key === "Enter" && !e.shiftKey && !commandTyped(el.value, c)) { e.preventDefault(); choose(c); return true; }
   return false;
 }
 
@@ -190,7 +189,7 @@ export async function run(cmd: { name: string; arg: string; command: { session?:
   catch (err) {
     // (a 401 shows the login form instead)
     const e = err as { why?: () => string; code?: string; message?: string; params?: unknown };
-    if (!page.loggedOut(err)) { const why = e.why || (() => L().requestErrorText(e.code, e.message, e.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }
+    if (!page.loggedOut(err)) { const why = e.why || (() => requestErrorText(e.code, e.message, e.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }
     return;
   } finally { C.setState({ sending: false }); cp?.sync(); }
   if (not) { notice(not as () => string, "info"); return; }
@@ -202,7 +201,7 @@ export async function run(cmd: { name: string; arg: string; command: { session?:
  * put back; `value`, the box's own text, is what clears it.)
  */
 export function submitCommand({ value, full }: { value: string; full: string }): Promise<void> | false {
-  const cmd = L().parseCommand(full);
+  const cmd = parseCommand(full);
   return cmd ? run(cmd, value) : false;
 }
 /** /help: the popup lists them all, with what they do (without a session too: those needing one are marked off). */

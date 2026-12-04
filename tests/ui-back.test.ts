@@ -217,7 +217,7 @@ describe("app.js wiring", () => {
     const head = headSource(), made = app.indexOf("const { $, I18N, backStack, App: AppAny, hub, api,");
     expect(made).toBeGreaterThan(-1);
     expect(made).toBeLessThan(app.indexOf("function setDrawer(")); // (the drawer itself: web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
-    expect(head.indexOf("const backStack = L.layerStack({")).toBeLessThan(head.indexOf("const App: any = L.hookRegistry(["));
+    expect(head.indexOf("const backStack = layerStack({")).toBeLessThan(head.indexOf("const App: any = hookRegistry(["));
     expect(head).toContain('addEventListener("popstate", () => backStack.onPop());');
     expect(app.match(/addEventListener\("popstate"/g)!.length).toBe(1); // (appSource holds the head since Stage 8.8m)
     expect(head).toContain("go: (n: number) => history.go(n)");

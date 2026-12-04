@@ -4,19 +4,18 @@
 // or before its state, the level, the tooltip with the full numbers, aria-expanded while the context panel is open.
 // Its click (./index.ts) opens the panel. On the first screen: the panel itself is a lazy chunk (./panel.ts drawPanel).
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { cxp } from "./panel.ts";
+import { meterView } from "../../lib/core.ts";
 
-const lib = () => pageLib() as { meterView: (u: unknown) => any };
 
 export function Meter(): ReactNode {
   const t = useT();
   const sid = useStore(stores().session, (s) => s.sid);
   const usage = useStore(stores().session, (s) => (s.sid && s.state ? s.state.usage : undefined));
   const open = useStore(cxp, (s) => !!s.sid);
-  const v = sid ? lib().meterView(usage) : null;
+  const v = sid ? meterView(usage) : null;
   const fill = useRef<HTMLSpanElement>(null), tokens = useRef<HTMLSpanElement>(null), pct = v && v.pct !== null ? v.pct : null;
   // (the bar's width through CSSOM, which CSP style-src 'self' allows; no style attribute)
   useLayoutEffect(() => { if (fill.current && pct !== null) fill.current.style.width = `${pct}%`; }, [pct]);

@@ -5,19 +5,21 @@
 // Add saves its batch through the edit route then resyncs again), Ask Pi to scan (a ready request in the composer, not
 // sent). Where the focus goes after the next draw: `focus.next` (a selector in the view; `select` selects its text).
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { bump, canvas, dss, dssLoad, memOf, newEdit, setSysState, stateOf, type Edit, type Plan, type Resync } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { designListUrl } from "../../lib/design.ts";
+import { designEditAdd, designEditCount, designEditCss, designEditJoin, designEditKey, designEditList, designEditName, designEditNameTaken, designEditOp, designEditOps, designEditParts, designEditPlan, designEditPreview, designEditPut, designEditRebase, designEditRevert, designEditUndo, designEditUsers, designEditValue, designEditValueOf, designSystemModes } from "../../lib/design-system.ts";
 
-export const lib = (): any => pageLib();
 /** A failed request's words (the design area's: too large has its own). */
 export function errText(err: unknown): string {
   const e = err as ApiError;
   if (e && e.code === "too_large") return t("design.err.tooLarge");
-  return lib().requestErrorText(e && e.code, e && e.message, e && e.params);
+  return requestErrorText(e && e.code, e && e.message, e && e.params);
 }
-const url = (sid: string) => `${lib().designListUrl(sid)}/system`;
+const url = (sid: string) => `${designListUrl(sid)}/system`;
 export const modeName = (mode: string): string => (mode === "default" ? t("design.sys.modeDefault") : mode);
 const phone = () => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
 
@@ -26,12 +28,12 @@ export function focusSoon(sel: string, select = false): void { focus.next = sel;
 
 /** The view's changed marks: "<mode>|<id>" of each value a save would send, "op:<id>" of each token added, removed or renamed. */
 export function dirtyOf(ed: Edit): Set<string> {
-  const p = lib().designEditPlan(ed), ids = new Map<string, string>(), out = new Set<string>();
+  const p = designEditPlan(ed), ids = new Map<string, string>(), out = new Set<string>();
   for (const x of p.toks.values()) {
     if (!x.removed) ids.set(x.name, x.id);
     if (x.added || x.removed || x.name !== x.orig) out.add(`op:${x.id}`);
   }
-  for (const e of lib().designEditList(ed)) out.add(lib().designEditKey(e.mode, ids.get(e.path)));
+  for (const e of designEditList(ed)) out.add(designEditKey(e.mode, ids.get(e.path)));
   return out;
 }
 
@@ -48,23 +50,23 @@ export function input(ed: Edit, key: string, type: string, s: string): void {
   if (ed.saving) return;
   ed.text.set(key, s);
   ed.note = "";
-  const v = lib().designEditValue(type, s, lib().designEditValueOf({ state: ed.state, changes: [] }, key).value);
-  if (v) { ed.bad.delete(key); lib().designEditPut(ed, key, type, v.value); } else ed.bad.add(key);
+  const v = designEditValue(type, s, designEditValueOf({ state: ed.state, changes: [] }, key).value);
+  if (v) { ed.bad.delete(key); designEditPut(ed, key, type, v.value); } else ed.bad.add(key);
   bump();
 }
 /** The member fields of a composite's value now (the texts typed so far over it; a gradient: as many stops as typed). */
 export function partsNow(ed: Edit, key: string, type: string, value: unknown): { part: string; text: string; type?: string; optional?: boolean }[] | null {
   const pre = `${key}#`, typed = [...ed.text.keys()].filter((k) => k.startsWith(pre));
   const stops = type === "gradient" && typed.some((k) => k.startsWith(`${pre}stops.`)) ? 1 + Math.max(...typed.map((k) => Number((/#stops\.(\d{1,2})\./.exec(k) || [0, -1])[1]))) : undefined;
-  const parts = lib().designEditParts(type, value, stops) as { part: string; text: string }[] | null;
+  const parts = designEditParts(type, value, stops) as { part: string; text: string }[] | null;
   return parts && parts.map((p) => (ed.text.has(pre + p.part) ? { ...p, text: ed.text.get(pre + p.part)! } : p));
 }
 /** The composite made again from its member fields: a change when every member is one, else the members marked. */
 function partsApply(ed: Edit, key: string, type: string): void {
-  const parts = partsNow(ed, key, type, lib().designEditValueOf(ed, key).value) || [];
-  const r = lib().designEditJoin(type, Object.fromEntries(parts.map((p) => [p.part, p.text])), lib().designEditValueOf({ state: ed.state, changes: [] }, key).value);
+  const parts = partsNow(ed, key, type, designEditValueOf(ed, key).value) || [];
+  const r = designEditJoin(type, Object.fromEntries(parts.map((p) => [p.part, p.text])), designEditValueOf({ state: ed.state, changes: [] }, key).value);
   for (const k of [...ed.bad]) if (k === key || k.startsWith(`${key}#`)) ed.bad.delete(k);
-  if (r.value !== undefined) lib().designEditPut(ed, key, type, r.value);
+  if (r.value !== undefined) designEditPut(ed, key, type, r.value);
   else { ed.bad.add(key); for (const b of r.bad) ed.bad.add(`${key}#${b}`); }
 }
 /** A member field's text: kept, the composite made again; the view follows. */
@@ -77,7 +79,7 @@ export function partInput(ed: Edit, key: string, type: string, part: string, s: 
 }
 /** A gradient's stop added (a copy of the last, at 1) or the last one removed: every stop's text kept as typed. */
 function stops(ed: Edit, key: string, add: boolean): void {
-  const parts = partsNow(ed, key, "gradient", lib().designEditValueOf(ed, key).value) || [];
+  const parts = partsNow(ed, key, "gradient", designEditValueOf(ed, key).value) || [];
   const n = parts.length / 2;
   if (add ? n >= 12 : n <= 2) return;
   for (const p of parts) ed.text.set(`${key}#${p.part}`, p.text);
@@ -93,40 +95,39 @@ function stops(ed: Edit, key: string, add: boolean): void {
 export function addApply(sid: string): void {
   const m = memOf(sid), ed = m.edit, a = ed && ed.adding;
   if (!ed || !a || ed.saving) return;
-  const L2 = lib();
-  const sys = L2.designEditPreview(ed.state.system, ed);
+  const sys = designEditPreview(ed.state.system, ed);
   const group = String(a.group || "").trim().replace(/^\.+|\.+$/g, ""), leaf = String(a.name || "").trim();
-  const path = leaf ? L2.designEditName(group ? `${group}.${leaf}` : leaf) : null;
+  const path = leaf ? designEditName(group ? `${group}.${leaf}` : leaf) : null;
   const fail = (text: string, focusKey: string) => { a.error = text; focusSoon(`#dse-add [data-ui-key="${focusKey}"]`); bump(); };
   if (!path) return fail(t("design.sys.edit.badName"), leaf ? "dse:add:group" : "dse:add:name");
-  const taken = L2.designEditNameTaken(sys, path);
+  const taken = designEditNameTaken(sys, path);
   if (taken) return fail(t(`design.sys.edit.why.${taken.why}`, { name: path, token: taken.token || "" }), "dse:add:name");
   const values: Record<string, unknown> = {};
-  for (const mode of ["default", ...(L2.designSystemModes(ed.state.system) as string[]).filter((x) => x !== "default" && a.also[x])]) {
-    const v = L2.designEditValue(a.type, a.text[mode] || "", undefined);
-    if (!v || !L2.designEditCss(sys, a.type, v.value).css) return fail(t("design.sys.edit.badValue", { type: a.type, mode: modeName(mode) }), `dse:add:v:${mode}`);
+  for (const mode of ["default", ...(designSystemModes(ed.state.system) as string[]).filter((x) => x !== "default" && a.also[x])]) {
+    const v = designEditValue(a.type, a.text[mode] || "", undefined);
+    if (!v || !designEditCss(sys, a.type, v.value).css) return fail(t("design.sys.edit.badValue", { type: a.type, mode: modeName(mode) }), `dse:add:v:${mode}`);
     values[mode] = v.value;
   }
-  const id = L2.designEditAdd(ed, path, a.type, values);
+  const id = designEditAdd(ed, path, a.type, values);
   ed.adding = null;
   ed.note = "";
-  focusSoon(`#dss [data-ui-key="dse:${L2.designEditKey(m.mode, id)}"]`);
+  focusSoon(`#dss [data-ui-key="dse:${designEditKey(m.mode, id)}"]`);
   bump();
 }
 /** Renames the token the box is open on (a free name; the same name: nothing). */
 export function renameApply(sid: string): void {
   const ed = memOf(sid).edit, r = ed && ed.renaming;
   if (!ed || !r || ed.saving) return;
-  const sys = lib().designEditPreview(ed.state.system, ed);
+  const sys = designEditPreview(ed.state.system, ed);
   const tok = sys.tokens.find((x: any) => (x.id || x.name) === r.id);
-  const name = lib().designEditName(r.text);
+  const name = designEditName(r.text);
   const again = () => { focusSoon(`#dss [data-ui-key="dse:ren:${CSS.escape(r.id)}"]`); bump(); };
   if (!tok) { ed.renaming = null; bump(); return; }
   if (!name) { r.error = t("design.sys.edit.badName"); again(); return; }
   if (name !== tok.name) {
-    const taken = lib().designEditNameTaken(sys, name, r.id);
+    const taken = designEditNameTaken(sys, name, r.id);
     if (taken) { r.error = t(`design.sys.edit.why.${taken.why}`, { name, token: taken.token || "" }); again(); return; }
-    lib().designEditOp(ed, "rename", r.id, name);
+    designEditOp(ed, "rename", r.id, name);
   }
   ed.renaming = null;
   focusTool("dse-rename", r.id);
@@ -138,15 +139,15 @@ function focusTool(act: string, id: string | null | undefined): void {
 }
 /** Removes a token unless another refers to it (then the bar says which). */
 function remove(sid: string, ed: Edit, id: string): void {
-  const sys = lib().designEditPreview(ed.state.system, ed);
+  const sys = designEditPreview(ed.state.system, ed);
   const tok = sys.tokens.find((x: any) => (x.id || x.name) === id);
   if (!tok || tok.removed) return;
-  const users: string[] = lib().designEditUsers(sys, tok.name);
+  const users: string[] = designEditUsers(sys, tok.name);
   if (users.length) { ed.note = t("design.sys.edit.usedBy", { name: tok.name, list: users.slice(0, 8).join(", ") + (users.length > 8 ? " …" : "") }); focusTool("dse-remove", id); bump(); return; }
   if (ed.renaming && ed.renaming.id === id) ed.renaming = null;
   ed.note = "";
-  lib().designEditOp(ed, "remove", id);
-  focusSoon(`#dss [data-act="dse-revert"][data-key="${CSS.escape(lib().designEditKey(memOf(sid).mode, id))}"]`);
+  designEditOp(ed, "remove", id);
+  focusSoon(`#dss [data-act="dse-revert"][data-key="${CSS.escape(designEditKey(memOf(sid).mode, id))}"]`);
   bump();
 }
 
@@ -186,17 +187,16 @@ export function onClick(sid: string, canEdit: boolean, e: React.MouseEvent): voi
   }
   if (!ed || ed.saving) return;
   if (act !== "dse-remove") ed.note = "";
-  const L2 = lib();
-  if (act === "dse-undo") { const k = L2.designEditUndo(ed); if (k) ed.bad.delete(k); }
+  if (act === "dse-undo") { const k = designEditUndo(ed); if (k) ed.bad.delete(k); }
   else if (act === "dse-discard") { ed.changes = []; ed.text.clear(); ed.bad.clear(); ed.open = null; ed.problems = []; ed.adding = null; ed.renaming = null; }
-  else if (act === "dse-revert") { const k = b.dataset.key!; L2.designEditRevert(ed, k); ed.bad.delete(k); if (ed.renaming && ed.renaming.id === k.slice(k.indexOf("|") + 1)) ed.renaming = null; }
-  else if (act === "dse-done") { if (!L2.designEditCount(ed)) { m.edit = null; focusSoon('#dss [data-act="dse-edit"]'); } }
+  else if (act === "dse-revert") { const k = b.dataset.key!; designEditRevert(ed, k); ed.bad.delete(k); if (ed.renaming && ed.renaming.id === k.slice(k.indexOf("|") + 1)) ed.renaming = null; }
+  else if (act === "dse-done") { if (!designEditCount(ed)) { m.edit = null; focusSoon('#dss [data-act="dse-edit"]'); } }
   else if (act === "dse-save") { void save(sid); return; }
   else if (act === "dse-add") { ed.adding = { group: "", name: "", type: "color", text: {}, also: {}, error: "" }; focusSoon('#dse-add [data-ui-key="dse:add:group"]'); }
   else if (act === "dse-add-ok") { addApply(sid); return; }
   else if (act === "dse-add-cancel") { ed.adding = null; focusSoon('#dse-bar [data-act="dse-add"]'); }
   else if (act === "dse-rename") {
-    const sys = L2.designEditPreview(ed.state.system, ed), tok = sys.tokens.find((x: any) => (x.id || x.name) === b.dataset.id);
+    const sys = designEditPreview(ed.state.system, ed), tok = sys.tokens.find((x: any) => (x.id || x.name) === b.dataset.id);
     if (!tok) return;
     ed.renaming = { id: b.dataset.id!, text: tok.name, error: "" };
     focusSoon(`#dss [data-ui-key="dse:ren:${CSS.escape(b.dataset.id!)}"]`, true);
@@ -216,8 +216,7 @@ export function onClick(sid: string, canEdit: boolean, e: React.MouseEvent): voi
 export async function save(sid: string): Promise<void> {
   const m = memOf(sid), ed = m.edit;
   if (!ed || ed.saving || ed.bad.size) return;
-  const L2 = lib();
-  const edits = L2.designEditList(ed), ops = L2.designEditOps(ed);
+  const edits = designEditList(ed), ops = designEditOps(ed);
   if (!edits.length && !ops.length) return;
   ed.saving = true;
   ed.problems = [];
@@ -238,7 +237,7 @@ export async function save(sid: string): Promise<void> {
       page.notice(() => t("design.sys.none"), "info");
       canvas.render();
     } else if (now) {
-      const dropped = L2.designEditRebase(ed, now);
+      const dropped = designEditRebase(ed, now);
       ed.bad.clear();
       setSysState(sid, now);
       page.notice(() => t("design.sys.edit.rebased") + (dropped ? ` ${t("design.sys.edit.dropped", { count: dropped })}` : ""), "info");

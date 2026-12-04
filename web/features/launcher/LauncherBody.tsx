@@ -5,17 +5,12 @@
 //     row as it moves over it and a click runs it) and the foot
 //   KeysBody: lib SHORTCUTS with the keys of this platform (#keys-body's groups)
 import { useLayoutEffect, type ReactNode, type RefObject } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { isMac, keys, ln, pick, runRow, setQuery } from "./store.ts";
+import { markHits, shortcutKeys, SHORTCUTS } from "../../lib/core.ts";
 
-const lib = () => pageLib() as {
-  markHits: (label: string, hits: number[]) => [string, boolean][];
-  shortcutKeys: (keys: string, mac: boolean) => [string, boolean][];
-  SHORTCUTS: [string, [string, string][]][];
-};
 const mac = () => isMac;
 const KIND: Record<string, string> = { session: "launcher.kindSession", project: "launcher.kindProject", action: "launcher.kindAction" };
 
@@ -43,10 +38,10 @@ export function LnBody({ q, list }: { q: RefObject<HTMLInputElement | null>; lis
           <li key={i} className="ln-opt" id={`ln-opt-${i}`} role="option" aria-selected={i === s.i} data-i={String(i)}>
             <Icon name={r.item.icon || "chevron"} />
             <span className="ln-text">
-              <span className="ln-label">{lib().markHits(r.item.label, r.hits).map(([text, hit], k) => (hit ? <mark key={k}>{text}</mark> : text))}</span>
+              <span className="ln-label">{markHits(r.item.label, r.hits).map(([text, hit], k) => (hit ? <mark key={k}>{text}</mark> : text))}</span>
               {r.item.detail ? <span className="ln-detail">{r.item.detail}</span> : null}
             </span>
-            {r.item.keys ? <kbd>{lib().shortcutKeys(r.item.keys, mac()).map(([k]) => k).join(" ")}</kbd> : null}
+            {r.item.keys ? <kbd>{shortcutKeys(r.item.keys, mac()).map(([k]) => k).join(" ")}</kbd> : null}
             <span className="ln-kind">{t(KIND[r.item.kind] ?? "launcher.kindAction")}</span>
           </li>
         )) : <li className="ln-empty" role="option" aria-disabled="true">{t("launcher.empty")}</li>}
@@ -67,12 +62,12 @@ export function KeysBody(): ReactNode {
   const s = useStore(keys, (x) => x);
   return (
     <>
-      {s.open ? lib().SHORTCUTS.map(([title, rows]) => (
+      {s.open ? SHORTCUTS.map(([title, rows]) => (
         <section key={title} className="keys-group">
           <h3>{t(title)}</h3>
           <dl className="keys-list">
-            {rows.map(([ks, what]) => [
-              <dt key={`${ks}t`}>{lib().shortcutKeys(ks, mac()).map(([k, isKey], i) => (isKey ? <kbd key={i}>{k}</kbd> : <span key={i} className="keys-sep">{k}</span>))}</dt>,
+            {rows.map(([ks, what]: [string, string]) => [
+              <dt key={`${ks}t`}>{shortcutKeys(ks, mac()).map(([k, isKey], i) => (isKey ? <kbd key={i}>{k}</kbd> : <span key={i} className="keys-sep">{k}</span>))}</dt>,
               <dd key={`${ks}d`}>{t(what)}</dd>,
             ])}
           </dl>

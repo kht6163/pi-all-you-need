@@ -6,9 +6,10 @@
 // way per session, asked once more after it when a run ended meanwhile; a deleted session's look asks nothing again).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
+import { changeCount, changeRows, changesUrl, requestErrorText } from "../../lib/core.ts";
 
 export type ChangeRow = { path: string; from?: string; status: string; added?: number; removed?: number; byPi?: boolean; noChange?: boolean; masked?: boolean; conflict?: boolean; entryId?: number };
 export type ChangeList = { git: boolean; noCommits?: boolean; files: ChangeRow[]; more?: number; piOnly: ChangeRow[] };
@@ -46,7 +47,7 @@ export const changes = createStore<ChangesState>(() => ({
 /** sid -> the count request under way ({again}: asked again meanwhile: once more after it; {gone}: the session deleted). */
 export const changeLooks = new Map<string, { again: boolean; gone: boolean }>();
 const cur = () => page.currentSession() ?? "";
-const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: pageLib().requestErrorText(e.code, e.message, e.params) }); };
+const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: requestErrorText(e.code, e.message, e.params) }); };
 const focusNext = (to: Focus["to"]): Focus => ({ n: changes.getState().focus.n + 1, to });
 
 function setCount(sid: string, n: number): void {
@@ -62,7 +63,7 @@ export function refreshChangeCount(sid: string): void {
   if (under) { under.again = true; return; } // a run that ended while the last look ran: its files may be newer
   const look = { again: false, gone: false };
   changeLooks.set(sid, look);
-  api(pageLib().changesUrl(sid)).then((c) => { if (!look.gone) setCount(sid, pageLib().changeCount(c)); }, () => {}).finally(() => {
+  api(changesUrl(sid)).then((c) => { if (!look.gone) setCount(sid, changeCount(c)); }, () => {}).finally(() => {
     if (changeLooks.get(sid) === look) changeLooks.delete(sid);
     if (look.again && !look.gone) refreshChangeCount(sid);
   });
@@ -137,15 +138,15 @@ export async function loadChanges(): Promise<void> {
   const live = () => changes.getState().open && changes.getState().seq === seq;
   changes.setState({ loading: true });
   try {
-    const c = (await api(pageLib().changesUrl(sid))) as ChangeList;
-    setCount(sid, pageLib().changeCount(c));
+    const c = (await api(changesUrl(sid))) as ChangeList;
+    setCount(sid, changeCount(c));
     if (!live()) return;
     const s = changes.getState();
     // the open file: its row again (its counts may have moved); gone (reverted, committed): back to the list
     let file = s.file, diff = s.diff;
     if (file) {
       const f = file;
-      const row = (pageLib().changeRows(c, false) as ChangeRow[]).find((r) => r.path === f.path && !!r.noChange === !!f.noChange);
+      const row = (changeRows(c, false) as ChangeRow[]).find((r) => r.path === f.path && !!r.noChange === !!f.noChange);
       if (row) file = row; else { file = null; diff = null; }
     }
     changes.setState({ data: c, error: null, file, diff, loading: false });

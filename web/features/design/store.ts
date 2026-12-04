@@ -9,10 +9,12 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { mount, unmount } from "../../core/bridge.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
 import { page } from "../../core/page-ref.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { DESIGN_SPLIT, designListUrl, designSplit } from "../../lib/design.ts";
 
 export type Mem = { open: boolean; did: string | null; n: number | null; want: { design?: string; name?: string } | null; sheet: boolean; mode: string; tab: string; asked: number; sys: boolean };
 export type Seen = { count: number; rev: number };
@@ -28,7 +30,6 @@ export type Canvas = {
   /** the folder's design system as the System view read it (web/features/design-system) */
   readonly system?: unknown; readonly sysState?: unknown;
 };
-export const lib = () => pageLib();
 const cur = (): string => page.currentSession() || "";
 
 /** The switch (null: not known yet), the open session, and a count of changes the canvas and the pill draw again on. */
@@ -63,7 +64,7 @@ export const write = (k: string, v: string): void => { try { const s = store(); 
 /** The board's look, kept in this browser: the split (a whole percent), the light ground, the panel hidden. */
 export const look = { split: 38, light: false, panelOff: false };
 export function lookRead(): void {
-  look.split = lib().designSplit ? lib().designSplit(read("piayn.design.split")) : 38;
+  look.split = designSplit ? designSplit(read("piayn.design.split")) : 38;
   look.light = read("piayn.design.bg") === "light";
   look.panelOff = read("piayn.design.panel") === "off";
 }
@@ -71,12 +72,12 @@ export function lookRead(): void {
 export function errorText(err: unknown): string {
   const e = err as ApiError;
   if (e && e.code === "too_large") return t("design.err.tooLarge");
-  return lib().requestErrorText(e && e.code, e && e.message, e && e.params);
+  return requestErrorText(e && e.code, e && e.message, e && e.params);
 }
 
 /** The split (a whole percent): <main>'s data-dsn-split (the grip's value is the canvas's); `save`: kept. */
 export function setSplit(v: unknown, save: boolean): void {
-  look.split = lib().designSplit(v);
+  look.split = designSplit(v);
   const main = document.querySelector<HTMLElement>(".main");
   if (main) main.dataset.dsnSplit = String(look.split);
   if (save) write("piayn.design.split", String(look.split));
@@ -94,7 +95,7 @@ export function els(): { box: HTMLElement; grip: HTMLElement } {
   grip.tabIndex = 0;
   grip.setAttribute("role", "separator");
   grip.setAttribute("aria-orientation", "vertical");
-  const S = lib().DESIGN_SPLIT;
+  const S = DESIGN_SPLIT;
   grip.setAttribute("aria-valuemin", String(S.min));
   grip.setAttribute("aria-valuemax", String(S.max));
   box = document.createElement("section");
@@ -128,7 +129,7 @@ export async function openDesign(sid: unknown, want?: any): Promise<void> {
   const body = typeof w.archify === "string" ? { archify: w.archify } : typeof w.path === "string" ? { path: w.path } : w.mark && typeof w.design === "string" ? { design: w.design } : w.mark ? {} : null;
   let r: any = {};
   if (body) {
-    try { r = await api(`${lib().designListUrl(id)}/open`, { method: "POST", body: JSON.stringify(body) }); }
+    try { r = await api(`${designListUrl(id)}/open`, { method: "POST", body: JSON.stringify(body) }); }
     catch (err) {
       if (loggedOut(err)) return;
       // (only marking while the switch is off: the canvas still shows what was made before, and says the switch is off)

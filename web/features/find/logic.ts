@@ -8,17 +8,13 @@
 // browser has it. The log is still app.js's (8.6 T1): its folds are opened through the bridge (groupReveal, groupUnfold,
 // setUserFold, showFullOutput, landLog, loadEarlier).
 import { api } from "../../core/api.ts";
-import { pageLib, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { find, sync, view, now, type Match } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { findNeedle, findRanges, findStep, findTarget, oldestEntryId, requestErrorText } from "../../lib/core.ts";
 
-const lib = () => pageLib() as {
-  findNeedle: (q: unknown) => string; findRanges: (s: unknown, needle: string, max?: number) => [number, number][];
-  findStep: (i: number, n: number, dir: number) => number; findTarget: (c: { type?: string; node: Element }[], m: Match | null) => Element | undefined;
-  oldestEntryId: (items: unknown[]) => number | undefined; requestErrorText: (code?: string, msg?: string, params?: unknown) => string;
-};
 export const FIND_PAGES = 25, FIND_PAINT_MAX = 2000, FIND_DEBOUNCE = 250;
 
 const $ = (id: string) => document.getElementById(id);
@@ -79,7 +75,7 @@ export async function runFind(load: boolean): Promise<void> {
   try { r = await api(`/api/sessions/${sid}/search?q=${encodeURIComponent(q)}`) as typeof r; } catch (err) {
     if (seq !== find.seq) return;
     const e = err as ApiError;
-    Object.assign(find, { q, matches: [], total: 0, i: -1, loading: false, error: t("find.failed", { error: lib().requestErrorText(e.code, e.message, e.params) }) });
+    Object.assign(find, { q, matches: [], total: 0, i: -1, loading: false, error: t("find.failed", { error: requestErrorText(e.code, e.message, e.params) }) });
     sync();
     return;
   }
@@ -97,7 +93,7 @@ export function findNode(m: Match): Element | undefined {
   const lg = log();
   if (!lg) return undefined;
   const cands = [...lg.querySelectorAll<HTMLElement>(`[data-eid="${eid}"]`)].map((node) => ({ type: node.dataset.itype, node }));
-  return lib().findTarget(cands, m);
+  return findTarget(cands, m);
 }
 
 /** Show match `i`: placed in the log (`load`: loading earlier history until it is there), unfolded, outlined, in view. */
@@ -107,7 +103,7 @@ export async function findGo(i: number, load: boolean): Promise<void> {
   find.i = i;
   sync();
   let node = findNode(m);
-  const oldest = () => { const s = session(); return lib().oldestEntryId([...s.earlier.items, ...(s.state ? s.state.items : [])]); };
+  const oldest = () => { const s = session(); return oldestEntryId([...s.earlier.items, ...(s.state ? s.state.items : [])]); };
   for (let k = 0; !node && load && k < FIND_PAGES; k++) {
     const s = session();
     const was = oldest();
@@ -132,14 +128,14 @@ export async function findGo(i: number, load: boolean): Promise<void> {
   // unfold what hides it: its tool-call group (kept open, as a click would), its own card, inner folds holding the hit
   page.groupUnfold(el);
   if (el.tagName === "DETAILS" && !(el as HTMLDetailsElement).open) { (el as HTMLDetailsElement).open = true; el.dataset.user = "1"; }
-  const needle = lib().findNeedle(find.q);
+  const needle = findNeedle(find.q);
   // the server searched the whole output, the card shows its last 8000 characters: a hit in the clipped start loads it
   const full = el.querySelector(".tool-body > .tool-full");
-  if (full && !lib().findRanges(el.textContent, needle, 1).length) {
+  if (full && !findRanges(el.textContent, needle, 1).length) {
     await page.showFullOutput(full);
     if (current() !== sid || find.seq !== seq || find.i !== i || !el.isConnected) return;
   }
-  for (const d of el.querySelectorAll("details")) if (!d.open && lib().findRanges(d.textContent, needle, 1).length) d.open = true;
+  for (const d of el.querySelectorAll("details")) if (!d.open && findRanges(d.textContent, needle, 1).length) d.open = true;
   const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const land = () => el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }); // (on the items' real heights)
   if (page.has("landLog")) page.landLog(land); else land();
@@ -158,13 +154,13 @@ export function paintFind(): void {
   const g = globalThis as unknown as { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (...r: Range[]) => unknown };
   const hl = g.CSS?.highlights;
   if (!hl || typeof g.Highlight !== "function") return;
-  const needle = view.getState().open ? lib().findNeedle(box()?.value) : "";
+  const needle = view.getState().open ? findNeedle(box()?.value) : "";
   const lg = log();
   if (!needle || !lg) { hl.delete("piayn-find"); hl.delete("piayn-find-current"); return; }
   const cur = lg.querySelector("[data-find]"), all: Range[] = [], mine: Range[] = [];
   const walk = document.createTreeWalker(lg, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode() as Text | null; n && all.length + mine.length < FIND_PAINT_MAX; n = walk.nextNode() as Text | null) {
-    for (const [a, b] of lib().findRanges(n.data, needle, FIND_PAINT_MAX - all.length - mine.length)) {
+    for (const [a, b] of findRanges(n.data, needle, FIND_PAINT_MAX - all.length - mine.length)) {
       const r = document.createRange();
       r.setStart(n, a); r.setEnd(n, b);
       (cur && cur.contains(n) ? mine : all).push(r);
@@ -177,7 +173,7 @@ export function paintFind(): void {
 /** Enter / the arrows: a stale result (the box changed) is searched first, then shown; else the next one that way. */
 export async function findMove(dir: number): Promise<void> {
   if (find.timer || find.q !== (box()?.value ?? "").trim()) { await runFind(true); return; }
-  const i = lib().findStep(find.i, find.matches.length, dir);
+  const i = findStep(find.i, find.matches.length, dir);
   if (i >= 0) await findGo(i, true);
 }
 

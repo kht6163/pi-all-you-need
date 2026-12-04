@@ -7,7 +7,6 @@
 // followOpener, onViewportResize: D378). While open it is a back-stack layer ("fork-menu").
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
@@ -16,9 +15,9 @@ import { closeForkMenu, expandModels, openNow, toggleWorktree } from "./menu.ts"
 import { forkMenu, type ForkMenuState } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
 import { page } from "../../core/page-ref.ts";
+import { modelKey, modelRefLabel } from "../../lib/core.ts";
 
 type Model = { provider: string; id: string; name?: string };
-const lib = () => pageLib() as { modelKey: (p: string, id: string) => string; modelRefLabel: (ref: unknown, rows: unknown) => string };
 const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
 
 const items = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
@@ -28,7 +27,7 @@ const place = (box: HTMLElement, btn: Element | null) => { if (btn) placeUnder(b
 function otherModels(): Model[] {
   const c = page.chipRef(), fav = new Set(page.favoritesState ?? []);
   const others = (page.modelRows ?? []).filter((x) => !(c && c.ref && x.provider === c.ref.provider && x.id === c.ref.modelId));
-  const starred = (x: Model) => fav.has(lib().modelKey(x.provider, x.id));
+  const starred = (x: Model) => fav.has(modelKey(x.provider, x.id));
   return [...others.filter(starred), ...others.filter((x) => !starred(x))];
 }
 
@@ -46,12 +45,12 @@ function Entries({ m }: { m: ForkMenuState }): ReactNode {
   const sep = <div className="menu-sep" />;
   if (m.kind === "fork") return <>{<Item act="fork" icon="git-fork" label={t("fork.here")} />}{sep}{wt}</>;
   const c = page.chipRef();
-  const same = <Item act="same" icon="rotate-ccw" label={t(m.retry ? "resend.sameRetry" : "resend.same", { model: c && c.ref ? lib().modelRefLabel(c.ref, page.modelRows) : t("model.unset") })} />;
+  const same = <Item act="same" icon="rotate-ccw" label={t(m.retry ? "resend.sameRetry" : "resend.same", { model: c && c.ref ? modelRefLabel(c.ref, page.modelRows) : t("model.unset") })} />;
   let more: ReactNode = null;
   if (m.models) {
     const rows = otherModels();
     more = rows.length
-      ? rows.map((x) => <button key={lib().modelKey(x.provider, x.id)} type="button" className="rs-model" role="menuitem" data-act="model" data-key={lib().modelKey(x.provider, x.id)}><span className="rs-name">{x.name || x.id}</span><span className="rs-prov">{x.provider}</span></button>)
+      ? rows.map((x) => <button key={modelKey(x.provider, x.id)} type="button" className="rs-model" role="menuitem" data-act="model" data-key={modelKey(x.provider, x.id)}><span className="rs-name">{x.name || x.id}</span><span className="rs-prov">{x.provider}</span></button>)
       : <p className="rs-empty">{t("model.empty")}</p>;
   } else if (!(c && c.pinned)) more = <Item act="models" icon="sparkle" label={t("resend.other")} />;
   return <>{same}{more}{sep}{wt}</>;
@@ -106,7 +105,7 @@ function Box({ target }: { target: Element }): ReactNode {
     closeForkMenu(false);
     if (b.dataset.act === "fork") { run((a) => a.forkFrom(sid, entryId, worktree)); return; }
     // resend (Stage 2.3f): this session's model (same) or the one picked from the list (model)
-    const pick = b.dataset.act === "model" ? (page.modelRows ?? []).find((x) => lib().modelKey(x.provider, x.id) === b.dataset.key) : undefined;
+    const pick = b.dataset.act === "model" ? (page.modelRows ?? []).find((x) => modelKey(x.provider, x.id) === b.dataset.key) : undefined;
     if (b.dataset.act === "same" || pick) run((a) => a.resendNotice(sid, { entryId, ...(pick ? { model: { provider: pick.provider, modelId: pick.id } } : {}) }, worktree));
   };
   const label = !m ? t("fork.menu") : m.kind === "fork" ? t("fork.menu") : t(m.retry ? "resend.retryMenu" : "resend.menu");

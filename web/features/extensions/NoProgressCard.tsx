@@ -7,11 +7,14 @@
 // shows; answers are taken in the order asked (an older read never undoes a save); a pick saves at once, one at a time.
 import { useEffect, useState } from "react";
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { MsgLine } from "../../ui/controls.tsx";
 import { Listbox } from "../../ui/listbox.tsx";
+import { bgQuietChoices } from "../../lib/background.ts";
+import { requestErrorText } from "../../lib/core.ts";
+import { stallChoices } from "../../lib/subagents-board.ts";
 
 type T = ReturnType<typeof useT>;
 type Msg = { key: string; err: ApiError } | null;
@@ -68,7 +71,6 @@ export function NoProgressCard() {
     if (!Number.isSafeInteger(n) || n === quiet) return;
     void save("/api/background", { quietMinutes: n }, (r) => { if (Number.isSafeInteger(r?.quietMinutes)) setQuiet(r.quietMinutes); });
   };
-  const L = pageLib();
   const row = (key: string, label: string, hint: string, value: number | null, minutes: number[], pick: (n: number) => void) => (
     <div className="np-row" data-np={key}>
       <span className="np-label">{label}</span>
@@ -77,14 +79,14 @@ export function NoProgressCard() {
       <p className="field-hint np-hint">{hint}</p>
     </div>
   );
-  const line = msg ? { text: t(msg.key, { error: L.requestErrorText(msg.err.code || "", msg.err.message, msg.err.params) }), kind: "error" } : null;
+  const line = msg ? { text: t(msg.key, { error: requestErrorText(msg.err.code || "", msg.err.message, msg.err.params) }), kind: "error" } : null;
   return (
     <section id="np-card" className="card st-card se-card np-card" aria-labelledby="np-title">
       <h3 id="np-title" className="card-title">{t("np.title")}</h3>
       <p className="field-hint np-lede">{t("np.lede")}</p>
       <div id="np-rows" className="np-rows">
-        {row("sb-stall", t("np.agents"), t("np.agentsHint"), stall, stall === null ? [] : L.stallChoices(stall), saveStall)}
-        {row("bg-quiet", t("np.bg"), t("np.bgHint"), quiet, quiet === null ? [] : L.bgQuietChoices(quiet), saveQuiet)}
+        {row("sb-stall", t("np.agents"), t("np.agentsHint"), stall, stall === null ? [] : stallChoices(stall), saveStall)}
+        {row("bg-quiet", t("np.bg"), t("np.bgHint"), quiet, quiet === null ? [] : bgQuietChoices(quiet), saveQuiet)}
       </div>
       <MsgLine id="np-msg" msg={line} base="pv-meta np-msg" />
     </section>

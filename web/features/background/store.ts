@@ -7,6 +7,8 @@ import { api } from "../../core/api.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { page } from "../../core/page-ref.ts";
+import { bgBound, bgCountsApply, bgCountsOf, bgMerge } from "../../lib/background.ts";
+import { requestErrorText } from "../../lib/core.ts";
 
 export type Task = { id: string; sessionId?: string; command?: string; status?: string; pid?: number; startedAt?: number; [k: string]: unknown };
 export type Buf = { from: number; to: number; text: string; trimmed: boolean };
@@ -22,9 +24,8 @@ export const bg = createStore<BgData>(() => ({ counts: {}, session: null, info: 
 export const panel = createStore<BgPanel>(() => ({ ...sheetClosed(), view: "session", sid: null, tasks: [], all: [], selected: null, want: null, buf: null, loading: false, again: false, queue: [], follow: true, msg: "", draw: { n: 0, full: true } }));
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
-export const lib = (): any => (globalThis as any).PiaynLib ?? {};
 export const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
-export const errText = (err: unknown) => { const e = err as ApiError; return lib().requestErrorText(e?.code, e?.message, e?.params); };
+export const errText = (err: unknown) => { const e = err as ApiError; return requestErrorText(e?.code, e?.message, e?.params); };
 const cur = () => page.currentSession() || "";
 
 /** The running tasks of the open session (its state's count, else the list's). */
@@ -37,7 +38,7 @@ export function bgFromState(state: { background?: { running?: number; tasks?: Ta
   const b = state && state.background;
   const session = b && Array.isArray(b.tasks) ? (b as BgData["session"]) : null;
   const c = cur();
-  bg.setState((d) => ({ session, counts: c ? lib().bgCountsApply(d.counts, { id: c, running: session ? session.running || 0 : 0 }) : d.counts }));
+  bg.setState((d) => ({ session, counts: c ? bgCountsApply(d.counts, { id: c, running: session ? session.running || 0 : 0 }) : d.counts }));
   const p = panel.getState();
   if (p.open && p.sid === c && p.view === "session") panel.setState({ tasks: session ? session.tasks : [] });
 }
@@ -68,10 +69,10 @@ const heard = new Map<string, { n: number; d: unknown }>();
 function countsTaken(r: { running?: unknown }, ask: number, h: number): Record<string, number> | null {
   if (ask < taken) return null;
   taken = ask;
-  let next = lib().bgCountsOf(r.running);
-  for (const { n, d } of heard.values()) if (n > h) next = lib().bgCountsApply(next, d);
+  let next = bgCountsOf(r.running);
+  for (const { n, d } of heard.values()) if (n > h) next = bgCountsApply(next, d);
   const s = bg.getState().session, c = cur();
-  if (c && s) next = lib().bgCountsApply(next, { id: c, running: s.running || 0 });
+  if (c && s) next = bgCountsApply(next, { id: c, running: s.running || 0 });
   return next;
 }
 function countsChanged(next: Record<string, number>): void {
@@ -84,7 +85,7 @@ export function onBgEvent(ev: { data: unknown }): void {
   let d: { id?: unknown; running?: unknown };
   try { d = JSON.parse(String(ev.data)); } catch { return; }
   if (d && typeof d.id === "string") heard.set(d.id, { n: ++heardN, d });
-  const before = bg.getState().counts, next = lib().bgCountsApply(before, d);
+  const before = bg.getState().counts, next = bgCountsApply(before, d);
   if (next === before || (next[d.id as string] || 0) === (before[d.id as string] || 0)) return;
   bg.setState({ counts: next });
   page.renderSessions();
@@ -137,9 +138,9 @@ export async function bgLoadOutput(fromEnd?: boolean): Promise<void> {
     const q = panel.getState();
     if (!q.open || q.sid !== sid || q.selected !== id) return;
     if (from !== undefined && q.buf && r.from === q.buf.to) {
-      const m = lib().bgMerge(q.buf, { from: r.from, to: r.to, text: r.text });
+      const m = bgMerge(q.buf, { from: r.from, to: r.to, text: r.text });
       if (m) panel.setState({ buf: m, draw: { n: q.draw.n + 1, full: !!m.cut } });
-    } else panel.setState({ buf: lib().bgBound({ from: r.from, to: r.to, text: r.text || "", trimmed: r.from > 0 }), draw: { n: q.draw.n + 1, full: true } });
+    } else panel.setState({ buf: bgBound({ from: r.from, to: r.to, text: r.text || "", trimmed: r.from > 0 }), draw: { n: q.draw.n + 1, full: true } });
     // its view (status, bytes) from the answer
     if (r.task) panel.setState((x) => ({ tasks: x.tasks.map((k) => (k.id === id ? r.task! : k)) }));
     const queue = panel.getState().queue;
@@ -155,7 +156,7 @@ export async function bgLoadOutput(fromEnd?: boolean): Promise<void> {
 function bgPiece(piece: unknown): void {
   const p = panel.getState();
   if (!p.open || !p.buf) return;
-  const m = lib().bgMerge(p.buf, piece);
+  const m = bgMerge(p.buf, piece);
   if (!m) { void bgLoadOutput(true); return; }
   if (m.add || m.cut) panel.setState({ buf: m, draw: { n: p.draw.n + 1, full: !!m.cut } });
   else panel.setState({ buf: m });

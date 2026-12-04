@@ -14,7 +14,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, type KeyboardEvent as RKey, type MouseEvent as RMouse } from "react";
 import { api } from "../../core/api.ts";
 import { useDomIsland } from "../../core/dom-island.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { tabStops } from "../../core/host-modal.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
@@ -24,6 +24,8 @@ import { openViewer } from "../viewer/store.ts";
 import { filesPhone } from "./FilesHost.tsx";
 import { closeFiles, files } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { CHANGE_STATUS, markedText, prepareFiles, projectLabel, requestErrorText, suggestFiles } from "../../lib/core.ts";
+import { readOpenFolders, readTreeMarks, treeMarksNotes, treeParents, treeRows, treeStatusUrl, treeUrl, treeWanted, writeOpenFolders } from "../../lib/files.ts";
 
 const FT_FOUND_MAX = 50;
 const FT_LIST_RECHECK_MS = 5000;
@@ -51,12 +53,12 @@ let focusSeen = 0;
 const coarse = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 function ftState(sid: string): Ft {
-  return { sid, folders: new Map(), open: pageLib().readOpenFolders(storage(), sid), query: "", list: null, listVersion: null, listAt: 0, listLoading: false, listFailed: false, found: [], focus: null, reveal: null, treeBusy: 0, marks: null, marksAt: 0, marksBusy: false, marksAgain: false };
+  return { sid, folders: new Map(), open: readOpenFolders(storage(), sid), query: "", list: null, listVersion: null, listAt: 0, listLoading: false, listFailed: false, found: [], focus: null, reveal: null, treeBusy: 0, marks: null, marksAt: 0, marksBusy: false, marksAgain: false };
 }
 
 /** A match's name and parent, their hits marked (lib markedText: text as text). */
 function Marked({ cls, text, hits }: { cls: string; text: string; hits: unknown }) {
-  const ref = useDomIsland<HTMLSpanElement>(() => [pageLib().markedText(document, text, hits)], [text, hits]);
+  const ref = useDomIsland<HTMLSpanElement>(() => [markedText(document, text, hits)], [text, hits]);
   return <span ref={ref} className={cls} />;
 }
 
@@ -73,7 +75,6 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
   /** The tree had the focus when the draw was asked for (its row may be gone after it: the focus goes to the kept one). */
   const treeHad = useRef(false);
   const live = (st: Ft) => ftRef.current === st && files.getState().open;
-  const L = pageLib();
 
   function draw(): void {
     treeHad.current = !!treeRef.current?.contains(document.activeElement);
@@ -85,7 +86,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
   function load(st: Ft): void {
     if (!live(st)) return;
     if (!st.marksAt && !st.marksBusy) void marks(st);
-    for (const p of L.treeWanted(st.folders, st.open) as string[]) { if (st.treeBusy >= FT_TREE_PARALLEL) break; void list(st, p); }
+    for (const p of treeWanted(st.folders, st.open) as string[]) { if (st.treeBusy >= FT_TREE_PARALLEL) break; void list(st, p); }
   }
   async function list(st: Ft, path: string): Promise<void> {
     // (a refresh or the Hidden switch asks again meanwhile: only the newest answer for the folder is kept; a folder asked
@@ -96,7 +97,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     const stale = () => !live(st) || st.folders.get(path) !== mark;
     st.treeBusy++;
     let r: any, err: unknown;
-    try { r = await api(L.treeUrl(st.sid, path, ftAll)); } catch (e) { err = e; } finally { st.treeBusy--; }
+    try { r = await api(treeUrl(st.sid, path, ftAll)); } catch (e) { err = e; } finally { st.treeBusy--; }
     if (stale()) { load(st); return; } // (its slot is free again: the next waiting folder)
     if (!err) st.folders.set(path, { entries: Array.isArray(r.entries) ? r.entries : [], truncated: !!r.truncated, hidden: Number(r.hidden) || 0, git: !!r.git });
     else {
@@ -106,9 +107,9 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
       if (path && ["no_such_file", "not_a_folder", "outside_project"].includes(e.code ?? "")) {
         st.folders.delete(path);
         st.open.delete(path);
-        L.writeOpenFolders(storage(), st.sid, st.open);
+        writeOpenFolders(storage(), st.sid, st.open);
       } else if (mark.entries) st.folders.set(path, { entries: mark.entries, truncated: mark.truncated, hidden: mark.hidden, git: mark.git }); // (a reload that failed: as it was)
-      else st.folders.set(path, { error: () => L.requestErrorText(e.code, e.message, e.params) });
+      else st.folders.set(path, { error: () => requestErrorText(e.code, e.message, e.params) });
     }
     draw();
     load(st);
@@ -120,7 +121,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     st.marksBusy = true;
     st.marksAgain = false;
     let m = st.marks;
-    try { m = L.readTreeMarks(await api(L.treeStatusUrl(st.sid))); } catch {} // (a failure: the marks it had)
+    try { m = readTreeMarks(await api(treeStatusUrl(st.sid))); } catch {} // (a failure: the marks it had)
     st.marksBusy = false;
     if (!live(st)) return;
     st.marks = m;
@@ -148,7 +149,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
   }
   function toggle(path: string, open: boolean): void {
     if (open) ft.open.add(path); else ft.open.delete(path);
-    L.writeOpenFolders(storage(), ft.sid, ft.open);
+    writeOpenFolders(storage(), ft.sid, ft.open);
     draw();
     load(ft);
   }
@@ -163,7 +164,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     st.listLoading = true;
     const since = st.listVersion ? `?since=${encodeURIComponent(st.listVersion)}` : "";
     api(`/api/sessions/${encodeURIComponent(st.sid)}/files${since}`).then((r: any) => {
-      if (!r.same) { st.list = L.prepareFiles(Array.isArray(r.files) ? r.files : []); st.listVersion = r.version || null; }
+      if (!r.same) { st.list = prepareFiles(Array.isArray(r.files) ? r.files : []); st.listVersion = r.version || null; }
       st.listFailed = false;
     }, () => { st.listFailed = !st.list; }).finally(() => {
       st.listLoading = false;
@@ -177,8 +178,8 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     if (!it) return;
     if (!it.dir) { openViewer(it.path); return; }
     const path = it.path.replace(/\/+$/, "");
-    for (const p of [...(L.treeParents(path) as string[]), path]) ft.open.add(p);
-    L.writeOpenFolders(storage(), ft.sid, ft.open);
+    for (const p of [...(treeParents(path) as string[]), path]) ft.open.add(p);
+    writeOpenFolders(storage(), ft.sid, ft.open);
     ft.reveal = path;
     if (qRef.current) qRef.current.value = "";
     query("");
@@ -186,7 +187,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
   }
   /** A tree row clicked (or Enter / Space on it): a folder opens or closes, a file (or a link) opens in the viewer. */
   function activate(path: string): void {
-    const r = (L.treeRows(ft.folders, ft.open) as any[]).find((x) => x.kind === "entry" && x.path === path);
+    const r = (treeRows(ft.folders, ft.open) as any[]).find((x) => x.kind === "entry" && x.path === path);
     if (!r || r.masked) return;
     ft.focus = path;
     if (r.dir) toggle(path, !r.open);
@@ -242,12 +243,12 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
   });
 
   // ---- what shows
-  const rows = L.treeRows(ft.folders, ft.open) as any[];
+  const rows = treeRows(ft.folders, ft.open) as any[];
   const entries = rows.filter((r) => r.kind === "entry");
   if (ft.reveal && entries.some((r) => r.path === ft.reveal)) ft.focus = ft.reveal;
   if (!entries.some((r) => r.path === ft.focus)) ft.focus = entries.length ? entries[0].path : null;
   const on = !!ft.query;
-  ft.found = on && ft.list ? (L.suggestFiles(ft.list, ft.query, FT_FOUND_MAX) as Hit[]) : [];
+  ft.found = on && ft.list ? (suggestFiles(ft.list, ft.query, FT_FOUND_MAX) as Hit[]) : [];
   let meta = "";
   if (on) meta = !ft.list ? t(ft.listFailed ? "files.listFailed" : "files.listing") : ft.found.length ? t("files.found", { count: ft.found.length }) : t("files.noMatch");
   else {
@@ -255,7 +256,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     if (top && top.entries && top.hidden && !ftAll) meta = t(top.git ? "files.hiddenGit" : "files.hidden", { count: top.hidden });
   }
   // deleted files, and changes left unmarked past the server's cap: a line that opens the Changes view (it lists them)
-  const notes = on ? [] : (L.treeMarksNotes(ft.marks) as [string, Record<string, unknown>][]);
+  const notes = on ? [] : (treeMarksNotes(ft.marks) as [string, Record<string, unknown>][]);
   const project = page.projectById(page.currentProjectId() ?? "");
 
   // after a draw: a revealed folder takes the focus; a focused row that went: the kept one
@@ -318,8 +319,8 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
     <>
       <div className="ft-head">
         <Icon name="folder" cls="ft-icon" />
-        <h2 className="ft-title" id="ft-title"><span className="ft-label">{t("files.title")}</span><span className="ft-sub">{project ? L.projectLabel(project) : ""}</span></h2>
-        {btn("ft-fold", "shrink", "files.fold", () => { ft.open.clear(); L.writeOpenFolders(storage(), ft.sid, ft.open); draw(); })}
+        <h2 className="ft-title" id="ft-title"><span className="ft-label">{t("files.title")}</span><span className="ft-sub">{project ? projectLabel(project) : ""}</span></h2>
+        {btn("ft-fold", "shrink", "files.fold", () => { ft.open.clear(); writeOpenFolders(storage(), ft.sid, ft.open); draw(); })}
         {btn("ft-refresh", "rotate-ccw", "files.refresh", refresh)}
         {btn("ft-close", "x", "files.close", () => closeFiles(true), closeRef)}
       </div>
@@ -349,7 +350,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
           // its change, as the Changes view marks it (a nested repository is a folder with one); a folder holding one: a dot
           const st = ft.marks && ft.marks.files.get(r.path);
           const dot = !st && r.dir && ft.marks && ft.marks.dirs.has(r.path);
-          const stTitle = st ? t(L.CHANGE_STATUS[st]) : "";
+          const stTitle = st ? t(CHANGE_STATUS[st]) : "";
           return (
             <button key={r.path} type="button" className={`ft-row ${r.dir ? "dir" : "file"}${r.ignored ? " ignored" : ""}${st ? " changed" : ""}`} role="treeitem" aria-level={r.depth + 1}
               data-path={r.path} data-depth={depth} aria-expanded={r.dir && !r.masked ? r.open : undefined} aria-disabled={r.masked ? true : undefined}

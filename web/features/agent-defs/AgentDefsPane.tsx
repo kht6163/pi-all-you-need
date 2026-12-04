@@ -6,7 +6,6 @@
 // replace, the instructions, the file as it will be written) with its bar Delete / Cancel / Save. The two pickers are
 // the shared listbox (web/ui/listbox.tsx). Text only.
 import { useEffect, useRef, type ReactNode } from "react";
-import { pageLib } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
@@ -14,6 +13,8 @@ import { useStore } from "../../core/store.ts";
 import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
 import { Listbox } from "../../ui/listbox.tsx";
 import { agClose, agDelete, agFileText, agFetch, agLevels, agModelLabel, agOpen, agSave, agStore, draft, pickScope, setFileOpen, setScope, TAB, type Draft } from "./store.ts";
+import { agentChips, agentDraftProblem } from "../../lib/agent-defs.ts";
+import { displayPath, projectLabel, thinkingLabel } from "../../lib/core.ts";
 
 type T = ReturnType<typeof useT>;
 type Opt = { value?: string; label?: string; hint?: string; icon?: string; sep?: boolean; caption?: string };
@@ -37,9 +38,9 @@ const CHIP_ICON: Record<string, string> = { model: "box", "model-parent": "box",
 function Chips({ d, t }: { d: any; t: T }) {
   return (
     <div className="ag-chips">
-      {pageLib().agentChips(d).map(([kind, key, params]: [string, string, any], i: number) => {
+      {agentChips(d).map(([kind, key, params]: [string, string, any], i: number) => {
         const ic = kind === "use" ? (d.use.length === 2 ? "users" : "sparkle") : CHIP_ICON[kind];
-        const text = kind === "model" ? agModelLabel(params.model) : kind === "thinking" ? t(key, { level: pageLib().thinkingLabel(params.level) }) : t(key, params);
+        const text = kind === "model" ? agModelLabel(params.model) : kind === "thinking" ? t(key, { level: thinkingLabel(params.level) }) : t(key, params);
         return <span key={i} className={`ag-chip ag-chip-${kind}`} title={kind === "model" ? params.model : undefined}>{ic ? <Icon name={ic} /> : null}<span>{text}</span></span>;
       })}
     </div>
@@ -71,10 +72,9 @@ function List({ t }: { t: T }) {
   const s = useStore(agStore, (x) => x);
   const scope = s.scope || "global", data = s.data, busy = s.busy;
   const projects = (page.projects() ?? []) as { id: string; path?: string }[];
-  const L = pageLib();
   const options: Opt[] = [{ value: "", label: t("agents.scope.global"), hint: t("agents.scope.globalHint"), icon: "globe" }];
   if (projects.length) options.push({ sep: true }, { caption: t("agents.scope.projects") });
-  for (const p of projects) options.push({ value: p.id, label: L.projectLabel(p), hint: p.path ? L.displayPath(p.path) : "", icon: "folder" });
+  for (const p of projects) options.push({ value: p.id, label: projectLabel(p), hint: p.path ? displayPath(p.path) : "", icon: "folder" });
   const shadows = new Set<string>(data ? data.inherited.map((d: any) => d.name) : []);
   return (
     <>
@@ -118,9 +118,9 @@ const USES = ["subagent", "team"], LOCKS = ["model", "thinking", "toolset", "ins
 function Editor({ t }: { t: T }) {
   const s = useStore(agStore, (x) => x);
   const locale = useLocale();
-  const e = s.edit!, d = e.d, busy = s.busy, data = s.data, L = pageLib();
+  const e = s.edit!, d = e.d, busy = s.busy, data = s.data;
   const where = data ? data.where : "";
-  const problem: string | null = L.agentDraftProblem(d);
+  const problem: string | null = agentDraftProblem(d);
   const allowed = s.allowed || [];
   const keys = [...allowed];
   if (d.model && !keys.includes(d.model)) keys.push(d.model);
@@ -153,7 +153,7 @@ function Editor({ t }: { t: T }) {
           </Field>
         </div>
         <Field label={t("agents.thinking")} hint={t("agents.thinkingHint")}>
-          <UiSeg uiKey="ag-thinking" cls="ag-think" label={t("agents.thinking")} choices={[["", t("agents.sameAsParent")], ...levels.map((l) => [l, L.thinkingLabel(l)] as [string, string])]} value={levels.includes(d.thinking) ? d.thinking : ""} onPick={(v) => set({ thinking: v })} disabled={busy} />
+          <UiSeg uiKey="ag-thinking" cls="ag-think" label={t("agents.thinking")} choices={[["", t("agents.sameAsParent")], ...levels.map((l) => [l, thinkingLabel(l)] as [string, string])]} value={levels.includes(d.thinking) ? d.thinking : ""} onPick={(v) => set({ thinking: v })} disabled={busy} />
         </Field>
         <div className="ag-grid2">
           <Field label={t("agents.uses")}><div className="ag-checks">{USES.map((u) => <UiCheck key={u} uiKey={`ag-use:${u}`} label={t(`agents.use.${u}`)} checked={d.use.includes(u)} onChange={(on) => set({ use: toggle(d.use, USES, u, on) })} disabled={busy} />)}</div></Field>

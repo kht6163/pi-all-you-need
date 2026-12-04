@@ -6,13 +6,13 @@
 // and reports (pipLinkify, .pip-ref). A code block's fold and Copy in an answer are handled by the log's click
 // (rowsClick: the main log's delegate on #log never sees these). Server strings go in as text only.
 import { useLayoutEffect, useRef, useState } from "react";
-import { pageLib } from "../core/globals.ts";
 import { useLocale, useT } from "../core/i18n.ts";
 import { fillMarkdown } from "../features/rich/markdown.ts";
 import { Icon } from "./controls.tsx";
 import { page } from "../core/page-ref.ts";
+import { atBottom, fullTime, icon, msgTime, setFold, uploadUrl } from "../lib/core.ts";
+import { pipRefs, pipToolKey } from "../lib/pip.ts";
 
-const L = () => pageLib();
 
 /** A row of lib pipRows / peekRows (its shape by kind). */
 export type Row = { kind: string; key: string; [k: string]: any };
@@ -22,7 +22,7 @@ export function TimeNode({ at }: { at: unknown }) {
   useLocale();
   const d = new Date((at as number) || NaN);
   if (!Number.isFinite(d.getTime())) return null; // (toISOString throws on an out-of-range time)
-  return <time className="msg-time" dateTime={d.toISOString()} title={L().fullTime(at)}>{L().msgTime(at)}</time>;
+  return <time className="msg-time" dateTime={d.toISOString()} title={fullTime(at)}>{msgTime(at)}</time>;
 }
 
 /** A link to session `id` (its main view; the panel's own class, never the log's delegated ones). */
@@ -41,7 +41,7 @@ export function pipLinkify(node: Node): void {
   for (const c of [...node.childNodes]) {
     if (c.nodeType === 1) { if (!/^(A|CODE|PRE)$/.test((c as Element).tagName)) pipLinkify(c); continue; }
     if (c.nodeType !== 3 || !c.nodeValue?.includes("#")) continue;
-    const parts = L().pipRefs(c.nodeValue) as (string | { id: string; label?: string })[];
+    const parts = pipRefs(c.nodeValue) as (string | { id: string; label?: string })[];
     if (!parts.some((p) => typeof p !== "string")) continue;
     const frag = document.createDocumentFragment();
     for (const p of parts) {
@@ -95,7 +95,7 @@ function Thumb({ url, name }: { url: string; name: string }) {
 }
 function Thumbs({ images, sid }: { images?: { name: string; display: string }[]; sid?: string }) {
   if (!images || !images.length || !sid) return null;
-  const list = images.map((im) => [im, L().uploadUrl(sid, im.name)] as const).filter(([, url]) => url);
+  const list = images.map((im) => [im, uploadUrl(sid, im.name)] as const).filter((x): x is readonly [{ name: string; display: string }, string] => !!x[1]);
   if (!list.length) return null;
   return <div className="pip-thumbs">{list.map(([im, url], i) => <Thumb key={`${i}:${url}`} url={url} name={im.display} />)}</div>;
 }
@@ -135,7 +135,7 @@ export function PipRow({ row, sid }: { row: Row; sid?: string }) {
   if (k === "user") return <div className={row.queued ? "pip-msg pip-user queued" : "pip-msg pip-user"} data-kind={k}><UserBody row={row} sid={sid} /></div>;
   if (k === "answer") return <PipAnswer row={row} />;
   if (k === "steps") {
-    const key = L().pipToolKey(row.name), parts = [t("pip.steps", { count: row.count })];
+    const key = pipToolKey(row.name), parts = [t("pip.steps", { count: row.count })];
     if (row.name) parts.push(key ? t(key) : row.name);
     if (row.failed) parts.push(t("pip.stepsFailed", { count: row.failed }));
     return <div className={row.running ? "pip-steps running" : "pip-steps"} data-kind={k}><Icon name={row.running ? "loader" : "wrench"} /><span>{parts.join(" · ")}</span></div>;
@@ -236,7 +236,7 @@ export const rowKey = (r: Row): string => `${r.kind}:${r.key}`;
  */
 export function useStick(ref: { current: HTMLElement | null }, deps: unknown[]): void {
   const n = ref.current;
-  const stick = !n || L().atBottom(n.scrollHeight, n.scrollTop, n.clientHeight);
+  const stick = !n || atBottom(n.scrollHeight, n.scrollTop, n.clientHeight);
   const want = useRef(stick);
   want.current = stick;
   useLayoutEffect(() => {
@@ -251,7 +251,7 @@ async function codeCopy(b: HTMLElement): Promise<void> {
   if (!w) return;
   const ok = !!(await page.copyText(typeof w.__code === "string" ? w.__code : w.querySelector("pre code")?.textContent ?? ""));
   const label = b.querySelector("span");
-  const ic = (name: string) => L().icon(document, name);
+  const ic = (name: string) => icon(document, name);
   const t = (globalThis as any).PiaynI18n?.t ?? ((k: string) => k);
   if (!label) return;
   b.replaceChildren(ic(ok ? "check" : "alert"), label);
@@ -271,7 +271,7 @@ export function rowsClick(e: Event, suggest?: (text: string) => void): boolean {
   const sug = at.closest<HTMLElement>(".pip-suggest");
   if (sug && suggest) { suggest(sug.dataset.text || ""); return true; }
   const fold = at.closest(".cb-fold");
-  if (fold) { const w = fold.closest<HTMLElement>(".codeblock"); if (w) L().setFold(w, w.dataset.fold !== "open", true); return true; }
+  if (fold) { const w = fold.closest<HTMLElement>(".codeblock"); if (w) setFold(w, w.dataset.fold !== "open", true); return true; }
   const copy = at.closest<HTMLElement>(".cb-copy");
   if (copy) { void codeCopy(copy); return true; }
   return false;

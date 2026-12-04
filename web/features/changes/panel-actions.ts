@@ -2,14 +2,15 @@
 // Refresh and the filter — the panel's lazy chunk (./ChangesPanel.tsx); the store, the badge's count and the list's load
 // stay ./store.ts's (first chunk).
 import { api } from "../../core/api.ts";
-import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { openViewer } from "../viewer/store.ts";
 import { changes, FILTER_KEY, loadChanges, type ChangeRow, type Focus } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { changeRows, changesUrl, requestErrorText } from "../../lib/core.ts";
 
 const cur = () => page.currentSession() ?? "";
-const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: pageLib().requestErrorText(e.code, e.message, e.params) }); };
+const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: requestErrorText(e.code, e.message, e.params) }); };
 const focusNext = (to: Focus["to"]): Focus => ({ n: changes.getState().focus.n + 1, to });
 
 /** One file's diff: a row of the list (noChange rows open the file viewer instead). */
@@ -21,7 +22,7 @@ export async function openChangeFile(row: ChangeRow): Promise<void> {
   changes.setState({ file: row, diff: null, diffError: null, msg: null, focus: focusNext("body") });
   const live = () => { const x = changes.getState(); return x.open && x.seq === seq && x.file === row; };
   try {
-    const d = (await api(pageLib().changesUrl(s.sid, row.path))) as { diff: string; truncated?: boolean };
+    const d = (await api(changesUrl(s.sid, row.path))) as { diff: string; truncated?: boolean };
     if (!live()) return;
     changes.setState({ diff: d });
   } catch (err) {
@@ -67,7 +68,7 @@ export function refreshChanges(): void {
   void loadChanges().then(() => {
     const x = changes.getState();
     if (!x.open || x.file) return;
-    const again = (pageLib().changeRows(x.data, false) as ChangeRow[]).find((r) => r.path === row.path && !r.noChange);
+    const again = (changeRows(x.data, false) as ChangeRow[]).find((r) => r.path === row.path && !r.noChange);
     if (again) void openChangeFile(again);
   });
 }
