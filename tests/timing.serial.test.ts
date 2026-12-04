@@ -408,25 +408,31 @@ describe("Stage 5.0c (exact known values by one regular expression, src/mask.ts)
 
 
 describe("Stage 5.3l (an asset's first gzip, src/static.ts loadStatic)", () => {
-  test("the first gzip request of app.js does no gzip on the calling thread: its CPU is well under a gzip of the same bytes", async () => {
+  // (Stage 8.7k) An asset of a size the test picks (4 MiB of this checkout's own TypeScript, as a web build file), not
+  // app.js: app.js shrank to 137 KB in wave 8.7 (gone in 8.8), its level-9 gzip 3-5 ms, and the request path's own CPU
+  // (Request, headers, the stream; a scheduler tick) once reached 1.0 ms of a 1.0 ms bound under load. A gzip of 4 MiB is
+  // some 100 ms, so the bound is tens of ms while the request path stays near 0; served as before when the gzip is made
+  // on the calling thread (Bun.gzipSync in gzipBody: served = a gzip).
+  test("an asset's first gzip request does no gzip on the calling thread: its CPU is well under a gzip of the same bytes", async () => {
     const { join } = await import("node:path");
+    const { readdirSync } = await import("node:fs");
     const { gunzipSync } = await import("node:zlib");
-    const { loadStatic } = await import("../src/static.ts");
+    const { loadStatic, webUrl } = await import("../src/static.ts");
     const { ROOT } = await import("./helpers/env.ts");
-    const serve = loadStatic(join(ROOT, "public"));
-    const page = await serve(new Request("http://x/"), "/")!.text();
-    const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(page)![0];
-    const raw = new Uint8Array(await serve(new Request(`http://x${url}`), url)!.arrayBuffer());
-    // what a gzip of it costs this thread (level 9, as served): the bound's measure, not a fixed number of ms
-    let t = cpuNow();
-    Bun.gzipSync(raw, { level: 9 });
-    const gzipCpu = cpuNow() - t;
+    const SIZE = 4 << 20;
+    const src = readdirSync(join(ROOT, "src")).filter((f) => f.endsWith(".ts")).sort().map((f) => readFileSync(join(ROOT, "src", f), "utf8")).join("\n");
+    const raw = new TextEncoder().encode(src.repeat(Math.ceil(SIZE / src.length)).slice(0, SIZE));
+    const serve = loadStatic(join(ROOT, "public"), { web: { hash: "t", files: [{ name: "big.js", body: raw }], main: "big.js", preload: [], css: [] } });
+    const url = webUrl("big.js");
+    // what a gzip of it costs this thread (level 9, as served; the least of three): the bound's measure, not a fixed number of ms
+    let gzipCpu = Infinity, t = 0;
+    for (let k = 0; k < 3; k++) { t = cpuNow(); Bun.gzipSync(raw, { level: 9 }); gzipCpu = Math.min(gzipCpu, cpuNow() - t); }
     // the request path: the answer comes at once; its body is made elsewhere (zlib's thread pool) and read after
     t = cpuNow();
     const r = serve(new Request(`http://x${url}`, { headers: { "accept-encoding": "gzip" } }), url)!;
     const served = cpuNow() - t;
     expect(gunzipSync(new Uint8Array(await r.arrayBuffer())).length).toBe(raw.length);
-    console.log(`5.3l: app.js ${raw.length} bytes, a level-9 gzip ${gzipCpu.toFixed(1)} ms of this thread's CPU, the first gzip request ${served.toFixed(1)} ms`);
+    console.log(`5.3l: an asset of ${raw.length} bytes, a level-9 gzip ${gzipCpu.toFixed(1)} ms of this thread's CPU, the first gzip request ${served.toFixed(1)} ms`);
     expect(served).toBeLessThan(gzipCpu / 3);
   }, 30000);
 });
