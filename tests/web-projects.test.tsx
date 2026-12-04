@@ -111,7 +111,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     page.hooks.get("headMenu 30")!(menu, proj());
     expect(items.map((i) => [i.act, i.icon, i.labelClass ?? i.cls, i.text ?? i.label])).toEqual([["model", "sparkle", "hm-model", tt("project.model.current", { model: "Model A" })], ["delete", "trash", "danger", "project.delete"]]);
     // "Default model": this tab with that project's list open
-    await act(async () => { items[0].run(proj()); });
+    await act(async () => { items[0].run(proj()); await new Promise((r) => setTimeout(r, 0)); }); // (the store: the tab's lazy chunk since Stage 8.8g2)
     await waitFor(() => expect(!!q('.sp-row[data-project="p1"] .sp-models')).toBe(true));
     expect(page.log.filter((x) => x[0] === "openSettings" || x[0] === "loadModels")).toEqual([["openSettings", "projects"], ["loadModels"]]);
     await waitFor(() => expect((document.activeElement as HTMLInputElement).name).toBe("sp-model"));
@@ -263,7 +263,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
   test("the folder picker's \"add\": said in the tab's line, the lists again", async () => {
     await show();
     calls = [];
-    await act(async () => { P.projectAdded("p2", proj({ id: "p2", name: "Beta" })); });
+    await act(async () => { P.projectAdded("p2", proj({ id: "p2", name: "Beta" })); await new Promise((r) => setTimeout(r, 0)); });
     await flush();
     expect([q("#sp-msg")!.textContent, calls.map((c) => c.path), page.log.some((x) => x[0] === "renderSessions")]).toEqual([tt("settings.projects.added", { name: "Beta" }), ["/api/projects?counts=1"], true]);
   });

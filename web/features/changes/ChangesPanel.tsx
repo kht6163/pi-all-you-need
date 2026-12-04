@@ -11,7 +11,8 @@ import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openViewer } from "../viewer/store.ts";
-import { backToChangeList, changes, closeChanges, openChangeFile, refreshChanges, revertChange, setChangesFilter, type ChangeRow, type ChangesState } from "./store.ts";
+import { openChangeFile, refreshChanges, revertChange, setChangesFilter } from "./panel-actions.ts";
+import { backToChangeList, changes, closeChanges, type ChangeRow, type ChangesState } from "./store.ts";
 
 const cur = () => (legacy() as { currentSession?: () => string }).currentSession?.() ?? "";
 

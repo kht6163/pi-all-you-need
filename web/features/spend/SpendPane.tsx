@@ -11,7 +11,8 @@ import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { openExtension } from "../extensions/shared.ts";
 import { Btn, Cost, fmtTok, L, LimitField, LimitLines, Row, Tok, Totals, type T } from "./parts.tsx";
-import { editing, loadSpend, pickSpend, postSpendSettings, refreshPrices, setDailyLimit, setPricesOn, spendStore, TAB, usage } from "./store.ts";
+import { editing, spendStore, TAB, usage } from "./store.ts";
+import { loadSpend, pickSpend, postSpendSettings, refreshPrices, setDailyLimit, setPricesOn } from "./tab.ts";
 
 const RANGE_KEYS: Record<string, string> = { 1: "spend.range.today", 7: "spend.range.week", 30: "spend.range.month", 0: "spend.range.all" };
 const GROUP_KEYS: Record<string, string> = { model: "spend.by.model", session: "spend.by.session", project: "spend.by.project" };

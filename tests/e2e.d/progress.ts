@@ -122,7 +122,7 @@ export default [
       expect(await postFromPage(page, `/api/sessions/${sid}/plan`, { on: true })).toBe(200);
       await submit(page, "STUB_PLAN");
       const ROW = `document.getElementById("plan-goal")`;
-      await page.until(`!__piayn.busy && !__piayn.sending && !document.getElementById("plan-approve").hidden && !${ROW}.hidden`, "the plan ready, the goal row");
+      await page.until(`!__piayn.busy && !__piayn.sending && document.getElementById("plan-approve")?.hidden === false && !${ROW}.hidden`, "the plan ready, the goal row");
       expect(await page.eval<string>(`${ROW}.querySelector(".ui-input-field").value`)).toBe("true");
       await page.eval(`${ROW}.querySelector(".ui-check-input").click()`);
       await page.eval(`document.getElementById("plan-approve").click()`);

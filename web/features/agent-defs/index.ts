@@ -8,7 +8,7 @@ import { legacy } from "../../core/globals.ts";
 import { onForget } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { agMentionItems, agMentionsClear, agMentionsForget } from "./mentions.ts";
-import { agStore, reload } from "./store.ts";
+import { agStore, reload } from "./state.ts";
 
 if (legacy().on) {
   hook("mentionItems", 100, agMentionItems);

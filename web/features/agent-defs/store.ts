@@ -2,36 +2,16 @@
 // scope picker chooses (global, or a project's .piayn/agents with the global ones below), the list or one definition's
 // editor; GET / PUT / DELETE /api/agents (src/features/agent-defs.ts). `event: agents` calls reload() (./index.ts); a
 // save or a delete here clears the composer's @ lists (./mentions.ts).
-import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { agMentionsClear } from "./mentions.ts";
+import { agStore, agentsInitial, TAB, type AgentsState, type Draft } from "./state.ts";
 
-export const TAB = "agent-defs";
+// (Stage 8.8g2, D432) the tab's lazy chunk: the store itself is ./state.ts's (first chunk)
+export { agStore, agentsInitial, TAB, type AgentsState, type Draft, type Edit } from "./state.ts";
 const SCOPE_KEY = "piayn.agents.scope";
-
-export type Draft = { name: string; description: string; model: string; thinking: string; toolset: string; use: string[]; lock: string[]; instructions: string };
-export type Edit = { was: string; d: Draft; msg: (() => string) | null; fresh: boolean; fileOpen: boolean };
-export type AgentsState = {
-  /** "global" or a project id (null: not chosen yet; e2e: __piayn.agScope). */
-  scope: string | null;
-  /** agentDefsView of the last answer (null: none yet). */
-  data: any;
-  loadFailed: boolean;
-  edit: Edit | null;
-  busy: boolean;
-  msg: { fn: () => string; kind: string } | null;
-  /** The owner's allowed models (GET /api/settings/subagent-models), null before the first load. */
-  allowed: string[] | null;
-  /** data-ui-key of the control to focus once drawn. */
-  focus: string | null;
-  /** Bumped when app.js's model rows came (the editor's levels and labels follow). */
-  models: number;
-};
-export const agentsInitial = (): AgentsState => ({ scope: null, data: null, loadFailed: false, edit: null, busy: false, msg: null, allowed: null, focus: null, models: 0 });
-export const agStore = createStore<AgentsState>(() => agentsInitial());
 
 let seq = 0;
 /** Test only. */

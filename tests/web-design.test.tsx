@@ -317,6 +317,7 @@ describe("design mode (web/features/design)", () => {
     const a = card();
     const item = { name: "archify", archify: { status: "pass", type: "workflow", artifact: "/h/data/archify/5/flow-x/flow-x.html", gates: { validate: "pass", deliver: "pass", check: "pass", "browser-check": "skipped" } } };
     await act(async () => { dz.setState({ on: false }); hookOf("toolCard", 48)(a.n, item, a.body); });
+    await waitFor(() => { if (!a.body.querySelector(".arc-call .arc-status")) throw new Error("not drawn"); }); // (a lazy part since Stage 8.8g2)
     const box = a.body.querySelector(".arc-call") as HTMLElement;
     expect([box.dataset.state, box.querySelector(".arc-status")!.textContent, [...box.querySelectorAll(".arc-gate")].map((x) => `${x.textContent}:${(x as HTMLElement).dataset.result}`), !!box.querySelector(".arc-note"), !!box.querySelector(".arc-preview"), !!box.querySelector(".arc-design")])
       .toEqual(["pass", tt("archify.card.ready", { type: "workflow" }), ["validate:pass", "deliver:pass", "check:pass", "browser-check:skipped"], true, true, false]);
@@ -329,6 +330,7 @@ describe("design mode (web/features/design)", () => {
     serve();
     const d = card();
     await act(async () => { hookOf("toolCard", 51)(d.n, { name: "design", design: { action: "save", design: "h-landing", name: "landing", version: 2, check: { status: "fail", errors: 1, blocked: 0, overflow: 2 } } }, d.body); });
+    await waitFor(() => { if (!d.body.querySelector(".dsg-call .dsg-status")) throw new Error("not drawn"); });
     const dbox = d.body.querySelector(".dsg-call") as HTMLElement;
     expect([dbox.dataset.state, dbox.querySelector(".dsg-status")!.textContent, dbox.querySelector(".dsg-name")!.textContent, !!dbox.querySelector(".dsg-issues")])
       .toEqual(["fail", `${tt("design.card.saved", { n: 2 })} · ${tt("design.card.fail")}`, "landing", true]);

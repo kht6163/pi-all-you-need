@@ -19,7 +19,7 @@ export default [
       const sid = await freshSession(ctx, ctx.srv);
       const { page } = ctx;
       await submit(page, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "workflow-e2e", candidate: readFileSync(EXAMPLE, "utf8") })}`);
-      await page.until(`document.querySelector("#col details.tool .arc-call")`, "the archify card", 60000);
+      await page.until(`document.querySelector("#col details.tool .arc-call .arc-status")`, "the archify card (drawn: a lazy part, Stage 8.8g2)", 60000);
       const want = await tr(page, "archify.card.ready", { type: "workflow" });
       expect(await page.eval(`(() => { const b = document.querySelector("#col details.tool .arc-call"); return [b.dataset.state, b.querySelector(".arc-status").textContent, [...b.querySelectorAll(".arc-gate")].map((g) => g.textContent + ":" + g.dataset.result).slice(0, 3)]; })()`))
         .toEqual(["pass", want, ["validate:pass", "deliver:pass", "check:pass"]]);

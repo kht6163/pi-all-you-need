@@ -19,7 +19,7 @@ export default [
       expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
       try {
         await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", html: PAGE })}`);
-        await page.until(`document.querySelector("#col details.tool .dsg-call")`, "the design card", 60000);
+        await page.until(`document.querySelector("#col details.tool .dsg-call .dsg-open")`, "the design card (drawn: a lazy part, Stage 8.8g2)", 60000);
         const pass = !!chromeDir();
         const want = `${await tr(page, "design.card.saved", { n: 1 })} · ${await tr(page, pass ? "design.card.pass" : "design.card.skipped")}`;
         expect(await page.eval(`(() => { const b = document.querySelector("#col details.tool .dsg-call"); return [b.dataset.state, b.querySelector(".dsg-status").textContent, b.querySelector(".dsg-name").textContent, b.querySelector(".dsg-open").textContent]; })()`))

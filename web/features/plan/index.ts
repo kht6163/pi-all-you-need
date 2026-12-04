@@ -8,8 +8,12 @@ import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { editGoal, postGoal } from "./goal.ts";
-import { PlanBar, PlanChip } from "./Plan.tsx";
 import { planOn, setPlan } from "./store.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+
+// (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
+const PlanBar = lazyPart(() => import("./Plan.tsx").then((m) => m.PlanBar));
+const PlanChip = lazyPart(() => import("./Plan.tsx").then((m) => m.PlanChip));
 
 registerIsland("plan:chip", PlanChip);
 registerIsland("plan:bar", PlanBar);

@@ -10,7 +10,10 @@ import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { ProgCall, ProgMark } from "./Parts.tsx";
 import { onProgressActivity, progState, progUi } from "./store.ts";
-import { WorkChip } from "./WorkChip.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
+
+// (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
+const WorkChip = lazyPart(() => import("./WorkChip.tsx").then((m) => m.WorkChip));
 
 registerIsland("progress:chip", WorkChip);
 contribute("sessionRow", { order: 32, Component: ProgMark });

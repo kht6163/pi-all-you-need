@@ -40,6 +40,7 @@ export default [
     run: async (ctx) => {
       const { page } = ctx;
       await freshSession(ctx);
+      await page.until(`document.getElementById("progress-chip-prog") && document.getElementById("goal-chip-text")`, "the work chip drawn (a lazy part, Stage 8.8g2)");
       try {
         for (const [width, min] of [[390, 120], [320, 72]] as const) {
           await viewport(page, { width, height: 844, deviceScaleFactor: 1, mobile: true });
