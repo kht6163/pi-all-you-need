@@ -12,7 +12,7 @@
 // them). A test makes its own with createAttachments.
 import type { StoreApi } from "zustand/vanilla";
 import type { AttView, ComposerState, SessionState } from "./stores";
-import { attachedBack, readAttached, writeAttached } from "../lib/core-drafts.ts";
+import { attachedBack, readAttached, writeAttached } from "../lib/core-composer.ts";
 import { RETRYABLE, formatBytes, pasteName, requestErrorText, uploadErrorText } from "../lib/core-errors.ts";
 /** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
 const LIB: Record<string, any> = { RETRYABLE, attachedBack, formatBytes, pasteName, readAttached, requestErrorText, uploadErrorText, writeAttached };

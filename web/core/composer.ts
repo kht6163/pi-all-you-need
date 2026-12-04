@@ -8,7 +8,7 @@
 // 8.7b-c, the provider's gate, the new session) and the page's attachments (web/core/attachments.ts). A test makes its own with createComposer.
 import type { StoreApi } from "zustand/vanilla";
 import type { ComposerState, SessionState } from "./stores";
-import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-drafts.ts";
+import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
 /** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */

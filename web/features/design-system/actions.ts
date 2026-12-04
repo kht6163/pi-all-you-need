@@ -10,9 +10,8 @@ import { t } from "../../core/i18n.ts";
 import { bump, canvas, dss, dssLoad, memOf, newEdit, setSysState, stateOf, type Edit, type Plan, type Resync } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
+import { designEditAdd, designEditCount, designEditList, designEditName, designEditNameTaken, designEditOp, designEditOps, designEditPlan, designEditPreview, designEditPut, designEditRebase, designEditRevert, designEditUndo, designEditUsers, designEditValueOf, designEditCss, designEditJoin, designEditKey, designEditParts, designEditValue, designSystemModes } from "../../lib/design-system.ts";
 import { designListUrl } from "../../lib/design.ts";
-import { designEditCss, designEditJoin, designEditKey, designEditParts, designEditValue, designSystemModes } from "../../lib/design-system.ts";
-import { designEditAdd, designEditCount, designEditList, designEditName, designEditNameTaken, designEditOp, designEditOps, designEditPlan, designEditPreview, designEditPut, designEditRebase, designEditRevert, designEditUndo, designEditUsers, designEditValueOf } from "../../lib/design-system-ops.ts";
 
 /** A failed request's words (the design area's: too large has its own). */
 export function errText(err: unknown): string {

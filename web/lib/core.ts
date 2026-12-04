@@ -1,9 +1,9 @@
 // piayn UI helpers without page side effects (served before app.js as web/lib's build; unit-tested under bun with a tiny
 // fake DOM). Nothing here ever parses HTML: every node is built with createElement/createTextNode.
 // (Stage 8.8c, D433) Every helper is a top-level declaration and a named export, so a caller that imports it alone lets
-// the bundler leave the rest out. (Stage 8.9a, D437) The helpers are in web/lib/core-<topic>.ts by topic (each at most
-// 600 lines, tests/line-cap.test.ts), the first screen's apart from the panes' (core-pane-*.ts: a chunk takes a module
-// whole): import a name from the module that has it. This module keeps what they all share: the lib's window (root),
+// the bundler leave the rest out. (Stage 8.9a, D437) The helpers are in web/lib/core-<topic>.ts by topic (names used
+// together), the first screen's apart from what only panes use (core-pane*.ts: a chunk takes a module whole): import a
+// name from the module that has it. This module keeps what they all share: the lib's window (root),
 // the export object (api) and the i18n lookup (t). install(root) (called by web/lib/index.ts, tests only, before the
 // other modules') sets root and root.PiaynLib; each core-*.ts's install then puts its names on it, as a feature's
 // does. A new helper goes into the core-*.ts of its topic (or a module of its own, web/lib/<feature>.ts; see

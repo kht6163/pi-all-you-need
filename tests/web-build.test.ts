@@ -33,20 +33,21 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * raw in the main chunk: every feature's helpers; its pane-only helpers in core-*.ts as X-first.ts did for 17 modules: done in 8.9a),
  * react-dom (about 65 gzip, stays), the first screen's features (transcript about 24 raw, sidebar 19, composer 13,
  * model-chip 11, ctx 10, background 9), the eager stores of ssh, background and design (as 8.8w3 did MCP's and Running's).
- * Stage 8.9a (D437, wave 8.9 K9): core.ts by topic into core-*.ts (at most 600 lines each), the panes' share in
- * core-pane-*.ts out of the first chunk: core's raw in the first JS 91.2 -> 82.7 KB (the first screen uses most of it:
- * the transcript's Markdown, highlighting and tool cards, the sidebar, the composer), the first screen 334.2 -> 331.4,
- * the first JS 264.5 -> 261.9; both budgets ceil + 5 again.
+ * Stage 8.9a (D437, wave 8.9 K9): core.ts by topic (names used together) into core-*.ts, what only panes use in
+ * core-pane.ts / core-pane-providers.ts out of the first chunk: core's raw in the first JS 91.2 -> 83.8 KB (the first
+ * screen uses most of it: the transcript's Markdown, highlighting and tool cards, the sidebar, the composer), the first
+ * screen 334.2 -> 331.7,
+ * the first JS 264.5 -> 262.2; both budgets ceil + 5 again.
  */
 export const FIRST_SCREEN_KB = 337;
 /**
  * The web build's own first-screen JS (entry + its static chunks), gzip KB. 8.8 interim budget (wave-8.8 decision 1):
  * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry
  * (177.9 -> 309.7) while the first screen went down (385.2 -> 384.1); wave 8.8's L2b (web/lib by named import, tree
- * shaken) brings it down. Stage 8.8x (wave 8.8's end): 264.5 measured, so ceil + 5; Stage 8.9a: 261.9, ceil + 5 again;
+ * shaken) brings it down. Stage 8.8x (wave 8.8's end): 264.5 measured, so ceil + 5; Stage 8.9a: 262.2, ceil + 5 again;
  * the goal 200 is WEB_FIRST_GOAL_KB (not reached: the road in FIRST_SCREEN_KB's note).
  */
-export const WEB_FIRST_KB = 267;
+export const WEB_FIRST_KB = 268;
 /** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 40, page) the first screen's goal, gzip KB. */
 export const FIRST_SCREEN_GOAL_KB = 280;
 /** (wave 8.8) the goal of the web build's own first JS, gzip KB: a goal, not asserted (the test prints how far). */
@@ -585,11 +586,10 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     const lib = readdirSync(join(ROOT, "web", "lib")).filter((n) => n.endsWith("-first.ts")).map((n) => n.slice(0, -"-first.ts".length));
     expect(lib.length).toBeGreaterThan(15);
     for (const m of lib) expect([m, inFirst(join(ROOT, "web/lib", `${m}-first.ts`)), inFirst(join(ROOT, "web/lib", `${m}.ts`))]).toEqual([m, true, false]);
-    // (Stage 8.9a, D437) web/lib/core.ts's helpers by topic: core-pane-*.ts (what only panes and lazy chunks use) stays
-    // out of the first chunk, as do the parts of lazy modules split for the line cap (mcp-edit.ts, design-system-ops.ts);
-    // a first-screen module that needs one of their names moves it to the topic's first-screen core-*.ts
-    const panes = readdirSync(join(ROOT, "web", "lib")).filter((n) => /^core-pane-[\w-]+\.ts$/.test(n) || n === "mcp-edit.ts" || n === "design-system-ops.ts");
-    expect(panes.length).toBeGreaterThan(5);
+    // (Stage 8.9a, D437) web/lib/core.ts's helpers by topic: core-pane*.ts (what only panes and lazy chunks use) stays
+    // out of the first chunk; a first-screen module that needs one of their names moves it to the topic's core-*.ts
+    const panes = readdirSync(join(ROOT, "web", "lib")).filter((n) => /^core-pane(-[\w-]+)?\.ts$/.test(n));
+    expect(panes.length).toBeGreaterThan(1);
     for (const n of panes) expect([n, inFirst(join(ROOT, "web/lib", n))]).toEqual([n, false]);
     expect(inFirst(join(ROOT, "web/lib/core-ui.ts"))).toBe(true);
   });

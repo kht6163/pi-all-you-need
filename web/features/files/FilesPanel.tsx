@@ -26,7 +26,7 @@ import { closeFiles, files } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { prepareFiles, suggestFiles } from "../../lib/core-composer.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { markedText } from "../../lib/core-pane-files.ts";
+import { markedText } from "../../lib/core-pane.ts";
 import { CHANGE_STATUS } from "../../lib/core-paths.ts";
 import { projectLabel } from "../../lib/core-sessions.ts";
 import { readOpenFolders, readTreeMarks, treeMarksNotes, treeParents, treeRows, treeStatusUrl, treeUrl, treeWanted, writeOpenFolders } from "../../lib/files.ts";

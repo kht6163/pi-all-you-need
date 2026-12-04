@@ -13,12 +13,13 @@ A module is one `install(root)` that adds to the object; a new one is one import
 `core.ts` (Stage 8.8c, D433; 8.9a, D437) holds what every helper shares: the module's `root` (the page; read at
 call time only), the export object `api`, the i18n lookup `t` / `I18N` and `lateLib`. Its `install(root)` sets that
 root and `root.PiaynLib = api`, nothing else. Core's helpers (each name of PiaynLib also a named export) are in
-`core-<topic>.ts` by topic (Stage 8.9a: every source file at most 600 lines, `tests/line-cap.test.ts`): the first
-screen's in `core-tools` (tool cards, groups), `core-highlight`, `core-markdown`, `core-sessions` (list, projects,
-titles, row status), `core-errors` (uploads, `REQUEST_ERRORS`, `registerErrors`), `core-models` (model rows, settings
-routes), `core-paths`, `core-composer` (mentions, `COMMANDS`), `core-drafts`, `core-ui` (find, `layerStack`, hook
-registries, shortcuts); what only panes and lazy chunks use in `core-pane-*.ts` (`tests/web-build.test.ts` D432 fails
-when one is in the first chunk: a chunk takes a module whole). Import a helper from the module that has it; no module
+`core-<topic>.ts` by topic (Stage 8.9a: names used together in one module, and the first screen's share apart from
+what only panes use): the first screen's in `core-tools` (tool cards, groups), `core-highlight`, `core-markdown`,
+`core-paths` (paths in text, Changes rows), `core-sessions` (list, projects, titles, row status), `core-errors` (uploads,
+`REQUEST_ERRORS`, `registerErrors`), `core-models` (model rows, settings routes), `core-composer` (mentions, `COMMANDS`,
+plan / goal / schedule, drafts, pastes), `core-ui` (find, `layerStack`, hook registries, shortcuts); what only panes and
+lazy chunks use in `core-pane.ts` and `core-pane-providers.ts` (`tests/web-build.test.ts` D432 fails when one is in the
+first chunk: a chunk takes a module whole). Import a helper from the module that has it; no module
 re-exports another's. Each core-*.ts has an install like a feature's (below). The registries' own entries
 (`registerCommand` for plan / until / schedule, `registerErrors`) stay at the top level of their registry's module
 (`core-composer`, `core-errors`), so they fill in the order they did.

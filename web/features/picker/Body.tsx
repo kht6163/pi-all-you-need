@@ -14,7 +14,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { hiddenShown, newFolderPath, pickerAt, pickerGo, pickerMkdir, pickerOpenTarget, pickerSelect, pickerTarget, pkRecent, setHiddenShown } from "./actions.ts";
 import { closePicker, pk } from "./store.ts";
 import { stepIndex } from "../../lib/core-models.ts";
-import { displayPath, pathCrumbs } from "../../lib/core-pane-files.ts";
+import { displayPath, pathCrumbs } from "../../lib/core-pane.ts";
 import { typeAhead } from "../../lib/core-pane-providers.ts";
 import { projectColor, projectLabel } from "../../lib/core-sessions.ts";
 

@@ -10,7 +10,7 @@ import { page } from "../../core/page-ref.ts";
 import { useT, type t as T } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { displayPath } from "../../lib/core-pane-files.ts";
+import { displayPath } from "../../lib/core-pane.ts";
 import { projectLabel } from "../../lib/core-sessions.ts";
 
 export type LspServer = {

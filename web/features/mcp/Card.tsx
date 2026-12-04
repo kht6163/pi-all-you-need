@@ -11,8 +11,7 @@ import * as A from "./actions.ts";
 import { Btn, Field, hostInstalls, Pill, scopeText, transportText } from "./parts.tsx";
 import { get, loadLog, redraw, scopeNow, type McpState } from "./store.ts";
 import { fullTime } from "../../lib/core-sessions.ts";
-import { MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPending, mcpClip, mcpEffectiveText, mcpErrorText, mcpInstallLine, mcpSecretsLine, mcpStatus, mcpToolPattern, mcpToolPlain, mcpVisible, mcpWhere } from "../../lib/mcp.ts";
-import { mcpNeedsReapproval } from "../../lib/mcp-edit.ts";
+import { mcpNeedsReapproval, MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPending, mcpClip, mcpEffectiveText, mcpErrorText, mcpInstallLine, mcpSecretsLine, mcpStatus, mcpToolPattern, mcpToolPlain, mcpVisible, mcpWhere } from "../../lib/mcp.ts";
 
 const enc = encodeURIComponent;
 const on = (v: boolean) => [[true, t("mcp.on")], [false, t("mcp.offWord")]] as [boolean, string][];

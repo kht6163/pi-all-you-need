@@ -19,7 +19,7 @@ import { Card, GlobalRow, ReadRow } from "./Card.tsx";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { Btn } from "./parts.tsx";
 import { hostName, isHost, load, mcpStore, projectOf, projects, scopeNow, set, setScope, type McpState } from "./store.ts";
-import { displayPath } from "../../lib/core-pane-files.ts";
+import { displayPath } from "../../lib/core-pane.ts";
 import { projectLabel, projectPlace } from "../../lib/core-sessions.ts";
 
 /** The views and scopes as listbox options: global, the SSH hosts (while the ssh switch is on), the projects (local first, then the remote ones). */

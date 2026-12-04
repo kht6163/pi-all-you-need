@@ -13,7 +13,7 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { PeekRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
 import { drafts, peekClose, peekGo, peekStore, setText } from "./store.ts";
-import { rememberSent } from "../../lib/core-drafts.ts";
+import { rememberSent } from "../../lib/core-composer.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { sessionTitle } from "../../lib/core-sessions.ts";
 import { peekRows, plainClick } from "../../lib/peek.ts";

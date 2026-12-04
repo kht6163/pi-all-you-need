@@ -18,7 +18,7 @@ import { closeViewer, openViewer, toggleSource, viewer, type FileView } from "./
 import { formatBytes, requestErrorText } from "../../lib/core-errors.ts";
 import { appendSegs } from "../../lib/core-highlight.ts";
 import { renderMarkdown } from "../../lib/core-markdown.ts";
-import { dirOf, fromBase, highlightFile, isMarkdown, viewerLang } from "../../lib/core-pane-files.ts";
+import { dirOf, fromBase, highlightFile, isMarkdown, viewerLang } from "../../lib/core-pane.ts";
 import { splitLine, viewUrl } from "../../lib/core-paths.ts";
 
 /** The access codes (Stage 4.7r / 4.7w, D230 / D233) the image and the frame show as text; other failures stay as they were. */
