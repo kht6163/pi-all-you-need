@@ -21,7 +21,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.2g) app.js's model list (GET /api/models) for Settings > Subagents & team: getters, read when asked
     loadModels: (force) => loadModels(force), get modelRows() { return modelRows; }, get modelsLoading() { return modelsLoading; },
     // (Stage 8.2j, D418) the sheets moved to React
-    overlay: App.overlay, itemType: App.itemType,
+    overlay: App.overlay,
     renderConfirm: () => bridgeCall("renderConfirm"), sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings: () => leaveSettings(),
     forgetSession: (id, render) => forgetSession(id, render), renderSessions: () => renderSessions(),
     refreshSessions: (pre) => refreshSessions(pre), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
@@ -40,7 +40,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.3k) the design canvas's System view: Ask Pi to scan's request
     putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
-    makeFoldCard: (item) => makeFoldCard(item), fillItem: (n, item) => fillItem(n, item), makeItem: (item, key, parent) => makeItem(item, key, parent), itemTypeKnown: (type) => App.itemTypes().includes(type), projectOfSession: (s) => projectOfSession(s),
+    projectOfSession: (s) => projectOfSession(s),
     knownSessions: () => knownSessions(), openSession: (id, title) => openSession(id, title),
     // (Stage 8.2k) scheduled messages
     command: App.command, sessionName: (id) => sessionName(id), lastState: () => lastState,

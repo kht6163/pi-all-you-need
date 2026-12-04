@@ -1,18 +1,16 @@
-// The vanilla log's React places (Stage 8.6a, D424): a log item type's view (web/core/item-views.ts registerItemView,
-// looked up by app.js makeItem / fillItem through PiaynBridge.itemView) and a host place in a vanilla node
-// (web/core/host-slot.tsx hostSlotDom: fillTool's toolCard, fillUser's userCard), on the vanilla hub's own registry (lib
-// hookRegistry, as app.js makes it) behind a stand-in PiaynBridge. app.js's own lines: tests/ui-item-types.test.ts,
-// tests/ui-memory-call.test.ts, tests/ui-pip.test.ts. Chrome: tests/e2e.d/workflow.ts (the first view, "workflow").
+// A host place in a vanilla node (Stage 8.6a, D424; web/core/host-slot.tsx hostSlotDom: a tool card's toolCard, a user
+// row's userCard), on the vanilla hub's own registry (lib hookRegistry, as app.js makes it) behind a stand-in PiaynBridge.
+// (The item views of the same stage, registerItemView in a vanilla row, went in Stage 8.8a: every log item type is a row
+// view — tests/web-transcript.test.tsx, web-workflows, web-teams.) app.js's own lines: tests/ui-memory-call.test.ts,
+// tests/ui-pip.test.ts.
 // Run: bun test tests/web-item-views.test.tsx
 import { describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act } = W;
-const IV = await import("../web/core/item-views.ts");
 const { hostSlotDom } = await import("../web/core/host-slot.tsx");
 const slots = await import("../web/core/slots.ts");
-const { stores } = await import("../web/core/store.ts");
 const B = await import("../web/core/bridge.ts");
 
 const g = globalThis as any;
@@ -21,40 +19,6 @@ function hub() {
   g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: { on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n) } };
   return App;
 }
-
-describe("item views (registerItemView)", () => {
-  test("the row's own class and data, then the view drawn in it before fill returns; a refill draws the new item in the same root", () => {
-    IV.resetItemViews();
-    const renders: string[] = [];
-    function View({ item, host, sid }: { item: { text: string }; host: HTMLElement; sid: string | null }) {
-      renders.push(item.text);
-      return <p className="v" data-host={host.tagName} data-sid={sid ?? ""}>{item.text}</p>;
-    }
-    IV.registerItemView<{ text: string; n: number }>("probe", View, { tag: "section", row: (n, item) => { n.className = "probe-row"; n.dataset.n = String(item.n); } });
-    act(() => { stores().session.setState({ sid: "7" }); });
-    const v = IV.vanillaItemView("probe")!;
-    expect(v.tag).toBe("section");
-    const n = document.createElement(v.tag);
-    document.body.append(n);
-    let p!: HTMLElement;
-    act(() => { v.fill(n, { text: "<b>one</b>", n: 1 }); p = n.querySelector("p.v") as HTMLElement; }); // (read inside: mountNow draws it at once, as reconcile reads the row)
-    expect([n.className, n.dataset.n, p.textContent, p.dataset.host, p.dataset.sid, n.querySelector("b")]).toEqual(["probe-row", "1", "<b>one</b>", "SECTION", "7", null]);
-    let again: Element | null = null;
-    act(() => { v.fill(n, { text: "two", n: 2 }); again = n.querySelector("p.v"); });
-    expect(again).toBe(p);
-    expect([n.dataset.n, n.querySelector("p.v") === p, p.textContent, renders]).toEqual(["2", true, "two", ["<b>one</b>", "two"]]);
-    act(() => { B.unmountAll(); n.remove(); stores().session.setState({ sid: null }); });
-  });
-
-  test("a type without a view: undefined (the vanilla type's); a type registered twice throws", () => {
-    IV.resetItemViews();
-    expect(IV.vanillaItemView("tool")).toBeUndefined();
-    IV.registerItemView("x", () => null);
-    expect(() => IV.registerItemView("x", () => null)).toThrow("item view x registered twice");
-    expect(IV.itemViewTypes()).toEqual(["x"]);
-    expect(IV.vanillaItemView("x")!.tag).toBe("div");
-  });
-});
 
 describe("a host place in a vanilla node (hostSlotDom)", () => {
   test("the hub's handlers and React's parts in one order (an equal number: the vanilla one first); each React part in its own span, kept across calls", () => {

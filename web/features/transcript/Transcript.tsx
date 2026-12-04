@@ -7,30 +7,20 @@
 // working row ("thinking live", what the agent does and for how long) goes before the queued bubbles (they wait for the
 // work it stands for: summarize puts queued items last); tool calls in a row fold under one group line (Stage 2.5h).
 import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { fillEarlierGap } from "./earlier.ts";
-import { KeyedRows, type Island, type Row } from "./rows.tsx";
+import { KeyedRows, type Row } from "./rows.tsx";
 import { transcriptStore } from "./store.ts";
-import { itemViewOf } from "../../core/item-views.ts";
 import { itemView, NoteView } from "./items.tsx";
 import { transcriptView } from "./views.ts";
 
-/** An item's React view: a basic type's (items.tsx), a registered one, or none (a DOM island). */
-const views = (item: any) => itemView(item) ?? (item ? transcriptView(item.type) ?? unknownView(item.type) : undefined);
-/** A type nobody registered (no vanilla App.itemType, no item view): one quiet line with its text, as a note. */
-function unknownView(type: string) {
-  const known = legacy().itemTypeKnown as ((t: string) => boolean) | undefined;
-  return !known || known(type) || itemViewOf(type) ? undefined : NoteView;
-}
+/** An item's React view: a basic type's (items.tsx), a feature's (registerTranscriptView), or — a type nobody
+ * registered — one quiet line with its text, as a note. */
+const views = (item: any) => itemView(item) ?? transcriptView(item.type) ?? NoteView;
 
 const L = () => pageLib();
-/** A vanilla item type's row (App.itemType through app.js's makeItem / fillItem). */
-const island: Island = {
-  make: (item, key, parent) => (legacy().makeItem as Island["make"])(item, key, parent),
-  fill: (n, item) => (legacy().fillItem as Island["fill"])(n, item),
-};
 const sign = (loc: string, items: any[], keys: string[]): Row[] => keys.map((key, i) => ({ key, item: items[i], sig: loc + JSON.stringify(items[i]) }));
 
 /** The open session's live rows (render's items: thinking open, the working row, the groups). */
@@ -111,8 +101,8 @@ function Transcript({ col }: { col: HTMLElement }): ReactNode {
     if (box) box.hidden = !more && !hist.count;
   });
   return createElement(Fragment, null,
-    createElement(KeyedRows, { container: col, rows, island, views }),
-    histEl ? createElement(KeyedRows, { container: histEl, rows: hist.rows, island, views }) : null);
+    createElement(KeyedRows, { container: col, rows, views }),
+    histEl ? createElement(KeyedRows, { container: histEl, rows: hist.rows, views }) : null);
 }
 
 /** The root in #col: one Transcript per open session. */

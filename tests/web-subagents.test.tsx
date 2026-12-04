@@ -57,8 +57,7 @@ const kid = (id: string, status: string, more: Record<string, unknown> = {}) => 
 let logRows: [string, any][] = [];
 let logRoot: ReturnType<typeof W.render> | null = null;
 function drawLog(): void {
-  const island = { make: () => document.createElement("div"), fill: () => {} };
-  const el = createElement(KeyedRows, { container: col, rows: logRows.map(([key, item]) => ({ key, item, sig: JSON.stringify(item) })), island, views: (it: any) => transcriptView(it.type) });
+  const el = createElement(KeyedRows, { container: col, rows: logRows.map(([key, item]) => ({ key, item, sig: JSON.stringify(item) })), views: (it: any) => transcriptView(it.type) });
   if (logRoot) logRoot.rerender(el); else logRoot = W.render(el, { container: document.createElement("div") });
 }
 /** A row of `item` added to the chat. */

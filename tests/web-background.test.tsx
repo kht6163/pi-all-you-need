@@ -181,9 +181,8 @@ describe("background tasks (React)", () => {
   test("the transcript card (a row view): a fold card, open (how it ended, how long, the output as text, Output and Copy), folded by hand kept by key; tasks that ended together: a box with the title line, the card names the entry", async () => {
     const col = document.createElement("div");
     document.body.append(col);
-    const island = { make: () => document.createElement("div"), fill: () => {} };
     const rows = (list: [string, any][]) => list.map(([key, item]) => ({ key, item: { type: "background", ...item }, sig: JSON.stringify(item) }));
-    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rows(list), island, views: (it: any) => transcriptView(it.type) });
+    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rows(list), views: (it: any) => transcriptView(it.type) });
     const first: [string, any][] = [["b1", { command: "make <b>", status: "exited", exitCode: 2, ms: 1500, output: "<i>end</i>", task: "t1", at: Date.now(), entryId: 7 }]];
     const r = W.render(draw(first), { container: document.createElement("div") });
     const one = col.firstElementChild as HTMLDetailsElement & { __item?: any };

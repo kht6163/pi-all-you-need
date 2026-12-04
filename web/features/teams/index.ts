@@ -1,21 +1,21 @@
 // Teams (Stage 8.6j; was app.d/teams.js, Stage 3.3g, D97; 3.4w, D113; adapted from pi-pocket (MIT)
 // web/linked-sessions.js and transcript.js): the team's own parts. The start cards, the area and a member's line under
-// the header are web/features/subagents' (linked sessions). Here: the team message item (./Team.tsx TeamMessage, an
-// item view), the paused bar (#tm-bar, made before #notice, drawn by TeamBar), Continue (teamResume, provided for the
+// the header are web/features/subagents' (linked sessions). Here: the team message item (./Team.tsx TeamMessageRow, a
+// log row view since Stage 8.8a), the paused bar (#tm-bar, made before #notice, drawn by TeamBar), Continue (teamResume, provided for the
 // subagents' list), the sidebar's marks (slot sessionRow 12) and a lead's delete confirmation (hook deleteConfirm 12,
 // ./marks.tsx). A member of the open session's team that no list holds brings the list again, once per id (state 192).
 import { hook, mountComponentNow, provide } from "../../core/bridge.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
-import { registerItemView } from "../../core/item-views.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { pageStores } from "../../core/stores.ts";
 import { deleteConfirm, TeamMark } from "./marks.tsx";
-import { TeamBar, TeamMessage, teamResume } from "./Team.tsx";
+import { registerTranscriptView } from "../transcript/views.ts";
+import { TeamBar, TeamMessageRow, teamResume } from "./Team.tsx";
 
 type Team = { members: { id: string; status: string }[]; lead?: { id: string; gone?: boolean } | null };
 
-registerItemView("team-message", TeamMessage, { row: (n) => { n.className = "tm-msg"; n.dataset.from = "team"; } });
+registerTranscriptView("team-message", TeamMessageRow);
 contribute("sessionRow", { order: 12, Component: TeamMark, id: "team" });
 provide("teamResume", (b?: HTMLButtonElement | null) => teamResume(b));
 

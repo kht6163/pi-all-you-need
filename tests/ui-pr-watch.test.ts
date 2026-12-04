@@ -10,7 +10,7 @@ import { isHost } from "../src/github.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, fnBody, itemTypeRegs, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, fnBody, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");

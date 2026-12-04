@@ -29,14 +29,13 @@ const legacy: Record<string, unknown> = {
 };
 g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy };
 
-const island = { make: () => document.createElement("div"), fill: () => {} };
 const views = (item: any) => itemView(item) ?? (item?.type === "mystery" ? NoteView : undefined);
 function draw(items: [string, any][]) {
   const col = document.createElement("div");
   document.body.append(col);
   const rows = (list: [string, any][]) => list.map(([key, item]) => ({ key, item, sig: `en${JSON.stringify(item)}` }));
-  const r = render(createElement(KeyedRows, { container: col, rows: rows(items), island, views }), { container: document.createElement("div") });
-  return { col, again: (list: [string, any][]) => act(() => { r.rerender(createElement(KeyedRows, { container: col, rows: rows(list), island, views })); }), done: () => { r.unmount(); col.remove(); } };
+  const r = render(createElement(KeyedRows, { container: col, rows: rows(items), views }), { container: document.createElement("div") });
+  return { col, again: (list: [string, any][]) => act(() => { r.rerender(createElement(KeyedRows, { container: col, rows: rows(list), views })); }), done: () => { r.unmount(); col.remove(); } };
 }
 const at = Date.UTC(2026, 0, 2, 3, 4);
 

@@ -122,11 +122,6 @@ const App = window.PiaynLib.hookRegistry([
   "quoteOffer",
   "quoteStrips"
 ]);
-// Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
-// spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
-// fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
-// <div>. A type nobody registered shows as a note line (its text), as before the registry.
-Object.assign(App, window.PiaynLib.itemTypeRegistry("note"));
 // The page's streams (Stage 8.5c, D423; web/core/sse.ts sseHub): the open session's (hub.openSession), the list's own
 // feed (hub.syncList: open while the app shows and no session stream is), the aux streams; each watched (Stage 6.0f: a
 // stream gone quiet made again), the session's resting while the tab is hidden a minute (Stage 5.7f2). Server-sent
@@ -537,7 +532,7 @@ function showLogin() { bridgeCall("showLogin"); }
 function showApp(pre) { return Promise.resolve(bridgeCall("showApp", pre)); }
 
 // ---- session list: title + relative time, grouped by day (today / yesterday / previous 7 days / older), filtered by the search box
-const { sessionTitle, rawTitle, rawTitleFromState, fullTime, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeTitle, isArchived } = window.PiaynLib;
+const { sessionTitle, rawTitle, rawTitleFromState, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeTitle, isArchived } = window.PiaynLib;
 // sessionList: the server's active sessions (GET /api/sessions); archivedList: its archived ones (?archived=1), loaded
 // only while the Archived view is shown (and kept afterwards as a cache for titles and the archived pill). (Stage 5.0b)
 // sessionMore / archivedMore: the server's word on whether each list stopped short (its scan cap or 200 rows; undefined
@@ -924,50 +919,10 @@ App.on("sessionClose", () => setView(true), 170);
 
 // #log is drawn by web/features/transcript (Stage 8.6d): keyed rows, only items whose content changed are drawn again, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-// No vanilla item type is left (shell: web/features/shell since Stage 8.7c); the registerItemView ones (workflow, team-message) are its
-// DOM islands until they move (makeItem / fillItem, lent to it; Stage 8.6l: these go once they are row views too).
-const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, liveLine, msgTime } = window.PiaynLib;
-// A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
-// without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
-function timeNode(at) {
-  const d = new Date(at || NaN);
-  if (!Number.isFinite(d.getTime())) return null; // (toISOString throws on an out-of-range time)
-  const n = el("time", "msg-time", msgTime(at));
-  n.dateTime = d.toISOString();
-  n.title = fullTime(at);
-  return n;
-}
-// (Stage 8.6a, D424) A log item type's React view (web/core/item-views.ts registerItemView): looked up before App.itemType's
-// (undefined: none, or no React bundle)
-const itemView = (type) => { const f = window.PiaynBridge.itemView; return typeof f === "function" ? f(type) : undefined; };
-// A log row (reconcile's make): its React view's node, its type's make, or a plain <div> filled by its type's fill
-// (App.itemType, Stage 3.0n).
-function makeItem(item, key, parent) {
-  const view = itemView(item.type);
-  if (view) { const n = el(view.tag); fillItem(n, item); return n; }
-  const type = App.itemTypeOf(item.type);
-  if (type.make) return type.make(item, key, parent);
-  const n = el("div");
-  fillItem(n, item);
-  return n;
-}
-// A card that folds (tool, thinking): a <details> whose own summary, toggled by the user (not a script call's error
-// row), keeps their choice (dataset.user).
-function makeFoldCard(item) {
-  const n = el("details");
-  n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
-  fillItem(n, item);
-  return n;
-}
+// Every item type is a React row view (Stage 8.8a: the DOM islands of makeItem / fillItem are gone).
+const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, liveLine } = window.PiaynLib;
 // (find opens a long message: React's user row, Stage 8.6e / 8.6l)
 function setUserFold(u, open) { bridgeCall("userFold", u.dataset.key, open ? u.__text : null); }
-function fillItem(n, item) {
-  // the stored entry it shows (find in session, Stage 2.5i: a match is placed by its entryId and type)
-  if (typeof item.entryId === "number" && !item.queued) { n.dataset.eid = String(item.entryId); n.dataset.itype = item.type; }
-  else if (n.dataset.eid !== undefined) { delete n.dataset.eid; delete n.dataset.itype; }
-  const view = itemView(item.type);
-  if (view) view.fill(n, item); else App.itemTypeOf(item.type).fill(n, item);
-}
 
 // An answer's Markdown (with its math and diagrams): web/features/rich (Stage 8.6k)
 

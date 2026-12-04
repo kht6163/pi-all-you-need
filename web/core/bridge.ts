@@ -25,7 +25,7 @@ export function mount<P extends object>(el: Element, name: string, props?: P): v
   mountComponent(el, C, props);
 }
 
-/** (Stage 8.6a, D424) Renders `C` into `el` (again: new props, the same root): an island without a name (item views, host parts). */
+/** (Stage 8.6a, D424) Renders `C` into `el` (again: new props, the same root): an island without a name (host parts, a feature's own node). */
 export function mountComponent<P extends object>(el: Element, C: ComponentType<P>, props?: P): void {
   let root = roots.get(el);
   if (!root) {

@@ -1,8 +1,9 @@
 // A workflow run's card in the chat (Stage 5.2k, D276; React since Stage 8.2j): web/features/workflows in happy-dom
-// with a fake api and a fake vanilla page (its hub, item types, notice, confirmDanger). Replaces tests/ui-workflows.test.ts's
+// with a fake api and a fake vanilla page (its hub, notice, confirmDanger); the card is the log's row view (KeyedRows). Replaces tests/ui-workflows.test.ts's
 // "app.d/workflows.js" test (the item type and the hooks by source, the texts). Chrome: tests/e2e.d/workflow.ts.
 // Run: bun test tests/web-workflows.test.tsx
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { createElement } from "react";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -17,7 +18,6 @@ g.PiaynLib ??= loadLib();
 const page = {
   hooks: [] as [string, number][],
   fns: new Map<string, (...a: any[]) => any>(),
-  types: new Map<string, { fill: (n: HTMLElement, item: any) => void }>(),
   notices: [] as string[],
   confirm: null as null | { o: any; answer: (yes: boolean) => void },
   current: "5",
@@ -26,7 +26,6 @@ g.PiaynBridge = {
   ready: Promise.resolve(), resolve() {},
   legacy: {
     on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
-    itemType: (type: string, spec: any) => page.types.set(type, spec),
     currentSession: () => page.current,
     notice: (msg: () => string) => page.notices.push(msg()),
     confirmDanger: (o: any) => new Promise<boolean>((r) => { page.confirm = { o, answer: r }; }),
@@ -36,32 +35,39 @@ afterAll(() => { delete g.PiaynBridge; });
 await act(async () => { await import("../web/features/workflows/index.ts"); });
 const { wf } = await import("../web/features/workflows/store.ts");
 const B = await import("../web/core/bridge.ts");
-const IV = await import("../web/core/item-views.ts");
+const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
+const { transcriptView, transcriptViewTypes } = await import("../web/features/transcript/views.ts");
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const node = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, state, wave: 1, dependsOn: [], attempt: 1, ...extra });
 const stateOf = (nodes: unknown[], extra: Record<string, unknown> = {}) => ({ workflows: [{ id: "wf1", name: "auth", status: "running", waves: { total: 2, current: 1 }, nodes, ...extra }] });
 const push = (state: unknown) => act(() => { page.fns.get("state")!(state); });
-/** A log row as the vanilla page makes it, filled through the item's view (app.js makeItem / fillItem, Stage 8.6a). */
-async function card(item = { type: "workflow", run: "wf1", name: "auth" }) {
-  const v = IV.vanillaItemView("workflow")!;
-  const n = document.createElement(v.tag);
-  document.body.append(n);
-  await act(async () => { v.fill(n, item); });
-  return n;
+/** The log's rows drawn so far (each test's go at its end). */
+const drawn: { col: HTMLElement; done: () => void }[] = [];
+afterEach(() => { act(() => { for (const d of drawn.splice(0)) d.done(); }); });
+/** A workflow item's row as the log draws it (KeyedRows: the row view's root is the node, a direct child of the list). */
+async function card(item = { type: "workflow", run: "wf1", name: "auth" }, entryId?: number) {
+  const col = document.createElement("div");
+  document.body.append(col);
+  const draw = (list: unknown[]) => createElement(KeyedRows, { container: col, rows: list.map((it, i) => ({ key: `w${i}`, item: it, sig: JSON.stringify(it) })), views: (it: any) => transcriptView(it.type) });
+  let r!: ReturnType<typeof W.render>;
+  await act(async () => { r = W.render(draw([entryId === undefined ? item : { ...item, entryId }]), { container: document.createElement("div") }); });
+  const d = { col, done: () => { r.unmount(); col.remove(); }, drop: () => act(() => { r.rerender(draw([])); }) };
+  drawn.push(d);
+  return Object.assign(col.firstElementChild as HTMLElement, { drop: d.drop });
 }
 const rows = (n: HTMLElement) => [...n.querySelectorAll(".wf-node")].map((r) => (r as HTMLElement).dataset.node);
 
 describe("the workflow card (React)", () => {
-  test("registered: item view workflow, hooks toolCard 63, state 183, sessionOpen 173, sessionClose 183; nothing for relocalize", () => {
-    expect([IV.itemViewTypes(), page.types.size]).toEqual([["workflow"], 0]);
+  test("registered: row view workflow, hooks toolCard 63, state 183, sessionOpen 173, sessionClose 183; nothing for relocalize", () => {
+    expect([transcriptViewTypes().includes("workflow"), transcriptViewTypes().includes("team-message")]).toEqual([true, false]);
     expect(page.hooks).toEqual([["toolCard", 63], ["state", 183], ["sessionOpen", 173], ["sessionClose", 183]]);
   });
 
   test("the head (title, status badge, counts) and the rows (at work first, then waiting, failed); a row's symbol, its word for screen readers, its line, Open, Retry", async () => {
     push(stateOf([node("c", "failed", { error: "the check broke", retryable: true, toolset: "read-only" }), node("b", "pending", { dependsOn: ["a"] }), node("a", "running", { startedAt: Date.now() - 61_000, sessionId: "12" })]));
-    const n = await card();
-    expect([n.className, n.dataset.run, n.dataset.status]).toEqual(["wf-card", "wf1", "running"]);
+    const n = await card(undefined, 7);
+    expect([n.className, n.dataset.key, n.parentElement!.firstElementChild === n, n.dataset.run, n.dataset.status, n.dataset.eid, n.dataset.itype]).toEqual(["wf-card", "w0", true, "wf1", "running", "7", "workflow"]);
     expect([n.querySelector(".wf-title")!.textContent, n.querySelector(".wf-badge")!.textContent, (n.querySelector(".wf-badge") as HTMLElement).dataset.status]).toEqual([tt("wf.card", { name: "auth" }), tt("wf.status.running"), "running"]);
     expect(n.querySelector(".wf-sum")!.textContent).toBe(`${tt("wf.wave", { current: 1, total: 2 })} · ${tt("wf.done", { done: 0, total: 3 })}, ${tt("wf.running", { count: 1 })}, ${tt("wf.failed", { count: 1 })}`);
     expect(rows(n)).toEqual(["a", "b", "c"]);
@@ -73,7 +79,6 @@ describe("the workflow card (React)", () => {
     const time = n.querySelector('.wf-node[data-node="a"] [data-since]') as HTMLElement;
     expect(time.textContent).toBe(g.PiaynLib.fmtElapsed(Date.now() - Number(time.dataset.since)));
     expect([...n.querySelectorAll(".wf-foot button")].map((b) => b.className)).toEqual(["chip-btn wf-retry-all", "chip-btn wf-cancel"]);
-    n.remove();
   });
 
   test("Retry posts the node, its button waits while it goes; a failure says so in the notice line", async () => {
@@ -89,7 +94,6 @@ describe("the workflow card (React)", () => {
     await act(async () => { (n.querySelector(".wf-retry-all") as HTMLElement).click(); });
     await waitFor(() => expect(page.notices.length).toBe(1));
     expect(page.notices[0]).toBe(tt("wf.retryFailedMsg", { error: g.PiaynLib.requestErrorText("no_such_workflow", "gone") }));
-    n.remove();
   });
 
   test("Cancel run asks first (how many at work); no keeps it, yes posts cancel", async () => {
@@ -103,7 +107,6 @@ describe("the workflow card (React)", () => {
     await act(async () => { (n.querySelector(".wf-cancel") as HTMLElement).click(); });
     await act(async () => { page.confirm!.answer(true); });
     await waitFor(() => expect(W.calls).toEqual(["/api/sessions/5/workflows/wf1/cancel"]));
-    n.remove();
   });
 
   test("an ended run folds to its failed rows; Show all brings the rest, Show less folds again; the status leaves the row with the run", async () => {
@@ -117,7 +120,6 @@ describe("the workflow card (React)", () => {
     expect(rows(n)).toEqual(["c"]);
     await act(async () => { page.fns.get("sessionOpen")!("6"); });
     expect([n.dataset.status, n.querySelector(".wf-nodes"), n.querySelector(".wf-title")!.textContent]).toEqual([undefined, null, tt("wf.card", { name: "auth" })]);
-    n.remove();
   });
 
   test("a language switch redraws the card's words (no relocalize handler); server strings are text, never markup", async () => {
@@ -129,18 +131,17 @@ describe("the workflow card (React)", () => {
       expect([n.querySelector(".wf-badge")!.textContent, n.querySelector(".wf-title")!.textContent, n.querySelector(".wf-line-why")!.textContent, n.querySelector("b, i")]).toEqual(["Cancelled", "Workflow <i>r</i>", "<b>x</b>", null]);
       act(() => { W.I18N.setLocale("ko", { persist: false }); });
       expect(n.querySelector(".wf-badge")!.textContent).toBe(withLocale("ko", () => tt("wf.status.cancelled")));
-      n.remove();
-    } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
+      } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
   });
 
-  test("a card whose row the page dropped ends (its island unmounted after the next mount)", async () => {
+  test("a card whose row the log dropped ends: its node goes, the store's next change draws nothing there", async () => {
     push(stateOf([node("a", "running", { startedAt: 1 })]));
     const n = await card();
-    n.remove();
-    const m = await card();
-    await act(async () => {});
-    expect([n.childNodes.length > 0, m.childNodes.length > 0]).toEqual([false, true]); // (n emptied by its unmount)
-    m.remove();
+    const col = n.parentElement!;
+    n.drop();
+    expect([n.isConnected, col.childElementCount]).toEqual([false, 0]);
+    push(stateOf([node("a", "completed")], { status: "completed" }));
+    expect([col.childElementCount, n.dataset.status]).toEqual([0, "running"]);
   });
 
   test("the guide call's tool card says what it is and hides its arguments; other calls are left alone", () => {

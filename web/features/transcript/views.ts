@@ -1,5 +1,6 @@
-// The log's React row views by item type (Stage 8.6d): a type with one is drawn as JSX (its element is the row node);
-// any other type is a DOM island drawn by its vanilla App.itemType (rows.tsx). Registered next to the view's code.
+// The log's React row views by item type (Stage 8.6d): a feature's type is drawn as JSX (its element is the row node),
+// registered next to the view's code; the basic types' are items.tsx's itemView, a type with none a note line (Stage
+// 8.8a: no vanilla item types or DOM islands left).
 import type { RowView } from "./rows.tsx";
 
 const views = new Map<string, RowView>();
@@ -10,7 +11,7 @@ export function registerTranscriptView(type: string, view: RowView): void {
   views.set(type, view);
 }
 
-/** The row view of `type` (undefined: a DOM island). */
+/** The row view of `type` (undefined: none registered). */
 export const transcriptView = (type: string): RowView | undefined => views.get(type);
 
 /** Every type with a row view (tests). */

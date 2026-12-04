@@ -71,14 +71,10 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   open calls `backStack.open("<key>", close)` and its close `backStack.close("<key>")` after the early return, as
   before. Its test checks the line with `overlayRegs` / `overlayNames` (`tests/helpers/source.ts`);
   `tests/ui-overlays.test.ts` pins today's occasions.
-- A new kind of log row (an `item.type` the server sends) is an item type (Stage 3.0n), not a branch in `makeItem` /
-  `fillItem`: define its `fill(n, item)` (fills the row and refills it when the item changes; set `n.className` and the
-  children yourself, as the row node is reused) and, when the row is not a plain `<div>`, a `make(item, key, parent)`
-  that builds it and fills it (`makeFoldCard` for a `<details>` card that keeps the user's toggle), then register it on
-  the line right after the fill function: `App.itemType("<type>", { make: makeX, fill: fillX });` (`make` optional;
-  one line at column 0). `fillItem` sets the entry marks (`data-eid`/`data-itype`) for every type first. A type
-  registered twice throws at load; a type nobody registered shows as a note line (`fillNote`: its text). Its test
-  checks the line with `itemTypeRegs` (`tests/helpers/source.ts`); `tests/ui-item-types.test.ts` pins today's types.
+- A new kind of log row (an `item.type` the server sends) is a React row view in its feature's folder (Stage 8.8a: the
+  vanilla item types — `App.itemType`, `makeItem` / `fillItem` — are gone): `registerTranscriptView("<type>", View)`
+  (`web/features/transcript/views.ts`); the view's root element is the row node (`rowRef`, `data-key`, the entry marks
+  `eidOf(item)`; `useRow` from `items.tsx`). A type nobody registered shows as a note line (its text).
 - A handler for a server-sent event (`event: <name>` on the app's streams) is a registration too (Stage 3.0r), not an
   `addEventListener` line where a stream opens: `App.onSse("<event>", (ev) => ..., { stream: "both", order: 60 });`
   (one line at column 0 next to the feature's code, both options written out). `stream` is `"session"` (an open
@@ -89,7 +85,7 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   (session). A new event needs only this line (in the feature's fragment) and the server's `notify(data, "<event>")`. Its
   test checks the line with `sseFns(appSource(), "session", "<event>")`; `tests/ui-sse.test.ts` pins today's handlers.
 - A panel that streams another session beside the open one (Stage 3.3d, D96: PiP, a preview) does not open its own
-  EventSource and never calls `render` / `fillItem` with that state: it declares its kind once, `App.auxStream("<kind>",
+  EventSource and never calls `render` with that state: it declares its kind once, `App.auxStream("<kind>",
   { state: (s, h) => ..., open, down, closed });` (one line at column 0), and opens with `App.openAux("<kind>", id)` ->
   handle (`h.close()` when the panel closes). At most 2 per tab (a third throws `code: "aux_full"`); `gone` / `logout`
   / the login form end it (`closed(h, why)`); hidden a minute, parked and reopened on show. Notes: `docs/aux-streams.md`.

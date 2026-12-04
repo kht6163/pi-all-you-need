@@ -183,15 +183,6 @@ export function hooks(src: string, hook: string): { fn: string; order: number }[
 /** The handlers' source texts of `hook`, as they run. */
 export const hookFns = (src: string, hook: string) => hooks(src, hook).map((h) => h.fn);
 
-/**
- * The top-level `App.itemType("<type>", { make: <fn>, fill: <name> });` registrations in app.js's served text (Stage
- * 3.0n log item types; make is optional), in source order: [{ type, make (its source text, or ""), fill (a function
- * name), line }]. One line at column 0 each (tests/ui-item-types.test.ts checks that every App.itemType( is one).
- */
-export const ITEM_TYPE_LINE = /^App\.itemType\("([\w-]+)", \{ (?:make: (.+?), )?fill: (\w+) \}\);(?: \/\/.*)?$/gm;
-export function itemTypeRegs(src: string): { type: string; make: string; fill: string; line: string }[] {
-  return [...src.matchAll(ITEM_TYPE_LINE)].map((m) => ({ type: m[1]!, make: m[2] ?? "", fill: m[3]!, line: m[0] }));
-}
 
 /**
  * The top-level `App.onSse("<event>", <fn>, { stream: "<session|list|both>", order: <n> });` registrations in app.js's

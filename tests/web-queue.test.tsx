@@ -124,17 +124,16 @@ describe("the held group", () => {
 
 // (Stage 8.6l) the log's queued user row (web/features/transcript items.tsx UserView) draws the part after its bubble
 describe("a queued message's row and part", () => {
-  const island = { make: () => document.createElement("div"), fill: () => {} };
   /** A queued user row as the log draws it: its bubble, then the part; again(item): the next state's. */
   function bubble(item: Record<string, unknown>) {
     const col = document.createElement("div");
     document.body.append(col);
     const rows = (it: Record<string, unknown>) => [{ key: `q:${it.id ?? "x"}`, item: { type: "user", ...it }, sig: JSON.stringify(it) }];
-    const r = render(<KeyedRows container={col} rows={rows(item)} island={island} views={itemView} />, { container: document.createElement("div") });
+    const r = render(<KeyedRows container={col} rows={rows(item)} views={itemView} />, { container: document.createElement("div") });
     const n = col.firstElementChild as HTMLElement;
     const bub = n.querySelector<HTMLElement>(":scope > .bubble")!;
     const q = (sel: string) => n.querySelector<HTMLElement>(sel);
-    return { n, bub, q, act: (k: string) => q(`.q-act[data-qkey="${k}"]`)!, again: (it: Record<string, unknown>) => act(() => { r.rerender(<KeyedRows container={col} rows={rows(it)} island={island} views={itemView} />); }) };
+    return { n, bub, q, act: (k: string) => q(`.q-act[data-qkey="${k}"]`)!, again: (it: Record<string, unknown>) => act(() => { r.rerender(<KeyedRows container={col} rows={rows(it)} views={itemView} />); }) };
   }
   test("the row: msg-user queued, its bubble, no time, Edit / Resend or entry marks; the part after the bubble; __text for ↑", () => {
     act(() => { stores().session.setState({ sid: "s1" }); });

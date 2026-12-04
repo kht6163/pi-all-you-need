@@ -10,7 +10,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 import { registerSecret } from "../src/mask.ts";
-import { appSource, cssSource, fnBody, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -101,8 +101,7 @@ describe("message times in the UI", () => {
   test("app.js: user bubbles and finished answers show a <time> (full time as tooltip); notes get it as their title", () => {
     const app = appSource();
     const css = cssSource();
-    const tn = fnBody(app, "timeNode");
-    for (const s of ['el("time", "msg-time", msgTime(at))', "n.dateTime = d.toISOString()", "n.title = fullTime(at)", "if (!Number.isFinite(d.getTime())) return null;"]) expect(tn).toContain(s);
+    expect(app).not.toContain("function timeNode("); // (Stage 8.8a: every row is React, MsgTime below)
     expect(itemsSource()).toContain(": queued ? null : <MsgTime at={item.at} />}"); // a queued input has no time yet (React since Stage 8.6l)
     // (Stage 8.6e) stored messages, notes and answers are React (web/features/transcript/items.tsx, tests/web-items.test.tsx):
     // a note's time as its title, an answer's only once finished; a new day relabels through the rows' signatures and a

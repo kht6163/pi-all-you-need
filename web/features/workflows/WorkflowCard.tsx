@@ -1,16 +1,17 @@
-// A workflow run's card in the parent's chat (Stage 5.2k, D276; React since Stage 8.2j): the log row (item
-// "workflow", made at the run's start) is the vanilla page's; its inside is this island. The head "Workflow <name> ·
+// A workflow run's card in the parent's chat (Stage 5.2k, D276; React since Stage 8.2j): the log row of item "workflow"
+// (made at the run's start; a row view since Stage 8.8a: div.wf-card with its run and status, was a vanilla island). The head "Workflow <name> ·
 // status · wave 2/4 · 3/8 done, 2 running, 1 failed", then its nodes in order (at work first; at most WF_ROWS, every one
 // at work beyond; "+N more" shows the rest; an ended run folds to its failed rows), each with its state's symbol and
 // word, its line (a working node's is the subagents' progress line), its retry mark, Open and, failed, Retry. Under it
 // Retry failed and Cancel run (asked first). Times tick each second (useNow) while a part shows one. Text only.
-import { useLayoutEffect } from "react";
 import { api } from "../../core/api.ts";
 import { legacy } from "../../core/globals.ts";
 import { t as tNow, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { eidOf, useRow } from "../transcript/items.tsx";
+import type { RowView } from "../transcript/rows.tsx";
 import { wf, wfAskOff, wfAskOn, wfToggleWhole, type WfNode, type WfRun } from "./store.ts";
 
 const lib = (): any => (globalThis as any).PiaynLib ?? {};
@@ -77,8 +78,10 @@ function NodeRow({ run, node, prog, asking }: { run: WfRun; node: WfNode; prog: 
   );
 }
 
-export function WorkflowCard({ host, item }: { host: HTMLElement; item: { run?: unknown; name?: string } }) {
+/** The log row of item "workflow" ({ run, name }): the run's card, drawn from the workflow store (not the item alone). */
+export const WorkflowCard: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
+  const [, cb] = useRow<HTMLDivElement>(rowRef, {});
   const id = String(item.run);
   const run = useStore(wf, (s) => s.runs.find((r) => r.id === id) ?? null);
   const whole = useStore(wf, (s) => s.whole.includes(id));
@@ -86,9 +89,6 @@ export function WorkflowCard({ host, item }: { host: HTMLElement; item: { run?: 
   const prog = useStore(wf, (s) => s.prog);
   const asking = allAsking.filter((k) => k === id || k.startsWith(`${id}/`));
   const status = run ? run.status : "";
-  useLayoutEffect(() => {
-    if (status) host.dataset.status = status; else delete host.dataset.status;
-  }, [host, status]);
   const name = run && run.name ? run.name : item.name || "";
   const L2 = lib();
   let body = null;
@@ -113,13 +113,13 @@ export function WorkflowCard({ host, item }: { host: HTMLElement; item: { run?: 
     );
   }
   return (
-    <>
+    <div ref={cb} className="wf-card" data-key={rowKey} data-run={id} data-status={status || undefined} {...eidOf(item)}>
       <div className="wf-head">
         <Icon name="activity" />
         <span className="wf-title">{name ? t("wf.card", { name }) : t("wf.cardRun", { run: id })}</span>
         {run ? <><span className="badge wf-badge" data-status={run.status}>{t(`wf.status.${run.status}`)}</span><span className="wf-sum">{L2.wfHead(run)}</span></> : null}
       </div>
       {body}
-    </>
+    </div>
   );
-}
+};

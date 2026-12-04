@@ -1,6 +1,7 @@
 // The log as React (Stage 8.6d; design 8.5 §4.3 T1, §6 "stick" and "performance"): web/features/transcript — keyed rows
-// (rows.tsx: only a row whose signature changed is drawn again; a vanilla item type is a DOM island, made once and filled
-// on a change, its node a direct child of the container with data-key; a tool group may take a node into its body), the
+// (rows.tsx: only a row whose signature changed is drawn again; each row is a React view whose root is the node, a direct
+// child of the container with data-key — Stage 8.8a: no DOM islands of vanilla item types; a type nobody registered is a
+// note line), the
 // live and earlier rows (Transcript.tsx), one log per open session (key), the end it follows and the landing scroll
 // (scroll.ts), the earlier pages (earlier.ts). Replaces app.js's render reconcile, syncEarlier, logEnd, landLog and Jump to
 // latest source checks (tests/ui-log-visibility.test.ts, history.test.ts, hooks.test.ts). Chrome: tests/e2e.d/
@@ -18,79 +19,57 @@ const { drawNow, transcriptStore } = await import("../web/features/transcript/st
 const scroll = await import("../web/features/transcript/scroll.ts");
 const E = await import("../web/features/transcript/earlier.ts");
 const { stores, earlierInitial } = await import("../web/core/store.ts");
+const { registerTranscriptView } = await import("../web/features/transcript/views.ts");
 
-type N = HTMLElement & { __sig?: string };
-/** A vanilla island: make / fill counted per key; a "grp" item takes the nodes keyed in item.take into its body. */
-function islands() {
-  const made: string[] = [], filled: string[] = [];
-  return {
-    made, filled,
-    make(item: any, key: string, parent: Element) {
-      made.push(key);
-      const n = document.createElement(item.type === "grp" ? "div" : "details");
-      n.className = item.type;
-      n.textContent = item.text ?? "";
-      if (item.type === "grp") for (const c of [...parent.children]) if ((item.take ?? []).includes((c as HTMLElement).dataset.key)) n.append(c);
-      return n;
-    },
-    fill(n: HTMLElement, item: any) { filled.push(n.dataset.key!); n.textContent = item.text ?? ""; },
-  };
+/** A row view that counts its draws per key (rendered: its key, each time it draws). */
+function probe() {
+  const drawn: string[] = [];
+  function V({ item, rowKey, rowRef }: { item: any; rowKey: string; rowRef: (n: HTMLElement | null) => void }) {
+    drawn.push(rowKey);
+    return <p ref={rowRef} data-key={rowKey} className={`it-${item.type}`}>{item.text ?? ""}</p>;
+  }
+  return { drawn, V };
 }
+// (the log's own registry: two probe types, as a feature registers its view)
+const TX = probe();
+registerTranscriptView("tx-probe", TX.V);
+registerTranscriptView("ty-probe", TX.V);
 const rowsOf = (list: [string, any][]) => list.map(([key, item]) => ({ key, item, sig: JSON.stringify(item) }));
 const keysIn = (c: Element) => [...c.children].map((n) => (n as HTMLElement).dataset.key);
 
 describe("keyed rows (rows.tsx)", () => {
-  test("an island is made once, filled only when its signature changed; order with moves; a row that went is removed; the same nodes kept", () => {
+  test("a row is drawn once, again only when its signature changed; order with moves; a row that went is removed; the same nodes kept", () => {
     const col = document.createElement("div");
     document.body.append(col);
-    const I = islands();
-    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rowsOf(list), island: I, views: () => undefined });
+    const P = probe();
+    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rowsOf(list), views: () => P.V });
     const r = render(draw([["a", { type: "x", text: "A" }], ["b", { type: "x", text: "B" }]]), { container: document.createElement("div") });
-    expect([keysIn(col), I.made, I.filled]).toEqual([["a", "b"], ["a", "b"], []]);
+    expect([keysIn(col), P.drawn]).toEqual([["a", "b"], ["a", "b"]]);
     const a = col.children[0], b = col.children[1];
     // a streaming tick: only b changed
     r.rerender(draw([["a", { type: "x", text: "A" }], ["b", { type: "x", text: "B2" }]]));
-    expect([I.made, I.filled, col.children[0] === a, col.children[1] === b, b.textContent]).toEqual([["a", "b"], ["b"], true, true, "B2"]);
+    expect([P.drawn, col.children[0] === a, col.children[1] === b, b.textContent]).toEqual([["a", "b", "b"], true, true, "B2"]);
     // a new one in the middle, the order changed, one gone
-    r.rerender(draw([["b", { type: "x", text: "B2" }], ["c", { type: "x", text: "C" }]]));
-    expect([keysIn(col), I.made, I.filled, col.children[0] === b, a.isConnected]).toEqual([["b", "c"], ["a", "b", "c"], ["b"], true, false]);
+    r.rerender(draw([["c", { type: "x", text: "C" }], ["b", { type: "x", text: "B2" }]]));
+    expect([keysIn(col), P.drawn, col.children[1] === b, a.isConnected]).toEqual([["c", "b"], ["a", "b", "b", "c"], true, false]);
+    r.rerender(draw([["b", { type: "x", text: "B2" }], ["d", { type: "x", text: "D" }], ["c", { type: "x", text: "C" }]]));
+    expect([keysIn(col), P.drawn, col.children[0] === b]).toEqual([["b", "d", "c"], ["a", "b", "b", "c", "d"], true]);
     // gone (another session): its nodes go
     r.unmount();
     expect(col.children.length).toBe(0);
     col.remove();
   });
 
-  test("a group made in the same draw takes a card already shown into its body: the same node (opened by hand stays), not removed", () => {
+  test("a row with no view draws nothing; the others keep the rows' order", () => {
     const col = document.createElement("div");
     document.body.append(col);
-    const I = islands();
-    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rowsOf(list), island: I, views: () => undefined });
-    const r = render(draw([["u", { type: "x", text: "U" }], ["t1", { type: "x", text: "T1" }]]), { container: document.createElement("div") });
-    const card = col.children[1] as HTMLDetailsElement;
-    card.open = true;
-    r.rerender(draw([["u", { type: "x", text: "U" }], ["g:t1", { type: "grp", take: ["t1"] }]]));
-    const g = col.children[1] as HTMLElement;
-    expect([keysIn(col), g.firstElementChild === card, card.open, card.isConnected]).toEqual([["u", "g:t1"], true, true, true]);
+    const P = probe();
+    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rowsOf(list), views: (it: any) => (it?.type === "v" ? P.V : undefined) });
+    const r = render(draw([["a", { type: "x" }], ["b", { type: "v", text: "B" }], ["c", { type: "v", text: "C" }]]), { container: document.createElement("div") });
+    expect([keysIn(col), P.drawn]).toEqual([["b", "c"], ["b", "c"]]);
+    r.rerender(draw([["c", { type: "v", text: "C" }], ["a", { type: "x" }], ["b", { type: "v", text: "B" }]]));
+    expect([keysIn(col), P.drawn]).toEqual([["c", "b"], ["b", "c"]]);
     r.unmount();
-    col.remove();
-  });
-
-  test("a React row view and islands in one container, in the rows' order; the view drawn again only when its signature changed", () => {
-    const col = document.createElement("div");
-    document.body.append(col);
-    const I = islands();
-    let views = 0;
-    function V({ item, rowKey, rowRef }: { item: any; rowKey: string; rowRef: (n: HTMLElement | null) => void }) {
-      views++;
-      return <p ref={rowRef} data-key={rowKey} className="v">{item.text}</p>;
-    }
-    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rowsOf(list), island: I, views: (it: any) => (it?.type === "v" ? V : undefined) });
-    const r = render(draw([["a", { type: "x" }], ["b", { type: "v", text: "B" }], ["c", { type: "x" }]]), { container: document.createElement("div") });
-    expect([keysIn(col), views]).toEqual([["a", "b", "c"], 1]);
-    r.rerender(draw([["c", { type: "x" }], ["a", { type: "x" }], ["b", { type: "v", text: "B" }], ["d", { type: "v", text: "D" }]]));
-    expect([keysIn(col), views, col.querySelector("p.v")!.textContent]).toEqual([["c", "a", "b", "d"], 2, "B"]);
-    r.unmount();
-    expect(col.children.length).toBe(0);
     col.remove();
   });
 });
@@ -128,29 +107,27 @@ describe("the log's rows (Transcript.tsx)", () => {
     col.id = "col"; hist.id = "hist"; log.id = "log";
     log.append(hist, col);
     document.body.append(log);
-    const made: string[] = [], filled: string[] = [];
-    (globalThis as any).PiaynBridge = { legacy: {
-      makeItem: (item: any, key: string) => { made.push(key); const n = document.createElement("div"); n.className = `it-${item.type}`; return n; },
-      fillItem: (n: HTMLElement) => { filled.push(n.dataset.key!); },
-      itemTypeKnown: () => true,
-    } };
+    TX.drawn.length = 0;
     const S = stores().session;
     render(createElement(T.TranscriptHost, { col }), { container: document.createElement("div") });
-    const state = { items: [{ type: "x", text: "a" }, { type: "y", text: "b" }] }; // (vanilla types: islands)
+    const state = { items: [{ type: "tx-probe", text: "a" }, { type: "ty-probe", text: "b" }, { type: "mystery", text: "plain" }] }; // (the last: nobody's type)
     act(() => { S.setState({ sid: "1" }); });
     let seen: (string | undefined)[] = [];
     act(() => { drawNow(() => S.setState({ drawn: state })); seen = keysIn(col); });
-    expect(seen).toEqual(["s/0:x", "s/1:y"]);
+    expect(seen).toEqual(["s/0:tx-probe", "s/1:ty-probe", "s/2:mystery"]);
+    // a type nobody registered: one quiet line with its text, as a note
+    const odd = col.children[2] as HTMLElement;
+    expect([odd.className, odd.textContent, TX.drawn]).toEqual(["note", "plain", ["s/0:tx-probe", "s/1:ty-probe"]]);
     const first = col.firstElementChild;
     act(() => { drawNow(() => {}); });
-    expect([made, filled, col.firstElementChild === first, transcriptStore.getState().rev > 0]).toEqual([["s/0:x", "s/1:y"], [], true, true]);
-    act(() => { drawNow(() => S.setState({ drawn: { items: [state.items[0], { type: "y", text: "b2" }] } })); });
-    expect(filled).toEqual(["s/1:y"]);
+    expect([TX.drawn.length, col.firstElementChild === first, transcriptStore.getState().rev > 0]).toEqual([2, true, true]);
+    act(() => { drawNow(() => S.setState({ drawn: { items: [state.items[0], { type: "ty-probe", text: "b2" }, state.items[2]] } })); });
+    expect([TX.drawn, col.children[1]!.textContent, col.firstElementChild === first]).toEqual([["s/0:tx-probe", "s/1:ty-probe", "s/1:ty-probe"], "b2", true]);
     // another session: the old nodes go, the new one draws its own
     act(() => { S.setState({ sid: "2", drawn: null }); });
     expect(col.children.length).toBe(0);
     act(() => { drawNow(() => S.setState({ drawn: state })); });
-    expect([keysIn(col), col.firstElementChild === first]).toEqual([["s/0:x", "s/1:y"], false]);
+    expect([keysIn(col), col.firstElementChild === first]).toEqual([["s/0:tx-probe", "s/1:ty-probe", "s/2:mystery"], false]);
     act(() => { S.setState({ sid: null, drawn: null }); });
     log.remove();
   });
@@ -158,7 +135,6 @@ describe("the log's rows (Transcript.tsx)", () => {
   test("(Stage 8.6k, was app.js syncDayTimer) just after the next local midnight the log draws again while it shows a state; none without one", () => {
     W.stores();
     const col = document.createElement("div");
-    (globalThis as any).PiaynBridge = { legacy: { makeItem: () => document.createElement("div"), fillItem: () => {}, itemTypeKnown: () => true } };
     const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
     const long = new Map<number, [() => void, number]>();
     let id = 1e6;
@@ -169,7 +145,7 @@ describe("the log's rows (Transcript.tsx)", () => {
       const v = render(createElement(T.TranscriptHost, { col }), { container: document.createElement("div") });
       act(() => { S.setState({ sid: "1" }); });
       expect(long.size).toBe(0); // (no state shown yet)
-      act(() => { drawNow(() => S.setState({ drawn: { items: [{ type: "x" }] } })); });
+      act(() => { drawNow(() => S.setState({ drawn: { items: [{ type: "tx-probe" }] } })); });
       const next = new Date();
       next.setHours(24, 0, 1, 0);
       const [[f, ms]] = [...long.values()] as [[() => void, number]];

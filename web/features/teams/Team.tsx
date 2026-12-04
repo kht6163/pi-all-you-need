@@ -6,13 +6,13 @@
 // session's team is paused (state.team.relay.paused: 20 messages without a person) the bar above the composer
 // (#tm-bar) says so with Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too).
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { ItemViewProps } from "../../core/item-views.ts";
 import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { fillMarkdown } from "../rich/markdown.ts";
-import { MsgTime } from "../transcript/items.tsx";
+import { eidOf, MsgTime, useRow } from "../transcript/items.tsx";
+import type { RowView } from "../transcript/rows.tsx";
 
 type TeamItem = { from?: string; fromId?: string; to?: string; note?: string; clipped?: boolean; at?: number; text?: string };
 const lib = () => pageLib() as { teamRawText: (item: unknown) => string; teamPaused: (state: unknown) => { sent: number; max: number } | null; requestErrorText: (c?: string, m?: string, p?: unknown) => string };
@@ -27,7 +27,19 @@ function Markdown({ text, sid }: { text: string; sid: string | null }): ReactNod
   return <div ref={ref} className="md tm-body" />;
 }
 
-export function TeamMessage({ item, sid }: ItemViewProps<TeamItem>): ReactNode {
+/** The log row of item "team-message" (a row view since Stage 8.8a; was a vanilla row with this inside as an island). */
+export const TeamMessageRow: RowView = ({ item, rowKey, rowRef }) => {
+  const [, cb] = useRow<HTMLDivElement>(rowRef, {});
+  const sid = useStore(pageStores().session, (s) => s.sid);
+  return (
+    <div ref={cb} className="tm-msg" data-from="team" data-key={rowKey} {...eidOf(item)}>
+      <TeamMessage item={item} sid={sid} />
+    </div>
+  );
+};
+
+/** What a team message's row shows: its head (from, to, the note, the time, Original) and the text. */
+export function TeamMessage({ item, sid }: { item: TeamItem; sid: string | null }): ReactNode {
   const t = useT();
   const [raw, setRaw] = useState(false);
   const note = NOTES.includes(item.note ?? "") ? item.note! : "";

@@ -3,7 +3,7 @@
 // that looksLikePath (marked by lib renderMarkdown: code[data-path], an image's img[data-path]) and the read / write /
 // edit cards' paths (web/features/transcript items.tsx Target, lib markPath) open it, relative to the session's folder:
 // a click or Enter / Space. Inside a link, the link wins. Delegated on #log (the live rows in #col and the earlier ones
-// in #hist, React rows and the vanilla islands alike).
+// in #hist).
 import { pageLib } from "../../core/globals.ts";
 import { openViewer } from "../viewer/store.ts";
 

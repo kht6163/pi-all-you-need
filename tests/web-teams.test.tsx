@@ -9,7 +9,7 @@
 // link's tooltip) and a lead's delete lines (GET /team: who goes, who stays; the open session's state decides for it).
 // Chrome: tests/e2e.d/teams.ts.
 // Run: bun test tests/web-teams.test.tsx
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -40,7 +40,8 @@ afterAll(() => { delete g.PiaynBridge; });
 
 const { pageStores } = await import("../web/core/stores.ts");
 await act(async () => { await import("../web/features/teams/index.ts"); });
-const { itemViewOf } = await import("../web/core/item-views.ts");
+const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
+const { transcriptView } = await import("../web/features/transcript/views.ts");
 const { list: slotParts } = await import("../web/core/slots.ts");
 const M = await import("../web/features/teams/marks.tsx");
 const provided = (await import("../web/core/bridge.ts")).install().provided as Record<string, (...a: any[]) => any>;
@@ -53,21 +54,24 @@ beforeEach(async () => {
   await act(() => { pageStores().session.setState({ sid: "4", state: null }); pageStores().list.setState({ sessions: [], archived: [], projLists: {} }); });
 });
 
-/** A team message's row as the log draws it (the view's row class, then the view in the row node). */
+/** A team message's row as the log draws it (KeyedRows: the row view's root is the node); again(item): its next state. */
+const drawn: (() => void)[] = [];
+afterEach(() => { act(() => { for (const done of drawn.splice(0)) done(); }); });
 function card(item: Record<string, unknown>) {
-  const v = itemViewOf("team-message")!;
-  const n = document.createElement(v.tag);
-  v.row?.(n, item);
-  document.body.append(n); // (in the page: the toggle keeps the focus)
-  const r = render(<v.Component item={item} host={n} sid="9" />, { container: n });
-  return { n, r };
+  const col = document.createElement("div");
+  document.body.append(col); // (in the page: the toggle keeps the focus)
+  const draw = (it: Record<string, unknown>) => <KeyedRows container={col} rows={[{ key: "m", item: it, sig: JSON.stringify(it) }]} views={(x: any) => transcriptView(x.type)} />;
+  let r!: ReturnType<typeof render>;
+  act(() => { r = render(draw(item), { container: document.createElement("div") }); });
+  drawn.push(() => { r.unmount(); col.remove(); });
+  return { n: col.firstElementChild as HTMLElement, again: (it: Record<string, unknown>) => act(() => { r.rerender(draw(it)); }) };
 }
 
 describe("the team message", () => {
   test("from (a link to the sender) -> to the lead, its time, Original, the message as Markdown in this session, the cut note", async () => {
-    const item = { type: "team-message", from: "rev", fromId: "16", to: "lead", text: "**done**", lead: "Team member \"rev\" (session 16) finished its run.", clipped: true, at: 1 };
-    const { n } = card(item);
-    expect([n.className, n.dataset.from]).toEqual(["tm-msg", "team"]);
+    const item = { type: "team-message", from: "rev", fromId: "16", to: "lead", text: "**done**", lead: "Team member \"rev\" (session 16) finished its run.", clipped: true, at: 1, entryId: 4 };
+    const { n, again } = card(item);
+    expect([n.className, n.dataset.from, n.dataset.key, n.dataset.eid, n.dataset.itype]).toEqual(["tm-msg", "team", "m", "4", "team-message"]);
     const a = n.querySelector<HTMLAnchorElement>(".tm-head > a.tm-from")!;
     expect([a.textContent, a.getAttribute("href"), a.title, n.querySelector(".tm-to")!.textContent, !!n.querySelector(".tm-head time.msg-time")]).toEqual([tt("team.from", { name: "rev" }), "#16", tt("team.openTitle"), tt("team.to", { name: tt("team.lead") }), true]);
     const raw = n.querySelector<HTMLButtonElement>(".sa-raw")!;
@@ -76,6 +80,9 @@ describe("the team message", () => {
     raw.focus();
     await act(() => { fireEvent.click(raw); });
     expect([raw.getAttribute("aria-pressed"), n.querySelector("pre.term.tm-raw-text")!.textContent, n.querySelector(".tm-body"), document.activeElement === raw]).toEqual(["true", 'Team member "rev" (session 16) finished its run.\n<team-message>\n**done**\n</team-message>', null, true]);
+    // the row drawn again with a new item (its signature changed): the same node, Original still pressed
+    again({ ...item, lead: "Lead." });
+    expect([n.isConnected, raw.isConnected, raw.getAttribute("aria-pressed"), n.querySelector("pre.tm-raw-text")!.textContent!.startsWith("Lead.")]).toEqual([true, true, "true", true]);
     await act(() => { fireEvent.click(raw); });
     expect([raw.getAttribute("aria-pressed"), n.querySelector(".tm-body")!.textContent]).toEqual(["false", "done"]);
   });

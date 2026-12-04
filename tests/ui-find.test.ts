@@ -74,10 +74,7 @@ describe("find texts and wiring", () => {
     expect(html.indexOf('id="find"')).toBeLessThan(html.indexOf('<section id="log"'));
   });
 
-  test("app.js: items carry their entry (find's way to a match); another session closes find", () => {
-    const fill = fnBody(app, "fillItem");
-    expect(fill).toContain('n.dataset.eid = String(item.entryId); n.dataset.itype = item.type;');
-    expect(fill.indexOf("dataset.eid")).toBeLessThan(fill.indexOf("App.itemTypeOf(item.type).fill(n, item);")); // (every type)
+  test("app.js: another session closes find (the rows' entry marks: items.tsx eidOf, tests/web-items.test.tsx)", () => {
     expect(fnBody(app, "resetEarlier")).toContain('if (sid !== earlier.sid) bridgeCall("findClose", false);');
   });
 
