@@ -17,7 +17,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale, spriteSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -111,7 +111,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
   test("app.js: every new session goes through the option; the chooser's checkbox; row mark; menu item only with a worktree; remove", () => {
     // (the body with the option, postSession's fallback, the remembered option, the tooltip: web/features/new-session since
     // Stage 8.5l, tests/web-new-session.test.ts) ensureSession (the first message, an attachment) goes through postSession too
-    expect(app.match(/await postSession\(pid\)/g)?.length).toBe(1);
+    expect(sessionsSource().match(/await call\("postSession", pid\)/g)?.length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST"/);
     expect(app).not.toContain("JSON.stringify({ projectId: pid })");
     // (Stage 8.5i) the chooser's "Own git worktree" checkbox item (a click toggles it, remembered, the menu stays): web/features/menus/ProjectMenu.tsx, tests/web-menus.test.tsx
@@ -121,7 +121,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
     // (Stage 8.5g: the menu item only with a worktree and removeWorktree are web/features/menus', tests/web-menus.test.tsx)
     // (Stage 8.7j) the header's pill: web/core/topbar.ts (hidden with no session open; behaviour: tests/web-topbar.test.tsx)
-    expect(fnBody(app, "syncHeader")).toContain("TOPBAR.sync(state);");
+    expect(fnBody(sessionsSource(), "syncHeader")).toContain("TOPBAR().sync(state as any);"); // (Stage 8.8j: web/core/page/sessions.ts)
     const top = topbarSource();
     expect(top).toContain("pill: pill(entry, last)");
     expect(fnBody(top, "pill")).toContain("if (!cur) return null;");
@@ -143,13 +143,13 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     const app = appSource();
     // (tookSession, newSession, event worktree and the send's notice: web/features/new-session since Stage 8.5l,
     // tests/web-new-session.test.ts)
-    expect(fnBody(app, "ensureSession")).toContain("if (!tookSession(r, pid)) throw");
+    expect(fnBody(sessionsSource(), "ensureSession")).toContain('if (!call("tookSession", r, pid)) throw');
     // (Stage 8.7j) the pill: web/core/topbar.ts pill, drawn by web/features/topbar (its class and aria-busy)
     const top = topbarSource(), pill = fnBody(top, "pill");
     for (const x of ['env.t("worktree.preparing")', "preparing: true"]) expect(pill).toContain(x);
     for (const x of ['p && p.preparing ? "preparing" : ""', 'aria-busy={p && p.preparing ? "true" : undefined}']) expect(top).toContain(x);
-    expect(fnBody(app, "sessionUsable")).toContain("if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id);");
-    expect(publicSource("app.d/branch.js")).toContain("const branchPickable = () => TOPBAR.branchPickable();");
+    expect(fnBody(sessionsSource(), "sessionUsable")).toContain("if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id);");
+    expect(sessionsSource()).toContain("function branchPickable(): boolean { return TOPBAR().branchPickable(); }"); // (was app.d/branch.js's, Stage 8.8j)
     expect(top).toContain("return !!env.current() && !!p && !p.preparing;");
     expect(missingKeys(["worktree.preparing", "worktree.preparingTitle", "worktree.sendWaits", "worktree.prepareFailed"])).toEqual([]);
     expect(withLocale("en", () => I18N.t("worktree.prepareFailed", { error: "x" }))).toBe("Could not make the session's folder, so the session was deleted: x");

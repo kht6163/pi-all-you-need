@@ -157,6 +157,20 @@ function storeVar(name, st, field) {
   Object.defineProperty(window, name, { get: () => st.getState()[field], set: (v) => { if (!Object.is(st.getState()[field], v)) st.setState({ [field]: v }); }, configurable: true, enumerable: false });
 }
 for (const [name, [s, field]] of Object.entries(STORE_VARS)) storeVar(name, STORES[s], field);
+// The session lists and the open session's way (web/core/page/sessions.ts, Stage 8.8j, D429; lib.js): the lists' refresh
+// and the per-session objects of sessions no list holds yet, opening, renaming and forgetting a session, the #hash route,
+// the log's clicks and a state's way through the page (render's body: drawState). This script and app.d read them by
+// their bare names; what they ask of the page (functions and lets declared below) is read only when called.
+const {
+  sessionProjects, sessionWorktrees, sessionPrepares, wtHeard, unknownBusy, knownSessions, projectById, projectOfSession, currentProjectId,
+  loadProjects, ensureSession, renderSessions, syncHeader, fetchState, refreshSessions, loadingSessions,
+  onActivity, onTitleEvent, onHashChange, renameInRow, shownRow, editHeaderTitle, renameSession, setDeleting, deletingNow,
+  forgetSession, openSession, openTitle, sessionGone, clipboardCopy, onLogClick, working, readyModelText, setView, sessionName, resetEarlier, drawState, syncBusy,
+  branchPickable, openInWorktree, branchSwitched, syncBranchPicker,
+} = window.PiaynLib.pageSessions({
+  copyText: (s) => copyText(s), creating: () => creating, setCreating: (p) => { creating = p; },
+  providerReady: () => providerReady, anyConfigured: () => anyConfigured, blockText: () => blockText(), chipRef: () => chipRef(), lastModel: () => lastModel,
+});
 // The sidebar's data actions (web/core/list.ts): the lists' order rules, the projects, the seen marks
 const LIST = window.PiaynLib.pageList({ api: (p) => api(p), storage: () => store(), onProjects: () => syncReady() });
 // The open session's actions (web/core/session.ts, Stage 8.6a, D424): opening one, its states' data, its end; what they
@@ -171,7 +185,7 @@ const SESSION = window.PiaynLib.pageSession({
   stream: (id) => hub.openSession(id),
   closeStream: () => hub.closeSession(),
   forget: (id) => forgetSession(id),
-  goneNotice: (id) => { if (id !== deleting) notice(() => t("session.deleted")); }, // (not for this tab's own delete)
+  goneNotice: (id) => { if (id !== deletingNow()) notice(() => t("session.deleted")); }, // (not for this tab's own delete)
   syncList: () => hub.syncList(),
   refresh: () => { refreshSessions().catch(() => {}); },
 });
@@ -231,7 +245,7 @@ App.on("state", (state) => ATTS.restore(state), 184); // (Stage 4.6b, D213) its 
 // The composer's text is per session, parked by COMPOSER.park when another one opens; mirrored to localStorage
 // (piayn.draft.<sid>, "new" with no session open) and its long pastes too (piayn.pastes.<sid|new>, Stage 2.5n), so a
 // reload keeps both; finished uploads' references in piayn.attached.<sid> (Stage 4.6b): web/core/composer.ts, attachments.ts)
-let draftsPruned = false; // stale piayn.draft.* keys are removed once per load (refreshSessions)
+// (stale piayn.draft.* keys are removed once per load: pruneStaleDrafts, refreshSessions)
 App.on("sessionForget", (id) => COMPOSER.forgetPastes(id), 40); // a forgotten session's pastes (the open one's go with its text)
 // Settings (#settings/<tab>; web/features/settings since Stage 8.7g). page (store-backed): "chat" or "settings" (the
 // dialog over the app), independent of data-view (SSE renders flip that one). (providerReady: web/core/page/me.ts)
@@ -266,62 +280,37 @@ const coarse = matchMedia("(pointer: coarse)");
 const desktop = () => !mobile.matches && !coarse.matches; // (a touch screen at any width counts as a phone)
 function setDrawer(open) { bridgeCall("setDrawer", open); }
 function syncInert() { bridgeCall("syncInert"); }
-function openSidebar() { bridgeCall("openSidebar"); }
 // Every 401 lands in showLogin (the "login" occasion's overlays close first, Stage 3.0s); showApp: the lists, then the session
 function showLogin() { bridgeCall("showLogin"); }
 function showApp(pre) { return Promise.resolve(bridgeCall("showApp", pre)); }
 
 // ---- session list: title + relative time, grouped by day (today / yesterday / previous 7 days / older), filtered by the search box
-const { sessionTitle, rawTitle, rawTitleFromState, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeTitle, isArchived } = window.PiaynLib;
+const { rawTitle, rawTitleFromState, checkSession } = window.PiaynLib;
 // sessionList: the server's active sessions (GET /api/sessions); archivedList: its archived ones (?archived=1), loaded
 // only while the Archived view is shown (and kept afterwards as a cache for titles and the archived pill). (Stage 5.0b)
 // sessionMore / archivedMore: the server's word on whether each list stopped short (its scan cap or 200 rows; undefined
 // from an older server: sessionListFull counts the rows as before). All store-backed (STORE_VARS, Stage 8.5a).
-let archivedLookup = null;
 // (projLists: the Projects view's per-project lists, loaded while the active list is full; see ensureProjectList)
-const knownSessions = () => LIST.knownSessions();
+// (knownSessions: every list's rows this tab has, web/core/page/sessions.ts)
 // Projects (GET /api/projects, refreshed with the session list). Every session belongs to one (rows and /state carry
 // projectId); there is no default project: with no usable project, "New session" asks for one (askForProject). The
 // sidebar has three views: "recent" (day groups), "projects" (one group per project, foldable: piayn.closedProjects) and
 // "archived"; recent / projects is remembered (piayn.sideView).
-const { projectColor, projectLabel, projectPlace, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice, displayPath, sessionListFull, mergeSessionLists, projectEmptyState } = window.PiaynLib;
+const { projectLabel } = window.PiaynLib;
 // (projects, projectsLoaded, projectsUnreadable, sideView, closedProjects: store-backed, STORE_VARS; read from storage
 // once here: the view, the folded projects - LIST.setClosed stores a change - and the seen marks)
 LIST.load();
-const sessionProjects = {}; // session id -> project id, for sessions not (yet) in a list: just created, or an #id older than the list
-const sessionWorktrees = {}; // session id -> its worktree {branch} (POST /api/sessions, /state), for sessions not (yet) in a list
-// (Stage 6.8k, D365) the new sessions whose worktree is being made (POST /api/sessions answered worktreePending, /state;
-// a list row says it too), and the last `event: worktree` bodies by id (web/features/new-session since 8.5l: how one ended, also for
-// an answer that comes after it)
-const sessionPrepares = new Set(), wtHeard = new Map();
-// (Stage 8.5l) tookSession: web/features/new-session (app.js's shim below)
+// (sessionProjects, sessionWorktrees: session id -> project id, worktree, for sessions not (yet) in a list; sessionPrepares,
+// wtHeard (Stage 6.8k, D365): the new sessions whose worktree is being made, the last `event: worktree` bodies by id —
+// web/core/page/sessions.ts's objects, changed in place by web/features/new-session)
 // (Stage 8.5l) The new-session flow is web/features/new-session/model.ts: "Own git worktree" (ownWorktree: store-backed,
 // ui.ownWorktree), postSession, newOnce (one at a time per project; newPending.has: one on its way there), tookSession,
 // newTarget, targetReady, askForProject, newSession, syncNewTarget, syncNewBusy. These names stay for the page's callers.
-function postSession(pid) { return bridgeCall("postSession", pid); }
-function newOnce(pid, make) { return bridgeCall("newOnce", pid, make); }
-function tookSession(r, pid) { return bridgeCall("tookSession", r, pid); }
 const newPending = { has: (pid) => !!bridgeCall("newBusy", pid) };
-const busyMark = (b, on) => { if (!b) return; if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy"); };
-function syncNewBusy() { bridgeCall("syncNewBusy"); }
-const projectById = (id) => projects.find((p) => p.id === id);
 // The active list holds only the 200 most recent sessions. While it is full, each expanded group of the Projects view
 // also loads its project's own list (GET /api/sessions?project=<id>, no scan cap), so a project whose sessions are all
-// older never claims "No sessions". projLists: project id -> { gen, rows (null until loaded), loading, failed, error };
-// projListGen grows with every list refresh, so each loaded list is fetched again once per refresh.
-// (Stage 4.8g, D243) As the active list (refreshSessions, D240): the events heard while a project's list was on its way
-// are applied to its rows again once taken, and an answer whose slot a newer request or a refresh took meanwhile is
-// left out (web/core/list.ts ensureProjectList since Stage 8.5a). Drawn again once it settled.
-function ensureProjectList(pid) { LIST.ensureProjectList(pid, () => { if (sideView === "projects") renderSessions(); }); }
-/** Keep the per-project lists in step with a rename / archive / delete done in this tab (until their next load). */
-const patchProjLists = (id, row) => LIST.patchProjLists(id, row);
-const projectOfSession = (s) => projectById(sessionProject(s));
-/** The open session's project id (its list row, else what its creation or /state said), or null. */
-function currentProjectId() {
-  if (!current) return null;
-  const e = knownSessions().find((s) => s.id === current);
-  return e ? sessionProject(e) : sessionProjects[current] || null;
-}
+// older never claims "No sessions" (web/core/list.ts ensureProjectList, D243; projectById, projectOfSession,
+// currentProjectId: web/core/page/sessions.ts).
 /** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none). */
 const newTarget = () => bridgeCall("newTarget") ?? null;
 // newTarget() reads the projects and the active session list, and right after the app shows (showApp) both may still be
@@ -330,180 +319,51 @@ const newTarget = () => bridgeCall("newTarget") ?? null;
 // recent session, so the target is that session's project, as for a click after the load, and a first message
 // (ensureSession) goes into that session. sessionsLoaded: GET /api/sessions has answered once; sessionsLoading:
 // refreshSessions' request until then.
-let sessionsLoading = null; // (sessionsLoaded: store-backed)
-function targetReady() { return bridgeCall("targetReady") ?? null; }
-function askForProject(opts = {}) { bridgeCall("askForProject", opts); }
+// (sessionsLoading: refreshSessions' first request, loadingSessions(); sessionsLoaded: store-backed)
 /** (Stage 8.5j) The folder picker (web/features/picker): "new" adds a folder and starts a session there, "add" only adds it. */
 function openPicker(mode, opts) { bridgeCall("openPicker", mode, opts); }
 /** ensureSession's error when it had to ask for a project instead: the caller shows nothing more. */
 const askedForProject = (err) => !!(err && err.askedForProject);
-/**
- * The open session, or one made for a first message, attachment or !cmd (one shared promise: files added before the
- * first session exists all go into the one it creates). No project yet: the folder picker asks (`ask`: what waits there).
- */
-function ensureSession(title, ask) {
-  if (current) return Promise.resolve(current);
-  creating ??= (async () => {
-    const wait = targetReady(); // the lists may still be loading (as newSession)
-    if (wait) {
-      await wait;
-      if ($("app").hidden) throw new Error("unauthorized"); // a 401 meanwhile: the login shows (as api() throws it), no picker
-      if (current) return current; // a session opened meanwhile
-    }
-    const pid = newTarget();
-    if (!pid) { askForProject(ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
-    // (Stage 6.8g) one at a time per project, as newSession: a session on its way there (a click) is the one
-    return newOnce(pid, async () => {
-      const r = await postSession(pid), id = r.id;
-      // (Stage 6.8k) its worktree not made after all (heard first): the notice said why
-      if (!tookSession(r, pid)) throw Object.assign(new Error("worktree_failed"), { code: "worktree_failed", askedForProject: true });
-      App.emit("sessionCreated", String(id)); // (Stage 3.8h) e.g. the tag filter's tags
-      openSession(id, title || t("session.new"));
-      refreshSessions().catch(() => {});
-      return String(id);
-    });
-  })().finally(() => { creating = null; });
-  return creating;
-}
-/** GET /api/projects (one at a time; syncReady after it: LIST's onProjects). `via`: boot's own api. */
-function loadProjects(via) { return LIST.loadProjects(via); }
-/**
- * The sidebar's list drawn again now (web/features/sidebar drawList, Stage 8.5d: React, its rows keyed by session id;
- * the search box's text goes with it), with the page parts that follow it: the open session's last answer seen, the
- * row menu kept on its row (S2's closeRowMenu / keepRowMenu) and the header.
- */
-function renderSessions() {
-  seeOpen(); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
-  const menuKept = closeRowMenu(); // a row menu stays on its row's ⋯ (keepRowMenu)
-  bridgeCall("drawList");
-  keepRowMenu(menuKept);
-  syncHeader();
-}
+// (ensureSession: the open session, or one made for a first message, attachment or !cmd; loadProjects: web/core/page/sessions.ts)
+// (renderSessions: the sidebar's list drawn again now, with the open session's last answer seen, the row menu kept on its
+// row and the header: web/core/page/sessions.ts)
 App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
 App.on("sessionClose", renderSessions, 180);
-/**
- * Keep the header in step with the open session (list refresh, state updates), not only on openSession: its title,
- * project chip, archived and branch pills (web/core/topbar.ts sync, Stage 8.7j; then the New session target and the
- * tab's title). (lastState: the open session's last state, store-backed, STORE_VARS, Stage 8.6a; a state given here is it.)
- */
-function syncHeader(state) { TOPBAR.sync(state); }
+// (syncHeader: the header follows the open session, web/core/topbar.ts sync; fetchState: a /state request)
 App.on("state", syncHeader, 40);
-const fetchState = (path) => fetch(path, { credentials: "same-origin" });
 // own titles ("" = none) of opened sessions outside the lists (older than the list's 200, or a subagent / team member):
 // the first message from their state when opened, then a rename, the model's title (event: title) or a child's own
 // name (app.d/subagents.js); a list refresh (sessionUsable) fills a missing one only, never undoes a kept one (Stage 3.7n).
 // extraTitle: store-backed (STORE_VARS), set with LIST.setTitle
-/**
- * Can the session named by #id be opened? The list holds only the most recent 200, so an id outside it is checked
- * with its state endpoint (PiaynLib.checkSession): only a 404 drops it ("missing"); a 401 shows the login form and
- * keeps the #id ("login"); any other failure keeps it and shows an error ("ok").
- */
-async function sessionUsable(id) {
-  const r = await checkSession(id, knownSessions(), fetchState); // a known archived session needs no request
-  if (r.status === "login") { showLogin(); return "login"; }
-  if (r.status === "missing") return "missing";
-  // (Stage 4.7z, D236) a session another view shows (PiP: the panel), by the server's word: never opened as a page
-  if (r.state && App.first("notAPage", id, r.state)) return "elsewhere";
-  if (r.status === "error") notice(() => t("session.checkFailed", { id, error: r.error }));
-  if (r.state && !extraTitle[id]) LIST.setTitle(id, rawTitleFromState(r.state)); // (a title kept already wins: see extraTitle)
-  if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
-  if (r.state) { if (r.state.worktree) sessionWorktrees[id] = r.state.worktree; else delete sessionWorktrees[id]; } // the branch pill
-  if (r.state) { if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id); } // (Stage 6.8k) its worktree being made
-  return "ok";
-}
+// (sessionUsable: can the session named by #id be opened? A 404 drops it, a 401 keeps it: web/core/page/sessions.ts)
 /**
  * The lists' order rules (web/core/list.ts since Stage 8.5a, D421; their reasons there): (4.8a, D237) an answer is
  * taken only when no newer request's answer was (listOrder: asked / taken, the archived list's pair, the `sessions`
  * events heard); (4.8d, D240) the newest `sessions` event heard while a list was on its way is applied to it again;
  * (4.8f, D242) a session forgotten after a list was asked is left out of its answer; (4.8g, D243) the `title` / `tags`
- * patches heard meanwhile are replayed on it (heardRows: app.d/session-tags.js, progress.js).
+ * patches heard meanwhile are replayed on it (LIST.heard).
  */
 const listOrder = LIST.order;
-const heardRows = (patch) => LIST.heard(patch);
-/**
- * The lists again (and the page after them: the open session checked, the first one opened when none is). `pre`: boot's
- * requests already on their way ({ list: LIST.startActive(..), projects }), taken in place of new ones.
- */
-async function refreshSessions(pre) {
-  // in parallel; the list renders with whatever projects are known. (One step after the request, as targetReady's wait:
-  // a New session clicked while both load goes on after this refresh opened the most recent session, Stage 3.0l)
-  const pl = (pre && pre.projects ? pre.projects : loadProjects()).catch(() => {});
-  const start = pre && pre.list ? pre.list : LIST.startActive(), ask = start.ask;
-  const lp = pre && pre.list ? start.answer.catch(() => api("/api/sessions")) : start.answer;
-  if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
-  const listed = await lp;
-  bridgeCall("noteServerClock", listed && listed.now); // (Stage 5.0n: the server's clock, web/features/schedules)
-  LIST.takeActive(ask, listed); // (not when a newer refresh's list was taken already: it stays)
-  await pl;
-  // The archived list is loaded while it is shown, and also when the open session is in neither list (e.g. a reload on
-  // the #id of an archived session): then its user-set title and the archived pill are known, and no /state check is needed.
-  // Once per opened session: one outside both lists (older than the 200 most recent) does not reload it on every refresh.
-  const lookup = current && current !== archivedLookup && !knownSessions().some((s) => s.id === current);
-  if (lookup) archivedLookup = current;
-  if (sideView === "archived" || lookup) await LIST.loadArchived(); // (the same order)
-  // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
-  // dead stream. A session merely older than the list (200 most recent) is kept.
-  const checked = current, usable = current ? await sessionUsable(current) : "ok";
-  if (usable === "login") return; // signed out: keep the #id and current; showApp() reopens it after the login
-  // missing, or shown elsewhere ("notAPage": dropped as a missing one is, without a notice; its view opened it)
-  if ((usable === "missing" || usable === "elsewhere") && current === checked) {
-    if (usable === "missing") LIST.forgotten(checked); // (an older list that still has it: left out, as a deleted one)
-    hub.closeSession(); current = null;
-    // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
-    COMPOSER.missing(checked); // (its stored draft goes; its pastes go with the text, Stage 2.5n)
-    syncHash(); // (written once the back stack's own go(-n) has landed, if one is under way)
-  }
-  LIST.catchUp(ask); // (D240, D243: a sessions, title or tags event newer than the ask)
-  renderSessions(); // (the fork's lineage line follows the lists: web/features/fork, Stage 8.6i)
-  pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
-  // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
-  const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { COMPOSER.showNewDraft(); TOPBAR.none(); SESSION.closed(); resetEarlier(null); liveSeen = undefined; setView(true); }
-  if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
-}
+// (refreshSessions(pre): the lists again, and the page after them — the open session checked, the first one opened when
+// none is; `pre`: boot's requests already on their way. web/core/page/sessions.ts)
 
 // ---- Row status, tab title and favicon (Stage 2.5c). The list rows carry busy / endedAt (src/activity.ts); every open
 // session stream's `sessions` events patch them in place (no list rebuild: an open row menu or rename stays), and the
 // open session's own state patches its row first. The seen marks (PiaynLib.readSeen / markSeen, localStorage) say which
 // finished runs this browser has looked at: the open session is seen while the tab is visible, so a run that ends while
 // the tab is hidden (or in another session) leaves a dot on its row, "(N)" in the tab title and a dot on the favicon.
-const { pruneSeen, markSeen, markUnread } = window.PiaynLib; // (pruneSeen: app.d/drafts.js; markSeen / markUnread: window.__piayn's names, the store's copy; the rest: web/core/list.ts, web/features/sidebar)
+const { markSeen, markUnread } = window.PiaynLib; // (window.__piayn's names, the store's copy; the rest: web/core/list.ts, web/features/sidebar)
 // seen, since (null until the server's clock is known: first list) and marked (Stage 4.1f, D194: the sessions marked
 // unread by hand, app.d/session-ctx.js): store-backed (STORE_VARS), changed with LIST.markSeen / markUnread / readMarks
-let seenPruned = false;
-const unknownBusy = new Set(); // working sessions no list held: fetched once each (a subagent never shows up)
-let unknownTimer = 0;
+// (unknownBusy: working sessions no list held, fetched once each: web/core/page/sessions.ts onActivity)
 // (Stage 8.5f) The open session's last run seen, the tab's title and its favicon: web/features/sidebar/marks.ts (with
 // sessionOpen 70, state 90 syncOwnRow, the tab shown again, another tab's marks); the names here call it.
-/** The open session's row seen (its last run ended while the tab shows it). */
-function seeOpen() { return bridgeCall("seeOpen"); }
 /** The seen marks, the tab title and the favicon follow the rows as they are now. */
 function syncRowStates() { bridgeCall("syncRowStates"); }
 /** The tab title ("(N) ● title") and the favicon's dot. */
 function syncTab() { bridgeCall("syncTab"); }
-/** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
-function onActivity(ev) {
-  bridgeCall("noteServerClock", ev && ev.now); // (Stage 5.0n)
-  const r = LIST.applyActivity(ev); // (kept for the lists on their way, D240; since from the server's clock)
-  const fresh = r.unknown.filter((id) => !unknownBusy.has(id));
-  for (const id of fresh) unknownBusy.add(id);
-  if (fresh.length && !unknownTimer) unknownTimer = setTimeout(() => { unknownTimer = 0; refreshSessions().catch(() => {}); }, 300);
-  syncRowStates();
-}
 App.onSse("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }, { stream: "both", order: 10 }); // every session's busy / ended
-/**
- * `event: title` {id, title} (Stage 2.5r): the model wrote a session's title; its rows (either list, a project's list)
- * and the header follow. The open session outside every list (opened via #id) keeps it as its extra title.
- */
-function onTitleEvent(data) {
-  let ev;
-  try { ev = JSON.parse(data); } catch { return; }
-  if (LIST.applyTitle(ev)) { renderSessions(); return; } // (also the open session's header; kept for the lists on their way, D243)
-  if (ev && ev.id === current && typeof ev.title === "string" && ev.title && !knownSessions().some((s) => s.id === current)) {
-    LIST.setTitle(current, rawTitle(ev.title));
-    syncHeader();
-  }
-}
+// (onActivity: a `sessions` event, rows patched; onTitleEvent (Stage 2.5r): the model wrote a session's title)
 App.onSse("title", (ev) => onTitleEvent(ev.data), { stream: "both", order: 30 }); // the model wrote a session's title (Stage 2.5r)
 // With no session open, no session stream carries the `sessions` events: the list's own feed does (GET
 // /api/sessions/events). It is open exactly while the app shows and no session stream exists (hub.syncList after each change).
@@ -514,22 +374,8 @@ App.on("sessionClose", () => hub.syncList(), 190); // its stream carried the lis
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 // (The global shortcuts: Ctrl+K / ⌘K, Alt+1…9, Alt+N, "?": web/features/launcher since Stage 8.5h.)
 // back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions), or
-// settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place)
-addEventListener("hashchange", () => {
-  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session
-  const h = location.hash.slice(1), tab = settingsRoute(h);
-  if (tab) { showSettings(tab); return; }
-  if (page === "settings") hideSettings(); // Back from settings (or an edited URL) returns to the chat
-  if (!/^\d+$/.test(h) || h === current) return;
-  // resolveHash returns "stale" if the hash changed again while the list or the id check was loading: then the newer
-  // hashchange handles it, and this (earlier) one must not open its session.
-  resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r) => {
-    if (r === "ok") openSession(h, "");
-    else if (r === "login") current = h; // login form shown, hash kept: opened after signing in
-    else if (r === "missing" && current) syncHash(); // no such session (404): stay (#current, once our go(-n) has landed)
-    else if (r === "elsewhere") syncHash(); // another view shows it (PiP's panel, "notAPage"): the address back to what is open
-  }).catch(() => {});
-});
+// settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place): web/core/page/sessions.ts
+addEventListener("hashchange", onHashChange);
 /** A new session in a project (default: the new-session target), opened at once (web/features/new-session); its id. */
 function newSession(projectId) { return Promise.resolve(bridgeCall("newSession", projectId)); }
 $("new").onclick = () => newSession();
@@ -548,97 +394,26 @@ function closeProjectMenu(refocus) { if (window.PiaynBridge) bridgeCall("closePr
 // web/core/menus.ts). Their entries come from the hooks "sessionMenu" (menu, s) and "headMenu" (menu, p): one line at
 // column 0 next to each feature, App.on or React's entry(): menu.item({ act, icon, label | text, cls, labelClass, hidden,
 // refocus, run }), menu.sep(). These adapters stay for app.js's callers (the list, the drawer) until they move.
-// (closeMenu runs while the scripts load, setDrawer(false), before app.d/bridge.js made PiaynBridge: nothing is open then)
+// (menuCall: a menu may be asked while the scripts load, before app.d/bridge.js made PiaynBridge: nothing is open then)
 function menuCall(name, ...a) { return window.PiaynBridge ? bridgeCall(name, ...a) : undefined; }
 function openMenu(s, btn, at) { menuCall("menuOpen", "session", s, btn, at); }
 function openHeadMenu(p, btn) { menuCall("menuOpen", "head", p, btn); }
-function closeMenu(refocus) { menuCall("menuClose", refocus); } // (the project header menu too: one menu at a time)
-/** Before renderSessions replaces the rows: a row's menu stays (its id, for keepRowMenu), a card's stays, any other closes. */
-function closeRowMenu() { return menuCall("menuCloseRow") || ""; }
-/** After renderSessions (Stage 4.1k): the row menu of session `id` moves to its new row's ⋯ (none: it closes). */
-function keepRowMenu(id) { if (id) menuCall("menuKeepRow", id); }
 
-/**
- * Edit a title in an <input>: Enter or leaving the field saves, Esc cancels (never during IME composition). `done`
- * guards the second call (Enter, then the blur caused by re-rendering). save(t) gets the normalized title, or nothing
- * happens when it is empty, too long or unchanged. opts.allowEmpty: an emptied field saves "" (a project's name: back to
- * the automatic one).
- */
-function editTitle(input, old, save, finish, opts = {}) {
-  let done = false;
-  const end = async (commit) => {
-    if (done) return;
-    done = true;
-    const t = normalizeTitle(input.value);
-    try { if (commit && (t || opts.allowEmpty) && t !== old) await save(t); } finally { finish(); }
-  };
-  input.addEventListener("keydown", (e) => {
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter") { e.preventDefault(); end(true); }
-    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(false); }
-  });
-  input.addEventListener("blur", () => end(true));
-  input.focus();
-  input.select();
-}
-/** A row's rename box (web/features/sidebar: list.renaming, Stage 8.5d); `row` its .s-row (none: nothing). */
-function renameInRow(s, row) { if (row) bridgeCall("renameRow", s.id); }
-const shownRow = (id) => { const r = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(id)}"]`); return r && !r.closest("[inert]") && r.getClientRects().length ? r : null; }; // a session's sidebar row while it can be used (not in the closed phone drawer)
+// (editTitle: a title edited in an <input>, Enter or leaving saves, Esc cancels; renameInRow: a row's rename box; shownRow:
+// a session's sidebar row while it can be used; editHeaderTitle, renameSession: web/core/page/sessions.ts)
 App.on("sessionMenu", (menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", hidden: !!s.rowless && s.id !== current && !shownRow(s.id), run: (x, row) => row ? renameInRow(x, row) : x.id === current ? editHeaderTitle() : renameInRow(x, shownRow(x.id)), refocus: false }), 10); // (renameInRow and the header's title focus their own input; a rowless menu — a card's ⋯, Stage 3.3e — renames the open session in the header, another in its sidebar row, else has no rename)
-/** The header's title edited in place (its button, the session menu's Rename on a card): #title-input over the button
- * (web/features/topbar hides it while TOPBAR's editing, and takes the focus back when the edit ends with it nowhere). */
-function editHeaderTitle() {
-  if (!current) return;
-  const id = current, input = $("title-input");
-  const shown = TOPBAR.title(), old = shown === t("session.new") ? "" : shown;
-  TOPBAR.editing(true);
-  const fresh = input.cloneNode(false); // drop the listeners of an earlier edit
-  input.replaceWith(fresh);
-  fresh.value = old;
-  fresh.hidden = false;
-  editTitle(fresh, old, (t) => renameSession(id, t), () => { fresh.hidden = true; TOPBAR.editing(false); });
-}
-async function renameSession(id, t) {
-  try {
-    const { session } = await api(`/api/sessions/${id}/rename`, { method: "POST", body: JSON.stringify({ title: t }) });
-    const found = sessionList.some((x) => x.id === id) || archivedList.some((x) => x.id === id);
-    LIST.patchRow(id, session); // (every list that holds it)
-    LIST.setTitle(id, found ? undefined : rawTitle(session.title)); // opened via #id, outside the known lists: its own title
-    renderSessions();
-    syncHeader();
-  } catch (err) { notice(() => t("rename.failed", { error: requestErrorText(err.code, err.message, err.params) })); }
-}
-let deleting = null; // the session this tab is deleting: its own `gone` event shows no notice
-/**
- * Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another).
- * render false: the caller re-renders the list once (a project delete forgets many sessions).
- * Stage 3.0p: each feature registers its part next to its own code: App.on("sessionForget", fn(id), order) drops what
- * it keeps for the session (any session), App.on("sessionClose", fn(id), order) resets what showed it (the open one).
- */
-function forgetSession(id, render = true) {
-  App.emit("sessionForget", id);
-  if (current !== id) { if (render) renderSessions(); return; }
-  App.emit("sessionClose", id);
-}
+// (forgetSession(id, render): a deleted session dropped everywhere in this tab, closed if it is the open one — each
+// feature's part: App.on("sessionForget", fn(id), order), App.on("sessionClose", fn(id), order); setDeleting / deletingNow:
+// the session this tab deletes, whose own `gone` shows no notice. web/core/page/sessions.ts)
 // (Stage 8.5a, D421) out of every list, its own title gone, and (Stage 4.8f, D242) left out of a list asked before it
 // went that still has it (web/core/list.ts forget; was two handlers, 10 and 11)
 App.on("sessionForget", (id) => LIST.forget(id), 10);
 App.on("sessionClose", () => { hub.closeSession(); SESSION.closed(); shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
 App.on("sessionClose", () => SESSION.idle(), 30);
 
-/**
- * Opens session `id` (web/core/session.ts open, Stage 8.6a, D424): (Stage 4.7z, D236) a session another view shows
- * ("notAPage": PiP's id as this page knows it) is never a page: no stream, none of a page's requests; what is open
- * stays, its address too. Then the title; the open one with its stream stays; else the composer moves (parkComposer),
- * the parts reset (App.on("sessionOpen", ...)), the session's stream (the hub's; EventSource reconnects on its own, so a
- * restarted server reappears here: cookie auth, no token in the URL), with what this tab kept of it (the device cache,
- * Stage 4.5c).
- */
-function openSession(id, title) { SESSION.open(id, title); }
-function openTitle(id, title) {
-  if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? sessionTitle(s.title) : extraTitle[id] || ""; }
-  TOPBAR.opening(id, title); // (the header: web/core/topbar.ts, Stage 8.7j)
-}
+// (openSession(id, title): web/core/session.ts open, Stage 8.6a, D424 — a session another view shows ("notAPage") is
+// never a page; then the title (openTitle), the composer moves, the parts reset (App.on("sessionOpen", ...)), the hub's
+// stream with what this tab kept of it. web/core/page/sessions.ts)
 /** The composer moves to session `id` (web/core/composer.ts park): whether it held another session's text (or none since the load). */
 function parkComposer(id) { return COMPOSER.park(id); }
 /**
@@ -650,8 +425,7 @@ App.on("sessionOpen", () => hub.sessionOpened(), 81); // (Stage 5.7f2) an open e
 App.on("sessionClose", () => hub.sessionClosed(), 11);
 App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session", order: 40 }); // server closed the stream: logged out or token rotated
 // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
-// Without this, EventSource would keep retrying against a 404. (web/core/session.ts gone, Stage 8.6a)
-function sessionGone() { SESSION.gone(); }
+// Without this, EventSource would keep retrying against a 404. (sessionGone: web/core/session.ts gone, Stage 8.6a)
 App.onSse("gone", sessionGone, { stream: "session", order: 50 });
 App.on("sessionOpen", () => { if (events) events.close(); SESSION.opening(); }, 80); // (the new session's state brings its own queue; an unused Interrupt ends: web/core/composer.ts)
 App.on("sessionOpen", () => { stick = true; setView(true); }, 150);
@@ -660,58 +434,18 @@ App.on("sessionClose", () => setView(true), 170);
 // #log is drawn by web/features/transcript (Stage 8.6d): keyed rows, only items whose content changed are drawn again, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
 // Every item type is a React row view (Stage 8.8a: the DOM islands of makeItem / fillItem are gone).
-const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, liveLine } = window.PiaynLib;
+const { groupHides } = window.PiaynLib;
 // (find opens a long message: React's user row, Stage 8.6e / 8.6l)
 function setUserFold(u, open) { bridgeCall("userFold", u.dataset.key, open ? u.__text : null); }
 
 // An answer's Markdown (with its math and diagrams): web/features/rich (Stage 8.6k)
 
-// Copy: navigator.clipboard needs a secure context (https/localhost); over plain http (Tailscale IP) fall back to a
-// hidden textarea + document.execCommand("copy").
-async function copyText(s) {
-  if (navigator.clipboard && window.isSecureContext) {
-    try { await navigator.clipboard.writeText(s); return true; } catch { /* fall through */ }
-  }
-  const focus = document.activeElement;
-  const ta = el("textarea", "copy-buffer");
-  ta.value = s;
-  ta.setAttribute("readonly", "");
-  ta.setAttribute("aria-hidden", "true");
-  document.body.append(ta);
-  ta.select();
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch { ok = false; }
-  ta.remove();
-  if (focus && focus.focus) focus.focus();
-  return ok;
-}
-// (on #log: the live items in #col and the earlier ones in #hist)
-$("log").addEventListener("click", async (e) => {
-  if (e.target.closest("[data-path]")) return; // a file path (Stage 2.4a): web/features/rich paths.ts opens the viewer
-  const fk = e.target.closest(".ans-fork");
-  if (fk) { bridgeCall("forkOpen", fk, fk.closest(".msg-assistant").__entryId); return; } // (web/features/fork, Stage 8.6i)
-  const ed = e.target.closest(".msg-edit");
-  if (ed) { const u = ed.closest(".msg-user"); bridgeCall("editResend", current, u.__entryId, u.__text); return; }
-  const rs = e.target.closest(".msg-resend, .note-retry");
-  if (rs) { bridgeCall("resendOpen", rs, rs.closest(".msg-user, .note").__entryId, rs.classList.contains("note-retry")); return; }
-  const f = e.target.closest(".cb-fold");
-  if (f) {
-    const w = f.closest(".codeblock"), open = w.dataset.fold !== "open";
-    setFold(w, open, true); // by hand: carryFold keeps it through streaming ticks and the fence's close
-    // collapsing a long block whose top is above the view: bring its top back instead of leaving the reader far below it
-    if (!open && w.getBoundingClientRect().top < $("log").getBoundingClientRect().top) w.scrollIntoView({ block: "start" });
-    return;
-  }
-  const b = e.target.closest(".cb-copy");
-  if (!b) return;
-  const wrap = b.closest(".codeblock");
-  const ok = await copyText(typeof wrap.__code === "string" ? wrap.__code : wrap.querySelector("pre code").textContent); // (__code: a diff fence's source)
-  const label = b.querySelector("span");
-  b.replaceChildren(icon(ok ? "check" : "alert"), label);
-  label.textContent = t(ok ? "code.copied" : "code.copyFailed");
-  clearTimeout(b.__t);
-  b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
-});
+// Copy (web/core/page/sessions.ts clipboardCopy: the clipboard, or a hidden textarea over plain http). A global function:
+// the e2e replaces window.copyText, and #log's copy button and the lent copyText call this name.
+function copyText(s) { return clipboardCopy(s); }
+// On #log (the live items in #col and the earlier ones in
+// #hist): an answer's fork, a message's edit / resend, a code block's fold and copy (web/core/page/sessions.ts onLogClick)
+$("log").addEventListener("click", onLogClick);
 
 // The basic item types (user messages once stored, notes, answers, thinking, tool cards and scripts, tool-call groups)
 // are React views since Stage 8.6e (web/features/transcript/items.tsx). What the vanilla page still calls on them (find,
@@ -725,42 +459,25 @@ function showGroupWhole(n, focus) { bridgeCall("groupShowWhole", n.dataset.key, 
 function showFullOutput(b) { return typeof b.__load === "function" ? b.__load() : Promise.resolve(); }
 
 // The log's end (stick, Jump to latest, a landing scroll) and its earlier pages: web/features/transcript (Stage 8.6d)
-function syncJump() { bridgeCall("syncJump"); }
 function landLog(scroll) { bridgeCall("landLog", scroll); }
 function loadEarlier() { return bridgeCall("loadEarlier") || Promise.resolve(); }
 /** Status word in the top bar, by dictionary key (web/features/topbar says it in the page's language, Stage 8.7j). */
 function setStatus(key, working) { TOPBAR.status(key, working); }
 App.on("sessionClose", () => setStatus("status.idle", false), 50);
-/**
- * The working row (adapted from pi-pocket (MIT) LiveLine: at the end of the live turn while the agent works, and while
- * a compaction runs in an idle session, a manual one): what it does, for how long.
- */
-function working(state) { return !!state.busy || !!state.compacting; }
+// (working(state): the agent works or a compaction runs — the working row's condition, web/core/page/sessions.ts)
 // (progressShown, whether the log already shows progress: web/core/session.ts, Stage 8.6a)
-let lastModel = "";
-/** The empty state's model: the one the open session's next message uses (the chip's), else the default. */
-function readyModelText() {
-  let r = null;
-  try { r = chipRef().ref; } catch { r = null; } // before the chip's state exists (start-up)
-  return r ? `${r.provider}/${r.modelId}` : lastModel;
-}
-function setView(empty) {
-  root.dataset.view = empty ? "empty" : "chat";
-  syncJump();
-  $("empty-sub").textContent = providerReady ? readyModelText() : anyConfigured ? blockText() : t("empty.noModel");
-}
+// (lastModel: /api/me's model, a window accessor of web/core/page/me.ts since Stage 8.8i — the `let` that shadowed it went)
+// (readyModelText: the empty state's model, the chip's else the default; setView(empty): the log's view and its line)
 // The session's context (Stage 8.7e: web/features/ctx): the top bar's meter and its context panel, the context dialog
 // (#ctx-dialog) and its instructions / compact / reset flows. What app.d/commands.js, PiP, plan, session tags and the
 // fork menu call by these names:
 function openCtxDialog(o) { bridgeCall("openCtxDialog", o); }
-function closeCtxDialog() { bridgeCall("closeCtxDialog"); }
 function renderCtxDialog() { bridgeCall("renderCtxDialog"); }
 const cxFailed = (err) => bridgeCall("cxFailed", err);
 function editInstructions(id) { return bridgeCall("editInstructions", id); }
 function runCompact(id, text) { return bridgeCall("runCompact", id, text); }
 function runReset(id, text) { return bridgeCall("runReset", id, text); }
-/** A session's title as the dialogs, the schedules sheet and incoming name it (its row's, else #id). */
-const sessionName = (id) => { const s = knownSessions().find((x) => x.id === String(id)); return s ? sessionTitle(s.title) : `#${id}`; };
+// (sessionName(id): a session's title as the dialogs, the schedules sheet and incoming name it)
 // The working row (what the agent does, for how long; its 1 s tick): web/features/transcript/more.tsx (Stage 8.6f)
 App.on("sessionOpen", () => { liveSeen = undefined; }, 140); // (its working row starts its own clock)
 App.on("sessionClose", () => { liveSeen = undefined; }, 110);
@@ -771,57 +488,29 @@ App.on("sessionClose", () => { liveSeen = undefined; }, 110);
 // items end; when the live window moves past it (new items, a compaction) the dropped items are fetched back
 // (PiaynLib.mergeEarlier), or the loaded ones are dropped if a gap would remain.
 // (earlier: store-backed, STORE_VARS, Stage 8.6a; a new object on each change: SESSION.patchEarlier / resetEarlier)
-function resetEarlier(sid) {
-  if (sid !== earlier.sid) bridgeCall("findClose", false); // another session (or none): its matches are not this one's (web/features/find, Stage 8.6i)
-  SESSION.resetEarlier(sid); // (#hist and its button follow: web/features/transcript)
-}
+// (resetEarlier(sid): web/core/page/sessions.ts)
 App.on("sessionOpen", resetEarlier, 120);
 App.on("sessionClose", () => resetEarlier(null), 90);
-// cached: a state kept on the device (Stage 4.3d, app.d/device-cache.js): only the log shows it, nothing follows it
-function render(state, cached) {
-  // its data (web/core/session.ts take, Stage 8.6a): the queued count, compacting, the working row's clock, the open
-  // session's last state, what the log shows; the log (web/features/transcript, Stage 8.6d) is drawn before this goes on
-  const take = () => SESSION.take(state, !!cached);
-  if (!bridgeCall("transcriptDraw", take)) take();
-  if (cached) return;
-  // the rest of the page follows the state: each feature registers its part next to its own code (App.on("state", ...))
-  App.emit("state", state);
-}
+// A stream's state through the page (web/core/page/sessions.ts drawState: its data, the log, then App.emit("state")); cached:
+// a state kept on the device, only the log shows it. This binding is the page's render: window.__piayn.render replaces it.
+function render(state, cached) { drawState(state, cached); }
 // the log's view: the empty state when there is nothing to show (no item, no working row)
 App.on("state", (state) => setView(!state.items.length && !working(state)), 50);
-/** busy and the top bar's status word follow the state. */
-function syncBusy(state) {
-  busy = !!state.busy;
-  // (compacting is set in render) a manual compaction of an idle session is not busy; Stop still shows (web/features/composer).
-  // Idle ends the Esc hint and an unused Interrupt (it is for the run it was chosen in, Stage 3.8b): web/core/composer.ts
-  setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
-}
+// (syncBusy: busy and the top bar's status word follow the state)
 App.on("state", syncBusy, 110);
 // The header title's tooltip: the session's id and, when it differs from the footer's (the server's default), the
 // model of its last answer (web/core/topbar.ts tip)
 App.on("state", (state) => TOPBAR.tip(state), 170);
+// (Stage 3.3e) the open session's cached worktree follows its branch, then the branch picker (was app.d/branch.js's)
+App.on("state", syncBranchPicker, 185);
 App.on("relocalize", () => { if (current && lastState) render(lastState); }, 100); // every item refilled in place (see render)
 
 // ---- composer (Stage 8.7a, D427): its box, Send and Stop, the notice line and the Esc hint are web/features/composer;
 // what they do is web/core/composer.ts; the names the vanilla parts call and the listeners: web/core/page/composer.ts (8.8i)
 App.on("relocalize", syncComposer, 110); // (the send's blocked reason is this page's text)
 App.on("sessionForget", (id) => COMPOSER.dropDraft(id), 30); // its text, parked or stored, goes with it
-/**
- * Once per load, remove stored drafts of sessions that no longer exist (deleted from another tab, browser or the CLI
- * while this page was closed: only forgetSession here removes one). Only with complete lists: neither the active nor the
- * archived list stopped short at the server (its `more`, Stage 5.0b: a scan cap reached by subagent, archived or deleted
- * conversations leaves fewer than 200 rows that are still not all; the archived one is fetched for this if it was not
- * loaded). The open and parked sessions' drafts always stay (COMPOSER.pruneDrafts).
- */
-async function pruneStaleDrafts() {
-  if (draftsPruned || sessionListFull(sessionList, sessionMore)) return;
-  draftsPruned = true;
-  let archived = archivedList, more = archivedMore;
-  if (sideView !== "archived") { try { ({ sessions: archived, more } = await api("/api/sessions?archived=1")); } catch { return; } }
-  if (!Array.isArray(archived) || sessionListFull(archived, more)) return;
-  COMPOSER.pruneDrafts([...sessionList, ...archived].map((s) => s.id));
-  if (!seenPruned) { seenPruned = true; pruneSeen(store(), [...sessionList, ...archived].map((s) => s.id).concat(current)); } // (row status marks too)
-}
+// (pruneStaleDrafts: once per load, with complete lists, the stored drafts of sessions that no longer exist go — and the
+// seen marks: web/core/page/sessions.ts)
 
 // ---- settings (#settings/<tab>; web/features/settings since Stage 8.7g, D426): its adapters and the gear's clicks are
 // web/core/page/me.ts's since Stage 8.8i

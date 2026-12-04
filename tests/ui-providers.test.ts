@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale, itemsSource, pageSource, spriteSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale, itemsSource, pageSource, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -228,8 +228,9 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
     expect(readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8")).toContain("if (!same) bump();");
     // (the model menu keeps the keyboard across a rebuild and closes when Tab leaves it: tests/web-model-chip.test.tsx, Stage 8.7d)
     // the empty state names the chip's model; images follow the open session's model
-    expect((app.match(/providerReady \? readyModelText\(\) :/g) ?? []).length).toBe(1); // setView; syncReady's: web/core/page/me.ts (Stage 8.8i)
+    expect(app).not.toMatch(/providerReady \? readyModelText\(\) :/); // (syncReady's: web/core/page/me.ts, Stage 8.8i; setView's: web/core/page/sessions.ts, Stage 8.8j)
     expect(pageSource()).toContain('$("empty-sub").textContent = s.providerReady ? env.readyModelText() : s.anyConfigured ? blockText() : t("empty.noModel");');
+    expect(sessionsSource()).toContain('$("empty-sub").textContent = env().providerReady() ? readyModelText() : env().anyConfigured() ? env().blockText() : t("empty.noModel");');
     expect(pageSource()).toContain('s.vision = cur && info && info.sid === cur && typeof info.vision === "boolean" ? info.vision : s.meVision;');
   });
 });
@@ -279,7 +280,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     const sel = fnBody(frame, "selectTab");
     expect(sel).toContain("syncHash();"); // (a replace, once the back stack is idle: tests/ui-back.test.ts)
     expect(sel).not.toContain("pushState");
-    expect(app).toContain("if (tab) { showSettings(tab); return; }");
+    expect(sessionsSource()).toContain("if (tab) { call(\"showSettings\", tab); return; }"); // (the #hash route: web/core/page/sessions.ts, Stage 8.8j)
     expect(frame).toContain('if (history.state && history.state.piaynSettings) { history.back(); return; }');
     expect(frame).toMatch(/if \(e\.key !== "Escape" \|\| ui\(\)\.getState\(\)\.page !== "settings" \|\| e\.defaultPrevented/);
     expect(frame).toContain("opener = a && a !== document.body ? a : null;");

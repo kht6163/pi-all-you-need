@@ -64,7 +64,7 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
     // them to React — Stage 8.6d went under a thousand)
     const names = topLevelNames(out.get("app.js")!.text);
     expect(names).toEqual(topLevelNames(publicSource("app.js")));
-    expect(names.length).toBeGreaterThan(150); // (292 after Stage 8.7e; 204 after Stage 8.8i: /api/me, the send gate and the composer's names are web/core/page's)
+    expect(names.length).toBeGreaterThan(100); // (292 after Stage 8.7e; 204 after Stage 8.8i: /api/me, the send gate and the composer's names are web/core/page's; 8.8j: the lists' and the session's too)
     expect(names).toContain("openSession");
   }, 30000);
 

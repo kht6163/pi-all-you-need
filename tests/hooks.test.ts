@@ -11,10 +11,11 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, headSource, pageSource, between, fnBody, hookFns, hooks, loadLib, missingFrom } from "./helpers/source.ts";
+import { appSource, headSource, pageSource, between, fnBody, hookFns, hooks, loadLib, missingFrom, sessionsSource } from "./helpers/source.ts";
 
 const { hookRegistry } = loadLib();
 const app = appSource();
+const ss = sessionsSource(); // (Stage 8.8j, D429: the session lists, opening one, a state's way)
 
 describe("hookRegistry", () => {
   test("runs by order, not by registration; equal orders in registration order; the default order is 50", () => {
@@ -103,9 +104,11 @@ describe("app.js registrations", () => {
   test("state: render reconciles the log, then emits; the handlers run in the old body's order", () => {
     // (Stage 8.6d) the log is drawn by web/features/transcript before render goes on (transcriptDraw: synchronous; the
     // earlier part, was syncEarlier 10, in the same draw; the end it follows, state 70 / 80, its onState lines)
-    const r = fnBody(app, "render");
-    expect(r).toContain('if (!bridgeCall("transcriptDraw", take)) take();');
-    expect(r.trimEnd().endsWith('App.emit("state", state);')).toBe(true);
+    // (Stage 8.8j) app.js's render, the binding a test double replaces, calls web/core/page/sessions.ts drawState
+    expect(fnBody(app, "render")).toBe("function render(state, cached) { drawState(state, cached);");
+    const r = fnBody(ss, "drawState");
+    expect(r).toContain('if (!call("transcriptDraw", take)) take();');
+    expect(r.trimEnd().endsWith('head().App.emit("state", state);')).toBe(true);
     expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state"'));
     expect(missingFrom(hookFns(app, "state"), [
       // (syncForked 20: the lineage line, web/features/fork/Lineage.tsx since Stage 8.6i: the stores)
@@ -120,12 +123,12 @@ describe("app.js registrations", () => {
       // (syncComposer 180: Send and Stop follow the session store, web/features/composer, Stage 8.7a)
     ])).toEqual([]);
     // busy is set before what reads it (the Esc hint, the status word, the composer's Stop) and after what ran before
-    expect(fnBody(app, "syncBusy")).toContain("busy = !!state.busy;\n  // (compacting is set in render)");
+    expect(fnBody(ss, "syncBusy")).toContain("const busy = !!state.busy;\n  if (S().session.getState().busy !== busy) S().session.setState({ busy });\n  // (compacting is set in render)");
   });
 
   test("sessionOpen: openSession parks the composer text, emits, then opens the stream; the handlers run in the old order", () => {
     // (Stage 8.6a, D424: the order is web/core/session.ts open's — park, sid, emit, focus, stream: tests/web-session.test.ts)
-    expect(fnBody(app, "openSession")).toContain("SESSION.open(id, title);");
+    expect(fnBody(ss, "openSession")).toContain("SESSION().open(id, title as any);");
     expect(fnBody(app, "parkComposer")).toContain("return COMPOSER.park(id);"); // (Stage 8.7a, D427: tests/web-composer.test.tsx)
     const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
     for (const w of ['opened: (id) => App.emit("sessionOpen", id),', "focus: (opened) => { if (opened && desktop() && text) text.focus(); }", "stream: (id) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
@@ -163,7 +166,7 @@ describe("app.js registrations", () => {
 
   test("sessionForget / sessionClose (Stage 3.0p): forgetSession only emits; the handlers run in the old body's order", () => {
     // the session's data goes for any session; the rest only when it was the open one (render false: the caller renders)
-    expect(fnBody(app, "forgetSession").split("\n").slice(1).join("\n")).toBe('  App.emit("sessionForget", id);\n  if (current !== id) { if (render) renderSessions(); return; }\n  App.emit("sessionClose", id);');
+    expect(fnBody(ss, "forgetSession").split("\n").slice(1).join("\n")).toBe('  head().App.emit("sessionForget", id);\n  if (current() !== id) { if (render) renderSessions(); return; }\n  head().App.emit("sessionClose", id);');
     expect(missingFrom(hookFns(app, "sessionForget"), [
       "(id) => LIST.forget(id)", // (Stage 8.5a, D421: the lists, its own title and the left-out mark, web/core/list.ts)
       "(id) => ATTS.forget(id)", // (Stage 8.7b: its uploads and kept references, web/core/attachments.ts)
@@ -197,10 +200,12 @@ describe("app.js registrations", () => {
     // named function must take that (or a prefix of it) or none. Every
     // declared hook is listed, so a new one gets its parameters here too.
     // (Stage 8.8i, D429) a name app.js takes from web/core/page/*.ts: its function, arrow or (renamed when taken from the
-    // composer or the models, `sync: syncComposer`) method there; types left out
+    // composer or the models, `sync: syncComposer`) method there; (Stage 8.8j) a function web/core/page/sessions.ts
+    // declares; types left out
     const page = pageSource() + ["models", "composer"].map((f) => readFileSync(join(ROOT, `web/core/${f}.ts`), "utf8")).join("\n");
     const own = (n: string) => new RegExp(`\\b(\\w+): ${n}\\b`).exec(pageSource())?.[1] ?? n;
-    const params = (name: string) => (new RegExp(`(?:async )?function ${name}\\(([^)]*)\\)`).exec(app) ?? new RegExp(`(?:function |const |^ +(?:async )?)${own(name)}(?: = (?:async )?)?\\(([^)]*)\\)`, "m").exec(page))![1]!.replace(/: [^,)]+/g, "");
+    const fn = (name: string) => new RegExp(`(?:async )?function ${name}\\(([^)]*)\\)`);
+    const params = (name: string) => (fn(name).exec(app) ?? fn(name).exec(ss) ?? new RegExp(`(?:function |const |^ +(?:async )?)${own(name)}(?: = (?:async )?)?\\(([^)]*)\\)`, "m").exec(page))![1]!.replace(/\??: [^,)]+/g, "");
     const ok: Record<string, string[]> = {
       state: ["", "state"], sessionOpen: ["", "id", "sid"], relocalize: [""], launcher: ["", "L"],
       sessionMenu: ["", "menu", "menu, s"], headMenu: ["", "menu", "menu, p"], submit: ["", "{ value }", "{ value, full }"],

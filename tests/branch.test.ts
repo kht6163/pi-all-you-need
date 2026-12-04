@@ -14,7 +14,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { pollState, sseState } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, htmlSource, loadLib, publicSource, serverSource, topbarSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, publicSource, serverSource, topbarSource, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -188,7 +188,7 @@ describe("PiaynLib.branchPill and the header wiring", () => {
   test("app.js / index.html / css: one pill for every session, fed by the state", () => {
     // (Stage 8.7j) the pill's data: web/core/topbar.ts (from syncHeader: list refreshes and states), drawn by web/features/topbar
     const app = appSource(), top = topbarSource();
-    expect(app).toContain("function syncHeader(state) { TOPBAR.sync(state); }");
+    expect(sessionsSource()).toContain("function syncHeader(state?: unknown): void { TOPBAR().sync(state as any); }"); // (Stage 8.8j: web/core/page/sessions.ts)
     expect(top).toContain("pill: pill(entry, last)");
     expect(top).toContain("lib().branchPill(state, wt)");
     expect(top).toContain('p && p.detached ? "detached" : ""');

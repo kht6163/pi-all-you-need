@@ -302,7 +302,9 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
     for (const s of ['extEventBody: (ev) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id) => bridgeCall("openExtension", id),',
       'extCard: (row, card) => App.emit("extCard", row, card),', 'bridgeCall("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
-    expect(publicSource("app.d/mcp.js")).toContain('const body = bridgeCall("extEventBody", ev);');
+    // (Stage 8.8j: app.d/mcp.js is gone; web/features/mcp/index.ts parses the event once through shared.ts)
+    expect(existsSync(join(ROOT, "public", "app.d", "mcp.js"))).toBe(false);
+    expect(readFileSync(join(ROOT, "web", "features", "mcp", "index.ts"), "utf8")).toContain("const body = extEventBody(ev);");
   });
 });
 

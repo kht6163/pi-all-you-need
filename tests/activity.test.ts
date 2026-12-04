@@ -16,7 +16,7 @@ import { MemStorage } from "./helpers/fakedom.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, sseFns, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -222,7 +222,7 @@ describe("row status helpers (lib.js)", () => {
     expect(fnBody(readFileSync(join(ROOT, "web/features/settings/frame.ts"), "utf8"), "hideSettings")).toContain('call("syncRowStates");'); // (Stage 8.7h: the dialog's own close)
     // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides
     // (Stage 8.5c: the SSE hub's syncList, tests/web-sse.test.ts: opened with no session stream, closed when one opens)
-    expect(app).toContain("if (!current) hub.syncList();");
+    expect(sessionsSource()).toContain("if (!current()) head().hub.syncList();"); // (Stage 8.8j: web/core/page/sessions.ts refreshSessions)
     expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toMatch(/if \(app\) app\.hidden = true;\n  L\(\)\.syncList\?\.\(\);/); // (after hiding: else it would reopen; showLogin: web/features/frame since Stage 8.7i)
     expect(html).toContain('<link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">');
     expect(css).toContain(".s-state.busy{");

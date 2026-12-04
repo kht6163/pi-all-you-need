@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, itemsSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, itemsSource, loadLib, sessionsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -124,8 +124,8 @@ describe("i18n and app.js wiring", () => {
     const clr = readFileSync(join(ROOT, "web", "features", "composer", "commands.ts"), "utf8");
     expect(clr.split("c.setPastes(id, {});").length - 1).toBe(2);
     expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.forgetPastes(id)"); // the open one's text stays
-    const fs = fnBody(app, "forgetSession");
-    expect(fs.indexOf('App.emit("sessionForget", id);')).toBeLessThan(fs.indexOf("if (current !== id)"));
+    const fs = fnBody(sessionsSource(), "forgetSession"); // (Stage 8.8j: web/core/page/sessions.ts)
+    expect(fs.indexOf('App.emit("sessionForget", id);')).toBeLessThan(fs.indexOf("if (current() !== id)"));
     const cm = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
     expect(cm).toContain("c.setPastes(id, pastesOf(null)); c.setPastes(null, {});"); // (park: typed with no session open)
     expect(cm).toContain("c.setPastes(null, pastesOf(id)); c.setPastes(id, {});"); // (missing)

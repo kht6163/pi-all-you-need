@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry, missingKeys, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry, missingKeys, withLocale, sessionsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -75,7 +75,7 @@ describe("find texts and wiring", () => {
   });
 
   test("app.js: another session closes find (the rows' entry marks: items.tsx eidOf, tests/web-items.test.tsx)", () => {
-    expect(fnBody(app, "resetEarlier")).toContain('if (sid !== earlier.sid) bridgeCall("findClose", false);');
+    expect(fnBody(sessionsSource(), "resetEarlier")).toContain('if (sid !== S().session.getState().earlier.sid) call("findClose", false);'); // (Stage 8.8j: web/core/page/sessions.ts)
   });
 
   test("app.css: the marks (CSS Custom Highlight), the hidden bar", () => {

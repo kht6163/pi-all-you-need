@@ -15,7 +15,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale, itemsSource, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -307,7 +307,7 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
     expect(fill).toContain("const forkable = !!item.forkable && typeof item.entryId === \"number\";");
     expect(fill).toContain('t("fork.action")');
     // (the menu, the POST, the lineage line: web/features/fork since Stage 8.6i, tests/web-fork.test.tsx)
-    expect(app).toContain('bridgeCall("forkOpen", fk, fk.closest(".msg-assistant").__entryId)');
+    expect(sessionsSource()).toContain('call("forkOpen", fk, fk.closest(".msg-assistant").__entryId)'); // (#log's click: web/core/page/sessions.ts onLogClick, Stage 8.8j)
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-fork" cls="s-fork" />'); // (the row: React since Stage 8.5d)
     // the answer's bar stays while its fork menu is open (focus and pointer are in the menu)
     expect(css).toContain('.answer-actions:has([aria-expanded="true"]){ opacity:1; }');

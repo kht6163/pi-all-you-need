@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { COMMAND_LINE, appSource, headSource, pageSource, commandRegs, commandRunner, cssSource, htmlSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { COMMAND_LINE, appSource, headSource, pageSource, commandRegs, commandRunner, cssSource, htmlSource, itemsSource, loadLib, missingFrom, sessionsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -173,7 +173,7 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
   test("a sent template shows folded; ↑ and Edit start from what was typed; the composer's keys: the / popup first", () => {
     expect(itemsSource()).toContain('__text: cmd ? cmd.typed : item.text || ""'); // (the log's user row, React since Stage 8.6e / 8.6l)
     expect(pageSource()).toContain('sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n: any) => n.__text || ""),'); // (web/core/page/composer.ts since Stage 8.8i)
-    expect(app).toContain('bridgeCall("editResend", current, u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
+    expect(sessionsSource()).toContain('call("editResend", current(), u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
     expect(itemsSource()).toContain('? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded">');
     expect(css).toContain(".cmd-expanded-text{");
     // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)

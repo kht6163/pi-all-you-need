@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, minifyScript, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale, sessionsSource } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
@@ -192,7 +192,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
     // app.js wiring: header is synced from renderSessions() and render(state) (its "state" hook), not only from openSession()
     const app = appSource();
-    expect(app).toMatch(/bridgeCall\("drawList"\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row first; the list: React since Stage 8.5d)
+    expect(fnBody(sessionsSource(), "renderSessions")).toMatch(/call\("drawList"\);\s*if \(menuKept\) call\("menuKeepRow", menuKept\);[^\n]*\n\s*syncHeader\(\);/); // (Stage 8.8j: web/core/page/sessions.ts; Stage 4.1k: an open row menu moves to its new row first; the list: React since Stage 8.5d)
     expect(hookFns(app, "state")).toContain("syncHeader");
   });
   test("2.0c: GFM tables: alignment, optional outer pipes, escaped \\|, inline markdown, cell count normalization", () => {
@@ -258,38 +258,37 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     hash = "5";
     for (const r of ["ok", "missing", "login"]) expect(await UI.resolveHash("5", async () => {}, async () => r, () => hash)).toBe(r);
     // app.js wiring: the hashchange handler goes through resolveHash and only acts on its result
-    const app = appSource();
-    const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
-    expect(handler).toContain("resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
+    const handler = fnBody(sessionsSource(), "onHashChange"); // (Stage 8.8j: web/core/page/sessions.ts)
+    expect(handler).toContain("lib().resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
     expect(handler).toMatch(/if \(r === "ok"\) openSession\(h, ""\);/);
     expect(handler).not.toMatch(/await sessionUsable/);
   });
   test("2.0c: a 401 from /state keeps the #hash and shows the login (both call sites)", async () => {
     const fake = (status: number) => async () => ({ status, ok: false, json: async () => ({}) }) as any;
     expect(await UI.checkSession("3", [], fake(401))).toEqual({ status: "login" });
-    const app = appSource();
-    const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
-    expect(usable).toContain('if (r.status === "login") { showLogin(); return "login"; }');
+    const ss = sessionsSource(); // (Stage 8.8j: web/core/page/sessions.ts)
+    const usable = fnBody(ss, "sessionUsable");
+    expect(usable).toContain('if (r.status === "login") { call("showLogin"); return "login"; }');
     expect(usable).not.toContain("replaceState");
-    const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(\(usable === "missing" \|\| usable === "elsewhere"\) && current === checked\) \{[\s\S]*syncHash\(\);/); // (the dropped #id: through syncHash, Stage 2.5t; Stage 4.7z: also one another view shows)
-    const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
-    expect(handler).toMatch(/else if \(r === "login"\) current = h;/);
-    expect(handler).toMatch(/else if \(r === "missing" && current\) syncHash\(\);/); // (#current again, through syncHash: Stage 2.5t)
+    const refresh = fnBody(ss, "refreshSessions");
+    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(\(usable === "missing" \|\| usable === "elsewhere"\) && current\(\) === checked\) \{[\s\S]*call\("syncHash"\);/); // (the dropped #id: through syncHash, Stage 2.5t; Stage 4.7z: also one another view shows)
+    const handler = fnBody(ss, "onHashChange");
+    expect(handler).toMatch(/else if \(r === "login"\) setCurrent\(h\);/);
+    expect(handler).toMatch(/else if \(r === "missing" && current\(\)\) call\("syncHash"\);/); // (#current again, through syncHash: Stage 2.5t)
     expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('if (sid && !$("app")?.hidden) L().openSession?.(sid, "");'); // (showApp: Stage 8.7i)
   });
   test("3.7n: a list refresh keeps an open session's kept title and a session menu that is no sidebar row's", () => {
     // (the browser proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open)
-    const app = appSource();
-    const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
-    expect(usable).toContain("if (r.state && !extraTitle[id]) LIST.setTitle(id, rawTitleFromState(r.state));"); // (Stage 8.5a: extraTitle is the list store's titles)
-    const render = fnBody(app, "renderSessions"); // (the list drawn by React since Stage 8.5d: bridgeCall drawList)
-    expect(render).toContain("const menuKept = closeRowMenu(); // a row menu stays on its row's ⋯ (keepRowMenu)");
-    expect(render).toMatch(/bridgeCall\("drawList"\);\n  keepRowMenu\(menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)
+    const app = appSource(), ss = sessionsSource(); // (Stage 8.8j: web/core/page/sessions.ts)
+    const usable = fnBody(ss, "sessionUsable");
+    expect(usable).toContain("if (r.state && !list().titles[id]) LIST().setTitle(id, lib().rawTitleFromState(r.state));"); // (Stage 8.5a: extraTitle is the list store's titles)
+    const render = fnBody(ss, "renderSessions"); // (the list drawn by React since Stage 8.5d: drawList)
+    expect(render).toContain('const menuKept = call("menuCloseRow") || ""; // a row menu stays on its row\'s ⋯ (keepRowMenu)');
+    expect(render).toMatch(/call\("drawList"\);\n  if \(menuKept\) call\("menuKeepRow", menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)
     expect(render).not.toContain("closeMenu(");
     // (Stage 8.5g) closeRowMenu / keepRowMenu: web/core/menus.ts closeRow / keepRow (a detached ⋯ closes it, no new row
     // closes it): tests/web-menus.test.tsx
-    expect(fnBody(app, "closeRowMenu")).toContain('return menuCall("menuCloseRow") || "";');
+    expect(app).not.toContain("function closeRowMenu("); // (Stage 8.8j: renderSessions calls the menus' menuCloseRow / menuKeepRow itself)
   });
   test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays correct (its time: tests/timing.serial.test.ts)", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t);
@@ -763,7 +762,7 @@ describe("i18n (web UI languages)", () => {
     // every UI script but the dictionaries, as served (helpers/source.ts uiCode: a new asset or fragment is covered)
     for (const { name: f, src } of uiCode().filter((s) => s.name.endsWith(".js"))) {
       const lits = literals(src);
-      if (f === "app.js" || f === "lib.js") expect([f, lits.length > (f === "app.js" ? 5 : 20)]).toEqual([f, true]); // (app.js's few since Stage 8.8i: web/core/page's are web/)
+      if (f === "app.js" || f === "lib.js") expect([f, lits.length > (f === "app.js" ? 0 : 20)]).toEqual([f, true]); // (app.js's few since Stage 8.8i / 8.8j: web/core/page's are web/; P3 drops the file)
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }
     // pv.help.p1's {path} keeps its <code> (the CLIProxyAPI card: React since Stage 8.7h, split at {path})

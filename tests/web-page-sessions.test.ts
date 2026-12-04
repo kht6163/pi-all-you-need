@@ -1,0 +1,233 @@
+// The page's session lists and open-session flow (Stage 8.8j, D429; web/core/page/sessions.ts, was app.js's): run in
+// happy-dom on the page's real stores and list (web/core/stores.ts, list.ts) with a fake api, the page head's hub and
+// what app.js gives (env) as stand-ins, and the session / top bar / composer actions as recorders. The lists' own order
+// rules: tests/web-list.test.ts; opening's order (park, sid, emit, stream): tests/web-session.test.ts; the browser flows:
+// tests/e2e.d/session-gone.ts, new-busy.ts, device-cache.ts, header.ts.
+// Run: bun test tests/web-page-sessions.test.ts
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+await webEnv();
+const g = globalThis as any;
+const L = g.PiaynLib;
+const did: unknown[][] = [];
+const rec = (name: string) => (...a: unknown[]) => { did.push([name, ...a]); };
+const App = L.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionForget", "sessionCreated", "notAPage"]);
+for (const h of ["state", "sessionForget", "sessionClose", "sessionCreated"]) App.on(h, (...a: unknown[]) => did.push([`emit:${h}`, ...a]), 50);
+App.closeOverlays = rec("closeOverlays");
+let answers: Record<string, unknown> = {};
+const api = async (path: string, init?: RequestInit) => {
+  did.push(["api", path, init?.method ?? "GET"]);
+  if (path in answers) return answers[path];
+  throw new Error(`no answer for ${path}`);
+};
+g.__piaynPageHead = { App, api, t: (k: string, p?: Record<string, unknown>) => (p ? `${k} ${JSON.stringify(p)}` : k), icon: (n: string) => Object.assign(document.createElement("i"), { className: n }), hub: { closeSession: rec("hub.closeSession"), syncList: rec("hub.syncList") } };
+const { pageStores } = await import("../web/core/stores.ts");
+const S = pageStores();
+const { pageList } = await import("../web/core/list.ts");
+const LIST = pageList({ api: (p: string) => api(p), storage: () => null, onProjects: () => {} } as any);
+g.__piaynPageSession = { open: (id: string, title: string) => { did.push(["open", id, title]); S.session.setState({ sid: id }); }, take: rec("take"), gone: rec("gone"), closed: rec("closed"), resetEarlier: rec("resetEarlier") };
+g.__piaynPageTopbar = { sync: rec("topbar.sync"), none: rec("topbar.none"), opening: rec("topbar.opening"), status: rec("topbar.status"), title: () => "Old", editing: rec("topbar.editing") };
+const pruned: string[][] = [];
+g.__piaynPageComposer = { notice: (m: () => string) => did.push(["notice", typeof m === "function" ? m() : m]), missing: rec("composer.missing"), showNewDraft: rec("composer.showNewDraft"), pruneDrafts: (ids: string[]) => { pruned.push(ids); } };
+const provided: Record<string, (...a: any[]) => any> = {};
+g.PiaynBridge = { provided };
+for (const n of ["seeOpen", "menuCloseRow", "drawList", "menuKeepRow", "syncHash", "showSettings", "hideSettings", "noteServerClock", "syncRowStates", "findClose", "syncJump", "transcriptDraw", "branchState"]) provided[n] = rec(n);
+let creating: Promise<string> | null = null, targetWait: Promise<unknown> | null = null, target: string | null = "p1";
+// (web/features/new-session's, through the bridge: the target, its wait, the picker's ask, one at a time, the POST)
+Object.assign(provided, {
+  newTarget: () => target, targetReady: () => targetWait, askForProject: rec("askForProject"), showLogin: rec("showLogin"),
+  newOnce: async (_pid: string, make: () => Promise<string>) => make(), postSession: async (pid: string) => { did.push(["post", pid]); return { id: 42 }; }, tookSession: () => true,
+});
+const env = {
+  copyText: (s: string) => (P as any).clipboardCopy(s),
+  creating: () => creating, setCreating: (p: Promise<string> | null) => { creating = p; },
+  providerReady: () => true, anyConfigured: () => true, blockText: () => "blocked", chipRef: () => ({ ref: { provider: "a", modelId: "m" } }), lastModel: () => "x/y",
+};
+const { pageSessions, prunedNot, pruneStaleDrafts } = await import("../web/core/page/sessions.ts");
+const P = pageSessions(env);
+afterAll(() => { for (const k of ["__piaynPageHead", "__piaynPageSession", "__piaynPageTopbar", "__piaynPageComposer", "PiaynBridge"]) delete g[k]; });
+for (const id of ["app", "empty-sub", "log", "sessions"]) { const n = document.createElement("div"); n.id = id; document.body.append(n); }
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
+beforeEach(() => { did.length = 0; answers = {}; S.session.setState({ sid: null }); location.hash = ""; });
+
+describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
+  test("one per page; the names app.js takes", () => {
+    const { pageSessions } = require("../web/core/page/sessions.ts");
+    expect(pageSessions({} as any).sessionProjects).toBe(P.sessionProjects);
+    for (const n of ["refreshSessions", "openSession", "renderSessions", "drawState", "onHashChange", "ensureSession", "forgetSession", "sessionGone", "setView"]) expect([n, typeof (P as any)[n]]).toEqual([n, "function"]);
+  });
+
+  test("drawState (render's body): the log through transcriptDraw, then the state hook; a cached state stops after the log", () => {
+    P.drawState({ items: [] }, true); // (the log did not draw it: its data taken here; a cached one emits nothing)
+    expect(did.map((d) => d[0])).toEqual(["transcriptDraw", "take"]);
+    did.length = 0;
+    provided.transcriptDraw = (take: () => void) => { did.push(["transcriptDraw"]); take(); return true; };
+    P.drawState({ items: [1] });
+    expect(did.map((d) => d[0])).toEqual(["transcriptDraw", "take", "emit:state"]);
+    delete provided.transcriptDraw; did.length = 0;
+    P.drawState({ items: [2] }); // (no React log: the data still taken)
+    expect(did.map((d) => d[0])).toEqual(["take", "emit:state"]);
+    provided.transcriptDraw = rec("transcriptDraw");
+  });
+
+  test("syncBusy and setView: busy in the session store, the status word; the empty view's line", () => {
+    P.syncBusy({ busy: true });
+    expect([S.session.getState().busy, did.at(-1)]).toEqual([true, ["topbar.status", "status.working", true]]);
+    P.syncBusy({ compacting: true });
+    expect([S.session.getState().busy, did.at(-1)]).toEqual([false, ["topbar.status", "status.compacting", true]]);
+    P.setView(true);
+    expect([document.documentElement.dataset.view, document.getElementById("empty-sub")!.textContent]).toEqual(["empty", "a/m"]);
+    P.setView(false);
+    expect(document.documentElement.dataset.view).toBe("chat");
+    expect([P.working({ busy: 1 }), P.working({ compacting: 1 }), P.working({})]).toEqual([true, true, false]);
+  });
+
+  test("forgetSession: sessionForget for any; sessionClose only for the open one; render false draws nothing", () => {
+    S.session.setState({ sid: "1" });
+    P.forgetSession("2");
+    expect(did.map((d) => d[0])).toEqual(["emit:sessionForget", "seeOpen", "menuCloseRow", "drawList", "topbar.sync"]);
+    did.length = 0;
+    P.forgetSession("3", false);
+    expect(did.map((d) => d[0])).toEqual(["emit:sessionForget"]);
+    did.length = 0;
+    P.forgetSession("1");
+    expect(did.map((d) => d[0])).toEqual(["emit:sessionForget", "emit:sessionClose"]);
+    P.setDeleting("9");
+    expect(P.deletingNow()).toBe("9");
+    P.setDeleting(null);
+  });
+
+  test("the #hash route: settings, Back from settings, an open session's own id, a new id through resolveHash", async () => {
+    location.hash = "#settings/general";
+    P.onHashChange();
+    expect(did).toEqual([["closeOverlays", "hashchange"], ["showSettings", "general"]]);
+    did.length = 0;
+    S.ui.setState({ page: "settings" });
+    S.session.setState({ sid: "5" });
+    location.hash = "#5";
+    P.onHashChange();
+    expect(did).toEqual([["closeOverlays", "hashchange"], ["hideSettings"]]); // (the open one: nothing more)
+    S.ui.setState({ page: "chat" });
+    did.length = 0;
+    // a known session: opened (the lists asked again first)
+    answers["/api/sessions"] = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] };
+    answers["/api/projects"] = { projects: [] };
+    location.hash = "#6";
+    P.onHashChange();
+    await flush();
+    expect(did.filter((d) => d[0] === "open")).toEqual([["open", "6", ""]]);
+  });
+
+  test("refreshSessions: a #id that is gone (404) is dropped, the composer's text is the no-session one, the first listed opens", async () => {
+    answers["/api/sessions"] = { sessions: [{ id: "7", title: "seven" }] };
+    answers["/api/projects"] = { projects: [] };
+    answers["/api/sessions?archived=1"] = { sessions: [] }; // (the open one in neither list: the archived list is looked in first)
+    S.session.setState({ sid: "99" });
+    const fetchBefore = g.fetch;
+    g.fetch = async () => new Response("", { status: 404 });
+    try { await P.refreshSessions(); } finally { g.fetch = fetchBefore; }
+    const names = did.map((d) => d[0]);
+    expect(names.indexOf("hub.closeSession")).toBeGreaterThan(-1);
+    expect(did.find((d) => d[0] === "composer.missing")).toEqual(["composer.missing", "99"]);
+    expect(names.indexOf("syncHash")).toBeGreaterThan(names.indexOf("composer.missing"));
+    expect(names.indexOf("drawList")).toBeGreaterThan(names.indexOf("syncHash"));
+    expect(did.filter((d) => d[0] === "open")).toEqual([["open", "7", "seven"]]);
+    expect(S.session.getState().sid).toBe("7");
+  });
+
+  test("refreshSessions with none to open: the new-session view, the list's own feed", async () => {
+    answers["/api/sessions"] = { sessions: [] };
+    answers["/api/projects"] = { projects: [] };
+    await P.refreshSessions();
+    const names = did.map((d) => d[0]);
+    for (const n of ["composer.showNewDraft", "topbar.none", "closed", "resetEarlier", "hub.syncList"]) expect([n, names.includes(n)]).toEqual([n, true]);
+    expect(document.documentElement.dataset.view).toBe("empty");
+  });
+
+  test("ensureSession: the open one, else one shared promise that makes a session in the target project and opens it", async () => {
+    S.session.setState({ sid: "3" });
+    expect(await P.ensureSession()).toBe("3");
+    S.session.setState({ sid: null });
+    answers["/api/sessions"] = { sessions: [] };
+    answers["/api/projects"] = { projects: [] };
+    const a = P.ensureSession("T"), b = P.ensureSession();
+    expect(a).toBe(b);
+    expect(await a).toBe("42");
+    expect(did.filter((d) => ["post", "emit:sessionCreated", "open"].includes(d[0] as string))).toEqual([["post", "p1"], ["emit:sessionCreated", "42"], ["open", 42, "T"]]);
+    await flush();
+    expect(creating).toBeNull();
+    // no project: the picker asks, the caller is told (askedForProject)
+    S.session.setState({ sid: null }); target = null;
+    const err = await P.ensureSession(undefined, { x: 1 }).catch((e: any) => e);
+    expect([err.askedForProject, did.at(-1)]).toEqual([true, ["askForProject", { x: 1 }]]);
+    target = "p1";
+  });
+
+  test("pruneStaleDrafts prunes only when neither list says `more`, whatever their length (Stage 5.0b; was a ui-projects source run)", async () => {
+    const rows = (n: number, from = 1) => Array.from({ length: n }, (_, i) => ({ id: String(from + i) }));
+    // (once per load: each case on a fresh state)
+    const attempt = async (more: boolean, archived: { sessions: any[]; more?: boolean }) => {
+      prunedNot();
+      S.list.setState({ sessions: rows(166), more, archived: [], archivedMore: undefined, view: "recent" } as any);
+      answers["/api/sessions?archived=1"] = archived;
+      pruned.length = 0;
+      await pruneStaleDrafts();
+      return pruned.length;
+    };
+    // 166 rows the server's scan cap stopped at (300 sessions with five subagents each): nothing pruned
+    expect(await attempt(true, { sessions: [], more: false })).toBe(0);
+    expect(await attempt(false, { sessions: rows(3, 500), more: true })).toBe(0);
+    expect(await attempt(false, { sessions: rows(3, 500), more: false })).toBe(1);
+    expect(pruned[0]!.length).toBe(169);
+    S.list.setState({ sessions: [], more: undefined } as any);
+    void LIST;
+  });
+
+  test("a `title` event: the open session outside every list keeps it as its own title", () => {
+    S.session.setState({ sid: "77" });
+    P.onTitleEvent(JSON.stringify({ id: "77", title: "Named" }));
+    expect([S.list.getState().titles["77"], did.at(-1)![0]]).toEqual(["Named", "topbar.sync"]);
+    P.onTitleEvent("not json");
+  });
+
+  test("#log's copy button: the code's text, then Copied and back", async () => {
+    const log = document.getElementById("log")!;
+    log.innerHTML = '<div class="codeblock"><pre><code>abc</code></pre><button class="cb-copy"><span>Copy</span></button></div>';
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (s: string) => { copied = s; } }, configurable: true });
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    const b = log.querySelector(".cb-copy") as HTMLElement;
+    await P.onLogClick({ target: b } as any);
+    expect([copied, b.querySelector("span")!.textContent, b.firstElementChild!.className]).toEqual(["abc", "code.copied", "check"]);
+    clearTimeout((b as any).__t);
+  });
+
+  test("(was app.d/branch.js) a switch's answer and the open session's state: the cached worktrees follow (3.2i, 3.3e); the lists, the notice; openInWorktree", () => {
+    const cache = P.sessionWorktrees as Record<string, any>;
+    for (const k of Object.keys(cache)) delete cache[k];
+    Object.assign(cache, { 5: { branch: "old" }, 7: { branch: "old" } });
+    S.list.setState({ sessions: [{ id: "9" }, { id: "1" }, { id: "s2", worktree: { branch: "x" } }] } as any);
+    // the answer: its row, its owner's (a subagent's switch in the owner's worktree), a known sharer's cached worktree
+    // replaced; an unknown one is not made up; one without a worktree is skipped
+    P.branchSwitched("9", { session: { id: "9", worktree: { branch: "new" } }, owner: { id: "1", worktree: { branch: "new" } }, sharers: [{ id: "5", worktree: { branch: "new" } }, { id: "6", worktree: { branch: "new" } }, { id: "7" }], branch: "new" });
+    expect(cache).toEqual({ 9: { branch: "new" }, 1: { branch: "new" }, 5: { branch: "new" }, 7: { branch: "old" } });
+    expect(S.list.getState().sessions.slice(0, 2).map((r: any) => r.worktree)).toEqual([{ branch: "new" }, { branch: "new" }]);
+    expect([did.filter((d) => d[0] === "drawList").length, did.at(-1)]).toEqual([1, ["notice", 'branch.switched {"branch":"new"}']]);
+    // another tab: the open session's state names the branch its (shared) worktree is on now; not while the head is
+    // pending or detached; a session with no cached worktree gets none; the picker is told each time
+    S.session.setState({ sid: "5" }); cache[5] = { branch: "old", shared: true }; did.length = 0;
+    P.syncBranchPicker({ branch: "x", branchPending: true });
+    P.syncBranchPicker({ branch: "abc1234", detached: true });
+    expect(cache[5]).toEqual({ branch: "old", shared: true });
+    P.syncBranchPicker({ branch: "topic" });
+    expect(cache[5]).toEqual({ branch: "topic", shared: true });
+    S.session.setState({ sid: "8" }); P.syncBranchPicker({ branch: "main" });
+    expect([cache[8], did.length, did.at(-1)]).toEqual([undefined, 4, ["branchState", { branch: "main" }, false]]);
+    // its own worktree: its list row, else what its creation or /state said (as the pill)
+    S.session.setState({ sid: "s2" }); expect(P.openInWorktree()).toBe(true);
+    S.session.setState({ sid: "7" }); expect(P.openInWorktree()).toBe(true);
+    S.session.setState({ sid: "8" }); expect(P.openInWorktree()).toBe(false);
+    S.list.setState({ sessions: [] } as any);
+  });
+});

@@ -20,7 +20,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, sseState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { appSource, fnBody, loadLib } from "./helpers/source.ts";
+import { appSource, fnBody, loadLib, sessionsSource } from "./helpers/source.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -254,7 +254,7 @@ describe("the card's UI (lib.d/ask.js, web/features/ask)", () => {
     expect(readFileSync(join(ROOT, "web", "features", "ask", "index.ts"), "utf8")).toContain("onState(187, askState);");
     // render(state, cached) returns before emitting the state hook, so a page drawn from the device cache never forgets
     // an answer (after pi-pocket f8b1fd22)
-    expect(fnBody(appSource(), "render")).toMatch(/if \(cached\) return;\n\s*\/\/[^\n]*\n\s*App\.emit\("state", state\);/);
+    expect(fnBody(sessionsSource(), "drawState")).toMatch(/if \(cached\) return;\n\s*\/\/[^\n]*\n\s*head\(\)\.App\.emit\("state", state\);/); // (Stage 8.8j: render's body)
   });
 });
 

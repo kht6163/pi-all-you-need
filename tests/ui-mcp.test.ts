@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssFile, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, spriteSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssFile, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, spriteSource, sseRegs, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -495,12 +495,12 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     expect(app).not.toContain("mcpToolCard");
     expect(app).not.toContain("mcpRelocalized");
     expect(app).not.toContain('App.settingsPane("mcp"');
-    expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p) => openMcp(p.id)');
-    expect(app).toMatch(/^App\.on\("headMenu", \(menu, p\) => menu\.item\(\{ act: "mcp", .*\), 27\);$/m);
-    expect(fnBody(app, "openMcp")).toContain('bridgeCall("mcpOpen", pid);\n  openSettings("mcp");');
-    const sse = sseRegs(app).filter((r) => /^onMcp/.test(r.fn)).map((r) => [r.event, r.fn, r.stream, r.order]);
-    expect(sse).toEqual([["mcp", "onMcpEvent", "both", 77], ["extensions", "onMcpSwitch", "both", 87], ["open", "onMcpStreamOpen", "both", 97]]);
-    for (const [fn, call] of [["onMcpEvent", 'bridgeCall("mcpEvent", ev)'], ["onMcpSwitch", 'bridgeCall("mcpSwitch", body)'], ["onMcpStreamOpen", 'bridgeCall("mcpStreamOpen")']]) expect([fn, fnBody(app, fn).includes(call)]).toEqual([fn, true]);
+    // (Stage 8.8j, D429: app.d/mcp.js is gone, its registrations are web/features/mcp/index.ts's; run in tests/web-mcp.test.tsx)
+    expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p: { id: string }) => { openMcp(p.id); L().openSettings?.("mcp"); }');
+    const idx = readFileSync(join(ROOT, "web/features/mcp/index.ts"), "utf8");
+    expect(idx).toMatch(/^  entry\("headMenu", 27, \(menu: Menu\) => menu\.item\(\{ act: "mcp", /m);
+    for (const l of ['sse("mcp", onEvent, 77);', 'sse("extensions", (ev) => { const body = extEventBody(ev); if (body) onSwitch(body); }, 87);', 'sse("open", () => onStreamOpen(), 97);']) expect([l, idx.includes(l)]).toEqual([l, true]);
+    expect(sseRegs(app).filter((r) => /^onMcp/.test(r.fn))).toEqual([]);
     // (Stage 8.7g) the vanilla listbox (app.d/mcp-listbox.js) is gone: the shared React one (web/ui/listbox.tsx) has the
     // overlay "mcp-listbox" at its numbers, registered by web/features/settings/index.ts (tests/web-settings.test.tsx)
     expect(overlayRegs(app).find((r) => r.name === "mcp-listbox")).toBeUndefined();

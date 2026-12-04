@@ -6,7 +6,7 @@
 // Browser-less (tests/e2e.test.ts opens it in Chrome).
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, topbarSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, topbarSource, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -119,38 +119,13 @@ describe("app.d/branch.js (the pill and the session lists; the picker is React s
     for (const x of ['<span id="wt-pill" className={cls}', 'role="button" aria-haspopup="dialog" tabIndex={0} aria-describedby="bp-hint"', "onClick={() => openBranchPicker()}", '<span className="bp-hint" id="bp-hint" hidden>{t("branch.menu")}</span>']) expect([x, top.includes(x)]).toEqual([x, true]);
     expect(app).not.toMatch(/innerHTML/);
     expect(cssSource()).toContain(".bp-pill{ cursor:pointer; }");
-    expect(hooks(app, "state").find((h) => h.fn === "syncBranchPicker")?.order).toBe(185);
     expect(hooks(app, "relocalize").find((h) => h.fn.includes("bp-hint"))).toBeUndefined(); // (275: the hint is React's, useT)
-    expect(fnBody(app, "openInWorktree")).toContain("e ? e.worktree : current && sessionWorktrees[current]"); // as the pill: a session older than the list too
+    // (Stage 8.8j) app.d/branch.js is web/core/page/sessions.ts's: state 185 in app.js and the names the bridge lends, run
+    // in tests/web-page-sessions.test.ts (a switch's answer, the open session's state, openInWorktree)
+    expect(hooks(app, "state").find((h) => h.fn === "syncBranchPicker")?.order).toBe(185);
+    expect(fnBody(sessionsSource(), "openInWorktree")).toContain("e ? e.worktree : cur && sessionWorktrees[cur]"); // as the pill: a session older than the list too
     const lend = publicSource("app.d/bridge.js");
-    for (const s of ["branchPickable: () => branchPickable()", "openInWorktree: () => openInWorktree()", "branchSwitched: (sid, res) => branchSwitched(sid, res)", "sessionBusy: () => !!busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);
-    // a worktree session's answer carries its row: the lists name the branch its worktree is on now; a subagent's
-    // switch in its owner's worktree: the owner's row comes too (Stage 3.2i)
-    const done = fnBody(app, "branchSwitched");
-    for (const s of ["if (res.session)", "LIST.patchRow(sid, res.session)", "sessionWorktrees[o.id] = o.worktree;", "LIST.patchRow(o.id, o);", 'notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")']) expect([s, done.includes(s)]).toEqual([s, true]);
-  });
-  test("the cached worktrees of the other sessions in a switched worktree follow (Stage 3.3e): from the answer's sharers, and from the open session's state", () => {
-    const told: unknown[] = [];
-    const run = (cache: Record<string, any>, current: string) => new Function("sessionWorktrees", "current", "LIST", "archivedList", "patchProjLists", "renderSessions", "notice", "t", "busy", "bridgeCall",
-      `"use strict";\n${fnBody(app, "branchSwitched")}\n}\n${fnBody(app, "syncBranchPicker")}\n}\nreturn { branchSwitched, syncBranchPicker };`)(
-      cache, current, { patchRow: () => {} }, [], () => {}, () => {}, () => {}, (k: string) => k, false, (...a: unknown[]) => told.push(a));
-    // the answer: a known sharer's cached worktree is replaced; an unknown one is not made up; one without a worktree is skipped
-    const cache: Record<string, any> = { 5: { branch: "old" }, 7: { branch: "old" } };
-    run(cache, "9").branchSwitched("9", { session: { id: "9", worktree: { branch: "new" } }, sharers: [{ id: "5", worktree: { branch: "new" } }, { id: "6", worktree: { branch: "new" } }, { id: "7" }], branch: "new" });
-    expect(cache).toEqual({ 9: { branch: "new" }, 5: { branch: "new" }, 7: { branch: "old" } });
-    // another tab: the open session's state names the branch its (shared) worktree is on now; not while the head is
-    // pending or detached; a session with no cached worktree gets none; the picker is told each time
-    const c2: Record<string, any> = { 5: { branch: "old", shared: true } };
-    const f = run(c2, "5");
-    f.syncBranchPicker({ branch: "x", branchPending: true });
-    f.syncBranchPicker({ branch: "abc1234", detached: true });
-    expect(c2).toEqual({ 5: { branch: "old", shared: true } });
-    f.syncBranchPicker({ branch: "topic" });
-    expect(c2).toEqual({ 5: { branch: "topic", shared: true } });
-    const c3: Record<string, any> = {};
-    run(c3, "8").syncBranchPicker({ branch: "main" });
-    expect(c3).toEqual({});
-    expect([told.length, told.at(-1)]).toEqual([4, ["branchState", { branch: "main" }, false]]);
+    for (const s of ["branchPickable, openInWorktree, branchSwitched, sessionBusy: () => !!busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);
   });
   test("a long branch name and the upstream line wrap on a phone (css.d)", () => {
     expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");

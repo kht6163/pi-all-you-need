@@ -25,3 +25,5 @@ export { pageHead } from "./page-head.ts";
 export { pageMe } from "./page/me.ts";
 export { pageComposerPart } from "./page/composer.ts";
 export { pageModelCommands } from "./page/commands.ts";
+// (Stage 8.8j, D429) the session lists, opening a session, the #hash route and a state's way (app.js takes them from one call)
+export { pageSessions } from "./page/sessions.ts";

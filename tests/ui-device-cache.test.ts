@@ -14,7 +14,7 @@
 import { describe, expect, test } from "bun:test";
 import { createDeviceCache } from "../web/core/device-cache.ts";
 import { poll } from "./helpers/poll.ts";
-import { appSource, fnBody, hookFns, loadLib, overlayRegs, sseRegs } from "./helpers/source.ts";
+import { appSource, fnBody, hookFns, loadLib, overlayRegs, sseRegs, sessionsSource } from "./helpers/source.ts";
 
 const L = loadLib();
 const B = "0123456789abcdef", O = "0123456789abcdef0123456789abcdef", O2 = "f".repeat(32);
@@ -648,9 +648,10 @@ describe("registrations and app.js", () => {
     expect(hookFns(app, "sessionStream")).toEqual([]);
   });
   test("render(state, cached): a cached view reconciles the log and returns before the state hook", () => {
-    const r = fnBody(app, "render");
-    expect(r).toContain("function render(state, cached) {");
-    expect(r.indexOf("if (cached) return;")).toBeGreaterThan(r.indexOf("reconcile("));
+    // (Stage 8.8j: app.js's render is the binding a test double replaces; its body is web/core/page/sessions.ts drawState)
+    expect(fnBody(app, "render")).toBe("function render(state, cached) { drawState(state, cached);");
+    const r = fnBody(sessionsSource(), "drawState");
+    expect(r.indexOf("if (cached) return;")).toBeGreaterThan(r.indexOf('call("transcriptDraw", take)'));
     expect(r.indexOf("if (cached) return;")).toBeLessThan(r.indexOf('App.emit("state", state);'));
     // only the device cache's paint draws a cached view; the stream's states render as before, through its take
     // (Stage 8.5c: the SSE hub's openSession takes them, tests/web-sse.test.ts)

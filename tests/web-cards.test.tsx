@@ -15,7 +15,7 @@ import { webEnv } from "./helpers/web.ts";
 const W = await webEnv();
 const { act, fireEvent } = W;
 const g = globalThis as any;
-const App = g.PiaynLib.hookRegistry(["state", "sessionClose", "sessionMenu", "toolCard"]);
+const App = g.PiaynLib.hookRegistry(["state", "sessionClose", "sessionMenu", "headMenu", "toolCard"]);
 const rec = { notices: [] as string[], drawn: 0, synced: 0, stopped: 0, ctx: [] as any[], sse: {} as Record<string, (e: { data: unknown }) => void>, overlays: {} as Record<string, () => void>, refreshed: 0 };
 const stack = new Map<string, () => void>();
 g.PiaynBridge = {

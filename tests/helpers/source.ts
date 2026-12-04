@@ -358,3 +358,5 @@ export function settingsTabIcon(tab: string): string | undefined {
   const m = new RegExp(`(?:^|[\\s{,])"?${tab.replace(/-/g, "\\-")}"?: "([\\w-]+)"`).exec(icons);
   return m ? m[1] : undefined;
 }
+/** (Stage 8.8j, D429) The session lists, opening a session, the #hash route and a state's way: web/core/page/sessions.ts. */
+export const sessionsSource = () => readFileSync(join(ROOT, "web/core/page/sessions.ts"), "utf8");

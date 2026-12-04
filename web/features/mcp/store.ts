@@ -172,7 +172,7 @@ export function onSwitch(body: any): void {
 }
 /** A stream (re)opened: an event sent while it was down is not replayed, so the tab, when it shows, loads again. */
 export function onStreamOpen(): void { if (shown()) void load(); }
-/** The project header's "MCP" (headMenu 27): that project's view (app.d/mcp.js then opens the tab). */
+/** The project header's "MCP" (headMenu 27): that project's view (./index.ts then opens the tab). */
 export function openMcp(pid: string): void {
   if (pid && pid !== get().scope) {
     try { globalThis.localStorage?.setItem("piayn.mcp.scope", pid); } catch {}

@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, htmlSource, loadLib, pageSource, publicSource, sseFns } from "./helpers/source.ts";
+import { appSource, htmlSource, loadLib, pageSource, publicSource, sseFns, sessionsSource } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -298,8 +298,8 @@ describe("browser side", () => {
     expect(store).toContain('if (r && typeof r.autoTitles === "boolean" && !s.titlesBusy) p.autoTitles = r.autoTitles;');
     expect(pageSource()).toContain('taken: (r) => bridgeCall("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d; its env: web/core/page/me.ts, Stage 8.8i)
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
-    expect(app).toContain("if (LIST.applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
-    expect(app).toContain("LIST.setTitle(current, rawTitle(ev.title));");
+    expect(sessionsSource()).toContain("if (LIST().applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
+    expect(sessionsSource()).toContain("LIST().setTitle(cur!, lib().rawTitle(ev.title));");
     // (Stage 4.9a) the title request carries the conversation's provider session: it stays out of its Anthropic thread (Pi 1.5.1)
     expect(readFileSync(join(ROOT, "src/agent.ts"), "utf8")).toContain('cacheRetention: "none", disableContinuation: true, signal: ac.signal');
   });

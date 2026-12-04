@@ -12,7 +12,7 @@ import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns, topbarSource, spriteSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns, topbarSource, spriteSource, sessionsSource } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -316,20 +316,21 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
 
   test("UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions", () => {
     const app = appSource();
-    const refresh = fnBody(app, "refreshSessions");
-    expect(refresh).toContain("const first = sessionList[0]; if (!current && first) openSession(first.id");
-    expect(refresh).not.toMatch(/archivedList\[0\]/);
-    expect(refresh).toContain("await LIST.loadArchived();"); // (Stage 8.5a: GET ?archived=1 in web/core/list.ts)
+    const ss = sessionsSource(); // (Stage 8.8j, D429: the lists' refresh, opening and the session's end, web/core/page/sessions.ts)
+    const refresh = fnBody(ss, "refreshSessions");
+    expect(refresh).toContain("const first = list().sessions[0];\n  if (!current() && first) openSession(first.id");
+    expect(refresh).not.toMatch(/archived\[0\]/);
+    expect(refresh).toContain("await LIST().loadArchived();"); // (Stage 8.5a: GET ?archived=1 in web/core/list.ts)
     expect(sseFns(app, "session", "gone")).toContain("sessionGone");
     expect(sseFns(app, "list", "gone")).toEqual([]);
-    const gone = fnBody(app, "sessionGone");
-    expect(gone).toContain("SESSION.gone();"); // (Stage 8.6a: web/core/session.ts gone forgets the open one, tests/web-session.test.ts)
+    const gone = fnBody(ss, "sessionGone");
+    expect(gone).toContain("SESSION().gone();"); // (Stage 8.6a: web/core/session.ts gone forgets the open one, tests/web-session.test.ts)
     expect(app).toContain("forget: (id) => forgetSession(id),");
     expect(gone).not.toContain("showLogin");
     // (the rows: React since Stage 8.5d, web/features/sidebar, tests/web-sidebar.test.tsx)
-    expect(fnBody(app, "renderSessions")).toMatch(/bridgeCall\("drawList"\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)
+    expect(fnBody(ss, "renderSessions")).toMatch(/call\("drawList"\);\s*if \(menuKept\) call\("menuKeepRow", menuKept\);[^\n]*\n\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)
     // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
-    expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
+    expect(ss).toContain("lib().checkSession(id, knownSessions(), fetchState)");
     const html = htmlSource();
     for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((spriteSource().match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
     for (const id of ["side-view", "title-input"]) expect(html).toContain(`id="${id}"`);
@@ -338,22 +339,23 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     const top = topbarSource();
     for (const id of ["title-btn", "title", "archived-pill"]) expect(top).toContain(`id="${id}"`);
     expect(top).toContain('{title === null ? t("session.new") : title}');
-    expect(app).toContain("TOPBAR.none();");
+    expect(ss).toContain("TOPBAR().none();");
   });
 
   // (Stage 8.5a, D421) the lists' order rules are web/core/list.ts's, run on held answers in tests/web-list.test.ts
   // (D237, D240, D242, D243); here, that app.js's refreshSessions and the session's end go through them, in this order
   test("4.8a (D237), 4.8d (D240), 4.8f (D242): refreshSessions asks through the list (its ask when the request goes), takes its answer, then catches up before it draws", () => {
     // (the browser proofs: tests/e2e.d/session-tags.ts step 2, limits.ts step 1, session-gone.ts)
-    const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toContain("const start = pre && pre.list ? pre.list : LIST.startActive(), ask = start.ask;");
+    // (Stage 8.8j: web/core/page/sessions.ts; run in tests/web-page-sessions.test.ts)
+    const app = appSource(), ss = sessionsSource(), refresh = fnBody(ss, "refreshSessions");
+    expect(refresh).toContain("const start = pre && pre.list ? pre.list : LIST().startActive(), ask = start.ask;");
     const at = (s: string) => { const i = refresh.indexOf(s); expect([s, i >= 0]).toEqual([s, true]); return i; };
-    const order = [at("await lp;"), at("LIST.takeActive(ask, listed);"), at("await LIST.loadArchived();"), at("if (usable === \"missing\") LIST.forgotten(checked);"), at("LIST.catchUp(ask);"), at("renderSessions();")];
+    const order = [at("await lp;"), at("LIST().takeActive(ask, listed);"), at("await LIST().loadArchived();"), at("if (usable === \"missing\") LIST().forgotten(checked!);"), at("LIST().catchUp(ask);"), at("renderSessions();")];
     expect([...order].sort((x, y) => x - y)).toEqual(order);
     expect(app).toContain("App.on(\"sessionForget\", (id) => LIST.forget(id), 10);");
-    const on = fnBody(app, "onActivity");
-    expect(on).toContain("const r = LIST.applyActivity(ev);");
-    expect(fnBody(app, "ensureProjectList")).toContain("LIST.ensureProjectList(pid,");
+    const on = fnBody(ss, "onActivity");
+    expect(on).toContain("const r = LIST().applyActivity(ev);");
+    // (a project's own list: web/features/sidebar asks pageList().ensureProjectList itself; app.js's adapter, unused, went in 8.8j)
     // (the deleted session's changes look: React since Stage 8.3e, tests/web-changes.test.tsx)
   });
 

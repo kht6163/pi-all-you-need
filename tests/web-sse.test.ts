@@ -11,7 +11,7 @@ import { sseHub } from "../web/core/sse.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, between, fnBody, headSource, hookFns, loadLib, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
+import { appSource, between, fnBody, headSource, hookFns, loadLib, overlayRegs, publicSource, sseRegs, sessionsSource } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
@@ -393,9 +393,9 @@ describe("app.js: the page's one hub", () => {
     expect(line("gone", "session")).toEqual([["sessionGone", 50]]);
     expect(line("gone", "list")).toEqual([]);
     // (Stage 8.6a, D424: web/core/session.ts gone — the stream closed, forgotten or the feed, the lists: tests/web-session.test.ts)
-    expect(fnBody(app, "sessionGone")).toContain("SESSION.gone();");
+    expect(fnBody(sessionsSource(), "sessionGone")).toContain("SESSION().gone();"); // (Stage 8.8j: web/core/page/sessions.ts)
     const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
-    for (const w of ["closeStream: () => hub.closeSession(),", "forget: (id) => forgetSession(id),", 'goneNotice: (id) => { if (id !== deleting) notice(() => t("session.deleted")); }', "syncList: () => hub.syncList(),"]) expect(env).toContain(w);
+    for (const w of ["closeStream: () => hub.closeSession(),", "forget: (id) => forgetSession(id),", 'goneNotice: (id) => { if (id !== deletingNow()) notice(() => t("session.deleted")); }', "syncList: () => hub.syncList(),"]) expect(env).toContain(w);
   });
 
   test("the page's opens and closes: openSession ends with the hub's stream; the rest at sessionOpen 81 (after 80 closes the old one), sessionClose 11; the feed at sessionClose 190, last", () => {

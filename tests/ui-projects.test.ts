@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, pageSource, spriteSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, pageSource, spriteSource, topbarSource, uiCode, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -143,7 +143,8 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
     // cannot have one)
     // (Stage 8.5l: postSession and its body are web/features/new-session's, tests/web-new-session.test.ts)
-    expect((app.match(/await postSession\(pid\)/g) ?? []).length).toBe(1);
+    expect((sessionsSource().match(/await call\("postSession", pid\)/g) ?? []).length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
+    expect(app).not.toMatch(/await postSession\(pid\)/);
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST" \}\)/);
     // (the picker's Esc, #app inert, a stale browse answer dropped: tests/web-picker.test.tsx, Stage 8.5j)
     // Archived is never remembered; recent / projects are
@@ -202,7 +203,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     }
     // rename / archive / delete keep the loaded per-project lists in step
     // (Stage 8.5a: LIST.patchRow / forget change every list that holds the row, tests/web-list.test.ts)
-    expect(fnBody(app, "renameSession")).toContain("LIST.patchRow(id, session)");
+    expect(fnBody(sessionsSource(), "renameSession")).toContain("LIST().patchRow(id, session)"); // (Stage 8.8j: web/core/page/sessions.ts)
     expect(readFileSync(join(ROOT, "web", "features", "menus", "actions.ts"), "utf8")).toContain("pageList().patchProjLists(s.id)"); // (Stage 8.5g: archive)
     expect(hookFns(app, "sessionForget").join("\n")).toContain("LIST.forget(id)"); // forgetSession (Stage 3.0p)
   });
@@ -213,11 +214,12 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     // (Stage 8.5i: the chooser is web/features/menus/ProjectMenu.tsx, its overlay there: tests/web-menus.test.tsx)
     expect(headSource()).toContain('addEventListener("popstate", () => backStack.onPop());'); // (the page head, Stage 8.8e)
     expect(app).not.toContain("pickerPopWait");
-    expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/); // (the picker first: Stage 3.0s)
+    expect(app).toContain('addEventListener("hashchange", onHashChange);'); // (Stage 8.8j: web/core/page/sessions.ts)
+    expect(sessionsSource()).toMatch(/function onHashChange\(\): void \{\n  head\(\)\.App\.closeOverlays\("hashchange"\);/); // (the picker first: Stage 3.0s)
   });
 
   test("a project's name can be reset: an emptied field saves \"\" (the automatic name is the placeholder)", () => {
-    const edit = fnBody(app, "editTitle");
+    const edit = fnBody(sessionsSource(), "editTitle"); // (Stage 8.8j: web/core/page/sessions.ts)
     expect(edit).toContain("(t || opts.allowEmpty) && t !== old");
     // (a project's rename: tests/web-projects.test.tsx, Stage 8.5k)
     // session titles keep refusing an empty title
@@ -303,9 +305,9 @@ describe("no default project: a new session needs a project (askForProject)", ()
 
   test("newSession / ensureSession ask for a project when no project can take the session; callers stay quiet", () => {
     // (askForProject and newSession's own ask: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
-    const es = fnBody(app, "ensureSession");
-    expect(es).toContain("if (!pid) { askForProject(ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");
-    expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('postSession(pid)'));
+    const es = fnBody(sessionsSource(), "ensureSession"); // (Stage 8.8j: web/core/page/sessions.ts)
+    expect(es).toContain("if (!pid) { call(\"askForProject\", ask === undefined ? {} : ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");
+    expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('call("postSession", pid)'));
     // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
     expect(app).toContain("askedForProject: (err) => askedForProject(err),"); // (the send's catch: web/core/composer.ts, Stage 8.7a: the text stays for after it)
     expect(require("node:fs").readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8")).toContain("if (env.askedForProject(e)) { /* the folder picker asks for a project; the text stays for after it */ }");
@@ -321,16 +323,16 @@ describe("no default project: a new session needs a project (askForProject)", ()
   test("the new-session target waits for the projects and the session list still loading after the app shows (Stage 3.0l)", () => {
     // (targetReady and newSession's wait: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts; it
     // waits for refreshSessions' request, lent as sessionsLoading)
-    const rs = fnBody(app, "refreshSessions");
-    expect(rs).toContain("if (!sessionsLoaded) sessionsLoading = lp;");
-    expect(rs).toContain("LIST.takeActive(ask, listed);"); // (Stage 8.5a: sessions and loaded set there, tests/web-list.test.ts)
+    const rs = fnBody(sessionsSource(), "refreshSessions"); // (Stage 8.8j: web/core/page/sessions.ts)
+    expect(rs).toContain("if (!list().loaded) sessionsLoading = lp;");
+    expect(rs).toContain("LIST().takeActive(ask, listed);"); // (Stage 8.5a: sessions and loaded set there, tests/web-list.test.ts)
     expect(rs.indexOf("sessionsLoading = lp")).toBeLessThan(rs.indexOf("await lp"));
     // ensureSession (a first message, attachment or model change with no session) too
-    const es = fnBody(app, "ensureSession");
-    expect(es.indexOf("const wait = targetReady();")).toBeGreaterThan(-1);
-    expect(es.indexOf("const wait = targetReady();")).toBeLessThan(es.indexOf("newTarget()"));
+    const es = fnBody(sessionsSource(), "ensureSession");
+    expect(es.indexOf('const wait = call("targetReady") ?? null;')).toBeGreaterThan(-1);
+    expect(es.indexOf('const wait = call("targetReady") ?? null;')).toBeLessThan(es.indexOf('call("newTarget")'));
     expect(es).toContain('if ($("app").hidden) throw new Error("unauthorized");');
-    expect(es).toContain("if (current) return current;");
+    expect(es).toContain("if (now) return now;");
     // every other new-session entry without a project goes through newSession()
     // (Stage 8.5h: Alt N and the launcher's "New session" are web/features/launcher's: L().newSession?.() with no project)
     const ln = readFileSync(join(ROOT, "web", "features", "launcher", "index.ts"), "utf8");
@@ -344,9 +346,10 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
     expect(LIST_TSX).toContain("busy={!!V().newBusy?.(pid)}");
     expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('aria-busy={L().newBusy?.(p.id) ? "true" : undefined}'); // (Stage 8.5i: the chooser)
-    expect(fnBody(app, "ensureSession")).toContain("return newOnce(pid, async () => {\n      const r = await postSession(pid), id = r.id;");
+    expect(fnBody(sessionsSource(), "ensureSession")).toContain('return call("newOnce", pid, async () => {\n        const r = await call("postSession", pid), id = r.id;');
     // every POST of a new session goes through newOnce (postSession is called nowhere else)
-    expect((app.match(/postSession\(/g) ?? []).length).toBe(2); // its shim and the one above
+    expect(app).not.toMatch(/\bpostSession\(/); // (Stage 8.8j: ensureSession, web/core/page/sessions.ts, asks web/features/new-session through the bridge)
+    expect((sessionsSource().match(/"postSession"/g) ?? []).length).toBe(1);
   });
 
   // (the attachment chip that once shadowed t(): web/features/composer/Popups.tsx AttChip since Stage 8.7b, tests/web-attachments.test.tsx)
@@ -461,25 +464,7 @@ describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () =
 });
 
 describe("Stage 5.0b: a list the server stopped short keeps the older sessions' drafts", () => {
-  test("pruneStaleDrafts prunes only when neither list says `more`, whatever their length", async () => {
-    const app = appSource();
-    const code = `${fnBody(app, "pruneStaleDrafts")}\n}\n`;
-    const rows = (n: number, from = 1) => Array.from({ length: n }, (_, i) => ({ id: String(from + i) }));
-    const attempt = async (more: boolean, archived: { sessions: any[]; more?: boolean }) => {
-      const pruned: string[][] = [];
-      const env: Record<string, any> = {
-        draftsPruned: false, seenPruned: true, sessionList: rows(166), sessionMore: more, archivedList: [], archivedMore: undefined, sideView: "recent",
-        api: async () => archived, sessionListFull: UI.sessionListFull, store: () => null, current: null,
-        COMPOSER: { pruneDrafts: (keep: string[]) => { pruned.push(keep); } }, pruneSeen: () => {}, // (Stage 8.7a: web/core/composer.ts keeps the open and parked ones)
-      };
-      await new Function("env", `with (env) { return (() => {\n${code}\nreturn pruneStaleDrafts;\n})(); }`)(env)();
-      return pruned.length;
-    };
-    // 166 rows the server's scan cap stopped at (300 sessions with five subagents each): nothing pruned
-    expect(await attempt(true, { sessions: [], more: false })).toBe(0);
-    expect(await attempt(false, { sessions: rows(3, 500), more: true })).toBe(0);
-    expect(await attempt(false, { sessions: rows(3, 500), more: false })).toBe(1);
-  });
+  // (pruneStaleDrafts prunes only when neither list says `more`: web/core/page/sessions.ts since Stage 8.8j, tests/web-page-sessions.test.ts)
 
   test("rows out of view skip layout (measured: 200 rows 45 -> 7 ms, 1000 rows 357 -> 33 ms), the focus ring inside the row", () => {
     const css = cssSource();

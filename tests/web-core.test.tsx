@@ -171,16 +171,21 @@ describe("Stage 8.1d: the bridge", () => {
   });
 
   test("public/app.d/bridge.js: the shell before the bundle, ready on DOMContentLoaded at the latest", async () => {
+    const shell0 = (w: any) => w.PiaynBridge;
     const src = readFileSync(join(ROOT, "public", "app.d", "bridge.js"), "utf8");
     const on: unknown[] = [];
     const win: any = {}, listeners: Record<string, () => void> = {};
     const doc = { addEventListener: (ev: string, f: () => void) => { listeners[ev] = f; } };
     const api = () => {}, backStack = {}, App = { on: (...a: unknown[]) => on.push(a) };
     const projects = [{ id: "p1" }], notice = () => {};
-    // (Stage 8.8i) the page's names it lends as they are (web/core/page/me.ts, composer.ts, commands.ts: made before it)
+    // (Stage 8.8i) the page's names it lends as they are (web/core/page/me.ts, composer.ts, commands.ts: made before it);
+    // (Stage 8.8j) the session lists' and the open session's (web/core/page/sessions.ts) too
     const lent = ["openSettings", "afterProviderChange", "leaveSettings", "syncReady", "refreshSessionModel", "syncHash", "setBusyMode", "clearNotice", "stop", "thinkingArgs", "chipRef", "renderChip", "hideEscHint"];
-    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", ...lent, `${src}\nreturn {};`);
-    run(win, doc, api, backStack, App, projects, notice, ...lent.map(() => () => {}));
+    const page = ["forgetSession", "renderSessions", "refreshSessions", "projectById", "setDeleting", "deletingNow", "projectOfSession", "knownSessions", "openSession", "sessionName", "sessionGone", "syncHeader", "renameSession", "branchPickable", "openInWorktree", "branchSwitched"];
+    const fake = page.map((n) => Object.assign(() => n, { n }));
+    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", ...lent, ...page, `${src}\nreturn {};`);
+    run(win, doc, api, backStack, App, projects, notice, ...lent.map(() => () => {}), ...fake);
+    expect([shell0(win).legacy.openSessionAs, shell0(win).legacy.knownSessions]).toEqual([fake[page.indexOf("openSession")], fake[page.indexOf("knownSessions")]]);
     const shell = win.PiaynBridge;
     expect(shell.legacy.api).toBe(api);
     expect(shell.legacy.backStack).toBe(backStack);

@@ -10,7 +10,8 @@ window.PiaynBridge = (() => {
   const ready = new Promise((r) => { resolve = r; });
   document.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
   // (Stage 8.2a) projects: the list as it is when called; notice: the line above the composer
-  // (Stage 8.2d) the settings tabs moved to React call these: functions read when called (app.js's own bindings)
+  // (Stage 8.2d) the settings tabs moved to React call these: functions read when called (app.js's own bindings; the
+  // session lists' and the open session's names, web/core/page/sessions.ts's since Stage 8.8j, never change: as they are)
   const legacy = {
     api, backStack, on: App.on, projects: () => projects, notice, onSse: App.onSse,
     confirmDanger: (o) => confirmDanger(o), openSettings, copyText: (s) => copyText(s),
@@ -23,8 +24,8 @@ window.PiaynBridge = (() => {
     // (Stage 8.2j, D418) the sheets moved to React
     overlay: App.overlay,
     renderConfirm: () => bridgeCall("renderConfirm"), sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings,
-    forgetSession: (id, render) => forgetSession(id, render), renderSessions: () => renderSessions(),
-    refreshSessions: (pre) => refreshSessions(pre), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
+    forgetSession, renderSessions,
+    refreshSessions, projectById, setDeleting, deletingNow,
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (projectsLoaded ? Promise.resolve() : loadProjects()),
     // (web/features/extensions/shared.ts since Stage 8.7g; the React features read them here until 8.8)
@@ -40,10 +41,10 @@ window.PiaynBridge = (() => {
     // (Stage 8.3k) the design canvas's System view: Ask Pi to scan's request
     putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
-    projectOfSession: (s) => projectOfSession(s),
-    knownSessions: () => knownSessions(), openSession: (id, title) => openSession(id, title),
+    projectOfSession,
+    knownSessions, openSession,
     // (Stage 8.2k) scheduled messages
-    command: App.command, sessionName: (id) => sessionName(id), lastState: () => lastState,
+    command: App.command, sessionName, lastState: () => lastState,
     setLastSchedules: (items) => { if (!lastState) return; const { schedules: _s, ...rest } = lastState; lastState = items.length ? { ...rest, schedules: items } : rest; },
     // (Stage 8.2f) SSH: whether the folder picker is open (web/features/picker since 8.5j) and the sidebar's projects
     pickerOpen: () => !!pk,
@@ -54,8 +55,8 @@ window.PiaynBridge = (() => {
     // (Stage 8.5l) a new session (web/features/new-session): the page's per-session objects (changed there in place), the
     // lists' requests on their way, the notice line, the open session, the header, the composer's send
     get sessionProjects() { return sessionProjects; }, get sessionWorktrees() { return sessionWorktrees; }, get sessionPrepares() { return sessionPrepares; }, get wtHeard() { return wtHeard; },
-    get sessionsLoading() { return sessionsLoading; }, get noticeMsg() { return noticeNow().msg; }, closeProjectMenu: (refocus) => closeProjectMenu(refocus),
-    openSessionAs: (id, title) => openSession(id, title), sessionGone: () => sessionGone(), syncHeader: (s) => syncHeader(s),
+    get sessionsLoading() { return loadingSessions(); }, get noticeMsg() { return noticeNow().msg; }, closeProjectMenu: (refocus) => closeProjectMenu(refocus),
+    openSessionAs: openSession, sessionGone, syncHeader,
     get sending() { return sending; }, get sendHold() { return sendHold; },
     reloadProjects: () => { loadProjects().then(renderSessions).catch(() => {}); },
     // (Stage 8.3a, D419) the PiP panel: its aux stream, the hub's occasions and commands, the page's route, the shared
@@ -96,11 +97,11 @@ window.PiaynBridge = (() => {
     // (Stage 8.5b, D422) web/core/menus.ts open: the project header's menu; web/core/host-slot.tsx: a hook's vanilla handlers
     openHeadMenu: (p, btn) => openHeadMenu(p, btn), handlers: (name) => App.handlers(name),
     setOwnTitle: (id, raw) => { LIST.setTitle(id, rawTitle(raw)); syncHeader(); },
-    // (Stage 8.3g) the branch picker: app.d/branch.js's view of the open session and the session lists after a switch
+    // (Stage 8.3g) the branch picker: the page's view of the open session and the session lists after a switch (web/core/page/sessions.ts since Stage 8.8j)
     // (Stage 8.5d) the sidebar's list (web/features/sidebar): a feature's filter, a project's "+" and its busy mark, a
     // row's rename, the tab's marks
     first: (name, ...a) => App.first(name, ...a), newSession: (pid) => newSession(pid), newBusy: (pid) => newPending.has(pid),
-    renameSession: (id, title) => renameSession(id, title), syncRowStates: () => syncRowStates(),
+    renameSession, syncRowStates: () => syncRowStates(),
     // (Stage 8.5e) session tags' editor in the shared context dialog: drawn again after a Remove
     renderCtxDialog: () => renderCtxDialog(),
     // (Stage 8.6i) find in session (web/features/find): the log's folds it opens for a match (the log is app.js's until 8.6 T1)
@@ -121,7 +122,7 @@ window.PiaynBridge = (() => {
     closeStream: () => { if (events) events.close(); }, syncList: () => hub.syncList(),
     // (Stage 8.7j) the top bar (web/features/topbar): its title button edits the title in place (#title-input stays this page's)
     editTitle: () => editHeaderTitle(),
-    branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
+    branchPickable, openInWorktree, branchSwitched, sessionBusy: () => !!busy,
   };
   return { ready, resolve: () => resolve(), legacy };
 })();

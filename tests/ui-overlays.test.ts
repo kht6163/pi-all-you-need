@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { OVERLAY_LINE, appSource, fnBody, headSource, pageSource, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays } from "./helpers/source.ts";
+import { OVERLAY_LINE, appSource, fnBody, headSource, pageSource, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays, sessionsSource } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
@@ -119,7 +119,7 @@ describe("app.js registrations", () => {
       for (const o of overlayCloses(app, occasion).filter((x) => want.includes(x.name))) expect([occasion, o.name, o.close]).toEqual([occasion, o.name, CLOSES[o.name]!]);
     }
     // the occasions registered for are the ones some place closes, and the other way round (a typo closes nothing)
-    const code = `${app}\n${headSource()}`.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join("\n"); // (comments left out)
+    const code = `${app}\n${headSource()}\n${sessionsSource()}`.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join("\n"); // (comments left out)
     const called = new Set([...code.matchAll(/App\.closeOverlays\("([^"]+)"\)/g)].map((m) => m[1]!));
     // (Stage 8.5j) the picker opens from React: its occasion is called there
     expect(readFileSync(join(ROOT, "web", "features", "picker", "store.ts"), "utf8")).toContain('legacy().closeOverlays?.("open:picker");');
@@ -165,7 +165,9 @@ describe("app.js registrations", () => {
       expect(body).toContain(`App.closeOverlays("${occasion}")`);
     }
     // the hashchange handler: first, before the route is read
-    expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
+    // (Stage 8.8j: web/core/page/sessions.ts onHashChange, app.js adds it)
+    expect(app).toContain('addEventListener("hashchange", onHashChange);');
+    expect(sessionsSource()).toContain('function onHashChange(): void {\n  head().App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = lib().settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
     // (their adapters: web/core/page/me.ts since Stage 8.8i, one line each)
     for (const fn of ["openSettings", "showSettings"]) {

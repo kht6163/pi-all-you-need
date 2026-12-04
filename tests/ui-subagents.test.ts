@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, htmlSource, loadLib, menuEntry, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, menuEntry, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -101,10 +101,11 @@ describe("the page", () => {
 
 
   test("Rename in a rowless menu (Stage 3.3e): the open session's header title, another session's sidebar row while it shows, else hidden", () => {
-    const line = app.split("\n").find((l) => l.startsWith("const shownRow = "))!;
+    // (Stage 8.8j: web/core/page/sessions.ts shownRow, its TypeScript transpiled)
+    const line = sessionsSource().split("\n").find((l) => l.startsWith("const shownRow = "))!;
     expect(line).toBeTruthy();
     const rows: Record<string, any> = {};
-    const shownRow = new Function("$", "CSS", `${line.replace(/; \/\/ .*$/, ";")}\nreturn shownRow;`)((id: string) => ({ querySelector: (sel: string) => rows[/data-id="(\d+)"/.exec(sel)![1]!] ?? null }), { escape: (x: string) => x });
+    const shownRow = new Function("$", "CSS", `${new Bun.Transpiler({ loader: "ts" }).transformSync(line)}\nreturn shownRow;`)((id: string) => ({ querySelector: (sel: string) => rows[/data-id="(\d+)"/.exec(sel)![1]!] ?? null }), { escape: (x: string) => x });
     const row = (inert: boolean, rects: number) => ({ closest: (sel: string) => (sel === "[inert]" && inert ? {} : null), getClientRects: () => ({ length: rects }) });
     rows["2"] = row(false, 1); rows["3"] = row(true, 1); rows["4"] = row(false, 0);
     expect([shownRow("2"), shownRow("3"), shownRow("4"), shownRow("5")]).toEqual([rows["2"], null, null, null]); // (the closed phone drawer is inert; a collapsed sidebar has no box)

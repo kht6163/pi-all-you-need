@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, loadLib, withLocale, spriteSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -96,7 +96,7 @@ describe("app.js seams (the page part: web/features/session-tags)", () => {
     expect(r).toContain("L().groupByProject(keep ? all.filter(keep) : all, l.projects)");
     expect(r).toContain("shown = keep ? found.filter(keep) : found;");
     expect(r).toContain('t("tags.noMatch")');
-    expect(fnBody(app, "ensureSession")).toContain('App.emit("sessionCreated", String('); // (newSession's: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
+    expect(fnBody(sessionsSource(), "ensureSession")).toContain('head().App.emit("sessionCreated", String('); // (Stage 8.8j: web/core/page/sessions.ts) // (newSession's: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
   });
   // (its registrations, the chips, the filter button and strip, the editor, the events and the switch: React since Stage
   // 8.5e, web/features/session-tags, tests/web-session-tags.test.tsx)

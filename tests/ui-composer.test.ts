@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, fnBody, hookFns, loadLib, pageSource } from "./helpers/source.ts";
+import { appSource, fnBody, hookFns, loadLib, pageSource, sessionsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -135,14 +135,15 @@ describe("composer drafts in the page (source checks; the drafts, the history an
     expect(app).toContain("park: (id) => parkComposer(id),");
     expect(app).toContain("focus: (opened) => { if (opened && desktop() && text) text.focus(); }"); // (web/core/session.ts open calls it after the parts)
     // a #id that no longer exists: its composer text becomes the no-session one, its stored draft goes
-    const refresh = fnBody(app, "refreshSessions"), missing = refresh.slice(refresh.indexOf('usable === "missing"'));
-    expect(missing).toContain("COMPOSER.missing(checked);");
+    // (Stage 8.8j: refreshSessions and pruneStaleDrafts are web/core/page/sessions.ts's)
+    const refresh = fnBody(sessionsSource(), "refreshSessions"), missing = refresh.slice(refresh.indexOf('usable === "missing"'));
+    expect(missing).toContain("COMPOSER().missing(checked!);");
     expect(refresh).toContain("pruneStaleDrafts()");
-    expect(refresh).toContain("COMPOSER.showNewDraft();");
-    const prune = fnBody(app, "pruneStaleDrafts");
-    expect(prune).toContain("sessionListFull(sessionList, sessionMore)");
-    expect(prune).toContain("sessionListFull(archived, more)");
-    expect(prune).toContain("COMPOSER.pruneDrafts([...sessionList, ...archived].map((s) => s.id));");
+    expect(refresh).toContain("COMPOSER().showNewDraft();");
+    const prune = fnBody(sessionsSource(), "pruneStaleDrafts");
+    expect(prune).toContain("lib().sessionListFull(L0.sessions, L0.more)");
+    expect(prune).toContain("lib().sessionListFull(archived, more)");
+    expect(prune).toContain("const ids = [...list().sessions, ...archived].map((s: any) => s.id);\n  COMPOSER().pruneDrafts(ids);");
     // drafts are stored through lib.js only (Stage 4.6b: a finished upload's reference too, tests/ui-attached.test.ts)
     expect(app).not.toMatch(/localStorage\.setItem\([^)]*draft/i);
     expect(app).toContain('const coarse = matchMedia("(pointer: coarse)");');

@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
-import { appSource, fnBody, headSource, htmlSource, loadLib, missingFrom, overlayNames } from "./helpers/source.ts";
+import { appSource, fnBody, headSource, htmlSource, loadLib, missingFrom, overlayNames, sessionsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -254,21 +254,23 @@ describe("app.js wiring", () => {
     expect(fnBody(frame, "closeSettings")).toContain("if (history.state && history.state.piaynSettings) { history.back(); return; }");
     // route rewrites keep the entry's state (its depth), never null
     expect(app).not.toMatch(/replaceState\(null, "", location\.pathname/);
-    expect(app).toContain("else if (r === \"missing\" && current) syncHash(); // no such session");
+    expect(sessionsSource()).toContain("else if (r === \"missing\" && current()) call(\"syncHash\"); // no such session"); // (the #hash route: web/core/page/sessions.ts onHashChange, Stage 8.8j)
     // every route write after the load goes through syncHash (whenIdle) or openSettings (pushed only while idle): one
     // made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
     expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(1); // the load's
     expect(headSource().match(/history\.(replaceState|pushState)\(/g)!.length).toBe(2); // the stack's push and replace (the page head)
     expect(frame.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // syncHash, openSettings (2)
     expect(fnBody(frame, "selectTab")).toContain("syncHash();");
-    expect(fnBody(app, "refreshSessions")).not.toContain("history.");
+    expect(fnBody(sessionsSource(), "refreshSessions")).not.toContain("history."); // (Stage 8.8j: web/core/page/sessions.ts)
+    expect(sessionsSource()).not.toContain("history.");
     expect(f.indexOf("if (stack && !stack.idle()) { stack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf('call("closeOverlays", "open:settings");'));
     expect(f.indexOf('call("closeOverlays", "open:settings");')).toBeLessThan(f.indexOf("const st = history.state"));
     // the hashchange handler still closes the picker first (Stage 3.0s: its occasion, tests/ui-overlays.test.ts; the
     // viewer's and the Changes view's registrations are React's since Stage 8.3d / 8.3e: tests/web-viewer.test.tsx,
     // tests/web-changes.test.tsx)
-    const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("function newSession("));
-    expect(hc).toMatch(/^addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/);
+    // (Stage 8.8j: the handler is web/core/page/sessions.ts onHashChange, app.js adds it)
+    expect(app).toContain('addEventListener("hashchange", onHashChange);');
+    expect(fnBody(sessionsSource(), "onHashChange")).toMatch(/^function onHashChange\(\): void \{\n  head\(\)\.App\.closeOverlays\("hashchange"\);/);
     // (the picker's hashchange 10: web/features/picker since Stage 8.5j, tests/web-picker.test.tsx)
   });
 });
