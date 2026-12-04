@@ -14,8 +14,21 @@ import { ComposerBox, EscHint, NoticeLine, SendStop } from "./Composer.tsx";
 import { pageCommands } from "../../core/commands.ts";
 import * as CMD from "./commands.ts";
 import { close, install, key, opened, update } from "./mentions.ts";
-import { AttChips, CommandPopup, MentionPopup } from "./Popups.tsx";
+import { createElement } from "react";
+import { AttChips } from "./AttChips.tsx";
+import { CommandFrame, MentionFrame } from "./PopupFrames.tsx";
 import { installViewport } from "./viewport.ts";
+import { chunk } from "../../core/chunk.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+
+// (Stage 8.8g3, D432: lazy parts) the @ and / popups' rows in their chunk, asked for now (they mount at boot); their
+// frames (#mention, #cmd) and the chips are in the first chunk. What a key does (./mentions.ts, ./commands.ts) is here:
+// the rows only draw the store.
+const popups = chunk(import("./Popups.tsx"));
+const MentionRows = lazyPart(() => popups.then((m) => m.MentionRows));
+const CommandRows = lazyPart(() => popups.then((m) => m.CommandRows));
+const MentionPopup = () => createElement(MentionFrame, { Rows: MentionRows });
+const CommandPopup = () => createElement(CommandFrame, { Rows: CommandRows });
 
 registerIsland("composer:box", ComposerBox);
 registerIsland("composer:send", SendStop);

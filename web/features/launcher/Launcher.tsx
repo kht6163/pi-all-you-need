@@ -5,27 +5,26 @@
 // backdrop close it (Esc goes no further: no Esc-Esc stop, settings stay), Tab stays in the field; the pointer picks a row
 // as it moves over it and a click runs it. The shortcuts list (#keys): lib SHORTCUTS with the keys of this platform;
 // Esc, the backdrop and Done close it. The home menu (#home-menu): the top bar's ⋯ that opens the launcher, shown by CSS
-// only while no session is open.
+// only while no session is open. (Stage 8.8g3, D432) The frames here are in the first chunk; the launcher's field, rows
+// and foot and the shortcuts list's groups are LauncherBody.tsx, a lazy part (its chunk asked for when this module loads).
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { chunk } from "../../core/chunk.ts";
+import { legacy } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { closeKeys, closeLauncher, isMac, keys, ln, openLauncher, pick, relabel, runRow, setQuery } from "./store.ts";
+import { closeKeys, closeLauncher, isMac, keys, ln, openLauncher, pick, relabel, runRow } from "./store.ts";
 
 type Lent = { focusBack?: (n: Element | null) => boolean; syncInert?: () => void; focusComposer?: () => void };
 const L = () => legacy() as Lent;
-const lib = () => pageLib() as {
-  markHits: (label: string, hits: number[]) => [string, boolean][];
-  shortcutKeys: (keys: string, mac: boolean) => [string, boolean][];
-  SHORTCUTS: [string, [string, string][]][];
-};
-const mac = () => isMac;
+const body = chunk(import("./LauncherBody.tsx"));
+const LnBody = lazyPart(() => body.then((m) => m.LnBody));
+const KeysBody = lazyPart(() => body.then((m) => m.KeysBody));
 /** "⌘K" or "Ctrl K": the launcher's keys on this platform. */
-export const launchKeys = () => (mac() ? "⌘K" : "Ctrl K");
-const KIND: Record<string, string> = { session: "launcher.kindSession", project: "launcher.kindProject", action: "launcher.kindAction" };
+export const launchKeys = () => (isMac ? "⌘K" : "Ctrl K");
 
 /** #app inert while `open`; closed: given back (syncInert) and the focus to `back()`. */
 function useModal(open: boolean, onOpen: () => void, back: () => void): void {
@@ -72,40 +71,11 @@ function Launcher(): ReactNode {
     else if (e.key === "Enter") { e.preventDefault(); runRow(s.i); }
     else if (e.key === "Tab") { e.preventDefault(); q.current?.focus(); } // one field: the focus stays in it
   };
-  const rowOf = (target: EventTarget) => (target as Element).closest?.<HTMLElement>(".ln-opt");
-  const active = s.open && s.rows.length ? `ln-opt-${s.i}` : undefined;
   return createPortal(
     <div id="launcher" className="confirm launcher" hidden={!s.open} onKeyDown={key}>
       <div className="cf-backdrop" id="ln-backdrop" onClick={() => closeLauncher(true)} />
       <div className="cf-panel ln-panel" role="dialog" aria-modal="true" aria-label={t("launcher.title")}>
-        <div className="ln-search">
-          <Icon name="search" />
-          <input id="ln-q" ref={q} className="ln-q" type="search" role="combobox" aria-expanded="true" aria-controls="ln-list" aria-autocomplete="list" autoComplete="off" spellCheck={false} enterKeyHint="go"
-            placeholder={t("launcher.placeholder")} aria-label={t("launcher.title")} aria-activedescendant={active} value={s.q}
-            onChange={(e) => { setQuery(e.currentTarget.value); if (list.current) list.current.scrollTop = 0; }} />
-        </div>
-        <ul id="ln-list" ref={list} className="ln-list" role="listbox" aria-label={t("launcher.results")}
-          onMouseMove={(e) => { const li = rowOf(e.target); if (li && Number(li.dataset.i) !== s.i) pick(Number(li.dataset.i)); }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => { const li = rowOf(e.target); if (li) runRow(Number(li.dataset.i)); }}>
-          {!s.open ? null : s.rows.length ? s.rows.map((r, i) => (
-            <li key={i} className="ln-opt" id={`ln-opt-${i}`} role="option" aria-selected={i === s.i} data-i={String(i)}>
-              <Icon name={r.item.icon || "chevron"} />
-              <span className="ln-text">
-                <span className="ln-label">{lib().markHits(r.item.label, r.hits).map(([text, hit], k) => (hit ? <mark key={k}>{text}</mark> : text))}</span>
-                {r.item.detail ? <span className="ln-detail">{r.item.detail}</span> : null}
-              </span>
-              {r.item.keys ? <kbd>{lib().shortcutKeys(r.item.keys, mac()).map(([k]) => k).join(" ")}</kbd> : null}
-              <span className="ln-kind">{t(KIND[r.item.kind] ?? "launcher.kindAction")}</span>
-            </li>
-          )) : <li className="ln-empty" role="option" aria-disabled="true">{t("launcher.empty")}</li>}
-        </ul>
-        <div className="ln-foot" aria-hidden="true">
-          <span className="ln-key"><kbd>↑</kbd><kbd>↓</kbd><span>{t("launcher.move")}</span></span>
-          <span className="ln-key"><kbd>Enter</kbd><span>{t("launcher.open")}</span></span>
-          <span className="ln-key"><kbd>Esc</kbd><span>{t("launcher.close")}</span></span>
-          <span>{t("launcher.prefixes")}</span>
-        </div>
+        <LnBody q={q} list={list} />
       </div>
     </div>,
     document.body,
@@ -129,17 +99,7 @@ function Keys(): ReactNode {
       <div className="cf-panel keys-panel" role="dialog" aria-modal="true" aria-labelledby="keys-title">
         <h2 id="keys-title" className="cf-title">{t("keys.title")}</h2>
         <div id="keys-body" className="cf-body">
-          {s.open ? lib().SHORTCUTS.map(([title, rows]) => (
-            <section key={title} className="keys-group">
-              <h3>{t(title)}</h3>
-              <dl className="keys-list">
-                {rows.map(([ks, what]) => [
-                  <dt key={`${ks}t`}>{lib().shortcutKeys(ks, mac()).map(([k, isKey], i) => (isKey ? <kbd key={i}>{k}</kbd> : <span key={i} className="keys-sep">{k}</span>))}</dt>,
-                  <dd key={`${ks}d`}>{t(what)}</dd>,
-                ])}
-              </dl>
-            </section>
-          )) : null}
+          <KeysBody />
         </div>
         <div className="cf-actions"><button id="keys-close" ref={done} type="button" className="btn btn-outline" onClick={() => closeKeys()}>{t("keys.done")}</button></div>
       </div>

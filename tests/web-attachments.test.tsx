@@ -15,7 +15,7 @@ const W = await webEnv();
 const { act, render } = W;
 const { stores } = await import("../web/core/store.ts");
 const AT = await import("../web/core/attachments.ts");
-const { AttChips } = await import("../web/features/composer/Popups.tsx");
+const { AttChips } = await import("../web/features/composer/AttChips.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const L = () => (globalThis as any).PiaynLib;
 

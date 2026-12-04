@@ -13,7 +13,7 @@ import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { attMeta, canRetry } from "../../core/attachments.ts";
-import { AttChip } from "../composer/Popups.tsx";
+import { AttChip } from "../composer/AttChips.tsx";
 import { PipRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
 import { QuoteStrips } from "../quote-reply/QuoteBox.tsx";
 import * as A from "./actions.ts";

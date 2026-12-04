@@ -9,7 +9,6 @@
 import { useLayoutEffect, type KeyboardEvent, type MouseEvent } from "react";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
-import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -72,8 +71,8 @@ function Row({ s, inRun, progress }: { s: Child; inRun: boolean; progress: any }
   );
 }
 
-/** The area's body: the counts, the rows, the link to every session's subagents. */
-function Body() {
+/** The area's body: the counts, the rows, the link to every session's subagents (also in a phone's sheet, LpSheet.tsx). */
+export function Body() {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
   const progress = useStore(saStore, (s) => s.progress);
@@ -164,22 +163,4 @@ export function Line({ host }: { host: HTMLButtonElement }) {
     host.title = t("sa.lineTitle");
   }, [host, n, open, key, words, t]);
   return <><Icon name={saIcon(team)} /><span className="lp-line-text">{counts}</span><Icon name="chevron" cls="lp-line-chev" /></>;
-}
-
-/** A phone's sheet of the area (#lp-sheet). */
-export function LpSheet() {
-  const t = useT();
-  const s = useStore(sheetStore, (x) => x);
-  const children = useStore(saStore, (x) => x.children);
-  const key = saTitleKey(children);
-  return (
-    <Sheet id="lp-sheet" box="lp-sheet" panel="lp-sheet-panel" tag="div" title="lp-sheet-title" backdrop="lp-sheet-backdrop" layer="subagents" state={s} stops="button:not([disabled]), a[href]"
-      onBack={() => saSheetClose(true)} onBackdrop={() => saSheetClose(true)}>
-      <div className="lp-sheet-head">
-        <h2 className="cf-title lp-sheet-title" id="lp-sheet-title"><Icon name={saIcon(key !== "sa.list")} /><span className="sa-title-text">{t(key)}</span></h2>
-        <button className="icon-btn lp-sheet-close" id="sa-close" type="button" aria-label={t("sa.close")} title={t("sa.close")} onClick={() => saSheetClose(true)}><Icon name="x" /></button>
-      </div>
-      <Body />
-    </Sheet>
-  );
 }

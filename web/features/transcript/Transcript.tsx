@@ -12,6 +12,7 @@ import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { fillEarlierGap } from "./earlier.ts";
 import { KeyedRows, type Row } from "./rows.tsx";
+import { liveShown } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
 import { itemView, NoteView } from "./items.tsx";
 import { transcriptView } from "./views.ts";
@@ -25,17 +26,8 @@ const sign = (loc: string, items: any[], keys: string[]): Row[] => keys.map((key
 
 /** The open session's live rows (render's items: thinking open, the working row, the groups). */
 export function liveRows(state: any, o: { compacting: boolean; liveActive: boolean; loc: string }): Row[] {
-  if (!state || !Array.isArray(state.items)) return [];
-  const all = state.items as any[];
-  const items = all.map((it, i) => (it.type === "thinking" ? { ...it, open: L().thinkingOpen(all, i) } : it));
-  const keys: string[] = L().itemKeys(all);
-  if (state.busy || state.compacting) {
-    const qi = all.findIndex((i) => i.queued), at = qi < 0 ? all.length : qi;
-    // its signature: what the row shows apart from the ticking seconds (the tick refills those)
-    items.splice(at, 0, { type: "working", compacting: o.compacting, active: o.liveActive, retry: state.live?.retry ?? null, startedAt: state.live?.startedAt ?? null });
-    keys.splice(at, 0, "working");
-  }
-  const shown = L().groupItems(items, keys);
+  // the working row's signature: what it shows apart from the ticking seconds (the tick refills those)
+  const shown = liveShown(state, { compacting: o.compacting, active: o.liveActive, retry: state?.live?.retry ?? null, startedAt: state?.live?.startedAt ?? null });
   return sign(o.loc, shown.items, shown.keys);
 }
 

@@ -14,9 +14,10 @@ import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
-import { Line, LpSheet, Panel } from "./Area.tsx";
+import { chunk } from "../../core/chunk.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+import { Line, LpSheet, Panel } from "./LpSheet.tsx";
 import { registerTranscriptView } from "../transcript/views.ts";
-import { ParentLine, SaCardRow, SaMessageRow, SaReportRow } from "./Cards.tsx";
 import {
   hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saFolded, saGroupCards, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
   saSyncParent, saTeam, saTitleKey, saUnfolded, setSaChildren, syncSubagents,
@@ -24,6 +25,15 @@ import {
 
 const V = () => legacy() as any;
 const L = () => pageLib();
+
+// (Stage 8.8g3, D432: lazy parts) the chat's cards and the parent line in their chunk (Cards.tsx), the area's in its
+// own (LpSheet.tsx areaChunk); both asked for now, so a state's first cards wait for no request. The cards' groups
+// come from the state (store.ts saRunsOf), not from their nodes.
+const cards = chunk(import("./Cards.tsx"));
+const SaCardRow = lazyPart(() => cards.then((m) => m.SaCardRow));
+const SaReportRow = lazyPart(() => cards.then((m) => m.SaReportRow));
+const SaMessageRow = lazyPart(() => cards.then((m) => m.SaMessageRow));
+const ParentLine = lazyPart(() => cards.then((m) => m.ParentLine));
 
 registerTranscriptView("subagent", SaCardRow);
 registerTranscriptView("team-member", SaCardRow);

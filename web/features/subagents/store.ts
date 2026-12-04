@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
+import { liveShown } from "../transcript/shown.ts";
 
 const V = () => legacy() as any;
 const L = () => pageLib();
@@ -98,12 +99,13 @@ export function syncSubagents(state: unknown): void {
   const progress = on ? L().linkedProgressOf(state) : {};
   const tm = on && state ? L().teamOf(state) : null;
   flushSync(() => saStore.setState({ children, progress, relay: tm && tm.role === "lead" ? tm.relay : null }));
-  saSyncCards();
+  saSyncCards(on ? state : null);
   saSyncArea();
   saSyncParent(state);
 }
 /** A session opened or closed: none yet. */
 export function saClear(): void {
+  shownState = null;
   flushSync(() => saStore.setState({ children: [], progress: {}, relay: null, runs: {} }));
   saSyncArea();
   saSyncParent(null);
@@ -134,6 +136,10 @@ export function saSyncParent(state: unknown): void {
 // ---- the chat's cards (items "subagent" and "team-member"): log row views (Cards.tsx SaCardRow, Stage 8.6l)
 type CardNode = HTMLElement & { __saRun?: SaRun | null };
 export type SaRun = { key: string; text: string; fold: number; open: boolean };
+/** A card as a group sees it: its child's session and kind. */
+type CardRef = { sid: string; kind: string };
+/** A card's place in its group: the group's head (its first card's), and whether it is folded. */
+type CardRun = { run: SaRun | null; fold: boolean };
 /** The card's linked session, or null (kinds do not mix). */
 export function saOf(n: { sid: string; kind: string }, children: Child[] = get().children): Child | null {
   const team = n.kind === "team";
@@ -143,6 +149,16 @@ export function saOf(n: { sid: string; kind: string }, children: Child[] = get()
  * (Stage 5.2c) The cards one right after another (a turn's spawns): a group of two or more gets its counts in its first
  * card's head (`__saRun`), and one longer than the fold folds its finished cards (data-fold) until opened (saUnfolded).
  */
+function groupRuns(g: CardRef[]): CardRun[] {
+  const items = g.map((c) => { const s = saOf(c); return { id: c.sid, status: s ? s.status : "" }; });
+  const fold = new Set(L().subagentRunFold(items));
+  const key = g[0]!.sid, open = saUnfolded.has(key);
+  return g.map((c, i) => ({
+    run: g.length > 1 && i === 0 ? { key, text: L().subagentGroupText(L().subagentGroupCounts(items.filter((x) => x.status))), fold: fold.size, open } : null,
+    fold: fold.has(c.sid) && !open,
+  }));
+}
+/** (window.__piayn) The same on card nodes one after another (their previous sibling): `__saRun` and data-fold on each. */
 export function saGroupCards(cards: CardNode[]): void {
   const groups: CardNode[][] = [];
   for (const n of cards) {
@@ -151,26 +167,38 @@ export function saGroupCards(cards: CardNode[]): void {
     else groups.push([n]);
   }
   for (const g of groups) {
-    const items = g.map((n) => { const s = saOf({ sid: n.dataset.sid!, kind: n.dataset.kind! }); return { id: n.dataset.sid!, status: s ? s.status : "" }; });
-    const fold = new Set(L().subagentRunFold(items));
-    const key = g[0]!.dataset.sid!, open = saUnfolded.has(key);
+    const runs = groupRuns(g.map((n) => ({ sid: n.dataset.sid!, kind: n.dataset.kind! })));
     g.forEach((n, i) => {
-      n.__saRun = g.length > 1 && i === 0 ? { key, text: L().subagentGroupText(L().subagentGroupCounts(items.filter((x) => x.status))), fold: fold.size, open } : null;
-      if (fold.has(n.dataset.sid) && !open) n.dataset.fold = "1"; else delete n.dataset.fold;
+      n.__saRun = runs[i]!.run;
+      if (runs[i]!.fold) n.dataset.fold = "1"; else delete n.dataset.fold;
     });
   }
 }
 /**
- * The chat's cards: grouped by where they are in the log (saGroupCards on the row nodes), each drawn again before it
- * returns (its status follows the children, also when a child changed in place; its group's head from `runs`).
+ * (Stage 8.8g3) The groups by the log's rows in order (transcript liveShown: the rows #col draws, before or without
+ * their nodes — a card's view comes in a lazy chunk), by row key: a spawn card's rows one right after another are a
+ * group. The loaded earlier rows (#hist) are not grouped, as before.
  */
-export function saSyncCards(): void {
-  const col = document.getElementById("col");
-  if (!col) return;
-  const cards = [...col.querySelectorAll<CardNode>(".sa-card")];
-  saGroupCards(cards);
+export function saRunsOf(state: unknown): SaState["runs"] {
+  const shown = liveShown(state);
   const runs: SaState["runs"] = {};
-  for (const n of cards) if (n.dataset.key) runs[n.dataset.key] = { run: n.__saRun ?? null, fold: !!n.dataset.fold };
+  let g: (CardRef & { key: string })[] = [];
+  const flush = () => { if (g.length) groupRuns(g).forEach((r, i) => { runs[g[i]!.key] = r; }); g = []; };
+  shown.items.forEach((it, i) => {
+    if (it && (it.type === "subagent" || it.type === "team-member") && !it.queued) g.push({ key: shown.keys[i]!, sid: String(it.sessionId), kind: it.type === "team-member" ? "team" : "subagent" });
+    else flush();
+  });
+  flush();
+  return runs;
+}
+let shownState: unknown = null; // the open session's last state (its items: the cards' groups)
+/**
+ * The chat's cards: grouped by the log's rows (saRunsOf `state`, else the last one), each drawn again before it returns
+ * (its status follows the children, also when a child changed in place; its group's head from `runs`).
+ */
+export function saSyncCards(state: unknown = shownState): void {
+  shownState = state;
+  const runs = saRunsOf(state);
   flushSync(() => saStore.setState({ runs }));
 }
 /** A group's fold opened or closed again. */

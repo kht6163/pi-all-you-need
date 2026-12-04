@@ -48,24 +48,34 @@ const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const { transcriptView, transcriptViewTypes } = await import("../web/features/transcript/views.ts");
 const { createElement } = await import("react");
 
+// (Stage 8.8g3) the row views are lazy parts: drawn once here so their chunk is in before the steps read rows at once
+{
+  const box = document.createElement("div");
+  const items = [{ type: "subagent", sessionId: "1", name: "w" }, { type: "subagent-report", reports: [], text: "" }, { type: "subagent-message", text: "" }];
+  const r = W.render(createElement(KeyedRows, { container: box, rows: items.map((item, i) => ({ key: `w${i}`, item, sig: String(i) })), views: (it: any) => transcriptView(it.type) }), { container: document.createElement("div") });
+  for (let i = 0; i < 200 && box.querySelectorAll("[data-key]").length < 3; i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+  r.unmount();
+}
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const hookFn = (name: string, order: number) => rec.hooks.find(([n, o]) => n === name && o === order)![2];
-/** The open session's state: its children (subagents), its team, their progress. */
-const sync = (state: unknown) => act(async () => { S.syncSubagents(state); });
+/** The chat's items (the open session's state.items) as the log keys them (lib itemKeys). */
+let logItems: any[] = [];
+const logKeys = (): string[] => g.PiaynLib.itemKeys(logItems);
+/** The open session's state: the chat's items, its children (subagents), its team, their progress. */
+const sync = (state: Record<string, unknown>) => act(async () => { S.syncSubagents({ items: logItems, ...state }); });
 const kid = (id: string, status: string, more: Record<string, unknown> = {}) => ({ name: `n${id}`, id, status, ...more });
 /** The chat in #col: its rows drawn by the log's KeyedRows with the registered row views. */
-let logRows: [string, any][] = [];
 let logRoot: ReturnType<typeof W.render> | null = null;
 function drawLog(): void {
-  const el = createElement(KeyedRows, { container: col, rows: logRows.map(([key, item]) => ({ key, item, sig: JSON.stringify(item) })), views: (it: any) => transcriptView(it.type) });
+  const keys = logKeys();
+  const el = createElement(KeyedRows, { container: col, rows: logItems.map((item, i) => ({ key: keys[i]!, item, sig: JSON.stringify(item) })), views: (it: any) => transcriptView(it.type) });
   if (logRoot) logRoot.rerender(el); else logRoot = W.render(el, { container: document.createElement("div") });
 }
 /** A row of `item` added to the chat. */
 function row(item: Record<string, unknown>): HTMLElement {
-  const key = `r${logRows.length}`;
-  logRows.push([key, item]);
+  logItems.push(item);
   drawLog();
-  return col.querySelector(`[data-key="${key}"]`) as HTMLElement;
+  return col.querySelector(`[data-key="${logKeys().at(-1)}"]`) as HTMLElement;
 }
 /** A spawn card in the chat (the log's row). */
 const card = (sid: string, name: string, type = "subagent", agent?: unknown) => row({ type, sessionId: sid, name, agent });
@@ -74,7 +84,7 @@ async function fresh() {
   current = "9";
   known = [];
   V.modelRows = null;
-  logRows = [];
+  logItems = [];
   logRoot = null; // (each test's renders are unmounted after it)
   drawLog();
   localStorage.clear();
@@ -167,7 +177,7 @@ describe("the chat's cards", () => {
     const sts = ["idle", "working", "idle", "queued", "failed", "stopped", "idle"];
     await sync({ subagents: sts.map((s, i) => kid(String(900001 + i), s)) });
     const cards = sts.map((_, i) => card(String(900001 + i), `n${i}`));
-    await act(async () => { S.saSyncCards(); });
+    await sync({ subagents: sts.map((s, i) => kid(String(900001 + i), s)) });
     expect([cards.map((c) => c.dataset.fold || "").join(","), cards[0]!.querySelectorAll(".sa-run-head").length, cards[1]!.querySelector(".sa-run-head")]).toEqual([",,1,,,1,1", 1, null]);
     const head = cards[0]!.querySelector(".sa-run-head")!;
     expect([head.querySelector(".sa-run-counts")!.textContent, head.querySelector(".sa-run-fold")!.textContent, head.querySelector(".sa-run-fold")!.getAttribute("aria-expanded")])
@@ -177,6 +187,30 @@ describe("the chat's cards", () => {
     // a new state draws the cards again: the group's head and fold stay (the store's runs, by row key)
     await sync({ subagents: sts.map((s, i) => kid(String(900001 + i), s)) });
     expect([cards[0]!.querySelectorAll(".sa-run-head").length, cards[0]!.querySelector(".sa-run-fold")!.textContent, cards.every((c, i) => col.children[i] === c)]).toEqual([1, T("sa.run.fold"), true]);
+  });
+
+  test("(the groups come from the state's items, not the log's nodes) a group's counts and fold with no card drawn yet; the cards drawn later show them; a row between two cards splits them", async () => {
+    await fresh();
+    const L = g.PiaynLib;
+    const kids = [kid("31", "idle"), kid("32", "working"), kid("33", "idle"), kid("34", "idle"), kid("35", "failed")];
+    logItems = [
+      { type: "user", text: "go" },
+      ...["31", "32", "33"].map((id) => ({ type: "subagent", sessionId: id, name: `n${id}` })),
+      { type: "assistant", text: "ok" },
+      { type: "subagent", sessionId: "34", name: "n34" }, { type: "subagent", sessionId: "35", name: "n35" },
+    ];
+    await sync({ subagents: kids });
+    expect(col.querySelector(".sa-card")).toBeNull(); // (no card drawn yet: a lazy or late row)
+    const keys = logKeys(), runs = S.saStore.getState().runs;
+    const text = (ids: string[]) => L.subagentGroupText(L.subagentGroupCounts(kids.filter((k) => ids.includes(k.id))));
+    expect([keys[1], keys[2], keys[3], keys[5], keys[6]].map((k) => runs[k!])).toEqual([
+      { run: { key: "31", text: text(["31", "32", "33"]), fold: 0, open: false }, fold: false }, { run: null, fold: false }, { run: null, fold: false },
+      { run: { key: "34", text: text(["34", "35"]), fold: 0, open: false }, fold: false }, { run: null, fold: false },
+    ]);
+    // drawn now: the first card of each group has its head
+    drawLog();
+    const cards = [...col.querySelectorAll(".sa-card")] as HTMLElement[];
+    expect(cards.map((c) => c.querySelector(".sa-run-counts")?.textContent ?? "")).toEqual([text(["31", "32", "33"]), "", "", text(["34", "35"]), ""]);
   });
 
   test("the reports: who and how in the summary; each under its head (Open: the child's preview), its answer as Markdown in this session; Original and back, the focus kept; another shape as it is; cut", async () => {
