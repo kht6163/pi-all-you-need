@@ -9,7 +9,7 @@ import { ITEM_TYPE_LINE, appSource, fnBody, itemTypeRegs, loadLib } from "./help
 
 const lib = loadLib();
 const app = appSource();
-const TYPES = ["working", "user"];
+const TYPES = ["user"];
 
 describe("itemTypeRegistry", () => {
   test("looks a type up; a type nobody registered (any value) gets the fallback's spec; none before the fallback is in", () => {
@@ -52,12 +52,11 @@ describe("app.js registrations", () => {
   });
 
   // (Stage 8.6e) user (stored), note, assistant, thinking, tool and group are React views (web/features/transcript/
-  // items.tsx, tests/web-items.test.tsx); a queued user message and the working row stay vanilla types here
+  // items.tsx, tests/web-items.test.tsx); a queued user message stays a vanilla type here (the working row: 8.6f, more.tsx)
   test("the vanilla types the log still has are registered right after their fill function; folding cards share makeFoldCard", () => {
     const by = Object.fromEntries(regs.map((r) => [r.type, r]));
     expect(TYPES.filter((t) => !by[t])).toEqual([]);
     const want: Record<string, [string, string]> = {
-      working: ['(item) => { const n = el("div", "thinking live"); fillItem(n, item); return n; }', "fillWorking"],
       user: ["", "fillUser"],
     };
     for (const t of TYPES) {

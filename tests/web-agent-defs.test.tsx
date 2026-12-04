@@ -213,7 +213,7 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     const html = htmlSource(), app = appSource(), frag = publicSource("app.d/agent-defs.js");
     expect(html).toContain('<section id="st-agent-defs" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-defs" tabindex="-1" hidden></section>');
     for (const gone of ["renderAgents", "agRenderEditor", "agFetch", 'settingsPane("agent-defs"', 'id="sag-col"']) expect([gone, app.includes(gone) || html.includes(gone)]).toEqual([gone, false]);
-    for (const kept of ['App.on("mentionItems", agMentionItems, 100);', 'App.itemType("agent-call", { fill: fillAgentCall });', 'App.onSse("agents", onAgentsEvent, { stream: "both", order: 174 });', 'bridgeCall("agentDefsReload");']) expect([kept, frag.includes(kept)]).toEqual([kept, true]);
+    for (const kept of ['App.on("mentionItems", agMentionItems, 100);', 'App.onSse("agents", onAgentsEvent, { stream: "both", order: 174 });', 'bridgeCall("agentDefsReload");']) expect([kept, frag.includes(kept)]).toEqual([kept, true]);
     expect(publicSource("app.d/bridge.js")).toContain("mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),");
     for (const sel of [".ag-head{", ".ag-select-host{ display:contents; }"]) expect([sel, cssSource().includes(sel)]).toEqual([sel, true]);
   });

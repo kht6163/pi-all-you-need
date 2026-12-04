@@ -8,8 +8,10 @@
 import { sse } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";
 import { onClose, onState } from "../../core/lifecycle.ts";
-import { limState, onLimitEvent } from "./Line.tsx";
+import { contribute } from "../../core/slots.ts";
+import { LimitBox, limState, onLimitEvent } from "./Line.tsx";
 
+contribute("workingRow", { order: 62, Component: LimitBox, id: "limits" }); // (the working row's line, Stage 8.6f)
 if (legacy().on) {
   onState(62, limState);
   onClose(112, () => limState(null));

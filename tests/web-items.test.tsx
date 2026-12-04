@@ -6,6 +6,7 @@
 // registered drawn as a note. Replaces app.js fill* checks (tests/ui-item-types.test.ts fake-DOM ones; source pins moved
 // in ui-groups, ui-diff, ui-providers, fork, ui-goals, resend, live-line, images, ui-memory-call, ui-viewer,
 // transcript-stamps, ui-context, export, history). Chrome: tests/e2e.d/group-fold.ts, activity-fold.ts, render.ts, find.
+// Stage 8.6f: the working row (its slot workingRow), a run failure, a PR watch card, an @agent call (more.tsx).
 // Run: bun test tests/web-items.test.tsx
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
@@ -161,6 +162,42 @@ describe("folding cards", () => {
     expect([gEl().querySelectorAll(".tool-group-body > *").length, earlier.hidden, earlier.textContent]).toEqual([24, false, W.I18N.t("toolGroup.earlier", { count: 6 })]);
     act(() => { earlier.click(); });
     expect([gEl().querySelectorAll(".tool-group-body > *").length, earlier.hidden, folds.groupWholeHas(folds.foldKey("g:t:m0"))]).toEqual([30, true, true]);
+    d.done();
+  });
+});
+
+describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
+  test("the working row: what it does for screen readers, the seconds hidden from them, a feature's line in its slot", () => {
+    const slots = require("../web/core/slots.ts");
+    slots.contribute("workingRow", { order: 62, id: "probe", Component: () => <div className="live-limit">wait</div> });
+    act(() => { stores().session.setState({ sid: "4", liveNow: { startedAt: Date.now() - 5000 }, liveActive: false, compacting: false }); });
+    const d = draw([["working", { type: "working", compacting: false, active: false, retry: null, startedAt: 1 }]]);
+    const row = d.col.firstElementChild as HTMLElement;
+    const st = row.querySelector(".shimmer")!;
+    expect([row.className, row.dataset.key, st.getAttribute("role"), st.textContent, row.querySelector(".live-time")!.getAttribute("aria-hidden"), row.querySelector(":scope > .live-limit")!.textContent]).toEqual(["thinking live", "working", "status", W.I18N.t(g.PiaynLib.liveLine(stores().session.getState().liveNow, false, Date.now(), false).key), "true", "wait"]);
+    d.done();
+    slots.resetSlots();
+  });
+
+  test("a run failure: its reason and detail as text, Continue posts once; a PR watch's card; an @agent call", async () => {
+    act(() => { stores().session.setState({ sid: "5" }); });
+    const posted: string[] = [];
+    W.fakeApi({ "/api/sessions/5/continue": () => { posted.push("c"); return {}; } });
+    const d = draw([
+      ["r", { type: "run-failure", reason: "model_error", detail: "<b>x</b>", continuable: true }],
+      ["p", { type: "pr-event", number: 7, failed: ["ci"], text: "log", url: "https://github.com/o/n/pull/7" }],
+      ["a", { type: "agent-call", agent: "rev", text: "@rev look" }],
+    ]);
+    const [r, p, a] = [...d.col.children] as HTMLElement[];
+    expect([r!.className, r!.querySelector(".rf-detail")!.textContent, !!r!.querySelector("b")]).toEqual(["note run-failure", "<b>x</b>", false]);
+    await act(async () => { (r!.querySelector(".rf-continue") as HTMLButtonElement).click(); await Promise.resolve(); });
+    expect(posted).toEqual(["c"]);
+    expect([p!.tagName, p!.className, p!.querySelector(".prw-card-chip")!.getAttribute("data-kind"), p!.querySelector(".prw-card-link")!.getAttribute("rel")]).toEqual(["DETAILS", "tool prw-card", "failed", "noopener noreferrer"]);
+    // a bad address is no link; an Enterprise host's PR links there; clipped: said so
+    d.again([["p", { type: "pr-event", number: 1, url: "javascript:alert(1)", failed: [], text: "x", clipped: true }], ["q", { type: "pr-event", number: 2, url: "https://ghe.example.com/o/n/pull/2", failed: [], text: "y" }]]);
+    const [p2, q2] = [...d.col.children] as HTMLElement[];
+    expect([!!p2!.querySelector(".prw-card-link"), !!p2!.querySelector(".prw-cut"), q2!.querySelector(".prw-card-link")!.getAttribute("href")]).toEqual([false, true, "https://ghe.example.com/o/n/pull/2"]);
+    expect([a!.className, a!.querySelector(".ag-at")!.textContent, a!.querySelector(".bubble")!.textContent]).toEqual(["msg-user ag-call", "@rev", "@rev look"]);
     d.done();
   });
 });

@@ -285,6 +285,8 @@ describe("a limit's waiting line", () => {
     row.dataset.key = "working";
     col.append(row);
     document.body.append(col);
+    // (Stage 8.6f) the working row is React (web/features/transcript/more.tsx): its slot "workingRow" holds the line
+    const slotRoot = W.render(<slots.Slot name="workingRow" props={{}} />, { container: row });
     const now = Date.now();
     act(() => { App.emit("state", { busy: true, limit: { kind: "rate", provider: "openai", until: now + 120_000, now, nextTry: now + 60_000 } }); });
     const box = row.querySelector<HTMLElement>(":scope > .live-limit")!;
@@ -303,6 +305,7 @@ describe("a limit's waiting line", () => {
     // the limit gone: the line and the mark go
     act(() => { App.emit("state", { busy: true }); });
     expect([row.querySelector(".live-limit"), (pageStores().list.getState().sessions[0] as any).limited]).toEqual([null, undefined]);
+    slotRoot.unmount();
     // a long wait somewhere: one notice
     rec.sse.limit!({ data: JSON.stringify({ id: "s1", kind: "rate", until: Date.now() + 3_600_000 }) });
     rec.sse.limit!({ data: "x" });

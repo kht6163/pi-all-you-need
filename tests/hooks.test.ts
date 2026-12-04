@@ -122,7 +122,6 @@ describe("app.js registrations", () => {
       "syncDayTimer",
       "syncHeader",
       "(state) => setView(!state.items.length && !working(state))", // (was setView(items.length === 0): no item, no working row)
-      "syncLiveTimer",
       // (syncOwnRow 90: web/features/sidebar/marks.ts since Stage 8.5f, the same list: tests/web-sidebar.test.tsx)
       "syncBusy",
       "(state) => renderMeter(state.usage)",
@@ -152,7 +151,7 @@ describe("app.js registrations", () => {
       "hideEscHint",
       "renderAttachments",
       "resetEarlier", // (the log itself: one per open session, web/features/transcript, Stage 8.6d)
-      "() => { liveSeen = undefined; syncLiveTimer(); }",
+      "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
       "() => { stick = true; setView(true); }",
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',
@@ -212,7 +211,7 @@ describe("app.js registrations", () => {
       "renderAttachments",
       '() => { $("title").textContent = t("session.new"); }',
       "() => resetEarlier(null)",
-      "() => { liveSeen = undefined; syncLiveTimer(); }",
+      "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',
       "() => setView(true)",

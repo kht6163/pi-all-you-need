@@ -287,9 +287,8 @@ let mention = null; // the composer's @ popup while it shows: { sid, m: {start, 
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
 // the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
-// is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them) the working row's 1 s tick's stop
-// (App.tick: fillWorking) and the midnight redraw's timer
-let liveTimer, dayTimer;
+// is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them) the midnight redraw's timer
+let dayTimer;
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
 // runs after the answer ends; busyMode, store-backed since Stage 8.6g: the queue bar's buttons, web/features/queue) and
 // the Esc-Esc stop timing (the queued count from the last state: queuedCount, store-backed).
@@ -1000,7 +999,7 @@ async function refreshSessions(pre) {
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { showNewDraft(); $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
+  if (!current) { showNewDraft(); $("title").textContent = t("session.new"); SESSION.closed(); resetEarlier(null); liveSeen = undefined; $("meter").hidden = true; setView(true); }
   if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
 // Settings > Providers' "fetched N minutes ago" stays current (the list's own times: web/features/sidebar, Stage 8.5d)
@@ -1503,43 +1502,9 @@ function renderMeter(usage) {
 App.on("state", (state) => renderMeter(state.usage), 120);
 App.on("sessionOpen", () => { $("meter").hidden = true; }, 160); // until the new session's state arrives
 App.on("sessionClose", () => { $("meter").hidden = true; }, 120);
-// The working row's line (adapted from pi-pocket (MIT) transcript.js LiveLine): what the agent does (thinking, working
-// on a streaming answer or a running tool, retrying after a provider error with the seconds left, compacting), for how
-// long, and why it retries. state.live
-// carries the server clock (liveClock: start and backoff in local time); the row ticks every second while it shows.
-// Screen readers hear the state (role=status), not the seconds counting (aria-hidden).
-function fillWorking(n) {
-  if (!n.__parts) {
-    const st = el("span", "shimmer"), wait = el("span", "live-wait"), time = el("span", "live-time"), speed = el("span", "live-speed"), why = el("span", "live-why");
-    st.setAttribute("role", "status");
-    wait.setAttribute("aria-hidden", "true");
-    time.setAttribute("aria-hidden", "true");
-    n.__parts = { st, wait, time, speed, why };
-    n.replaceChildren(icon("sparkle"), st, wait, time, speed, why);
-  }
-  const p = n.__parts, v = liveLine(liveNow, compacting, Date.now(), liveActive);
-  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; node.hidden = !text; };
-  put(p.st, t(v.key));
-  put(p.wait, v.wait > 0 ? t("live.retryIn", { seconds: v.wait }) : "");
-  put(p.time, v.elapsed);
-  // the run's newest answer's speed (Stage 2.5o, state.live.speed), every figure in the tooltip
-  put(p.speed, v.speed ? v.speed.text : "");
-  const speedTitle = v.speed ? v.speed.title : "";
-  if (p.speed.title !== speedTitle) p.speed.title = speedTitle;
-  put(p.why, v.error);
-  const title = v.error ? t("live.retryTitle", { attempt: v.attempt, error: v.error }) : "";
-  if (p.why.title !== title) p.why.title = title;
-}
-App.itemType("working", { make: (item) => { const n = el("div", "thinking live"); fillItem(n, item); return n; }, fill: fillWorking });
-/** Start or stop the 1 s tick with the working row (it refills only that row). */
-function syncLiveTimer() {
-  const row = $("col").querySelector('[data-key="working"]');
-  if (row && !liveTimer) liveTimer = App.tick(() => { const r = $("col").querySelector('[data-key="working"]'); if (r) fillWorking(r); else syncLiveTimer(); });
-  else if (!row && liveTimer) { liveTimer(); liveTimer = undefined; }
-}
-App.on("state", syncLiveTimer, 60);
-App.on("sessionOpen", () => { liveSeen = undefined; syncLiveTimer(); }, 140); // (its working row starts its own clock)
-App.on("sessionClose", () => { liveSeen = undefined; syncLiveTimer(); }, 110);
+// The working row (what the agent does, for how long; its 1 s tick): web/features/transcript/more.tsx (Stage 8.6f)
+App.on("sessionOpen", () => { liveSeen = undefined; }, 140); // (its working row starts its own clock)
+App.on("sessionClose", () => { liveSeen = undefined; }, 110);
 /** Re-render the last state just after the next local midnight, so message times move to "yesterday" (see render). */
 function syncDayTimer() {
   clearTimeout(dayTimer);

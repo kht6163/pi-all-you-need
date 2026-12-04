@@ -57,13 +57,4 @@ function agMentionItems({ sid, m }) {
 App.on("mentionItems", agMentionItems, 100);
 App.on("sessionForget", (id) => agMentionCache.delete(String(id)), 76);
 
-// ---- a person's "@<agent> <work>" in the transcript: their words (the name as a chip) before the spawn card
-function fillAgentCall(n, item) {
-  n.className = "msg-user ag-call";
-  const b = el("div", "bubble");
-  const text = String(item.text || ""), at = `@${item.agent}`;
-  if (text.startsWith(at)) { b.append(el("span", "ag-at", at), document.createTextNode(text.slice(at.length))); }
-  else b.textContent = text;
-  n.replaceChildren(b);
-}
-App.itemType("agent-call", { fill: fillAgentCall });
+// (a person's "@<agent> <work>" in the transcript: web/features/transcript/more.tsx, Stage 8.6f)

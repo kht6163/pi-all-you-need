@@ -6,7 +6,7 @@
 // model answers; no network. Run:
 //   bun test tests/speed.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { MIN_STREAM_WINDOW_MS, responseSpeed, TIMING_FIELD, timingModels } from "../src/models.ts";
@@ -233,7 +233,7 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
     // (Stage 8.6e) the answer's bar is React (web/features/transcript/items.tsx): its speed beside its time
     expect(itemsSource()).toContain('return v ? <span className="msg-speed" title={v.title}>{v.text}</span> : null;');
     expect(itemsSource()).toContain("<Speed speed={item.speed} />");
-    expect(app).toMatch(/put\(p\.speed, v\.speed \? v\.speed\.text : ""\)/);
+    expect(readFileSync(join(ROOT, "web/features/transcript/more.tsx"), "utf8")).toContain('<span className="live-speed" hidden={!speed} title={v.speed ? v.speed.title : ""}>{speed}</span>'); // (Stage 8.6f)
     expect(css).toMatch(/\.msg-speed\{/);
     expect(css).toMatch(/\.live-speed\{/);
   });

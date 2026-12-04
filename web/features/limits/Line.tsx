@@ -2,7 +2,6 @@
 import { type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { mountComponentNow } from "../../core/bridge.ts";
 import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
@@ -53,27 +52,16 @@ export function LimitLine(): ReactNode {
   );
 }
 
-/** The line in the working row (made once per row; the row's own parts are app.js fillWorking's), or none. */
-function limPlace(): void {
-  const col = document.getElementById("col");
-  const row = col?.querySelector('[data-key="working"]') ?? null;
-  let box = col?.querySelector<HTMLElement>(".live-limit") ?? null;
-  const on = !!limUi.getState().lim;
-  if (box && (!on || !row || box.parentNode !== row)) { box.remove(); box = null; }
-  if (!on || !row) return;
-  if (!box) {
-    box = document.createElement("div");
-    box.className = "live-limit";
-    row.appendChild(box);
-    mountComponentNow(box, LimitLine);
-  }
+/** (Stage 8.6f) The line's box in the working row (its slot "workingRow", web/features/transcript/more.tsx), or none. */
+export function LimitBox(): ReactNode {
+  const on = useStore(limUi, (s) => !!s.lim);
+  return on ? <div className="live-limit"><LimitLine /></div> : null;
 }
 
 /** The open session's live state (state 62): its limit kept and placed; its own row's mark at once (as syncOwnRow for busy). */
 export function limState(state: any): void {
   const l = state && state.limit;
   limUi.setState({ lim: l && typeof l === "object" && Number.isFinite(l.until) ? { ...l, off: Number.isFinite(l.now) ? Date.now() - l.now : 0 } : null });
-  limPlace();
   const sid = stores().session.getState().sid;
   const on = !!limUi.getState().lim && !!(state && state.busy);
   let moved = false;

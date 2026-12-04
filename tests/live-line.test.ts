@@ -3,7 +3,7 @@
 // (pi-durable's wrapping stripped, masked, capped); lib.js fmtElapsed / liveClock / liveLine; the app.js / app.css /
 // i18n wiring (source checks, browser-less).
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -126,14 +126,14 @@ describe("the live line and the summary in the UI (source checks)", () => {
   const css = cssSource();
 
   test("the working row: state for screen readers, seconds hidden from them; a 1 s tick only while the row shows", () => {
-    const w = fnBody(app, "fillWorking");
-    expect(w).toContain('st.setAttribute("role", "status")');
-    expect(w).toContain('wait.setAttribute("aria-hidden", "true")');
-    expect(w).toContain('time.setAttribute("aria-hidden", "true")');
-    expect(w).toContain("liveLine(liveNow, compacting, Date.now(), liveActive)");
-    const tick = fnBody(app, "syncLiveTimer");
-    expect(tick).toContain("liveTimer = App.tick(");
-    expect(tick).toContain("liveTimer(); liveTimer = undefined;");
+    // (Stage 8.6f) the working row is React (web/features/transcript/more.tsx; tests/web-items.test.tsx): the page's clock
+    // (useNow) ticks only while it is mounted
+    const w = readFileSync(join(ROOT, "web", "features", "transcript", "more.tsx"), "utf8");
+    expect(w).toContain('<span className="shimmer" role="status">{t(v.key)}</span>');
+    expect(w).toContain('<span className="live-wait" aria-hidden="true"');
+    expect(w).toContain('<span className="live-time" aria-hidden="true"');
+    expect(w).toContain("const v = L().liveLine(liveNow, compacting, now, active);");
+    expect(w).toContain("const now = useNow();");
     const r = fnBody(app, "render");
     // (Stage 8.6a, D424) the clock once per arriving state, compacting, "Working…" while the log shows progress and the
     // row for a manual compaction of an idle session: web/core/session.ts take (tests/web-session.test.ts); render takes
@@ -141,10 +141,9 @@ describe("the live line and the summary in the UI (source checks)", () => {
     // them before the log is drawn (Stage 8.6d: web/features/transcript, synchronously), then the state's handlers
     expect(r).toContain('const take = () => SESSION.take(state, !!cached);\n  if (!bridgeCall("transcriptDraw", take)) take();');
     expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state", state)'));
-    expect(hookFns(app, "state")).toContain("syncLiveTimer");
     expect(app).toContain("function working(state) { return !!state.busy || !!state.compacting; }");
     // switching sessions resets the tab's first sight and the tick
-    expect(hookFns(app, "sessionOpen")).toContain("() => { liveSeen = undefined; syncLiveTimer(); }");
+    expect(hookFns(app, "sessionOpen")).toContain("() => { liveSeen = undefined; }");
   });
   test("the compaction note: the summary folded in a <details>", () => {
     const f = itemsSource(); // (Stage 8.6e: React, web/features/transcript/items.tsx; tests/web-items.test.tsx)

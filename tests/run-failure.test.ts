@@ -55,8 +55,9 @@ describe("pure parts", () => {
   });
 
   test("the UI: its item type, Continue's route, the limit wait's Stop, the error code", () => {
-    const frag = publicSource("app.d/run-failure.js");
-    expect(itemTypeRegs(appSource()).find((r) => r.type === "run-failure")).toMatchObject({ make: "", fill: "fillRunFailure" });
+    // (Stage 8.6f) the line is React: web/features/transcript/more.tsx (tests/web-items.test.tsx)
+    const frag = readFileSync(join(ROOT, "web", "features", "transcript", "more.tsx"), "utf8");
+    expect(frag).toContain('return type === "working" ? WorkingView : type === "run-failure" ? RunFailureView');
     expect(frag).toContain("/continue`, { method: \"POST\"");
     expect(frag).not.toContain("innerHTML");
     expect(missingKeys(["err.not_continuable"])).toEqual([]); // (Continue's refusal: requestErrorText reads it, Stage 5.8l)

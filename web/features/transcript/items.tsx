@@ -14,6 +14,7 @@ import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldActivity, foldStore, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
+import { moreView } from "./more.tsx";
 import type { RowView } from "./rows.tsx";
 
 const L = () => pageLib();
@@ -404,6 +405,6 @@ export function itemView(item: any): RowView | undefined {
     case "thinking": return ThinkingView;
     case "tool": return ToolView;
     case "group": return GroupView;
-    default: return undefined;
+    default: return item ? moreView(item.type) : undefined;
   }
 }
