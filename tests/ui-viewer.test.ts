@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -85,19 +85,18 @@ describe("file paths and the viewer (lib.js)", () => {
 });
 
 describe("the transcript's paths (source checks; the viewer itself is React since Stage 8.3d: tests/web-viewer.test.tsx)", () => {
-  const app = appSource();
   const css = cssSource();
 
   test("tool cards mark their path; #log's own click leaves a path to web/features/rich (its click and keys: tests/web-rich.test.tsx)", () => {
     // (Stage 8.8j: web/core/page/sessions.ts onLogClick, app.js adds it)
-    expect(app).toContain('$("log").addEventListener("click", onLogClick);');
-    expect(fnBody(sessionsSource(), "onLogClick").slice(0, 200)).toContain('if (tg.closest("[data-path]")) return;');
+    // (#log's click is the session's, tests/web-page-app.test.ts "the page's listeners"; a path left alone:
+    // tests/web-page-sessions.test.ts "#log's click leaves a path")
     // (Stage 8.6e) the tool card and a script's call rows are React (web/features/transcript/items.tsx): a path as data-path
     const items = itemsSource();
     expect(items).toContain("PATH_TOOLS.has(item.name) && typeof a.path === \"string\" && a.path && !a.path.includes(\"\\n\") ? a.path : undefined");
     expect(items).toContain("(c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut
     expect(items).toContain('<code className="target" data-path={path} role="button" tabIndex={0} title={t("viewer.open", { path })}>');
-    expect(fnBody(sessionsSource(), "onHashChange").slice(0, 200)).toContain('App.closeOverlays("hashchange");'); // (Stage 8.8j: web/core/page/sessions.ts)
+    // (the hashchange handler closes the viewer first: tests/web-page-sessions.test.ts "the #hash route")
   });
 
   test("app.css: the panel, full screen on phones, path styling", () => {

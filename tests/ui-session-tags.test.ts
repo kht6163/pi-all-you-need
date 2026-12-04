@@ -11,14 +11,13 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, loadLib, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const dicts = (globalThis as any).PiaynLocales as Record<string, Record<string, string>>;
 const UI = loadLib();
-const app = appSource();
 
 /** A storage stub. */
 function mem(init: Record<string, string> = {}) {
@@ -96,7 +95,7 @@ describe("app.js seams (the page part: web/features/session-tags)", () => {
     expect(r).toContain("groupByProject(keep ? all.filter(keep) : all, l.projects)");
     expect(r).toContain("shown = keep ? found.filter(keep) : found;");
     expect(r).toContain('t("tags.noMatch")');
-    expect(fnBody(sessionsSource(), "ensureSession")).toContain('head().App.emit("sessionCreated", String('); // (Stage 8.8j: web/core/page/sessions.ts) // (newSession's: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
+    // (ensureSession emits sessionCreated: tests/web-page-sessions.test.ts "ensureSession"; newSession's: web/features/new-session, tests/web-new-session.test.ts)
   });
   // (its registrations, the chips, the filter button and strip, the editor, the events and the switch: React since Stage
   // 8.5e, web/features/session-tags, tests/web-session-tags.test.tsx)
@@ -112,7 +111,7 @@ describe("app.js seams (the page part: web/features/session-tags)", () => {
     expect(css).toContain(".s-line:has(> .s-tags){ flex-wrap:wrap;");
     expect(css).toContain(".tag-filter-btn{ min-width:44px; height:44px; }"); // (touch)
     // Settings > Extensions hands its list over (as spend / push)
-    expect(between(app, "extListTaken: (body: unknown) => {")).toContain('bridgeCall("tagsFromExtList", body);');
+    // (the page's lent extListTaken hands it on: tests/web-page-app.test.ts "the lent extListTaken")
   });
   test("the i18n section in four languages, translated", () => {
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("tags.") || k === "ext.session-tags.title" || k === "ext.session-tags.desc");

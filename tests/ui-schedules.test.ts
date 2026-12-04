@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { readFileSync } from "node:fs";
-import { appSource, cssFile, cssSource, fnBody, htmlSource, itemsSource, loadLib, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssFile, cssSource, htmlSource, itemsSource, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -76,14 +76,12 @@ describe("scheduled messages in the page", () => {
   });
 
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
   test("what stays in the vanilla page (Stage 8.2k: the chip's inside, the sheet and its ways in are React's, tests/web-schedules.test.tsx): the chip's button, the bubble's mark, the server's clock from the lists, the CSS", () => {
     expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden></button>');
     expect(itemsSource()).toContain('{item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}'); // (the log's user row: React, Stage 8.6e / 8.6l)
-    expect(fnBody(sessionsSource(), "refreshSessions")).toContain('call("noteServerClock", listed && listed.now);'); // (Stage 8.8j: web/core/page/sessions.ts)
-    expect(fnBody(sessionsSource(), "onActivity")).toContain('call("noteServerClock", ev && ev.now);');
+    // (the server's clock from the lists and an activity event: tests/web-page-sessions.test.ts "the server's clock")
     const own = cssFile("features/schedules/schedules.css");
     for (const rule of [".sched-chip{", ".sched-mark{", ".sch-pnl{", ".sch-editing{", "@media (max-width: 599px){\n  .sch-board{ place-items:end stretch;"]) expect([rule, own.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain(".sched-mark{");

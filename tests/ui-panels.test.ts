@@ -9,10 +9,11 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, loadLib } from "./helpers/source.ts";
+import { code, pageFiles } from "./helpers/code-ast.ts";
+import { loadLib } from "./helpers/source.ts";
+import { pageLent } from "../web/core/page/lent.ts";
 
 const L = loadLib();
-const app = appSource();
 
 describe("lib.d/panels.js", () => {
   test("the value: f 1, d 1 or sys; anything else dropped", () => {
@@ -64,7 +65,12 @@ describe("web/features/panels (Stage 8.6b, D425; was app.d/panels.js) and its ca
   });
   test("only a person's open and close are recorded: the Files tile and the design canvas borrow pnlNote (tests/web-files.test.tsx, tests/web-design.test.tsx)", () => {
     expect(src).toContain('  provide("pnlNote", pnlNote);');
-    expect(app).toContain('pnlNote: (sid: string, k: string, v: unknown) => bridgeCall("pnlNote", sid, k, v),');
-    expect(app.split("pnlNote").length - 1).toBe(2); // (the bridge's lend only: no other caller in the page)
+    // (Stage 8.9d) the page lends it as the feature's provide, at call time (web/core/page/lent.ts)
+    const g = globalThis as any, was = g.PiaynBridge, seen: unknown[][] = [];
+    g.PiaynBridge = { provided: { pnlNote: (...a: unknown[]) => seen.push(a) } };
+    try { (pageLent({ App: {} }) as any).pnlNote("s1", "f", 1); } finally { g.PiaynBridge = was; }
+    expect(seen).toEqual([["s1", "f", 1]]);
+    // the lend only: no other caller in the page (AST: comments do not count)
+    expect(code(pageFiles().filter((f) => f !== "web/core/page/lent.ts")).names.has("pnlNote")).toBe(false);
   });
 });

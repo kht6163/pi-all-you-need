@@ -5,12 +5,13 @@
 // (web/core/page-head.ts; sheetOpener: tests/web-page-head.test.ts); cycleTab, lineFocus, msgLine and errLine, which
 // nothing called any more, are gone (the React parts keep their own: memory's and PR comment's lineFocus, spend's errLine).
 // Run: bun test tests/ui-sheets.test.ts
+import { code, pageFiles } from "./helpers/code-ast.ts";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { focusBack, loggedOut } from "../web/core/page-head.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
-import { appSource, uiSources } from "./helpers/source.ts";
+import { uiSources } from "./helpers/source.ts";
 
 type Log = unknown[][];
 /** A focus target: `ok` parts as given (in the page, not under [inert], shown); its focus() logs. */
@@ -43,7 +44,6 @@ test("loggedOut (Stage 5.5v, 5.5w): api's 401 (\"unauthorized\" with no code), n
 // (pollLater / pollSoon, Stage 5.5y: the boards' timers moved with them to web/features/running/store.ts in Stage 8.4b: tests/web-running.test.tsx)
 
 describe("modelTags (Stage 5.5z; the attachment chip: tests/web-attachments.test.tsx since Stage 8.7b)", () => {
-  const app = appSource();
   const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const icon = (name: string) => { const n = fakeDoc.createElement("svg"); n.setAttribute("data-icon", name); return n; };
   test("a model's tags: needs sign-in, the context, images, reasoning, code mode, in that order; the composer's menu and the settings' radios draw one component", () => {
@@ -53,7 +53,7 @@ describe("modelTags (Stage 5.5z; the attachment chip: tests/web-attachments.test
     const order = ["prov.needs_sign_in", "fmtContext", "pv.tag.vision", "pv.tag.reasoning", "model.tag.codeMode"].map((k) => tags.indexOf(k));
     expect(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!))).toBe(true);
     expect(readFileSync(join(import.meta.dir, "..", "web/features/model-chip/ModelChip.tsx"), "utf8")).toContain('<Tags m={m} cls="mm-tags" />');
-    expect(app).not.toContain("function modelTags(");
+    expect(code(pageFiles()).names.has("modelTags")).toBe(false); // (AST)
   });
 });
 

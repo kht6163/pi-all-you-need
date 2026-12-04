@@ -95,6 +95,75 @@ describe("web/core/page/app.ts and window.__piayn (Stage 8.8m)", () => {
   });
 });
 
+describe("the page's glue (Stage 8.9d, D439: was tests/ui-* source checks of app.js)", () => {
+  /** Runs `f` with the features' provides as recorders (web/core/page/me.ts bridgeCall reads PiaynBridge.provided). */
+  const bridged = (names: string[], f: (seen: unknown[][]) => void): unknown[][] => {
+    const seen: unknown[][] = [], was = g.PiaynBridge;
+    g.PiaynBridge = { provided: Object.fromEntries(names.map((n) => [n, (...a: unknown[]) => { seen.push([n, ...a]); }])) };
+    try { f(seen); } finally { g.PiaynBridge = was; }
+    return seen;
+  };
+  const handler = (hook: string, order: number) => P.App.handlers(hook).find((h: { order: number }) => h.order === order).fn;
+
+  test("a forgotten session's pastes go (sessionForget 40); closing a session syncs the hash (sessionClose 20)", () => {
+    const real = P.COMPOSER.forgetPastes, got: unknown[] = [];
+    P.COMPOSER.forgetPastes = (id: string) => got.push(id);
+    try { handler("sessionForget", 40)("9"); } finally { P.COMPOSER.forgetPastes = real; }
+    expect(got).toEqual(["9"]);
+    expect(bridged(["syncHash"], () => handler("sessionClose", 20)())).toEqual([["syncHash"]]);
+  });
+
+  test("the adapters the features call: a user row's fold, the head menu, the composer's put", () => {
+    const u = { dataset: { key: "k1" }, __text: "long text" };
+    expect(bridged(["userFold"], () => { P.setUserFold(u, true); P.setUserFold(u, false); })).toEqual([["userFold", "k1", "long text"], ["userFold", "k1", null]]);
+    const btn = document.createElement("button"), proj = { id: "p1" };
+    expect(bridged(["menuOpen"], () => P.openHeadMenu(proj, btn))).toEqual([["menuOpen", "head", proj, btn]]);
+    const real = P.COMPOSER.put, got: unknown[][] = [];
+    P.COMPOSER.put = (...a: unknown[]) => got.push(a);
+    try { P.putInComposer("s1", { text: "x" }); P.putInComposer("s2"); } finally { P.COMPOSER.put = real; }
+    expect(got).toEqual([["s1", { text: "x" }], ["s2", {}]]);
+  });
+
+  test("the lent extListTaken hands Settings > Extensions' list to spend, push and session-tags", () => {
+    const body = { extensions: [] };
+    expect(bridged(["spendFromExtList", "pushFromExtList", "tagsFromExtList"], () => (P.lent as any).extListTaken(body)))
+      .toEqual([["spendFromExtList", body], ["pushFromExtList", body], ["tagsFromExtList", body]]);
+  });
+
+  test("the page's listeners: #new and #new-top start a session, #log's click is the session's (a code block's copy), hashchange closes its overlays first", async () => {
+    expect(bridged(["newSession"], () => { document.getElementById("new")!.click(); document.getElementById("new-top")!.click(); })).toEqual([["newSession", undefined], ["newSession", undefined]]);
+    const log = document.getElementById("log")!;
+    log.innerHTML = '<div class="codeblock"><pre><code>abc</code></pre><button class="cb-copy"><span>Copy</span></button></div>';
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (s: string) => { copied = s; } }, configurable: true });
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    (log.querySelector(".cb-copy") as HTMLElement).click();
+    for (let i = 0; i < 5 && !copied; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(copied).toBe("abc");
+    clearTimeout((log.querySelector(".cb-copy") as any).__t);
+    log.innerHTML = "";
+    const real = P.App.closeOverlays, occ: string[] = [];
+    P.App.closeOverlays = (o: string) => { occ.push(o); };
+    try { bridged(["showSettings", "hideSettings"], () => { location.hash = "#settings/general"; window.dispatchEvent(new Event("hashchange")); }); } finally { P.App.closeOverlays = real; location.hash = ""; }
+    expect(occ[0]).toBe("hashchange");
+  });
+
+  test("the session menu's Rename (sessionMenu 10): a row's renames in it; rowless, the open one's header, another's shown row, else hidden", () => {
+    const sessions = document.getElementById("sessions")!;
+    const row = (id: string, rects = 1, at: Element = sessions) => { const r = document.createElement("div"); r.className = "s-row"; r.dataset.id = id; (r as any).getClientRects = () => ({ length: rects }); at.append(r); return r; };
+    const shown = row("2"), drawer = document.createElement("div");
+    drawer.setAttribute("inert", ""); sessions.append(drawer);
+    row("4", 1, drawer); row("5", 0); // (the closed phone drawer is inert; a collapsed sidebar has no box)
+    const entry = (s: Record<string, unknown>) => { let item: any; handler("sessionMenu", 10)({ item: (i: unknown) => { item = i; }, sep() {} }, s); return item; };
+    S.session.setState({ sid: "1" });
+    try {
+      const fromRow = entry({ id: "9" }), open = entry({ id: "1", rowless: true }), other = entry({ id: "2", rowless: true }), none = entry({ id: "3", rowless: true });
+      expect([fromRow.act, fromRow.refocus, fromRow.hidden, open.hidden, other.hidden, none.hidden, entry({ id: "4", rowless: true }).hidden, entry({ id: "5", rowless: true }).hidden]).toEqual(["rename", false, false, false, false, true, true, true]);
+      expect(bridged(["renameRow"], () => { fromRow.run({ id: "9" }, shown); other.run({ id: "2", rowless: true }, null); none.run({ id: "3", rowless: true }, null); })).toEqual([["renameRow", "9"], ["renameRow", "2"]]);
+    } finally { S.session.setState({ sid: null }); sessions.textContent = ""; }
+  });
+});
+
 describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)", () => {
   test("boot's order: the i18n runtime first, then the page (web/lib's registrations, pageApp), then the features", () => {
     const imports = (f: string) => new Bun.Transpiler({ loader: f.endsWith(".tsx") ? "tsx" : "ts" }).scanImports(readFileSync(join(ROOT, f), "utf8")).map((i) => i.path);

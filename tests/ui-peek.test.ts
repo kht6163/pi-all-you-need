@@ -6,10 +6,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, loadLib, missingKeys, publicSource } from "./helpers/source.ts";
+import { cssSource, loadLib, missingKeys, publicSource } from "./helpers/source.ts";
 
 const UI = loadLib();
-const app = appSource();
 
 describe("lib.d/peek.js", () => {
   test("plainClick: the left button with no modifier only (any other click keeps the link's href: a new tab or window)", () => {

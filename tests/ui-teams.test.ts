@@ -15,12 +15,11 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, hooks, loadLib, missingKeys, publicSource, withLocale, spriteSource } from "./helpers/source.ts";
+import { cssSource, loadLib, missingKeys, publicSource, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
-const app = appSource();
 /** (Stage 8.6j) the team's own parts: web/features/teams (React; tests/web-teams.test.tsx). */
 const frag = readdirSync(join(ROOT, "web/features/teams")).map((f) => readFileSync(join(ROOT, "web/features/teams", f), "utf8")).join("\n");
 /** (Stage 8.4c) the linked sessions' parts: web/features/subagents (React; tests/web-subagents.test.tsx). */
@@ -91,7 +90,7 @@ describe("the page", () => {
     expect(frag).toContain("onState(192, listMembers);");
     expect(frag).toContain('contribute("sessionRow", { order: 12, Component: TeamMark, id: "team" });');
     expect(frag).toContain('hook("deleteConfirm", 12, deleteConfirm);');
-    for (const [hook, order] of [["state", 192], ["sessionRow", 12], ["deleteConfirm", 12]] as const) expect([hook, order, hooks(app, hook).filter((x) => x.order === order).length]).toEqual([hook, order, 0]); // (nobody else's)
+    // (nobody else's numbers: tests/web-registries.test.ts "no number is held twice", at runtime)
     expect(frag).not.toMatch(/overlay\(/);
     // (the linked sessions' list, entries and parent line take the team: web/features/subagents, tests/web-subagents.test.tsx)
     expect(sub).toContain("[...subagentList(state), ...teamMembers(state)]");

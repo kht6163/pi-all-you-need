@@ -230,4 +230,81 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
     S.session.setState({ sid: "8" }); expect(P.openInWorktree()).toBe(false);
     S.list.setState({ sessions: [] } as any);
   });
+
+  // (Stage 8.9d, D439: these were source-text checks of tests/ui-projects, ui-schedules and ui-viewer)
+  test("the server's clock from the lists and from an activity event (web/features/schedules' noteServerClock)", async () => {
+    answers["/api/sessions"] = { sessions: [], now: 1234 };
+    answers["/api/projects"] = { projects: [] };
+    S.list.setState({ loaded: false } as any);
+    const r = P.refreshSessions();
+    expect(P.loadingSessions()).not.toBeNull(); // (lent as sessionsLoading: the new-session target waits for it)
+    await r;
+    P.onActivity({ now: 5678 });
+    expect(did.filter((d) => d[0] === "noteServerClock")).toEqual([["noteServerClock", 1234], ["noteServerClock", 5678]]);
+  });
+
+  test("ensureSession: the lists still loading are waited for first; a 401 meanwhile (the app hidden) stops it, no picker; the POST is the bridge's only", async () => {
+    S.session.setState({ sid: null });
+    let go = () => {};
+    targetWait = new Promise<void>((r) => { go = r; });
+    const app = document.getElementById("app")!;
+    const made = P.ensureSession();
+    await flush();
+    expect(did.filter((d) => ["post", "askForProject"].includes(d[0] as string))).toEqual([]); // (nothing before the wait)
+    app.hidden = true;
+    go();
+    expect(await made.catch((e: Error) => e.message)).toBe("unauthorized");
+    expect(did.filter((d) => ["post", "askForProject"].includes(d[0] as string))).toEqual([]);
+    app.hidden = false;
+    // a session opened meanwhile is the one
+    targetWait = new Promise<void>((r) => { go = r; });
+    const again = P.ensureSession();
+    await flush();
+    S.session.setState({ sid: "77" });
+    go();
+    expect(await again).toBe("77");
+    S.session.setState({ sid: null }); targetWait = null;
+    await flush();
+    // no session made through the page's api: every POST of a new one is web/features/new-session's postSession
+    answers["/api/sessions"] = { sessions: [] }; answers["/api/projects"] = { projects: [] };
+    expect(await P.ensureSession()).toBe("42");
+    expect(did.filter((d) => d[0] === "api" && d[2] === "POST")).toEqual([]);
+    S.session.setState({ sid: null });
+    await flush();
+  });
+
+  test("renameSession: every list that holds the row takes the server's answer", async () => {
+    S.list.setState({ sessions: [{ id: "3", title: "old" }], archived: [] } as any);
+    answers["/api/sessions/3/rename"] = { session: { id: "3", title: "new" } };
+    await P.renameSession("3", "new");
+    expect(S.list.getState().sessions).toEqual([{ id: "3", title: "new" }]);
+    S.list.setState({ sessions: [] } as any);
+  });
+
+  test("editTitle: Enter saves a changed title; an emptied field saves \"\" only with allowEmpty (a project's name); Esc saves nothing", async () => {
+    const { editTitle } = await import("../web/core/page/sessions.ts");
+    const run = async (value: string, key: string, opts?: { allowEmpty?: boolean }) => {
+      const input = document.createElement("input"), saved: string[] = [];
+      document.body.append(input);
+      editTitle(input, "old", (t) => { saved.push(t); }, () => {}, opts);
+      input.value = value;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      await flush();
+      input.remove();
+      return saved;
+    };
+    expect(await run("new", "Enter")).toEqual(["new"]);
+    expect(await run("", "Enter")).toEqual([]);
+    expect(await run("", "Enter", { allowEmpty: true })).toEqual([""]);
+    expect(await run("new", "Escape")).toEqual([]);
+  });
+
+  test("#log's click leaves a path ([data-path]) to web/features/rich: nothing of its own", async () => {
+    const log = document.getElementById("log")!;
+    log.innerHTML = '<div class="codeblock"><pre><code>abc</code></pre><button class="cb-copy" data-path="a.ts"><span>Copy</span></button></div>';
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (s: string) => { copied = s; } }, configurable: true });
+    await P.onLogClick({ target: log.querySelector(".cb-copy") } as any);
+    expect([copied, log.querySelector(".cb-copy span")!.textContent]).toEqual(["", "Copy"]);
+  });
 });

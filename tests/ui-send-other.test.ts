@@ -4,7 +4,7 @@
 // the button; the shortcuts list names them. The sends themselves run in the browser: tests/e2e.d/queue-modes.ts.
 // Run: bun test tests/ui-send-other.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { readFileSync } from "node:fs";
 
 const L = loadLib();
@@ -42,7 +42,7 @@ describe("send keys (lib.d/send-other.js)", () => {
     expect(rows.some(([k]: any) => k === "Shift Enter")).toBe(false);
   });
   test("the page's composer (PiP's box: tests/web-pip.test.tsx): the keys go through sendKey with the page's Mac and touch; the flag set before the submit takes it at once (web/core/composer.ts, Stage 8.7a; the behavior: tests/web-composer.test.tsx)", () => {
-    expect(appSource()).toContain("mac: () => isMac, touch: () => coarse.matches,");
+    // (the page hands the composer its Mac and touch: the sends in Chrome, tests/e2e.d/queue-modes.ts and composer-send.ts)
     const comp = readFileSync(new URL("../web/core/composer.ts", import.meta.url), "utf8");
     expect(comp).toContain('const send = L().sendKey(e, { mac: env.mac(), touch: env.touch() });');
     expect(comp).toContain('if (send) { e.preventDefault(); sendOther = send === "other"; env.form()?.requestSubmit(); }');

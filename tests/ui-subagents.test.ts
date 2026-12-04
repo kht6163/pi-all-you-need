@@ -10,12 +10,11 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, htmlSource, loadLib, menuEntry, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
-const app = appSource();
 /** (Stage 8.4c) the subagents' parts are React: web/features/subagents. */
 const frag = readdirSync(join(ROOT, "web/features/subagents")).map((f) => readFileSync(join(ROOT, "web/features/subagents", f), "utf8")).join("\n");
 
@@ -100,35 +99,8 @@ describe("the page", () => {
 
 
 
-  test("Rename in a rowless menu (Stage 3.3e): the open session's header title, another session's sidebar row while it shows, else hidden", () => {
-    // (Stage 8.8j: web/core/page/sessions.ts shownRow, its TypeScript transpiled)
-    const line = sessionsSource().split("\n").find((l) => l.startsWith("const shownRow = "))!;
-    expect(line).toBeTruthy();
-    const rows: Record<string, any> = {};
-    const shownRow = new Function("$", "CSS", `${new Bun.Transpiler({ loader: "ts" }).transformSync(line)}\nreturn shownRow;`)((id: string) => ({ querySelector: (sel: string) => rows[/data-id="(\d+)"/.exec(sel)![1]!] ?? null }), { escape: (x: string) => x });
-    const row = (inert: boolean, rects: number) => ({ closest: (sel: string) => (sel === "[inert]" && inert ? {} : null), getClientRects: () => ({ length: rects }) });
-    rows["2"] = row(false, 1); rows["3"] = row(true, 1); rows["4"] = row(false, 0);
-    expect([shownRow("2"), shownRow("3"), shownRow("4"), shownRow("5")]).toEqual([rows["2"], null, null, null]); // (the closed phone drawer is inert; a collapsed sidebar has no box)
-    const calls: any[] = [];
-    const entry = (current: string, s: any) => {
-      let item: any;
-      new Function("P", "shownRow", "renameInRow", "editHeaderTitle", `${new Bun.Transpiler({ loader: "ts" }).transformSync(`var entry = ${menuEntry(app, "sessionMenu", "rename")};`)}\nreturn entry;`)({ current }, shownRow, (x: any, r: any) => calls.push(["row", x.id, r]), () => calls.push(["title"]))({ item: (i: any) => { item = i; } }, s);
-      return item;
-    };
-    // a sidebar row's ⋯ (not rowless): always there, renames in that row
-    const fromRow = entry("1", { id: "9" });
-    expect(fromRow.hidden).toBe(false);
-    fromRow.run({ id: "9" }, "ROW");
-    // rowless: the open session (a child's parent line) → the header's title; one with a shown row → that row; a child
-    // (in no list) or a row in the closed drawer → no Rename
-    const open = entry("1", { id: "1", rowless: true }), other = entry("1", { id: "2", rowless: true });
-    expect([open.hidden, other.hidden, entry("1", { id: "3", rowless: true }).hidden, entry("1", { id: "5", rowless: true }).hidden]).toEqual([false, false, true, true]);
-    open.run({ id: "1", rowless: true }, null);
-    other.run({ id: "2", rowless: true }, null);
-    expect(calls).toEqual([["row", "9", "ROW"], ["title"], ["row", "2", rows["2"]]]);
-    expect(fromRow.refocus).toBe(false);
-  });
-
+  // (Rename in a rowless menu, Stage 3.3e — the open session's header title, another session's sidebar row while it
+  // shows, else hidden: the page's sessionMenu 10 at runtime, tests/web-page-app.test.ts "the session menu's Rename")
   test("the parent line's session menu stays inside #app; CSS and no inline style", () => {
     // (Stage 3.3e) the session menu those ⋯ open is not in the sidebar: a closed phone drawer is off-screen and inert, a
     // collapsed one display:none, and either hid it; it stays inside #app (a modal's #app.inert covers it)

@@ -6,7 +6,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, itemsSource, loadLib, sessionsSource } from "./helpers/source.ts";
+import { callsOf, code, pageFiles } from "./helpers/code-ast.ts";
+import { cssSource, htmlSource, itemsSource, loadLib } from "./helpers/source.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -111,7 +113,6 @@ describe("lib.js long messages", () => {
 });
 
 describe("i18n and app.js wiring", () => {
-  const app = appSource();
   const html = htmlSource();
   test("texts in every language", () => {
     for (const l of LOCALES) for (const k of ["composer.pasteHint", "composer.pasteNotKept", "chat.showMore", "chat.showLess"]) expect([l, k, typeof DICT[l][k]]).toEqual([l, k, "string"]);
@@ -123,9 +124,9 @@ describe("i18n and app.js wiring", () => {
     // (Stage 8.7c: a command's text: web/features/composer/commands.ts clearText, tests/web-commands.test.tsx)
     const clr = readFileSync(join(ROOT, "web", "features", "composer", "commands.ts"), "utf8");
     expect(clr.split("c.setPastes(id, {});").length - 1).toBe(2);
-    expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.forgetPastes(id)"); // the open one's text stays
-    const fs = fnBody(sessionsSource(), "forgetSession"); // (Stage 8.8j: web/core/page/sessions.ts)
-    expect(fs.indexOf('App.emit("sessionForget", id);')).toBeLessThan(fs.indexOf("if (current() !== id)"));
+    // a forgotten session's pastes go with it (the page's sessionForget handler, as registered at runtime); the open
+    // one's text stays: forgetSession emits sessionForget for any session (tests/web-page-sessions.test.ts "forgetSession")
+    expect(pageRegistries().hooks.sessionForget!.some((h) => h.who.includes("COMPOSER.forgetPastes"))).toBe(true);
     const cm = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
     expect(cm).toContain("c.setPastes(id, pastesOf(null)); c.setPastes(null, {});"); // (park: typed with no session open)
     expect(cm).toContain("c.setPastes(null, pastesOf(id)); c.setPastes(id, {});"); // (missing)
@@ -139,8 +140,8 @@ describe("i18n and app.js wiring", () => {
     expect(items).toContain('className={`bubble long${open ? "" : " folded"}${!open && fits ? " fits" : ""}`}');
     expect(items).toContain("const check = () => { if (b.clientHeight) setFits(b.scrollHeight <= b.clientHeight + 2); };"); // hidden (0 high): not decided
     expect(items).toContain('__text: cmd ? cmd.typed : item.text || ""');
-    expect(fnBody(app, "setUserFold")).toContain('bridgeCall("userFold", u.dataset.key, open ? u.__text : null);');
-    expect(app).not.toContain('closest(".msg-more")'); // (its button's own click)
+    // (find unfolds through page.setUserFold: tests/web-find.test.tsx "userFold 5 true"; the row's fold by key: web-items)
+    expect(callsOf(code(pageFiles()), "closest", ".msg-more")).toEqual([]); // (its button's own click; AST)
     expect(readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8")).toContain('if (el.classList.contains("msg-user")) page.setUserFold(el, true);'); // (find: React since Stage 8.6i)
     const css = cssSource();
     expect(css).toContain(".bubble.long.folded{ max-height:");

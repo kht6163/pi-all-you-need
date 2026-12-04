@@ -6,17 +6,17 @@
 // The panel itself is React since Stage 8.3a (D419): tests/web-pip.test.tsx; the window's geometry:
 // tests/ui-pip-window.test.ts; tests/e2e.d/pip.ts drives the panel in Chrome.
 // Run: bun test tests/ui-pip.test.ts
+import { callsOf, code, pageFiles } from "./helpers/code-ast.ts";
 import { describe, expect, test } from "bun:test";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssFile, cssSource, fnBody, headSource, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
+import { cssFile, cssSource, headSource, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
-const app = appSource();
 /** The panel's own code (Stage 8.3a): web/features/pip and the rows it shares (web/ui/pip-rows.tsx, Stage 8.4a). */
 const panel = [readFileSync(join(ROOT, "web", "ui", "pip-rows.tsx"), "utf8"), ...readdirSync(join(ROOT, "web", "features", "pip")).map((f) => readFileSync(join(ROOT, "web", "features", "pip", f), "utf8"))].join("\n");
 const css = cssSource();
@@ -259,7 +259,7 @@ describe("the page", () => {
     expect(headSource()).toMatch(/hookRegistry\(\[[^\]]*"userCard"[^\]]*\]\)/); // (the page head, Stage 8.8e)
     // (Stage 8.6e / 8.6l: the log's user row is React; hostSlotDom runs the hub's handlers and React's parts in one order)
     expect(itemsSource()).toContain('useHostParts("userCard", item, () => [ref.current, item], () => ref.current);');
-    expect(app).not.toContain('hostSlot("userCard"');
+    expect(callsOf(code(pageFiles()), "hostSlot", "userCard")).toEqual([]); // (AST: the page draws no user card)
   });
 
 

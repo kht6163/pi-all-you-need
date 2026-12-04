@@ -9,15 +9,19 @@
 // hashchange: before, it stayed open over another opener, the login form or another session's transcript)
 // Browser-less; tests/e2e.test.ts registers an overlay from a fragment and sees it closed on its occasions.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { OVERLAY_LINE, appSource, fnBody, headSource, pageSource, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays, sessionsSource } from "./helpers/source.ts";
+import { callsOf, code, pageFiles, webFiles } from "./helpers/code-ast.ts";
+import { loadLib, missingFrom } from "./helpers/source.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 const lib = loadLib();
-const app = appSource();
-// (Stage 8.5g) app.js's registrations and the React layers' (web/features/<f>/index.ts overlay lines: the same registry)
-const regs = [...overlayRegs(app), ...webOverlays()];
+// (Stage 8.9d) the page's overlays as the page registers them (its own and the React layers': one registry), at runtime
+const REG = pageRegistries();
+const regs: { name: string; closeOn: Record<string, number> }[] = [];
+for (const [occ, held] of Object.entries(REG.overlays)) for (const h of held) {
+  let r = regs.find((x) => x.name === h.who);
+  if (!r) regs.push((r = { name: h.who, closeOn: {} }));
+  r.closeOn[occ] = h.order;
+}
 
 describe("overlayRegistry", () => {
   test("closes an occasion's overlays by their order in it, not by registration; equal orders in registration order", () => {
@@ -82,111 +86,38 @@ const TODAY: Record<string, string[]> = {
   "open:picker": ["project-menu", "session-menu", "fork-menu", "model-menu"],
   "open:settings": ["drawer", "session-menu", "fork-menu", "model-menu"], // openSettings
 };
-// each overlay's close as the occasions call it (the quiet one: no focus moved; Back's is its backStack.open closure)
-const CLOSES: Record<string, string> = {
-  drawer: "() => setDrawer(false)",
-  "session-menu": "() => close(false)", // (Stage 8.5g: web/features/menus, the head menu with it)
-  "project-menu": "() => closeChooser(false)", // (Stage 8.5i: web/features/menus)
-  "model-menu": "() => closeModelMenu(false)",
-  "fork-menu": "() => closeForkMenu(false)",
-  "ctx-dialog": "closeCtxDialog", // (Stage 8.7e: web/features/ctx)
-  confirm: "() => closeConfirm(false)",
-  launcher: "() => closeLauncher(false)", // (Stage 8.5h: web/features/launcher, with keys)
-  keys: "() => closeKeys()",
-};
+// the known overlays (each one's close, as the occasions call it, the quiet one: its feature's web test)
+const KNOWN = ["drawer", "session-menu", "project-menu", "model-menu", "fork-menu", "ctx-dialog", "confirm", "launcher", "keys"];
 
-describe("app.js registrations", () => {
-  test("every App.overlay( is a one-line top-level registration, after App gets the registry; one order per occasion", () => {
-    const all = app.split("\n").filter((l) => l.includes("App.overlay(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
-    expect(overlayRegs(app).length).toBe(all.length); // none the parser would miss (indented, split over lines, ...)
-    // (Stage 8.8e, D429) the registry is the page head's (web/core/page-head.ts), made with App before app.js's first line
-    const head = headSource(), made = head.indexOf("\n  Object.assign(App, overlayRegistry());\n");
-    expect(made).toBeGreaterThan(head.indexOf("\n  const hub = sseHub({\n"));
-    expect(app.indexOf("} = pageHead({")).toBeLessThan(app.search(OVERLAY_LINE));
-    expect([app.split("overlayRegistry(").length, head.split("overlayRegistry(").length]).toEqual([2, 2]); // (appSource holds the head since Stage 8.8m)
-    const orders: Record<string, number[]> = {};
-    for (const r of overlayRegs(app)) for (const [o, n] of Object.entries(r.closeOn)) (orders[o] ??= []).push(n);
-    for (const [o, list] of Object.entries(orders)) expect([o, new Set(list).size]).toEqual([o, list.length]); // the order never depends on where a line sits
-    // the 3.0p hook is gone: one way to close with the login form
-    expect(app).not.toContain("overlaysClose");
+describe("the page's registrations (at runtime: tests/helpers/web-registries.ts; Stage 8.9d)", () => {
+  test("the registry is the page head's; one order per occasion; the 3.0p hook is gone", () => {
+    // (registered without throwing, made before the page's first App.overlay, no order twice in an occasion:
+    // tests/web-registries.test.ts "the page loads" and "no number is held twice")
+    expect(Object.keys(REG.overlays)).toEqual(expect.arrayContaining(Object.keys(TODAY)));
+    for (const [o, held] of Object.entries(REG.overlays)) expect([o, new Set(held.map((h) => h.order)).size]).toEqual([o, held.length]);
+    // one way to close with the login form (an AST lint: comments and strings do not count)
+    expect(code(pageFiles()).names.has("overlaysClose")).toBe(false);
+    // no close list left in openSettings / showSettings (web/core/page/me.ts): only the occasion
+    expect(["closeMenu", "closeProjectMenu", "closeModelMenu"].flatMap((n) => callsOf(code(["web/core/page/me.ts"]), n))).toEqual([]);
   });
 
-  test("every occasion closes what its place closed before the registry, in the same order, with the same closes", () => {
+  test("every occasion closes what its place closed before the registry, in the same order", () => {
     for (const [occasion, want] of Object.entries(TODAY)) {
-      // exact for the known overlays: one that gains or loses an occasion, or moves within one, fails (a fragment's
-      // overlay, an unknown name, stays free)
-      expect([occasion, overlayNames(app, occasion).filter((n) => n in CLOSES)]).toEqual([occasion, want]);
-      for (const o of overlayCloses(app, occasion).filter((x) => want.includes(x.name))) expect([occasion, o.name, o.close]).toEqual([occasion, o.name, CLOSES[o.name]!]);
+      // exact for the known overlays: one that gains or loses an occasion, or moves within one, fails (a feature's
+      // overlay, an unknown name, stays free). Each close's own behavior: its feature's web test (web-menus, web-frame,
+      // web-launcher, web-ctx, web-fork, web-model-chip)
+      expect([occasion, (REG.overlays[occasion] ?? []).map((h) => h.who).filter((n) => KNOWN.includes(n))]).toEqual([occasion, want]);
     }
-    // the occasions registered for are the ones some place closes, and the other way round (a typo closes nothing)
-    const code = `${app}\n${headSource()}\n${sessionsSource()}`.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join("\n"); // (comments left out)
-    const called = new Set([...code.matchAll(/App\.closeOverlays\("([^"]+)"\)/g)].map((m) => m[1]!));
-    // (Stage 8.5j) the picker opens from React: its occasion is called there
-    expect(readFileSync(join(ROOT, "web", "features", "picker", "store.ts"), "utf8")).toContain('page.closeOverlays("open:picker");');
-    called.add("open:picker");
-    // (Stage 8.5h) the launcher opens from React too: web/features/launcher/store.ts
-    expect(readFileSync(join(ROOT, "web", "features", "launcher", "store.ts"), "utf8")).toContain('page.closeOverlays("open:launcher");');
-    called.add("open:launcher");
-    // (Stage 8.6i) find opens from React too (the project chooser since 8.5i): web/features/find/logic.ts
-    expect(readFileSync(join(ROOT, "web", "features", "find", "logic.ts"), "utf8")).toContain('page.closeOverlays("open:menu");');
-    called.add("open:menu");
-    // (Stage 8.7g, D426) the settings dialog opens and closes from React: web/features/settings/frame.ts
-    const frame = readFileSync(join(ROOT, "web", "features", "settings", "frame.ts"), "utf8");
-    for (const o of ["settings", "open:settings"]) { expect(frame).toContain(`call("closeOverlays", "${o}");`); called.add(o); }
-    // (Stage 8.7i) the login form and the confirmation are React's: web/features/frame
-    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('page.closeOverlays("login");');
-    called.add("login");
-    expect(readFileSync(join(ROOT, "web", "features", "frame", "confirm.ts"), "utf8")).toContain('page.closeOverlays("open:overlay");');
-    // (Stage 8.7e) the context dialog opens from React: web/features/ctx/dialog.ts (its own close first, then the occasion)
-    const ctx = readFileSync(join(ROOT, "web", "features", "ctx", "dialog.ts"), "utf8");
-    expect(ctx).toContain('  closeCtxDialog();\n  page.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement');
-    called.add("open:ctx-dialog");
-    const named = new Set(overlayRegs(app).flatMap((r) => Object.keys(r.closeOn)));
-    for (const r of webOverlays()) if (r.name === "cxp" || r.name === "ctx-dialog") for (const o of Object.keys(r.closeOn)) named.add(o); // (8.7e: were app.d's)
+    // the occasions registered for are the ones some place closes, and the other way round (a typo closes nothing):
+    // every closeOverlays("<occasion>") / call("closeOverlays", "<occasion>") in web/ (AST: comments left out)
+    const web = code(webFiles());
+    const called = new Set([...callsOf(web, "closeOverlays").map((c) => c.args[0]), ...callsOf(web, "call", "closeOverlays").map((c) => c.args[1])].filter((o): o is string => !!o));
+    const named = new Set(Object.keys(REG.overlays));
     expect([...named].filter((o) => !called.has(o))).toEqual([]);
     expect([...called].filter((o) => !named.has(o))).toEqual([]);
     expect(Object.keys(TODAY).filter((o) => !called.has(o))).toEqual([]); // (a feature's new occasion is free: no exact list)
-  });
-
-  test("each place calls its occasion where it closed them before (the rest of the place unchanged)", () => {
-    const at: [string, string, string][] = [
-      // [function, the text around the call, what], the call where the close calls stood
-      // (showLogin "login", confirmDanger "open:overlay": web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
-      // (openFind "open:menu", openForkMenu / openResendMenu "open:overlay": web/features/find and fork since Stage 8.6i,
-      // tests/web-find.test.tsx, tests/web-fork.test.tsx)
-      // (openCtxDialog "open:ctx-dialog": web/features/ctx/dialog.ts since Stage 8.7e, tests/web-ctx.test.tsx)
-      // (openKeys / openLauncher: web/features/launcher/store.ts since Stage 8.5h, tests/web-launcher.test.tsx; showSettings
-      // and openSettings: web/features/settings/frame.ts since Stage 8.7g, tests/web-settings.test.tsx)
-    ];
-    for (const [fn, text, occasion] of at) {
-      const body = fnBody(app, fn);
-      expect([fn, body.includes(text)]).toEqual([fn, true]);
-      expect([fn, body.split("App.closeOverlays(").length]).toEqual([fn, 2]); // one call
-      expect(body).toContain(`App.closeOverlays("${occasion}")`);
-    }
-    // the hashchange handler: first, before the route is read
-    // (Stage 8.8j: web/core/page/sessions.ts onHashChange, app.js adds it)
-    expect(app).toContain('addEventListener("hashchange", onHashChange);');
-    expect(sessionsSource()).toContain('function onHashChange(): void {\n  head().App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
-    // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    // (their adapters: web/core/page/me.ts since Stage 8.8i, one line each)
-    for (const fn of ["openSettings", "showSettings"]) {
-      const body = pageSource().split("\n").find((l) => l.includes(`const ${fn} = `))!;
-      expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
-    }
-  });
-
-  test("each registration sits next to its overlay's close function", () => {
-    const line = (name: string) => overlayRegs(app).find((r) => r.name === name)!.line;
-    const next = (fn: string, name: string) => expect([name, app.slice(app.indexOf(`function ${fn}(`)).startsWith(fnBody(app, fn) + "\n}\n" + line(name))]).toEqual([name, true]);
-    // (the context dialog's: web/features/ctx/index.ts since Stage 8.7e)
-    // (the drawer's and the confirmation's: web/features/frame/index.ts since Stage 8.7i)
-    // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
-    // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)
-    // (the model and thinking menus': web/features/model-chip since Stage 8.7d, their overlays in its index.ts)
-    // (the fork menu's: web/features/fork/ForkMenu.tsx since Stage 8.6i, its overlay in web/features/fork/index.ts)
-    const names = regs.map((r) => r.name);
-    expect(Object.keys(CLOSES).filter((n) => !names.includes(n))).toEqual([]); // (a feature's new overlay is free: no exact list)
+    // where each place calls its occasion: the hashchange handler first (tests/web-page-sessions.test.ts "closeOverlays",
+    // "hashchange"), the openers in their features' web tests (web-frame, web-find, web-fork, web-ctx, web-launcher, web-settings)
   });
 
   test("an overlay registered from outside (a fragment) is closed on its declared occasions only, at its order", () => {

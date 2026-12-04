@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, loadLib, missingKeys, pageSource, spriteSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingKeys, pageSource, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -60,7 +60,6 @@ describe("plan mode texts and wiring", () => {
   });
 
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
   // (Stage 8.6h) the chip, the bar, its goal row, the menu entry and their requests: web/features/plan, tests/web-cards.test.tsx

@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
+import { cssSource, loadLib } from "./helpers/source.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
 
 const L = loadLib();
@@ -118,7 +118,6 @@ describe("quote lines (lib.d/quote-reply.js)", () => {
 });
 
 describe("the composer's seams (app.js; the feature: web/features/quote-reply since Stage 8.6j, tests/web-quote-reply.test.tsx)", () => {
-  const app = appSource();
   test("the hook composeText: send (the form's submit, before the body is made; x.sent after the server took it) and put (putInComposer)", () => {
     // (Stage 8.7a, D427: the send and the put are web/core/composer.ts's - the hook's calls in tests/web-composer.test.tsx)
     const cm = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");

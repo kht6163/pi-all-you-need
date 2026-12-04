@@ -2,12 +2,11 @@
 // thinkingOptions, reasoningModels; app.js showThinkingArgs / renderThinkingArgs / chooseArg). The browser path:
 // tests/e2e.d/thinking.ts. Run: bun test tests/ui-thinking.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, fnBody, loadLib, pageSource, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
-const app = appSource();
 
 describe("lib.js thinkingArgQuery", () => {
   test("the word after \"/thinking \" (lowercased), \"\" right after the space; null for anything else", () => {
@@ -50,12 +49,10 @@ describe("lib.js reasoningModels", () => {
 });
 
 describe("app.js \"/thinking\" list", () => {
-  test("updateCommands takes \"/thinking <level>\" in a session (Esc keeps it closed for the same text); the list's rows and picks", () => {
-    // (Stage 8.7c: the popup, its keys and Esc: web/features/composer/commands.ts, tests/web-commands.test.tsx; the rows
-    // from the page's model state: web/core/page/commands.ts's thinkingArgs since Stage 8.8i, was app.d/commands.js's)
-    const s = fnBody(pageSource(), "thinkingArgs");
-    for (const want of ['fill: `/thinking ${lv}`', 't("cmd.noThinking", { model })', 'fill: `/model ${x.provider}/${x.id}`', 'if (c.pinned) note = { text: t("cmd.modelPinned") };']) expect(s).toContain(want);
-  });
+  // updateCommands takes "/thinking <level>" in a session (Esc keeps it closed for the same text); the list's rows and picks
+  // (Stage 8.7c: the popup, its keys and Esc: web/features/composer/commands.ts, tests/web-commands.test.tsx; the rows
+  // from the page's model state: web/core/page/commands.ts's thinkingArgs since Stage 8.8i, was app.d/commands.js's,
+  // tests/web-page-me.test.ts "thinkingArgs" — /thinking <level>, the models with levels and the note)
   test("every level has a hint in the four dictionaries", () => {
     const I18N = (globalThis as any).PiaynI18n;
     for (const loc of ["ko", "en", "ja", "zh-CN"]) withLocale(loc, () => {

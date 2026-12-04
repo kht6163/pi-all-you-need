@@ -3,16 +3,16 @@
 // Interrupt with a second tap within 4 s) — web/features/queue since Stage 8.6g: tests/web-queue.test.tsx. The behavior itself runs in the browser: tests/e2e.d/queue-modes.ts.
 // Run: bun test tests/ui-queue-modes.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, libSource, pageSource, sessionsSource } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { cssSource, libSource, pageSource } from "./helpers/source.ts";
 
 describe("send modes (Stage 3.8b)", () => {
   // (Stage 8.7a, D427: web/core/composer.ts setBusyMode / setInterrupt / sendMode; one use, never stored, ended by idle and
   // by another session: tests/web-composer.test.tsx)
   test("the page's names call the composer's; the queue bar reads the composer's store", () => {
-    const app = appSource();
     expect(pageSource()).toContain("const { sync: syncComposer, setBusyMode, notice, clearNotice, flushDraft, stop, hideEscHint } = COMPOSER;"); // (web/core/page/composer.ts since Stage 8.8i)
     expect(pageSource()).toContain("COMPOSER.loadMode();");
-    expect(fnBody(sessionsSource(), "syncBusy")).not.toContain("setInterrupt("); // (Stage 8.8j: web/core/page/sessions.ts)
+    expect(callsOf(code(["web/core/page/sessions.ts"]), "setInterrupt")).toEqual([]); // (the lists' busy never ends an Interrupt; AST)
   });
 });
 describe("a queued message's row (Stage 3.8c)", () => {
@@ -26,12 +26,9 @@ describe("a queued message's row (Stage 3.8c)", () => {
 });
 
 describe("Edit a queued message (Stage 4.1g, D195)", () => {
-  const app = appSource();
   // (the words: web/core/composer.ts put, tests/web-composer.test.tsx; the files: web/core/attachments.ts put,
   // tests/web-attachments.test.tsx since Stage 8.7b)
-  test("putInComposer is the composer's put", () => {
-    expect(fnBody(app, "putInComposer")).toContain("COMPOSER.put(sid, put);");
-  });
+  // (putInComposer is the composer's put: tests/web-page-app.test.ts "the adapters the features call")
   test("its error codes have texts", () => {
     expect(libSource()).toContain('queue_not_editable: "queue.editNotEditable", queue_text_masked: "queue.editMasked",');
   });

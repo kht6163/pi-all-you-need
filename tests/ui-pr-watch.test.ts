@@ -10,13 +10,12 @@ import { isHost } from "../src/github.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, fnBody, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
-const app = appSource();
 // (the words the feature and the transcript card name: web/features/pr-watch since Stage 8.3g, app.d/pr-event.js)
 const frag = [readFileSync(join(ROOT, "web/features/transcript/more.tsx"), "utf8"), ...readdirSync(join(ROOT, "web/features/pr-watch")).map((f) => readFileSync(join(ROOT, "web/features/pr-watch", f), "utf8"))].join("\n");
 const CODES = ["prw_off", "prw_subagent", "prw_bad_pr", "prw_not_session_repo", "prw_no_remote", "prw_no_pr", "prw_ambiguous", "prw_not_open", "prw_no_access",
