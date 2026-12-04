@@ -4,12 +4,12 @@
 // them as store-backed globals). Plain code, no component: app.js's names (openSettings, showSettings, …) call it
 // through the bridge, and the dialog (Frame.tsx) draws what the store says. A move is drawn before it returns
 // (flushSync): its callers focus a tab or read a pane at once.
-//   What the vanilla tabs still do there (providers and models until 8.7h) comes through legacy: settingsLoad(tab) when
-//   the tab is selected or the page catches up, settingsHidden() when the dialog closes, settingsBusy() (no catching up
-//   under a running save or sign-in) and settingsEscape() (Esc closes a running sign-in first).
+//   Settings > Providers (web/features/providers) is asked here: whether a save or sign-in is under way (no catching up
+//   then), Esc (a running sign-in closes first) and the close (a running sign-in is cancelled).
 import { flushSync } from "react-dom";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { stores } from "../../core/store.ts";
+import { providersBusy, providersEscape, providersHidden } from "../providers/state.ts";
 
 type Fn = (...a: any[]) => any;
 const L = () => legacy() as Record<string, any>;
@@ -21,8 +21,6 @@ export const phone = (): boolean => typeof matchMedia === "function" && matchMed
 
 /** The tabs in their order (lib SETTINGS_TABS: the built-in ones and those features registered). */
 export const tabs = (): string[] => (pageLib().SETTINGS_TABS as string[] | undefined) ?? ["providers", "models", "projects", "general"];
-/** The tabs whose pane is still the vanilla page's (index.html's #st-vanilla; moved to React in 8.7h). */
-export const VANILLA_TABS = ["providers", "models"];
 
 /** Store writes drawn at once (the dialog's tabs, a pane shown) — not from inside a React render. */
 function draw(patch: (u: ReturnType<ReturnType<typeof ui>["getState"]>) => object): void {
@@ -54,7 +52,6 @@ export function selectTab(tab: string, focus: boolean): void {
   // (the tab focused first: a pane drawn now may put the focus inside it, e.g. openExtension's card)
   if (focus) $(`st-tab-${tab}`)?.focus();
   draw((u: any) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 }));
-  if (VANILLA_TABS.includes(tab)) call("settingsLoad", tab);
   call("emit", "settingsTab", tab); // (Stage 3.4b) what features add to a built-in tab
   syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
 }
@@ -67,7 +64,8 @@ export function hideSettings(): void {
   if (host) host.hidden = true;
   $("settings-btn")?.setAttribute("aria-expanded", "false");
   call("syncInert");
-  call("settingsHidden"); // (the vanilla providers tab: a running sign-in cancelled, the first setup's button; the row marks)
+  providersHidden(); // (a running sign-in cancelled, the first setup's button)
+  call("syncRowStates"); // the session shows again: a run that ended under settings is seen now (seeOpen)
   // focus back where settings was opened from (the gear, the footer model, a link); on phones the gear sits in the
   // closed drawer (inert), so the menu button that opens the drawer gets it
   const o = opener;
@@ -118,10 +116,9 @@ export function leaveSettings(): void {
 
 /** Back to this browser tab: catch up with changes made in another tab or device (provider set up, default model changed). */
 export function catchUp(): void {
-  if (call("settingsBusy")) return; // (never under a running save or sign-in: its card holds typed input)
+  if (providersBusy()) return; // (never under a running save or sign-in: its card holds typed input)
   const u = ui().getState();
-  if (u.page === "settings" && VANILLA_TABS.includes(u.settingsTab)) call("settingsLoad", u.settingsTab);
-  else call("refreshMe");
+  call("refreshMe");
   if (u.page !== "settings") return;
   draw((x: any) => ({ tabShown: x.tabShown + 1 })); // (a React tab loads again: usePaneShown)
   call("emit", "settingsTab", u.settingsTab); // (Stage 3.4b) as selectTab
@@ -129,13 +126,13 @@ export function catchUp(): void {
 
 /**
  * Esc while settings shows (not during an IME composition): a filled search box keeps it (it clears itself first);
- * a running sign-in closes first (the vanilla providers tab); otherwise settings closes.
+ * a running sign-in closes first (Settings > Providers); otherwise settings closes.
  */
 export function onEscape(e: KeyboardEvent): void {
   if (e.key !== "Escape" || ui().getState().page !== "settings" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
   const a = document.activeElement as HTMLInputElement | null;
   if (a && a.tagName === "INPUT" && a.type === "search" && a.value) return;
   e.preventDefault();
-  if (call("settingsEscape")) return;
+  if (providersEscape()) return;
   closeSettings();
 }

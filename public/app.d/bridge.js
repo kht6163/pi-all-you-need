@@ -108,10 +108,11 @@ window.PiaynBridge = (() => {
     // (Stage 8.6i) the fork menu (web/features/fork): the session's model for Resend's "this model" and whether it is pinned
     chipRef: () => chipRef(),
     setUserFold: (u, open) => setUserFold(u, open), showFullOutput: (b) => showFullOutput(b), landLog: (f) => landLog(f), loadEarlier: () => loadEarlier(),
-    // (Stage 8.7g, D426) the settings dialog (web/features/settings): what its vanilla tabs do when one is selected, when
-    // it closes, whether a save or sign-in is under way, Esc on a running sign-in; /api/me again; the Esc-Esc hint.
+    // (Stage 8.7g, D426) the settings dialog (web/features/settings): /api/me again; the Esc-Esc hint.
     // Settings > General (web/features/general): the choices app.js applies and stores
-    settingsLoad: (tab) => settingsLoad(tab), settingsHidden: () => settingsHidden(), settingsBusy: () => settingsBusy(), settingsEscape: () => settingsEscape(),
+    // (Stage 8.7h) Settings > Providers and Models (web/features/providers, models-tab): whether the next message can be
+    // sent (after a first setup: "Start chatting"), the model list's cache dropped after a CLIProxyAPI save, the chip
+    get providerReady() { return providerReady; }, modelsStale: () => { modelsAt = 0; }, renderChip: () => renderChip(),
     refreshMe: () => refreshMe().catch(() => {}), hideEscHint: () => hideEscHint(),
     // (Stage 8.7i) the choices themselves: web/core/prefs.ts (lib.js)
     setTheme: (v) => window.PiaynLib.setTheme(v), setAppearance: (k, v) => window.PiaynLib.setAppearance(k, v), setShowThinking: (on) => window.PiaynLib.setShowThinking(on), setFoldActivity: (on) => window.PiaynLib.setFoldActivity(on),

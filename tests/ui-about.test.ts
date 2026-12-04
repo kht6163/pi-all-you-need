@@ -41,8 +41,8 @@ describe("Stage 2.5v: model list changes", () => {
   });
 
   test("pvRequest adds it to the loaded line", () => {
-    const body = between(app, "async function pvRequest(");
-    expect(body).toContain("const changed = listChangesText(res);");
+    const body = between(readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8"), "export async function pvRequest("); // (React since Stage 8.7h)
+    expect(body).toContain("changed = L().listChangesText(res);");
     expect(body).toContain('(changed ? ` · ${changed}` : "")');
   });
 });

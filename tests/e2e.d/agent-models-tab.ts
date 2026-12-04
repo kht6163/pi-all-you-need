@@ -74,7 +74,7 @@ export default [
       const { page } = ctx;
       const me = await page.eval<{ provider: string; modelId: string; thinkingLevel?: string }>(`(({ provider, modelId, thinkingLevel }) => ({ provider, modelId, ...(thinkingLevel ? { thinkingLevel } : {}) }))(__piayn.meDefault)`);
       await page.eval(`document.getElementById("st-tab-models").click()`);
-      await page.until(`location.hash === "#settings/models" && !document.getElementById("st-models").hidden && document.getElementById("sm-list").querySelectorAll("input").length > 1`, "the Models tab with its rows");
+      await page.until(`location.hash === "#settings/models" && !document.getElementById("st-models").hidden && document.getElementById("sm-list")?.querySelectorAll("input").length > 1`, "the Models tab with its rows"); // (its lazy pane, Stage 8.7h)
       // folded: the current default and [Change]; the search and the list hidden; the subagent card is not here any more
       expect(await page.eval(`[document.getElementById("sm-pick").hidden, document.getElementById("sm-change").getAttribute("aria-expanded"), document.getElementById("sm-change").disabled, document.getElementById("sm-list").getClientRects().length, !!document.querySelector("#st-models .sml-chip, #st-models #sml-card")]`))
         .toEqual([true, "false", false, 0, false]);

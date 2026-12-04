@@ -12,7 +12,7 @@
  * - POST /api/sessions/:id/limit -> 200 {ok, limit}: Retry now (once per 30 s per gate: 429 limit_soon {retryAt};
  *   no wait: 409 limit_none). Stop and Interrupt end a wait as they end the run (pi-durable's abort -> cancelDeferred).
  * - GET /api/limits -> {hours, choices}; POST {hours} (0, 1, 6, 12 or 24) -> 200 {hours}; 400 bad_limit_hours.
- *   Settings > Providers' "Wait for a limit" card (public/app.d/limits.js).
+ *   Settings > Providers' "Wait for a limit" card (web/features/limits/SettingsCard.tsx).
  * - (Stage 3.9y, D183) the answer of a waited request streams: its partials are written into the session's pi.live as
  *   pi-durable's request phase writes them (the gate's `partial`), and after a restart the request is rebuilt from the
  *   conversation (`rebuild`: its model context, its provider session).

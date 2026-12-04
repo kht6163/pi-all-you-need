@@ -1,6 +1,6 @@
 // The settings dialog as React (Stage 8.7g, D426): web/features/settings — Frame.tsx (the backdrop, the panel, a tab
-// per lib SETTINGS_TABS name, a section per tab with its pane; the vanilla providers and models panes moved in from
-// index.html's #st-vanilla) and frame.ts (open with a history entry, select, close, Esc, catching up, the hash) in
+// per lib SETTINGS_TABS name, a section per tab with its pane — since Stage 8.7h the providers and models tabs too,
+// no vanilla pane left) and frame.ts (open with a history entry, select, close, Esc, catching up, the hash) in
 // happy-dom with a fake vanilla side. Replaces tests/ui-hook-seams.test.ts's "settingsTab" (selectTab / catchUp over app.js
 // stubs), tests/ui-extensions.test.ts's phone tab bar and index.html checks, and the settings source checks of
 // tests/ui-providers.test.ts / ui-back.test.ts that read app.js (those now read frame.ts). The e2e (tests/e2e.test.ts,
@@ -18,39 +18,37 @@ const F = await import("../web/features/settings/frame.ts");
 const { SettingsFrame } = await import("../web/features/settings/Frame.tsx");
 const { settingsPane, settingsPaneNow, resetPanes } = await import("../web/core/settings.tsx");
 const { stores } = await import("../web/core/store.ts");
+const { pv } = await import("../web/features/providers/state.ts");
 const L = (globalThis as any).PiaynLib;
 const g = globalThis as any;
 
 /** The page's vanilla side the dialog asks (app.d/bridge.js legacy), each call recorded in order. */
-function vanilla(o: { busy?: boolean; escape?: boolean; focusBack?: boolean; layers?: number; idle?: boolean } = {}) {
+function vanilla(o: { focusBack?: boolean; layers?: number; idle?: boolean } = {}) {
   const calls: string[] = [];
   const later: (() => void)[] = [];
   g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
     closeOverlays: (x: string) => calls.push(`overlays:${x}`), hideEscHint: () => calls.push("escHint"), setDrawer: (on: boolean) => calls.push(`drawer:${on}`),
-    syncInert: () => calls.push("inert"), settingsLoad: (tab: string) => calls.push(`load:${tab}`), settingsHidden: () => calls.push("hidden"),
-    settingsBusy: () => !!o.busy, settingsEscape: () => { calls.push("escape"); return !!o.escape; }, refreshMe: () => calls.push("me"),
+    syncInert: () => calls.push("inert"), syncRowStates: () => calls.push("rows"), refreshMe: () => calls.push("me"),
     focusBack: (n: Element | null) => { calls.push(`focusBack:${n ? (n as HTMLElement).id : ""}`); return !!o.focusBack; },
     emit: (name: string, ...a: unknown[]) => calls.push(`emit:${name}:${a.join(",")}`),
     backStack: { size: () => o.layers ?? 0, idle: () => o.idle ?? true, whenIdle: (f: () => void) => { if (o.idle === false) later.push(f); else f(); } },
   } };
   return { calls, later };
 }
-/** The page around the dialog: its host, the gear, the vanilla panes' holder (providers and models), the composer. */
+/** The page around the dialog: its host, the gear, the composer. */
 function page() {
   document.body.innerHTML = `<button id="settings-btn" aria-expanded="false"></button><button id="menu"></button><textarea id="text"></textarea>
-    <div id="settings" class="settings" hidden></div>
-    <div id="st-vanilla" hidden><section id="st-providers" class="st-pane provider" role="tabpanel" aria-labelledby="st-tab-providers" tabindex="-1"><input id="pv-q" type="search"></section>
-    <section id="st-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-models" tabindex="-1" hidden><p id="sm-lock"></p></section></div>`;
+    <div id="settings" class="settings" hidden></div>`;
   return render(<SettingsFrame />, { container: document.getElementById("settings")! });
 }
 const tab = (t: string) => document.getElementById(`st-tab-${t}`) as HTMLButtonElement;
 const pane = (t: string) => document.getElementById(`st-${t}`) as HTMLElement;
 
 beforeEach(() => { history.replaceState(null, "", "/"); });
-afterEach(() => { delete g.PiaynBridge; document.body.innerHTML = ""; });
+afterEach(() => { delete g.PiaynBridge; document.body.innerHTML = ""; pv.setState({ flow: null, busy: "", modelBusy: false, start: false }); });
 
 describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
-  test("the dialog: its head, a tab per SETTINGS_TABS name (ids, roles, icons, texts, the badge), a section per tab; the vanilla panes moved in", () => {
+  test("the dialog: its head, a tab per SETTINGS_TABS name (ids, roles, icons, texts, the badge), a section per tab (no vanilla pane left)", () => {
     vanilla();
     page();
     const panel = document.querySelector("#settings > .st-panel")!;
@@ -71,13 +69,13 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
       .toEqual(["#i-plug", "#i-box", "#i-users", "#i-sparkle", "#i-folder", "#i-puzzle", "#i-code", "#i-server", "#i-lightbulb", "#i-gauge", "#i-remote", "#i-link", "#i-settings"]);
     // (Stage 3.8k) the Subagents & team tab: the count's badge (hidden from the name) and its words as the description
     expect([tab("agent-models").getAttribute("aria-describedby"), tab("agent-models").querySelector("#sml-badge.st-badge")!.getAttribute("aria-hidden"), (document.getElementById("sml-badge") as HTMLElement).hidden, document.getElementById("sml-badge-sr")!.hidden]).toEqual(["sml-badge-sr", "true", true, true]);
-    // a section per tab; the vanilla ones are index.html's, moved in (a host-part, display: contents)
-    for (const t of L.SETTINGS_TABS) expect([t, pane(t).getAttribute("role"), pane(t).getAttribute("aria-labelledby"), pane(t).closest("#settings") !== null]).toEqual([t, "tabpanel", `st-tab-${t}`, true]);
-    expect([pane("providers").parentElement!.className, document.getElementById("st-vanilla")!.childElementCount, pane("providers").hidden, pane("models").hidden, pane("general").hidden]).toEqual(["host-part", 0, false, true, true]);
-    // index.html: the empty host and the holder; the gear outside it
+    // a section per tab (providers' with the class its inputs' CSS reads)
+    for (const t of L.SETTINGS_TABS) expect([t, pane(t).tagName, pane(t).getAttribute("role"), pane(t).getAttribute("aria-labelledby"), pane(t).closest("#settings > .st-panel > .st-body") !== null]).toEqual([t, "SECTION", "tabpanel", `st-tab-${t}`, true]);
+    expect([pane("providers").className, pane("models").className, pane("providers").hidden, pane("models").hidden, pane("general").hidden]).toEqual(["st-pane provider", "st-pane", false, true, true]);
+    // index.html: the empty host (no #st-vanilla since Stage 8.7h); the gear outside it
     const html = htmlSource();
     expect(html).toContain('<div id="settings" class="settings" hidden></div>');
-    expect(html.indexOf('<div id="st-vanilla" hidden>')).toBeGreaterThan(html.indexOf('<div id="settings"'));
+    expect(html).not.toContain("st-vanilla");
     expect(html).not.toMatch(/id="st-tab-|id="st-general"|id="st-extensions"/);
   });
 
@@ -86,9 +84,9 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     page();
     act(() => F.openSettings("models"));
     expect([history.state, location.hash, (document.getElementById("settings") as HTMLElement).hidden, document.getElementById("settings-btn")!.getAttribute("aria-expanded")]).toEqual([{ piaynSettings: 1, piaynLayers: 0 }, "#settings/models", false, "true"]);
-    expect(calls).toEqual(["overlays:open:settings", "overlays:settings", "escHint", "drawer:false", "load:models", "emit:settingsTab:models"]);
+    expect(calls).toEqual(["overlays:open:settings", "overlays:settings", "escHint", "drawer:false", "emit:settingsTab:models"]);
     expect([document.activeElement, tab("models").getAttribute("aria-selected"), pane("models").hidden, pane("providers").hidden, stores().ui.getState().page]).toEqual([tab("models"), "true", false, true, "settings"]);
-    // open already: a tab switch replaces the hash (no entry), a React tab has no vanilla load
+    // open already: a tab switch replaces the hash (no entry); a tab loads on its showing (usePaneShown)
     calls.length = 0;
     act(() => F.openSettings("general"));
     expect([calls, location.hash, history.state, document.activeElement]).toEqual([["emit:settingsTab:general"], "#settings/general", { piaynSettings: 1, piaynLayers: 0 }, tab("general")]);
@@ -134,14 +132,19 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     expect(["vertical", "horizontal"]).toContain(document.getElementById("st-tabs")!.getAttribute("aria-orientation"));
   });
 
-  test("closing: the focus back where it was opened from (else the composer, the menu button on a phone); the vanilla tab told; Back through our entry", () => {
+  test("closing: the focus back where it was opened from (else the composer, the menu button on a phone); a running sign-in cancelled, the rows' marks seen; Back through our entry", () => {
     const { calls } = vanilla({ focusBack: false });
     page();
     document.getElementById("settings-btn")!.focus();
     act(() => F.openSettings("general"));
     calls.length = 0;
-    act(() => F.hideSettings());
-    expect([calls, (document.getElementById("settings") as HTMLElement).hidden, document.getElementById("settings-btn")!.getAttribute("aria-expanded"), stores().ui.getState().page]).toEqual([["inert", "hidden", "focusBack:settings-btn"], true, "false", "chat"]);
+    const cancels: string[] = [];
+    const fetch0 = g.fetch;
+    g.fetch = (u: string) => { cancels.push(u); return Promise.resolve(new Response("{}")); };
+    pv.setState({ start: true, flow: { provider: "p", name: "P", type: "oauth", id: "f1", seq: 0, events: [], pending: "", state: "running", answered: new Map(), answerErr: null, busy: false } });
+    try { act(() => F.hideSettings()); } finally { g.fetch = fetch0; }
+    expect([calls, (document.getElementById("settings") as HTMLElement).hidden, document.getElementById("settings-btn")!.getAttribute("aria-expanded"), stores().ui.getState().page]).toEqual([["inert", "rows", "focusBack:settings-btn"], true, "false", "chat"]);
+    expect([pv.getState().flow, pv.getState().start, cancels]).toEqual([null, false, ["/api/providers/login/f1/cancel"]]); // (frees its callback port)
     expect(["text", "menu"]).toContain(document.activeElement!.id);
     // closeSettings: our own entry goes back (hashchange then hides it); another entry: closed in place, the hash rewritten
     act(() => F.openSettings("general"));
@@ -168,20 +171,24 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
   });
 
   test("Esc: closes settings; a filled search box keeps it; a running sign-in closes first; never during a composition or after a handled Esc", () => {
-    const v = vanilla();
+    vanilla();
     page();
     const esc = (o: KeyboardEventInit = {}) => { const e = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, ...o }); act(() => F.onEscape(e)); return e.defaultPrevented; };
     expect(esc()).toBe(false); // (settings shut: nothing)
     act(() => F.showSettings("providers"));
-    const q = document.getElementById("pv-q") as HTMLInputElement;
+    const q = document.createElement("input");
+    q.type = "search";
+    pane("providers").append(q);
     q.value = "x";
     q.focus();
     expect([esc(), stores().ui.getState().page]).toEqual([false, "settings"]);
     q.value = "";
     expect([esc({ isComposing: true }), stores().ui.getState().page]).toEqual([false, "settings"]);
-    g.PiaynBridge.legacy.settingsEscape = () => { v.calls.push("escape"); return true; };
-    expect([esc(), stores().ui.getState().page, v.calls.at(-1)]).toEqual([true, "settings", "escape"]);
-    g.PiaynBridge.legacy.settingsEscape = () => false;
+    // a running sign-in (web/features/providers): it closes first, settings stays
+    const fetch0 = g.fetch;
+    g.fetch = () => Promise.resolve(new Response("{}"));
+    pv.setState({ flow: { provider: "p", name: "P", type: "oauth", id: "f1", seq: 0, events: [], pending: "", state: "running", answered: new Map(), answerErr: null, busy: false } });
+    try { expect([esc(), stores().ui.getState().page, pv.getState().flow]).toEqual([true, "settings", null]); } finally { g.fetch = fetch0; }
     expect([esc(), stores().ui.getState().page]).toEqual([true, "chat"]);
   });
 
@@ -194,14 +201,19 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     chat.calls.length = 0;
     const shown = stores().ui.getState().tabShown;
     act(() => F.catchUp());
-    expect([chat.calls, stores().ui.getState().tabShown]).toEqual([["load:models", "emit:settingsTab:models"], shown + 1]);
+    expect([chat.calls, stores().ui.getState().tabShown]).toEqual([["me", "emit:settingsTab:models"], shown + 1]); // (the pane loads on its showing)
     act(() => F.selectTab("lsp", false));
     chat.calls.length = 0;
     act(() => F.catchUp());
     expect(chat.calls).toEqual(["me", "emit:settingsTab:lsp"]); // (a React tab loads on its showing: usePaneShown)
-    const busy = vanilla({ busy: true });
-    act(() => F.catchUp());
-    expect(busy.calls).toEqual([]);
+    // a CLIProxyAPI save or a sign-in under way (web/features/providers): no catching up
+    for (const st of [{ busy: "save" as const }, { modelBusy: true }]) {
+      const busy = vanilla();
+      pv.setState(st);
+      act(() => F.catchUp());
+      expect(busy.calls).toEqual([]);
+      pv.setState({ busy: "", modelBusy: false });
+    }
   });
 
   test("panes: a lazy one drawn the first time its tab shows (kept after), an eager one from the start", async () => {
@@ -242,7 +254,7 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     const app = readFileSync(join(ROOT, "public", "app.js"), "utf8");
     for (const n of ["showSettings", "hideSettings", "syncHash", "openSettings", "closeSettings", "leaveSettings"]) expect([n, new RegExp(`^function ${n}\\([^)]*\\) \\{ bridgeCall\\("${n}"`, "m").test(app)]).toEqual([n, true]);
     for (const gone of ["App.settingsPane", "settingsPanes", "settingsOpener", "stTabs", "function catchUp", "function syncSettingsGeneral"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
-    expect(between(app, "function settingsLoad(tab) {")).toContain('if (tab === "providers") loadProvider();\n  else if (tab === "models") loadSettingsModels();');
+    for (const gone of ["settingsLoad", "settingsHidden", "settingsBusy", "settingsEscape"]) expect([gone, app.includes(gone)]).toEqual([gone, false]); // (Stage 8.7h)
   });
 
   test("the phone's tab bar (Stage 3.7k): scrolls on its own below 600px; the chosen tab kept in view (CSS kept)", () => {

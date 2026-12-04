@@ -13,6 +13,7 @@ const g = globalThis as any;
 const PiaynLib = g.PiaynLib; // (webEnv loads web/lib as the page's lib.js does)
 const { default: SubagentModelsPane } = await import("../web/features/subagent-models/SubagentModelsPane.tsx");
 const { startOutside } = await import("../web/features/subagent-models/outside.ts");
+const { SmlLink } = await import("../web/features/models-tab/ModelsPane.tsx");
 const { smlStore, smlLoad, smlToggle, resetSml } = await import("../web/features/subagent-models/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
@@ -36,15 +37,15 @@ function host(o: { rows?: unknown[]; modelsLoading?: Promise<unknown> | null } =
   g.PiaynBridge = { legacy };
   return { legacy, loads };
 }
-/** The tab button's badge, its words and the Models tab's link (vanilla markup outside the pane), wired (outside.ts). */
+/** The tab button's badge and its words (markup outside the pane), wired (outside.ts); the Models tab's link (its own since Stage 8.7h). */
 function outside() {
   const b = document.createElement("b"); b.id = "sml-badge"; b.hidden = true;
   const sr = document.createElement("p"); sr.id = "sml-badge-sr"; sr.hidden = true;
-  const l = document.createElement("span"); l.id = "sml-link-t";
-  const link = document.createElement("button"); link.id = "sml-link"; link.append(l);
-  document.body.append(b, sr, link);
+  const box = document.createElement("div");
+  document.body.append(b, sr, box);
   act(() => startOutside());
-  return { badge: b, sr, link: l, button: link };
+  render(<SmlLink />, { container: box });
+  return { badge: b, sr, link: document.getElementById("sml-link-t")!, button: document.getElementById("sml-link") as HTMLButtonElement };
 }
 function pane() {
   const section = document.createElement("section");

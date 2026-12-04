@@ -68,9 +68,10 @@ const type = (key: string, v: string) => fireEvent.change(input(key), { target: 
 
 describe("Stage 8.2d: the endpoints card (React)", () => {
   test("index.html: the <details> right after the CLIProxyAPI card, hidden until drawn; the providers tab loads it; its fold kept", async () => {
-    const html = htmlSource();
-    expect(html).toMatch(/<\/details>\n\s*<!--[^>]*-->\n\s*<details id="ep-card" class="card prov-custom ep-card" hidden><\/details>\n\s*<div id="prov-list"/);
-    expect(html.indexOf('id="pv-card"')).toBeLessThan(html.indexOf('id="ep-card"'));
+    // (Stage 8.7h) the providers pane draws the <details> right after the CLIProxyAPI card, the card in it (no island)
+    const pane = readFileSync(join(ROOT, "web/features/providers/ProvidersPane.tsx"), "utf8");
+    expect(pane).toMatch(/<CustomCard [^\n]*\/>\n\s*\{\/\*[^\n]*\*\/\}\n\s*<details id="ep-card" className="card prov-custom ep-card"><EndpointsCard \/><\/details>\n\s*<div id="prov-list"/);
+    expect(htmlSource()).not.toContain('id="ep-card"');
     localStorage.setItem("piayn-ep-card", "1");
     const host = await card();
     expect([host.hidden, (host as HTMLDetailsElement).open, calls.map((c) => c.path)]).toEqual([false, true, ["/api/endpoints"]]);

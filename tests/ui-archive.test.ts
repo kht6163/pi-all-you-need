@@ -31,18 +31,20 @@ describe("Stage 2.5q: in-app confirmations", () => {
     }
   });
   test("hidden model, provider logout and restart ask through confirmDanger before acting (Stage 8.5g: delete, tests/web-menus.test.tsx)", () => {
-    const pv = between(app, '$("pv-models").addEventListener("change", async', "\n});\n");
+    // (Settings > Providers: web/features/providers since Stage 8.7h)
+    const store = readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8");
+    const pv = between(store, "export async function chooseModel(", "\n}\n");
     expect(pv).toContain('title: () => t("pv.hiddenTitle")');
     expect(pv).toContain("plain: true");
-    expect(pv.indexOf("await confirmDanger(")).toBeLessThan(pv.indexOf("/api/provider/model"));
+    expect(pv.indexOf('legacyFn<(o: object) => Promise<boolean>>("confirmDanger")(')).toBeLessThan(pv.indexOf("/api/provider/model"));
     // the dialog does not block: locks and the model list are checked again after it, before the POST
-    const recheck = pv.indexOf("rowsLocked() || !((provider && provider.models) || []).some((m) => m.id === id)");
-    expect(recheck).toBeGreaterThan(pv.indexOf("await confirmDanger("));
+    const recheck = pv.indexOf("if (rowsLocked() || !((get().provider && get().provider.models) || []).some((m: any) => m.id === id)) return;");
+    expect(recheck).toBeGreaterThan(pv.indexOf('("confirmDanger")('));
     expect(recheck).toBeLessThan(pv.indexOf("/api/provider/model"));
-    expect(pv).toContain('?.querySelector("input")?.focus()');
-    const lo = between(app, "async function logoutProvider", "\n}\n");
+    expect(pv).toContain("if (!ok) { set({ refocus: `model:${selectedModel() || id}` }); return; }");
+    const lo = between(store, "export async function logoutProvider", "\n}\n");
     expect(lo).toContain('title: () => t("prov.logout_title", { name: r.name })');
-    expect(lo.indexOf("await confirmDanger(")).toBeLessThan(lo.indexOf("/logout`"));
+    expect(lo.indexOf('("confirmDanger")(')).toBeLessThan(lo.indexOf("/logout`"));
     // (Settings > General's restart: web/features/general since Stage 8.7g)
     const gp = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
     const rs = gp.slice(gp.indexOf("const restart = async () => {"), gp.indexOf("/api/restart", gp.indexOf("const restart = async () => {")));

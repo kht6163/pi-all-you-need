@@ -16,7 +16,7 @@ import { MemStorage } from "./helpers/fakedom.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -219,7 +219,7 @@ describe("row status helpers (lib.js)", () => {
     expect(side).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');
     expect(readFileSync(join(ROOT, "web/features/sidebar/marks.ts"), "utf8")).toContain('if (!sid || document.hidden || stores().ui.getState().page === "settings") return false;'); // a hidden tab (or settings over the session) never marks seen
     // leaving settings takes the mark the covered session missed
-    expect(/function hideSettings\(\) \{[\s\S]*?syncRowStates\(\);[\s\S]*?\n\}/.test(app)).toBe(true);
+    expect(fnBody(readFileSync(join(ROOT, "web/features/settings/frame.ts"), "utf8"), "hideSettings")).toContain('call("syncRowStates");'); // (Stage 8.7h: the dialog's own close)
     // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides
     // (Stage 8.5c: the SSE hub's syncList, tests/web-sse.test.ts: opened with no session stream, closed when one opens)
     expect(app).toContain("if (!current) hub.syncList();");

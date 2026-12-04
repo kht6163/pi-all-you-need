@@ -10,7 +10,6 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { appSource, loadLib } from "./helpers/source.ts";
-import { fakeDoc, ser } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
@@ -471,18 +470,14 @@ describe("Stage 2.2 provider", () => {
     const t0 = performance.now();
     UI.filterModels(Array.from({ length: 2000 }, (_, i) => ({ id: `m${i}`, name: "x".repeat(50), ownedBy: "o" })), "q".repeat(100000));
     expect(performance.now() - t0).toBeLessThan(1000);
-    const frag = UI.modelListDom(fakeDoc, groups, "b");
-    const html = frag.childNodes.map(ser).join("");
-    expect(html).toContain("&lt;img src=x onerror=alert(1)>");
-    expect(html).not.toContain("<img");
-    expect((html.match(/checked=""/g) ?? []).length).toBe(1);
-    expect(frag.childNodes[3].nodeName).toBe("DETAILS");
+    // (the model list itself is React since Stage 8.7h, names as text: tests/web-providers.test.tsx)
     const st = UI.providerStatus({ modelCount: 3, fetchedAt: Date.now(), keyStored: true, source: "stored" });
     expect([st.meta, st.keyPlaceholder, st.level]).toEqual(["모델 3개 · 방금 불러옴", "저장된 키 사용 중", "ok"]);
     expect(UI.providerStatus({ source: "env", envVar: "K", keyStored: true }).keyHint).toContain("환경 변수 K");
     expect(UI.lockText("flag", "m")).toContain("--model");
-    const app = appSource();
-    for (const line of app.split("\n").filter((l) => /localStorage|sessionStorage|console\./.test(l))) expect(line).not.toMatch(/pv-key|apiKey/);
-    expect(app).toContain('$("pv-key").value = ""');
+    // (Settings > Providers: web/features/providers since Stage 8.7h)
+    const pv = ["store.ts", "ProvidersPane.tsx"].map((f) => readFileSync(join(import.meta.dir, "..", "web/features/providers", f), "utf8")).join("\n");
+    for (const line of pv.split("\n").filter((l) => /localStorage|sessionStorage|console\./.test(l))) expect(line).not.toMatch(/pv-key|apiKey/);
+    expect(pv).toContain('if (key) key.value = ""');
   });
 });

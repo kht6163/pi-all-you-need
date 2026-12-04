@@ -76,7 +76,6 @@ findStep
 findTarget
 findWho
 flowErrorText
-flowNoticeDom
 fmtContext
 fmtCost
 fmtDuration
@@ -137,7 +136,6 @@ mergeSessionLists
 meterView
 modelKey
 modelLabel
-modelListDom
 modelRefLabel
 modelRowText
 modelTags

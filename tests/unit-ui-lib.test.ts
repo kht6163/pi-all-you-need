@@ -749,7 +749,7 @@ describe("i18n (web UI languages)", () => {
   test("every key the UI names exists: data-i18n* in index.html, dotted key literals in every UI script but the dictionaries", () => {
     const html = htmlSource();
     const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
-    expect(htmlKeys.length).toBeGreaterThan(50);
+    expect(htmlKeys.length).toBeGreaterThan(30); // (fewer as the page moves to React: Stage 8.7h took the settings panes)
     for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
     // a dotted literal whose first segment is a dictionary namespace (derived from ko's keys: a new namespace is covered)
     const NAMESPACES = new Set(Object.keys(KO).map((k) => k.split(".")[0]));
@@ -764,8 +764,9 @@ describe("i18n (web UI languages)", () => {
       if (f === "app.js" || f === "lib.js") expect([f, lits.length > 20]).toEqual([f, true]);
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }
-    // every slot a rich text names is in the HTML (pv.help.p1 keeps its <code>)
-    expect(html).toContain('<p data-i18n="pv.help.p1"><code data-slot="path">');
+    // pv.help.p1's {path} keeps its <code> (the CLIProxyAPI card: React since Stage 8.7h, split at {path})
+    expect(readFileSync(join(ROOT, "web/features/providers/ProvidersPane.tsx"), "utf8")).toContain('const [p1a, p1b] = t("pv.help.p1").split("{path}");');
+    for (const l of ["ko", "en", "ja", "zh-CN"]) expect([l, withLocale(l, () => (globalThis as any).PiaynI18n.t("pv.help.p1")).split("{path}").length]).toEqual([l, 2]);
   });
 
   test("applyDom: text, attributes and slotted rich text; never HTML", () => {

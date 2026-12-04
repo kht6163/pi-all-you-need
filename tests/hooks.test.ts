@@ -98,7 +98,7 @@ describe("app.js registrations", () => {
       "() => { for (const list of drafts.values()) for (const a of list) a.li = null; renderAttachments(); }",
       "() => { if (current && lastState) render(lastState); }",
       "syncComposer",
-      '() => { if (!provider) return; const shown = pvErrorMsg; pvSig = ""; renderProvider(); if (!pvBusy) showPvError(shown); }',
+      // (Settings > Providers' card 120 and the limits card 252: web/features/providers and limits since Stage 8.7h)
       "relocalizeProviders",
       // (the restart card's line: web/features/general since Stage 8.7g, drawn in the language shown)
       "renderCtxDialog",

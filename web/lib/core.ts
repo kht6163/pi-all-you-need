@@ -1945,66 +1945,8 @@ export function install(root: any): any {
     return "";
   }
   function sendBlockReason(ready: any) { return ready ? "" : t("send.blockReason"); }
-  /**
-   * The model list: one radio row per model, grouped (groupModels); the hidden group is a collapsed <details>. Every
-   * server string goes in as a text node or attribute value (model names come from upstream and are untrusted).
-   */
-  function modelListDom(doc: any, groups: any, selectedId: any) {
-    const frag = doc.createDocumentFragment();
-    for (const g of groups) {
-      let box, head;
-      if (g.hidden) {
-        box = doc.createElement("details");
-        box.className = "pv-group pv-hidden";
-        head = doc.createElement("summary");
-      } else {
-        box = doc.createElement("div");
-        box.className = "pv-group";
-        box.setAttribute("role", "group");
-        box.setAttribute("aria-label", t("pv.group.label", { label: g.label, count: g.models.length }));
-        head = doc.createElement("div");
-        head.className = "pv-group-h";
-      }
-      head.appendChild(doc.createTextNode(g.hidden ? t("pv.group.hiddenFull") : g.label));
-      const count = doc.createElement("span");
-      count.className = "pv-count";
-      count.textContent = String(g.models.length);
-      head.appendChild(count);
-      box.appendChild(head);
-      for (const m of g.models) {
-        const row = doc.createElement("label");
-        row.className = m.id === selectedId ? "pv-model selected" : "pv-model";
-        row.dataset.id = m.id;
-        row.setAttribute("title", m.api === "anthropic-messages" ? "Anthropic Messages API" : "OpenAI Chat Completions API");
-        const input = doc.createElement("input");
-        input.type = "radio";
-        input.name = "pv-model";
-        input.value = m.id;
-        if (m.id === selectedId) { input.checked = true; input.setAttribute("checked", ""); }
-        const text = doc.createElement("span");
-        text.className = "pv-text";
-        const name = doc.createElement("span");
-        name.className = "pv-name";
-        name.textContent = m.name || m.id;
-        const id = doc.createElement("span");
-        id.className = "pv-id";
-        id.textContent = m.id;
-        text.appendChild(name);
-        text.appendChild(id);
-        const tags = doc.createElement("span");
-        tags.className = "pv-tags";
-        for (const tg of modelTags(m)) { const tag = doc.createElement("span"); tag.className = "tag"; tag.textContent = tg; tags.appendChild(tag); }
-        row.appendChild(input);
-        row.appendChild(text);
-        row.appendChild(tags);
-        box.appendChild(row);
-      }
-      frag.appendChild(box);
-    }
-    return frag;
-  }
   Object.assign(api, { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, fmtContext, modelTags, hasCodeTag,
-    CODE_MODES, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom });
+    CODE_MODES, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason });
 
   // ---- providers page (built-in providers, sign-in flows) and the composer's model picker ------------------------------
   // Rows come from GET /api/providers, models from GET /api/models (src/registry.ts ProviderDirectory). Every server
@@ -2212,61 +2154,9 @@ export function install(root: any): any {
   }
   /** The flow card's text for a finished-with-error sign-in: the code's text, else the generic failure. */
   function flowErrorText(code: any) { return typeof code === "string" && has(`err.${code}`) ? t(`err.${code}`) : t("err.login_failed"); }
-  /**
-   * A sign-in notice (auth_url, device_code, info, progress) as DOM: links are https (or loopback http) from the server,
-   * re-checked with safeHref; device codes carry data-copy for the page's copy handler. Unknown types give null.
-   */
-  function flowNoticeDom(doc: any, ev: any) {
-    const div = (cls: any, text?: any) => { const n = doc.createElement("div"); n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-    const linkBtn = (href: any, label: any) => {
-      const a = link(doc, href, [icon(doc, "external"), doc.createTextNode(label)]);
-      a.setAttribute("class", "btn btn-outline flow-link");
-      return a;
-    };
-    if (!ev || ev.kind !== "event") return null;
-    const box = div(`flow-ev flow-${ev.type}`);
-    if (ev.type === "auth_url") {
-      const href = safeHref(ev.url);
-      if (href) box.appendChild(linkBtn(href, t("flow.open_page")));
-      if (ev.instructions) box.appendChild(div("flow-msg", String(ev.instructions)));
-      return box;
-    }
-    if (ev.type === "device_code") {
-      const href = safeHref(ev.verificationUri);
-      let shown = String(ev.verificationUri || "");
-      try { if (href) { const u = new URL(href); shown = u.host + (u.pathname === "/" ? "" : u.pathname); } } catch {}
-      box.appendChild(div("flow-msg", t("flow.device_code", { uri: shown })));
-      const row = div("flow-code-row");
-      const code = doc.createElement("code");
-      code.className = "flow-code";
-      code.textContent = String(ev.userCode || "");
-      const copy = doc.createElement("button");
-      copy.setAttribute("type", "button");
-      copy.className = "btn btn-outline flow-copy";
-      copy.setAttribute("data-copy", String(ev.userCode || ""));
-      copy.appendChild(icon(doc, "copy"));
-      const label = doc.createElement("span");
-      label.textContent = t("flow.copy_code");
-      copy.appendChild(label);
-      row.appendChild(code);
-      row.appendChild(copy);
-      box.appendChild(row);
-      if (href) box.appendChild(linkBtn(href, t("flow.open_page")));
-      return box;
-    }
-    if (ev.type === "info" || ev.type === "progress") {
-      box.appendChild(div("flow-msg", String(ev.message || "")));
-      for (const l of Array.isArray(ev.links) ? ev.links : []) {
-        const href = safeHref(l && l.url);
-        if (href) box.appendChild(linkBtn(href, String((l && l.label) || href)));
-      }
-      return box;
-    }
-    return null;
-  }
   Object.assign(api, { errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel,
     modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex,
-    TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom });
+    TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText });
 
   // ---- settings view (#settings/<tab>) ---------------------------------------------------------------------------
   const SETTINGS_TABS = ["providers", "models", "projects", "general"];

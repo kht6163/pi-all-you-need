@@ -362,11 +362,8 @@ App.on("sessionForget", (id) => COMPOSER.forgetPastes(id), 40);
 const MAX_ATTACH = 10;
 // Settings (#settings/<tab>; web/features/settings since Stage 8.7g). page (store-backed): "chat" or "settings" (the
 // dialog over the app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
-// answers: an old server without the field counts as configured). provider: the last GET /api/provider body (never
-// holds the key, only whether one is stored).
-let providerReady = true, provider = null, pvBusy = false, pvModelBusy = false, pvSig = "", pvLocalError = "", pvLastQ = null, pvGroupOpen = false;
-const rowById = new Map(); // model id -> its row in the list (never looked up with a selector built from a server id)
-const { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom } = window.PiaynLib;
+// answers: an old server without the field counts as configured). (Settings > Providers: web/features/providers since Stage 8.7h)
+let providerReady = true;
 
 // crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.
 // crypto.getRandomValues works everywhere, so build a v4 UUID from it.
@@ -395,80 +392,8 @@ const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = win
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
 const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
 
-// ---- form controls (user rule 2026-10-22: no native select, no native-looking checkbox, no plain input): a radio
-// segment, a checkbox and a text input in the app's look, shared by the settings fragments (first Settings > MCP, Stage
-// 3.7h; moved here in Stage 3.7s for a second user). Each control carries data-ui-key=<key> (the caller's name for it,
-// e.g. to give the focus back after a render); `disabled` is the caller's whole answer (a busy flag included). Styles:
-// the "form controls" block at the end of app.css (.ui-seg, .ui-check*, .ui-input*, .ui-eye).
-/** A radio segment (as Settings > Extensions): [[value, label]], the chosen one checked; a pick calls onPick(value). */
-function uiSeg(key, labelText, choices, value, onPick, disabled) {
-  const seg = el("div", "seg st-seg ui-seg");
-  seg.setAttribute("role", "radiogroup");
-  seg.setAttribute("aria-label", labelText);
-  for (const [v, text] of choices) {
-    const b = el("button", "seg-btn", text);
-    b.type = "button";
-    b.setAttribute("role", "radio");
-    b.dataset.uiKey = `${key}:${v}`;
-    b.dataset.value = String(v);
-    setRadio(b, v === value);
-    b.disabled = !!disabled;
-    seg.appendChild(b);
-  }
-  radioGroup(seg, (b) => { const v = choices.find(([x]) => String(x) === b.dataset.value); if (v && v[0] !== value) onPick(v[0]); });
-  return seg;
-}
-/** A checkbox: an 18px box drawn by CSS over a visually hidden real input (keyboard and screen readers use the input). */
-function uiCheck(key, labelText, hintText, checked, onChange, disabled) {
-  const lab = el("label", "ui-check");
-  const inp = el("input", "ui-check-input");
-  inp.type = "checkbox";
-  inp.checked = !!checked;
-  inp.disabled = !!disabled;
-  inp.dataset.uiKey = key;
-  const box = el("span", "ui-check-box");
-  box.setAttribute("aria-hidden", "true");
-  box.appendChild(icon("check", "ui-check-mark"));
-  const text = el("span", "ui-check-text");
-  text.appendChild(el("span", "ui-check-label", labelText));
-  if (hintText) text.appendChild(el("span", "field-hint", hintText));
-  lab.append(inp, box, text);
-  inp.onchange = () => onChange(inp.checked);
-  return lab;
-}
-/** A text input in the app's .input look; `secret`: a password field with a show / hide button; `lead`: an icon inside. */
-function uiInput({ key, value, oninput, placeholder, secret, mono, lead, label, warn, disabled, type, min, max, invalid }) {
-  const box = el("div", `ui-input${mono ? " ui-input-mono" : ""}${warn ? " ui-input-warn" : ""}`);
-  if (lead) box.appendChild(icon(lead, "ui-input-icon"));
-  const inp = el("input", "ui-input-field");
-  inp.type = secret ? "password" : type || "text";
-  inp.value = value || "";
-  inp.dataset.uiKey = key;
-  // a secret field is "new-password": a browser ignores "off" on password fields and could fill piayn's own login token
-  // (#token, current-password) into it (as #pv-key)
-  inp.autocomplete = secret ? "new-password" : "off";
-  inp.spellcheck = false;
-  inp.setAttribute("autocapitalize", "off");
-  if (placeholder) inp.placeholder = placeholder;
-  if (label) inp.setAttribute("aria-label", label);
-  // (Stage 3.7r) a number's range (the limits), and a field the last save refused
-  if (min !== undefined) inp.min = String(min);
-  if (max !== undefined) { inp.max = String(max); inp.step = "1"; }
-  if (invalid) inp.setAttribute("aria-invalid", "true");
-  inp.disabled = !!disabled;
-  inp.oninput = () => oninput(inp.value);
-  box.appendChild(inp);
-  if (secret) {
-    const eye = el("button", "icon-btn ui-eye");
-    eye.type = "button";
-    const sync = () => { const shown = inp.type === "text"; eye.replaceChildren(icon(shown ? "eye-off" : "eye")); eye.setAttribute("aria-label", t(shown ? "ui.hideValue" : "ui.showValue")); eye.title = eye.getAttribute("aria-label"); eye.setAttribute("aria-pressed", String(shown)); };
-    eye.onclick = () => { inp.type = inp.type === "password" ? "text" : "password"; sync(); };
-    sync();
-    box.appendChild(eye);
-  }
-  return box;
-}
-
+// (the form controls — uiSeg, uiCheck, uiInput — are web/ui/controls.tsx's: their last vanilla user, Settings > Providers'
+// limits card, became React in Stage 8.7h)
 // ---- modal sheets (Stage 5.5o, review F1): what the sheets over the app share (all designs, Running now with its
 // subagents board tab (Stage 5.6b), the subagents list, the SSH login question, push, usage, PR watch, the branch picker, background,
 // scheduled messages; public/app.d). A sheet is a <div class="confirm …"> in the body, outside #app: a backdrop and a
@@ -839,8 +764,6 @@ async function refreshSessions(pre) {
   if (!current) { COMPOSER.showNewDraft(); $("title").textContent = t("session.new"); SESSION.closed(); resetEarlier(null); liveSeen = undefined; $("meter").hidden = true; setView(true); }
   if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
-// Settings > Providers' "fetched N minutes ago" stays current (the list's own times: web/features/sidebar, Stage 8.5d)
-setInterval(() => { if (!$("app").hidden && page === "settings" && settingsTab === "providers" && provider && !pvBusy) renderPvMeta(); }, 60000);
 
 // ---- Row status, tab title and favicon (Stage 2.5c). The list rows carry busy / endedAt (src/activity.ts); every open
 // session stream's `sessions` events patch them in place (no list rebuild: an open row menu or rename stays), and the
@@ -1308,10 +1231,7 @@ addEventListener("keydown", (e) => COMPOSER.escKey(e));
 
 // ---- settings (#settings/<tab>): one dialog over the app, a tab per page part — web/features/settings since Stage 8.7g
 // (D426): the dialog, its tabs, the history entry it pushes (Back closes it), the hash, Esc, catching up. These names stay
-// for the page's callers. The providers and models tabs are still drawn here (index.html's #st-vanilla, moved into the
-// dialog by it): settingsLoad, settingsHidden, settingsBusy and settingsEscape are what the dialog asks of them.
-// The CLIProxyAPI key field is write-only: it is sent once in the POST body and then cleared; it never goes into texts,
-// drafts, localStorage, the URL, notice() or the console. GET /api/provider never returns it.
+// for the page's callers. (Settings > Providers and Models: web/features/providers and models-tab since Stage 8.7h)
 const { settingsRoute } = window.PiaynLib;
 function showSettings(tab) { bridgeCall("showSettings", tab); }
 function hideSettings() { bridgeCall("hideSettings"); }
@@ -1322,44 +1242,11 @@ function openSettings(tab) { bridgeCall("openSettings", tab); }
 function closeSettings() { bridgeCall("closeSettings"); }
 /** Opening a session (list click, new session, search Enter) leaves settings without growing the history. */
 function leaveSettings() { bridgeCall("leaveSettings"); }
-/** A vanilla tab selected, or the page catching up while it shows: its data loads. */
-function settingsLoad(tab) {
-  if (tab === "providers") loadProvider();
-  else if (tab === "models") loadSettingsModels();
-}
-/** The dialog closed. */
-function settingsHidden() {
-  $("pv-start").hidden = true; // only right after the first setup, never on a later visit
-  closeFlow(); // leaving the page cancels a running sign-in (frees its callback port on the server)
-  syncRowStates(); // the session shows again: a run that ended under settings is seen now (seeOpen)
-}
-/** No catching up now: a save or a sign-in under way (its card holds typed input). */
-function settingsBusy() { return pvBusy || pvModelBusy || flowActive(); }
-/** Esc in settings: a running sign-in closes first (its provider's button gets the focus); true when it did. */
-function settingsEscape() {
-  if (settingsTab !== "providers" || !flowActive()) return false;
-  const pid = flow.provider;
-  closeFlow();
-  const b = $("prov-list").querySelector(`.prov-row[data-id="${CSS.escape(pid)}"] .prov-actions button`);
-  if (b) b.focus();
-  return true;
-}
 // the gear: the providers tab while something needs attention there (its dot), else the tab used last
 $("settings-btn").onclick = () => openSettings(!anyConfigured || meNeedsSignIn > 0 ? "providers" : settingsTab);
 $("setup-cta").onclick = () => openSettings("providers");
 // the setup bar's link: a missing default model is chosen in the model menu, everything else in settings > providers
 $("setup-link").onclick = () => { if (needsChoice()) openModelMenu(); else openSettings("providers"); };
-$("pv-start").onclick = closeSettings;
-$("pv-q").addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("pv-q").value) { e.preventDefault(); e.stopPropagation(); $("pv-q").value = ""; applyFilter(); }
-});
-$("pv-q").addEventListener("input", applyFilter);
-$("pv-url").placeholder = "http://127.0.0.1:8317";
-$("pv-url").addEventListener("input", () => { $("pv-url").dataset.dirty = "1"; clearPvLocalError(); syncPvButtons(); });
-$("pv-key").addEventListener("input", () => { clearPvLocalError(); syncPvButtons(); });
-/** A check made in the page (empty key, bad address): kept over reloads until the fields change. */
-function setPvLocalError(msg) { pvLocalError = msg; showPvError(msg); }
-function clearPvLocalError() { if (pvLocalError) { pvLocalError = ""; showPvError(""); } }
 
 /** /api/me: the next message's model, whether a provider is configured, image support, the upload cap. */
 let lastMe = null;
@@ -1382,7 +1269,6 @@ function applyMe(me) {
   if (Number(me.uploadMax) > 0) uploadMax = Number(me.uploadMax);
   // (Settings > General's restart card follows the me store: web/features/general, Stage 8.7g)
   syncReady();
-  if (page === "settings" && settingsTab === "models") renderSettingsModels();
   // the default may have changed (another tab, a sign-in): the open session's chip follows it
   const sig = JSON.stringify([meDefault, mePinned, meState]);
   if (sig !== meSig) {
@@ -1398,262 +1284,10 @@ async function refreshMe() {
   if (r.ok) applyMe(await r.json());
 }
 
-async function loadProvider() {
-  loadProviders(); // the built-in providers list (in parallel)
-  try { provider = await api("/api/provider"); } catch (err) { if (err.message !== "unauthorized") showPvError(() => providerErrorText("network")); return; }
-  renderProvider();
-  await refreshMe().catch(() => {}); // composer, setup bar, footer model: the page may show a change made elsewhere
-}
-// (Back to this tab: the page catches up with changes made in another tab or device — web/features/settings listens.)
-
-// msg may be a function returning the text: kept in pvErrorMsg so relocalize() shows it again in the new language
-let pvErrorMsg = "";
-function showPvError(msg) {
-  pvErrorMsg = msg || "";
-  const shown = typeof msg === "function" ? msg() : msg || "";
-  $("pv-error").textContent = shown; $("pv-error").hidden = !shown;
-}
-function renderPvMeta() {
-  const st = providerStatus(provider, Date.now()), m = $("pv-meta");
-  m.textContent = st.meta;
-  m.className = `pv-meta ${st.level === "ok" ? "" : st.level}`.trim();
-}
-function selectedModel() { return provider && provider.model ? provider.model.current : null; }
-function syncPvButtons() {
-  const p = provider || {};
-  const locked = !!p.managedExternally;
-  const dirty = $("pv-url").dataset.dirty === "1" || $("pv-key").value !== "";
-  for (const id of ["pv-url", "pv-key", "pv-save"]) $(id).disabled = pvBusy || locked;
-  const r = $("pv-refresh");
-  r.disabled = pvBusy || locked || !p.modelCount && !p.keyStored || dirty;
-  r.title = t(dirty ? "pv.refreshDirty" : "pv.refreshTitle");
-}
-function renderProvider() {
-  const p = provider || {};
-  const st = providerStatus(p, Date.now());
-  const url = $("pv-url");
-  if (url.dataset.dirty !== "1" && document.activeElement !== url) url.value = p.baseUrl || (p.modelCount ? "" : "http://127.0.0.1:8317");
-  const key = $("pv-key");
-  key.placeholder = st.keyPlaceholder; // the value itself is never written here
-  $("pv-key-hint").textContent = st.keyHint;
-  renderPvMeta();
-  const err = p.lastError ? () => providerErrorText(p.lastError.code, p.lastError.message, p.lastError.params) : p.status === "error" && p.error ? () => t("pv.configUnusable", { error: p.error }) : "";
-  if (!pvBusy) showPvError(pvLocalError || err);
-  const legacy = $("pv-legacy");
-  if (p.managedExternally) { legacy.hidden = false; legacy.textContent = t("pv.legacyExternal"); }
-  else if (p.managed === false) { legacy.hidden = false; legacy.textContent = p.envVar ? t("pv.legacyHandEnv", { name: p.envVar }) : t("pv.legacyHand"); }
-  else legacy.hidden = true;
-  // current model + lock
-  const m = p.model || {};
-  const models = Array.isArray(p.models) ? p.models : [];
-  $("pv-current-name").textContent = m.current ? modelLabel(m.current, models) : t("model.unset");
-  $("pv-current-id").textContent = m.current || "";
-  const lock = $("pv-lock"), lt = m.pinned ? lockText(m.source, m.current) : "";
-  lock.textContent = lt;
-  lock.hidden = !lt;
-  const msg = $("pv-model-msg");
-  if (m.savedMissing && m.saved) { msg.hidden = false; msg.className = "pv-meta warn"; msg.textContent = t("pv.savedMissing", { saved: m.saved, current: modelLabel(m.current, models) }); }
-  // list: rebuilt only when it changed; otherwise filtered and re-marked in place (focus and scroll survive)
-  const sig = modelsSig(models);
-  if (sig !== pvSig) {
-    pvSig = sig;
-    pvLastQ = null;
-    $("pv-models").replaceChildren(modelListDom(document, groupModels(models), selectedModel()));
-    rowById.clear();
-    for (const row of $("pv-models").querySelectorAll("label[data-id]")) rowById.set(row.dataset.id, row);
-  }
-  setRowsLocked(rowsLocked());
-  markSelected(selectedModel());
-  applyFilter();
-  syncPvButtons();
-}
-// also while hidden: its attributes (placeholder, titles) are read by screen readers and tooltips. shown: what the page
-// shows now (renderProvider would replace a request error with lastError's); group labels and tags live in the rows.
-App.on("relocalize", () => { if (!provider) return; const shown = pvErrorMsg; pvSig = ""; renderProvider(); if (!pvBusy) showPvError(shown); }, 120);
-/**
- * Rows locked while a request runs or the model is pinned: aria-disabled, not the disabled property, so the focused
- * row keeps keyboard focus (a disabled radio drops it to <body>). The change handler refuses locked rows.
- */
-function setRowsLocked(on) {
-  for (const row of rowById.values()) {
-    const input = row.querySelector("input");
-    if (on) input.setAttribute("aria-disabled", "true"); else input.removeAttribute("aria-disabled");
-    row.classList.toggle("locked", on);
-  }
-}
-const rowsLocked = () => pvBusy || pvModelBusy || !!(provider && (provider.managedExternally || (provider.model && provider.model.pinned)));
-function markSelected(id) {
-  for (const [rid, row] of rowById) {
-    const on = rid === id;
-    row.classList.toggle("selected", on);
-    const input = row.querySelector("input");
-    if (input.checked !== on) input.checked = on;
-  }
-}
-function applyFilter() {
-  const models = (provider && provider.models) || [];
-  const q = $("pv-q").value;
-  const keep = filterModels(models, q);
-  for (const [id, row] of rowById) row.hidden = !keep.has(id);
-  const qChanged = q.trim() !== pvLastQ;
-  for (const g of $("pv-models").children) {
-    const rows = [...g.querySelectorAll("label[data-id]")];
-    g.hidden = rows.length > 0 && rows.every((r) => r.hidden);
-    // The non-chat group: opens while a search matches in it; with no search it keeps the user's own state (or opens
-    // when it holds the selected model). Only a changed query or a rebuilt list sets it; an ordinary re-render never does.
-    if (g.tagName === "DETAILS" && qChanged) {
-      const sel = selectedModel();
-      const want = q.trim() !== "" ? !g.hidden : pvGroupOpen || rows.some((r) => r.dataset.id === sel);
-      if (g.open !== want) { g.__auto = true; g.open = want; } // its toggle event is not the user's
-    }
-  }
-  pvLastQ = q.trim();
-  const empty = $("pv-empty");
-  if (!models.length) { empty.hidden = false; empty.textContent = t("pv.emptyList"); }
-  else if (!keep.size) { empty.hidden = false; empty.textContent = t("pv.noMatch", { query: q.trim() }); }
-  else empty.hidden = true;
-}
-/** Busy look of the clicked button while the request runs (up to the server's 15 s timeout). */
-function pvBusyUi(on, btn) {
-  pvBusy = on;
-  $("pv-form").setAttribute("aria-busy", String(on));
-  if (btn) {
-    if (on) { btn.__kids = [...btn.childNodes]; btn.replaceChildren(icon("loader", "spin"), el("span", "", t("pv.loading"))); }
-    else if (btn.__kids) { btn.replaceChildren(...btn.__kids); btn.__kids = null; }
-  }
-  if (on) { showPvError(""); $("pv-meta").className = "pv-meta"; $("pv-meta").textContent = t("pv.loadingMeta"); }
-  syncPvButtons();
-  setRowsLocked(on || rowsLocked());
-}
-/** After a save or refresh (inputs were disabled, so focus fell to <body>): where the keyboard should continue. */
-function pvRefocus(target) {
-  const a = document.activeElement;
-  if (target && !target.disabled && page === "settings" && settingsTab === "providers" && (!a || a === document.body)) target.focus();
-}
-const PV_FIELD = { invalid_url: "pv-url", key_required: "pv-key", bad_key: "pv-key", unauthorized: "pv-key" };
-async function pvRequest(path, body, btn) {
-  if (pvBusy) return;
-  const wasReady = providerReady;
-  pvLocalError = "";
-  pvBusyUi(true, btn);
-  try {
-    const res = await api(path, { method: "POST", body: JSON.stringify(body) });
-    $("pv-key").value = ""; // the key is gone from the page once the server has it
-    delete $("pv-url").dataset.dirty;
-    provider = res;
-    pvBusyUi(false, btn);
-    renderProvider();
-    await refreshMe().catch(() => {});
-    modelsAt = 0; loadProviders(); // the CLIProxyAPI card's status line and the model menu
-    const m = $("pv-meta");
-    m.className = "pv-meta ok";
-    const warning = providerWarningText(res);
-    const changed = listChangesText(res); // what this fetch added / removed (none on a first save)
-    m.textContent = t("pv.loaded", { count: Number(res.modelCount) || 0, model: modelLabel(res.model && res.model.current, res.models) }) + (changed ? ` · ${changed}` : "") + (warning ? ` · ${warning}` : "");
-    if (!wasReady && providerReady) $("pv-start").hidden = false;
-    const sel = rowById.get(selectedModel());
-    pvRefocus(sel && !sel.hidden ? sel.querySelector("input") : btn);
-  } catch (err) {
-    // the typed key stays, so a wrong address can be fixed without typing it again
-    pvBusyUi(false, btn);
-    if (loggedOut(err)) return; // login form shown
-    const why = () => providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
-    showPvError(why);
-    await loadProvider(); // lastError / last good list from the server
-    showPvError(why);
-    pvRefocus($(PV_FIELD[err.code] || "") || btn);
-  }
-}
-$("pv-form").onsubmit = (e) => {
-  e.preventDefault();
-  const n = normalizeBaseUrl($("pv-url").value);
-  if (!n.ok) { setPvLocalError(() => providerErrorText(n.code)); $("pv-url").focus(); return; }
-  const key = $("pv-key").value.trim();
-  const sameBase = provider && provider.baseUrl === n.url;
-  if (!key && !(provider && provider.keyStored && sameBase)) {
-    const baseChanged = !!(provider && provider.keyStored);
-    setPvLocalError(() => providerErrorText("key_required", "", { baseChanged }));
-    $("pv-key").focus();
-    return;
-  }
-  $("pv-url").value = n.url;
-  pvRequest("/api/provider", key ? { baseUrl: n.url, apiKey: key } : { baseUrl: n.url }, $("pv-save"));
-};
-$("pv-refresh").onclick = () => pvRequest("/api/provider/refresh", {}, $("pv-refresh"));
-$("pv-models").addEventListener("toggle", (e) => {
-  const g = e.target;
-  if (!g || g.tagName !== "DETAILS") return;
-  if (g.__auto) { g.__auto = false; return; } // set by applyFilter, not by the user
-  if (!$("pv-q").value.trim()) pvGroupOpen = g.open;
-}, true);
-// Arrow keys move focus between visible rows without choosing (a native radio group would save a new default for every
-// session on each step); Space or Enter chooses the focused row, as does a click.
-$("pv-models").addEventListener("keydown", (e) => {
-  const input = e.target;
-  if (!input || input.name !== "pv-model" || e.altKey || e.ctrlKey || e.metaKey) return;
-  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-  if (step || e.key === "Home" || e.key === "End") {
-    e.preventDefault();
-    const rows = [...$("pv-models").querySelectorAll("label[data-id]")].filter((r) => r.offsetParent !== null);
-    const i = rows.findIndex((r) => r.contains(input));
-    const j = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, i + step));
-    if (rows[j]) { const next = rows[j].querySelector("input"); next.focus(); next.scrollIntoView({ block: "nearest" }); }
-  } else if (e.key === "Enter") { e.preventDefault(); if (!input.checked) input.click(); }
-});
-$("pv-models").addEventListener("change", async (e) => {
-  const input = e.target;
-  if (!input || input.name !== "pv-model") return;
-  const id = input.value, prev = selectedModel();
-  if (rowsLocked()) { markSelected(prev); return; }
-  const msg = $("pv-model-msg");
-  const info = ((provider && provider.models) || []).find((m) => m.id === id);
-  if (info && info.hidden && !(await confirmDanger({
-    title: () => t("pv.hiddenTitle"),
-    body: () => [["", t("pv.hiddenConfirm", { model: modelLabel(id, provider.models) })]],
-    ok: () => t("pv.hiddenYes"),
-    cancel: () => t("ctx.cancel"),
-    plain: true, // not destructive: the primary button, not the red one
-  }))) {
-    const cur = selectedModel(); // a refresh while the dialog was open may have changed it or rebuilt the rows
-    markSelected(cur);
-    (rowById.get(cur) || rowById.get(id))?.querySelector("input")?.focus();
-    return;
-  }
-  // The dialog is not blocking like window.confirm: re-check what a background refresh may have changed meanwhile.
-  if (info && info.hidden && (rowsLocked() || !((provider && provider.models) || []).some((m) => m.id === id))) {
-    markSelected(selectedModel());
-    return;
-  }
-  markSelected(id);
-  pvModelBusy = true;
-  setRowsLocked(true);
-  try {
-    const res = await api("/api/provider/model", { method: "POST", body: JSON.stringify({ model: id }) });
-    if (provider && provider.model) { provider.model.current = res.model; provider.model.saved = res.model; provider.model.savedMissing = false; provider.model.source = "saved"; }
-    pvModelBusy = false;
-    renderProvider();
-    msg.hidden = false;
-    msg.className = "pv-meta ok";
-    const warning = providerWarningText(res);
-    msg.textContent = t("pv.modelChanged", { model: modelLabel(res.model, provider && provider.models) }) + (warning ? ` (${warning})` : "") + (info && info.hidden ? ` · ${t("pv.hiddenWarn")}` : "");
-    if (info && info.hidden) msg.className = "pv-meta warn";
-    await refreshMe().catch(() => {});
-  } catch (err) {
-    pvModelBusy = false;
-    markSelected(prev);
-    renderProvider();
-    msg.hidden = false;
-    msg.className = "pv-meta error";
-    msg.textContent = providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
-  }
-});
-
-// ---- built-in providers (GET /api/providers), sign-in cards, the composer's model chip and menu ----------------------
-// The providers page lists every built-in provider below the CLIProxyAPI card (the custom provider, the form above).
-// A sign-in runs in one inline card at a time (POST /login -> long-poll GET /login/<flow>?after=<seq> -> answers);
-// closing the card, leaving the page or the tab cancels it, which frees its callback port on the server. Typed answers
-// stay in their input only until sent: never kept in variables, texts, storage, notices or the console.
-const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
+// ---- the send gate, a provider's expired sign-in, the composer's model chip and menu --------------------------------
+// (Settings > Providers — the CLIProxyAPI card, the built-in providers and their sign-in card — and Settings > Models:
+// web/features/providers and models-tab since Stage 8.7h)
+const { errText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, stepIndex, blockReason, signInChange, signInNext, hasCodeTag } = window.PiaynLib;
 /** (Stage 5.5z, review F5) A model's tags in a <span class=`cls`> (the composer's menu, the settings' radios): needs sign-in, its context, images, reasoning, code mode. */
 function modelTags(m, cls) {
   const tags = el("span", cls);
@@ -1670,14 +1304,10 @@ let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", m
 // /api/me answers applied so far (Stage 7.9a): PiP's chip reads its model again after each (web/features/pip
 // modelFollow, on the `me` store applyMe writes; legacy meSeq) — a read of it may have seen a newer default than meSig, which the next answer can show unchanged
 let meSeq = 0;
-let provRows = null, provLoading = null, provMsg = null, provLegacyOpen = false;
-let flow = null; // the sign-in card: { provider, name, type, id, seq, events, pending, state, error, warnings, defaultSet, def, answered, answerErr, busy, el }
 // The open session's next model (GET /api/sessions/:id/model): its own (modelSet) or the default. sessionGen drops
 // answers that arrive after a newer request or a session switch.
 let sessionInfo = null, sessionGen = 0;
 let modelRows = null, modelsAt = 0, modelsLoading = null, modelMsg = null;
-let codeModeState = null; // {mode, pinned} from GET /api/models (Settings > Models' code mode)
-let autoTitlesState = null; // true / false from GET /api/models (Settings > Models' session titles, Stage 2.5r); null: not loaded
 // The starred models (Stage 2.5s): modelKey keys from GET /api/models favorites, first in every model menu (lib.js
 // groupModelRows). favPending: stars still being saved (a list load meanwhile would undo them on screen). favSeq numbers
 // the saves in send order; favLast {seq, list} is the newest successful answer and favDone the burst's saved keys
@@ -1730,118 +1360,6 @@ async function refreshSessionModel() {
 }
 App.on("sessionOpen", refreshSessionModel, 200); // the chip: this session's own model or the default
 
-// -- providers list
-function setProvMsg(fn, kind) {
-  provMsg = fn ? { fn, kind } : null;
-  msgLine($("prov-msg"), fn, kind);
-}
-function loadProviders() {
-  provLoading ??= api("/api/providers")
-    .then((r) => { provRows = Array.isArray(r.providers) ? r.providers : []; renderProvRows(); })
-    .catch((err) => { if (!loggedOut(err)) setProvMsg(() => t("prov.load_failed", { error: errText(err.code, err.message) }), "error"); })
-    .finally(() => { provLoading = null; });
-  return provLoading;
-}
-function provButton(label, iconName, onclick, cls) {
-  const b = el("button", `btn btn-sm ${cls || "btn-outline"}`);
-  b.type = "button";
-  b.append(icon(iconName), el("span", "", label));
-  b.onclick = onclick;
-  return b;
-}
-function provRow(r) {
-  const row = el("div", "prov-row");
-  row.setAttribute("role", "listitem");
-  row.dataset.id = r.id;
-  const st = providerRowStatus(r);
-  const head = el("div", "prov-head"), txt = el("div", "prov-text"), name = el("span", "prov-name");
-  const dot = el("span", "prov-dot");
-  dot.dataset.tone = st.tone;
-  name.append(dot, el("span", "", r.name));
-  if (r.legacy) name.append(el("span", "tag", t("prov.legacy")));
-  const status = el("span", "prov-status", st.text + (r.configured && r.modelCount ? ` · ${t("prov.models_n", { count: r.modelCount })}` : ""));
-  status.dataset.tone = st.tone;
-  txt.append(name, status);
-  const hint = st.envManaged ? t("prov.env_hint") : r.extra && !r.configured ? t(`prov.extra.${r.extra}`) : "";
-  if (hint) txt.append(el("span", "prov-hint", hint));
-  const acts = el("div", "prov-actions");
-  if (r.oauth) acts.append(provButton(signInText(r), "log-in", () => startFlow(r, "oauth"), !r.configured || r.needsSignIn ? "btn-primary" : "btn-outline"));
-  if (r.apiKeyLogin) acts.append(provButton(t("prov.api_key"), "key", () => startFlow(r, "api_key"), !r.configured && !r.oauth ? "btn-primary" : "btn-outline"));
-  if (st.canLogout) acts.append(provButton(t("prov.logout"), "log-out", () => logoutProvider(r), "btn-ghost"));
-  head.append(txt, acts);
-  row.append(head);
-  if (flow && flow.provider === r.id && flow.el) row.append(flow.el);
-  return row;
-}
-/** Rows for the search box; the sign-in card moves into its new row (its typed input and focus survive). */
-function renderProvRows() {
-  const custom = (provRows || []).find((r) => r.kind === "custom");
-  if (custom) {
-    const st = providerRowStatus(custom), s = $("pv-card-status");
-    s.textContent = st.text + (custom.configured && custom.modelCount ? ` · ${t("prov.models_n", { count: custom.modelCount })}` : "");
-    s.dataset.tone = st.tone;
-  }
-  if (!provRows) return;
-  const q = $("prov-q").value, shown = filterProviders(sortProviders(provRows), q);
-  $("pv-card").hidden = !!custom && !shown.includes(custom);
-  const focused = flow && flow.el && flow.el.contains(document.activeElement) ? document.activeElement : null;
-  // (Stage 4.7q) the OpenAI-compatible endpoints (kind "endpoint") have their own card (app.d/endpoints.js)
-  const builtins = shown.filter((r) => r.kind !== "custom" && r.kind !== "endpoint"), legacy = builtins.filter((r) => r.legacy);
-  const kids = builtins.filter((r) => !r.legacy).map(provRow);
-  if (legacy.length) {
-    const d = el("details", "prov-legacy");
-    d.open = provLegacyOpen || !!q.trim() || legacy.some((r) => flow && flow.provider === r.id);
-    d.append(el("summary", "", t("prov.legacy_group", { count: legacy.length })), ...legacy.map(provRow));
-    d.addEventListener("toggle", () => { if (!$("prov-q").value.trim()) provLegacyOpen = d.open; });
-    kids.push(d);
-  }
-  $("prov-list").replaceChildren(...kids);
-  if (focused && focused.isConnected) focused.focus();
-  const empty = $("prov-empty");
-  empty.hidden = shown.length > 0;
-  if (!shown.length) empty.textContent = t("prov.no_match", { query: q.trim() });
-}
-$("prov-q").addEventListener("input", renderProvRows);
-$("prov-q").addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("prov-q").value) { e.preventDefault(); e.stopPropagation(); $("prov-q").value = ""; renderProvRows(); }
-});
-// the CLIProxyAPI card: open while it is the only way in (nothing configured) or as the user left it
-try { $("pv-card").open = localStorage.getItem("piayn-pv-card") === "1"; } catch {}
-$("pv-card").addEventListener("toggle", () => { try { localStorage.setItem("piayn-pv-card", $("pv-card").open ? "1" : "0"); } catch {} });
-$("prov-check").onclick = async () => {
-  const b = $("prov-check"), label = b.querySelector("span");
-  if (b.disabled) return;
-  b.disabled = true;
-  label.textContent = t("prov.checking");
-  try {
-    const r = await api("/api/providers/check", { method: "POST", body: "{}" });
-    provRows = Array.isArray(r.providers) ? r.providers : provRows;
-    renderProvRows();
-    const late = !!(r.sweep && r.sweep.timedOut);
-    setProvMsg(() => t(late ? "prov.check_timeout" : "prov.checked"), late ? "warn" : "ok");
-    refreshMe().catch(() => {});
-  } catch (err) {
-    if (!loggedOut(err)) setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
-  } finally { b.disabled = false; label.textContent = t("prov.check"); }
-};
-async function logoutProvider(r) {
-  const ok = await confirmDanger({
-    title: () => t("prov.logout_title", { name: r.name }),
-    body: () => [["cf-warn", t("prov.logout_confirm", { name: r.name })]],
-    ok: () => t("prov.logout"),
-    cancel: () => t("ctx.cancel"),
-  });
-  if (!ok) return;
-  try {
-    const res = await api(`/api/providers/${encodeURIComponent(r.id)}/logout`, { method: "POST", body: "{}" });
-    const fallback = Array.isArray(res.warnings) && res.warnings.includes("env_fallback");
-    setProvMsg(() => t("prov.logged_out", { name: r.name }) + (fallback ? ` · ${t("warn.env_fallback")}` : ""), fallback ? "warn" : "ok");
-  } catch (err) {
-    if (loggedOut(err)) return;
-    setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
-  }
-  afterProviderChange();
-}
 /**
  * `event: providers` (Stage 2.5l): a run found a provider's sign-in expired (the server asked it again and it refused),
  * or a mark went away. The badge, setup bar, chip and the providers list follow at once; a new mark also says so in
@@ -1865,256 +1383,18 @@ function onSignInChange(data) {
     signInNoticeFor = next ? next.id : null;
     if (noticeNow().action === signInAction) { if (next) showSignIn(next); else notice(""); }
   }
-  if (!flowActive()) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
+  if (!bridgeCall("flowActive")) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
 }
 App.onSse("providers", (ev) => onSignInChange(ev.data), { stream: "both", order: 20 }); // a provider's sign-in expired or works again
 /** After a sign-in, logout or CLIProxyAPI change: the list, /api/me, the models and the open session's chip. */
 function afterProviderChange() {
   modelsAt = 0;
-  loadProviders();
+  bridgeCall("loadProviders"); // (Settings > Providers' list, web/features/providers)
   refreshMe().catch(() => {});
   if (current) refreshSessionModel();
   loadProjects().catch(() => {}); // the projects' defaultModelState (chip, send gate, "Follow ..." row) may have changed
-  if (modelRows) loadModels(true).then(() => { renderChip(); if (!$("model-menu").hidden) renderModelMenu(); if (page === "settings" && settingsTab === "models") renderSettingsModels(); }).catch(() => {});
+  if (modelRows) loadModels(true).then(() => { renderChip(); if (!$("model-menu").hidden) renderModelMenu(); }).catch(() => {});
 }
-
-// -- sign-in card
-const flowActive = () => !!(flow && (flow.state === "running" || flow.state === "starting"));
-function cancelFlowId(id, keepalive) {
-  fetch(`/api/providers/login/${id}/cancel`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}", keepalive: !!keepalive }).catch(() => {});
-}
-/** Close the card; a running sign-in is cancelled. */
-function closeFlow() {
-  const f = flow;
-  if (!f) return;
-  flow = null;
-  if ((f.state === "running" || f.state === "starting") && f.id) cancelFlowId(f.id);
-  if (f.state === "running" || f.state === "starting") f.state = "closed"; // ends its poll loop
-  if (f.el) f.el.remove();
-}
-addEventListener("pagehide", () => { if (flow && flow.id && flow.state === "running") cancelFlowId(flow.id, true); });
-async function startFlow(r, type) {
-  closeFlow(); // one card at a time
-  const f = { provider: r.id, name: r.name, type, id: "", seq: 0, events: [], pending: "", state: "starting", answered: new Map(), el: el("div", "flow-card") };
-  f.el.setAttribute("role", "group");
-  flow = f;
-  renderFlow(f);
-  renderProvRows();
-  try {
-    const res = await api(`/api/providers/${encodeURIComponent(r.id)}/login`, { method: "POST", body: JSON.stringify({ type }) });
-    if (flow !== f) { if (res.flowId) cancelFlowId(res.flowId); return; }
-    f.id = res.flowId;
-    f.state = "running";
-  } catch (err) {
-    if (flow !== f) return;
-    if (loggedOut(err)) { closeFlow(); return; }
-    f.state = "failed";
-    f.error = { code: err.code || "login_failed", detail: err.code ? "" : String(err.message || "") };
-    renderFlow(f);
-    return;
-  }
-  renderFlow(f);
-  pollFlow(f);
-}
-function mergeFlow(f, snap) {
-  for (const ev of Array.isArray(snap.events) ? snap.events : []) if (ev && ev.seq > f.seq) { f.events.push(ev); f.seq = ev.seq; }
-  if (Number(snap.seq) > f.seq) f.seq = Number(snap.seq);
-  f.pending = snap.pending || "";
-  f.state = snap.state === "done" || snap.state === "failed" ? snap.state : "running";
-  f.error = snap.error;
-  f.warnings = Array.isArray(snap.warnings) ? snap.warnings : [];
-  f.defaultSet = !!snap.defaultSet;
-  f.def = snap.default || null;
-}
-async function pollFlow(f) {
-  while (flow === f && f.state === "running") {
-    const t0 = Date.now(), before = `${f.seq}|${f.pending}|${f.state}`;
-    let snap;
-    try { snap = await api(`/api/providers/login/${f.id}?after=${f.seq}`); } catch (err) {
-      if (flow !== f) return;
-      if (err.code === "flow_gone") { f.state = "failed"; f.error = { code: "flow_gone", detail: "" }; renderFlow(f); return; }
-      if (loggedOut(err)) return;
-      await pause(2000);
-      continue;
-    }
-    if (flow !== f || f.state !== "running") return;
-    mergeFlow(f, snap);
-    const same = `${f.seq}|${f.pending}|${f.state}` === before;
-    if (!same) renderFlow(f); // an empty long-poll (about every 25 s) leaves the card, its focus and a "Copied" label alone
-    if (same && Date.now() - t0 < 1000) await pause(1000); // never a tight loop
-  }
-  if (flow === f && f.state === "done") afterProviderChange();
-}
-// Focusable parts of the card that survive a rebuild: found again by selector and position (an option by its id).
-const FLOW_FOCUS = [".flow-x", ".flow-opt", ".flow-copy", ".flow-link", ".flow-submit", ".flow-retry", ".flow-detail summary"];
-function flowFocusKey(box) {
-  const a = document.activeElement;
-  if (!a || !box.contains(a)) return null;
-  for (const sel of FLOW_FOCUS) {
-    const n = a.closest(sel);
-    if (n && box.contains(n)) return { sel, opt: n.dataset.opt, i: [...box.querySelectorAll(sel)].indexOf(n) };
-  }
-  return null;
-}
-function restoreFlowFocus(box, k) {
-  if (!k) return false;
-  const all = [...box.querySelectorAll(k.sel)];
-  const n = k.opt !== undefined ? all.find((x) => x.dataset.opt === k.opt) : all[k.i];
-  if (!n) return false;
-  n.focus();
-  return true;
-}
-/** The card from the flow's events; what is typed in the open answer field and the focused control are carried over. */
-function renderFlow(f) {
-  if (!f.el) return;
-  const old = f.el.querySelector("[data-answer]");
-  const keep = old ? { pid: old.dataset.answer, value: old.value, focus: document.activeElement === old } : null;
-  const fk = flowFocusKey(f.el);
-  f.el.setAttribute("aria-label", t("flow.title", { name: f.name }));
-  const head = el("div", "flow-head");
-  head.append(el("span", "flow-title", t("flow.title", { name: f.name })));
-  const x = el("button", "icon-btn flow-x");
-  x.type = "button";
-  const xl = t(flowActive() && flow === f ? "flow.cancel" : "flow.close");
-  x.title = xl;
-  x.setAttribute("aria-label", xl);
-  x.append(icon("x"));
-  x.onclick = () => {
-    const pid = f.provider;
-    closeFlow();
-    const b = $("prov-list").querySelector(`.prov-row[data-id="${CSS.escape(pid)}"] .prov-actions button`);
-    if (b) b.focus();
-  };
-  head.append(x);
-  const body = el("div", "flow-body");
-  for (const ev of f.events) {
-    const n = ev.kind === "prompt" ? promptDom(f, ev) : flowNoticeDom(document, ev);
-    if (n) body.append(n);
-  }
-  const foot = el("div", "flow-foot");
-  if (f.state === "starting" || (f.state === "running" && !f.pending)) foot.append(icon("loader", "spin"), el("span", "", t("flow.waiting")));
-  else if (f.state === "done") {
-    foot.classList.add("ok");
-    foot.append(icon("check"), el("span", "", t("flow.done")));
-    const notes = [];
-    if (f.defaultSet) notes.push(t("warn.default_set", { model: f.def ? `${f.def.provider}/${f.def.modelId}` : "" }));
-    if ((f.warnings || []).includes("short_key")) notes.push(t("warn.short_key"));
-    for (const n of notes) foot.append(el("p", "flow-note", n));
-  } else if (f.state === "failed") {
-    const code = (f.error && f.error.code) || "login_failed";
-    foot.classList.add("error");
-    foot.append(icon("alert"), el("span", "", flowErrorText(code)));
-    const detail = f.error && f.error.detail && f.error.detail !== code ? String(f.error.detail) : "";
-    if (detail) {
-      const d = el("details", "flow-detail");
-      d.append(el("summary", "", t("flow.details")), el("pre", "", detail));
-      foot.append(d);
-    }
-    const retry = provButton(t("flow.retry"), "rotate-ccw", () => { const r = (provRows || []).find((x) => x.id === f.provider) || { id: f.provider, name: f.name }; startFlow(r, f.type); }, "btn-outline");
-    retry.classList.add("flow-retry");
-    foot.append(retry);
-  }
-  f.el.replaceChildren(head, body, foot);
-  const n0 = keep && f.el.querySelector("[data-answer]");
-  if (n0 && n0.dataset.answer === keep.pid) n0.value = keep.value;
-  const step = `${f.pending}|${f.state}`;
-  if (n0 && n0.dataset.answer === keep.pid && keep.focus) n0.focus();
-  else if (restoreFlowFocus(f.el, fk) && f.autoStep === step) { /* same step: the focus stays where it was */ }
-  else if (flow === f && page === "settings" && settingsTab === "providers" && f.autoStep !== step) {
-    f.autoStep = step;
-    // a new step: put the keyboard on it (the recommended option of a choice, or the answer field)
-    const n = f.el.querySelector("[data-answer]") || f.el.querySelector(".flow-opt.btn-primary") || f.el.querySelector(".flow-opt");
-    if (n && (document.activeElement === document.body || f.el.contains(document.activeElement) || !document.activeElement)) n.focus();
-  }
-}
-function promptDom(f, ev) {
-  const box = el("div", `flow-ev flow-prompt flow-${ev.type}`);
-  const active = f.state === "running" && f.pending === ev.promptId && !f.answered.has(ev.promptId);
-  box.append(el("div", "flow-msg", String(ev.message || "")));
-  if (!active) {
-    box.classList.add("past");
-    if (f.answered.has(ev.promptId)) { const a = f.answered.get(ev.promptId); box.append(el("span", "tag", a ? `${t("flow.answered")} · ${a}` : t("flow.answered"))); }
-    return box;
-  }
-  if (ev.type === "select") {
-    const opts = el("div", "flow-options");
-    for (const o of Array.isArray(ev.options) ? ev.options : []) {
-      const rec = o.id === ev.recommended;
-      const b = el("button", `btn flow-opt ${rec ? "btn-primary" : "btn-outline"}`);
-      b.type = "button";
-      b.dataset.opt = String(o.id);
-      const lbl = el("span", "flow-opt-text");
-      lbl.append(el("span", "flow-opt-label", String(o.label || o.id)));
-      if (o.description) lbl.append(el("span", "flow-opt-desc", String(o.description)));
-      b.append(lbl);
-      if (rec) b.append(el("span", "tag flow-rec", t("flow.recommended")));
-      b.onclick = () => answerFlow(f, ev, o.id, String(o.label || o.id));
-      opts.append(b);
-    }
-    box.append(opts);
-  } else {
-    const form = el("form", "flow-form");
-    form.noValidate = true;
-    let input;
-    if (ev.type === "manual_code") {
-      box.append(el("p", "field-hint", t("flow.paste_hint")));
-      input = el("textarea", "input flow-input");
-      input.rows = 2;
-      input.maxLength = 4096;
-      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
-    } else {
-      input = el("input", "input flow-input");
-      input.type = ev.type === "secret" ? "password" : "text";
-      input.autocomplete = ev.type === "secret" ? "new-password" : "off";
-      input.maxLength = ev.type === "secret" ? 8192 : 2048;
-    }
-    input.setAttribute("autocapitalize", "off");
-    input.spellcheck = false;
-    input.dataset.answer = ev.promptId;
-    if (ev.placeholder) input.placeholder = String(ev.placeholder);
-    input.setAttribute("aria-label", String(ev.message || ""));
-    const submit = el("button", "btn btn-primary flow-submit", t("flow.submit"));
-    submit.type = "submit";
-    form.append(input, submit);
-    form.onsubmit = (e) => { e.preventDefault(); answerFlow(f, ev, input.value, "", input); };
-    box.append(form);
-    if (ev.type === "secret") box.append(el("p", "field-hint", t("flow.secret_hint")));
-  }
-  if (f.answerErr && f.answerErr.pid === ev.promptId) box.append(el("p", "flow-err", f.answerErr.fn()));
-  return box;
-}
-async function answerFlow(f, ev, value, shown, input) {
-  if (f.busy || flow !== f) return;
-  if (ev.type !== "text" && !String(value).trim()) {
-    f.answerErr = { pid: ev.promptId, fn: () => t("err.empty_answer") };
-    renderFlow(f);
-    const n = f.el.querySelector("[data-answer]");
-    if (n) n.focus();
-    return;
-  }
-  f.busy = true;
-  f.answerErr = null;
-  try {
-    await api(`/api/providers/login/${f.id}/answer`, { method: "POST", body: JSON.stringify({ promptId: ev.promptId, value: String(value) }) });
-    if (input) input.value = ""; // gone from the page once the server has it
-    f.answered.set(ev.promptId, shown);
-  } catch (err) {
-    if (err.code === "prompt_gone") f.answered.set(ev.promptId, "");
-    else if (err.code === "flow_gone") { f.state = "failed"; f.error = { code: "flow_gone", detail: "" }; }
-    else if (!loggedOut(err)) f.answerErr = { pid: ev.promptId, fn: () => errText(err.code, err.message, err.params) };
-  } finally { f.busy = false; }
-  if (flow === f) renderFlow(f);
-}
-// device codes: copy with the same fallback as code blocks
-$("prov-list").addEventListener("click", async (e) => {
-  const b = e.target.closest(".flow-copy");
-  if (!b) return;
-  const ok = await copyText(b.dataset.copy || "");
-  const label = b.querySelector("span");
-  label.textContent = t(ok ? "code.copied" : "code.copyFailed");
-  clearTimeout(b.__t);
-  b.__t = setTimeout(() => { label.textContent = t("flow.copy_code"); }, 1500);
-});
 
 // -- composer model chip and menu
 /**
@@ -2149,8 +1429,7 @@ function loadModels(force, via = api) { // (via: boot's own api, Stage 8.5a)
   modelsLoading ??= via("/api/models")
     .then((r) => {
       modelRows = Array.isArray(r.models) ? r.models : []; modelsAt = Date.now();
-      if (typeof r.codeMode === "string") codeModeState = { mode: r.codeMode, pinned: !!r.codeModePinned };
-      if (typeof r.autoTitles === "boolean" && !titlesBusy) autoTitlesState = r.autoTitles;
+      bridgeCall("modelsTaken", r); // Settings > Models' code mode and session titles (web/features/models-tab, Stage 8.7h)
       if (Array.isArray(r.favorites) && !favPending) favoritesState = r.favorites;
       return modelRows;
     })
@@ -2347,7 +1626,7 @@ async function toggleFavorite(key) {
   const flip = (v) => { favoritesState = v ? [...favoritesState.filter((k) => k !== key), key] : favoritesState.filter((k) => k !== key); };
   const redraw = () => {
     if (!$("model-menu").hidden) renderModelMenu();
-    if (page === "settings" && settingsTab === "models") renderSettingsModels();
+    if (page === "settings" && settingsTab === "models") bridgeCall("modelsTaken", null); // (Settings > Models' starred group, web/features/models-tab)
   };
   flip(on);
   favPending++;
@@ -2400,265 +1679,6 @@ $("model-default").onclick = async () => {
     setModelMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
 };
-// -- settings > models: the default model (new sessions and every session that follows the default) and its thinking
-// level. Rows come from GET /api/models (shared with the chip's menu); the current default from /api/me.
-let smMsg = null, smBusy = false, smOpen = false; // smOpen: the default model's list unfolded (Stage 3.8k, syncSmFold)
-function setSmMsg(fn, kind) {
-  smMsg = fn ? { fn, kind } : null;
-  msgLine($("sm-msg"), fn, kind);
-}
-function loadSettingsModels() {
-  renderSettingsModels();
-  refreshMe().catch(() => {});
-  loadModels(true).then(() => { renderChip(); if (page === "settings" && settingsTab === "models") renderSettingsModels(); })
-    .catch((err) => { if (!loggedOut(err)) setSmMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
-}
-const defaultRef = () => (meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null);
-/** A radio row for a model list of settings (models, a project's default): `name` groups the inputs, `cur` is checked. */
-function modelRadioRow(name, value, label, sub, on, locked, tags) {
-  const row = el("label", on ? "pv-model selected" : locked ? "pv-model locked" : "pv-model");
-  if (on && locked) row.classList.add("locked");
-  const input = el("input");
-  input.type = "radio";
-  input.name = name;
-  input.value = value;
-  input.checked = on;
-  input.disabled = locked;
-  const txt = el("span", "pv-text");
-  txt.append(el("span", "pv-name", label));
-  if (sub) txt.append(el("span", "pv-id", sub));
-  row.append(input, txt);
-  if (tags) row.append(tags);
-  return row;
-}
-/** The model rows (GET /api/models) grouped by provider as radio rows, those in `keep` (filterModelRows) only. */
-function modelRadioGroups(rows, keep, cur, name, locked) {
-  const kids = [];
-  for (const g of groupModelRows(rows, favoritesState)) {
-    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
-    if (!ms.length) continue;
-    const box = el("div", g.favorites ? "pv-group fav" : "pv-group");
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", g.label);
-    box.append(el("div", "pv-group-h", g.label));
-    for (const m of ms) {
-      const k = modelKey(m.provider, m.id);
-      const tags = modelTags(m, "pv-tags");
-      box.append(modelRadioRow(name, k, m.name || m.id, k, k === cur, locked, tags));
-    }
-    kids.push(box);
-  }
-  return kids;
-}
-/**
- * Arrow keys / Home / End move between the radio rows named `name` in `list` without choosing (a native radio group
- * would save on each step); Enter chooses the focused row, as do Space and a click.
- */
-function modelRadioKeys(e, list, name) {
-  const input = e.target;
-  if (!input || input.name !== name || e.altKey || e.ctrlKey || e.metaKey) return;
-  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-  if (step || e.key === "Home" || e.key === "End") {
-    e.preventDefault();
-    const ins = [...list.querySelectorAll(`input[name="${name}"]`)].filter((i) => !i.disabled);
-    const i = ins.indexOf(input);
-    const j = e.key === "Home" ? 0 : e.key === "End" ? ins.length - 1 : Math.max(0, Math.min(ins.length - 1, i + step));
-    if (ins[j]) { ins[j].focus(); ins[j].scrollIntoView({ block: "nearest" }); }
-  } else if (e.key === "Enter") { e.preventDefault(); if (!input.checked) input.click(); }
-}
-function renderSettingsModels() {
-  // locked only while pinned: a save in flight is guarded in saveDefault (disabling would drop the keyboard focus)
-  const rows = modelRows || [], ref = defaultRef(), locked = mePinned;
-  const cur = ref ? modelKey(ref.provider, ref.modelId) : "", level = (meDefault && meDefault.thinkingLevel) || "off";
-  $("sm-current-name").textContent = ref ? modelRefLabel(ref, rows) : t("settings.models.none");
-  $("sm-current-id").textContent = ref ? cur : "";
-  $("sm-lock").hidden = !mePinned;
-  $("sm-lock").textContent = mePinned ? t("model.pinned", { model: cur }) : "";
-  syncSmFold();
-  $("sm-search").hidden = rows.length <= 8;
-  // the keyboard stays on the same row / level across a rebuild
-  const a = document.activeElement;
-  const focusKey = a && a.name === "sm-model" ? a.value : null, focusLevel = a && a.dataset && a.dataset.level && $("sm-think").contains(a) ? a.dataset.level : null;
-  const q = $("sm-q").value, keep = filterModelRows(rows, q), kids = modelRadioGroups(rows, keep, cur, "sm-model", locked);
-  if (!rows.length) kids.push(el("p", "pv-empty", modelsLoading ? "" : t("model.empty")));
-  else if (q.trim() && !keep.size) kids.push(el("p", "pv-empty", t("model.no_match", { query: q.trim() })));
-  $("sm-list").replaceChildren(...kids);
-  // thinking: the levels the default model supports (the server clamps a saved level to them)
-  const m = findModel(ref), levels = m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
-  $("sm-think-hint").textContent = !ref ? t("settings.models.none") : levels.length > 1 ? t("settings.models.thinkingHint") : t("settings.models.noThinking");
-  const btns = levels.length > 1 ? levels.map((lv) => {
-    const b = el("button", "seg-btn", thinkingLabel(lv));
-    b.type = "button";
-    b.setAttribute("role", "radio");
-    b.dataset.level = lv;
-    b.setAttribute("aria-checked", String(lv === level));
-    b.tabIndex = lv === level ? 0 : -1;
-    b.disabled = locked;
-    return b;
-  }) : [];
-  if (btns.length && !btns.some((b) => b.tabIndex === 0)) btns[0].tabIndex = 0;
-  $("sm-think").replaceChildren(...btns);
-  $("sm-think").hidden = !btns.length;
-  const back = (focusKey && [...$("sm-list").querySelectorAll("input")].find((i) => i.value === focusKey && !i.disabled)) || (focusLevel && btns.find((b) => b.dataset.level === focusLevel && !b.disabled));
-  if (back) back.focus();
-  renderCodeMode();
-}
-// -- settings > models: code mode (off / on / only / auto), from GET /api/models (codeMode, codeModePinned). Saved on
-// the server; it applies from each session's next message. The select is disabled while a save is in flight and when
-// --code-mode pins it.
-let codeModeBusy = false, codeModeMsg = null;
-function setCodeModeMsg(fn, kind) {
-  codeModeMsg = fn ? { fn, kind } : null;
-  msgLine($("sm-code-msg"), fn, kind);
-}
-function renderCodeMode() {
-  const sel = $("st-codemode"), st = codeModeState || { mode: "off", pinned: false };
-  const want = codeModeBusy ? sel.value : st.mode;
-  const opts = CODE_MODES.map((m) => { const o = el("option", "", t(`settings.codeMode.${m}`)); o.value = m; return o; });
-  sel.replaceChildren(...opts);
-  sel.value = CODE_MODES.includes(want) ? want : "off";
-  sel.disabled = codeModeBusy || st.pinned || !codeModeState;
-  $("sm-code-hint").textContent = t(`settings.codeMode.hint.${sel.value}`);
-  $("sm-code-lock").hidden = !st.pinned;
-  $("sm-code-lock").textContent = st.pinned ? t("settings.codeMode.pinned") : "";
-  // the default model's provider hint (CLIProxyAPI tool_mode)
-  const m = findModel(defaultRef()), tm = m && m.toolMode;
-  $("sm-code-model").hidden = !tm;
-  $("sm-code-model").textContent = tm === "code_mode_only" ? t("settings.codeMode.modelHint") : tm === "code_mode" ? t("settings.codeMode.modelHintOn") : "";
-  if (codeModeMsg) setCodeModeMsg(codeModeMsg.fn, codeModeMsg.kind);
-  renderTitles();
-}
-$("st-codemode").addEventListener("change", async () => {
-  const sel = $("st-codemode"), mode = sel.value, prev = codeModeState ? codeModeState.mode : "off";
-  if (codeModeBusy || mode === prev) return;
-  codeModeBusy = true;
-  renderCodeMode();
-  try {
-    const r = await api("/api/settings/codemode", { method: "POST", body: JSON.stringify({ mode }) });
-    codeModeState = { ...(codeModeState || { pinned: false }), mode: typeof r.codeMode === "string" ? r.codeMode : mode };
-    const saved = codeModeState.mode;
-    setCodeModeMsg(() => t("settings.codeMode.saved", { mode: t(`settings.codeMode.${saved}`) }), "ok");
-  } catch (err) {
-    codeModeState = { ...(codeModeState || { pinned: false }), mode: prev };
-    if (!loggedOut(err)) setCodeModeMsg(() => (err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : t("settings.codeMode.error")), "error");
-  }
-  codeModeBusy = false;
-  renderCodeMode();
-  sel.focus();
-});
-async function saveDefault(body, okText) {
-  if (mePinned || smBusy) return;
-  smBusy = true;
-  try {
-    const r = await api("/api/models/default", { method: "POST", body: JSON.stringify(body) });
-    const d = r.default || body;
-    smBusy = false;
-    setSmMsg(() => okText(d), "ok");
-    await refreshMe().catch(() => {}); // footer, chip, composer (applyMe re-renders this tab)
-  } catch (err) {
-    smBusy = false;
-    if (loggedOut(err)) return;
-    setSmMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
-  }
-  renderSettingsModels();
-}
-// The default model card is folded (Stage 3.8k, D153): the current default and [Change]; the search and the whole list
-// (#sm-pick) show once it is pressed and stay open (a choice keeps them: the keyboard stays on its row) until it is
-// pressed again or the page reloads. Under --model (mePinned) the button is disabled and the list folded (#sm-lock says why).
-function syncSmFold() {
-  const open = smOpen && !mePinned;
-  $("sm-pick").hidden = !open;
-  $("sm-change").disabled = mePinned;
-  $("sm-change").setAttribute("aria-expanded", String(open));
-  $("sm-change-t").textContent = t(open ? "settings.models.fold" : "settings.models.change");
-}
-$("sm-change").onclick = () => {
-  smOpen = !smOpen;
-  syncSmFold();
-  if (!smOpen || mePinned) return;
-  // into the list: the search when it shows, else the chosen row (or the first)
-  const ins = [...$("sm-list").querySelectorAll('input[name="sm-model"]')].filter((i) => !i.disabled);
-  const to = !$("sm-search").hidden ? $("sm-q") : ins.find((i) => i.checked) || ins[0];
-  if (to) { to.focus(); to.scrollIntoView({ block: "nearest" }); }
-};
-$("sm-q").addEventListener("input", renderSettingsModels);
-$("sm-q").addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("sm-q").value) { e.preventDefault(); e.stopPropagation(); $("sm-q").value = ""; renderSettingsModels(); }
-});
-// As in the CLIProxyAPI list: arrow keys move between rows without choosing (modelRadioKeys).
-$("sm-list").addEventListener("keydown", (e) => modelRadioKeys(e, $("sm-list"), "sm-model"));
-$("sm-list").addEventListener("change", (e) => {
-  const input = e.target;
-  if (!input || input.name !== "sm-model") return;
-  const m = (modelRows || []).find((x) => modelKey(x.provider, x.id) === input.value);
-  if (!m) return;
-  // keep the current thinking level when the new model has it (else the server's default for that model applies)
-  const lv = meDefault && meDefault.thinkingLevel;
-  const keepLevel = lv && m.reasoning && Array.isArray(m.thinkingLevels) && m.thinkingLevels.includes(lv);
-  saveDefault({ provider: m.provider, modelId: m.id, ...(keepLevel ? { thinkingLevel: lv } : {}) }, (d) => t("model.default_saved", { model: `${d.provider}/${d.modelId}` }));
-});
-radioGroup($("sm-think"), (b) => {
-  const ref = defaultRef();
-  if (!ref || b.getAttribute("aria-checked") === "true") return;
-  saveDefault({ ...ref, thinkingLevel: b.dataset.level }, (d) => t("settings.models.thinkingSaved", { level: thinkingLabel(d.thinkingLevel || b.dataset.level) }));
-}, true);
-
-// -- (settings > general: web/features/general since Stage 8.7g; the role="radio" rows below are the models tab's until 8.7h)
-/**
- * A row of role="radio" buttons: arrows / Home / End move the focus and choose (moveOnly: only move; for choices that
- * save to the server), Space / Enter / a click choose.
- */
-function radioGroup(group, pick, moveOnly) {
-  group.addEventListener("keydown", (e) => {
-    const bs = [...group.querySelectorAll('[role="radio"]')].filter((b) => !b.disabled), i = bs.indexOf(document.activeElement);
-    const k = { ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" }[e.key];
-    if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
-    e.preventDefault();
-    const b = bs[stepIndex(bs.length, i, k)];
-    b.focus();
-    if (!moveOnly) pick(b);
-  });
-  group.addEventListener("click", (e) => { const b = e.target.closest('[role="radio"]'); if (b && !b.disabled && group.contains(b)) pick(b); });
-}
-function setRadio(b, on) { b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
-
-// -- settings > models: session titles (Stage 2.5r, src/titles.ts): by the first message (off) or written by the
-// session's model after its first answer (on), from GET /api/models (autoTitles). Saved on the server (POST
-// /api/settings/titles {on}); the buttons are disabled until the setting is known and while a save is in flight.
-let titlesBusy = false, titlesMsg = null;
-function setTitlesMsg(fn, kind) {
-  titlesMsg = fn ? { fn, kind } : null;
-  msgLine($("sm-titles-msg"), fn, kind);
-}
-function renderTitles() {
-  for (const b of $("sm-titles").querySelectorAll("[data-titles-opt]")) {
-    setRadio(b, (b.dataset.titlesOpt === "on") === (autoTitlesState === true));
-    b.disabled = titlesBusy || autoTitlesState === null;
-  }
-  if (titlesMsg) setTitlesMsg(titlesMsg.fn, titlesMsg.kind);
-}
-async function saveAutoTitles(on) {
-  if (titlesBusy || autoTitlesState === null || on === autoTitlesState) return;
-  const prev = autoTitlesState, refocus = $("sm-titles").contains(document.activeElement);
-  titlesBusy = true;
-  autoTitlesState = on;
-  renderTitles();
-  try {
-    const r = await api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) });
-    autoTitlesState = r.autoTitles === true;
-    const saved = autoTitlesState;
-    setTitlesMsg(() => t(saved ? "settings.autoTitles.savedOn" : "settings.autoTitles.savedOff"), "ok");
-  } catch (err) {
-    autoTitlesState = prev;
-    if (!loggedOut(err)) setTitlesMsg(() => t("settings.autoTitles.error"), "error");
-  }
-  titlesBusy = false;
-  renderTitles();
-  if (refocus) $("sm-titles").querySelector('[aria-checked="true"]')?.focus(); // (the buttons were disabled meanwhile)
-}
-radioGroup($("sm-titles"), (b) => saveAutoTitles(b.dataset.titlesOpt === "on"));
-renderTitles();
-
 // (Settings > General > Restart server: web/features/general since Stage 8.7g)
 
 // ---- scheduled messages: web/features/schedules (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet; React since Stage 8.2k)
@@ -2667,17 +1687,12 @@ renderTitles();
 // -> Promise<boolean>, every confirmation (no window.confirm / alert / prompt left, Stage 2.5q)
 function confirmDanger(o) { return bridgeCall("confirmDanger", o) || Promise.resolve(false); }
 
-/** A language switch: every text built here is rebuilt in place (a running sign-in and its typed input survive). */
+/** A language switch: every text built here is rebuilt in place. */
 function relocalizeProviders() {
   syncReady();
-  if (provMsg) setProvMsg(provMsg.fn, provMsg.kind);
-  if (page === "settings") renderProvRows();
-  if (smMsg) setSmMsg(smMsg.fn, smMsg.kind); // also while another tab shows: the models tab is not redrawn on return
-  if (page === "settings" && settingsTab === "models") renderSettingsModels();
-  if (flow) renderFlow(flow);
   if (!$("model-menu").hidden) { renderModelMenu(); if (modelMsg) setModelMsg(modelMsg.fn, modelMsg.kind); }
 }
-App.on("relocalize", relocalizeProviders, 130); // providers list, sign-in card, model chip and menu
+App.on("relocalize", relocalizeProviders, 130); // the send gate, model chip and menu (Settings > Providers and Models: React)
 
 // Boot, queued as a microtask: it starts once this whole script has run. src/static.ts serves this file with the
 // public/app.d/*.js fragments appended, so their top-level code (declarations, registrations) always comes first

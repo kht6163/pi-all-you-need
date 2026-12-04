@@ -11,6 +11,7 @@ import { usePaneShown } from "../../core/settings.tsx";
 import { list as slotList } from "../../core/slots.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
+import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { deleteProject, loadSettingsProjects, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
 
 const L = () => pageLib();
@@ -20,50 +21,6 @@ const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis 
 
 function Sq({ p, cls }: { p: { color?: string; [k: string]: unknown }; cls?: string }) {
   return <span className={cls ? `proj-sq ${cls}` : "proj-sq"} data-color={L().projectColor(p)} aria-hidden="true" />;
-}
-
-/** Arrows / Home / End between `[role=radio]` in the group, the focus only (D: a choice is a click, Space or Enter). */
-function radioKeys(e: KeyboardEvent<HTMLElement>) {
-  const bs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')].filter((b) => !b.disabled), i = bs.indexOf(document.activeElement as HTMLButtonElement);
-  const k = ({ ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" } as Record<string, string>)[e.key];
-  if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
-  e.preventDefault();
-  bs[L().stepIndex(bs.length, i, k)]!.focus();
-}
-/** The model rows' keys (app.js modelRadioKeys): arrows / Home / End move without choosing, Enter chooses. */
-function modelKeys(e: KeyboardEvent<HTMLElement>) {
-  const input = e.target as HTMLInputElement;
-  if (!input || input.name !== "sp-model" || e.altKey || e.ctrlKey || e.metaKey) return;
-  const step = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key];
-  if (step || e.key === "Home" || e.key === "End") {
-    e.preventDefault();
-    const ins = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input[name="sp-model"]')].filter((x) => !x.disabled);
-    const i = ins.indexOf(input);
-    const j = e.key === "Home" ? 0 : e.key === "End" ? ins.length - 1 : Math.max(0, Math.min(ins.length - 1, i + step!));
-    if (ins[j]) { ins[j].focus(); ins[j].scrollIntoView?.({ block: "nearest" }); }
-  } else if (e.key === "Enter") { e.preventDefault(); if (!input.checked) input.click(); }
-}
-
-function Tags({ m }: { m: any }) {
-  const t = useT();
-  return (
-    <span className="pv-tags">
-      {m.needsSignIn ? <span className="tag warn">{t("prov.needs_sign_in")}</span> : null}
-      {m.contextWindow ? <span className="tag">{L().fmtContext(m.contextWindow)}</span> : null}
-      {m.vision ? <span className="tag">{t("pv.tag.vision")}</span> : null}
-      {m.reasoning ? <span className="tag">{t("pv.tag.reasoning")}</span> : null}
-      {L().hasCodeTag(m) ? <span className="tag">{t("model.tag.codeMode")}</span> : null}
-    </span>
-  );
-}
-function ModelRow({ value, label, sub, on, locked, m, pick }: { value: string; label: string; sub: string; on: boolean; locked: boolean; m?: any; pick: (v: string) => void }) {
-  return (
-    <label className={on ? (locked ? "pv-model selected locked" : "pv-model selected") : locked ? "pv-model locked" : "pv-model"}>
-      <input type="radio" name="sp-model" value={value} checked={on} disabled={locked} onChange={() => pick(value)} />
-      <span className="pv-text"><span className="pv-name">{label}</span>{sub ? <span className="pv-id">{sub}</span> : null}</span>
-      {m ? <Tags m={m} /> : null}
-    </label>
-  );
 }
 
 /** A project's default model list (Stage 2.4d): "Use the global default", GET /api/models' rows by provider, the levels. */
@@ -88,7 +45,7 @@ function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery:
     groups.push(
       <div key={g.label} className={g.favorites ? "pv-group fav" : "pv-group"} role="group" aria-label={g.label}>
         <div className="pv-group-h">{g.label}</div>
-        {ms.map((m) => { const k = L().modelKey(m.provider, m.id); return <ModelRow key={k} value={k} label={m.name || m.id} sub={k} on={k === cur} locked={locked} m={m} pick={pick} />; })}
+        {ms.map((m) => { const k = L().modelKey(m.provider, m.id); return <ModelRow key={k} name="sp-model" value={k} label={m.name || m.id} sub={k} on={k === cur} locked={locked} m={m} pick={pick} />; })}
       </div>,
     );
   }
@@ -104,8 +61,8 @@ function ModelPanel({ p, query, setQuery }: { p: SpRow; query: string; setQuery:
         <Icon name="search" />
         <input type="search" autoComplete="off" data-mq="1" placeholder={t("model.search")} aria-label={t("model.search")} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
       </label>
-      <div className="pv-models sp-mlist" role="radiogroup" aria-label={t("project.model.label")} onKeyDown={modelKeys}>
-        {!q ? <ModelRow value="" label={t("project.model.globalOption", { model: def ? L().modelRefLabel(def, rows) : t("model.unset") })} sub="" on={!d} locked={locked} pick={pick} /> : null}
+      <div className="pv-models sp-mlist" role="radiogroup" aria-label={t("project.model.label")} onKeyDown={modelKeys("sp-model")}>
+        {!q ? <ModelRow name="sp-model" value="" label={t("project.model.globalOption", { model: def ? L().modelRefLabel(def, rows) : t("model.unset") })} sub="" on={!d} locked={locked} pick={pick} /> : null}
         {groups}
         {!rows.length ? <p className="pv-empty">{x.modelsLoading ? "" : t("model.empty")}</p> : q && !keep.size ? <p className="pv-empty">{t("model.no_match", { query: q })}</p> : null}
       </div>

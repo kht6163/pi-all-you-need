@@ -114,30 +114,5 @@ describe("index.html", () => {
     expect(html.match(/<symbol id="i-users" /g)?.length).toBe(1);
   });
 
-  test("the Models tab: the default model folded (#sm-change controls #sm-pick, which holds the search and the list), the link to the new tab last", () => {
-    const models = html.slice(html.indexOf('id="st-models"'), html.indexOf('id="st-agent-models"'));
-    expect(models).toContain('<button id="sm-change" type="button" class="btn btn-outline sm-change" aria-expanded="false" aria-controls="sm-pick">');
-    const pick = models.slice(models.indexOf('<div id="sm-pick" class="sm-pick" hidden>'));
-    expect([pick.length < models.length, pick.indexOf('id="sm-search"') > 0, pick.indexOf('id="sm-list"') > pick.indexOf('id="sm-search"')]).toEqual([true, true, true]);
-    expect(models.indexOf('id="sm-msg"')).toBeLessThan(models.indexOf('id="sm-pick"')); // (the save message shows folded too)
-    expect(models.indexOf('id="sml-link"')).toBeGreaterThan(models.indexOf('id="sm-titles"'));
-    expect(models).not.toContain("sml-card");
-  });
-});
-
-describe("app.js: the default model card folded", () => {
-  test("syncSmFold from renderSettingsModels: #sm-pick shown only when opened and not pinned; the button's state and text", () => {
-    expect(fnBody(app, "renderSettingsModels")).toContain("syncSmFold();");
-    const ids: Record<string, any> = {};
-    for (const id of ["sm-pick", "sm-change", "sm-change-t"]) ids[id] = fakeDoc.createElement("div");
-    const sync = (open: boolean, pinned: boolean) => new Function("$", "t", "smOpen", "mePinned", `"use strict";\n${fnBody(app, "syncSmFold")}\n}\nsyncSmFold();`)((id: string) => ids[id], (k: string) => `T:${k}`, open, pinned);
-    const st = () => [ids["sm-pick"].hidden, ids["sm-change"].disabled, ids["sm-change"].getAttribute("aria-expanded"), ids["sm-change-t"].textContent];
-    sync(false, false);
-    expect(st()).toEqual([true, false, "false", "T:settings.models.change"]);
-    sync(true, false);
-    expect(st()).toEqual([false, false, "true", "T:settings.models.fold"]);
-    sync(true, true); // --model: folded, the button off (#sm-lock says why)
-    expect(st()).toEqual([true, true, "false", "T:settings.models.change"]);
-    expect(app).toContain("let smMsg = null, smBusy = false, smOpen = false;");
-  });
+  // (the Models tab's fold and its link: web/features/models-tab since Stage 8.7h, tests/web-models-tab.test.tsx)
 });

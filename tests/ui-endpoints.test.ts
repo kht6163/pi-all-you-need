@@ -78,6 +78,6 @@ describe("a model's meta in the form (Stage 5.0f, D264)", () => {
 describe("app.js and the endpoints card", () => {
   // (Stage 8.2d) the card's registrations and controls: tests/web-endpoints.test.tsx (React)
   test("the built-in provider list leaves endpoint rows to their card", () => {
-    expect(appSource()).toContain('shown.filter((r) => r.kind !== "custom" && r.kind !== "endpoint")');
+    expect(readFileSync(join(ROOT, "web/features/providers/ProvidersPane.tsx"), "utf8")).toContain('shown.filter((r) => r.kind !== "custom" && r.kind !== "endpoint")'); // (React since Stage 8.7h)
   });
 });

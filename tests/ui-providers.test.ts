@@ -13,25 +13,6 @@ require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 
-class Node0 {
-  parentNode: Node0 | null = null;
-  childNodes: Node0[] = [];
-  attrs: Record<string, string> = {};
-  className = "";
-  constructor(public nodeName: string, public data = "") {}
-  appendChild(n: Node0) { n.parentNode = this; this.childNodes.push(n); return n; }
-  setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
-  getAttribute(k: string) { return this.attrs[k] ?? null; }
-  set textContent(v: string) { this.childNodes = [new Node0("#text", String(v))]; }
-  get textContent(): string { return this.nodeName === "#text" ? this.data : this.childNodes.map((c) => c.textContent).join(""); }
-}
-const doc = {
-  createElement: (t: string) => new Node0(t.toUpperCase()),
-  createElementNS: (_ns: string, t: string) => new Node0(t),
-  createTextNode: (s: string) => new Node0("#text", s),
-};
-const all = (n: Node0, name: string): Node0[] => [...(n.nodeName === name ? [n] : []), ...n.childNodes.flatMap((c) => all(c, name))];
-
 const row = (o: any) => ({ id: "x", name: "X", kind: "builtin", configured: false, source: null, sourceLabel: null, authType: null, apiKeyLogin: true, oauth: null, needsSignIn: false, modelCount: 3, legacy: false, extra: null, ...o });
 
 describe("providers page helpers (lib.js)", () => {
@@ -101,28 +82,7 @@ describe("providers page helpers (lib.js)", () => {
       expect(UI.blockReason("provider_unconfigured", 0, true)).toBe("This model's provider is not set up");
     });
   });
-
-  test("flowNoticeDom: auth_url link (query intact, new tab, no opener), device code + copy, info links; unsafe URLs dropped", () => {
-    const url = "https://auth.example/oauth/authorize?client_id=c&code_challenge=abc&state=s1&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fcb";
-    const a = UI.flowNoticeDom(doc, { kind: "event", type: "auth_url", url, instructions: "<b>paste</b>" });
-    const link = all(a, "A")[0];
-    expect(link.attrs.href).toBe(url);
-    expect([link.attrs.target, link.attrs.rel]).toEqual(["_blank", "noopener noreferrer"]);
-    expect(a.textContent).toContain("<b>paste</b>"); // text, never markup
-    const bad = UI.flowNoticeDom(doc, { kind: "event", type: "auth_url", url: "javascript:alert(1)" });
-    expect(all(bad, "A").length).toBe(0);
-    withLocale("en", () => {
-      const d = UI.flowNoticeDom(doc, { kind: "event", type: "device_code", userCode: "ABCD-1234", verificationUri: "https://github.com/login/device" });
-      expect(all(d, "CODE")[0].textContent).toBe("ABCD-1234");
-      expect(all(d, "BUTTON")[0].attrs["data-copy"]).toBe("ABCD-1234");
-      expect(d.textContent).toContain("Enter this code at github.com/login/device");
-      expect(all(d, "A")[0].attrs.href).toBe("https://github.com/login/device");
-    });
-    const i = UI.flowNoticeDom(doc, { kind: "event", type: "info", message: "note", links: [{ url: "https://x.example/a", label: "docs" }, { url: "file:///etc/passwd" }] });
-    expect(all(i, "A").map((n) => n.attrs.href)).toEqual(["https://x.example/a"]);
-    expect(UI.flowNoticeDom(doc, { kind: "prompt", type: "secret" })).toBe(null);
-    expect(UI.flowNoticeDom(doc, { kind: "event", type: "unknown" })).toBe(null);
-  });
+  // (flowNoticeDom became the sign-in card's React Notice in Stage 8.7h: tests/web-providers.test.tsx)
 });
 
 describe("model picker helpers (lib.js)", () => {
@@ -215,7 +175,8 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
   });
   test("wiring: every model menu groups with the favorites; the chip menu's star; i18n and the star icon", () => {
     const app = appSource(), html = htmlSource();
-    expect(app.split("groupModelRows(rows, favoritesState)").length).toBe(3); // the chip menu and modelRadioGroups (settings, project)
+    expect(app.split("groupModelRows(rows, favoritesState)").length).toBe(2); // the chip menu (Settings > Models and Projects: React, Stage 8.7h)
+    for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("L().groupModelRows(rows, ");
     expect(app).not.toContain("groupModelRows(rows)");
     expect(app).toContain('if (Array.isArray(r.favorites) && !favPending) favoritesState = r.favorites;');
     expect(app).toContain('api("/api/settings/favorites", { method: "POST", body: JSON.stringify({ model: key, on }) })');
@@ -237,26 +198,29 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
 describe("providers page and model chip wiring (app.js / index.html)", () => {
   const app = appSource();
   const html = htmlSource();
-  test("index.html: the CLIProxyAPI form lives in a foldable card on the providers page; the chip and menu are in the composer", () => {
-    const card = html.slice(html.indexOf('<details id="pv-card"'), html.indexOf('<div id="prov-list"'));
-    for (const id of ["pv-form", "pv-url", "pv-key", "pv-models", "pv-q"]) expect(card).toContain(`id="${id}"`);
-    for (const id of ["prov-q", "prov-check", "prov-list", "prov-msg", "model-chip", "model-menu", "model-q", "model-list", "model-default"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
+  test("index.html: the chip and menu are in the composer (the providers page: React, tests/web-providers.test.tsx)", () => {
+    for (const id of ["model-chip", "model-menu", "model-q", "model-list", "model-default"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
+    for (const id of ["pv-form", "prov-list", "sm-list"]) expect(html).not.toContain(`id="${id}"`);
     for (const id of ["i-external", "i-chevron-down", "i-lock", "i-key", "i-log-in", "i-box"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
     const composer = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>", html.indexOf('<form id="form"')));
     expect(composer).toContain('id="model-chip"');
   });
-  test("app.js: answers are cleared once sent and never stored; a closed card / left page / closed tab cancels the sign-in", () => {
-    const flowPart = app.slice(app.indexOf("// -- sign-in card"), app.indexOf("// -- composer model chip"));
-    expect(flowPart).toContain('if (input) input.value = ""');
-    expect(flowPart).toContain('input.type = ev.type === "secret" ? "password" : "text"');
-    expect(flowPart).toContain('input.autocomplete = ev.type === "secret" ? "new-password" : "off"');
-    for (const line of app.split("\n").filter((l) => /localStorage|sessionStorage|console\.|notice\(/.test(l))) expect(line).not.toMatch(/\bvalue\b.*answer|answerFlow|data-answer/);
-    expect(flowPart).toMatch(/addEventListener\("pagehide", \(\) => \{ if \(flow && flow\.id && flow\.state === "running"\) cancelFlowId\(flow\.id, true\); \}\)/);
-    expect(flowPart).toContain("keepalive: !!keepalive");
-    expect(app).toContain("closeFlow(); // leaving the page cancels a running sign-in");
-    expect(app).toContain("function settingsBusy() { return pvBusy || pvModelBusy || flowActive(); }"); // (no catching up then: web/features/settings asks)
-    // DOM-only: no HTML parsing anywhere
-    expect(app).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  test("Settings > Providers (web/features/providers): answers and the key are cleared once sent and never stored; a closed card / left page / closed tab cancels the sign-in", () => {
+    const dir = join(ROOT, "web/features/providers");
+    const store = readFileSync(join(dir, "store.ts"), "utf8") + readFileSync(join(dir, "state.ts"), "utf8"), flow = readFileSync(join(dir, "Flow.tsx"), "utf8"), pane = readFileSync(join(dir, "ProvidersPane.tsx"), "utf8");
+    expect(store).toContain('if (input) input.value = ""; // gone from the page once the server has it');
+    expect(store).toContain('if (key) key.value = ""; // the key is gone from the page once the server has it');
+    expect(flow).toContain('type={ev.type === "secret" ? "password" : "text"} autoComplete={ev.type === "secret" ? "new-password" : "off"}');
+    // the key field is uncontrolled (no value= written), its value read only for the POST body
+    const key = pane.slice(pane.indexOf('<input id="pv-key"'), pane.indexOf("/>", pane.indexOf('<input id="pv-key"')));
+    expect(key).toContain('type="password"');
+    expect(key).not.toMatch(/\bvalue=/);
+    for (const src of [store, flow, pane]) for (const line of src.split("\n").filter((l) => /localStorage|sessionStorage|console\.|notice\(/.test(l))) expect(line).not.toMatch(/\bvalue\b|answer|apiKey|key\.current/);
+    expect(store).toMatch(/addEventListener\("pagehide", \(\) => \{ const f = get\(\)\.flow; if \(f && f\.id && f\.state === "running"\) cancelFlowId\(f\.id, true\); \}\)/);
+    expect(store).toContain("keepalive: !!keepalive");
+    expect(store).toContain("closeFlow(); // leaving the page cancels a running sign-in");
+    expect(store).toContain("export const providersBusy = (): boolean => !!get().busy || get().modelBusy || flowActive();"); // (no catching up then: web/features/settings asks)
+    for (const src of [store, flow, pane]) expect(src).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write/);
   });
   test("app.js: sending is gated on the next model's state (not on 'any provider configured')", () => {
     expect(app).toContain("providerReady = blockState() === \"ok\";");
@@ -265,10 +229,8 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
     expect(app).toContain("/api/sessions/${sid}/model");
   });
   test("app.js: focus and per-session state survive rebuilds (model menu, sign-in card, empty state, images)", () => {
-    // an empty long-poll does not rebuild the card; a rebuild puts the focus back on the same control
-    expect(app).toContain("if (!same) renderFlow(f);");
-    expect(app).toContain("restoreFlowFocus(f.el, fk)");
-    expect(app).toContain("b.dataset.opt = String(o.id);");
+    // an empty long-poll does not draw the card again (the sign-in card's focus: tests/web-providers.test.tsx)
+    expect(readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8")).toContain("if (!same) bump();");
     // the model menu keeps the keyboard across a rebuild and closes when Tab leaves it
     expect(app).toContain("focusedLevel && [...$(\"model-list\").querySelectorAll(\".mm-level\")]");
     expect(app).toMatch(/\$\("model-menu"\)\.addEventListener\("focusout", \(e\) => \{\n  const to = e\.relatedTarget;\n  if \(!to \|\| \$\("model-menu"\)\.contains\(to\) \|\| \$\("model-chip"\)\.contains\(to\)\) return;\n  closeModelMenu\(false\);/);
@@ -298,17 +260,18 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     for (const gone of ["provider-btn", "theme-toggle", "lang-pick", "pv-close", "page-title", 'id="provider"', "view-provider"]) expect(html).not.toContain(gone);
     expect((html.match(/id="i-settings"/g) ?? []).length).toBe(1);
     // (Stage 8.7g, D426) the dialog, its tablist and a section per tab are drawn by React (web/features/settings,
-    // tests/web-settings.test.tsx); index.html keeps the empty host and the vanilla tabs' panes in #st-vanilla
+    // tests/web-settings.test.tsx); index.html keeps the empty host (no vanilla pane left since Stage 8.7h)
     expect(html).toContain('<div id="settings" class="settings" hidden></div>');
     expect(html.indexOf('<div id="settings"')).toBeGreaterThan(html.indexOf("</main>")); // a sibling of .main (inert behind it)
     const frame = readFileSync(join(ROOT, "web", "features", "settings", "Frame.tsx"), "utf8");
     for (const s of ['role="dialog" aria-modal="true" aria-labelledby="st-title"', 'role="tablist"', 'role="tab" data-tab={x} aria-controls={`st-${x}`}', 'role="tabpanel" aria-labelledby={`st-tab-${tab}`}']) expect([s, frame.includes(s)]).toEqual([s, true]);
-    const st = html.slice(html.indexOf('<div id="st-vanilla" hidden>'));
-    // the providers sheet moved as a whole (the CLIProxyAPI card before the built-in list)
-    const prov = st.slice(st.indexOf('id="st-providers"'), st.indexOf('id="st-models"'));
-    for (const id of ["prov-q", "prov-check", "pv-card", "pv-form", "pv-key", "pv-models", "prov-list"]) expect(prov).toContain(`id="${id}"`);
-    expect(prov.indexOf('id="pv-card"')).toBeLessThan(prov.indexOf('id="prov-list"'));
-    const models = st.slice(st.indexOf('id="st-models"'));
+    expect(html).not.toContain("st-vanilla");
+    // the providers pane: the CLIProxyAPI card before the endpoints' card and the built-in list
+    const prov = readFileSync(join(ROOT, "web/features/providers/ProvidersPane.tsx"), "utf8"), pane = prov.slice(prov.indexOf("export default function ProvidersPane"));
+    for (const id of ["prov-q", "prov-check", "prov-list"]) expect(pane).toContain(`id="${id}"`);
+    expect(pane.indexOf("<CustomCard")).toBeLessThan(pane.indexOf('id="ep-card"'));
+    expect(pane.indexOf('id="ep-card"')).toBeLessThan(pane.indexOf('id="prov-list"'));
+    const models = readFileSync(join(ROOT, "web/features/models-tab/ModelsPane.tsx"), "utf8");
     for (const id of ["sm-list", "sm-think", "sm-q", "sm-lock"]) expect(models).toContain(`id="${id}"`);
     expect(html).not.toContain('id="st-general"'); // (language, theme and busy mode: web/features/general, tests/web-general.test.tsx)
     expect((html.match(/class="input lang-select"|class="lang-select"/g) ?? []).length).toBe(0); // (the login card's and Settings > General's: React, web/features/frame and general)
@@ -335,16 +298,13 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     const login = fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "signIn"); // (Stage 8.7i)
     expect(login).toContain("await L().refreshMe?.();");
     expect(login).toContain("$(`st-tab-${ui.settingsTab}`)?.focus();");
-    // the models tab's message is re-rendered on a language switch whichever tab shows
-    const rel = app.slice(app.indexOf("function relocalizeProviders"));
-    expect(rel.slice(0, rel.indexOf("\n}"))).toMatch(/\n  if \(smMsg\) setSmMsg\(smMsg\.fn, smMsg\.kind\);/);
     const drawer = readFileSync(join(ROOT, "web", "features", "frame", "drawer.ts"), "utf8"); // (syncInert: Stage 8.7i)
     expect(drawer).toContain('if (side) side.inert = st || (isMobile() && !document.body.classList.contains("drawer-open"));');
     expect(drawer).toContain("if (main) main.inert = st;");
     expect(app).toContain('$("settings-btn").classList.toggle("badge-dot", attention);');
     // the queue bar's toggle is scoped: the settings radios are .seg-btn too
     expect(app).not.toContain('document.querySelectorAll(".seg-btn")');
-    expect(app.slice(app.indexOf("async function saveDefault"))).toContain('api("/api/models/default"'); // the models tab saves the default
+    expect(readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8")).toContain('api("/api/models/default"'); // the models tab saves the default
     for (const k of ["piaynProvider", 'page === "provider"', "openProvider", "closeProvider", "leaveProvider", "theme-toggle", "provider-btn"]) expect(app).not.toContain(k);
     for (const k of ["#theme-toggle", "lang-pick", "data-page=provider", "#provider-btn", "view-provider"]) expect(css).not.toContain(k);
     expect(publicSource("theme.js")).toContain('else if (t === "system") delete document.documentElement.dataset.theme;');
@@ -373,9 +333,9 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
   test("wiring: settings select, the code icon, the script card", () => {
     const html = htmlSource();
     const app = appSource();
-    expect(html).toContain('id="st-codemode"');
+    expect(readFileSync(join(ROOT, "web/features/models-tab/ModelsPane.tsx"), "utf8")).toContain('id="st-codemode"');
     expect((html.match(/id="i-code"/g) ?? []).length).toBe(1);
-    expect(app).toContain('api("/api/settings/codemode", { method: "POST"');
+    expect(readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8")).toContain('api("/api/settings/codemode", { method: "POST"');
     const items = itemsSource(); // (Stage 8.6e: the script card is React, web/features/transcript/items.tsx)
     expect(items).toContain('if (item.name === "codemode") {');
     // over 256 calls the "N more" line goes into the gap after the server's first rows, not after the list
@@ -435,6 +395,6 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     expect(readFileSync(join(ROOT, "web/features/composer/Composer.tsx"), "utf8")).toContain('onClick={() => { const run = act.run; actions()?.notice(""); run(); }}');
     expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (L().noticeAction?.() === action) L().notice("");'); // (Stage 8.5g)
     // (a language switch keeps the link: web/features/composer NoticeLine draws the text function and the action again)
-    expect(app).toContain("if (!flowActive()) afterProviderChange();");
+    expect(app).toContain('if (!bridgeCall("flowActive")) afterProviderChange();');
   });
 });

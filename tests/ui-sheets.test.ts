@@ -6,6 +6,8 @@
 // review F2) keepFocus: the focused control's data key taken before a redraw, the same key's new control focused after.
 // Run: bun test tests/ui-sheets.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { UI_HELPERS, appSource, fnBody, publicSource, uiHelperSource, uiSources } from "./helpers/source.ts";
 
@@ -223,7 +225,11 @@ describe("modelTags and attachmentChip (Stage 5.5z)", () => {
     const f = new Function("el", "t", "fmtContextShort", "hasCodeTag", `${fnBody(app, "modelTags")}\n}\nreturn modelTags;`)(el, (k: string) => `T(${k})`, (n: number) => `${n / 1000}k`, (m: any) => !!m.code);
     expect(ser(f({ needsSignIn: true, contextWindow: 128000, vision: true, reasoning: true, code: true }, "mm-tags"))).toBe('<span class="mm-tags"><span class="tag warn">T(prov.needs_sign_in)</span><span class="tag">128k</span><span class="tag">T(pv.tag.vision)</span><span class="tag">T(pv.tag.reasoning)</span><span class="tag">T(model.tag.codeMode)</span></span>');
     expect(ser(f({}, "pv-tags"))).toBe('<span class="pv-tags"></span>');
-    expect([app.includes('const tags = modelTags(m, "mm-tags");'), app.includes('const tags = modelTags(m, "pv-tags");'), app.split('if (m.needsSignIn) tags.append(').length - 1]).toEqual([true, true, 1]);
+    expect([app.includes('const tags = modelTags(m, "mm-tags");'), app.split('if (m.needsSignIn) tags.append(').length - 1]).toEqual([true, 1]);
+    // the settings' radios (Settings > Models and Projects): web/ui/model-rows.tsx Tags, in the same order (Stage 8.7h)
+    const rows = readFileSync(join(import.meta.dir, "..", "web/ui/model-rows.tsx"), "utf8"), tags = rows.slice(rows.indexOf("export function Tags"));
+    const order = ["prov.needs_sign_in", "fmtContext", "pv.tag.vision", "pv.tag.reasoning", "model.tag.codeMode"].map((k) => tags.indexOf(k));
+    expect(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!))).toBe(true);
   });
   test("attachmentChip: the chip's status, thumbnail or icon, name and meta, Retry when asked (queued again, then after), Remove", () => {
     const log: unknown[] = [];

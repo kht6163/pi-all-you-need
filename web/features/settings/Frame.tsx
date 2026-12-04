@@ -3,15 +3,15 @@
 // ids, classes, ARIA and texts it had: the backdrop, the panel's head (title, close) and body — the tablist (a tab per
 // lib SETTINGS_TABS name: arrows of either orientation, Home and End move and select; on a phone the bar scrolls
 // sideways and keeps the chosen tab in view) and one <section id="st-<tab>" role="tabpanel"> per tab. A React tab's
-// pane (web/core/settings.tsx settingsPane) is drawn in its section the first time the tab shows (lazy); the vanilla
-// tabs' sections (providers and models until 8.7h) stand in index.html's #st-vanilla and are moved in here as they are.
+// pane (web/core/settings.tsx settingsPane) is drawn in its section the first time the tab shows (lazy). (Until Stage
+// 8.7h the providers and models tabs' sections were app.js's, moved in here from index.html's #st-vanilla.)
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { paneEager, paneOf } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { closeSettings, phone, selectTab, tabs, VANILLA_TABS } from "./frame.ts";
+import { closeSettings, phone, selectTab, tabs } from "./frame.ts";
 
 /** Each tab's icon (a tab a feature registered without one here: the gear). */
 const ICONS: Record<string, string> = {
@@ -57,27 +57,13 @@ function useTabInView(bar: React.RefObject<HTMLDivElement | null>, tab: string, 
   }, []);
 }
 
-/** A vanilla tab's section (index.html's #st-vanilla), moved into the dialog's body as it is and shown with its tab. */
-function VanillaPane({ tab, on }: { tab: string; on: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const s = document.getElementById(`st-${tab}`);
-    if (s && ref.current && s.parentNode !== ref.current) ref.current.append(s);
-  }, [tab]);
-  useLayoutEffect(() => {
-    const s = document.getElementById(`st-${tab}`);
-    if (s) s.hidden = !on;
-  }, [tab, on]);
-  return <div className="host-part" ref={ref} />;
-}
-
 /** A React tab's section: its pane from the first time the tab shows (an eager one: from the start). */
 function ReactPane({ tab, on, open }: { tab: string; on: boolean; open: boolean }) {
   const [seen, setSeen] = useState(() => paneEager(tab));
   if (on && open && !seen) setSeen(true);
   const Pane = paneOf(tab);
   return (
-    <section id={`st-${tab}`} className="st-pane" role="tabpanel" aria-labelledby={`st-tab-${tab}`} tabIndex={-1} hidden={!on}>
+    <section id={`st-${tab}`} className={tab === "providers" ? "st-pane provider" : "st-pane"} role="tabpanel" aria-labelledby={`st-tab-${tab}`} tabIndex={-1} hidden={!on}>
       {seen && Pane ? <Suspense fallback={null}><Pane /></Suspense> : null}
     </section>
   );
@@ -124,7 +110,7 @@ export function SettingsFrame() {
           </div>
           {/* (the badge's words, the tab's aria-describedby: web/features/subagent-models writes them) */}
           <p id="sml-badge-sr" hidden />
-          {list.map((x) => (VANILLA_TABS.includes(x) ? <VanillaPane key={x} tab={x} on={x === tab} /> : <ReactPane key={x} tab={x} on={x === tab} open={open} />))}
+          {list.map((x) => <ReactPane key={x} tab={x} on={x === tab} open={open} />)}
         </div>
       </div>
     </>

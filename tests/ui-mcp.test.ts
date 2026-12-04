@@ -509,9 +509,11 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".ui-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });
 
-  test("the shared form controls (Stage 3.7s): app.js keeps uiSeg / uiCheck / uiInput for the vanilla fragments; their styles are app.css's, none left in mcp.css; CSS for MCP's touch and listbox", () => {
+  test("the shared form controls (Stage 3.7s): web/ui/controls.tsx's UiSeg / UiCheck / UiInput (app.js's gone with their last vanilla user, Stage 8.7h); their styles are app.css's, none left in mcp.css; CSS for MCP's touch and listbox", () => {
     const mcpCss = publicSource("css.d/mcp.css"), appCss = publicSource("app.css");
-    for (const n of ["uiSeg", "uiCheck", "uiInput"]) expect([n, app.includes(`\nfunction ${n}(`)]).toEqual([n, true]);
+    for (const n of ["uiSeg", "uiCheck", "uiInput"]) expect([n, app.includes(`\nfunction ${n}(`)]).toEqual([n, false]);
+    const controls = readFileSync(join(ROOT, "web/ui/controls.tsx"), "utf8");
+    for (const n of ["UiSeg", "UiCheck", "UiInput"]) expect([n, controls.includes(`export function ${n}`)]).toEqual([n, true]);
     expect(mcpCss).not.toMatch(/\.smc-(input|check|eye|seg)\b/);
     for (const s of [".ui-input{ display:flex;", ".ui-input-mono, .ui-input-mono .ui-input-field{", ".ui-check-box{ flex:none;", ".ui-eye{ flex:none;", "  .ui-eye{ width:44px; height:44px; }", "  .ui-check{ min-height:44px; }"]) expect([s, appCss.includes(s)]).toEqual([s, true]);
     expect(css).not.toContain("#st-mcp .ui-seg .seg-btn");

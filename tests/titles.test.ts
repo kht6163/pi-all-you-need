@@ -291,13 +291,12 @@ describe("browser side", () => {
   });
 
   test("wiring: the Settings > Models card, the save, both SSE feeds", () => {
-    expect(html).toContain('id="sm-titles"');
-    expect(html).toContain('data-titles-opt="off"');
-    expect(html).toContain('data-titles-opt="on"');
-    expect(html).toContain('id="sm-titles-msg"');
-    expect(app).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
-    expect(app).toContain('if (typeof r.autoTitles === "boolean" && !titlesBusy) autoTitlesState = r.autoTitles;');
-    expect(app).toContain('radioGroup($("sm-titles"), (b) => saveAutoTitles(b.dataset.titlesOpt === "on"));');
+    // (the card: web/features/models-tab since Stage 8.7h; its behaviour: tests/web-models-tab.test.tsx)
+    const pane = readFileSync(join(ROOT, "web/features/models-tab/ModelsPane.tsx"), "utf8"), store = readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8");
+    for (const s of ['id="sm-titles"', "data-titles-opt={x}", 'id="sm-titles-msg"']) expect(pane).toContain(s);
+    expect(store).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
+    expect(store).toContain('if (r && typeof r.autoTitles === "boolean" && !s.titlesBusy) p.autoTitles = r.autoTitles;');
+    expect(app).toContain('bridgeCall("modelsTaken", r);');
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
     expect(app).toContain("if (LIST.applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
     expect(app).toContain("LIST.setTitle(current, rawTitle(ev.title));");
