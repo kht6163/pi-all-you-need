@@ -2,10 +2,10 @@
 // serves what it built until it ends (pinned, like the SSH helper bundle, D172: a project at the piayn checkout that
 // edits web/ changes nothing on screen before a restart). Nothing built is committed.
 //   (1) web/main.tsx: ESM for the browser, split into chunks, minified, files named <name>-<hash>.js, NODE_ENV
-//       "production". The page loads it as a module after lib.js (src/static.ts, index.html's {{WEB_MODULES}} line),
-//       with a modulepreload for each chunk it imports statically.
-//   (2) web/lib/index.ts, when there is one: a classic IIFE that makes window.PiaynLib (the module's default export, or
-//       a plain object of its named exports). src/static.ts serves it as lib.js in place of public/lib.js + lib.d/.
+//       "production". The page loads it as a module (src/static.ts, index.html's {{WEB_MODULES}} line), with a
+//       modulepreload for each chunk it imports statically. (Stage 8.8o, D433) It holds web/lib, the i18n runtime and
+//       the page modules too (web/core/boot.ts): the classic IIFE lib.js, a second build of web/lib with
+//       web/core/i18n-page.ts and early.ts, is gone.
 //   (3) (Stage 8.8h, D430) web/icons.svg, the icons' sprite: without its comments (the license's kept) and the white
 //       space between tags, named icons.<hash>.svg; src/static.ts serves it as
 //       /assets/icons.<hash>.svg and names it on the page (its preload, the markup's <use href>).
@@ -23,7 +23,7 @@
 //   (4) (Stage 8.8n, D432) the UI's dictionaries (public/i18n/<locale>.js, which stay the source: the tests read them)
 //       in two parts per language, dict-<l>-<hash>.js (the first part) and dict-<l>-rest-<hash>.js (the rest), classic
 //       scripts that add to globalThis.PiaynLocales[<l>] (dictParts). The first part holds the keys of the first
-//       screen's code (firstScreenKeys over the inputs of (1)'s entry with the chunks it imports statically and of (2)
+//       screen's code (firstScreenKeys over the inputs of (1)'s entry with the chunks it imports statically
 //       (web/lib's declarations that code reaches: libReach) and index.html): every string literal that is a key, every key a template literal of
 //       that code makes (`x.${y}` -> x.<a name>, `x.${y}.z` -> x.<a name>.z), and DICT_FIRST (err.*: a request's error
 //       right after boot, wave 8.8 decision 3; think.hint.*; lang.name). The page names its language's first part
@@ -45,10 +45,10 @@ import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import type { BunPlugin } from "bun";
 import { errLine } from "./mask.ts";
 
-/** One built file: its name (hashed already: "main-h3zrq4e0.js"; "lib.js" for (2)), its bytes and compressed forms. */
+/** One built file: its name (hashed already: "main-h3zrq4e0.js"), its bytes and compressed forms. */
 export type WebFile = { name: string; body: Uint8Array; gz?: Uint8Array; br?: Uint8Array };
-/** A bundle: the files, the entry, the chunks it imports statically (modulepreload), its stylesheets, (2) when built. */
-export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: WebCss; lib?: WebFile; icons?: WebFile; dict?: WebDict };
+/** A bundle: the files, the entry, the chunks it imports statically (modulepreload), its stylesheets, the sprite, the dictionaries' parts. */
+export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: WebCss; icons?: WebFile; dict?: WebDict };
 /** (Stage 8.8n) Each language's dictionary parts: file names of the bundle's `files`. */
 export type WebDict = Record<string, { first: string; rest: string }>;
 /** (Stage 8.8l) The bundle's stylesheets: the page's first one (none without CSS sources) and, per feature folder with a <f>.css, the file holding its rules. */
@@ -239,7 +239,7 @@ const propsMeet = (a: string[], b: string[]) => a.some((p) => b.some((q) => p ==
  * (Stage 8.8w, D432) The stylesheets: the first one (`first`: an @import per source, `rest` the rules left of one with a
  * lazy file: piayn-css:rest-<f>) and per
  * feature of `lazy` its lazy rules (`files`). A rule is lazy when each of its selectors names a class or id that
- * `seen(feature)` does not hold (no code but that feature's lazy chunks draws it: the build's other JS, lib.js, the
+ * `seen(feature)` does not hold (no code but that feature's lazy chunks draws it: the build's other JS, web/lib, the
  * page). A lazy file is linked after the first one, so a lazy rule that could meet a rule of the first file later in
  * the cascade order (the same subject name — or a subject with none — and a property in common) stays in the first
  * file: the order in which rules win is the one cssFiles gives.
@@ -295,8 +295,8 @@ export function cssSplit(sources: { feature: string; file: string }[], lazy: Set
 }
 
 /**
- * The Bun plugin of the virtual modules: "virtual:features" (with `extra`'s index.ts last) and (2)'s entry
- * "piayn:lib-entry". Also for a test's Bun.plugin.
+ * The Bun plugin of the virtual modules: "virtual:features" (with `extra`'s index.ts last) and the stylesheet's
+ * "piayn:styles". Also for a test's Bun.plugin.
  */
 export function webPlugin(root: string, extra?: string): BunPlugin {
   const extraFile = extra ? extraEntry(extra) : undefined;
@@ -304,42 +304,21 @@ export function webPlugin(root: string, extra?: string): BunPlugin {
     name: "piayn-web",
     setup(b) {
       b.onResolve({ filter: /^virtual:features$/ }, () => ({ path: "features", namespace: "piayn-virtual" }));
-      b.onResolve({ filter: /^piayn:lib-entry$/ }, () => ({ path: "lib-entry", namespace: "piayn-virtual" }));
       b.onResolve({ filter: /^piayn:styles$/ }, () => ({ path: "styles", namespace: "piayn-virtual" }));
       b.onLoad({ filter: /.*/, namespace: "piayn-virtual" }, (a) => a.path === "styles" ? {
         loader: "css",
         contents: cssFiles(root, extra).map((f) => `@import ${JSON.stringify(f.file)};\n`).join(""),
       } : ({
         loader: "js",
-        contents: a.path === "features"
-          ? [...featureEntries(root), ...(extraFile ? [extraFile] : [])].map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n"
-          : i18nPart(root) + `import * as m from ${JSON.stringify(join(root, "web", "lib", "index.ts"))};\nglobalThis.PiaynLib = m.default ?? { ...m };\n` + earlyPart(root),
+        contents: [...featureEntries(root), ...(extraFile ? [extraFile] : [])].map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n",
       }));
     },
   };
 }
 
-/**
- * (Stage 8.8n, D432) The lib entry's first import when there is web/core/i18n-page.ts: the page's i18n runtime
- * (window.PiaynI18n) is made before web/lib, app.js and the module bundle run.
- */
-function i18nPart(root: string): string {
-  const f = join(root, "web", "core", "i18n-page.ts");
-  return existsSync(f) ? `import ${JSON.stringify(f)};\n` : "";
-}
-
-/**
- * (Stage 8.5a, D421) The lib entry's second part when there is web/core/early.ts: its exports (the page's stores and
- * list actions) on PiaynLib, so the vanilla app has them before it runs.
- */
-function earlyPart(root: string): string {
-  const f = join(root, "web", "core", "early.ts");
-  return existsSync(f) ? `import * as early from ${JSON.stringify(f)};\nObject.assign(globalThis.PiaynLib, early);\n` : "";
-}
-
 /** The web UI's locales (public/i18n/<locale>.js; ko is the source dictionary), in picker order (= web/core/i18n.ts LOCALES). */
 export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
-/** (Stage 8.8n) The page's own files (4) scans besides the builds' inputs: the markup (the vanilla app.js went in Stage 8.8m: web/core/page/app.ts is lib.js's input). */
+/** (Stage 8.8n) The page's own files (4) scans besides the build's inputs: the markup (the vanilla app.js went in Stage 8.8m: web/core/page/app.ts is the build's input). */
 const PAGE_SOURCES = [join("public", "index.html")];
 /** (Stage 8.8n) Keys always in a dictionary's first part: request errors (wave 8.8 decision 3), the thinking hints, the language's own name. */
 export const DICT_FIRST = [/^err\./, /^think\.hint\./, /^lang\.name$/];
@@ -384,7 +363,7 @@ function inputsOf(outputs: Record<string, { inputs: Record<string, unknown> }>, 
   return [...out];
 }
 /**
- * (Stage 8.8n) The parts of web/lib's modules (`files`; lib.js holds them all) the first screen's code `others` can
+ * (Stage 8.8n) The parts of web/lib's modules (`files`; the first chunks hold them all) the first screen's code `others` can
  * reach: a top-level declaration whose name that code or a module's top-level statements (install: its registrations,
  * its Object.assign(api, { ... }) lists left out) name, then every declaration a reached one names (names across
  * modules, by identifier: more is kept, never less); plus the top-level statements. A helper only a lazy chunk calls
@@ -528,23 +507,15 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
     css.first = name;
     for (const f of sources) if (f.feature) css.features[f.feature] = own.get(f.feature) ?? name;
   }
-  let lib: WebFile | undefined;
   type Meta = { metafile?: { outputs: Record<string, { inputs: Record<string, unknown> }> } };
   const preload = staticChunks(main, text);
-  // (Stage 8.8n) the first screen's code: the entry's and its static chunks' inputs (the metafile names outputs as the build's cwd sees them), then (2)'s
+  // (Stage 8.8n) the first screen's code: the entry's and its static chunks' inputs (the metafile names outputs as the build's cwd sees them)
   const outs = (built as Meta).metafile?.outputs ?? {};
   const firstNames = new Set([main, ...preload]);
   const code = inputsOf(outs, Object.keys(outs).filter((o) => firstNames.has(o.replace(/^.*\//, ""))));
-  if (existsSync(join(root, "web", "lib", "index.ts"))) {
-    const l = await Bun.build({ entrypoints: ["piayn:lib-entry"], format: "iife", target: "browser", minify: true, define, plugins, metafile: true } as Parameters<typeof Bun.build>[0]);
-    if (!l.success) throw new Error(l.logs.map(String).join("; ") || "the lib build failed");
-    lib = { name: "lib.js", body: new Uint8Array(await l.outputs[0]!.arrayBuffer()) };
-    const lo = (l as Meta).metafile?.outputs ?? {};
-    code.push(...inputsOf(lo, Object.keys(lo)));
-  }
   const parts = await dictParts(root, code);
   if (parts) files.push(...parts.files);
-  return { hash, files, main, preload, css, lib, icons: iconsFile(root), ...(parts ? { dict: parts.dict } : {}) };
+  return { hash, files, main, preload, css, icons: iconsFile(root), ...(parts ? { dict: parts.dict } : {}) };
 }
 
 /** (Stage 8.8w) A plugin giving stylesheets as text: `piayn-css:<name>` is `texts.get(name)`. */
@@ -572,7 +543,7 @@ function pageSources(root: string): string {
 
 /**
  * (Stage 8.8w) Whether a class / id (".x", "#y") is named by code other than feature `f`'s lazy chunks that come with
- * its stylesheet: the first chunks, every other chunk, lib.js's sources, the page. f's own chunks: those its
+ * its stylesheet: the first chunks, every other chunk, web/lib's sources, the page. f's own chunks: those its
  * `withCss("f", import("./X"))` loads (the chunk whose entry is X) and the chunks they import statically, when all
  * their web/features inputs are f's (a chunk f loads without withCss — an actions.ts, a lazyPart without it — is
  * not: its classes keep their rules in the first file). A word of the code, or one a word ending in "-" begins
@@ -615,7 +586,7 @@ function seenBy(root: string, meta: { outputs: Record<string, { entryPoint?: str
 }
 
 
-type Manifest = { v: 1 | 2; hash: string; main: string; preload: string[]; css: WebCss | string[]; files: string[]; lib: boolean; icons?: string; dict?: WebDict };
+type Manifest = { v: 1 | 2; hash: string; main: string; preload: string[]; css: WebCss | string[]; files: string[]; icons?: string; dict?: WebDict };
 /** (Stage 8.8n) A manifest's dictionary parts when every one names a file of its list (else none: the page carries the whole dictionaries). */
 function manifestDict(m: Manifest): WebDict | undefined {
   const d = m.dict;
@@ -642,7 +613,7 @@ function readCached(dir: string): WebBundle | undefined {
     try { utimesSync(dir, now, now); } catch {} // (in use: pruned last)
     const icons = typeof m.icons === "string" && ICONS_NAME.test(m.icons) ? read(m.icons) : undefined;
     const dict = manifestDict(m);
-    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: manifestCss(m.css), lib: m.lib ? read("lib.js") : undefined, icons, ...(dict ? { dict } : {}) };
+    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: manifestCss(m.css), icons, ...(dict ? { dict } : {}) };
   } catch {
     return undefined;
   }
@@ -654,7 +625,7 @@ function writeCached(cacheRoot: string, dir: string, b: WebBundle): void {
   try {
     mkdirSync(tmp, { recursive: true, mode: 0o700 });
     for (const f of extras(b)) writeFileSync(join(tmp, f.name), f.body);
-    const m: Manifest = { v: 2, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib, ...(b.icons ? { icons: b.icons.name } : {}), ...(b.dict ? { dict: b.dict } : {}) };
+    const m: Manifest = { v: 2, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), ...(b.icons ? { icons: b.icons.name } : {}), ...(b.dict ? { dict: b.dict } : {}) };
     writeFileSync(join(tmp, "manifest.json"), JSON.stringify(m));
     try { renameSync(tmp, dir); } catch { /* another process put it there first */ }
   } finally {
@@ -662,8 +633,8 @@ function writeCached(cacheRoot: string, dir: string, b: WebBundle): void {
   }
 }
 
-/** All of a bundle's files: the build's, lib.js, the sprite. */
-const extras = (b: WebBundle): WebFile[] => [...b.files, ...(b.lib ? [b.lib] : []), ...(b.icons ? [b.icons] : [])];
+/** All of a bundle's files: the build's, the sprite. */
+const extras = (b: WebBundle): WebFile[] => [...b.files, ...(b.icons ? [b.icons] : [])];
 
 /** The bundle's files without a compressed form get them (zlib's thread pool), each written next to its file. */
 async function compressMissing(dir: string, b: WebBundle): Promise<void> {
@@ -768,7 +739,7 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
     const kept = readCached(dir) ?? b;
     try { writeFileSync(join(o.cacheRoot, `.last.${process.pid}`), hash); renameSync(join(o.cacheRoot, `.last.${process.pid}`), join(o.cacheRoot, "last")); } catch {}
     prune(o.cacheRoot, hash);
-    log(`web: built ${hash} in ${Math.round(performance.now() - t0)} ms (${kept.files.length} file(s)${kept.lib ? " and lib.js" : ""})`);
+    log(`web: built ${hash} in ${Math.round(performance.now() - t0)} ms (${kept.files.length} file(s))`);
     return done({ ok: true, bundle: kept, from: "build" }, existsSync(dir) ? dir : undefined);
   } finally {
     if (mine) try { unlinkSync(lock); } catch {}

@@ -1,5 +1,5 @@
-// What lib.js gives the vanilla app besides web/lib (Stage 8.5a, D421; design 8.5 §2.2): src/web-build.ts's lib entry
-// puts these on window.PiaynLib after web/lib's modules, so they exist before app.js runs. pageStores: the page's one
+// The page's modules besides web/lib (Stage 8.5a, D421; design 8.5 §2.2). Since Stage 8.8o (D433) web/core/page-start.ts
+// puts these on window.PiaynLib (was lib.js's entry), the module bundle's one copy, before any feature runs. pageStores: the page's one
 // set of stores (app.js's STORE_VARS read and write them; the module bundle's web/core/store.ts gets the same objects);
 // pageList: the sidebar's data actions over the `list` store (app.js makes it with its api); pageSession (Stage 8.6a, D424):
 // the open session's actions over the `session` store (app.js makes it with its page effects). The composer's actions

@@ -16,15 +16,14 @@
 // assetBody); none is left since app.js and public/app.d went (Stage 8.8m, D429): an asset is the file's bytes. (Stage 8.8l, D432) The stylesheet is the web build's
 // (web/styles/ and web/features/<f>/<f>.css, src/web-build.ts (3)): index.html's {{WEB_CSS}} line links its first file
 // in the head (the line is empty without a build); public/app.css and css.d/ are gone.
-// Every script asset (STATIC_ASSETS' .js: lib.js, theme.js, the whole dictionaries)
+// Every script asset (STATIC_ASSETS' .js: theme.js, the whole dictionaries)
 // is served without its whitespace and comments (Stage 5.7t1, D308; minifyScript): names kept, the same program. Made
 // on its first request, off the request path (Bun.Transpiler's async transform, app.js about 30 ms), then kept, like the
 // compressed forms; a script it cannot make so is served as written.
 // (Stage 8.1b, D414) The web build (src/web-build.ts, given as `web`): its files under /assets/web/<name>-<hash>.<ext>
 // (immutable; their gzip and br made by the build's cache, else when first asked for, as above), named on index.html's
 // {{WEB_MODULES}} line (a modulepreload per chunk the entry imports statically, the entry as a module script; the line
-// is empty without a build); and its lib.js (web/lib/index.ts as an IIFE) is the lib.js asset, in place
-// of public/lib.js and lib.d/ (served as built: already minified).
+// is empty without a build). (Stage 8.8o, D433) web/lib is in that bundle: the lib.js asset (its classic IIFE) is gone.
 // (Stage 8.8d, D435) A tab opened before a restart asks for its own bundle's lazy chunks later: the other bundles the
 // cache keeps (`webOlder`, src/web-build.ts olderWebFiles) are served under /assets/web/ too, read when first asked for
 // (with their .gz / .br when the cache made them), then kept; a folder gone meanwhile: a 404.
@@ -150,20 +149,15 @@ export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").
  * new asset is linted without editing a test's list. A JS/CSS file under public/ that is neither one of these nor a
  * fragment of one fails tests/ui-sources.test.ts.
  */
-export const STATIC_ASSETS: readonly string[] = ["lib.js", "theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
+export const STATIC_ASSETS: readonly string[] = ["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
 
 /**
  * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
  * branches that add features do not edit the same lines. Rules (public/app.d/README.md): a fragment shares the base
  * script's top-level scope (no top-level name declared twice: tests/fragments.test.ts); load-time references across
- * fragments only through function calls. (Stage 8.1g) lib.js has none: it is web/lib, built (src/web-build.ts).
+ * fragments only through function calls.
  */
 export const FRAGMENT_DIRS: Readonly<Record<string, string>> = {}; // (Stage 8.8m, D429: app.js and its app.d went; the page is web/core/page/app.ts)
-/**
- * The lib.js served when there is no web/lib build (Stage 8.1g: public/lib.js is gone; the build failed with no good one
- * kept, or a caller gave none): a line in the browser's console instead of a 404, the server's log says why.
- */
-export const LIB_UNBUILT = '"use strict";\nconsole.error("piayn: the page\'s helpers (web/lib) were not built; see the server log");\n';
 /**
  * The fragments of a public/ file, as paths relative to publicDir ("app.d/plan.js"): the regular files (or links to
  * one) in its fragment directory with its extension, dot files left out (an editor's lock or swap file), sorted by the
@@ -231,14 +225,7 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
   for (const name of STATIC_ASSETS) {
     const js = name.endsWith(".js");
     const type = js ? JS : "text/css; charset=utf-8";
-    if (name === "lib.js" && web?.lib) {
-      // (Stage 8.1b) web/lib's IIFE: built and minified already
-      const hash = assetHash(name, web.lib.body);
-      hashed[name] = `/assets/lib.${hash}.js`;
-      assets.set(hashed[name], Object.assign(web.lib, { zip: true, etag: `"${hash}"`, type, cache: IMMUTABLE }));
-      continue;
-    }
-    const src = name === "lib.js" && !existsSync(join(publicDir, name)) ? Buffer.from(LIB_UNBUILT) : assetBody(publicDir, name);
+    const src = assetBody(publicDir, name);
     // (Stage 5.7t1, D308) a script's bytes are made on its first request: hashed by its source (and the printer), so
     // the page names it without making it at start (Stage 4.1k: nothing costly per server start)
     const hash = assetHash(name, src);
@@ -276,7 +263,7 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
   const iconAsset = { body: icon, etag: `"${createHash("sha256").update(icon).digest("hex").slice(0, 16)}"`, type: "image/svg+xml", cache: "public, max-age=86400" };
   assets.set("/favicon.svg", iconAsset);
   assets.set("/favicon.ico", iconAsset); // browsers probe /favicon.ico; an SVG body is accepted
-  // the tab's status icons (Stage 2.5c, public/lib.js faviconFor): a dot while a session works, another for an unread answer
+  // the tab's status icons (Stage 2.5c, web/lib/core.ts faviconFor): a dot while a session works, another for an unread answer
   for (const name of ["favicon-busy.svg", "favicon-unread.svg"]) {
     const body = readFileSync(join(publicDir, name));
     assets.set(`/${name}`, { body, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`, type: "image/svg+xml", cache: "public, max-age=86400" });

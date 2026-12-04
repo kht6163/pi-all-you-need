@@ -6,6 +6,9 @@
 // it: both read ""). The browser: tests/e2e (the whole page, boot's order).
 // Run: bun test tests/web-page-app.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { publicSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -89,5 +92,28 @@ describe("web/core/page/app.ts and window.__piayn (Stage 8.8m)", () => {
     expect(S.me.getState().modelsAt).toBe(5);
     P.lent.modelsStale();
     expect(W.modelsAt).toBe(0);
+  });
+});
+
+describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)", () => {
+  test("boot's order: the i18n runtime first, then the page (web/lib, early.ts's names, pageApp), then the features", () => {
+    const imports = (f: string) => new Bun.Transpiler({ loader: f.endsWith(".tsx") ? "tsx" : "ts" }).scanImports(readFileSync(join(ROOT, f), "utf8")).map((i) => i.path);
+    expect(imports("web/main.tsx")).toEqual(["./core/boot"]);
+    const boot = imports("web/core/boot.ts");
+    expect(boot.slice(0, 2)).toEqual(["./i18n-page.ts", "./page-start.ts"]);
+    expect(boot.indexOf("virtual:features")).toBeGreaterThan(1);
+    expect(imports("web/core/page-start.ts")).toEqual(["../lib/index.ts", "./early.ts"]);
+    // (one runtime: only boot imports i18n-page; the page modules are early.ts's, nothing but page-start imports early)
+    const web = (readdirSync(join(ROOT, "web"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/${f}`);
+    const by = (re: RegExp) => web.filter((f) => imports(f).some((p) => re.test(p))).sort();
+    expect([by(/i18n-page(\.ts)?$/), by(/\/early(\.ts)?$/)]).toEqual([["web/core/boot.ts"], ["web/core/page-start.ts"]]);
+  });
+  test("window.PiaynLib has every name the e2e steps read (test-window.ts E2E_LIB)", async () => {
+    const { E2E_LIB } = await import("../web/core/test-window.ts");
+    for (const n of E2E_LIB) expect([n, g.PiaynLib[n] !== undefined]).toEqual([n, true]);
+    // (and each is a name the steps read: tests/e2e*.ts, tests/e2e.d/*.ts)
+    const steps = [readFileSync(join(ROOT, "tests/e2e.test.ts"), "utf8"), ...readdirSync(join(ROOT, "tests/e2e.d")).map((f) => readFileSync(join(ROOT, "tests/e2e.d", f), "utf8"))].join("\n");
+    const read = new Set([...steps.matchAll(/PiaynLib\??\.(\w+)/g)].map((m) => m[1]!));
+    expect([...read].sort()).toEqual([...E2E_LIB].sort());
   });
 });

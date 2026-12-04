@@ -15,7 +15,7 @@ import { cssFiles } from "../src/web-build.ts";
 
 const PUBLIC = join(ROOT, "public");
 // (Stage 8.8m, D429) the serving of fragment directories went with public/app.d (src/static.ts FRAGMENT_DIRS is empty:
-// app.js is web/core/page/app.ts, in lib.js)
+// app.js is web/core/page/app.ts, in the module bundle since Stage 8.8o)
 
 // ---- the guards
 type Unit = { name: string; src: string };

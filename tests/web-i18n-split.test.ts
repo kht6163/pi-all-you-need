@@ -64,7 +64,10 @@ describe("the build's parts", () => {
     expect(eager.size).toBeGreaterThan(100);
     const keys = new Set(Object.keys(readDict(ROOT, "ko")));
     const first = new Set(Object.keys(entries(b, b.dict!.ko!.first, "ko")));
-    const sources: [string, string][] = [...[...eager].map((f) => [f, readFileSync(f, "utf8")] as [string, string]), ["app.js", appSource()], ["index.html", htmlSource()]];
+    // (Stage 8.8o, D433: web/lib is in the entry since lib.js went; its keys follow libReach, what the first screen's code
+    // reaches, as when it was lib.js: a helper only a lazy chunk calls has its keys in the rest)
+    const libDir = join(ROOT, "web", "lib") + "/";
+    const sources: [string, string][] = [...[...eager].filter((f) => !f.startsWith(libDir)).map((f) => [f, readFileSync(f, "utf8")] as [string, string]), ["app.js", appSource()], ["index.html", htmlSource()]];
     let n = 0;
     for (const [f, src] of sources) for (const k of literalKeys(src, keys)) { n++; expect([f, k, first.has(k)]).toEqual([f, k, true]); }
     expect(n).toBeGreaterThan(500);
@@ -80,13 +83,13 @@ describe("the build's parts", () => {
     expect([...got].sort()).toEqual(["a.b", "err.x", "err.y.z", "lang.name", "send", "think.hint.low", "w.a", "w.b", "x.one", "y.k.title", "z.q"].sort());
   });
 
-  test("the page: its language's first part as its dictionary script before lib.js, every part on the meta; the parts named as olderWebFiles keeps them for an old tab (D435)", async () => {
+  test("the page: its language's first part as its dictionary script before the module bundle, every part on the meta; the parts named as olderWebFiles keeps them for an old tab (D435)", async () => {
     const serve = loadStatic(join(ROOT, "public"), { web: b });
     for (const l of I18N_LOCALES) {
       const page = await serve(new Request("http://x/", { headers: { cookie: `piayn-lang=${l}` } }), "/")!.text();
       const dicts = [...page.matchAll(/<script src="\/assets\/web\/(dict-[\w-]+\.js)" defer><\/script>/g)].map((m) => m[1]);
       expect([l, dicts]).toEqual([l, [b.dict![l]!.first]]);
-      expect(page.indexOf(b.dict![l]!.first)).toBeLessThan(page.indexOf('<script src="/assets/lib.'));
+      expect([page.includes("/assets/lib."), page.indexOf(b.dict![l]!.first) < page.indexOf('<script type="module"')]).toEqual([false, true]);
       const meta = /<meta id="i18n" ([^>]*)>/.exec(page)![1]!;
       expect(meta).toBe(I18N_LOCALES.map((o) => `data-${o.toLowerCase()}="/assets/web/${b.dict![o]!.first}" data-${o.toLowerCase()}-rest="/assets/web/${b.dict![o]!.rest}"`).join(" "));
       expect(page.indexOf("<meta id=\"i18n\"")).toBeLessThan(page.indexOf("</head>"));

@@ -25,7 +25,7 @@
 </head>
 <body>
 <!-- UI texts: elements carry data-i18n (text), data-i18n-placeholder / -title / -aria-label (attributes) with keys of
-     public/i18n/*.js; web/core/i18n.ts (in lib.js) fills them before #login / #app are shown and again on every language switch.
+     public/i18n/*.js; web/core/i18n.ts (the module bundle's first import) fills them before #login / #app are shown and again on every language switch.
      Texts that app.js sets itself (status, title, send/stop labels, ...) have no attribute here. -->
 <!-- the login form (--auth token): drawn here by web/features/frame (Stage 8.7i) -->
 <div id="login" class="login" hidden></div>
@@ -187,10 +187,10 @@
      #confirm, full screen on phones, after it in the page so it opens over #confirm and the Changes view. React draws its
      inside (web/features/viewer, Stage 8.3d) -->
 <div id="viewer" class="confirm viewer" hidden></div>
-<!-- the page's language's dictionary (its first part with a web build; Stage 5.7t3 D309, 8.8n D432) before lib.js, whose
-     i18n runtime (web/core/i18n.ts) applies the texts as it loads, before app.js -->
+<!-- the page's language's dictionary (its first part with a web build; Stage 5.7t3 D309, 8.8n D432) before the module
+     bundle (deferred scripts and modules run in document order), whose i18n runtime (web/core/i18n.ts, its first import;
+     Stage 8.8o D433: no classic lib script) applies the texts as it loads, before the page and the features -->
 {{I18N_DICT}}
-<script src="{{LIB_JS}}" defer></script>
 {{WEB_MODULES}}
 </body>
 </html>

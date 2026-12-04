@@ -1,7 +1,7 @@
 // The page's stores without React (Stage 8.5a, D421; design 8.5 §2.2–§2.3): the state types, a fresh set, and the
-// page's one set. Loaded twice on a page - in lib.js (the classic IIFE of web/lib, which runs before app.js: web/lib/
-// stores.ts) and in the module bundle (web/core/store.ts) - and both get the same objects through one globalThis key, so
-// the vanilla app's store-backed globals (app.js STORE_VARS) and the React parts read and write one source.
+// page's one set, kept on one globalThis key (read there by the page modules that take no stores argument). It was
+// loaded twice on a page (lib.js's IIFE and the module bundle) until Stage 8.8o (D433): now once, in the module bundle,
+// so the page's store-backed names (web/core/page/app.ts storeAccessors) and the React parts read and write one source.
 // zustand's vanilla createStore: setState is synchronous (a write is read back at once), a listener runs on each write.
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { MeInfo } from "../../src/shared/me.ts";
@@ -251,7 +251,7 @@ export function createStores(): Stores {
 }
 
 const KEY = "__piaynPageStores";
-/** The page's one set: made by the first caller (lib.js on a page, before app.js), the same objects after. */
+/** The page's one set: made by the first caller (the page, web/core/page-start.ts), the same objects after. */
 export function pageStores(): Stores {
   const g = globalThis as unknown as Record<string, Stores | undefined>;
   return (g[KEY] ??= createStores());

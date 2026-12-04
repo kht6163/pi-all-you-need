@@ -73,8 +73,9 @@ export const bridgeShell = (): BridgeShell | undefined => w().PiaynBridge;
  */
 export const legacy = (): Legacy => bridgeShell()?.legacy ?? (globalThis as unknown as { __piaynPage?: { lent: Legacy } }).__piaynPage?.lent ?? {};
 /**
- * (Stage 8.2a, D417) The page's lib (web/lib, loaded as the classic lib.js before any module): a React part calls its
- * helpers through this instead of importing web/lib (which would put a second copy of the whole lib in the bundle).
+ * (Stage 8.2a, D417) The page's lib (web/lib; Stage 8.8o, D433: the bundle's one copy, web/core/page-start.ts, with
+ * early.ts's names on it, window.PiaynLib): a part reads it when called (a test installs its own). Wave 8.8's L2a·L2b
+ * replace these calls with named imports.
  */
 export const pageLib = (): Record<string, any> => w().PiaynLib ?? {};
 /** A function app.js lends (legacy); missing: an Error naming it. */

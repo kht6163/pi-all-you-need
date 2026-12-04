@@ -24,7 +24,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { I18N_LOCALES, LIB_UNBUILT, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
+import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
 import { cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
@@ -147,15 +147,15 @@ describe("source", () => {
       expect([name, !!url]).toEqual([name, true]);
       return await serve(new Request(`http://x${url}`), url!)!.text();
     };
-    // (Stage 8.1g) lib.js is web/lib built (tests/web-build.test.ts); with no build given, the stand-in
-    expect(await served("lib.js")).toBe(await minifyScript(LIB_UNBUILT));
+    // (Stage 8.8o, D433) web/lib is the module bundle's (tests/web-build.test.ts): no lib.js asset, its source is libSource
+    expect(page.includes("/assets/lib.")).toBe(false);
     expect(libSource()).toContain("export function install(root: any)");
     // (Stage 8.8l) the stylesheet is the web build's (web/styles/, web/features/<f>/<f>.css: tests/web-build.test.ts);
     // cssSource is its files in cssFiles' order
     expect(cssSource()).toBe(cssFiles(ROOT).map((f) => readFileSync(f.file, "utf8")).map((s, i, a) => (i < a.length - 1 && !s.endsWith("\n") ? `${s}\n` : s)).join(""));
     expect(cssSource().startsWith(readFileSync(join(ROOT, "web/styles/tokens.css"), "utf8"))).toBe(true);
-    for (const name of STATIC_ASSETS.filter((n) => n !== "lib.js")) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
-    expect(htmlSource()).toContain("{{LIB_JS}}"); // (app.js and its {{APP_JS}} went in Stage 8.8m)
+    for (const name of STATIC_ASSETS) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
+    expect([htmlSource().includes("{{LIB_JS}}"), htmlSource().includes("{{APP_JS}}")]).toEqual([false, false]); // (app.js went in Stage 8.8m, lib.js in 8.8o)
     expect(page).not.toContain("{{");
   });
 

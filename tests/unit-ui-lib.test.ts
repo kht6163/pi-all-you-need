@@ -762,7 +762,7 @@ describe("i18n (web UI languages)", () => {
     // every UI script but the dictionaries, as served (helpers/source.ts uiCode: a new asset or fragment is covered)
     for (const { name: f, src } of uiCode().filter((s) => s.name.endsWith(".js"))) {
       const lits = literals(src);
-      if (f === "app.js" || f === "lib.js") expect([f, lits.length > (f === "app.js" ? 0 : 20)]).toEqual([f, true]); // (app.js's few since Stage 8.8i / 8.8j: web/core/page's are web/; P3 drops the file)
+      if (f === "lib.js") expect([f, lits.length > 20]).toEqual([f, true]); // (web/lib's text: uiSources' "lib.js")
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }
     // pv.help.p1's {path} keeps its <code> (the CLIProxyAPI card: React since Stage 8.7h, split at {path})
@@ -804,7 +804,7 @@ describe("i18n (web UI languages)", () => {
       // (Stage 5.7t3, D309) the page carries one dictionary: the cookie's, else Accept-Language's, else ko; the meta
       // #i18n names all four (a later pick fetches one; Stage 8.8n: without a web build each whole, no -rest part)
       const pageFor = (headers: Record<string, string>) => serve(new Request("http://x/", { headers }), "/")!.text();
-      const order = (l: string) => ["/assets/theme.js", `/assets/i18n/${l}.js`, "/assets/lib.js"]; // (app.js went in Stage 8.8m: the page is lib.js's pageApp)
+      const order = (l: string) => ["/assets/theme.js", `/assets/i18n/${l}.js`]; // (app.js went in Stage 8.8m, lib.js in 8.8o: the module bundle has web/lib and the page)
       expect(orderOf(page)).toEqual(order("ko"));
       expect(orderOf(await pageFor({ cookie: "piayn-lang=en" }))).toEqual(order("en"));
       expect(orderOf(await pageFor({ "accept-language": "zh-TW,zh;q=0.9" }))).toEqual(order("zh-CN"));

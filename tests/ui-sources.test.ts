@@ -18,8 +18,9 @@ const tmp = tmpHome("piayn-uisrc-");
 describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
   test("every JS / CSS / HTML file under public/ is served: an asset, a fragment of one, or index.html", () => {
     expect(unservedPublicFiles()).toEqual([]);
-    // (Stage 8.1g) lib.js is web/lib built, not a file here: its sources are there instead
-    for (const n of STATIC_ASSETS) expect([n, n === "lib.js" ? uiSources().find((u) => u.name === n)!.src.includes("export function install(") : readFileSync(join(PUBLIC, n)).length > 0]).toEqual([n, true]);
+    for (const n of STATIC_ASSETS) expect([n, readFileSync(join(PUBLIC, n)).length > 0]).toEqual([n, true]);
+    // (Stage 8.8o, D433) web/lib is in the module bundle (no lib.js asset); its sources stay the lints' first source
+    expect([STATIC_ASSETS.includes("lib.js"), uiSources()[0]!.name, uiSources()[0]!.src.includes("export function install(")]).toEqual([false, "lib.js", true]);
   });
 
   test("(Stage 8.8l, D432) every .css under web/ is a stylesheet source (src/web-build.ts cssFiles: web/styles/'s three, then a feature folder's own <f>.css): none built in silently left out", () => {
@@ -36,23 +37,23 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
     expect(STATIC_ASSETS.filter((n) => n.startsWith("i18n/"))).toEqual(I18N_LOCALES.map((l) => `i18n/${l}.js`));
   });
 
-  test("index.html loads every script asset exactly once and the web build's first stylesheet in its head ({{WEB_CSS}}, Stage 8.8l); lib.js last (app.js went in Stage 8.8m)", () => {
+  test("index.html loads every script asset exactly once and the web build's first stylesheet in its head ({{WEB_CSS}}, Stage 8.8l); theme.js the only one (app.js went in Stage 8.8m, lib.js in 8.8o)", () => {
     const scripts = pageScripts();
     // (the dictionaries: one per page, src/static.ts's {{I18N_DICT}} line, Stage 5.7t3 / 8.8n)
     const js = STATIC_ASSETS.filter((n) => n.endsWith(".js") && !I18N_LOCALES.some((l) => n === `i18n/${l}.js`));
     expect([...scripts].sort()).toEqual([...js].sort()); // each once (a repeated or missing one differs)
     expect(scripts[0]).toBe("theme.js");
-    expect(scripts.at(-1)).toBe("lib.js");
-    // the dictionary registers before lib.js's runtime (web/core/i18n.ts) reads it
+    expect(scripts).toEqual(["theme.js"]);
+    // the dictionary registers before the module bundle's runtime (web/core/i18n.ts, its first import) reads it
     const html = htmlSource();
-    expect([html.indexOf("{{I18N_DICT}}\n") > 0, html.indexOf("{{I18N_DICT}}") < html.indexOf('<script src="{{LIB_JS}}"'), html.indexOf("{{I18N_META}}\n") > 0 && html.indexOf("{{I18N_META}}") < html.indexOf("</head>")]).toEqual([true, true, true]);
+    expect([html.indexOf("{{I18N_DICT}}\n") > 0, html.indexOf("{{I18N_DICT}}") < html.indexOf("{{WEB_MODULES}}") && !html.includes("{{LIB_JS}}"), html.indexOf("{{I18N_META}}\n") > 0 && html.indexOf("{{I18N_META}}") < html.indexOf("</head>")]).toEqual([true, true, true]);
     expect([html.includes('rel="stylesheet"'), html.indexOf("{{WEB_CSS}}") > 0, html.indexOf("{{WEB_CSS}}") < html.indexOf("</head>")]).toEqual([false, true, true]);
     expect(STATIC_ASSETS.filter((n) => !n.endsWith(".js"))).toEqual([]);
     // the lists the lints use: every asset, the stylesheet (web.css: tests/helpers/source.ts cssSource) and index.html;
     // uiCode leaves only the dictionaries out
-    expect(uiSources().map((s) => s.name)).toEqual([...STATIC_ASSETS, "web.css", "index.html"]);
-    expect(uiCode().map((s) => s.name)).toEqual([...STATIC_ASSETS.filter((n) => !n.startsWith("i18n/")), "web.css", "index.html"]);
-    expect(uiScripts().map((s) => s.name)).toEqual(STATIC_ASSETS.filter((n) => n.endsWith(".js")));
+    expect(uiSources().map((s) => s.name)).toEqual(["lib.js", ...STATIC_ASSETS, "web.css", "index.html"]);
+    expect(uiCode().map((s) => s.name)).toEqual(["lib.js", ...STATIC_ASSETS.filter((n) => !n.startsWith("i18n/")), "web.css", "index.html"]);
+    expect(uiScripts().map((s) => s.name)).toEqual(["lib.js", ...STATIC_ASSETS.filter((n) => n.endsWith(".js"))]);
   });
 
   test("a stray script (an old app.js or app.d fragment too: Stage 8.8m) and an unknown <script> are caught", () => {

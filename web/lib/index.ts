@@ -5,9 +5,9 @@
 // (tests/web-lib.test.ts checks that every file of this folder is listed, in order). Every module's helpers are also its
 // named exports (Stage 8.8c core, 8.8f the features, D433; an install only registers and collects them), the first
 // step to importing a helper alone.
-// Built two ways: the vanilla page gets a classic IIFE bundle of this file in lib.js's place (it reads window.PiaynLib
-// on load), the React code imports it as ESM. On a page where the IIFE ran first, importing this returns that object
-// instead of making a second one (one set of registries, one layerStack per page).
+// (Stage 8.8o, D433) One copy per page: the module bundle imports this (web/core/page-start.ts first; the classic IIFE
+// lib.js is gone), and core's install puts the object on window.PiaynLib. Where one is there already (a test that
+// installed one), importing this returns it instead of making a second one (one set of registries, one layerStack).
 import { install as core } from "./core";
 import { install as agentDefs } from "./agent-defs";
 import { install as allDesigns } from "./all-designs";

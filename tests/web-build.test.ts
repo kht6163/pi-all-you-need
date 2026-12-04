@@ -1,5 +1,5 @@
 // Stage 8.1b (D414): the web build (src/web-build.ts) and how src/static.ts serves it. The checkout's own build, a
-// fixture checkout (React, zustand, a lazy chunk, features, web/lib) for the chunks, the virtual module and the lib IIFE,
+// fixture checkout (React, zustand, a lazy chunk, features, web/lib) for the chunks, the virtual module (no lib IIFE since 8.8o),
 // the cache (reuse, one build under the lock, a stale lock, a failed build served by the last good one, pruning), the
 // page's tags, the lints (no eval / new Function in the output; no HTML-parsing props or calls in web/; no inline script
 // or style on the page) and the first screen's size budget.
@@ -7,7 +7,6 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { loadStatic, SECURITY_HEADERS } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
@@ -28,8 +27,13 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * shrinking.
  */
 export const FIRST_SCREEN_KB = 560;
-/** The web build's own first-screen JS (entry + its static chunks), gzip KB. */
-export const WEB_FIRST_KB = 200;
+/**
+ * The web build's own first-screen JS (entry + its static chunks), gzip KB. 8.8 interim budget (wave-8.8 decision 1):
+ * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry
+ * (177.9 -> 309.7) while the first screen went down (385.2 -> 384.1); wave 8.8's L2b (web/lib by named import, tree
+ * shaken) brings it down and Z9 puts 200 back.
+ */
+export const WEB_FIRST_KB = 320;
 /** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 32, page) the first screen's goal, gzip KB. */
 export const FIRST_SCREEN_GOAL_KB = 280;
 
@@ -51,7 +55,7 @@ export function show(el: HTMLElement) { createRoot(el).render(<b>{store.getState
   for (const n of ["b", "a9", "A", "a10"]) write(root, `web/features/${n}/index.ts`, `console.log("feat-${n}");\n`);
   write(root, "web/features/.hidden/index.ts", `console.log("feat-hidden");\n`);
   mkdirSync(join(root, "web/features/empty"), { recursive: true });
-  write(root, "web/lib/index.ts", `export const one = 1;\nexport function two(): number { return 2; }\n`);
+  write(root, "web/lib/index.ts", `export const one = "fixture-lib-one";\nexport function two(): number { return 2; }\n`);
   write(root, "web/icons.svg", `<svg xmlns="http://www.w3.org/2000/svg"><symbol id="i-a" viewBox="0 0 24 24"><path d="M1 1h2"/></symbol></svg>\n`);
   return root;
 }
@@ -78,10 +82,8 @@ describe("buildWeb", () => {
     expect(main.includes("feat-hidden")).toBe(false);
     expect(b.css).toEqual({ features: {} }); // (no web/styles/, no <f>.css)
   });
-  test("web/lib/index.ts: a classic IIFE that makes window.PiaynLib", () => {
-    const ctx: any = {};
-    runInNewContext(text(b.lib!.body), ctx);
-    expect([b.lib!.name, ctx.PiaynLib.one, ctx.PiaynLib.two(), /^\s*import|export\s*\{/.test(text(b.lib!.body))]).toEqual(["lib.js", 1, 2, false]);
+  test("(Stage 8.8o, D433) no classic lib.js: web/lib/index.ts is built only as what the entry imports (the fixture's entry does not)", () => {
+    expect(["lib" in b, b.files.some((f) => /^lib\b/.test(f.name)), b.files.some((f) => text(f.body).includes("fixture-lib-one"))]).toEqual([false, false, false]);
   });
   test("(Stage 8.8h) web/icons.svg: the sprite without its comments (the license's kept) and the space between tags, named icons.<its sha256, 12 hex>.svg; no file: none", async () => {
     const body = new TextEncoder().encode(iconsMin(readFileSync(join(fx, "web/icons.svg"), "utf8")));
@@ -91,10 +93,9 @@ describe("buildWeb", () => {
     expect(b.icons!.name).toMatch(/^icons\.[0-9a-f]{12}\.svg$/);
     expect(iconsFile(join(base, "nothing"))).toBeUndefined();
   });
-  test("no eval or new Function in the output (React's production build with it); no web/lib: no lib.js", async () => {
+  test("no eval or new Function in the output (React's production build with it; web/lib, the i18n runtime and the page in the entry since Stage 8.8o)", async () => {
     const own = await buildWeb(ROOT);
-    for (const f of [...b.files, b.lib!, ...own.files]) expect([f.name, /\beval\s*\(|\bnew\s+Function\s*\(|\bFunction\s*\(\s*["'`]/.test(text(f.body))]).toEqual([f.name, false]);
-    expect(own.lib === undefined).toBe(!existsSync(join(ROOT, "web/lib/index.ts")));
+    for (const f of [...b.files, ...own.files]) expect([f.name, /\beval\s*\(|\bnew\s+Function\s*\(|\bFunction\s*\(\s*["'`]/.test(text(f.body))]).toEqual([f.name, false]);
     expect(own.main).toMatch(/^main-[0-9a-z]+\.js$/);
   });
   test("the source hash: same sources same hash; any file under web/ or src/shared/ changes it, dot files do not", () => {
@@ -123,13 +124,13 @@ describe("webBundle: the cache", () => {
     expect([r1.ok, r1.from, lines.some((l) => l.startsWith(`web: built ${r1.bundle!.hash} in `))]).toEqual([true, "build", true]);
     await r1.compressed;
     const dir = join(cache, r1.bundle!.hash);
-    for (const f of [...r1.bundle!.files, r1.bundle!.lib!, r1.bundle!.icons!]) {
+    for (const f of [...r1.bundle!.files, r1.bundle!.icons!]) {
       expect(new Uint8Array(gunzipSync(readFileSync(join(dir, `${f.name}.gz`))))).toEqual(f.body);
       expect(existsSync(join(dir, `${f.name}.br`))).toBe(true);
     }
     expect(readFileSync(join(cache, "last"), "utf8")).toBe(r1.bundle!.hash);
     const r2 = await webBundle({ root: fx, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
-    expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.lib!.br, r2.bundle!.icons!.name, !!r2.bundle!.icons!.gz]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true, r1.bundle!.icons!.name, true]);
+    expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.files[0]!.br, r2.bundle!.icons!.name, !!r2.bundle!.icons!.gz]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true, r1.bundle!.icons!.name, true]);
     expect(readdirSync(cache).filter((n) => n.startsWith(".") || n.endsWith(".lock"))).toEqual([]);
   });
   test("two at once: one builds under the lock, the other waits and reads its folder; a lock whose process is gone is taken over", async () => {
@@ -302,19 +303,19 @@ describe("src/static.ts with a web build", () => {
   const base = tmpHome("piayn-web-static-");
   const fx = fixture(join(base, "fx"));
   const req = (p: string, h: Record<string, string> = {}) => new Request(`http://x${p}`, { headers: h });
-  test("the page names the entry as a module after lib.js (app.js went in Stage 8.8m), a modulepreload per static chunk; the files are immutable, their compressed forms the cache's; lib.js is web/lib's", async () => {
+  test("the page names the entry as a module after the dictionary (app.js went in Stage 8.8m, lib.js in 8.8o), a modulepreload per static chunk; the files are immutable, their compressed forms the cache's", async () => {
     const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
     await r.compressed;
     const b = r.bundle!;
     const serve = loadStatic(join(ROOT, "public"), { web: b });
     const page = await serve(req("/"), "/")!.text();
-    const tail = page.slice(page.indexOf('<script src="/assets/lib.'));
+    expect([page.includes("/assets/lib."), page.includes("lib.js")]).toEqual([false, false]);
+    const tail = page.slice(page.indexOf('<script src="/assets/i18n/ko.'));
     expect(tail.split("\n").slice(1, 3)).toEqual([`<link rel="modulepreload" href="/assets/web/${b.preload[0]}">`, `<script type="module" src="/assets/web/${b.main}"></script>`]);
     const m = serve(req(`/assets/web/${b.main}`, { "accept-encoding": "gzip" }), `/assets/web/${b.main}`)!;
     expect([m.status, m.headers.get("cache-control"), m.headers.get("content-type"), m.headers.get("content-encoding")]).toEqual([200, "public, max-age=31536000, immutable", "text/javascript; charset=utf-8", "gzip"]);
     expect(new Uint8Array(await m.arrayBuffer())).toEqual(b.files.find((f) => f.name === b.main)!.gz!);
-    const lib = /<script src="(\/assets\/lib\.[0-9a-f]{12}\.js)" defer>/.exec(page)![1]!;
-    expect(new Uint8Array(await serve(req(lib), lib)!.arrayBuffer())).toEqual(b.lib!.body);
+    expect(serve(req("/assets/lib.js"), "/assets/lib.js")).toBeUndefined();
     expect(serve(req("/assets/web/nope.js"), "/assets/web/nope.js")).toBeUndefined();
   });
   test("(Stage 8.8h, D430) the icons' sprite: the bundle's, as /assets/icons.<hash>.svg (immutable SVG, its gzip the cache's), preloaded in the head as #icons and named by every <use href>; no inline sprite; without a build the checkout's web/icons.svg", async () => {

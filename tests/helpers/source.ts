@@ -115,14 +115,17 @@ export const topbarSource = () => ["web/core/topbar.ts", "web/features/topbar/To
 /**
  * Derived lists for the source checks (Stage 3.0t): a lint loops over one of these instead of naming files, so a new
  * asset or fragment is covered without editing the test, and nothing drops out of a check silently. `publicDir`: another
- * copy of public/ (tests/ui-sources.test.ts). The UI's text sources as the browser gets them: every content-hashed asset
- * (src/static.ts STATIC_ASSETS; app.js with its fragments appended), then the stylesheet ("web.css": cssSource, Stage
- * 8.8l), then index.html (the template).
+ * copy of public/ (tests/ui-sources.test.ts). The UI's text sources as the browser gets them: web/lib ("lib.js":
+ * libText; Stage 8.8o, D433: no asset any more, the module bundle holds it, but still the lints' first source), every
+ * content-hashed asset (src/static.ts STATIC_ASSETS), then the stylesheet ("web.css": cssSource, Stage 8.8l), then
+ * index.html (the template).
  */
 export function uiSources(publicDir = PUBLIC): { name: string; src: string }[] {
-  const read = (n: string) => (n === "web.css" ? cssSource() : publicDir === PUBLIC || n === "lib.js" ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
-  return [...STATIC_ASSETS, "web.css", "index.html"].map((name) => ({ name, src: read(name) }));
+  const read = (n: string) => (n === "web.css" ? cssSource() : publicDir === PUBLIC || n === LIB_SOURCE ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
+  return [LIB_SOURCE, ...STATIC_ASSETS, "web.css", "index.html"].map((name) => ({ name, src: read(name) }));
 }
+/** (Stage 8.8o) web/lib's name among uiSources (its Stage 8.1g name: it was the lib.js asset). */
+export const LIB_SOURCE = "lib.js";
 /** A language dictionary (public/i18n/<locale>.js): the one place UI text is written. */
 export const isDictionary = (name: string) => name.startsWith("i18n/");
 /** uiSources without the dictionaries: the UI's code, style and markup (no hard-coded text; text comes from t()). */

@@ -1,8 +1,11 @@
 // The page's boot (Stage 8.1d, D415; the boot itself since Stage 8.8m, D429, was app.js's last microtask): web/main.tsx
-// imports this. The page first (web/core/page-start.ts: lib.js's pageApp), then every feature (virtual:features,
+// imports this. The i18n runtime first (web/core/i18n-page.ts: window.PiaynI18n, its locale, the page's static texts;
+// Stage 8.8o, D433: was lib.js's first import), then the page (web/core/page-start.ts: web/lib and pageApp, one copy of
+// the page modules' state), then every feature (virtual:features,
 // web/features/*/index.ts by name; their top level registers: entries, hooks, SSE handlers, overlays, commands, and
 // mounts), then window.PiaynBridge ({ islands, provided, ... }) and window.__piayn (web/core/test-window.ts), then the
 // boot: only once everything registered (the SSE hub takes a stream's handlers when it opens, Stage 8.5c).
+import "./i18n-page.ts";
 import "./page-start.ts";
 import { install } from "./bridge.ts";
 import "./chunk.ts"; // (Stage 8.8d, D435) a failed chunk import: "a new version" (its listener before any feature)

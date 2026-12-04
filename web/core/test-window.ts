@@ -4,8 +4,15 @@
 // feature provides), each read when asked (a getter: the page object's store-backed names and its render binding are
 // read at that moment, never copied) and, for the few a step assigns (a stub list, a test double of render), a setter
 // that assigns the page's own binding. Always in the bundle, production too (wave 8.8 decision 5, D416): nothing secret,
-// only what the page already holds. P(): the page (web/core/page/app.ts, made in lib.js); pv(): what the React features
+// only what the page already holds. P(): the page (web/core/page/app.ts, made by web/core/page-start.ts); pv(): what the React features
 // provide (web/core/bridge.ts provide, PiaynBridge.provided — read here only, wave 8.8 decision 6).
+// (Stage 8.8o, D433) window.PiaynLib, which lib.js made before: the bundle's web/lib object (web/lib/index.ts), so the
+// steps' E2E_LIB names stay where they read them (tests/web-page-app.test.ts checks each is there).
+import { PiaynLib } from "../lib/index.ts";
+
+/** The web/lib names the e2e steps read from window.PiaynLib (tests/e2e.test.ts, tests/e2e.d/*.ts). */
+export const E2E_LIB = ["COMMANDS", "ENDPOINT_LEVELS", "SEND_IDS_KEY", "endpointStatus", "filterSessions", "newSessionTarget", "panelsGet", "rankLauncher", "requestErrorText", "runningZoneName", "sessionWords", "subagentGroupCounts", "subagentGroupText"] as const;
+
 const g = () => globalThis as unknown as Record<string, any>;
 const P = (): any => g().__piaynPage;
 const pv = (): any => g().PiaynBridge?.provided;
@@ -13,6 +20,7 @@ const pv = (): any => g().PiaynBridge?.provided;
 /** Puts window.__piayn on the page (web/core/boot.ts, once the features are in). */
 export function installTestWindow(): void {
   if (g().__piayn) return;
+  g().PiaynLib ??= PiaynLib; // (core's install put it there already; a test's own stays)
   g().__piayn = Object.freeze(testWindow);
 }
 
