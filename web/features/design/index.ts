@@ -1,6 +1,6 @@
 // Design mode (Stage 4.0b–4.0f, D189; 4.0e's card; Stage 3.8q's archify card; React since Stage 8.3l, D420 — was
-// app.d/design.js, design-tool.js and archify.js). The canvas (Canvas.tsx, its actions: a lazy chunk) is the island
-// "design:canvas" in #design (store.ts makes it); the first chunk holds the store, the header pill and two tool cards'
+// app.d/design.js, design-tool.js and archify.js). The canvas (Canvas.tsx, its actions: a lazy chunk) is drawn into
+// #design (CanvasPart.tsx, place main.end); the first chunk holds the store, the header pill and two tool cards'
 // parts. Opened explicitly: the pill, /design-open [name|system] (a UI command, never sent to the model), the session
 // menu's and the launcher's "Open in Design", an Archify card's and a design card's Open in Design, the file viewer's
 // (an HTML preview), all designs' rows and a session's panels put back (app.d/panels.js, through bridgeCall). The open
@@ -9,8 +9,13 @@
 // 181, sessionForget 61, sessionMenu 81, launcher 81, deleteConfirm 32, submit 61, fileViewer 11, toolCard 48 (the
 // archify card, Open in Design in it: toolCard 49 went with it) and 51 (the design card), SSE extensions 161 / open 171,
 // overlays design (login 91) and design-compare (login 92). relocalize 281 went (useT).
-import { createElement, lazy, Suspense } from "react";
-import { hook, mount, overlay, provide, registerIsland, sse, unmount } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { sse } from "../../core/sse.ts";
+import { overlay } from "../../core/layers.ts";
+import { hostPart, part } from "../../core/places.tsx";
+import { domRender, domUnmount } from "../../core/dom-root.ts";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
@@ -18,9 +23,8 @@ import { canvas, dssForget } from "../design-system/store.ts";
 import { closeViewer, viewerNow } from "../viewer/store.ts";
 import type { ArcItem, DsgItem } from "./Cards.tsx";
 import { Pill } from "./Pill.tsx";
-import { close, compareOff, cv, dz, forget, load, look, lookRead, memOf, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
-import { chunk } from "../../core/chunk.ts";
-import { withCss } from "../../core/css.ts";
+import { CanvasPart } from "./CanvasPart.tsx";
+import { close, compareOff, cv, dz, forget, load, look, lookRead, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { page } from "../../core/page-ref.ts";
 import { DESIGN_NAME_RE, designArchifyName } from "../../lib/design-first.ts";
@@ -33,21 +37,17 @@ const DesignToolCard = lazyPart(() => import("./Cards.tsx").then((m) => m.Design
 canvas.render = render;
 canvas.close = close;
 
-const Canvas = lazy(() => chunk(withCss("design", import("./Canvas.tsx"))));
-registerIsland("design:canvas", (p: { box: HTMLElement; grip: HTMLElement }) => createElement(Suspense, { fallback: null }, createElement(Canvas, p)));
-registerIsland("design:pill", Pill);
-registerIsland("archify:card", ArchifyCard);
-registerIsland("design:toolCard", DesignToolCard);
+// (Stage 8.9g, D438) the canvas at main's end (from its first open: store.ts canvasUi) and the pill before #sched-chip
+// (place topbar.beforeSched: pr-watch's 10, ssh's 20, this 30; hidden until the open session shows designs)
+part("main.end", CanvasPart);
+hostPart("topbar.beforeSched", { tag: "button", id: "design-btn", className: "pill dsn-pill", type: "button", hidden: true }, Pill, { order: 30, props: (el) => ({ el: el as HTMLButtonElement }) });
 const cur = (): string => page.currentSession() || "";
 
-/** What other parts call: the opening function (App.design.open: it marks the session too), the canvas for
- *  app.d/panels.js, and what the e2e reads as window.__piayn.dsn / dsnClose / dsnLoad / dsnOn / openDesign. */
-provide("openDesign", openDesign);
-provide("designOpen", (want: unknown, sid?: string) => openDesign(sid || cur(), { ...(want && typeof want === "object" ? want : {}), mark: true }));
-provide("dsnNow", () => (cv ? { sid: cv.sid, sys: memOf(cv.sid).sys } : null));
-provide("dsnSwitch", () => dz.getState().on);
-provide("dsnSeenOf", (sid: string) => seen.get(String(sid)));
-provide("design", {
+/** (Stage 8.9g) The page's opening port (App.design.open: it marks the session too), and what the e2e reads as
+ *  window.__piayn.dsn / dsnClose / dsnLoad / dsnOn / openDesign (web/features/panels imports store.ts's dsnNow ...). */
+fill({ designOpen: (want: unknown, sid?: string) => openDesign(sid || cur(), { ...(want && typeof want === "object" ? want : {}), mark: true }) });
+expose("openDesign", openDesign);
+expose("design", {
   get dsn() { return cv; },
   dsnClose: (refocus: boolean) => close(refocus),
   dsnLoad: () => load(),
@@ -56,25 +56,10 @@ provide("design", {
   openDesign,
 });
 
-/** The pill, made once before #sched-chip (docs/coding-rules.md §3: new header pills before it). */
-function pill(): void {
-  if (document.getElementById("design-btn")) return;
-  const sched = document.getElementById("sched-chip");
-  if (!sched) return;
-  const b = document.createElement("button");
-  b.id = "design-btn";
-  b.className = "pill dsn-pill";
-  b.type = "button";
-  b.hidden = true;
-  sched.before(b);
-  mount(b, "design:pill", { el: b });
-}
-
 /** The open session's state: its design {count, rev}; the open canvas reads its list again when rev grew. */
 function designState(state: { design?: { count?: unknown; rev?: unknown } } | null): void {
   const sid = cur();
   if (!sid) return;
-  pill();
   const s = state && state.design && typeof state.design === "object" ? { count: Number(state.design.count) || 0, rev: Number(state.design.rev) || 0 } : { count: 0, rev: 0 };
   seen.set(sid, s);
   if (cv && cv.sid === sid) {
@@ -96,7 +81,7 @@ type CardEl = HTMLElement & { __arcHost?: HTMLElement; __dsgHost?: HTMLElement }
 function cardHost(n: CardEl, body: HTMLElement, cls: string, slot: "__arcHost" | "__dsgHost"): HTMLElement {
   let host = body.querySelector<HTMLElement>(`:scope > .${cls}`);
   if (!host) {
-    if (n[slot]) unmount(n[slot]!); // (the body was rebuilt: its old box is gone)
+    if (n[slot]) domUnmount(n[slot]!); // (the body was rebuilt: its old box is gone)
     host = document.createElement("div");
     host.className = cls;
     body.prepend(host);
@@ -134,7 +119,7 @@ if (page.has("on")) {
   lookRead();
   setSplit(look.split, false);
   onState(181, designState);
-  onOpen(181, (id: string) => { pill(); if (cv && cv.sid !== id) close(false); render(); });
+  onOpen(181, (id: string) => { if (cv && cv.sid !== id) close(false); render(); });
   onClose(181, () => { close(false); render(); });
   onForget(61, (id: string) => { forget(String(id)); dssForget(String(id)); });
   entry("sessionMenu", 81, (menu: { item(o: object): void }, s: { id: string }) => menu.item({ act: "design", icon: "panel", label: "design.menuOpen", hidden: dz.getState().on !== true && !seen.get(String(s.id))?.count, run: (x: { id: string }) => openDesign(x.id, { mark: true }) }));
@@ -155,12 +140,12 @@ if (page.has("on")) {
   hook("toolCard", 48, (n: CardEl, item: ArcItem, body: HTMLElement) => {
     if (item.name !== "archify" || !item.archify) return;
     const host = cardHost(n, body, "arc-call", "__arcHost");
-    mount(host, "archify:card", { host, item });
+    domRender(host, ArchifyCard, { host, item }); // (a root of its own in the card: web/core/dom-root.ts)
   });
   hook("toolCard", 51, (n: CardEl, item: DsgItem, body: HTMLElement) => {
     if (item.name !== "design" || !item.design) return;
     const host = cardHost(n, body, "dsg-call", "__dsgHost");
-    mount(host, "design:toolCard", { host, item });
+    domRender(host, DesignToolCard, { host, item });
   });
   overlay("design", () => close(false), { login: 91 });
   overlay("design-compare", () => compareOff(true), { login: 92 });

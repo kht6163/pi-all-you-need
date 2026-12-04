@@ -5,6 +5,7 @@
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import type { MentionItem } from "../../core/stores.ts";
+import { update as updateMention } from "../composer/mentions.ts";
 import { agentMatches } from "../../lib/agent-defs-first.ts";
 
 const AG_RECHECK_MS = 5000;
@@ -36,7 +37,7 @@ function listFor(id: string): Cache {
   }, () => { if (!fresh.list) fresh.list = []; }).finally(() => {
     fresh.loading = false; fresh.at = now(); fresh.memo = new Map();
     const pop = (globalThis as any).__piaynPageStores?.composer.getState().mention;
-    if (pop && pop.sid === id) (globalThis as any).PiaynBridge?.provided?.mentionUpdate?.();
+    if (pop && pop.sid === id) updateMention(); // (Stage 8.9g: imported, was PiaynBridge.provided.mentionUpdate)
   });
   return c;
 }

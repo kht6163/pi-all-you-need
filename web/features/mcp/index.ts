@@ -3,17 +3,17 @@
 // extensions` and a stream's `open` (SSE mcp 77, extensions 87, open 97, both streams), and the project header's ⋯ > MCP
 // (headMenu 27: that project's view) are registered here (were app.d/mcp.js's until Stage 8.8j, D429). A session's MCP
 // tool card: tool-card.tsx. "mcp" is the store itself (window.__piayn, tests).
-import { hook, provide, sse } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { sse } from "../../core/sse.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { extEventBody } from "../extensions/shared.ts";
-import { mcpEvent, mcpStore, mcpSwitch, onStreamOpen, openMcp } from "./state.ts";
+import { mcpEvent, mcpSwitch, onStreamOpen, openMcp } from "./state.ts";
 import { mcpToolCard } from "./tool-card.tsx";
 import { withCss } from "../../core/css.ts";
 
 settingsPane("mcp", () => withCss("mcp", import("./McpPane.tsx")));
-provide("mcp", mcpStore);
 // (Stage 8.6h) a session's MCP tool card (toolCard 57, was app.d/mcp.js mcpToolCard)
 type Menu = { item: (o: object) => void };
 if (page.has("on")) {

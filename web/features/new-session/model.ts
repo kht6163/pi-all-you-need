@@ -10,13 +10,13 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
+import { openPicker } from "../picker/store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { newSessionTarget, projectAskReason, projectLabel } from "../../lib/core-sessions.ts";
 
 type Row = { id: string; projectId?: string; worktree?: { branch: string }; worktreePending?: boolean; skipped?: unknown[] };
 type Heard = { id: string; branch?: string; skipped?: number; failed?: { error: string; code: string; params?: Record<string, unknown> } };
 type Msg = (() => string) & { newFor?: string; wtWait?: string };
-const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 const errText = (e: ApiError) => requestErrorText(e.code || "", e.message, e.params);
 const $ = (id: string) => document.getElementById(id);
 
@@ -133,7 +133,7 @@ export function askForProject(opts: { files?: File[]; pasted?: boolean } = {}): 
   const l = stores().list.getState(), why = projectAskReason(l.projects, l.projectsUnreadable);
   if (why === "unreadable") { page.notice(() => t("err.projects_unreadable")); return; }
   page.setDrawer(false); page.leaveSettings();
-  bridged("openPicker", "new", { first: why, files: opts.files, pasted: !!opts.pasted });
+  openPicker("new", { first: why, files: opts.files, pasted: !!opts.pasted });
 }
 
 let waiting = false;

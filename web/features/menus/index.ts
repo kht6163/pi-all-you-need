@@ -2,14 +2,15 @@
 // from web/core/menus.ts) and the session menu's own entries at app.js's orders: archive 20, export 40, remove worktree
 // 60, the separators 70 and 140, delete 150; the head menu's project settings 20; the launcher's export 50. The overlay
 // "session-menu" (the head menu closes with it, as app.js's closeMenu closed both). app.js keeps one-line adapters
-// (openMenu, openHeadMenu, closeMenu, closeRowMenu, keepRowMenu: bridgeCall) for its callers until they move.
-import { createElement } from "react";
-import { overlay, provide } from "../../core/bridge.ts";
+// (openMenu, openHeadMenu, closeRowMenu, keepRowMenu: ports, Stage 8.9g) for its callers until they move.
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { entry, type LaunchBuilder, type MenuBuilder } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { close, closeChooser, closeRow, keepRow, open, openMenu } from "../../core/menus.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import type { Row } from "./actions.ts";
 import { MenuHost } from "./MenuHost.tsx";
 
@@ -17,14 +18,16 @@ import { MenuHost } from "./MenuHost.tsx";
 const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
 const exportSession = (s: Row) => run((a) => a.exportSession(s));
 
-sheetIsland("menus", () => createElement(MenuHost));
-provide("menuOpen", (kind: "session" | "head", arg: unknown, button?: Element | null, at?: { x: number; y: number } | null) => open(kind, arg, { button, at }));
-provide("menuClose", (refocus?: boolean) => close(!!refocus));
-provide("menuCloseRow", () => closeRow());
-provide("menuKeepRow", (id: string) => keepRow(id, () => page.knownSessions() ?? []));
-provide("exportSession", (s: Row) => exportSession(s));
-provide("menuState", () => openMenu());
-provide("closeProjectMenu", (refocus?: boolean) => closeChooser(!!refocus)); // (app.js's closeProjectMenu: newSession, setDrawer's callers) // (window.__piayn.menu: the e2e reads the open menu's session and opener)
+part("layers", MenuHost, { order: 80 }); // (Stage 8.9g, D438)
+// (Stage 8.9g) the page's calls (web/core/page/*: openMenu, closeRowMenu, keepRowMenu, /export, closeProjectMenu)
+fill({
+  closeProjectMenu: (refocus?: boolean) => closeChooser(!!refocus),
+  exportSession: (s: Row) => exportSession(s),
+  menuCloseRow: () => closeRow(),
+  menuKeepRow: (id: string) => keepRow(id, () => page.knownSessions() ?? []),
+  menuOpen: (kind: "session" | "head", arg: unknown, button?: Element | null, at?: { x: number; y: number } | null) => open(kind, arg, { button, at }),
+});
+expose("menuState", () => openMenu()); // (window.__piayn.menu: the e2e reads the open menu's session and opener)
 
 if (page.has("on")) {
   entry("sessionMenu", 20, (menu: MenuBuilder, s: Row) => menu.item({ act: "archive", icon: s.archived ? "archive-restore" : "archive", text: t(s.archived ? "menu.unarchive" : "menu.archive"), run: (x: Row) => run((a) => a.archive(x, !x.archived)) }));

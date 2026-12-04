@@ -1,25 +1,22 @@
 // A session's side panels come back with it (Stage 5.0w, D272, D86 in part reversed; Stage 8.6b, D425: was
 // public/app.d/panels.js; after pi-pocket (MIT) f2f3e3c4, 9f9488ab): what a person opened or closed in a session (the
 // Files tile, the Design canvas and whether it showed the System view) is kept for it (web/lib/panels.ts: this tab
-// first, then this device; web/features/files and web/features/design call pnlNote (provided here, lent to them as
+// first, then this device; web/features/files and web/features/design call pnlNote (a port here, lent to them as
 // page.pnlNote) when a person opens or closes one — never a close by a session switch, a login or a deleted
 // session, nor an open made here). Back in that session, or after a reload, sessionOpen (194, after files' 65 and
 // design's 181) puts them as they were: the Files tile without taking the focus (not under 600 px: it would cover the
 // chat; the record stays), the canvas where it was (not under 900 px; not while design mode is off and the session has
 // no design: a state that tells this later opens it then, state 194). A session with no record keeps what shows (the
 // Files tile follows, D86). The records go with the session (sessionForget 84).
-import { provide, providedFn } from "../../core/bridge.ts";
+import { fill } from "../../core/ports.ts";
+import { dsnNow, dsnSeenOf, dsnSwitch, openDesign as designOpen } from "../design/store.ts";
+import { closeFiles, openFiles } from "../files/store.ts";
 import { page } from "../../core/page-ref.ts";
 import { onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { stores } from "../../core/store.ts";
 import { PANELS_KEY, panelsDrop, panelsGet, panelsPut } from "../../lib/panels.ts";
 
 type Rec = { f?: number; d?: number | "sys" };
-/** What another feature provided (design's dsnNow / dsnSwitch / dsnSeenOf / openDesign, files' filesOpen / filesClose). */
-const call = (name: string, ...a: unknown[]): any => {
-  const f = providedFn(name);
-  return typeof f === "function" ? f(...a) : undefined;
-};
 const current = (): string | null => stores().session.getState().sid;
 const store = (kind: "tab" | "device"): Storage | null => { try { return kind === "tab" ? sessionStorage : localStorage; } catch { return null; } };
 const read = (kind: "tab" | "device"): string | null => { try { return store(kind)?.getItem(PANELS_KEY) ?? null; } catch { return null; } };
@@ -29,7 +26,7 @@ export const panelsOf = (sid: string): Rec | undefined => panelsGet(read("tab"),
 
 /** (Stage 8.3l) The canvas of session `sid` as it shows ({d: 1 | "sys"}), or {}. */
 function designNowFor(sid: string): Rec {
-  const now = call("dsnNow");
+  const now = dsnNow();
   return now && now.sid === String(sid) ? { d: now.sys ? "sys" : 1 } : {};
 }
 /**
@@ -46,17 +43,17 @@ export function pnlNote(sid: string, k: "f" | "d", v: unknown): void {
 }
 /** May the canvas open by itself for session `sid`? true / false, or null while neither the switch nor its count is known. */
 function designOk(sid: string): boolean | null {
-  const on = call("dsnSwitch");
+  const on = dsnSwitch();
   if (on === true) return true;
-  const seen = call("dsnSeenOf", sid);
+  const seen = dsnSeenOf(sid);
   if (seen && seen.count > 0) return true;
   return on === false && seen ? false : null;
 }
 /** Opens the canvas as recorded (never under 900 px). */
 function openDesign(sid: string, d: Rec["d"]): void {
-  const now = call("dsnNow");
+  const now = dsnNow();
   if (innerWidth < 900 || sid !== current() || (now && now.sid === sid)) return;
-  call("openDesign", sid, { quiet: true, ...(d === "sys" ? { system: true } : {}) });
+  void designOpen(sid, { quiet: true, ...(d === "sys" ? { system: true } : {}) });
 }
 /** The canvas waiting for the switch or the session's design count to be known: looked at again on each state and every
  *  250 ms while it waits (the switch may come after the state: no state hook runs then). */
@@ -72,8 +69,8 @@ export function pnlRestore(id: string): void {
   const v = panelsOf(id);
   if (!v) return; // (no record: what shows stays)
   const filesOpen = document.body.classList.contains("files-open");
-  if (v.f && !filesOpen && innerWidth >= 600) call("filesOpen", { quiet: true });
-  else if (!v.f && filesOpen) call("filesClose", false);
+  if (v.f && !filesOpen && innerWidth >= 600) openFiles({ quiet: true });
+  else if (!v.f && filesOpen) closeFiles(false);
   if (!v.d) return;
   const ok = designOk(id);
   if (ok === true) openDesign(id, v.d);
@@ -91,7 +88,7 @@ export function waitState(): void {
 }
 
 if (page.has("on")) { // (the page, or a test's stand-in hub)
-  provide("pnlNote", pnlNote);
+  fill({ pnlNote }); // (lent to web/features/files and design as page.pnlNote)
   onOpen(194, pnlRestore);
   onState(194, waitState);
   onForget(84, (id) => { write("tab", panelsDrop(read("tab"), id)); write("device", panelsDrop(read("device"), id)); });

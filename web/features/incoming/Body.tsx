@@ -10,7 +10,7 @@ import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { closeIncoming, inc, incGo, provided } from "./store.ts";
+import { closeIncoming, inc, incGo, openers } from "./store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { fullTime } from "../../lib/core-sessions.ts";
 import { incomingView } from "../../lib/incoming.ts";
@@ -59,7 +59,7 @@ export default function IncomingBody(): ReactNode {
                 <ul className="inc-list">
                   {sch.items.map((x: any) => (
                     <li key={x.id} className="inc-item">
-                      <button type="button" className="inc-row inc-sched" data-inc-key={`sched:${x.id}`} data-paused={x.paused ? "" : undefined} onClick={() => incGo(true, () => provided("openSchedules", sid, x.id))}>
+                      <button type="button" className="inc-row inc-sched" data-inc-key={`sched:${x.id}`} data-paused={x.paused ? "" : undefined} onClick={() => incGo(true, () => void openers.schedules(sid, x.id))}>
                         <span className="inc-when-line">
                           <span className="inc-when">{x.when}</span>
                           {x.paused ? <span className="inc-badge">{t("sched.paused")}</span> : null}
@@ -72,7 +72,7 @@ export default function IncomingBody(): ReactNode {
                 </ul>
               ) : <Line text={t("inc.sched.none")} />}
               {sch.items.length && sch.more ? <Line text={t("inc.sched.more", { count: sch.more })} /> : null}
-              <div className="inc-acts"><Btn k="sched-open" text={t(sch.items.length ? "inc.sched.open" : "inc.sched.add")} run={() => incGo(true, () => provided("openSchedules", sid))} /></div>
+              <div className="inc-acts"><Btn k="sched-open" text={t(sch.items.length ? "inc.sched.open" : "inc.sched.add")} run={() => incGo(true, () => void openers.schedules(sid))} /></div>
             </>
           )}
         </Group>
@@ -100,7 +100,7 @@ export default function IncomingBody(): ReactNode {
                     {!prw.items.length ? <Line text={t("inc.prw.none")} /> : null}
                     {/* (the dialog is the open session's: another session's watches are changed from it) */}
                     {sid === page.currentSession()
-                      ? <div className="inc-acts"><Btn k="prw-open" text={t(prw.items.length ? "inc.prw.manage" : "prw.menu")} run={() => incGo(true, () => provided("openPrWatch"))} /></div>
+                      ? <div className="inc-acts"><Btn k="prw-open" text={t(prw.items.length ? "inc.prw.manage" : "prw.menu")} run={() => incGo(true, () => openers.prWatch())} /></div>
                       : <Line text={t("inc.prw.elsewhere")} />}
                   </>
                 )}
@@ -115,7 +115,7 @@ export default function IncomingBody(): ReactNode {
                   {hk.items.map((h: any) => (
                     <li key={h.id} className="inc-item inc-hook" data-hook={h.id}>
                       <span className="inc-hook-text"><span className="inc-name">{h.name}</span><span className="inc-meta">{h.meta}</span></span>
-                      <Btn k={`hook:${h.id}`} text={t("inc.hooks.show")} run={() => incGo(false, () => provided("openWebhook", h.id))} />
+                      <Btn k={`hook:${h.id}`} text={t("inc.hooks.show")} run={() => incGo(false, () => openers.webhook(h.id))} />
                     </li>
                   ))}
                 </ul>
@@ -124,7 +124,7 @@ export default function IncomingBody(): ReactNode {
               {hk.mode === "off" || !hk.items.length ? (
                 <div className="inc-acts">
                   {hk.mode === "off" ? <Btn k="hooks-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => page.openExtension("webhooks"))} /> : null}
-                  {!hk.items.length ? <Btn k="hooks-new" text={t("inc.hooks.make")} run={() => incGo(false, () => provided("openWebhookNew", sid))} /> : null}
+                  {!hk.items.length ? <Btn k="hooks-new" text={t("inc.hooks.make")} run={() => incGo(false, () => openers.webhookNew(sid))} /> : null}
                 </div>
               ) : null}
             </>

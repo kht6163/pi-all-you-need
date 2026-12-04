@@ -23,7 +23,7 @@ const S = await import("../web/features/extensions/store.ts");
 const { NoProgressCard, npSpan } = await import("../web/features/extensions/NoProgressCard.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
-const { resetBridge, install } = await import("../web/core/bridge.ts");
+const { resetBridge } = await import("../web/core/bridge.ts");
 const L = (globalThis as any).PiaynLib;
 
 const showTab = (tab: string) => act(() => { stores().ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 })); });
@@ -281,17 +281,18 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     expect(msgText({ kind: "error" }, null, t)).toBe(t("ext.saveFailed"));
   }));
 
-  test("the feature: its pane, and what the vanilla page calls (bridgeCall names) and reads", async () => {
+  test("the feature: its pane, the page's ports (what it lends the features) and what the e2e reads", async () => {
     resetBridge();
     try {
       await act(async () => { await import("../web/features/extensions/index.ts"); });
-      const b = install();
       const { paneOf } = await import("../web/core/settings.tsx");
+      const { port } = await import("../web/core/ports.ts");
+      const { exposed } = await import("../web/core/test-window.ts");
       const Sh = await import("../web/features/extensions/shared.ts");
       expect(typeof paneOf("extensions")).toBe("object");
-      expect([b.provided.extensions, b.provided.extensionsEvent, b.provided.extensionsStreamOpen, b.provided.extensionsWant, b.provided.extensionsRedraw])
-        .toEqual([S.extStore, S.onEvent, S.onStreamOpen, S.want, Sh.renderExtensions]);
-      expect([b.provided.extSwitches, b.provided.extSwitchesLoad, b.provided.extEventBody, b.provided.openExtension]).toEqual([Sh.extSwitches, Sh.extSwitchesLoad, Sh.extEventBody, Sh.openExtension]);
+      expect([port("extSwitches"), port("extEventBody"), port("openExtension")]).toEqual([Sh.extSwitches, Sh.extEventBody, Sh.openExtension]);
+      const e = exposed();
+      expect([e.extensions, e.extSwitchesLoad, e.openExtension]).toEqual([S.extStore, Sh.extSwitchesLoad, Sh.openExtension]);
     } finally { act(() => resetBridge()); setPage(null); }
   });
 

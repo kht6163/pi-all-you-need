@@ -62,11 +62,13 @@ setPage({
 afterAll(() => { setPage(null); });
 
 const { setApi } = await import("../web/core/api.ts");
-const { install } = await import("../web/core/bridge.ts");
+const { exposed } = await import("../web/core/test-window.ts");
+const { port } = await import("../web/core/ports.ts");
 const store = await import("../web/features/design/store.ts");
 await act(async () => { await import("../web/features/design/index.ts"); });
+await W.partsKept("topbar.beforeSched"); // (Stage 8.9g: the pill and the canvas are parts of places)
+await W.partsKept("main.end", main);
 await import("../web/features/design/Canvas.tsx");
-install();
 const actions = await import("../web/features/design/actions.ts");
 const { dz, memOf, openDesign, close, render } = store;
 
@@ -139,8 +141,8 @@ describe("design mode (web/features/design)", () => {
     expect(page.sse.map(([e, s, o]) => [e, s, o])).toEqual([["extensions", "both", 161], ["open", "both", 171]]);
     expect(page.overlays.map(([n, on]) => [n, on])).toEqual([["design", { login: 91 }], ["design-compare", { login: 92 }]]);
     expect([...page.commands.keys()]).toEqual(["design-open"]);
-    const provided = g.PiaynBridge?.provided ?? {};
-    expect(["openDesign", "designOpen", "dsnNow", "dsnSwitch", "dsnSeenOf", "design"].filter((k) => !(k in provided))).toEqual([]);
+    // (Stage 8.9g) the page's port, what the e2e reads, what web/features/panels imports
+    expect([typeof port("designOpen"), ["openDesign", "design"].filter((k) => !(k in exposed())), [store.dsnNow, store.dsnSwitch, store.dsnSeenOf].map((f) => typeof f)]).toEqual(["function", [], ["function", "function", "function"]]);
   });
 
   test("open (POST …/open {path}), a person's open and close recorded, Back's layer, the pill; quiet: nothing recorded; another session: closed", async () => {

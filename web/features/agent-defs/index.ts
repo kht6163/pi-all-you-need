@@ -3,7 +3,9 @@
 // (./mentions.ts, hook "mentionItems" 100) and `event: agents` (a save or delete anywhere: the @ lists ask again, the
 // open view reloads) are here too (were app.d/agent-defs.js). (The tab's name in SETTINGS_TABS stays web/lib/agent-defs.ts's
 // registerSettingsTab; a person's call in the transcript: web/features/transcript/more.tsx.)
-import { hook, provide, sse } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { sse } from "../../core/sse.ts";
+import { expose } from "../../core/test-window.ts";
 import { onForget } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { agMentionItems, agMentionsClear, agMentionsForget } from "./mentions.ts";
@@ -18,5 +20,4 @@ if (page.has("on")) {
 }
 
 settingsPane("agent-defs", () => withCss("agent-defs", import("./AgentDefsPane.tsx")));
-provide("agentDefsReload", reload);
-provide("agentDefs", { get agScope() { return agStore.getState().scope; } }); // (the e2e's __piayn.agScope)
+expose("agentDefs", { get agScope() { return agStore.getState().scope; } }); // (the e2e's __piayn.agScope)

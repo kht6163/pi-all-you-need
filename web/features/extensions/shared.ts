@@ -3,7 +3,7 @@
 // the tab's stream handlers. In the first chunk. Provided (extensions/index.ts): app.d/mcp.js asks bridgeCall, the
 // React features that read them through web/core/page-ref.ts get them from the page's lent object (spend imports them, 8.7f).
 import { api } from "../../core/api.ts";
-import { sse } from "../../core/bridge.ts";
+import { sse } from "../../core/sse.ts";
 import { onEvent, onStreamOpen, redraw, want } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 

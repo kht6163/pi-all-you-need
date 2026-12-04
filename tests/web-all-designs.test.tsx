@@ -52,6 +52,7 @@ afterAll(() => { setPage(null); });
 
 const store = await import("../web/features/all-designs/store.ts");
 await act(async () => { await import("../web/features/all-designs/index.ts"); });
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 const { ad, openAllDesigns, closeAllDesigns } = store;
 const { AdGroup } = await import("../web/features/all-designs/AdBody.tsx");
 
@@ -176,9 +177,9 @@ describe("all designs (web/features/all-designs)", () => {
     main.className = "main";
     document.body.append(main);
     W.fakeApi({});
-    // (the canvas's own island stands in: its drawing is tests/web-design.test.tsx's)
-    const { registerIsland } = await import("../web/core/bridge.ts");
-    if (!g.PiaynBridge?.islands?.().includes("design:canvas")) { try { registerIsland("design:canvas", () => null); } catch {} }
+    // (Stage 8.9g: the canvas's part, web/features/design/CanvasPart.tsx, is not drawn here: its two elements stand in;
+    // its drawing is tests/web-design.test.tsx's)
+    main.innerHTML = '<div id="design-grip" hidden></div><section id="design" hidden></section>';
     await act(async () => { (document.querySelector('#ad-body .ad-row[data-did="h-cart"]') as HTMLElement).click(); });
     const canvas = await import("../web/features/design/store.ts");
     expect([ad.getState().open, page.log.at(-1), canvas.cv?.sid, canvas.memOf("7").want, canvas.memOf("7").n, W.calls.includes("/api/sessions/7/design/open")]).toEqual([false, ["openSession", "7"], "7", { design: "h-cart", name: undefined }, 3, false]);

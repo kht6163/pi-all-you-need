@@ -43,6 +43,7 @@ setPage({
 });
 afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/branch/index.ts"); });
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 const S = { ...(await import("../web/features/branch/store.ts")), ...(await import("../web/features/branch/actions.ts")) };
 const { setApi } = await import("../web/core/api.ts");
 

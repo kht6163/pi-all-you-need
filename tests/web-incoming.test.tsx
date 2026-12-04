@@ -1,6 +1,6 @@
 // A session's "Incoming automation" sheet as React (Stage 5.6l, D295; React since Stage 8.5i, was app.d/incoming.js):
 // web/features/incoming in happy-dom with a stand-in page (its api, the switches' GET, the state, the other features'
-// openers as PiaynBridge.provided). Moved here: tests/ui-incoming.test.ts "app.d/incoming.js" (its registrations; the
+// openers as stand-ins in its store's `openers`). Moved here: tests/ui-incoming.test.ts "app.d/incoming.js" (its registrations; the
 // three groups drawn on a fake DOM, each button going where the thing is changed; a reopened sheet keeps its opener;
 // the answers of an older opening dropped). incomingView itself stays there (lib). Chrome: tests/e2e.d/incoming.ts.
 // Run: bun test tests/web-incoming.test.tsx
@@ -25,12 +25,7 @@ const page = {
 const hold = (path: string) => new Promise((resolve, reject) => { const l = page.held.get(path) ?? []; l.push({ resolve, reject }); page.held.set(path, l); });
 const answer = async (path: string, v: unknown) => { const h = page.held.get(path)?.shift(); if (!h) throw new Error(`nothing asked: ${path}`); await act(async () => { if (v instanceof Error) h.reject(v); else h.resolve(v); }); };
 const App = g.PiaynLib.hookRegistry(["sessionMenu", "launcher", "state", "sessionForget"]);
-g.PiaynBridge = { provided: {
-    openSchedules: (...a: unknown[]) => page.log.push(`schedules ${a.join(" ")}`),
-    openPrWatch: () => page.log.push("prw"),
-    openWebhook: (id: string) => page.log.push(`webhook ${id}`),
-    openWebhookNew: (sid: string) => page.log.push(`webhookNew ${sid}`),
-  } }, setPage({
+setPage({
     on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
     overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
     backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
@@ -45,10 +40,18 @@ g.PiaynBridge = { provided: {
     openExtension: (id: string) => page.log.push(`ext ${id}`),
     leaveSettings: () => page.log.push("leaveSettings"),
   });
-afterAll(() => { (setPage(null), delete g.PiaynBridge); });
+afterAll(() => { setPage(null); });
 
 const S = await import("../web/features/incoming/store.ts");
+// (Stage 8.9g) the other features' openers the sheet's buttons call: stand-ins
+Object.assign(S.openers, {
+  schedules: async (...a: unknown[]) => { page.log.push(`schedules ${a.join(" ")}`); },
+  prWatch: () => { page.log.push("prw"); },
+  webhook: (id: string) => { page.log.push(`webhook ${id}`); },
+  webhookNew: (sid: string) => { page.log.push(`webhookNew ${sid}`); },
+});
 await act(async () => { await import("../web/features/incoming/index.ts"); });
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 await act(async () => { await import("../web/features/incoming/Body.tsx"); });
 
 const sheet = () => document.getElementById("inc-sheet")!;

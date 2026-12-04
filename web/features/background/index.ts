@@ -5,40 +5,31 @@
 // MutationObserver), Settings > Extensions' limit on the background switch's card (hook extCard 13), the launcher's
 // entry (73), the streams' events (background 153, open 173, bg-output 163) and the open session's state (state 193,
 // sessionOpen 183, sessionClose 173). openBg for window.__piayn (bridge provided).
-import { createElement } from "react";
 import { api } from "../../core/api.ts";
-import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { sse } from "../../core/sse.ts";
+import { overlay } from "../../core/layers.ts";
+import { hostPart, part } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
+import { renderExtensions } from "../extensions/shared.ts";
 import { BgPill, BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
 import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { icon as libIcon } from "../../lib/core-markdown.ts";
 
-sheetIsland("background", () => createElement(BgSheet));
-registerIsland("bgPill", BgPill);
+part("layers", BgSheet, { order: 20 }); // (Stage 8.9g, D438)
 registerTranscriptView("background", BgRow);
-provide("openBg", openBg);
+expose("openBg", openBg); // (window.__piayn.openBg)
 
-// ---- the pill under the composer
-const form = typeof document !== "undefined" ? document.getElementById("form") : null;
-if (form) {
-  const b = document.createElement("button");
-  b.id = "bg-pill";
-  b.className = "bg-pill";
-  b.type = "button";
-  b.hidden = true;
-  b.setAttribute("aria-haspopup", "dialog");
-  b.addEventListener("click", () => openBg("session"));
-  form.after(b);
-  mount(b, "bgPill", { host: b });
-}
+// ---- the pill under the composer (Stage 8.9g, D438: place composer.afterForm, right after #form)
+hostPart("composer.afterForm", { tag: "button", id: "bg-pill", className: "bg-pill", type: "button", hidden: true, "aria-haspopup": "dialog", onClick: () => openBg("session") }, BgPill);
 
 // ---- a session row's mark, a folded project group's
 function bgMark(count: number): HTMLElement {
@@ -79,9 +70,7 @@ if (nav && typeof MutationObserver === "function") new MutationObserver(() => bg
 const redrawExtensions = () => {
   const ui = stores().ui.getState();
   if (ui.page !== "settings" || ui.settingsTab !== "extensions") return false;
-  const f = (globalThis as any).PiaynBridge?.provided?.extensionsRedraw;
-  if (typeof f !== "function") return false;
-  f();
+  renderExtensions(); // (Stage 8.9g: imported, was PiaynBridge.provided.extensionsRedraw)
   return true;
 };
 async function bgSaveLimit(n: number, d: number): Promise<void> {

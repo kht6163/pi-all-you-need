@@ -4,22 +4,24 @@
 // inside a lazy chunk) with its layer's occasions, and its ways in: Settings > Projects' card under the project list
 // (a part of slot settingsProjects at 26 since 8.5k) and the launcher (86).
 import { createElement } from "react";
-import { hook, overlay, provide } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { contribute } from "../../core/slots.ts";
 import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { CleanupCard } from "./CleanupCard.tsx";
 import { CleanupSheet } from "./CleanupSheet.tsx";
 import { cleanupDeleteLines, cleanupProjectAsk, cleanupProjectLines, cleanupSoon } from "./lines.ts";
 import { closeCleanup, openCleanup } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 
-sheetIsland("cleanup", () => createElement(CleanupSheet));
-provide("cleanupProjectAsk", cleanupProjectAsk);
-provide("cleanupSoon", cleanupSoon);
-provide("cleanupProjectLines", cleanupProjectLines);
-provide("openCleanup", openCleanup);
+part("layers", CleanupSheet, { order: 40 }); // (Stage 8.9g, D438)
+// (bridge period: web/features/projects reads these from PiaynBridge.provided until it imports ./lines.ts, S1e)
+expose("cleanupProjectAsk", cleanupProjectAsk);
+expose("cleanupSoon", cleanupSoon);
+expose("cleanupProjectLines", cleanupProjectLines);
 
 /** Settings > Projects: the card under the project list (a slot part of the tab since Stage 8.5k). */
 function CuCardPart() {

@@ -71,6 +71,7 @@ export async function webEnv() {
   const calls: string[] = [];
   const kept: (() => void)[] = [];
   let appRootMod: typeof import("../../web/core/app-root.tsx") | undefined;
+  const fileRoots: { unmount(): void }[] = []; // (Stage 8.9g: W.partsKept)
   afterEach(() => {
     rtl.cleanup();
     if (appRootMod?.appRoot().root) rtl.act(() => { appRootMod!.unmountApp(); }); // (W.shell's root: one per test)
@@ -90,7 +91,7 @@ export async function webEnv() {
     const { resetSlots } = await import("../../web/core/slots.ts");
     const { resetPorts } = await import("../../web/core/ports.ts");
     const { domUnmountAll } = await import("../../web/core/dom-root.ts");
-    await rtl.act(async () => { unmountApp(); domUnmountAll(); resetBridge(); resetSlots(); resetPorts(); });
+    await rtl.act(async () => { for (const r of fileRoots.splice(0)) r.unmount(); unmountApp(); domUnmountAll(); resetBridge(); resetSlots(); resetPorts(); });
     // (Stage 8.8p) the file's stand-in page (web/core/page-ref.ts setPage) and the no-network api base go with it
     const { setPage } = await import("../../web/core/page-ref.ts");
     setPage(null);
@@ -146,6 +147,19 @@ export async function webEnv() {
       const { createElement } = await import("react");
       const box = document.createElement("div");
       return rtl.render(createElement(HostParts, { place, host: host as HTMLElement }), { container: box });
+    },
+    /**
+     * (Stage 8.9g) Place `place`'s parts drawn into `host` (default: the body — place "layers", whose sheets portal
+     * themselves to the body's end) for the rest of the file, as a feature's index drew its island at import (rtl's
+     * cleanup after each test does not end it; afterAll does). Call it after importing the features' index files.
+     */
+    async partsKept(place: string, host: Element = document.body) {
+      const { HostParts } = await import("../../web/core/places.tsx");
+      const { createElement } = await import("react");
+      const { createRoot } = await import("react-dom/client");
+      const root = createRoot(document.createElement("div"));
+      fileRoots.push(root);
+      await rtl.act(async () => { root.render(createElement(HostParts, { place, host: host as HTMLElement })); });
     },
     /** (Stage 8.9e) What the features exposed (window.PiaynBridge.provided: web/core/test-window.ts expose). */
     async exposed() { return (await import("../../web/core/test-window.ts")).exposed(); },

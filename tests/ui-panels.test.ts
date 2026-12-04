@@ -57,14 +57,14 @@ describe("web/features/panels (Stage 8.6b, D425; was app.d/panels.js) and its ca
     expect(src).toContain("  onState(194, waitState);");
     expect(src).toMatch(/ {2}onForget\(84, \(id\) => \{ write\("tab", panelsDrop/);
     const r = body("pnlRestore");
-    expect(r).toContain('if (v.f && !filesOpen && innerWidth >= 600) call("filesOpen", { quiet: true });');
-    expect(r).toContain('else if (!v.f && filesOpen) call("filesClose", false);');
+    expect(r).toContain('if (v.f && !filesOpen && innerWidth >= 600) openFiles({ quiet: true });');
+    expect(r).toContain('else if (!v.f && filesOpen) closeFiles(false);');
     expect(r).toContain("if (!v) return;"); // (no record: what shows stays)
     expect(body("openDesign")).toContain("if (innerWidth < 900 ||");
     expect(body("designOk")).toContain("if (on === true) return true;"); // (the switch through the design feature's dsnSwitch)
   });
   test("only a person's open and close are recorded: the Files tile and the design canvas borrow pnlNote (tests/web-files.test.tsx, tests/web-design.test.tsx)", () => {
-    expect(src).toContain('  provide("pnlNote", pnlNote);');
+    expect(src).toContain("  fill({ pnlNote });");
     // (Stage 8.9d) the page lends it as the feature's provide, at call time (web/core/page/lent.ts)
     const g = globalThis as any, was = g.PiaynBridge, seen: unknown[][] = [];
     g.PiaynBridge = { provided: { pnlNote: (...a: unknown[]) => seen.push(a) } };

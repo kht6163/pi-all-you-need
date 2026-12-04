@@ -6,12 +6,12 @@
 // characters do not matter): Ctrl+K / ⌘K the launcher (again: closes it), Alt+1…9 the n-th session row the sidebar shows
 // now, Alt+N a new session, "?" while not typing the shortcuts list. Nothing behind the folder picker or a modal (#app
 // inert), except Ctrl+K over the shortcuts list.
-import { createElement } from "react";
-import { overlay, provide } from "../../core/bridge.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { entry, type LaunchBuilder } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { pageStores } from "../../core/stores.ts";
 import { LauncherHost } from "./Launcher.tsx";
 import { closeKeys, closeLauncher, isMac, keys, ln, lnView, openKeys, openLauncher } from "./store.ts";
@@ -25,11 +25,10 @@ type Project = { id: string; path?: string; display?: string; available?: boolea
 const list = () => pageStores().list.getState();
 const projects = () => list().projects as Project[];
 
-sheetIsland("launcher", () => createElement(LauncherHost));
-provide("openLauncher", openLauncher);
-provide("openKeys", openKeys);
+part("layers", LauncherHost, { order: 70 }); // (Stage 8.9g, D438)
+expose("openKeys", openKeys); // (bridge period: web/features/general reads it from PiaynBridge.provided until it imports ./store.ts, S1e)
 // (window.__piayn: openLauncher, closeLauncher, launcherItems, ln)
-provide("launcher", { open: openLauncher, close: (refocus?: boolean) => closeLauncher(!!refocus), items: () => (collectEntries as (e: unknown, n: string) => unknown[])(page.emit, "launcher"), get ln() { return lnView(); } });
+expose("launcher", { open: openLauncher, close: (refocus?: boolean) => closeLauncher(!!refocus), items: () => (collectEntries as (e: unknown, n: string) => unknown[])(page.emit, "launcher"), get ln() { return lnView(); } });
 
 /** The sessions of the lists this tab has, each once: the active list (newest first), the projects' own lists (older ones), the archived last. */
 function launcherSessions(b: LaunchBuilder): void {

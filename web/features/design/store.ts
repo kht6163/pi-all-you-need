@@ -8,13 +8,13 @@
 // (#design-grip) and the section (#design), the island's root while it shows (unmounted when it closes).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { mount, unmount } from "../../core/bridge.ts";
+import { flushSync } from "react-dom";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { DESIGN_SPLIT, designListUrl, designSplit } from "../../lib/design-first.ts";
+import { designListUrl, designSplit } from "../../lib/design-first.ts";
 
 export type Mem = { open: boolean; did: string | null; n: number | null; want: { design?: string; name?: string } | null; sheet: boolean; mode: string; tab: string; asked: number; sys: boolean };
 export type Seen = { count: number; rev: number };
@@ -56,6 +56,12 @@ export function pillHidden(): boolean {
 
 /** The canvas as shown, or null. */
 export let cv: Canvas | null = null;
+/** (web/features/panels) The canvas as it shows ({ sid, sys }), or null. */
+export const dsnNow = (): { sid: string; sys: boolean } | null => (cv ? { sid: cv.sid, sys: memOf(cv.sid).sys } : null);
+/** (web/features/panels) The switch (null: not known yet). */
+export const dsnSwitch = (): boolean | null => dz.getState().on;
+/** (web/features/panels) Session `sid`'s design {count, rev} as its state said. */
+export const dsnSeenOf = (sid: string): Seen | undefined => seen.get(String(sid));
 export const isMobile = (): boolean => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
 
 const store = () => { try { return localStorage; } catch { return null; } };
@@ -85,30 +91,19 @@ export function setSplit(v: unknown, save: boolean): void {
 }
 
 /** The canvas and its grip (made once, in <main>). */
+/**
+ * (Stage 8.9g, D438) The canvas's part (CanvasPart.tsx, place main.end): `made` from the first open on (#design-grip,
+ * #design drawn), `open` while the canvas shows in #design.
+ */
+export const canvasUi = createStore(() => ({ made: false, open: false }));
+/** #design's Esc (not while an IME composes, not in a listbox): a person closed it. */
+export function closeOnEsc(e: KeyboardEvent): void {
+  const x = e.target as Element;
+  if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && !(x.closest && x.closest(".smc-listbox"))) { e.preventDefault(); e.stopPropagation(); close(true); }
+}
 export function els(): { box: HTMLElement; grip: HTMLElement } {
-  let box = document.getElementById("design"), grip = document.getElementById("design-grip");
-  if (box && grip) return { box, grip };
-  grip = document.createElement("div");
-  grip.className = "dsn-grip";
-  grip.id = "design-grip";
-  grip.hidden = true;
-  grip.tabIndex = 0;
-  grip.setAttribute("role", "separator");
-  grip.setAttribute("aria-orientation", "vertical");
-  const S = DESIGN_SPLIT;
-  grip.setAttribute("aria-valuemin", String(S.min));
-  grip.setAttribute("aria-valuemax", String(S.max));
-  box = document.createElement("section");
-  box.className = "dsn";
-  box.id = "design";
-  box.hidden = true;
-  box.tabIndex = -1;
-  document.querySelector(".main")!.append(grip, box);
-  box.addEventListener("keydown", (e) => {
-    const x = e.target as Element;
-    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && !(x.closest && x.closest(".smc-listbox"))) { e.preventDefault(); e.stopPropagation(); close(true); }
-  });
-  return { box, grip };
+  if (!canvasUi.getState().made) flushSync(() => canvasUi.setState({ made: true }));
+  return { box: document.getElementById("design")!, grip: document.getElementById("design-grip")! };
 }
 
 /** The canvas's list read again (the lazy actions' load). */
@@ -167,7 +162,7 @@ export function show(sid: string, quiet: boolean): void {
     setSplit(look.split, false);
     page.backStack?.open("design", () => { page.pnlNote(sid, "d", 0); close(false); }); // (Back: a person closed it, Stage 5.0w)
     if (!quiet) page.pnlNote(sid, "d", memOf(sid).sys ? "sys" : 1);
-    mount(box, "design:canvas", { box, grip });
+    canvasUi.setState({ open: true });
   }
   memOf(sid).open = true;
   render();
@@ -205,8 +200,7 @@ export function close(refocus: boolean): void {
   const m = mems.get(sid);
   if (m) m.open = false;
   const { box, grip } = els();
-  unmount(box);
-  box.replaceChildren();
+  flushSync(() => canvasUi.setState({ open: false })); // (the canvas leaves #design before it hides)
   box.hidden = true;
   grip.hidden = true;
   document.querySelector(".main")!.classList.remove("dsn-open");

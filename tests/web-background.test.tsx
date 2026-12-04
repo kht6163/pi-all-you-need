@@ -47,8 +47,12 @@ setPage({
 });
 afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/background/index.ts"); });
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers", the pill of composer.afterForm)
+await W.partsKept("composer.afterForm");
 const S = await import("../web/features/background/store.ts");
-const B = await import("../web/core/bridge.ts");
+const TW = await import("../web/core/test-window.ts");
+const { partsOf } = await import("../web/core/places.tsx");
+const EXT = await import("../web/features/extensions/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
@@ -78,8 +82,9 @@ describe("background tasks (React)", () => {
     expect(page.hooks).toEqual([["state", 193], ["sessionOpen", 183], ["sessionClose", 173], ["extCard", 13], ["launcher", 73]]);
     expect(page.sse).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
     expect(page.overlays).toEqual([["background", { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 }]]);
-    expect(typeof B.install().provided.openBg).toBe("function");
-    expect([$("bg-pill").previousElementSibling, $("bg-pill").hidden, $("bg-pill").getAttribute("aria-haspopup"), $("bg-panel").hidden]).toEqual([form, true, "dialog", true]);
+    expect(typeof TW.exposed().openBg).toBe("function"); // (window.__piayn.openBg)
+    // (Stage 8.9g, D438: the pill is the one part of place composer.afterForm, right after #form in the frame)
+    expect([partsOf("composer.afterForm").length, $("bg-pill").hidden, $("bg-pill").getAttribute("aria-haspopup"), $("bg-panel").hidden]).toEqual([1, true, "dialog", true]);
   });
 
   test("the counts: GET /api/background answered after a `background` event keeps the event's count; answers in the order asked; the open session's state wins", async () => {
@@ -214,14 +219,14 @@ describe("background tasks (React)", () => {
     page.fns.get("extCard")!({ id: "background" }, card);
     expect([card.querySelector(".bg-limit-n")!.textContent, [...card.querySelectorAll<HTMLButtonElement>(".bg-limit-step")].map((b) => [b.dataset.bgStep, b.disabled])]).toEqual(["4", [["-1", false], ["1", false]]]);
     let redrawn = 0;
-    B.install().provided.extensionsRedraw = () => { redrawn++; };
+    const off = EXT.onRedraw(() => { redrawn++; }); // (Stage 8.9g: web/features/extensions imported, was PiaynBridge.provided.extensionsRedraw)
     act(() => { stores().ui.setState({ page: "settings", settingsTab: "extensions" }); });
     const held = holdApi(() => ({ limit: 5 }));
     await act(async () => { (card.querySelector('.bg-limit-step[data-bg-step="1"]') as HTMLElement).click(); });
     await waitFor(() => expect(redrawn).toBe(1));
     expect(S.bg.getState().info.limit).toBe(5);
     void held;
-    delete B.install().provided.extensionsRedraw;
+    off();
   });
 
   test("a language switch redraws the pill and the panel (no relocalize handler); no vanilla fragment; text only", async () => {

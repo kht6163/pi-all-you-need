@@ -8,8 +8,10 @@ import { createStore } from "zustand/vanilla";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { api } from "../../core/api.ts";
-import { providedFn } from "../../core/bridge.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
+import { openSchedules } from "../schedules/store.ts";
+import { openPrWatch } from "../pr-watch/store.ts";
+import { openWebhook, openWebhookNew } from "../webhooks/want.ts";
 
 export type IncState = SheetState & { run: number; sid: string; state: unknown; stateErr: ApiError | null; hooks: unknown; switches: unknown };
 export const inc = createStore<IncState>(() => ({ ...sheetClosed(), run: 0, sid: "", state: null, stateErr: null, hooks: undefined, switches: undefined }));
@@ -47,14 +49,11 @@ export function incState(state: unknown): void {
   if (s.open && state && s.sid === page.currentSession()) inc.setState({ state });
 }
 
+/** (Stage 8.9g: imported, were PiaynBridge.provided) Where the sheet's buttons go: the other features' openers (tests put stand-ins). */
+export const openers = { schedules: openSchedules, prWatch: openPrWatch, webhook: openWebhook, webhookNew: openWebhookNew };
+
 /** Leave the sheet for where a thing is changed: `back` gives the focus to the sheet's opener first (the next sheet's own opener then). */
 export function incGo(back: boolean, run: () => void): void {
   closeIncoming(back);
   run();
-}
-
-/** What another React feature provided (PiaynBridge.provided[name]): called, or nothing. */
-export function provided(name: string, ...a: unknown[]): unknown {
-  const f = providedFn(name);
-  return typeof f === "function" ? (f as (...x: unknown[]) => unknown)(...a) : undefined;
 }

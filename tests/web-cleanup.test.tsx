@@ -61,6 +61,7 @@ const plan = await import("../web/features/cleanup/plan.ts");
 const lines = await import("../web/features/cleanup/lines.ts");
 const store = await import("../web/features/cleanup/store.ts");
 await act(async () => { await import("../web/features/cleanup/index.ts"); });
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 const { cleanup, openCleanup, closeCleanup } = store;
 
 const LOSS = { branch: "piayn/7", loss: { changes: { count: 2 }, env: { count: 4, paths: [".env", "a/prod.env", "b/.env.local"] } } };
@@ -165,8 +166,8 @@ describe("a delete's lines (hook deleteConfirm 6) and a project's (settings-proj
   test("a project's look: GET /api/cleanup/worktrees?project=, its lines drawn again when it answers; given to the vanilla page by name", async () => {
     let done!: (v: unknown) => void;
     W.fakeApi({ "/api/cleanup/worktrees?project=p1": () => new Promise((r) => { done = r; }) });
-    const P = g.PiaynBridge?.provided ?? (await import("../web/core/bridge.ts")).install().provided;
-    expect(["cleanupProjectAsk", "cleanupSoon", "cleanupProjectLines", "openCleanup"].map((n) => typeof P[n])).toEqual(["function", "function", "function", "function"]);
+    const P = (await import("../web/core/test-window.ts")).exposed() as any; // (Stage 8.9g: what web/features/projects reads until it imports ./lines.ts)
+    expect(["cleanupProjectAsk", "cleanupSoon", "cleanupProjectLines"].map((n) => typeof P[n])).toEqual(["function", "function", "function"]);
     const me = P.cleanupProjectAsk("p1");
     expect([W.calls, P.cleanupProjectLines(me)]).toEqual([["/api/cleanup/worktrees?project=p1"], [["cf-note", tt("cleanup.totalChecking")]]]);
     const before = redraws();

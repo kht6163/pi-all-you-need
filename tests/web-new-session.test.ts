@@ -35,6 +35,7 @@ setPage({
   refreshSessions: async () => { page.log.push(["refreshSessions"]); }, reloadProjects: () => page.log.push(["reloadProjects"]),
   loadProjects: () => page.loadProjects!(), get sessionsLoading() { return page.sessionsLoading; },
   currentSession: () => page.current, currentProjectId: () => page.pid,
+  closeOverlays: () => {}, // (the picker's opening: web/features/picker/store.ts)
   sessionGone: () => page.log.push(["gone"]), syncHeader: () => page.log.push(["syncHeader"]),
   get sessionProjects() { return page.sessionProjects; }, get sessionWorktrees() { return page.sessionWorktrees; }, get sessionPrepares() { return page.sessionPrepares; }, get wtHeard() { return page.wtHeard; },
   get sending() { return page.sending; }, get sendHold() { return page.sendHold; },
@@ -47,12 +48,14 @@ const coded = (code: string, params?: Record<string, unknown>) => Object.assign(
 const { pageStores } = await import("../web/core/stores.ts");
 const { setStores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
-const bridge = await import("../web/core/bridge.ts");
 await import("../web/features/new-session/index.ts");
 const M = await import("../web/features/new-session/model.ts");
-const P = bridge.install().provided;
+const { port } = await import("../web/core/ports.ts");
+const P = new Proxy({}, { get: (_t, n: string) => port(n) }) as Record<string, unknown>; // (Stage 8.9g: the page's ports)
 const picker: unknown[][] = [];
-bridge.provide("openPicker", (...a: unknown[]) => picker.push(a));
+// (Stage 8.9g) web/features/picker imported (was PiaynBridge.provided.openPicker): its openings, as asked
+const { pk } = await import("../web/features/picker/store.ts");
+pk.subscribe((s, was) => { if (s.gen !== was.gen) picker.push([s.mode, { first: s.first, files: s.pending?.files, pasted: !!s.pending?.pasted }]); });
 const L = () => pageStores().list;
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,7 +77,7 @@ beforeEach(() => {
 describe("Stage 8.5l: a new session (web/features/new-session)", () => {
   test("the hub and what it lends: event worktree on both streams at 183, composeText 13; the page's names; the option read from storage", () => {
     expect(regs.sort()).toEqual(["on composeText 13", "sse worktree 183 both"]);
-    for (const n of ["newSession", "postSession", "newOnce", "tookSession", "targetReady", "newTarget", "askForProject", "syncNewTarget", "syncNewBusy", "newBusy"]) expect([n, typeof P[n]]).toEqual([n, "function"]);
+    for (const n of ["newSession", "postSession", "newOnce", "tookSession", "targetReady", "newTarget", "askForProject", "syncNewTarget", "newBusy"]) expect([n, typeof P[n]]).toEqual([n, "function"]);
     localStorage.setItem("piayn.ownWorktree", "1");
     M.loadOwnWorktree();
     expect(pageStores().ui.getState().ownWorktree).toBe(true);

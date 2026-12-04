@@ -56,6 +56,7 @@ const S = await import("../web/features/launcher/store.ts");
 // a fragment's entries among the feature's, as find.js (30) and the open session's do
 App.on("launcher", (L: any) => L.act("Find in session", "search", () => page.log.push("find"), { keys: "Mod F" }), 30);
 const F = await (async () => { let m: any; await act(async () => { m = await import("../web/features/launcher/index.ts"); }); return m; })();
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 
 const launcher = () => document.getElementById("launcher")!;
 const q = () => document.getElementById("ln-q") as HTMLInputElement;

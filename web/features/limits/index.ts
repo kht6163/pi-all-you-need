@@ -5,7 +5,7 @@
 // and, beside it, Stop (the composer's Stop: app.js stop). The open session's own row is "limited" at once. A wait of 10
 // minutes or more is told once in every open tab (event: limit -> a notice). Registered at limits.js's numbers: state
 // 62, sessionClose 112, SSE limit 152 (relocalize 252 keeps only the card's part).
-import { sse } from "../../core/bridge.ts";
+import { sse } from "../../core/sse.ts";
 import { page } from "../../core/page-ref.ts";
 import { onClose, onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";

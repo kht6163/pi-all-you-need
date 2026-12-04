@@ -11,11 +11,32 @@ import { exposed } from "./test-window.ts";
  * period still provide: callPort(name, ...) reads both.
  */
 export type Ports = {
+  askForProject(opts?: { files?: File[]; pasted?: boolean }): void;
+  branchState(state: unknown, busy: boolean): void;
+  closeProjectMenu(refocus?: boolean): void;
+  designOpen(want: unknown, sid?: string): unknown;
   editGoal(sid: string): unknown;
+  exportSession(s: unknown): void;
+  extEventBody(ev: unknown): any;
+  extSwitches(): Promise<any> | null;
   findClose(refocus?: boolean): void;
+  menuCloseRow(): string;
+  menuKeepRow(id: string): void;
+  menuOpen(kind: "session" | "head", arg: unknown, button?: Element | null, at?: { x: number; y: number } | null): void;
+  modelsTaken(r: unknown): unknown;
+  newBusy(pid: string): boolean;
+  newOnce(pid: string, make: () => Promise<string | undefined>): Promise<string | undefined>;
+  newSession(projectId?: string): Promise<unknown>;
+  newTarget(): string | null;
+  openExtension(id: string): void;
   planOn(sid: string): boolean;
+  pnlNote(sid: string, k: "f" | "d", v: unknown): void;
   postGoal(sid: string, body: unknown): Promise<unknown>;
+  postSession(pid: string): Promise<any>;
   setPlan(sid: string, on: boolean): Promise<unknown>;
+  syncNewTarget(): void;
+  targetReady(): Promise<unknown> | null;
+  tookSession(r: unknown, pid: string): boolean;
 };
 
 const filled: Record<string, unknown> = {};

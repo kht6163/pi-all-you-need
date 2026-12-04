@@ -17,7 +17,7 @@ const S = await import("../web/features/agent-defs/store.ts");
 const M = await import("../web/features/agent-defs/mentions.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
-const B = await import("../web/core/bridge.ts");
+const TW = await import("../web/core/test-window.ts");
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -180,8 +180,8 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     expect([calls.length, document.getElementById("sag-msg")!.className, document.getElementById("sag-msg")!.textContent]).toEqual([n + 1, "pv-meta error", g.PiaynLib.requestErrorText("fs", "x")]);
   });
 
-  test("the feature: settings:agent-defs (D417, nothing until the tab shows), agentDefsReload and the e2e's agScope", async () => {
-    B.resetBridge();
+  test("the feature: settings:agent-defs (D417, nothing until the tab shows), the e2e's agScope", async () => {
+    TW.resetExposed();
     host();
     fakeApi({ "/api/agents": ANSWER("global"), "/api/settings/subagent-models": { subagentModels: [] } });
     const section = document.createElement("section");
@@ -190,12 +190,12 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     try {
       await act(async () => { await import("../web/features/agent-defs/index.ts"); });
       await W.mountPane("agent-defs");
-      const provided = B.install().provided as any;
-      expect([section.childElementCount, typeof provided.agentDefsReload, provided.agentDefs.agScope]).toEqual([0, "function", null]);
+      const provided = TW.exposed() as any; // (Stage 8.9g: what window.__piayn.agScope reads)
+      expect([section.childElementCount, provided.agentDefs.agScope]).toEqual([0, null]);
       showTab();
       await waitFor(() => expect(section.querySelector(".ag-where")).not.toBeNull());
       expect(provided.agentDefs.agScope).toBe("global");
-    } finally { act(() => B.resetBridge()); }
+    } finally { act(() => TW.resetExposed()); }
   });
 
   test("the page: the empty pane; the @ list and the event are the feature's (app.d/agent-defs.js gone, Stage 8.7b); CSS", () => {

@@ -9,7 +9,7 @@
 // long namespaced name gives way with an ellipsis instead of pushing the status off a phone's card). The summary is
 // fillTool's (rebuilt on each fill), so the hook changes it in place; the badge's words are a small React part in its pill. Text only.
 import type { ReactNode } from "react";
-import { mountComponentNow } from "../../core/bridge.ts";
+import { domRoot } from "../../core/dom-root.ts";
 import { icon } from "../../lib/core-markdown.ts";
 import { mcpToolBadge } from "../../lib/mcp-first.ts";
 
@@ -37,5 +37,5 @@ export function mcpToolCard(n: HTMLElement, item: { name?: unknown; mcp?: unknow
   pill.dataset.host = b.host ? "1" : "0";
   const at = verb || s.querySelector(".ti");
   if (at) at.after(pill); else s.prepend(pill);
-  mountComponentNow(pill, McpBadge, { b });
+  domRoot(pill, McpBadge, { b });
 }

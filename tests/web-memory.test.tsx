@@ -33,9 +33,9 @@ const C = await import("../web/features/memory/calls.ts");
 const T = await import("../web/features/memory/tab.ts");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
-const { unmountAll } = await import("../web/core/bridge.ts");
-// the pill and the call parts are mounted by the feature (not Testing Library): gone after each test, before happy-dom goes
-afterEach(() => { act(() => unmountAll()); });
+const { domUnmountAll } = await import("../web/core/dom-root.ts");
+// the call parts have roots of their own (web/core/dom-root.ts, not Testing Library): gone after each test, before happy-dom goes
+afterEach(() => { act(() => domUnmountAll()); });
 const handler = (h: string, o: number) => regs.find(([x, y]) => x === h && y === o)![2];
 
 type Call = { path: string; method: string; body: any };
@@ -79,12 +79,12 @@ async function pane() {
 }
 
 describe("Stage 8.2e: memory (React)", () => {
-  test("index.html: the tab before general, an empty panel, no pill in the markup; the hub's hooks at memory.js's orders; CSS kept", () => {
+  test("index.html: the tab before general, an empty panel; the hub's hooks at memory.js's orders; CSS kept", () => {
     const html = htmlSource();
     expect(settingsTabIcon("memory")).toBe("lightbulb"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
     expect(settingsTabs().indexOf("memory")).toBeLessThan(settingsTabs().indexOf("general"));
     expect(html).not.toContain('id="st-memory"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    expect(html).not.toContain('id="mem-chip"');
+    // (Stage 8.9g, D438: the pill is a part of place topbar.afterSched, right after #sched-chip: the pill test below)
     expect(regs.map(([h, o]) => `${h} ${o}`).sort()).toEqual(["headMenu 22", "sessionClose 157", "sessionOpen 193", "sessionOpen 195", "state 155", "toolCard 53"]);
     expect(sses.map(([e, o, s]) => `${e} ${o} ${s}`)).toEqual(["extensions 83 both"]);
     const css = cssSource();
@@ -134,7 +134,7 @@ describe("Stage 8.2e: memory (React)", () => {
   });
 
   test("the pill: the state's memory while a session is open; it opens the tab on that project; the signature loads the shown tab again (not while editing); the switch's banner", async () => {
-    document.body.innerHTML = '<div><button id="goal-chip"></button><button id="sched-chip"></button><span id="meter"></span></div>';
+    await W.shell(); // (Stage 8.9g, D438: the pill is a part of place topbar.afterSched, right after #sched-chip)
     act(() => { handler("state", 155)({ memory: { projectId: "p2", pending: 2, approved: 0, rev: 1 } }); });
     const chip = q<HTMLButtonElement>("#mem-chip")!;
     expect([chip.previousElementSibling?.id, chip.className]).toEqual(["sched-chip", "pill mem-chip"]);

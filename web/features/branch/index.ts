@@ -3,21 +3,20 @@
 // launcher and "/branch [name | -c name]" open a modal with the session folder's local branches. A session without a
 // worktree switches the project folder (the picker says how many other sessions work there); a worktree shared with
 // subagents, how many share it. Registers at branch.js's orders: launcher 65, sessionMenu 65, headMenu 15, sessionOpen
-// 45, sessionClose 65, the overlay "branch-picker"; the state goes through app.d/branch.js (state 185, bridgeCall
-// "branchState").
-import { createElement } from "react";
-import { overlay, provide } from "../../core/bridge.ts";
+// 45, sessionClose 65, the overlay "branch-picker"; the state goes through app.d/branch.js (state 185, the port
+// branchState).
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
 import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen } from "../../core/lifecycle.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { Picker } from "./Picker.tsx";
 import { branchState, closeBranchPicker, openBranchPicker, pickable } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 
-sheetIsland("branch", () => createElement(Picker));
-provide("openBranchPicker", openBranchPicker);
-provide("branchState", branchState);
+part("layers", Picker, { order: 30 }); // (Stage 8.9g, D438)
+fill({ branchState });
 
 type Menu = { item: (o: object) => void };
 if (page.has("on")) {

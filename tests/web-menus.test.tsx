@@ -97,6 +97,7 @@ pageList({ api: async () => ({}), storage: () => null });
 const { pageStores } = await import("../web/core/stores.ts");
 const M = await import("../web/core/menus.ts");
 await act(async () => { await import("../web/features/menus/index.ts"); await import("../web/features/ssh-warm/index.ts"); });
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 const PM = await import("../web/features/menus/ProjectMenu.tsx");
 const SW = await import("../web/features/ssh-warm/index.ts");
 const A = await import("../web/features/menus/actions.ts");

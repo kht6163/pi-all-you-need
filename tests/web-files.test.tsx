@@ -58,6 +58,7 @@ setPage({
 afterAll(() => { setPage(null); });
 
 await act(async () => { await import("../web/features/files/index.ts"); });
+await W.partsKept("app.end", app); // (Stage 8.9g: the tile is a part of place app.end)
 const { files, openFiles, closeFiles } = await import("../web/features/files/store.ts");
 const { FT_TREE_PARALLEL } = await import("../web/features/files/FilesPanel.tsx");
 const { viewer } = await import("../web/features/viewer/store.ts");

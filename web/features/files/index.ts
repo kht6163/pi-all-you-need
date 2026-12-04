@@ -5,7 +5,9 @@
 // menu 55, the project header menu 17, the overlay "files" (login 65, settings 30, open:settings 40); Alt+E opens and
 // closes it. What the vanilla page calls through bridgeCall: filesOpen, filesClose (panels.js's
 // panels put back, window.__piayn).
-import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { overlay } from "../../core/layers.ts";
+import { hostPart } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
@@ -16,29 +18,15 @@ import { page } from "../../core/page-ref.ts";
 import { isTyping } from "../../lib/core-ui.ts";
 import { filesShortcut } from "../../lib/files-first.ts";
 
-registerIsland("files", FilesHost);
-provide("filesOpen", openFiles);
-provide("filesClose", closeFiles);
-provide("files", files);
+// (Stage 8.9g, D438) the tile at #app's end (place app.end, after ctx's panel 10)
+hostPart("app.end", { tag: "aside", id: "files", className: "files", hidden: true, role: "dialog", "aria-labelledby": "ft-title" }, FilesHost, { order: 20 });
+expose("filesOpen", openFiles); // (window.__piayn.openFiles / closeFiles)
+expose("filesClose", closeFiles);
 
 type Menu = { item: (o: Record<string, unknown>) => void };
 type Launcher = { act: (label: string, icon: string, run: () => void, more: object) => void };
 const cur = () => page.currentSession() ?? "";
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
-if (typeof document !== "undefined") {
-  const app = document.getElementById("app");
-  if (app) {
-    const host = document.createElement("aside");
-    host.id = "files";
-    host.className = "files";
-    host.hidden = true;
-    host.setAttribute("role", "dialog");
-    host.setAttribute("aria-labelledby", "ft-title");
-    app.append(host);
-    mount(host, "files", { host });
-  }
-}
 
 if (page.has("on")) {
   onState(101, filesAfterRun);
