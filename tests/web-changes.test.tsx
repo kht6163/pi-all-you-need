@@ -8,6 +8,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores as sessionStores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
@@ -19,7 +21,11 @@ const page = {
   overlays: [] as [string, Record<string, number>, () => void][],
   layers: [] as [string, () => void][],
   log: [] as unknown[][],
-  current: "",
+  // (Stage 8.8r) the open session: the session store's sid (what the q–z features read; W.keep puts it back after
+  // each test's fresh stores) and the stand-in's currentSession
+  sid: "",
+  get current() { return this.sid; },
+  set current(sid: string) { this.sid = sid; sessionStores().session.setState({ sid }); },
   confirm: [] as Record<string, any>[],
   answer: true,
 };
@@ -53,6 +59,7 @@ setPage({
   confirmDanger: async (o: Record<string, any>) => { page.confirm.push(o); return page.answer; },
 });
 afterAll(() => { setPage(null); });
+W.keep(() => sessionStores().session.setState({ sid: page.sid }));
 
 await act(async () => { await import("../web/features/changes/index.ts"); });
 const store = await import("../web/features/changes/store.ts");

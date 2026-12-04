@@ -3,8 +3,8 @@
 // Settings > Projects' line, with the hub's registrations (Stage 8.8d, D432: the dialog's code is its own chunk, mounted
 // at the first question; the tab's changes are edits.ts, the tab's chunk) at the orders ssh.js had (settingsTab 19: a slot part since 8.5k, sessionOpen 199,
 // pickerPlaces 19 (a slot part since 8.5j), SSE ssh 159 / extensions 169 / open 179 / ssh-auth 189 on both streams, the ssh-auth overlay).
-import { hook, mount, provide, registerIsland, sse } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { page } from "../../core/page-ref.ts";
 import { onOpen } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { contribute } from "../../core/slots.ts";
@@ -54,7 +54,7 @@ sse("ssh-auth", (ev) => { askBox(true); onAuth(ev); }, 189); // a login question
 sse("ssh", (ev) => onEvent(ev, chipShown), 159); // a host's state changed
 sse("extensions", onSwitch, 169); // the "ssh" switch
 sse("open", onStreamOpen, 179); // a stream (re)opened
-legacy().overlay?.("ssh-auth", { close: () => closeAsk(false), closeOn: { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 } });
+if (page.has("on")) overlay("ssh-auth", () => closeAsk(false), { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 });
 onOpen(199, () => { chip(); bump(); });
 
 /** The folder picker's remote group (Outside.tsx PickerHosts): each host, its dot; a click browses its home on that host. */

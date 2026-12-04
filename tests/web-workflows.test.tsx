@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
@@ -22,16 +24,15 @@ const page = {
   confirm: null as null | { o: any; answer: (yes: boolean) => void },
   current: "5",
 };
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
-    currentSession: () => page.current,
-    notice: (msg: () => string) => page.notices.push(msg()),
-    confirmDanger: (o: any) => new Promise<boolean>((r) => { page.confirm = { o, answer: r }; }),
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
+  currentSession: () => page.current,
+  notice: (msg: () => string) => page.notices.push(msg()),
+  confirmDanger: (o: any) => new Promise<boolean>((r) => { page.confirm = { o, answer: r }; }),
+});
+afterAll(() => { setPage(null); });
+// (Stage 8.8r) the open session the card reads: the session store's sid
+W.keep(() => stores().session.setState({ sid: page.current }));
 await act(async () => { await import("../web/features/workflows/index.ts"); });
 const { wf } = await import("../web/features/workflows/store.ts");
 const B = await import("../web/core/bridge.ts");

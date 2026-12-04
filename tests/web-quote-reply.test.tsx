@@ -10,6 +10,7 @@
 // Run: bun test tests/web-quote-reply.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -20,14 +21,11 @@ document.body.innerHTML = `<div id="app"><section id="log"><div class="msg-assis
   <div id="other">outside</div><form id="form"><ul id="attachments"></ul><textarea id="text"></textarea></form></div>`;
 const page = { log: [] as string[] };
 const App = g.PiaynLib.hookRegistry(["composeText", "submit", "userCard", "sessionOpen", "sessionForget", "quoteOffer", "quoteStrips"]);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
-    notice: (m: string | (() => string), kind?: string) => page.log.push(`notice ${kind} ${typeof m === "function" ? m() : m}`),
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
+  notice: (m: string | (() => string), kind?: string) => page.log.push(`notice ${kind} ${typeof m === "function" ? m() : m}`),
+});
+afterAll(() => { setPage(null); });
 
 const { pageStores } = await import("../web/core/stores.ts");
 const { contribute } = await import("../web/core/slots.ts");

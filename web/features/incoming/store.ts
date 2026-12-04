@@ -5,9 +5,10 @@
 // one that comes after it closed, is dropped.
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { bridgeShell, loggedOut, type ApiError } from "../../core/globals.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { api } from "../../core/api.ts";
+import { providedFn } from "../../core/bridge.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 
 export type IncState = SheetState & { run: number; sid: string; state: unknown; stateErr: ApiError | null; hooks: unknown; switches: unknown };
@@ -54,6 +55,6 @@ export function incGo(back: boolean, run: () => void): void {
 
 /** What another React feature provided (PiaynBridge.provided[name]): called, or nothing. */
 export function provided(name: string, ...a: unknown[]): unknown {
-  const f = (bridgeShell()?.provided as Record<string, unknown> | undefined)?.[name];
+  const f = providedFn(name);
   return typeof f === "function" ? (f as (...x: unknown[]) => unknown)(...a) : undefined;
 }

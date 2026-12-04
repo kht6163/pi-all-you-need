@@ -6,6 +6,7 @@
 // Chrome: tests/e2e.d/session-tags.ts. Run: bun test tests/web-session-tags.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent, render } = W;
@@ -23,13 +24,11 @@ let switchesGate: Promise<void> | null = null;
 const V: Record<string, any> = {
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a),
   onSse: (event: string, fn: (e: any) => void, o: { stream: string; order: number }) => rec.sse.push([event, o.stream, o.order, fn]),
-  renderSessions: () => { rec.drawn++; }, refreshSessions: async () => { rec.refreshed++; }, currentSession: () => "1", leaveSettings: () => {},
-  extEventBody: (ev: { data: string }) => { try { return JSON.parse(ev.data); } catch { return null; } },
-  extSwitches: async () => { if (switchesGate) await switchesGate; return switches; },
+  renderSessions: () => { rec.drawn++; }, refreshSessions: async () => { rec.refreshed++; }, leaveSettings: () => {},
   openCtxDialog: (o: unknown) => rec.dialogs.push(o), renderCtxDialog: () => { rec.redrawn++; }, sessionName: (id: string) => `name ${id}`,
   notice: (m: () => string) => rec.notices.push(m()),
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
+setPage(V);
 const { pageStores, setStores, listInitial } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");
 const asked: [string, unknown][] = [];
@@ -48,8 +47,9 @@ const ROWS = () => [{ id: "1", title: "one", tags: ["ui", "bug"] }, { id: "2", t
 
 beforeEach(() => {
   setStores(pageStores());
-  setApi(async (p: string, init?: RequestInit) => { asked.push([p, init?.body ? JSON.parse(String(init.body)) : undefined]); if (p in answers) { const a = answers[p]; if (a instanceof Error) throw a; return a; } throw new Error("HTTP 404"); });
-  act(() => { pageStores().list.setState({ ...listInitial(), sessions: ROWS() as any }); S.resetTags(); });
+  // (Stage 8.8r) the switches come through web/features/extensions extSwitches (GET /api/extensions), not in `asked`
+  setApi(async (p: string, init?: RequestInit) => { if (p === "/api/extensions") { if (switchesGate) await switchesGate; return switches; } asked.push([p, init?.body ? JSON.parse(String(init.body)) : undefined]); if (p in answers) { const a = answers[p]; if (a instanceof Error) throw a; return a; } throw new Error("HTTP 404"); });
+  act(() => { pageStores().list.setState({ ...listInitial(), sessions: ROWS() as any }); pageStores().session.setState({ sid: "1" }); S.resetTags(); });
   sessionStorage.clear();
   asked.length = 0; answers = {}; switchesGate = null;
   Object.assign(rec, { drawn: 0, refreshed: 0, dialogs: [], redrawn: 0, notices: [] });

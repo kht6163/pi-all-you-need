@@ -8,7 +8,10 @@
 // and before the slash commands' 100). The box's hint while its text is a command: web/features/composer's ComposerBox.
 import { flushSync } from "react-dom";
 import { hook, mountNow, registerIsland } from "../../core/bridge.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { api } from "../../core/api.ts";
+import { loggedOut, pageLib } from "../../core/globals.ts";
+import { uuid } from "../../core/page-head.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
@@ -16,11 +19,6 @@ import { clearText, close as closeCommands } from "../composer/commands.ts";
 import { close as closeMention } from "../composer/mentions.ts";
 import { ShellBar, ShellRow } from "./Shell.tsx";
 
-type Lent = {
-  api?: (p: string, init?: RequestInit) => Promise<any>; ensureSession?: (title: string) => Promise<string>; askedForProject?: (e: unknown) => boolean;
-  loggedOut?: (e: unknown) => boolean; uuid?: () => string;
-};
-const V = () => legacy() as Lent;
 const L = () => pageLib();
 type ComposerLike = { sync(): void; notice(m: string | (() => string), kind?: string): void; clearNotice(): void };
 const composer = () => (globalThis as { __piaynPageComposer?: ComposerLike }).__piaynPageComposer;
@@ -49,17 +47,17 @@ export async function runShell(sh: { command: string; context: boolean }, typed:
   cp?.clearNotice();
   let sid: string;
   try {
-    sid = stores().session.getState().sid || await V().ensureSession!(L().rawTitle(full.slice(0, 80)));
+    sid = stores().session.getState().sid || await page.ensureSession(L().rawTitle(full.slice(0, 80))) || "";
     // (the bar comes with the state: a fast command may be done before this answer arrives)
     // (Stage 5.0v, D248 in addition) one request id per command until it is known taken (its own slot "<sid>:shell"
     // beside the messages'): the same command pressed again after a lost answer runs once
-    const slot = `${sid}:shell`, requestId = L().sendIdFor(storage(), slot, L().sendFingerprint(["shell", sh.command, sh.context]), () => V().uuid!());
-    await V().api!(`/api/sessions/${sid}/shell`, { method: "POST", body: JSON.stringify({ command: sh.command, context: sh.context, requestId }) });
+    const slot = `${sid}:shell`, requestId = L().sendIdFor(storage(), slot, L().sendFingerprint(["shell", sh.command, sh.context]), () => uuid());
+    await api(`/api/sessions/${sid}/shell`, { method: "POST", body: JSON.stringify({ command: sh.command, context: sh.context, requestId }) });
     L().sendIdDrop(storage(), slot, requestId);
   } catch (err) {
     // (a 401 shows the login form; a missing project opens the picker and the text stays for after it)
     const e = err as { code?: string; message?: string; params?: unknown };
-    if (!V().askedForProject?.(err) && !V().loggedOut?.(err)) notice(() => t("shell.runFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    if (!page.askedForProject(err) && !loggedOut(err)) notice(() => t("shell.runFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
     return;
   } finally { C.setState({ sending: false }); cp?.sync(); }
   clearText(sid, typed);
@@ -69,7 +67,7 @@ export async function runShell(sh: { command: string; context: boolean }, typed:
 
 registerTranscriptView("shell", ShellRow);
 registerIsland("shell:bar", ShellBar);
-if (legacy().on) {
+if (page.has("on")) {
   hook("submit", 60, submitShell);
   const host = typeof document !== "undefined" ? document.getElementById("shell-bar-host") : null;
   if (host) mountNow(host, "shell:bar");

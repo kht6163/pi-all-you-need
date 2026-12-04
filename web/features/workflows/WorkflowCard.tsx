@@ -5,9 +5,9 @@
 // word, its line (a working node's is the subagents' progress line), its retry mark, Open and, failed, Retry. Under it
 // Retry failed and Cancel run (asked first). Times tick each second (useNow) while a part shows one. Text only.
 import { api } from "../../core/api.ts";
-import { legacy } from "../../core/globals.ts";
 import { t as tNow, useT } from "../../core/i18n.ts";
-import { useStore } from "../../core/store.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { eidOf, useRow } from "../transcript/items.tsx";
@@ -16,28 +16,23 @@ import { wf, wfAskOff, wfAskOn, wfToggleWhole, type WfNode, type WfRun } from ".
 
 const lib = (): any => (globalThis as any).PiaynLib ?? {};
 type Part = { kind: string; text: string; since?: number; wrap?: string };
-type Lent = {
-  currentSession?: () => string;
-  notice?: (msg: () => string, kind?: string) => void;
-  confirmDanger?: (o: Record<string, unknown>) => Promise<boolean>;
-};
-const L = () => legacy() as Lent;
+const cur = (): string => stores().session.getState().sid || "";
 
 /** A person's retry (some nodes, or every failed one) or cancel (the whole run). */
 async function wfAsk(run: WfRun, verb: "retry" | "cancel", nodes?: string[]): Promise<void> {
   const key = nodes && nodes.length === 1 ? `${run.id}/${nodes[0]}` : run.id;
-  const sid = L().currentSession?.() || "";
+  const sid = cur();
   wfAskOn(key);
   try { await api(`/api/sessions/${sid}/workflows/${run.id}/${verb}`, { method: "POST", body: JSON.stringify(nodes ? { nodes } : {}) }); }
   catch (err) {
     const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    if (L().currentSession?.() === sid) L().notice?.(() => tNow(verb === "retry" ? "wf.retryFailedMsg" : "wf.cancelFailedMsg", { error: lib().requestErrorText(e.code || "", e.message, e.params) }));
+    if (cur() === sid) page.notice(() => tNow(verb === "retry" ? "wf.retryFailedMsg" : "wf.cancelFailedMsg", { error: lib().requestErrorText(e.code || "", e.message, e.params) }));
   } finally { wfAskOff(key); }
 }
 async function wfCancel(run: WfRun): Promise<void> {
   const name = run.name || run.id;
   const working = run.nodes.filter((x) => x.state === "running" || x.state === "held").length;
-  const yes = await L().confirmDanger?.({ title: () => tNow("wf.cancelTitle", { name }), body: () => [["", tNow("wf.cancelBody", { count: working })]], ok: () => tNow("wf.cancelOk"), cancel: () => tNow("wf.keep") });
+  const yes = await page.confirmDanger({ title: () => tNow("wf.cancelTitle", { name }), body: () => [["", tNow("wf.cancelBody", { count: working })]], ok: () => tNow("wf.cancelOk"), cancel: () => tNow("wf.keep") });
   if (yes) await wfAsk(run, "cancel");
 }
 

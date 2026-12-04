@@ -1,11 +1,12 @@
 // Settings > Subagents & team as a React island (Stage 3.8k, D153; React since Stage 8.2g): web/features/subagent-models
-// in happy-dom with a fake api and a fake app.js model list (PiaynBridge.legacy), and what still holds it in the page.
+// in happy-dom with a fake api and a fake page model list (the me store, setPage), and what still holds it in the page.
 // Replaces tests/ui-subagent-models.test.ts's app.d/subagent-models.js tests (registrations, the rows, the chips, the
 // tab drawn, the focus after a removal, a burst of changes, a load, a load joining the Models tab's): the same
 // assertions on the component and its store. Run: bun test tests/web-subagent-models.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
 import { appSource, cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -30,11 +31,12 @@ function deferredApi() {
   setApi((path, init) => new Promise((resolve, reject) => pending.push({ path, body: init?.body ? JSON.parse(String(init.body)) : null, resolve, reject })));
   return pending;
 }
-/** app.js's model list as PiaynBridge.legacy lends it. */
+/** The page's model list (the me store's models / modelsLoading, Stage 8.8r) and its loadModels (setPage). */
 function host(o: { rows?: unknown[]; modelsLoading?: Promise<unknown> | null } = {}) {
   const loads: unknown[] = [];
   const legacy: any = { modelRows: o.rows ?? MODELS, modelsLoading: o.modelsLoading ?? null, loadModels: (force?: boolean) => { loads.push(force ?? null); return Promise.resolve(legacy.modelRows); }, openSettings: (tab: string) => loads.push(`open:${tab}`) };
-  g.PiaynBridge = { legacy };
+  stores().me.setState({ models: legacy.modelRows, modelsLoading: legacy.modelsLoading });
+  setPage(legacy);
   return { legacy, loads };
 }
 /** The tab button's badge and its words (markup outside the pane), wired (outside.ts); the Models tab's link (its own since Stage 8.7h). */
@@ -58,7 +60,7 @@ const $ = (id: string) => document.getElementById(id) as any;
 const chips = () => [...document.querySelectorAll("#sml-chips .sml-chip")].map((c) => (c.querySelector(".sml-x") as HTMLElement).dataset.key + (c.classList.contains("gone") ? ":gone" : ""));
 const setState = (list: string[], o: { max?: number; pinned?: boolean } = {}) => act(() => { smlStore.setState({ state: { list, max: o.max ?? 50, pinned: o.pinned ?? false, loaded: true }, rows: MODELS }); });
 
-afterEach(() => { act(() => resetSml()); delete g.PiaynBridge; document.body.replaceChildren(); });
+afterEach(() => { act(() => resetSml()); setPage(null); document.body.replaceChildren(); });
 
 describe("Stage 8.2g: the Subagents & team tab (React)", () => {
   test("the same ids, classes and ARIA; nothing counted and nothing fetched before a settings tab shows", () => {

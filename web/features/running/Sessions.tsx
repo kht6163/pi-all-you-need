@@ -6,9 +6,9 @@
 // (its title previews it over the board, app.d's peek since 5.8u; its folder, the message its run works on, its pills
 // and a Stop), then the idle ones that have schedules, each with its next three. Drawn again each 15 s (the clocks).
 import { useEffect, useState } from "react";
-import { i18nApi, legacy, pageLib } from "../../core/globals.ts";
+import { i18nApi, pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
-import { useStore } from "../../core/store.ts";
+import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeRunning, rnLight, rnStop, rnStore } from "./store.ts";
 
@@ -113,7 +113,7 @@ function Row({ r, now }: { r: any; now: number }) {
         <a
           className="rn-name" href={`#${r.id}`} data-go={r.id} data-peek={r.id} data-peek-name={name} data-peek-kind="session" data-rn-key={`go:${r.id}`} title={t("rn.openSession", { title: name })}
           // (Stage 5.8u, D320) a plain click previews it over the board (web/features/peek); the open session's: the board closes
-          onClick={(e) => { if (r.id === (legacy() as any).currentSession?.()) { e.preventDefault(); closeRunning(false); } }}
+          onClick={(e) => { if (r.id === (stores().session.getState().sid || "")) { e.preventDefault(); closeRunning(false); } }}
         >
           <span className="rn-name-text">{name}</span>
         </a>

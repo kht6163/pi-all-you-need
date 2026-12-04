@@ -5,12 +5,12 @@
 // that part itself (web/features/transcript items.tsx, Stage 8.6l). The held group's hooks (state 161, sessionOpen 141,
 // sessionClose 171, relocalize 301) are gone: it reads the session store.
 import { mountNow, registerIsland } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { QueueBar } from "./QueueBar.tsx";
 
 registerIsland("queue:bar", QueueBar);
 
-if (legacy().on) {
+if (page.has("on")) {
   const bar = document.getElementById("queue-bar");
   if (bar) mountNow(bar, "queue:bar");
 }

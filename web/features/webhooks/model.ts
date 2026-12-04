@@ -8,7 +8,9 @@ import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { provide } from "../../core/bridge.ts";
-import { legacy, legacyFn, pageLib, loggedOut, type ApiError } from "../../core/globals.ts";
+import { pageLib, loggedOut, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { want } from "./want.ts";
 
@@ -149,7 +151,7 @@ export async function saveEdit(h: Hook): Promise<void> {
 }
 
 export async function rotate(h: Hook): Promise<void> {
-  const yes = await legacyFn<(o: object) => Promise<boolean>>("confirmDanger")({ title: () => t("hook.rotateTitle"), body: () => [["", t("hook.rotateBody", { name: h.name })]], ok: () => t("hook.rotate"), cancel: () => t("hook.cancel") });
+  const yes = await page.confirmDanger({ title: () => t("hook.rotateTitle"), body: () => [["", t("hook.rotateBody", { name: h.name })]], ok: () => t("hook.rotate"), cancel: () => t("hook.cancel") });
   if (!yes) return;
   const r = await change(`/api/webhooks/${encodeURIComponent(h.id)}/rotate`, "POST", null, () => t("hook.rotated"));
   if (r) set({ made: pageLib().webhookSecret(r, location.origin) });
@@ -159,7 +161,7 @@ export async function rotate(h: Hook): Promise<void> {
 }
 
 export async function remove(h: Hook): Promise<void> {
-  const yes = await legacyFn<(o: object) => Promise<boolean>>("confirmDanger")({ title: () => t("hook.deleteTitle"), body: () => [["", h.name]], ok: () => t("hook.delete"), cancel: () => t("hook.cancel") });
+  const yes = await page.confirmDanger({ title: () => t("hook.deleteTitle"), body: () => [["", h.name]], ok: () => t("hook.delete"), cancel: () => t("hook.cancel") });
   if (!yes) return;
   if (get().draft?.id === h.id) set({ draft: null });
   const r = await change(`/api/webhooks/${encodeURIComponent(h.id)}`, "DELETE", null, () => t("hook.deleted"));
@@ -184,12 +186,12 @@ export async function submitAdd(session: string): Promise<void> {
 export function doneMade(): void { set({ made: null }); focus("#swh-name"); }
 
 export async function copy(value: string): Promise<void> {
-  const ok = await legacyFn<(s: string) => Promise<boolean>>("copyText")(value);
+  const ok: boolean = await page.copyText(value);
   setMsg(() => t(ok ? "hook.copied" : "hook.copyFailed"), ok ? "ok" : "error");
 }
 
 /** The open session's id (the create form's picker starts on it). */
-export const currentSession = (): string => legacy().currentSession?.() ?? "";
+export const currentSession = (): string => stores().session.getState().sid || "";
 
 /**
  * A session picker's choice (the create form's and an edit's): `keep` when it is a choice, else `fallback`, else the

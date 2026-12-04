@@ -5,14 +5,16 @@
 // holds shows no mark. A lead's delete confirmation says which members go with it (they work in its worktree) and
 // which stay as sessions of their own (hook deleteConfirm 12, GET /team).
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { api } from "../../core/api.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { iconHref } from "../../core/icons.ts";
 
 type Row = { id: string; title?: unknown; link?: { kind?: string; sessionId: string; name?: string } };
-const known = (): Row[] => ((legacy().knownSessions as (() => Row[]) | undefined)?.() ?? []);
+const known = (): Row[] => ((page.knownSessions() as Row[] | undefined) ?? []);
 const lib = () => pageLib() as { sessionTitle: (raw: unknown) => string; teamOf: (state: unknown) => { role: string; members: { status: string }[] } | null };
 
 let leadsKey: unknown[] | null = null; // the lists the count was built from (the active and archived lists, the projects' rows)
@@ -70,7 +72,6 @@ export function maybeLead(s: Row): boolean {
 }
 /** GET /team -> two promises of a line each (or null): who goes with the lead, who stays. */
 export function deleteLines(sid: string): Promise<(() => [string, string]) | null>[] {
-  const api = legacy().api!;
   const p = api(`/api/sessions/${encodeURIComponent(sid)}/team`).then((r: any) => {
     const ms: { name: string; inWorktree?: boolean }[] = r && r.role === "lead" && Array.isArray(r.members) ? r.members.filter((m: any) => m && typeof m.name === "string") : [];
     return { gone: ms.filter((m) => m.inWorktree === true).map((m) => m.name), stay: ms.filter((m) => m.inWorktree !== true).map((m) => m.name) };

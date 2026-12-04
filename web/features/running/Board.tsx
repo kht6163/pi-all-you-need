@@ -8,9 +8,9 @@
 // Stage 4.9j: when one at work last did something, "No progress" when the stall watch says so, its waiting messages.
 // Esc in the search with words clears them (else the board's Esc closes it). Server strings go in as text only.
 import { useEffect, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
-import { useStore } from "../../core/store.ts";
+import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon, UiInput } from "../../ui/controls.tsx";
 import {
@@ -70,7 +70,7 @@ function GoLink(p: { cls: string; id: string; name: string; kind: string; keyNam
   return (
     <a
       className={p.cls} href={`#${p.id}`} data-sb-key={p.keyName} data-go={p.id} data-peek={p.id} data-peek-name={p.name} data-peek-kind={p.kind} title={p.title}
-      onClick={(e) => { if (p.id === (legacy() as any).currentSession?.()) { e.preventDefault(); closeRunning(false); } }}
+      onClick={(e) => { if (p.id === (stores().session.getState().sid || "")) { e.preventDefault(); closeRunning(false); } }}
     >{p.children}</a>
   );
 }

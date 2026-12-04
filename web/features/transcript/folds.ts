@@ -5,7 +5,6 @@
 //   unfolded: a long user message opened (its text: a refill keeps it open while its text is the same, Stage 2.5n).
 // `rev` changes on each write: the rows that read them select it (their signature does not carry it).
 import { createStore } from "zustand/vanilla";
-import { legacy } from "../../core/globals.ts";
 import { stores } from "../../core/store.ts";
 
 type Folds = { cards: Map<string, boolean>; groups: Map<string, boolean>; whole: Set<string>; unfolded: Map<string, string>; rev: number };
@@ -32,6 +31,6 @@ export function setUnfolded(key: string, text: string | null): void {
 export const groupChoiceByKey = (k: string): boolean | undefined => foldStore.getState().groups.get(k);
 export function setGroupChoiceByKey(k: string, open: boolean): void { foldStore.getState().groups.set(k, open); bump(); }
 /** Settings > General > Keep activity folded (app.js's foldActivity, Stage 3.9z2). */
-export const foldActivity = (): boolean => !!(legacy().foldActivity as (() => boolean) | undefined)?.();
+export const foldActivity = (): boolean => !!stores().ui.getState().foldActivity;
 /** The setting changed: what the reader did not choose folds or opens again. */
 export const foldsChanged = (): void => bump();

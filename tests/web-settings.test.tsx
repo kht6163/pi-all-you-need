@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { between, cssSource, htmlSource, missingFrom } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { pageOwn, setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render } = W;
@@ -26,13 +27,13 @@ const g = globalThis as any;
 function vanilla(o: { focusBack?: boolean; layers?: number; idle?: boolean } = {}) {
   const calls: string[] = [];
   const later: (() => void)[] = [];
-  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+  setPage({
     closeOverlays: (x: string) => calls.push(`overlays:${x}`), hideEscHint: () => calls.push("escHint"), setDrawer: (on: boolean) => calls.push(`drawer:${on}`),
     syncInert: () => calls.push("inert"), syncRowStates: () => calls.push("rows"), refreshMe: () => calls.push("me"),
     focusBack: (n: Element | null) => { calls.push(`focusBack:${n ? (n as HTMLElement).id : ""}`); return !!o.focusBack; },
     emit: (name: string, ...a: unknown[]) => calls.push(`emit:${name}:${a.join(",")}`),
     backStack: { size: () => o.layers ?? 0, idle: () => o.idle ?? true, whenIdle: (f: () => void) => { if (o.idle === false) later.push(f); else f(); } },
-  } };
+  });
   return { calls, later };
 }
 /** The page around the dialog: its host, the gear, the composer. */
@@ -45,7 +46,7 @@ const tab = (t: string) => document.getElementById(`st-tab-${t}`) as HTMLButtonE
 const pane = (t: string) => document.getElementById(`st-${t}`) as HTMLElement;
 
 beforeEach(() => { history.replaceState(null, "", "/"); });
-afterEach(() => { delete g.PiaynBridge; document.body.innerHTML = ""; pv.setState({ flow: null, busy: "", modelBusy: false, start: false }); });
+afterEach(() => { setPage(null); document.body.innerHTML = ""; pv.setState({ flow: null, busy: "", modelBusy: false, start: false }); });
 
 describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
   test("the dialog: its head, a tab per SETTINGS_TABS name (ids, roles, icons, texts, the badge), a section per tab (no vanilla pane left)", () => {
@@ -105,7 +106,7 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     const b = vanilla({ idle: false });
     act(() => F.openSettings("general"));
     expect([stores().ui.getState().page, b.calls]).toEqual(["chat", []]);
-    act(() => { (g.PiaynBridge.legacy.backStack as any).idle = () => true; b.later.shift()!(); });
+    act(() => { (pageOwn()!.backStack as any).idle = () => true; b.later.shift()!(); });
     expect(stores().ui.getState().page).toBe("settings");
     void a;
   });
@@ -240,7 +241,7 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
   test("the feature: the dialog in #settings, the names app.js calls, catching up and Esc on the window, the shared listbox's overlay", async () => {
     const regs: [string, Record<string, number>][] = [];
     vanilla();
-    g.PiaynBridge.legacy.overlay = (n: string, o: { closeOn: Record<string, number> }) => regs.push([n, o.closeOn]);
+    pageOwn()!.overlay = (n: string, o: { closeOn: Record<string, number> }) => regs.push([n, o.closeOn]);
     document.body.innerHTML = '<div id="settings" class="settings" hidden></div>';
     const B = await import("../web/core/bridge.ts");
     B.resetBridge();

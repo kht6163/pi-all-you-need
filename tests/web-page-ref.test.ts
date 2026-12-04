@@ -2,7 +2,10 @@
 // test's stand-in (setPage) first; a name nobody lends does nothing (an async one resolves), a value reads undefined.
 // Run: bun test tests/web-page-ref.test.ts
 import { afterEach, describe, expect, test } from "bun:test";
-import { legacy } from "../web/core/globals.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
+import { ROOT } from "./helpers/env.ts";
 import { page, pageOwn, setPage } from "../web/core/page-ref.ts";
 
 const g = globalThis as any;
@@ -20,11 +23,11 @@ describe("Stage 8.8q: page-ref", () => {
     expect(await page.refreshSessions()).toBe("r" as never);
     expect([page.has("notice"), page.has("on"), page.has("modelRows")]).toEqual([true, false, false]);
   });
-  test("a stand-in first (legacy() sees it too: the hub's hook / sse / overlay); null: back to the page's", () => {
+  test("a stand-in first (the hub's hook / sse / overlay in web/core/bridge.ts read it too); null: back to the page's", () => {
     g.__piaynPage = { lent: { currentSession: () => "page" } };
     const stand = { currentSession: () => "test", on: () => {} };
     setPage(stand);
-    expect([page.currentSession(), page.has("on"), pageOwn() === stand, legacy() === (stand as never)]).toEqual(["test", true, true, true]);
+    expect([page.currentSession(), page.has("on"), pageOwn() === stand]).toEqual(["test", true, true]);
     setPage(null);
     expect(page.currentSession()).toBe("page");
   });
@@ -35,5 +38,30 @@ describe("Stage 8.8q: page-ref", () => {
     expect(await page.refreshSessions().then(() => "done")).toBe("done");
     expect(await page.confirmDanger({})).toBeUndefined();
     expect([page.modelRows, page.backStack, page.noticeMsg]).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+// (Stage 8.8r, D429) legacy() went: every part reads the page through page-ref, every test stands in with setPage.
+describe("Stage 8.8r: no legacy() (lint)", () => {
+  const files = (dir: string, re: RegExp) => [...new Bun.Glob("**/*").scanSync({ cwd: join(ROOT, dir) })].filter((f) => re.test(f)).map((f) => join(dir, f));
+  test("web/ calls no legacy() / legacyFn() (TypeScript's AST: comments and strings do not count); globals.ts has neither", () => {
+    const calls: string[] = [];
+    for (const f of files("web", /\.tsx?$/)) {
+      const src = readFileSync(join(ROOT, f), "utf8");
+      if (!/\blegacy(Fn)?\(/.test(src)) continue;
+      const sf = ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const visit = (n: ts.Node): void => {
+        if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && (n.expression.text === "legacy" || n.expression.text === "legacyFn")) calls.push(`${f}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    expect(calls).toEqual([]);
+    const globals = readFileSync(join(ROOT, "web/core/globals.ts"), "utf8");
+    expect([/export (const|function) (legacy|legacyFn|bridgeShell)\b/.test(globals), /\bLegacy\b/.test(globals)]).toEqual([false, false]);
+  });
+  test("tests/ stand in with setPage, not PiaynBridge.legacy", () => {
+    const hits = files("tests", /\.tsx?$/).filter((f) => f !== "tests/web-page-ref.test.ts" && /PiaynBridge\s*(\.legacy\b|=\s*\{[^}]*\blegacy\s*[:,}])/.test(readFileSync(join(ROOT, f), "utf8")));
+    expect(hits).toEqual([]);
   });
 });

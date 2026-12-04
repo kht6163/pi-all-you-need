@@ -3,7 +3,7 @@
 // transcriptDraw (app.js render: the state taken and the log drawn before it returns), syncJump, landLog (find, the
 // context panel), loadEarlier; the hub's state 70 (to the end while following) and 80 (the Jump to latest button).
 import { mountComponent, provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { loadEarlier } from "./earlier.ts";
 import { followEnd, installScroll, landLog, logTouched, syncJump } from "./scroll.ts";
@@ -32,7 +32,7 @@ provide("foldsChanged", () => flushSync(foldsChanged));
 provide("userFold", (key: string, text: string | null) => flushSync(() => setUnfolded(key, text)));
 
 const col = typeof document !== "undefined" ? document.getElementById("col") : null;
-if (legacy().on && col) {
+if (page.has("on") && col) {
   mountComponent(col, TranscriptHost, { col });
   const btn = document.getElementById("earlier-btn");
   if (btn) btn.onclick = () => { void loadEarlier(); };

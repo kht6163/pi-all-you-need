@@ -95,17 +95,17 @@ describe("Stage 8.1d: slots and pipelines", () => {
 });
 
 describe("Stage 8.1d: the bridge", () => {
-  test("install makes window.PiaynBridge (a test's stand-in is filled in place, its legacy kept; Stage 8.8m: no ready)", async () => {
-    const legacy = { api: async () => ({}) };
-    const shell = { legacy };
+  test("install makes window.PiaynBridge (a test's stand-in is filled in place, its own keys kept; Stage 8.8m: no ready)", async () => {
+    const own = { api: async () => ({}) };
+    const shell = { own };
     await withShell(shell, () => {
       const b = B.install();
       expect(b).toBe(shell as any);
-      expect(b.legacy).toBe(legacy);
+      expect(b.own).toBe(own);
       expect(b.stores).toBe(S.stores());
       expect([typeof b.mount, typeof b.unmount, typeof b.hook, typeof b.islands, typeof b.provided]).toEqual(["function", "function", "function", "function", "object"]);
     });
-    // no shell (the page since Stage 8.8m: app.d/bridge.js is gone): a fresh one, no ready, no legacy of its own
+    // no shell (the page since Stage 8.8m: app.d/bridge.js is gone): a fresh one, no ready
     const b = B.install();
     try {
       expect(g.PiaynBridge).toBe(b);
@@ -175,9 +175,8 @@ describe("Stage 8.1d: the bridge", () => {
     } finally { g.fetch = realFetch; setApiBase(async (p) => { throw new Error(`no fake api for ${p} (tests/helpers/web.ts)`); }); }
   });
 
-  test("(Stage 8.8m) legacy(): a test's stand-in first, else the page's lent object (web/core/page/lent.ts over the page object); (Stage 8.8p) web/core/page-ref.ts's names read the same", async () => {
+  test("(Stage 8.8m) the page's lent object (web/core/page/lent.ts over the page object), read through web/core/page-ref.ts (Stage 8.8p); a stand-in page first (Stage 8.8r: legacy() is gone)", async () => {
     const { pageLent } = await import("../web/core/page/lent.ts");
-    const { legacy } = await import("../web/core/globals.ts");
     const on: unknown[] = [];
     const api = () => {}, backStack = {}, App = { on: (...a: unknown[]) => on.push(a), onSse() {}, overlay() {}, command() {} };
     const page: any = { App, hub: {}, $: () => null, api, backStack, projects: [{ id: "p1" }], notice: () => {}, openSession: () => "o", knownSessions: () => [], busy: true, current: "7" };
@@ -190,15 +189,13 @@ describe("Stage 8.1d: the bridge", () => {
     expect([lent.sessionBusy(), lent.currentSession()]).toEqual([false, ""]);
     g.__piaynPage = { lent };
     try {
-      expect(legacy()).toBe(lent);
       const stand = { api: async () => 1 };
-      expect(await withShell({ legacy: stand }, () => legacy())).toBe(stand);
-      expect(await withPage(stand, () => legacy())).toBe(stand);
+      // (Stage 8.8r) a bridge shell's `legacy` key is not read any more
+      expect(await withShell({ legacy: { shellOnly: () => 1 } }, () => P.has("shellOnly"))).toBe(false);
       // (Stage 8.8p) the names through page-ref: the page's, or a stand-in page (whole: a name it lacks is missing)
       expect([P.projects(), P.currentSession(), P.backStack, P.has("on")]).toEqual([page.projects, "", backStack, true]);
       expect(await withPage(stand, () => [P.backStack, P.has("on"), P.currentSession(), P.has("api")])).toEqual([undefined, false, undefined, true]);
     } finally { delete g.__piaynPage; }
-    expect(legacy()).toEqual({});
     expect([P.notice("x"), P.modelRows, P.has("on")]).toEqual([undefined, undefined, false]);
   });
 

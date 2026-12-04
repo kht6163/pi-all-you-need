@@ -8,7 +8,8 @@
 import { hook, overlay, sse } from "../../../web/core/bridge.ts";
 import { command } from "../../../web/core/commands.ts";
 import { entry } from "../../../web/core/entries.ts";
-import { legacy, pageLib } from "../../../web/core/globals.ts";
+import { pageLib } from "../../../web/core/globals.ts";
+import { page } from "../../../web/core/page-ref.ts";
 import { onClose, onForget } from "../../../web/core/lifecycle.ts";
 // (its e2e.css is the folder's stylesheet: src/web-build.ts cssFiles takes an extra folder's *.css, last; never imported)
 
@@ -39,7 +40,7 @@ w.e2eFragment = {
   get starts() { return [...calls].sort((a, b) => a.t - b.t); },
   // the page's lib and the app's hub as this feature found them when it loaded
   lib: typeof pageLib().registerCommand,
-  app: typeof legacy().on,
+  app: typeof (page.has("on") ? page.on : undefined),
   ran,
   sse: seen,
   closed,

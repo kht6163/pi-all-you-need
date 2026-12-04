@@ -4,7 +4,8 @@
 // name, the advanced fields) and a card's edit form. The same ids, classes, data-ui-key / data-ssh-id / data-tone and
 // texts as app.d/ssh.js had. A control a change disabled gets the focus back once it is enabled (app.js keepFocus's job).
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { openExtension } from "../extensions/shared.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
@@ -188,7 +189,7 @@ export default function SshPane() {
     }
   });
   const d = S.data;
-  const open = () => (legacy().openExtension as ((id: string) => void) | undefined)?.("ssh");
+  const open = () => openExtension("ssh");
   return (
     <div className="pv-col ssh-col" onFocus={(e) => { const k = (e.target as HTMLElement).dataset?.uiKey; if (k) last.current = k; }}>
       <div className="ssh-head">

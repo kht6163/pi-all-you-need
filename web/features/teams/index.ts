@@ -5,7 +5,8 @@
 // subagents' list), the sidebar's marks (slot sessionRow 12) and a lead's delete confirmation (hook deleteConfirm 12,
 // ./marks.tsx). A member of the open session's team that no list holds brings the list again, once per id (state 192).
 import { hook, mountComponentNow, provide } from "../../core/bridge.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { pageStores } from "../../core/stores.ts";
@@ -28,15 +29,15 @@ const listed = new Set<string>();
 export function listMembers(state: unknown): void {
   const tm = pageStores().session.getState().sid ? (pageLib().teamOf as (s: unknown) => Team | null)(state) : null;
   if (!tm) return;
-  const known = new Set(((legacy().knownSessions as (() => { id: string }[]) | undefined)?.() ?? []).map((s) => s.id));
+  const known = new Set(((page.knownSessions() as { id: string }[] | undefined) ?? []).map((s) => s.id));
   const fresh = tm.members.filter((m) => m.status !== "deleted" && !known.has(m.id) && !listed.has(m.id)).map((m) => m.id);
   if (tm.lead && !tm.lead.gone && !known.has(tm.lead.id) && !listed.has(tm.lead.id)) fresh.push(tm.lead.id);
   if (!fresh.length) return;
   for (const id of fresh) listed.add(id);
-  (legacy().refreshSessions as (() => Promise<unknown>) | undefined)?.().catch(() => {});
+  page.refreshSessions().catch(() => {});
 }
 
-if (legacy().on) {
+if (page.has("on")) {
   const notice = typeof document !== "undefined" ? document.getElementById("notice") : null;
   if (notice) {
     const bar = document.createElement("div");

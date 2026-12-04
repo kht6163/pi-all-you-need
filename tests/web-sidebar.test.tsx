@@ -8,6 +8,7 @@
 // priority.ts, session-ctx.ts, teams.ts, core-menus.ts. Run: bun test tests/web-sidebar.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -31,7 +32,7 @@ const got: unknown[] = [];
 App.on("sessionFilter", () => (on.filter ? (s: { id: string }) => s.id === "2" : undefined), 13);
 App.on("sessionRow", (s: any, part: HTMLElement) => { if (!on.parts) return; got.push(["12", s.id]); const m = document.createElement("span"); m.className = "x12"; part.append(m); }, 12);
 App.on("sessionRow", (s: any, part: HTMLElement) => { if (!on.parts) return; got.push(["32", s.id]); if (s.n) { const m = document.createElement("span"); m.className = `x32-${s.n}`; part.append(m); } }, 32);
-const rec = { sse: [] as [string, string, number, (e: any) => void][], opened: [] as unknown[][], menus: [] as unknown[][], heads: [] as unknown[][], renamed: [] as unknown[][], refreshed: 0, copied: [] as string[], notices: [] as string[], news: [] as string[], synced: 0 };
+const rec = { sse: [] as [string, string, number, (e: any) => void][], opened: [] as unknown[][], menus: [] as unknown[][], heads: [] as unknown[][], renamed: [] as unknown[][], refreshed: 0, copied: [] as string[], notices: [] as string[], news: [] as string[] };
 const V: Record<string, any> = {
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n), first: (n: string, ...a: unknown[]) => App.first(n, ...a),
   onSse: (event: string, fn: (e: any) => void, o: { stream: string; order: number }) => rec.sse.push([event, o.stream, o.order, fn]),
@@ -39,10 +40,10 @@ const V: Record<string, any> = {
   openMenu: (s: any, btn: Element, at?: unknown) => rec.menus.push([s.id, btn, at]), openHeadMenu: (p: any, btn: Element) => rec.heads.push([p.id, btn]),
   renderSessions: () => draw(), refreshSessions: async () => { rec.refreshed++; }, notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
   newSession: (pid: string) => rec.news.push(pid), newBusy: (pid: string) => pid === "busy",
-  renameSession: async (id: string, title: string) => { rec.renamed.push([id, title]); }, syncRowStates: () => { rec.synced++; },
+  renameSession: async (id: string, title: string) => { rec.renamed.push([id, title]); },
   copyText: async (s: string) => { rec.copied.push(s); return true; },
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
+setPage(V);
 const { pageStores, setStores, listInitial, sessionInitial } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");
 const mem = new Map<string, string>();
@@ -80,7 +81,7 @@ beforeEach(() => {
   act(() => { L().setState({ ...listInitial(), projects: [{ id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true } as any] }); Sn().setState(sessionInitial()); search.value = ""; resetTree(); resetPrio(); });
   mem.clear(); localStorage.clear(); asked.length = 0; answers = {};
   act(() => { M.close(); });
-  Object.assign(rec, { opened: [], menus: [], heads: [], renamed: [], refreshed: 0, copied: [], notices: [], news: [], synced: 0 });
+  Object.assign(rec, { opened: [], menus: [], heads: [], renamed: [], refreshed: 0, copied: [], notices: [], news: [] });
 });
 
 describe("registrations (index.ts)", () => {
@@ -274,7 +275,7 @@ describe("a row's rename box, its right-click and long press, the menu's entries
     expect((collect("sessionMenu", { ...A, rowless: true }) as any[])[0].hidden).toBe(true);
     expect(menu[0].text).toBe(T("menu.markUnread"));
     await act(() => menu[0].run(A));
-    expect([L().getState().marked.has("1"), row("1").dataset.state, rec.synced]).toEqual([true, "unread", 1]);
+    expect([L().getState().marked.has("1"), row("1").dataset.state]).toEqual([true, "unread"]);
     expect((collect("sessionMenu", A) as any[])[0].text).toBe(T("menu.markRead"));
     await act(async () => { App.emit("sessionOpen", "1"); });
     expect(L().getState().marked.has("1")).toBe(false);

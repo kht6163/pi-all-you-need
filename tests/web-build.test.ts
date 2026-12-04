@@ -498,7 +498,7 @@ describe("Stage 8.8d (D435): a tab opened before a restart", () => {
  * (webhooks/model.ts's, read once the tab is open).
  */
 const REGISTERS = new Set(["entry", "hook", "sse", "overlay", "command", "onState", "onOpen", "onClose", "onForget", "registerIsland", "contribute", "settingsPane", "settingsPaneNow", "sheetIsland", "registerTranscriptView"]);
-/** The registration calls in a web/ source (TypeScript's AST): `name(` with an imported name of REGISTERS, and `legacy().overlay?.(` / `.on?.(`. */
+/** The registration calls in a web/ source (TypeScript's AST): `name(` with an imported name of REGISTERS. */
 export function registersIn(file: string, src: string): string[] {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const out: string[] = [];
@@ -509,7 +509,6 @@ export function registersIn(file: string, src: string): string[] {
     if (ts.isCallExpression(n)) {
       const e = n.expression;
       if (ts.isIdentifier(e) && REGISTERS.has(e.text) && imported.has(e.text)) out.push(e.text);
-      if (ts.isPropertyAccessExpression(e) && ["overlay", "on", "onSse"].includes(e.name.text) && ts.isCallExpression(e.expression) && ts.isIdentifier(e.expression.expression) && e.expression.expression.text === "legacy") out.push(e.name.text);
     }
     ts.forEachChild(n, visit);
   };
@@ -519,7 +518,7 @@ export function registersIn(file: string, src: string): string[] {
 
 describe("Stage 8.8d (D432): lazy chunks", () => {
   test("every web/features module that registers (entry, hook, sse, overlay, command, ...) is in the first chunk (the entry or a chunk it preloads); the tab's and the dialog's own code is not", async () => {
-    expect(registersIn("x.ts", `import { entry, hook } from "./e.ts";\nhook("a", 1, f); legacy().overlay?.("x", {}); entry("m", 2, f); onOpen(); const sse = 1; x.command("y"); // sse("z")`)).toEqual(["hook", "overlay", "entry"]);
+    expect(registersIn("x.ts", `import { entry, hook } from "./e.ts";\nhook("a", 1, f); entry("m", 2, f); onOpen(); const sse = 1; x.command("y"); // sse("z")`)).toEqual(["hook", "entry"]);
     const built: any = await Bun.build({ entrypoints: [join(ROOT, "web", "main.tsx")], splitting: true, format: "esm", target: "browser", minify: true, define: { "process.env.NODE_ENV": '"production"' }, plugins: [webPlugin(ROOT)], metafile: true } as any);
     expect(built.success).toBe(true);
     const outputs = built.metafile.outputs as Record<string, { entryPoint?: string; imports: { path: string; kind: string }[]; inputs: Record<string, unknown> }>;

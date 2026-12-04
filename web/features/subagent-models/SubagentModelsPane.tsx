@@ -5,10 +5,10 @@
 // (#sml-badge) and the Models tab's link text (#sml-link-t) are vanilla markup outside the pane: this writes them.
 // Every showing of a settings tab loads the list (this tab: with the model rows), for the badge and the link.
 import { useEffect, useRef, useState } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useT } from "../../core/i18n.ts";
-import { useStore } from "../../core/store.ts";
+import { stores, useStore } from "../../core/store.ts";
 import { smlLoad, smlStore, smlToggle, TAB } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
 
@@ -99,7 +99,7 @@ export default function SubagentModelsPane() {
               ))}
             </div>
           ))}
-          {listShown && !groups.length ? <p className="pv-empty">{query ? t("model.no_match", { query }) : (legacy() as { modelsLoading?: unknown }).modelsLoading ? "" : t("model.empty")}</p> : null}
+          {listShown && !groups.length ? <p className="pv-empty">{query ? t("model.no_match", { query }) : stores().me.getState().modelsLoading ? "" : t("model.empty")}</p> : null}
         </div>
       </section>
     </div>

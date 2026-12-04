@@ -9,14 +9,15 @@
 // when the menu opens, so the copy runs in the click).
 import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { pageList } from "../../core/list.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { syncRowStates } from "./marks.ts";
 import { t } from "../../core/i18n.ts";
 import { open } from "../../core/menus.ts";
 import { stores } from "../../core/store.ts";
 import { api } from "../../core/api.ts";
 
 export const ROW_PRESS_MS = 500, ROW_PRESS_SLOP = 8;
-const V = () => legacy() as any;
 const L = () => pageLib();
 let quiet = false; // a long press or a key opened it: the contextmenu event the same gesture may raise stays quiet (the next pointer down ends it)
 const folders = new Map<string, Promise<string>>(); // session id -> the promise of its folder path (asked when its menu opened)
@@ -87,8 +88,8 @@ export const ctxLink = (s: { id: string }) => `${location.origin}${location.path
 /** Copy `text` and say so (or why not). */
 async function ctxCopy(text: string, done: string): Promise<void> {
   let ok = false;
-  try { ok = !!(await V().copyText(text)); } catch { ok = false; }
-  V().notice?.(() => (ok ? t(done) : t("sessions.copyFailed", { error: t("code.copyFailed") })), ok ? "info" : undefined);
+  try { ok = !!(await page.copyText(text)); } catch { ok = false; }
+  page.notice(() => (ok ? t(done) : t("sessions.copyFailed", { error: t("code.copyFailed") })), ok ? "info" : undefined);
 }
 /** The session's folder path (asked once per menu opening; a failure is asked again next time). */
 export function ctxFolder(id: string): Promise<string> {
@@ -104,10 +105,10 @@ async function ctxCopyFolder(s: { id: string }): Promise<void> {
   let path: string;
   try { path = await ctxFolder(s.id); } catch (err) {
     const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    V().notice?.(() => t("sessions.copyFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    page.notice(() => t("sessions.copyFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
     return;
   }
-  if (!path) { V().notice?.(() => t("sessions.copyFailed", { error: t("code.copyFailed") })); return; }
+  if (!path) { page.notice(() => t("sessions.copyFailed", { error: t("code.copyFailed") })); return; }
   await ctxCopy(path, "sessions.pathCopied");
 }
 /** Unread now (a finished run not seen, or marked by hand): the menu offers Mark read. rowStatus, not rowMark (Stage
@@ -125,7 +126,7 @@ export function ctxSetUnread(s: { id: string }, on: boolean): void {
     const r = list.knownSessions().find((x) => x.id === s.id) as { endedAt?: unknown } | undefined;
     if (r && typeof r.endedAt === "number") list.markSeen(s.id, r.endedAt);
   }
-  V().syncRowStates?.(); // (the tab title and favicon; the rows and the Priority view follow the store)
+  syncRowStates(); // (the tab title and favicon; the rows and the Priority view follow the store)
 }
 type Menu = { item: (o: object) => void };
 /** sessionMenu 19: Mark unread / Mark read (a card's ⋯ — no list row — has none). */

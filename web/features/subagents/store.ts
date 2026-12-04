@@ -4,11 +4,12 @@
 // piayn.linkedPanel "closed" / "open"; with no choice folded below 1200 px) and a phone's sheet of it.
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { liveShown } from "../transcript/shown.ts";
 
-const V = () => legacy() as any;
 const L = () => pageLib();
 
 /** A linked session of the open one (lib subagentList / teamMembers). */
@@ -42,7 +43,7 @@ export function saTitleKey(children: Child[] = get().children): string {
   const team = children.some(saTeam), sub = children.some((s) => !saTeam(s));
   return team && sub ? "team.listLinked" : team ? "team.list" : "sa.list";
 }
-const cur = (): string => V().currentSession?.() || "";
+const cur = (): string => stores().session.getState().sid || "";
 /** The open session has a live linked session. */
 export const hasSubagents = (): boolean => !!cur() && !!L().subagentCounts(get().children);
 
@@ -125,9 +126,9 @@ export function saSyncParent(state: unknown): void {
   if (!p) saOwn = "";
   else {
     const own = `${id}\n${p.ownTitle}`;
-    if (p.ownTitle && saOwn !== own && !((V().knownSessions?.() ?? []) as { id: string }[]).some((s) => s && s.id === id)) {
+    if (p.ownTitle && saOwn !== own && !((page.knownSessions() ?? []) as { id: string }[]).some((s) => s && s.id === id)) {
       saOwn = own;
-      V().setOwnTitle?.(id, p.ownTitle);
+      page.setOwnTitle(id, p.ownTitle);
     }
   }
   flushSync(() => saStore.setState({ parent: p }));

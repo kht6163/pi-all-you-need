@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { cssSource, htmlSource, loadLib, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -49,12 +50,12 @@ beforeEach(() => {
   calls = []; did = []; confirmAnswer = true;
   M.wh.setState(M.initial());
   want.setState({ want: null });
-  (globalThis as any).PiaynBridge = { legacy: {
+  stores().session.setState({ sid: "5" }); // (Stage 8.8r) the open session: the session store's sid
+  setPage({
     confirmDanger: async (o: any) => { did.push(`confirm:${o.title()}`); return confirmAnswer; },
     openSettings: (tab: string) => did.push(`settings:${tab}`),
     copyText: async (s: string) => { did.push(`copy:${s}`); return true; },
-    currentSession: () => "5",
-  } };
+  });
 });
 
 /** The pane in #st-webhooks, the tab shown (its load). */

@@ -223,7 +223,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(edit).toContain("(t || opts.allowEmpty) && t !== old");
     // (a project's rename: tests/web-projects.test.tsx, Stage 8.5k)
     // session titles keep refusing an empty title
-    expect(LIST_TSX).toContain("if (commit && v && v !== old) await V().renameSession(s.id, v);"); // (a row's rename box, Stage 8.5d)
+    expect(LIST_TSX).toContain("if (commit && v && v !== old) await page.renameSession(s.id, v);"); // (a row's rename box, Stage 8.5d)
   });
 
   test("the sidebar view buttons are content-sized (プロジェクト fits); no default project in any locale", () => {
@@ -344,7 +344,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // (the browser side: tests/e2e.d/new-busy.ts — a click, New session, Alt N and the menu's entry send one POST)
     // (newOnce, its busy marks and newSession through it: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
     expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
-    expect(LIST_TSX).toContain("busy={!!V().newBusy?.(pid)}");
+    expect(LIST_TSX).toContain("busy={!!page.newBusy(pid)}");
     expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('aria-busy={page.newBusy(p.id) ? "true" : undefined}'); // (Stage 8.5i: the chooser)
     expect(fnBody(sessionsSource(), "ensureSession")).toContain('return call("newOnce", pid, async () => {\n        const r = await call("postSession", pid), id = r.id;');
     // every POST of a new session goes through newOnce (postSession is called nowhere else)

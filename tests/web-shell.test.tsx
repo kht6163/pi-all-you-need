@@ -7,27 +7,29 @@
 // Run: bun test tests/web-shell.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render } = W;
 const g = globalThis as any;
 const { stores } = await import("../web/core/store.ts");
+const { setApi } = await import("../web/core/api.ts");
 const { ShellBar, ShellRow } = await import("../web/features/shell/Shell.tsx");
 const S = await import("../web/features/shell/index.ts");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 let calls: [string, any][], notices: [string, string | undefined][], copied: string[], answer: (path: string) => unknown;
 beforeEach(() => { calls = []; notices = []; copied = []; answer = () => ({}); document.body.replaceChildren(); try { localStorage.clear(); } catch {} });
-afterEach(() => { delete g.PiaynBridge; delete g.__piaynPageComposer; });
+afterEach(() => { setPage(null); delete g.__piaynPageComposer; });
 
 function page(sid: string | null = "7") {
   W.stores();
   act(() => { stores().session.setState({ sid }); });
-  g.PiaynBridge = { legacy: {
-    api: async (path: string, init?: RequestInit) => { calls.push([path, init?.body ? JSON.parse(String(init.body)) : null]); const v = answer(path); if (v instanceof Error) throw v; return v; },
+  setApi(async (path: string, init?: RequestInit) => { calls.push([path, init?.body ? JSON.parse(String(init.body)) : null]); const v = answer(path); if (v instanceof Error) throw v; return v; });
+  setPage({
     copyText: async (s: string) => { copied.push(s); return true; }, notice: (m: () => string) => notices.push([m(), undefined]),
-    loggedOut: () => false, askedForProject: () => false, uuid: () => "rid-1", ensureSession: async () => "8",
-  } };
+    loggedOut: () => false, askedForProject: () => false, ensureSession: async () => "8",
+  });
   g.__piaynPageComposer = {
     autosize() {}, sync() {}, scheduleDraft() {}, dropDraft() {}, setPastes() {}, texts: new Map(),
     notice: (m: string | (() => string), kind?: string) => notices.push([typeof m === "function" ? m() : m, kind]), clearNotice() {},
@@ -95,7 +97,7 @@ describe("the submit (hook 60)", () => {
     p.ta.value = "!ls -l";
     expect(S.submitShell({ value: "hello", full: "hello" })).toBe(false);
     await act(async () => { await S.submitShell({ value: p.ta.value, full: p.ta.value }); });
-    expect(calls).toEqual([["/api/sessions/7/shell", { command: "ls -l", context: true, requestId: "rid-1" }]]);
+    expect(calls).toEqual([["/api/sessions/7/shell", { command: "ls -l", context: true, requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) }]]); // (web/core/page-head.ts uuid)
     expect([p.ta.value, g.PiaynLib.readSent(localStorage).at(-1), stores().composer.getState().sending, stores().session.getState().stick]).toEqual(["", "!ls -l", false, true]);
     await act(async () => { await S.submitShell({ value: "!", full: "!" }); });
     expect(notices.at(-1)).toEqual([T("shell.empty"), "info"]);

@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { useState } from "react";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render } = W;
@@ -36,10 +37,10 @@ function pageOf() {
     after: () => { p.after++; },
   });
   T.setPageTopbar(bar);
-  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, provided: {}, legacy: {
+  setPage({
     editTitle: () => p.calls.push("edit"), renderSessions: () => p.calls.push("render"), currentSession: () => p.current || "",
     branchPickable: () => { p.calls.push("picker"); return false; }, // (the branch picker asked to open: web/features/branch, tests/web-branch.test.tsx)
-  } };
+  });
   return { p, bar };
 }
 function Bar() {
@@ -47,7 +48,7 @@ function Bar() {
 }
 
 beforeEach(() => { document.body.innerHTML = ""; });
-afterEach(() => { delete g.PiaynBridge; T.setPageTopbar(undefined); document.body.innerHTML = ""; });
+afterEach(() => { setPage(null); T.setPageTopbar(undefined); document.body.innerHTML = ""; });
 
 describe("Stage 8.7j: the top bar's data (web/core/topbar.ts) and parts (web/features/topbar)", () => {
   test("with none open: New session, nothing to rename, no pill; the chip names where the next session goes", () => {

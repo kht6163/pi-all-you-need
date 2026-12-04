@@ -4,7 +4,8 @@
 // wfListGroups, Stage 5.2l). The open session's runs come from its state (hook state 183; sessionOpen 173 and
 // sessionClose 183 empty them) until the session store comes (wave 8.6).
 import { hook, provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { wfListGroups, wfReset, wfState } from "./store.ts";
@@ -28,11 +29,9 @@ function wfToolCard(n: HTMLElement, item: { name?: string; workflow?: { op?: str
   if (args) args.hidden = true;
 }
 
-type Lent = { on?: unknown; currentSession?: () => string };
-const lent = () => legacy() as Lent;
-if (lent().on) {
+if (page.has("on")) {
   hook("toolCard", 63, wfToolCard);
-  onState(183, (state: unknown) => wfState(state, !!lent().currentSession?.()));
+  onState(183, (state: unknown) => wfState(state, !!stores().session.getState().sid));
   onOpen(173, wfReset);
   onClose(183, wfReset);
 }

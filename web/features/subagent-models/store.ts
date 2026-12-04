@@ -5,7 +5,9 @@
 // changes), the answers of a burst merged as the favorites' are (lib mergeFavorites), a failure puts that one back.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 
 export const TAB = "agent-models";
 
@@ -23,9 +25,9 @@ export type SmlState = {
 export const smlInitial = (): SmlState => ({ state: { list: [], max: 50, pinned: false, loaded: false }, rows: [], msg: null });
 export const smlStore = createStore<SmlState>(() => smlInitial());
 
-type ModelHost = { modelRows?: unknown[] | null; modelsLoading?: Promise<unknown> | null; loadModels?: (force?: boolean) => Promise<unknown> };
-const host = () => legacy() as ModelHost;
-const rowsNow = () => (Array.isArray(host().modelRows) ? (host().modelRows as unknown[]) : []);
+/** The page's model list (GET /api/models; the me store) and its load under way. */
+const me = () => stores().me.getState() as { models?: unknown[] | null; modelsLoading?: Promise<unknown> | null };
+const rowsNow = () => (Array.isArray(me().models) ? (me().models as unknown[]) : []);
 
 let pending = 0, seq = 0, loadSeq = 0;
 let last: { seq: number; list: unknown[] } | null = null;
@@ -47,8 +49,7 @@ export async function smlLoad(withModels: boolean): Promise<void> {
   const my = ++loadSeq;
   try {
     // the Models tab's own load (loadModels(true)) when it is still under way, else the model list's cache
-    const h = host();
-    const models = withModels ? Promise.resolve(h.modelsLoading || h.loadModels?.()).catch(() => null) : null;
+    const models = withModels ? Promise.resolve(me().modelsLoading || page.loadModels()).catch(() => null) : null;
     const [, r] = await Promise.all([models, api("/api/settings/subagent-models")]) as [unknown, any];
     if (my !== loadSeq || pending) return;
     smlStore.setState((s) => ({

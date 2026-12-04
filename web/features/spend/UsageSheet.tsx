@@ -5,10 +5,10 @@
 // app.d/spend.js put it): the open session's limit while one applies ("1.2M / 2M", data-level warn from 80 %, over when
 // reached; data-scope session or daily); a press opens the open session's dialog.
 import { lazy, Suspense, useLayoutEffect } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
-import { useStore } from "../../core/store.ts";
+import { stores, useStore } from "../../core/store.ts";
 import { usage } from "./store.ts";
 import { closeSpendDialog, openSpendDialog } from "./usage.ts";
 import { chunk } from "../../core/chunk.ts";
@@ -44,7 +44,7 @@ export function SpendChip({ el }: { el: HTMLButtonElement }) {
   const txt = v ? t("spend.chip", { used: L().fmtTokens(v.used), limit: L().fmtTokens(v.limit) }) : "";
   useLayoutEffect(() => {
     el.hidden = !v;
-    el.onclick = () => { const sid = legacy().currentSession?.() || ""; if (sid) openSpendDialog(sid); };
+    el.onclick = () => { const sid = stores().session.getState().sid || ""; if (sid) openSpendDialog(sid); };
     if (!v) return;
     el.dataset.level = v.level;
     el.dataset.scope = v.scope;

@@ -1,7 +1,7 @@
 // The page itself (Stage 8.8m, D429; design 8.8 §2.3 P3; was public/app.js with its public/app.d fragments): the head,
 // the stores' names, the session lists, the open session, the device cache, the top bar, /api/me and the composer made
 // once, the vanilla hub's registrations that are the page's own, and the adapters what the React parts still call by
-// name (web/core/page/lent.ts, legacy()). No React: web/core/early.ts puts pageApp on window.PiaynLib (lib.js), so this
+// name (web/core/page/lent.ts, read through web/core/page-ref.ts page). No React: web/core/early.ts puts pageApp on window.PiaynLib (lib.js), so this
 // and the page modules it calls (sessions.ts's module state above all) exist once, in lib.js; the module bundle's
 // web/core/boot.ts calls it before any feature registers (web/core/page-start.ts), then boots (web/core/boot.ts).
 // What a feature, the e2e (window.__piayn: web/core/test-window.ts) and lent.ts read: the page object pageMade().

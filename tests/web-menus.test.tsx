@@ -12,6 +12,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { setPage, pageOwn } from "../web/core/page-ref.ts";
+import { stores as sessionStores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -42,7 +43,11 @@ const page = {
   confirms: [] as any[],
   confirmSay: true,
   log: [] as string[],
-  current: "1",
+  // (Stage 8.8r) the open session: the session store's sid (what the q–z features read; W.keep puts it back after
+  // each test's fresh stores) and the stand-in's currentSession
+  sid: "1",
+  get current() { return this.sid; },
+  set current(sid: string) { this.sid = sid; sessionStores().session.setState({ sid }); },
   busy: false,
   occasions: [] as string[],
   overlays: new Map<string, [() => void, Record<string, number>]>(),
@@ -85,6 +90,7 @@ setPage({
   currentProjectId: () => "p1", projectById: (id: string) => (pageStores().list.getState().projects as any[]).find((p) => p.id === id),
 });
 afterAll(() => { setPage(null); });
+W.keep(() => sessionStores().session.setState({ sid: page.sid }));
 
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: async () => ({}), storage: () => null });

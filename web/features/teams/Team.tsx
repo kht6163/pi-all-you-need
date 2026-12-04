@@ -6,7 +6,9 @@
 // session's team is paused (state.team.relay.paused: 20 messages without a person) the bar above the composer
 // (#tm-bar) says so with Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too).
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { api } from "../../core/api.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
@@ -64,15 +66,15 @@ export function TeamMessage({ item, sid }: { item: TeamItem; sid: string | null 
 
 /** Continue: the open session's team's relay count back to 0 (its lead's or a member's). `b`: the button, off meanwhile. */
 export async function teamResume(b?: HTMLButtonElement | null): Promise<void> {
-  const sid = pageStores().session.getState().sid, L = legacy();
-  if (!sid || !L.api) return;
+  const sid = pageStores().session.getState().sid;
+  if (!sid) return;
   if (b) b.disabled = true;
   try {
-    await L.api(`/api/sessions/${sid}/team`, { method: "POST", body: JSON.stringify({ action: "resume" }) });
-    if (sid === pageStores().session.getState().sid) L.notice?.(() => t("team.resumed"), "info");
+    await api(`/api/sessions/${sid}/team`, { method: "POST", body: JSON.stringify({ action: "resume" }) });
+    if (sid === pageStores().session.getState().sid) page.notice(() => t("team.resumed"), "info");
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(err)) L.notice?.(() => (e.code ? lib().requestErrorText(e.code, e.message, e.params) : t("team.resumeFailed")), "error");
+    if (!loggedOut(err)) page.notice(() => (e.code ? lib().requestErrorText(e.code, e.message, e.params) : t("team.resumeFailed")), "error");
   } finally { if (b) b.disabled = false; }
 }
 

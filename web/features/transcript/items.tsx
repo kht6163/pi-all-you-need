@@ -8,7 +8,9 @@
 // (hostSlotDom: the hub's handlers and React's contribute() parts, in one order).
 import { memo, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { api } from "../../core/api.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { hostSlotDom } from "../../core/host-slot.tsx";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -191,7 +193,7 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
   useLayoutEffect(() => () => clearTimeout(timer.current), []);
   const copy = async (e: SyntheticEvent) => {
     e.stopPropagation();
-    const ok = await (legacy().copyText as (s: string) => Promise<boolean>)(item.text || "");
+    const ok = await page.copyText(item.text || "");
     setCopied(ok ? "ok" : "fail");
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(""), 1500);
@@ -299,11 +301,11 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
     if (loading.current || !at) return;
     loading.current = true;
     try {
-      const r = await (legacy().api as (p: string) => Promise<any>)(`/api/sessions/${at}/entry/${id}`);
+      const r: any = await api(`/api/sessions/${at}/entry/${id}`);
       if (stores().session.getState().sid !== at) return;
       flushSync(() => setFull({ id, text: String(r.text ?? ""), cut: !!r.truncated }));
     } catch (err: any) {
-      legacy().notice?.(() => t("tool.showFullFailed", { error: L().requestErrorText(err.code, err.message, err.params) }));
+      page.notice(() => t("tool.showFullFailed", { error: L().requestErrorText(err.code, err.message, err.params) }));
     } finally { loading.current = false; }
   };
   const fullRef = (b: (HTMLButtonElement & { __load?: () => Promise<void> }) | null) => { if (b) b.__load = loadFull; };

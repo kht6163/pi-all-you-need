@@ -5,7 +5,9 @@
 // skipped?, paused?, revision?}] come with /state and the SSE state: the vanilla page writes them here (hook state 150).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { i18nApi, legacy } from "../../core/globals.ts";
+import { i18nApi } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 
@@ -23,13 +25,15 @@ export const sch = createStore<SchState>(() => ({ ...sheetClosed(), sid: "", ite
 export const chip = createStore<{ list: Sched[] }>(() => ({ list: [] }));
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
-type Lent = {
-  currentSession?: () => string;
-  lastState?: () => { schedules?: Sched[] } | null;
-  setLastSchedules?: (items: Sched[]) => unknown;
-  notice?: (msg: () => string, kind?: string) => void;
-};
-const L = () => legacy() as Lent;
+const current = (): string => stores().session.getState().sid || "";
+const lastState = (): { schedules?: Sched[] } | null => stores().session.getState().state as { schedules?: Sched[] } | null;
+/** The open session's state with these schedules (none: the key goes). */
+function setLastSchedules(items: Sched[]): void {
+  const ls = stores().session.getState().state as Record<string, unknown> | null;
+  if (!ls) return;
+  const { schedules: _s, ...rest } = ls;
+  stores().session.setState({ state: (items.length ? { ...rest, schedules: items } : rest) as any });
+}
 export const lib = (): any => (globalThis as any).PiaynLib ?? {};
 export const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
 export const errText = (err: unknown) => { const e = err as ApiError; return lib().requestErrorText(e?.code, e?.message, e?.params); };
@@ -51,7 +55,7 @@ export const focus = { next: null as string | null };
 
 /** The chip for the open session's state; an open sheet of this session follows the state (hook state 150). */
 export function syncSchedules(state: { schedules?: Sched[] } | null): void {
-  const cur = L().currentSession?.() || "";
+  const cur = current();
   const list = cur && state && Array.isArray(state.schedules) ? state.schedules : [];
   chip.setState({ list: lib().scheduleCount(state) && cur ? list : [] });
   const s = sch.getState();
@@ -63,7 +67,7 @@ export function hideChip(): void { chip.setState({ list: [] }); }
 /** A route's answer {schedules?}: the open session's state and an open sheet take it until the stream's state brings it. */
 export function takeSchedules(sid: string, list: unknown): void {
   const items = Array.isArray(list) ? (list as Sched[]) : [];
-  if (sid === (L().currentSession?.() || "") && L().lastState?.()) { L().setLastSchedules?.(items); syncSchedules(L().lastState!() ?? null); }
+  if (sid === current() && lastState()) { setLastSchedules(items); syncSchedules(lastState() ?? null); }
   else { const s = sch.getState(); if (s.open && s.sid === sid) sch.setState({ items }); }
 }
 /** Set up `text` ("<when> <message>") in session `sid`; a notice says when it goes out. Throws the request's error. */
@@ -72,7 +76,7 @@ export async function postSchedule(sid: string, text: string): Promise<unknown> 
   const r = (await api(`/api/sessions/${sid}/schedules`, { method: "POST", body: JSON.stringify({ when: text, ...(zone ? { zone } : {}) }) })) as { schedules?: unknown; schedule?: Sched };
   takeSchedules(sid, r.schedules);
   const s = r.schedule;
-  if (s) L().notice?.(() => { const w = lib().scheduleWhen(s, lang()); return w.repeat ? t("sched.addedRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.added", { next: w.next }); }, "info");
+  if (s) page.notice(() => { const w = lib().scheduleWhen(s, lang()); return w.repeat ? t("sched.addedRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.added", { next: w.next }); }, "info");
   return r;
 }
 
@@ -83,11 +87,11 @@ export async function postSchedule(sid: string, text: string): Promise<unknown> 
 export async function openSchedules(id: string, card?: string): Promise<void> {
   id = String(id);
   let items: Sched[] = [];
-  const last = L().lastState?.();
-  if (id === (L().currentSession?.() || "") && last) items = last.schedules || [];
+  const last = lastState();
+  if (id === current() && last) items = last.schedules || [];
   else {
     try { items = ((await api(`/api/sessions/${id}/state`)) as { schedules?: Sched[] }).schedules || []; }
-    catch (err) { if (!loggedOut(err)) L().notice?.(() => t("ctx.loadFailed", { error: errText(err) })); return; }
+    catch (err) { if (!loggedOut(err)) page.notice(() => t("ctx.loadFailed", { error: errText(err) })); return; }
   }
   focus.next = card && items.some((s) => String(s.id) === String(card)) ? `#sch-list [data-sch-edit="${CSS.escape(String(card))}"]` : "#sch-quick-text";
   const fresh = { sid: id, items, edit: null, msg: null, quick: "", adding: false };

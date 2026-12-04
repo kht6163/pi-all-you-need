@@ -9,10 +9,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
-const g = globalThis as any;
 
 const page = {
   hooks: [] as [string, number][],
@@ -20,9 +21,17 @@ const page = {
   overlays: [] as [string, Record<string, number>, () => void][],
   layers: [] as [string, () => void][],
   log: [] as unknown[][],
-  current: "",
   picker: false,
+  // (Stage 8.8r) the open session: the stand-in's currentSession and the session store's sid (what the viewer reads;
+  // the stores are fresh after each test: W.keep puts it back)
+  sid: "",
+  get current() { return this.sid; },
+  set current(sid: string) { this.sid = sid; stores().session.setState({ sid }); },
 };
+W.keep(() => stores().session.setState({ sid: page.sid }));
+// (Stage 8.8r) no happy-dom element inside an expect: a failing one's diff prints the element, and bun's printing of
+// it grew without end (2026-12-04's OOM, .wt/notes/8.8/oom-incident.md) — compare identities as booleans
+const isFocused = (n: Element | undefined) => !!n && document.activeElement === n;
 const app = document.createElement("div");
 app.id = "app";
 const opener = document.createElement("button");
@@ -82,8 +91,8 @@ describe("registrations", () => {
   test("the hub's hooks at app.d/files.js's orders, the overlay; the panel an aside at the end of #app, hidden while closed", () => {
     expect(page.hooks).toEqual([["state", 101], ["sessionOpen", 65], ["sessionClose", 155], ["sessionForget", 50], ["launcher", 45], ["sessionMenu", 55], ["headMenu", 17]]);
     expect(page.overlays.map(([n, o]) => [n, o])).toEqual([["files", { login: 65, settings: 30, "open:settings": 40 }]]);
-    expect([host.tagName, host.parentElement, app.lastElementChild, host.className, host.getAttribute("role"), host.getAttribute("aria-labelledby"), host.hidden, host.children.length])
-      .toEqual(["ASIDE", app, host, "files", "dialog", "ft-title", true, 0]);
+    expect([host.tagName, host.parentElement === app, app.lastElementChild === host, host.className, host.getAttribute("role"), host.getAttribute("aria-labelledby"), host.hidden, host.children.length])
+      .toEqual(["ASIDE", true, true, "files", "dialog", "ft-title", true, 0]);
     expect(FT_TREE_PARALLEL).toBe(4);
   });
 
@@ -137,7 +146,7 @@ describe("the tile", () => {
     const file = row("src/main.ts");
     file.focus();
     await act(async () => { file.click(); });
-    expect([viewer.getState().open, viewer.getState().path, viewer.getState().opener]).toEqual([true, "src/main.ts", file]);
+    expect([viewer.getState().open, viewer.getState().path, viewer.getState().opener === file]).toEqual([true, "src/main.ts", true]);
     // (Stage 3.5i) a draw while the viewer shows (a run's end lists the tree again, the marks come again): the row is
     // still the opener and in the page
     W.calls.length = 0;
@@ -152,16 +161,16 @@ describe("the tile", () => {
     W.fakeApi(ANSWERS);
     row("src").focus();
     await key("ArrowDown");
-    expect(document.activeElement).toBe(row("src/main.ts"));
+    expect(isFocused(row("src/main.ts"))).toBe(true);
     expect([row("src/main.ts").tabIndex, row("src").tabIndex]).toEqual([0, -1]);
     await key("ArrowLeft");
-    expect(document.activeElement).toBe(row("src"));
+    expect(isFocused(row("src"))).toBe(true);
     await key("ArrowLeft");
     expect([row("src").getAttribute("aria-expanded"), paths()]).toEqual(["false", ["src", "[REDACTED]", "a.md", "n.ts"]]);
     await key("ArrowRight");
     await waitFor(() => expect(row("src/main.ts")).toBeTruthy());
     await key("End");
-    expect(document.activeElement).toBe(row("n.ts"));
+    expect(isFocused(row("n.ts"))).toBe(true);
     await act(async () => { $("ft-fold").click(); });
     expect([paths(), localStorage.getItem("piayn.files.open.7")]).toEqual([["src", "[REDACTED]", "a.md", "n.ts"], null]);
   });
@@ -182,7 +191,7 @@ describe("the tile", () => {
     await waitFor(() => expect([...document.querySelectorAll<HTMLElement>("#ft-found .ft-hit")].some((b) => b.title === "src/")).toBe(true));
     const i = [...document.querySelectorAll<HTMLElement>("#ft-found .ft-hit")].findIndex((b) => b.title === "src/");
     await act(async () => { document.querySelectorAll<HTMLElement>("#ft-found .ft-hit")[i]!.click(); });
-    await waitFor(() => expect(document.activeElement).toBe(row("src")));
+    await waitFor(() => expect(isFocused(row("src"))).toBe(true));
     expect([q.value, $("ft-tree").hidden, row("src").getAttribute("aria-expanded")]).toEqual(["", false, "true"]);
     await act(async () => { q.value = "zz"; q.dispatchEvent(new Event("input")); });
     page.log.length = 0;

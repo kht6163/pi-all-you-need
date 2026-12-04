@@ -1,11 +1,10 @@
 // What the page lends the React parts by name (Stage 8.8m, D429; was public/app.d/bridge.js's PiaynBridge.legacy, Stage
-// 8.1d, D415): web/core/globals.ts legacy() reads a test's stand-in (globalThis.PiaynBridge.legacy) first, else this
-// object of the page (web/core/page/app.ts makes it: pageMade().lent). The names are the same as before, so the ~640
-// callers and the tests' stand-ins live on; B1–B3 turn them into imports folder by folder. Functions and getters read the
+// 8.1d, D415): web/core/page-ref.ts `page.x` reads this object of the page (web/core/page/app.ts makes it:
+// pageMade().lent) unless a test set its own (setPage); globals.ts legacy() went in Stage 8.8r. Functions and getters read the
 // page when called (its store-backed names, the render binding the e2e replaces, window.copyText).
 import { bridgeCall } from "./me.ts";
 
-/** The legacy object over page object `p` (web/core/page/app.ts). */
+/** The lent object over page object `p` (web/core/page/app.ts). */
 export function pageLent(p: Record<string, any>): Record<string, unknown> {
   const App = p.App, hub = p.hub, $ = p.$;
   return {

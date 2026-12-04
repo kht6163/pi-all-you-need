@@ -3,7 +3,7 @@
 // data-fresh an answer since it opened). What it shows (Body.tsx) is a lazy chunk; the frame shows once that chunk is
 // there (the first opening fetches it), so a step or a part that sees #rn-board shown finds its tabs and panes in it.
 import { useEffect, useState, type ComponentType } from "react";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
@@ -17,7 +17,7 @@ export function RnButton() {
   const n = useStore(rnStore, (s) => s.count);
   const label = n ? t("rn.openCount", { count: n }) : t("rn.open");
   return (
-    <button className="icon-btn rn-btn" id="rn-btn" type="button" aria-haspopup="dialog" aria-label={label} title={label} onClick={() => { (legacy() as any).leaveSettings?.(); openRunning(); }}>
+    <button className="icon-btn rn-btn" id="rn-btn" type="button" aria-haspopup="dialog" aria-label={label} title={label} onClick={() => { page.leaveSettings(); openRunning(); }}>
       <Icon name="activity" />
       <span className="rn-btn-count" id="rn-btn-count" hidden={n === 0} aria-hidden="true">{String(n)}</span>
     </button>

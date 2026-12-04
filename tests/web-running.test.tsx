@@ -7,6 +7,8 @@
 // Run: bun test tests/web-running.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores as sessionStores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -32,12 +34,14 @@ const V: Record<string, any> = {
   backStack: { open: (k: string, c: () => void) => { rec.stack.push(k); rec.stackClose.set(k, c); }, close: async (k: string) => { rec.stack = rec.stack.filter((x) => x !== k); }, has: (k: string) => rec.stack.includes(k) },
   sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
   focusBack: (n: HTMLElement | null) => { rec.focused.push(n); n?.focus(); return !!n; },
-  syncInert: () => {}, closeOverlays: () => {}, currentSession: () => "5", knownSessions: () => sessions, leaveSettings: () => { rec.left++; },
-  lastState: () => state, pickerOpen: () => false, desktop: () => true,
+  syncInert: () => {}, closeOverlays: () => {}, knownSessions: () => sessions, leaveSettings: () => { rec.left++; },
+  desktop: () => true,
   openAux: (kind: string, id: string) => { rec.opened.push(`${kind}:${id}`); return { id, close() {} }; },
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
-afterAll(() => { delete g.PiaynBridge; });
+setPage(V);
+afterAll(() => { setPage(null); });
+// (Stage 8.8r) the open session and its state are the session store's (sid, state); the picker the ui store's
+W.keep(() => sessionStores().session.setState({ sid: "5", state }));
 await act(async () => { await import("../web/features/running/index.ts"); });
 const S = await import("../web/features/running/store.ts");
 const P = await import("../web/features/peek/store.ts");
@@ -75,6 +79,7 @@ async function fresh() {
   Object.assign(rec, { stack: [], focused: [], left: 0, opened: [] });
   sessions = [];
   state = null;
+  sessionStores().session.setState({ state });
 }
 const RUNNING = (now = Date.now()) => ({
   now,
@@ -107,6 +112,7 @@ describe("registrations (index.ts)", () => {
     const menu = rec.hooks.find(([n]) => n === "sessionMenu")![2];
     menu({ item: (o: any) => items.push(o) }, { id: "5" });
     state = { subagents: [{ name: "a", id: "6", status: "working" }] };
+    sessionStores().session.setState({ state });
     menu({ item: (o: any) => items.push(o) }, { id: "5" });
     menu({ item: (o: any) => items.push(o) }, { id: "4" });
     expect(items.map((o) => [o.act, o.hidden])).toEqual([["subagents-board", true], ["subagents-board", false], ["subagents-board", true]]);

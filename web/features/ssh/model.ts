@@ -7,7 +7,9 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { chunk } from "../../core/chunk.ts";
-import { legacy, legacyFn, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 
@@ -44,6 +46,8 @@ export const focus = (...sel: string[]) => { S.focus = sel; bump(); };
 /** The last call()'s failure (its code and params; "" / null: none). */
 export const fail = { code: "", params: null as Record<string, unknown> | null };
 const L = () => pageLib();
+/** The page's project list (GET /api/projects) as it is now. */
+const projects = (): { id: string; [k: string]: unknown }[] => stores().list.getState().projects ?? [];
 export const shown = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "ssh"; };
 export const hostById = (id: string) => (S.data && S.data.hosts.find((h) => h.id === id)) || null;
 export const path = (id: string, verb?: string) => `/api/ssh/hosts/${encodeURIComponent(id)}${verb ? `/${verb}` : ""}`;
@@ -118,11 +122,11 @@ async function load(): Promise<void> {
  */
 export async function ensure(): Promise<void> {
   if (S.data || S.loading || (S.failedAt && Date.now() - S.failedAt < 30_000)) return;
-  const remote = (legacy().projects?.() ?? []).some((p) => L().sshProjectHost(p));
+  const remote = projects().some((p) => L().sshProjectHost(p));
   if (!remote && S.switchOn === null && !S.switchAsked) {
     S.switchAsked = true;
     try {
-      const r: any = await (legacy().extSwitches as () => Promise<any>)();
+      const r: any = await extSwitches();
       const row = r && Array.isArray(r.extensions) ? r.extensions.find((x: any) => x && x.id === "ssh") : null;
       S.switchOn = !!(row && row.on === true);
     } catch { S.switchAsked = false; return; }
@@ -133,8 +137,8 @@ export async function ensure(): Promise<void> {
 export function afterChange(changed: string[]): void {
   bump();
   // (Stage 3.9g) a remote project's availability follows its host's state: the sidebar's rows load again
-  const projects = legacy().projects?.() ?? [];
-  if (changed.some((id) => projects.some((p) => { const host = L().sshProjectHost(p); return !!host && host.id === id; }))) (legacy().reloadProjects as (() => void) | undefined)?.();
+  const list = projects();
+  if (changed.some((id) => list.some((p) => { const host = L().sshProjectHost(p); return !!host && host.id === id; }))) page.reloadProjects();
   for (const id of changed) {
     const h = hostById(id);
     if (!h || !S.autoKey.has(id)) continue;
@@ -146,7 +150,7 @@ export function afterChange(changed: string[]): void {
 /** Settings > SSH at one host's card (the session chip, the projects tab's line). */
 export function openSshHost(id: string | null): void {
   S.want = id || null;
-  legacyFn<(tab: string) => void>("openSettings")("ssh");
+  page.openSettings("ssh");
 }
 
 // ---- the login question (`event: ssh-auth`): its dialog is AskDialog.tsx
@@ -247,7 +251,7 @@ export function onEvent(ev: { data: unknown }, chipShown: () => boolean): void {
   if (!S.data) return;
   const m = L().sshMerge(S.data, ev.data);
   if (m.reload) {
-    if (shown() || chipShown() || (legacy().pickerOpen as (() => boolean) | undefined)?.()) void fetchList();
+    if (shown() || chipShown() || !!stores().ui.getState().picker) void fetchList();
     else { S.data = null; bump(); }
     return;
   }
@@ -257,7 +261,7 @@ export function onEvent(ev: { data: unknown }, chipShown: () => boolean): void {
 }
 /** `event: extensions`: the "ssh" switch turned on or off. */
 export function onSwitch(ev: unknown): void {
-  const body = (legacy().extEventBody as ((e: unknown) => any) | undefined)?.(ev);
+  const body = extEventBody(ev as { data?: unknown });
   const row = body && Array.isArray(body.extensions) ? body.extensions.find((x: any) => x && x.id === "ssh") : null;
   if (row && typeof row.on === "boolean") S.switchOn = row.on;
   if (!S.data || !row || typeof row.on !== "boolean" || row.on === S.data.enabled) return;
@@ -270,8 +274,8 @@ export function onStreamOpen(): void { if (shown()) void loadSsh(); }
 
 /** The open session's project's host ({id, name}) or null. */
 export function currentHost(): { id: string; name: string } | null {
-  const sid = legacy().currentSession?.() ?? "";
+  const sid = stores().session.getState().sid || "";
   if (!sid) return null;
-  const p = (legacy().projectById as ((id: string) => unknown) | undefined)?.(legacy().currentProjectId?.() ?? "");
+  const p = page.projectById(page.currentProjectId() ?? "");
   return L().sshProjectHost(p) || null;
 }

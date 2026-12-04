@@ -9,7 +9,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useDomIsland } from "../../core/dom-island.ts";
 import { revealHost } from "../../core/host-modal.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -28,8 +29,6 @@ export async function fvFailCode(url: string): Promise<string> {
   } catch { return ""; }
 }
 
-type Lent = { emit?: (name: string, ...a: unknown[]) => void; copyText?: (s: string) => Promise<boolean>; notice?: (m: () => string) => void };
-const lent = () => legacy() as Lent;
 
 function AccessError({ code }: { code: string }) {
   const t = useT();
@@ -126,7 +125,7 @@ function CopyButton({ path }: { path: string | null }) {
     <button id="fv-copy" className="icon-btn" type="button" hidden={!path} aria-label={t("viewer.copyPath")} title={label}
       onClick={async () => {
         if (!path) return;
-        const ok = !!(await lent().copyText?.(path));
+        const ok = !!(await page.copyText(path));
         setDone(ok);
         if (timer.current) clearTimeout(timer.current);
         timer.current = setTimeout(() => setDone(null), 1500);
@@ -147,7 +146,7 @@ function DownloadLink({ href }: { href: string | null }) {
         e.preventDefault();
         if (busy.current) return;
         busy.current = true;
-        const failed = (error: string) => lent().notice?.(() => t("viewer.downloadFailed", { error }));
+        const failed = (error: string) => page.notice(() => t("viewer.downloadFailed", { error }));
         try {
           const r = await fetch(`${href}&check=1`, { credentials: "same-origin" });
           if (r.status === 204) { const n = a.current; if (n && n.isConnected && n.getAttribute("href") === href) { checked.current = href; n.click(); } return; }
@@ -182,7 +181,7 @@ export default function ViewerPanel() {
     if (v && s.line > 1 && pre && body.current) body.current.scrollTop = (s.line - 1) * (parseFloat(getComputedStyle(pre).lineHeight) || 20);
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   // (Stage 4.0b) a feature's button in the head: after each draw, as renderFileViewer emitted it
-  useLayoutEffect(() => { lent().emit?.("fileViewer", s.error ? null : v, head.current); });
+  useLayoutEffect(() => { page.emit("fileViewer", s.error ? null : v, head.current); });
   const md = !!v && ((v.kind === "text" && L.isMarkdown(v.lang) && !!v.text) || !!v.preview);
   const dl = v && v.download ? L.viewUrl(s.sid, v.path, "download") : null;
   const meta = s.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : L.formatBytes(v.size);

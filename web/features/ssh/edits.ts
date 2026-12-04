@@ -2,12 +2,13 @@
 // lazy chunk with SshPane.tsx): add, connect, the host-key check, approve, install the key, edit, remove. model.ts keeps
 // the list, the outside parts and the login question (first chunk); a first-time key after a list change imports this.
 import { api } from "../../core/api.ts";
-import { legacyFn, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bump, call, errText, fail, fetchList, focus, hostById, path, S, setMsg, type Host } from "./model.ts";
 
 const L = () => pageLib();
-const confirm = (o: object) => legacyFn<(o: object) => Promise<boolean>>("confirmDanger")(o);
+const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
 
 export function addOpen(): void {
   if (!S.add) {

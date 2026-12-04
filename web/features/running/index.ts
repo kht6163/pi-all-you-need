@@ -11,14 +11,14 @@
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { RnButton, RunningSheet } from "./Host.tsx";
 import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, rnStore, runningTab, sbStore, showTab, syncCount } from "./store.ts";
 
-const V = () => legacy() as any;
 const L = () => pageLib();
 
 sheetIsland("running", () => createElement(RunningSheet));
@@ -26,7 +26,7 @@ registerIsland("rnButton", RnButton);
 provide("running", { store: rnStore, board: sbStore, openRunning, openBoard, closeRunning });
 provide("openBoard", openBoard); // (app.d/subagents.js: the area's link to every session's subagents)
 
-if (V().on) {
+if (page.has("on")) {
   // the sidebar's way in: beside its close button
   const close = document.getElementById("side-close");
   if (close) {
@@ -41,18 +41,18 @@ if (V().on) {
   sse("sessions", onBoardActivity, 135); // (Stage 3.8i)
   sse("open", onBoardActivity, 145);
   stores().list.subscribe(() => syncCount()); // (the rows it counts changed; was hook sessionRow 22 until Stage 8.5d)
-  entry("launcher", 72, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("rn.menu"), "activity", () => { V().leaveSettings?.(); openRunning(); }, { keywords: "running now at work busy stop scheduled schedules timeline" }));
-  entry("launcher", 85, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("sb.menu"), "sparkle", () => { V().leaveSettings?.(); openBoard(); }, { keys: "Alt B", keywords: "subagents board all sessions" }));
+  entry("launcher", 72, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("rn.menu"), "activity", () => { page.leaveSettings(); openRunning(); }, { keywords: "running now at work busy stop scheduled schedules timeline" }));
+  entry("launcher", 85, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("sb.menu"), "sparkle", () => { page.leaveSettings(); openBoard(); }, { keys: "Alt B", keywords: "subagents board all sessions" }));
   // the open session's menu, while it has subagents or is one
   entry("sessionMenu", 85, (menu: { item: (o: object) => void }, s: { id: string }) => {
-    const st = V().lastState?.();
-    menu.item({ act: "subagents-board", icon: "sparkle", label: "sb.menu", hidden: s.id !== V().currentSession?.() || !(L().subagentList(st).length || L().subagentParent(st)), run: () => openBoard() });
+    const st = stores().session.getState().state;
+    menu.item({ act: "subagents-board", icon: "sparkle", label: "sb.menu", hidden: s.id !== (stores().session.getState().sid || "") || !(L().subagentList(st).length || L().subagentParent(st)), run: () => openBoard() });
   });
   // Alt+B: opens the board on the subagents tab; on the sessions tab, that tab; on it, closes it; nothing behind another
   // modal or the picker
   addEventListener("keydown", (e) => {
     const app = document.getElementById("app");
-    if (!app || app.hidden || V().pickerOpen?.() || e.defaultPrevented) return;
+    if (!app || app.hidden || !!stores().ui.getState().picker || e.defaultPrevented) return;
     const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
     if (!L().boardShortcut(e, { mac, typing: L().isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
     const tab = runningTab();
@@ -60,7 +60,7 @@ if (V().on) {
     if (tab) { e.preventDefault(); showTab("subagents"); (document.getElementById("rn-tab-subagents") as HTMLElement | null)?.focus(); return; }
     if (app.inert) return;
     e.preventDefault();
-    V().leaveSettings?.();
+    page.leaveSettings();
     openBoard();
   });
   // a hidden browser tab asked nothing: shown again, the tab shown asks soon

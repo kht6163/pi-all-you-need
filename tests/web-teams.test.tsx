@@ -11,6 +11,7 @@
 // Run: bun test tests/web-teams.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent, render } = W;
@@ -20,23 +21,20 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 document.body.innerHTML = `<div id="app"><p id="notice" class="notice" hidden></p></div>`;
 const page = { log: [] as string[], posts: [] as string[], answers: {} as Record<string, unknown>, rows: [] as any[] };
 const App = g.PiaynLib.hookRegistry(["state", "deleteConfirm", "sessionRow"]);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
-    api: async (path: string, init?: RequestInit) => {
-      if (init && init.method === "POST") page.posts.push(`${path} ${init.body}`); else page.log.push(`GET ${path}`);
-      const a = page.answers[path];
-      if (a instanceof Error) throw a;
-      return a;
-    },
-    notice: (m: string | (() => string), kind?: string) => page.log.push(`notice ${kind} ${typeof m === "function" ? m() : m}`),
-    knownSessions: () => page.rows,
-    refreshSessions: async () => { page.log.push("refresh"); },
-    fullTime: () => "full", msgTime: () => "8:05",
+setPage({
+  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
+  api: async (path: string, init?: RequestInit) => {
+    if (init && init.method === "POST") page.posts.push(`${path} ${init.body}`); else page.log.push(`GET ${path}`);
+    const a = page.answers[path];
+    if (a instanceof Error) throw a;
+    return a;
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  notice: (m: string | (() => string), kind?: string) => page.log.push(`notice ${kind} ${typeof m === "function" ? m() : m}`),
+  knownSessions: () => page.rows,
+  refreshSessions: async () => { page.log.push("refresh"); },
+  fullTime: () => "full", msgTime: () => "8:05",
+});
+afterAll(() => { setPage(null); });
 
 const { pageStores } = await import("../web/core/stores.ts");
 await act(async () => { await import("../web/features/teams/index.ts"); });

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { appSource, cssSource, htmlSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -49,7 +50,7 @@ function fakeApi(answers: Record<string, unknown>) {
 }
 function host(spendOn: boolean | null = true) {
   const opened: string[] = [];
-  g.PiaynBridge = { legacy: { openSettings: (tab: string) => opened.push(tab) } };
+  setPage({ openSettings: (tab: string) => opened.push(tab) });
   S.usage.setState({ on: spendOn });
   return { on: () => S.usage.getState().on, opened };
 }
@@ -65,7 +66,7 @@ const key = (k: string) => document.querySelector(`[data-ssp-key="${k}"]`) as HT
 const checked = (k: string) => [...document.querySelectorAll(`[data-ssp-key^="${k}-"]`)].map((b) => `${(b as HTMLElement).dataset.v}:${b.getAttribute("aria-checked")}:${(b as HTMLElement).tabIndex}`);
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
 
-afterEach(() => { act(() => S.resetSpend()); delete g.PiaynBridge; document.body.replaceChildren(); });
+afterEach(() => { act(() => S.resetSpend()); setPage(null); document.body.replaceChildren(); });
 
 describe("Stage 8.2h: Settings > Spend (React)", () => {
   test("the pane: the lede, #ssp-body (loading) and #ssp-msg; nothing fetched before the tab shows", async () => {

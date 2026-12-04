@@ -9,6 +9,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores as sessionStores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act } = W;
@@ -16,11 +18,13 @@ const g = globalThis as any;
 const ROOT = join(import.meta.dir, "..");
 const src = (f: string) => readFileSync(join(ROOT, f), "utf8");
 
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: { currentSession: () => "7", closeOverlays: () => {} } };
+setPage({ closeOverlays: () => {} });
+// (Stage 8.8r) the open session (a path opens in its viewer): the session store's sid
+W.keep(() => sessionStores().session.setState({ sid: "7" }));
 // happy-dom loads no script, stylesheet or frame page (its loading is off) and logs that it did not: not this test's failure
 const realError = console.error;
 console.error = (...a: unknown[]) => { if (!/loading is disabled/.test(String((a[0] as Error)?.message ?? a[0]))) realError(...a); };
-afterAll(() => { delete g.PiaynBridge; delete g.katex; console.error = realError; });
+afterAll(() => { setPage(null); delete g.katex; console.error = realError; });
 
 const { fillMarkdown } = await import("../web/features/rich/markdown.ts");
 const { renderRich, renderTheme } = await import("../web/features/rich/render.ts");

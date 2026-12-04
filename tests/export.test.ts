@@ -163,7 +163,7 @@ describe("UI wiring (source checks)", () => {
   test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {
     // (Stage 8.6e) the answer and thinking are React (web/features/transcript/items.tsx; tests/web-items.test.tsx)
     const items = itemsSource();
-    for (const s of ['<div className="md" ref={md} />', "__text: item.text", '"ans-copy"', "(legacy().copyText as (s: string) => Promise<boolean>)(item.text || \"\")"]) expect(items).toContain(s);
+    for (const s of ['<div className="md" ref={md} />', "__text: item.text", '"ans-copy"', "page.copyText(item.text || \"\")"]) expect(items).toContain(s);
     for (const s of ["const open = choice ?? L().thinkingShown(item.open, foldActivity());", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(items).toContain(s);
     // (Stage 8.6d) a thinking item's open (thinkingOpen), stick and Jump to latest: web/features/transcript
     // (tests/web-transcript.test.tsx "live rows", "following the end")

@@ -6,6 +6,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores as storesNow } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -29,22 +31,30 @@ const coded = (code: string, params?: Record<string, unknown>) => Object.assign(
 const regs: string[] = [];
 const fns: Record<string, (...a: any[]) => any> = {};
 const ui: { confirms: any[]; answer: boolean; did: string[]; projects: any[]; current: string; pid: string; picker: boolean; overlay: any } = { confirms: [], answer: true, did: [], projects: [], current: "", pid: "", picker: false, overlay: null };
+// (Stage 8.8r) the open session, the project list and the folder picker are the stores' (session sid, list projects,
+// ui picker): ui's fields write them, W.keep puts them back after each test's fresh stores
+const uiOwn = { current: ui.current, projects: ui.projects, picker: ui.picker };
+Object.defineProperties(ui, {
+  current: { get: () => uiOwn.current, set: (sid: string) => { uiOwn.current = sid; storesNow().session.setState({ sid }); } },
+  projects: { get: () => uiOwn.projects, set: (projects: any[]) => { uiOwn.projects = projects; storesNow().list.setState({ projects }); } },
+  picker: { get: () => uiOwn.picker, set: (picker: boolean) => { uiOwn.picker = picker; storesNow().ui.setState({ picker }); } },
+});
+W.keep(() => { storesNow().session.setState({ sid: uiOwn.current }); storesNow().list.setState({ projects: uiOwn.projects }); storesNow().ui.setState({ picker: uiOwn.picker }); });
 const sched = document.createElement("button");
 sched.id = "sched-chip";
 document.body.append(sched);
-(globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+setPage({
   on: (h: string, fn: any, o: number) => { regs.push(`on ${h} ${o}`); fns[`${h} ${o}`] = fn; },
   onSse: (e: string, fn: any, o: { stream: string; order: number }) => { regs.push(`sse ${e} ${o.order} ${o.stream}`); fns[`sse ${e}`] = fn; },
   overlay: (name: string, o: any) => { ui.overlay = { name, closeOn: o.closeOn }; fns.overlayClose = o.close; },
   backStack: { open: (k: string) => ui.did.push(`layer+${k}`), close: async (k: string) => { ui.did.push(`layer-${k}`); }, has: () => false },
   syncInert: () => {}, focusBack: () => {},
   confirmDanger: async (o: any) => { ui.confirms.push({ title: o.title(), body: o.body(), ok: o.ok() }); return ui.answer; },
-  openSettings: (tab: string) => ui.did.push(`settings:${tab}`), openExtension: (id: string) => ui.did.push(`ext:${id}`),
-  projects: () => ui.projects, projectById: (id: string) => ui.projects.find((p) => p.id === id),
-  currentSession: () => ui.current, currentProjectId: () => ui.pid,
-  extEventBody: (ev: any) => JSON.parse(ev.data), extSwitches: async () => calls.push({ path: "/api/extensions", method: "GET", body: undefined }) && answer("/api/extensions"),
-  pickerOpen: () => ui.picker, reloadProjects: () => ui.did.push("projects again"),
-} };
+  openSettings: (tab: string) => ui.did.push(`settings:${tab}`),
+  projectById: (id: string) => ui.projects.find((p) => p.id === id),
+  currentProjectId: () => ui.pid,
+  reloadProjects: () => ui.did.push("projects again"),
+});
 await import("../web/features/ssh/index.ts");
 const { default: SshPane } = await import("../web/features/ssh/SshPane.tsx");
 const M = { ...(await import("../web/features/ssh/model.ts")), ...(await import("../web/features/ssh/edits.ts")) }; // (Stage 8.8d: the tab's changes are edits.ts)
@@ -129,7 +139,7 @@ describe("Stage 8.2f: SSH (React)", () => {
     await act(() => M.loadSsh());
     expect([q("#ssh-off")!.hidden, q<HTMLButtonElement>("#ssh-add-btn")!.disabled]).toEqual([false, true]);
     fireEvent.click(q("#ssh-off .link-btn")!);
-    expect(ui.did.at(-1)).toBe("ext:ssh");
+    expect(ui.did.at(-1)).toBe("settings:extensions"); // (web/features/extensions openExtension: the Extensions tab, its card wanted)
   });
 
   test("add: the aliases offered, a bad destination sends nothing, then resolve, the summary in the confirm, saved with its hash (ssh_stale: once more); a field refusal; No sends nothing", async () => {

@@ -8,6 +8,9 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores } from "../web/core/store.ts";
+import { pageCommands } from "../web/core/commands.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
@@ -23,32 +26,32 @@ const page = {
   hooks: [] as [string, number][],
   fns: new Map<string, (...a: any[]) => any>(),
   overlays: [] as [string, Record<string, number>][],
-  commands: new Map<string, (arg: unknown, sid: string) => unknown>(),
   layers: [] as [string, () => void][],
   notices: [] as string[],
   log: [] as unknown[][],
-  current: "5",
-  state: null as any,
+  // (Stage 8.8r) the open session and its state are the session store's (sid, state); the stores are fresh after
+  // each test: W.keep puts the sid back
+  sid: "5",
+  get current() { return this.sid; },
+  set current(sid: string) { this.sid = sid; stores().session.setState({ sid }); },
+  get state(): any { return stores().session.getState().state; },
+  set state(state: any) { stores().session.setState({ state }); },
 };
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
-    overlay: (name: string, o: { closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn]),
-    command: (name: string, run: any) => page.commands.set(name, run),
-    backStack: { open: (k: string, c: () => void) => { page.layers.push([k, c]); }, close: async (k: string) => { page.layers = page.layers.filter(([x]) => x !== k); }, has: () => false },
-    sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
-    focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); n?.focus(); return true; },
-    syncInert: () => {},
-    currentSession: () => page.current,
-    lastState: () => page.state,
-    setLastSchedules: (items: unknown[]) => { page.state = { ...page.state, schedules: items }; },
-    notice: (msg: () => string, kind: string) => page.notices.push(`${kind}:${msg()}`),
-    sessionName: (id: string) => `Session ${id}`,
-    leaveSettings: () => page.log.push(["leaveSettings"]),
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+W.keep(() => stores().session.setState({ sid: page.sid }));
+/** The page's slash command runners (web/core/commands.ts): /schedule registers there. */
+const commands = () => pageCommands();
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
+  overlay: (name: string, o: { closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn]),
+  backStack: { open: (k: string, c: () => void) => { page.layers.push([k, c]); }, close: async (k: string) => { page.layers = page.layers.filter(([x]) => x !== k); }, has: () => false },
+  sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); n?.focus(); return true; },
+  syncInert: () => {},
+  notice: (msg: () => string, kind: string) => page.notices.push(`${kind}:${msg()}`),
+  sessionName: (id: string) => `Session ${id}`,
+  leaveSettings: () => page.log.push(["leaveSettings"]),
+});
+afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/schedules/index.ts"); });
 const store = await import("../web/features/schedules/store.ts");
 const B = await import("../web/core/bridge.ts");
@@ -82,7 +85,7 @@ describe("scheduled messages (React)", () => {
   test("registered: hooks state 150, sessionOpen 190, sessionClose 150, the session menu 110, the launcher 113; /schedule; the overlay's occasions; given to the page by name", () => {
     expect(page.hooks).toEqual([["state", 150], ["sessionOpen", 190], ["sessionClose", 150], ["sessionMenu", 110], ["launcher", 113]]);
     expect(page.overlays).toEqual([["schedules", { login: 73, hashchange: 33, "open:overlay": 23, "open:launcher": 33, "open:settings": 33, settings: 33 }]]);
-    expect([...page.commands.keys()]).toEqual(["schedule"]);
+    expect(commands().commandNames()).toEqual(["schedule"]);
     const P = B.install().provided;
     expect([typeof P.openSchedules, typeof P.noteServerClock]).toEqual(["function", "function"]);
     const box = $("sched-sheet");
@@ -131,11 +134,11 @@ describe("scheduled messages (React)", () => {
     page.fns.get("launcher")!({ act: (...a: any[]) => acts.push(a) });
     expect(acts).toEqual([]);
     page.current = "5";
-    await act(async () => { await page.commands.get("schedule")!("  ", "5"); });
+    await act(async () => { await commands().commandRun("schedule")!("  ", "5"); });
     expect(sch.getState().open).toBe(true);
     close();
     page.notices.length = 0;
-    await act(async () => { await page.commands.get("schedule")!("in 30m check", "5"); });
+    await act(async () => { await commands().commandRun("schedule")!("in 30m check", "5"); });
     expect(got.at(-1)).toMatchObject({ path: "/api/sessions/5/schedules", method: "POST", body: { when: "in 30m check", zone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
     expect([page.notices.length, page.notices[0]!.startsWith("info:"), page.state.schedules.map((s: any) => s.id)]).toEqual([1, true, ["4"]]);
   });

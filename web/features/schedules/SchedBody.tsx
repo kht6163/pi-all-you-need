@@ -9,7 +9,7 @@
 // when it changed. Server strings go in as text only.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
@@ -17,8 +17,6 @@ import { Icon, UiCheck } from "../../ui/controls.tsx";
 import { browserZone, closeSchedules, errText, focus, lang, lib, postSchedule, sch, schEditEnd, serverNow, takeSchedules, type Draft, type Edit, type Sched } from "./store.ts";
 
 const SCHED_MAX = 4100; // schedules.ts MAX_SCHEDULE_TEXT, plus the time in front (quick add)
-type Lent = { notice?: (msg: () => string, kind?: string) => void; sessionName?: (id: string) => string };
-const L = () => legacy() as Lent;
 const setEdit = (p: Partial<Edit>) => { const e = sch.getState().edit; if (e) sch.setState({ edit: { ...e, ...p } }); };
 const setDraft = (p: Partial<Draft>) => { const e = sch.getState().edit; if (e) sch.setState({ edit: { ...e, draft: { ...e.draft, ...p } } }); };
 const say = (fn: (() => string) | null) => sch.setState({ msg: fn });
@@ -42,7 +40,7 @@ async function pause(id: string, paused: boolean): Promise<void> {
     takeSchedules(sid, r.schedules);
     // (D268) a one-time message whose time passed while paused goes out at once
     const past = !paused && r.schedule && !r.schedule.every && r.schedule.next <= serverNow();
-    L().notice?.(() => tr(paused ? "sched.pausedNote" : past ? "sched.resumedNow" : "sched.resumedNote"), "info");
+    page.notice(() => tr(paused ? "sched.pausedNote" : past ? "sched.resumedNow" : "sched.resumedNote"), "info");
   } catch (err) { if (sch.getState().open) say(() => errText(err)); }
 }
 const tr = (k: string, p?: Record<string, unknown>) => (globalThis as any).PiaynI18n.t(k, p);
@@ -89,7 +87,7 @@ async function save(): Promise<void> {
       : await api(`/api/sessions/${sid}/schedules`, { method: "POST", body: JSON.stringify(body) })) as { schedules?: unknown; schedule?: Sched };
     if (sch.getState().edit && sch.getState().edit!.id === e.id) sch.setState({ edit: null });
     takeSchedules(sid, r.schedules);
-    L().notice?.(() => tr(e.id ? "sched.saved" : "sched.created"), "info");
+    page.notice(() => tr(e.id ? "sched.saved" : "sched.created"), "info");
     if (sch.getState().open && sch.getState().sid === sid) focus.next = r.schedule ? `#sch-list [data-sch-edit="${CSS.escape(String(r.schedule.id))}"]` : "#sch-new";
     sch.setState({});
   } catch (err) {
@@ -109,7 +107,7 @@ async function del(): Promise<void> {
     const r = (await api(`/api/sessions/${sid}/schedules/${encodeURIComponent(e.id)}`, { method: "DELETE" })) as { schedules?: unknown };
     if (sch.getState().edit && sch.getState().edit!.id === e.id) sch.setState({ edit: null });
     takeSchedules(sid, r.schedules);
-    L().notice?.(() => tr("sched.cancelled"), "info");
+    page.notice(() => tr("sched.cancelled"), "info");
     focus.next = "#sch-new";
     sch.setState({});
   } catch (err) {
@@ -306,7 +304,7 @@ export default function SchedBody() {
   return (
     <>
       <div className="sch-head">
-        <h2 id="sch-title" className="cf-title sch-title"><Icon name="clock" /><span className="sch-title-text">{t("sched.title", { title: L().sessionName?.(s.sid) ?? `#${s.sid}` })}</span></h2>
+        <h2 id="sch-title" className="cf-title sch-title"><Icon name="clock" /><span className="sch-title-text">{t("sched.title", { title: page.sessionName(s.sid) ?? `#${s.sid}` })}</span></h2>
         <button id="sch-close" className="icon-btn sch-close" type="button" aria-label={t("sched.close")} title={t("sched.close")} onClick={() => closeSchedules(true)}><Icon name="x" /></button>
       </div>
       <p id="sch-lead" className="sch-lead">{t("sched.lead")}</p>

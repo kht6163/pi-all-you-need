@@ -7,6 +7,8 @@
 // Run: bun test tests/web-viewer.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
@@ -37,31 +39,30 @@ host.id = "viewer";
 host.className = "confirm viewer";
 host.hidden = true;
 document.body.append(changes, host);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: () => {},
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    backStack: {
-      open: (key: string, close: () => void) => { page.layers.push([key, close]); },
-      close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
-      has: (key: string) => page.layers.some(([k]) => k === key),
-    },
-    closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
-    currentSession: () => page.current,
-    focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
-    syncInert: () => page.log.push(["syncInert"]),
-    emit: (name: string, v: unknown, head: unknown) => page.emits.push([name, v, head]),
-    copyText: async (s: string) => { page.copied.push(s); return true; },
-    notice: (m: () => string) => page.notices.push(m()),
+setPage({
+  on: () => {},
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  backStack: {
+    open: (key: string, close: () => void) => { page.layers.push([key, close]); },
+    close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
+    has: (key: string) => page.layers.some(([k]) => k === key),
   },
-};
+  closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
+  currentSession: () => page.current,
+  focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
+  syncInert: () => page.log.push(["syncInert"]),
+  emit: (name: string, v: unknown, head: unknown) => page.emits.push([name, v, head]),
+  copyText: async (s: string) => { page.copied.push(s); return true; },
+  notice: (m: () => string) => page.notices.push(m()),
+});
+// (Stage 8.8r) the open session the viewer reads: the session store's sid
+W.keep(() => stores().session.setState({ sid: page.current }));
 const realFetch = g.fetch;
 // happy-dom loads no frame page (its iframe loading is off) and logs that it did not: not this test's failure
 const realError = console.error;
 console.error = (...a: unknown[]) => { if (!/Iframe page loading is disabled/.test(String((a[0] as Error)?.message ?? a[0]))) realError(...a); };
 g.katex = { render: (tex: string, out: Element) => { const s = document.createElement("span"); s.className = "k"; s.textContent = tex; out.append(s); } };
-afterAll(() => { delete g.PiaynBridge; delete g.katex; g.fetch = realFetch; console.error = realError; });
+afterAll(() => { setPage(null); delete g.katex; g.fetch = realFetch; console.error = realError; });
 
 await act(async () => { await import("../web/features/viewer/index.ts"); });
 const store = await import("../web/features/viewer/store.ts");

@@ -7,7 +7,8 @@
 // store's `earlier` (a new object on each change); Transcript.tsx draws them.
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { earlierInitial, stores, type EarlierState } from "../../core/store.ts";
 import { landLog, syncJump } from "./scroll.ts";
@@ -63,7 +64,7 @@ export async function loadEarlier(): Promise<void> {
     });
     keepMark(l, mark);
   } catch (err) {
-    if (S().sid === sid) legacy().notice?.(() => t("log.loadEarlierFailed", { error: errText(err) }));
+    if (S().sid === sid) page.notice(() => t("log.loadEarlierFailed", { error: errText(err) }));
   } finally {
     if (S().earlier.sid === sid && S().earlier.loading) patchNow({ loading: false });
   }

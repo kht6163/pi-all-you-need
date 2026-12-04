@@ -5,7 +5,9 @@
 // starts an idle host's master in the background, quietly (no login question; a failure waits for the first request,
 // which shows it as before) and answers at once. At most once a minute per host from a tab; nothing is shown either way.
 import { hook, provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { api } from "../../core/api.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { chooserStore } from "../../core/menus.ts";
 
 /** How long a tab leaves a host it asked about alone (the server's own checks decide the rest). */
@@ -13,8 +15,6 @@ export const SSH_WARM_EVERY_MS = 60_000;
 /** host id -> when this tab last asked */
 export const sshWarmedAt = new Map<string, number>();
 type Project = { id: string; available?: boolean; host?: { id?: unknown } };
-type Lent = { api?: (p: string, init?: RequestInit) => Promise<unknown>; currentSession?: () => string; currentProjectId?: () => string; projectById?: (id: string) => Project | undefined };
-const L = () => legacy() as Lent;
 
 /** A project's SSH host id (rows of remote projects carry host {id, name}), else undefined. */
 export const sshHostOf = (p: Project | undefined): string | undefined => (p && p.host && typeof p.host.id === "string" ? p.host.id : undefined);
@@ -24,14 +24,15 @@ export function sshWarm(ids: (string | undefined)[], now = Date.now()): void {
   const want = [...new Set(ids)].filter((id): id is string => typeof id === "string" && !(now - (sshWarmedAt.get(id) || 0) < SSH_WARM_EVERY_MS)).slice(0, 16);
   if (!want.length) return;
   for (const id of want) sshWarmedAt.set(id, now);
-  L().api?.("/api/ssh/warm", { method: "POST", body: JSON.stringify({ hosts: want }) }).catch(() => {});
+  api("/api/ssh/warm", { method: "POST", body: JSON.stringify({ hosts: want }) }).catch(() => {});
 }
 
 /** A session of an SSH project opened: its host. */
 export function sshWarmSession(id: string): void {
-  if (id !== L().currentSession?.()) return;
-  const pid = L().currentProjectId?.();
-  const h = sshHostOf(pid ? L().projectById?.(pid) : undefined);
+  const cur = stores().session.getState().sid || "";
+  if (id !== cur) return;
+  const pid: string | undefined = cur ? page.currentProjectId() : "";
+  const h = sshHostOf(pid ? (page.projectById(pid) as Project | undefined) : undefined);
   if (h) sshWarm([h]);
 }
 
@@ -45,4 +46,4 @@ chooserStore.subscribe((s) => {
 });
 // (window.__piayn.sshWarmSession / sshWarmedAt: the e2e)
 provide("sshWarm", { session: sshWarmSession, warmedAt: sshWarmedAt });
-if (legacy().on) hook("sessionOpen", 13, sshWarmSession);
+if (page.has("on")) hook("sessionOpen", 13, sshWarmSession);

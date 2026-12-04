@@ -14,7 +14,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "rea
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { pageTopbarOf } from "../../core/topbar.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openBranchPicker } from "../branch/store.ts";
 import { showProject } from "./actions.ts";
@@ -45,7 +45,7 @@ export function TitleButton(): ReactNode {
     was.current = editing;
   }, [editing]);
   return (
-    <button ref={ref} id="title-btn" className="title-btn" type="button" title={t("menu.rename")} disabled={!can} hidden={editing} onClick={() => (legacy() as any).editTitle?.()}>
+    <button ref={ref} id="title-btn" className="title-btn" type="button" title={t("menu.rename")} disabled={!can} hidden={editing} onClick={() => page.editTitle()}>
       <span id="title" title={tip || undefined}>{title === null ? t("session.new") : title}</span>
     </button>
   );

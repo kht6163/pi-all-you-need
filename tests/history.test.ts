@@ -248,7 +248,7 @@ describe("UI wiring (source checks)", () => {
     expect(fnBody(early, "keepMark")).toContain("landLog((x) => {");
     expect(hookFns(app, "sessionOpen")).toContain("resetEarlier");
     expect(app).toContain('$("log").addEventListener("click"');
-    expect(itemsSource()).toContain("const r = await (legacy().api as (p: string) => Promise<any>)(`/api/sessions/${at}/entry/${id}`);"); // (Stage 8.6e: the tool card's full output, React)
+    expect(itemsSource()).toContain("const r: any = await api(`/api/sessions/${at}/entry/${id}`);"); // (Stage 8.6e: the tool card's full output, React)
     // the gap refill keeps the reading position too (or the end when following)
     expect(early).toMatch(/async function fillEarlierGap[^]*?if \(S\(\)\.stick\) l\.scrollTop = l\.scrollHeight; else keepMark\(l, mark!\);\n  syncJump\(\);/);
     expect(itemsSource()).toContain('<div className="call-cut">{t("tool.callCut")}</div>');

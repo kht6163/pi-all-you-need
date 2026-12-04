@@ -4,7 +4,7 @@
 // import openViewer), viewerClose, viewerNow (web/features/design's Open in Design reads the open file). The login
 // form and a hash change close it (overlay "viewer", the orders app.js had).
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { closeViewer, openViewer, viewer, viewerNow } from "./store.ts";
 import { ViewerHost } from "./ViewerHost.tsx";
 
@@ -16,4 +16,4 @@ provide("viewer", viewer);
 
 const host = typeof document !== "undefined" ? document.getElementById("viewer") : null;
 if (host) mount(host, "viewer", { host });
-if (legacy().on) overlay("viewer", () => closeViewer(), { login: 60, hashchange: 20 });
+if (page.has("on")) overlay("viewer", () => closeViewer(), { login: 60, hashchange: 20 });

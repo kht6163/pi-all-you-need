@@ -4,7 +4,8 @@
 // ./QuoteBox.tsx and PiP's panel draw from `qr`.
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 
@@ -104,7 +105,7 @@ export function qrTake(): void {
   const sid = current(), sel = qr.getState().sel;
   if (!sid || !sel) return;
   const r = lib().addQuote(qrGet(sid), sel);
-  if (r.why === "full") (legacy().notice as ((m: () => string, k?: string) => void) | undefined)?.(() => t("quote.full", { n: lib().QUOTES_MAX }), "info");
+  if (r.why === "full") page.notice(() => t("quote.full", { n: lib().QUOTES_MAX }), "info");
   else if (!r.why) qrSet(sid, r.list);
   qrLetGo();
   if (!coarse()) composerBox()?.focus();
@@ -136,7 +137,7 @@ export function qrCompose(x: Compose): void {
 export function qrSubmit({ value, full }: { value: string; full?: string }): boolean {
   const sid = current();
   if (!sid || !qrGet(sid).length || !lib().quoteBlocks(full ?? value)) return false;
-  (legacy().notice as ((m: () => string, k?: string) => void) | undefined)?.(() => t("quote.noCommand"), "info");
+  page.notice(() => t("quote.noCommand"), "info");
   return true;
 }
 /** A user message that starts with quote lines (hook userCard 19): each passage a quote block over the words (text only). */

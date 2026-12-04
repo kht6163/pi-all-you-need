@@ -4,7 +4,8 @@
 import { useRef, useSyncExternalStore, type ReactNode, type SyntheticEvent } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t, useLocale } from "../../core/i18n.ts";
 import { Slot } from "../../core/slots.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -54,7 +55,7 @@ async function runContinue(): Promise<void> {
     await api(`/api/sessions/${encodeURIComponent(id)}/continue`, { method: "POST", body: JSON.stringify({ requestId: `continue:${crypto.randomUUID()}` }) });
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(e) && stores().session.getState().sid === id) legacy().notice?.(() => t("runfail.failed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    if (!loggedOut(e) && stores().session.getState().sid === id) page.notice(() => t("runfail.failed", { error: L().requestErrorText(e.code, e.message, e.params) }));
   } finally {
     if (rfStore.getState().busy === id) rfStore.setState({ busy: "" });
   }

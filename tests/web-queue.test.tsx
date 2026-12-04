@@ -7,19 +7,17 @@
 // tests/e2e.d/queue-modes.ts, tests/e2e.d/held.ts. Run: bun test tests/web-queue.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, fireEvent, render } = W;
 const g = globalThis as any;
 const rec = { notices: [] as string[], modes: [] as string[], put: [] as unknown[][] };
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
-    setBusyMode: (m: string) => rec.modes.push(m), putInComposer: (sid: string, o: unknown) => rec.put.push([sid, o]),
-    handlers: () => [],
-  },
-};
+setPage({
+  notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
+  setBusyMode: (m: string) => rec.modes.push(m), putInComposer: (sid: string, o: unknown) => rec.put.push([sid, o]),
+  handlers: () => [],
+});
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
 const B = await import("../web/core/bridge.ts");

@@ -7,9 +7,11 @@
 // its progress line (5.2c: turn, what it does, its time ticking); a row's link previews its session, its ⋯ is its
 // session menu (in the sheet: the sheet closes and the menu opens at the line). ↑ ↓ move between the rows' links.
 import { useLayoutEffect, type KeyboardEvent, type MouseEvent } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { teamResume } from "../teams/Team.tsx";
 import { useT } from "../../core/i18n.ts";
-import { useStore } from "../../core/store.ts";
+import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openBoard } from "../running/store.ts";
@@ -17,7 +19,7 @@ import { wf, wfListGroups } from "../workflows/store.ts";
 import { Badge, ModelChip, MoreButton, ReadOnlyChip } from "./Cards.tsx";
 import { saFold, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
 
-const V = () => legacy() as any;
+const cur = (): string => stores().session.getState().sid || "";
 const L = () => pageLib();
 
 /** A working one's time since its run started, each second (this browser's clock). */
@@ -48,8 +50,8 @@ function Row({ s, inRun, progress }: { s: Child; inRun: boolean; progress: any }
   );
   // a row's ⋯ in a phone's sheet: the sheet closes (quietly) and the menu opens at the line
   const open = (e: MouseEvent<HTMLButtonElement>, row: object) => {
-    if (sheetStore.getState().open) { saSheetClose(false); V().openMenu?.(row, document.getElementById("lp-line")); }
-    else V().openMenu?.(row, e.currentTarget);
+    if (sheetStore.getState().open) { saSheetClose(false); page.openMenu(row, document.getElementById("lp-line")); }
+    else page.openMenu(row, e.currentTarget);
   };
   return (
     <li className="sa-row" data-status={s.status} data-kind={team ? "team" : undefined}>
@@ -105,7 +107,7 @@ export function Body() {
           <li className="sa-group tm-group">
             <span>{t("team.group")}</span>
             {relay ? <span className="tm-relay-count" data-paused={relay.paused ? "true" : undefined}>{t("team.relay", { sent: relay.sent, max: relay.max })}</span> : null}
-            {relay && relay.paused ? <button className="btn btn-outline btn-sm tm-resume tm-resume-list" type="button" title={t("team.resumeTitle")} onClick={(e) => V().teamResume?.(e.currentTarget)}>{t("team.resume")}</button> : null}
+            {relay && relay.paused ? <button className="btn btn-outline btn-sm tm-resume tm-resume-list" type="button" title={t("team.resumeTitle")} onClick={(e) => void teamResume(e.currentTarget)}>{t("team.resume")}</button> : null}
           </li>
         ) : null}
         {team.map(row)}
@@ -125,7 +127,7 @@ export function Panel({ host }: { host: HTMLElement }) {
   const children = useStore(saStore, (s) => s.children);
   useStore(saStore, (s) => s.fold);
   const sheet = useStore(sheetStore, (s) => s.open);
-  const n = V().currentSession?.() ? L().subagentCounts(children) : null;
+  const n = cur() ? L().subagentCounts(children) : null;
   const key = saTitleKey(children), team = key !== "sa.list";
   useLayoutEffect(() => {
     host.hidden = !n;
@@ -151,7 +153,7 @@ export function Line({ host }: { host: HTMLButtonElement }) {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
   const open = useStore(sheetStore, (s) => s.open);
-  const n = V().currentSession?.() ? L().subagentCounts(children) : null;
+  const n = cur() ? L().subagentCounts(children) : null;
   const key = saTitleKey(children), team = key !== "sa.list";
   const words = !n ? "" : n.working ? t("sa.chipWorking", { working: n.working, count: n.count }) : t(key === "sa.list" ? "sa.chip" : key === "team.list" ? "team.chip" : "team.chipLinked", { count: n.count });
   const counts = L().subagentGroupText(L().subagentGroupCounts(children)) || words;

@@ -4,7 +4,9 @@
 // Markdown file) and keeps the first opener. `seq` numbers the openings: an answer for an older one is dropped.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 
 /** src/view.ts FileView, as the viewer reads it. */
@@ -39,15 +41,14 @@ export type ViewerState = {
 
 export const viewer = createStore<ViewerState>(() => ({ open: false, seq: 0, sid: "", path: "", line: 0, view: null, error: null, source: false, opener: null, focus: "close" }));
 
-type Lent = { currentSession?: () => string; closeOverlays?: (o: string) => void };
 
 /** Opens `path` of the open session (none: nothing); `line` > 1: the text scrolled to it. */
 export function openViewer(path: string, line = 0): void {
-  const sid = (legacy() as Lent).currentSession?.() ?? "";
+  const sid = stores().session.getState().sid ?? "";
   if (!sid || !path) return;
   const was = viewer.getState();
   const a = document.activeElement;
-  (legacy() as Lent).closeOverlays?.("open:overlay");
+  page.closeOverlays("open:overlay");
   const opener = was.open ? was.opener : a && a !== document.body ? a : null;
   const seq = was.seq + 1;
   viewer.setState({ open: true, seq, sid, path, line, view: null, error: null, source: false, opener, focus: was.open ? "body" : "close" });

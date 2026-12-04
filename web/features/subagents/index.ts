@@ -10,7 +10,9 @@
 import { createElement } from "react";
 import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -23,7 +25,7 @@ import {
   saSyncParent, saTeam, saTitleKey, saUnfolded, setSaChildren, syncSubagents,
 } from "./store.ts";
 
-const V = () => legacy() as any;
+const cur = (): string => stores().session.getState().sid || "";
 const L = () => pageLib();
 
 // (Stage 8.8g3, D432: lazy parts) the chat's cards and the parent line in their chunk (Cards.tsx), the area's in its
@@ -49,7 +51,7 @@ provide("subagents", {
   openSubagents, saFolded, lpRoomy, saGroupCards, saSyncCards, saSyncParent, saUnfolded,
 });
 
-if (V().on) {
+if (page.has("on")) {
   // a child's line under the header, after #forked (a sibling of #col: .forked:not([hidden]) ~ .col)
   const forked = document.getElementById("forked");
   if (forked) {
@@ -91,13 +93,13 @@ if (V().on) {
   onClose(159, saClear);
   // a delete confirmation (Stage 3.4w, D113): the open session's subagents are deleted with it (from the state, no fetch)
   hook("deleteConfirm", 22, (s: { id: string }, add: (f: () => [string, string]) => void) => {
-    const n = s.id === V().currentSession?.() ? L().subagentCounts(saChildren().filter((c) => !saTeam(c))) : null;
+    const n = s.id === cur() ? L().subagentCounts(saChildren().filter((c) => !saTeam(c))) : null;
     if (n) add(() => ["cf-warn", t("sa.deleteChildren", { count: n.count })]);
   });
   // (the entries name what the list holds: subagents, a team, or both, Stage 3.3g)
   const menuText = () => t(saTitleKey() === "sa.list" ? "sa.menu" : saTitleKey());
   const menuIcon = () => saIcon(saTitleKey() !== "sa.list");
   entry("launcher", 69, (Lr: { act: (label: string, icon: string, run: () => void) => void }) => { if (hasSubagents()) Lr.act(menuText(), menuIcon(), () => openSubagents()); });
-  entry("sessionMenu", 69, (menu: { item: (o: object) => void }, s: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: s.id !== V().currentSession?.() || !hasSubagents(), run: () => openSubagents() }));
-  entry("headMenu", 19, (menu: { item: (o: object) => void }, p: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: !hasSubagents() || V().currentProjectId?.() !== p.id, run: () => openSubagents() }));
+  entry("sessionMenu", 69, (menu: { item: (o: object) => void }, s: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: s.id !== cur() || !hasSubagents(), run: () => openSubagents() }));
+  entry("headMenu", 19, (menu: { item: (o: object) => void }, p: { id: string }) => menu.item({ act: "subagents", icon: menuIcon(), text: menuText(), hidden: !hasSubagents() || (cur() ? page.currentProjectId() : "") !== p.id, run: () => openSubagents() }));
 }

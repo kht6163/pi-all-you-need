@@ -6,12 +6,12 @@
 // before the shell's 60). The transcript shows a message that starts with quote lines as quote blocks (hook userCard
 // 19, text only). The composer is app.js's until 8.7 C1: its hooks stay vanilla hub hooks, the box's focus is #text's.
 import { hook, mountComponentNow } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onForget, onOpen } from "../../core/lifecycle.ts";
 import { QuoteBox } from "./QuoteBox.tsx";
 import { qr, qrCompose, qrForget, qrLook, qrStorage, qrSubmit, qrUserCard } from "./store.ts";
 
-if (legacy().on) {
+if (page.has("on")) {
   const form = typeof document !== "undefined" ? document.getElementById("form") : null;
   if (form) {
     const box = document.createElement("div");

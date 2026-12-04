@@ -12,12 +12,13 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib, type ApiError } from "../../core/globals.ts";
+import { pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { peekOpen } from "../peek/store.ts";
 
-const V = () => legacy() as any;
 const L = () => pageLib();
 const errText = (e: unknown) => { const x = e as ApiError; return L().requestErrorText(x.code || "", x.message, x.params); };
 
@@ -87,14 +88,14 @@ export function focusSoon(to: string): void { rset((s) => ({ focus: { seq: s.foc
  */
 export function openRunning(tab: Tab = "sessions"): void {
   if (rs().open) { showTab(tab); return; }
-  const opener = V().sheetOpener?.() ?? null;
+  const opener = page.sheetOpener() ?? null;
   const kept = rnKept && rnKept.value;
   rp = { timer: 0, due: 0, asked: 0, inflight: 0, again: false };
   flushSync(() => {
     rset({ open: true, opener, refocus: false, tab: "", away: false, view: kept ? kept.view : null, offset: kept ? kept.offset : 0, fresh: false, error: "", msg: "", lit: "", stopping: [] });
     showTab(tab);
     // (a phone's keyboard comes up only when asked for: the subagents tab's search takes the focus on a wide screen)
-    focusSoon(rs().tab === "subagents" && (V().desktop?.() ?? true) ? '#sb-board [data-ui-key="sb-q"]' : "#rn-close");
+    focusSoon(rs().tab === "subagents" && (page.desktop() ?? true) ? '#sb-board [data-ui-key="sb-q"]' : "#rn-close");
   });
   if (rs().tab === "sessions") void loadRunning();
 }
@@ -181,7 +182,7 @@ export function syncCount(now = false): void {
   countQueued = true;
   const run = () => {
     countQueued = false;
-    const shown = ((V().knownSessions?.() ?? []) as any[]).filter((s) => s && !s.archived);
+    const shown = ((page.knownSessions() ?? []) as any[]).filter((s) => s && !s.archived);
     const count = new Set(shown.filter((s) => s.busy || s.linkedBusy).map((s) => s.id)).size;
     const needs = new Set(shown.flatMap((s) => (Array.isArray(s.failedAgents) ? s.failedAgents.map((a: string) => `${s.id}:${a}`) : []))).size;
     if (rs().count !== count || rs().needs !== needs) rset({ count, needs });
@@ -314,7 +315,7 @@ export function sbUnfold(id: string): void { sset((s) => ({ unfolded: s.unfolded
 
 /** Open a subagent (a square's second click, Enter): its preview over the board (the open session: the board closes). */
 export function sbGo(id: string): void {
-  if (id === V().currentSession?.()) { closeRunning(false); return; }
+  if (id === (stores().session.getState().sid || "")) { closeRunning(false); return; }
   let a: any = null;
   for (const r of sbRows()) a = a || r.agents.find((x: { id: string }) => x.id === id) || null;
   peekOpen(id, { label: a ? a.name : "", kind: a && a.workflow ? "workflow" : "subagent", opener: document.activeElement });

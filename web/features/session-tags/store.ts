@@ -5,12 +5,13 @@
 // (app.d/ctx-dialog.js openCtxDialog: no overlay of its own), a new session's tags while the filter is on.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 
 const L = () => pageLib();
-const V = () => legacy() as any;
 const tagStore = (): Storage | null => { try { return sessionStorage; } catch { return null; } };
 
 export type TagsState = { on: boolean | null; filter: string[]; stripOpen: boolean };
@@ -34,7 +35,7 @@ export function tagKeep(): ((s: unknown) => boolean) | undefined {
 export function setFilter(next: string[]): void {
   tags.setState((s) => ({ filter: next, stripOpen: next.length ? true : s.stripOpen }));
   L().writeTagFilter(tagStore(), next);
-  V().renderSessions?.();
+  page.renderSessions();
 }
 export const toggleStrip = () => tags.setState((s) => ({ stripOpen: !s.stripOpen }));
 
@@ -42,7 +43,7 @@ export const toggleStrip = () => tags.setState((s) => ({ stripOpen: !s.stripOpen
 export function takeTags(id: string, list: string[]): void {
   let hit = false;
   for (const s of pageList().knownSessions() as any[]) if (s.id === id) { hit = true; if (list.length) s.tags = [...list]; else delete s.tags; }
-  if (hit) { pageList().touch(); V().renderSessions?.(); }
+  if (hit) { pageList().touch(); page.renderSessions(); }
 }
 /** Sets session `id`'s tags to `list` (the whole list); its rows follow. Throws the request's error. */
 export async function postTags(id: string, list: string[]): Promise<unknown> {
@@ -61,13 +62,13 @@ function editRow(o: { tags: string[] }, tg: string): HTMLElement {
   x.type = "button";
   x.textContent = t("tags.remove");
   x.setAttribute("aria-label", t("tags.removeOne", { tag: tg }));
-  x.onclick = () => { o.tags = o.tags.filter((y) => y !== tg); V().renderCtxDialog?.(); (document.getElementById("cx-text") as HTMLElement | null)?.focus(); };
+  x.onclick = () => { o.tags = o.tags.filter((y) => y !== tg); page.renderCtxDialog(); (document.getElementById("cx-text") as HTMLElement | null)?.focus(); };
   li.append(tag, x);
   return li;
 }
 /** The tag editor of session `id` (its row's tags): Remove in the list, new ones typed in the field, then Save. */
 export function editTags(id: string): void {
-  const sid = String(id), name = V().sessionName?.(sid) ?? `#${sid}`;
+  const sid = String(id), name = page.sessionName(sid) ?? `#${sid}`;
   const o: any = {
     tags: L().rowTags(tagRowOf(sid)),
     title: () => t("tags.title", { title: name }),
@@ -85,16 +86,16 @@ export function editTags(id: string): void {
       try { await postTags(sid, r.tags); } catch (err) { const e = err as ApiError; return () => L().requestErrorText(e.code, e.message, e.params); }
     },
   };
-  V().openCtxDialog?.(o);
+  page.openCtxDialog(o);
 }
 
 /** A session this tab just made, while the filter is on (hook sessionCreated 13): it gets the chosen tags. */
 export function tagNewSession(id: string): void {
   if (!filtering()) return;
-  postTags(id, [...tags.getState().filter]).then(() => (V().refreshSessions?.() as Promise<void> | undefined)?.catch(() => {}), (err) => {
+  postTags(id, [...tags.getState().filter]).then(() => (page.refreshSessions() as Promise<void> | undefined)?.catch(() => {}), (err) => {
     if (loggedOut(err)) return;
     const e = err as ApiError;
-    V().notice?.(() => t("tags.newFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+    page.notice(() => t("tags.newFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
   });
 }
 
@@ -118,15 +119,15 @@ export function takeSwitch(body: any): void {
   if (!x || typeof x.on !== "boolean" || x.on === tags.getState().on) return;
   const was = tags.getState().on;
   tags.setState((s) => ({ on: x.on, stripOpen: x.on ? s.stripOpen : s.filter.length > 0 })); // (back as it was at the load when it comes on again)
-  V().renderSessions?.();
+  page.renderSessions();
   const app = document.getElementById("app");
-  if (was !== null && app && !app.hidden) (V().refreshSessions?.() as Promise<void> | undefined)?.catch(() => {});
+  if (was !== null && app && !app.hidden) (page.refreshSessions() as Promise<void> | undefined)?.catch(() => {});
 }
 /** The list Settings > Extensions took (its GET or a save's answer, extListTaken): the switch follows; a GET of ours in flight is left out. */
 export function fromExtList(body: unknown): void { seq++; takeSwitch(body); }
 /** `event: extensions` (SSE 123). */
 export function onSwitchEvent(ev: unknown): void {
-  const body = V().extEventBody?.(ev);
+  const body = extEventBody(ev as { data?: unknown });
   if (!body) return;
   seq++;
   takeSwitch(body);
@@ -135,7 +136,7 @@ export function onSwitchEvent(ev: unknown): void {
 export async function loadSwitch(): Promise<void> {
   const mine = ++seq;
   let r: unknown;
-  try { r = await V().extSwitches(); } catch { return; }
+  try { r = await extSwitches(); } catch { return; }
   if (mine === seq) takeSwitch(r);
 }
 /** Test only. */

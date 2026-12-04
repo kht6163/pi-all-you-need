@@ -13,14 +13,16 @@
 // "/spend 2m" sets the open session's limit, "/spend off" removes it. A limit field being typed in is not redrawn under
 // the cursor (its draft is kept; the loads on focus and new usage of the tab wait).
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet } from "../../core/sheet.tsx";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { editing, reload, usage, type Dlg, type SpendMsg } from "./store.ts";
 
 const L = () => pageLib();
-const cur = (): string => legacy().currentSession?.() || "";
+const cur = (): string => stores().session.getState().sid || "";
 const path = (sid: string) => `/api/sessions/${encodeURIComponent(sid)}/spend`;
 const loggedOut = (err: any) => err?.message === "unauthorized" && !err?.code;
 /** A failed request's line: its code's text, else the `fallback` key's (app.js errLine). */
@@ -98,7 +100,7 @@ export async function setSessionLimit(how: "set" | "none"): Promise<void> {
 /** The dialog's way to Settings > Spend ("All usage"). */
 export function openSpendTab(): void {
   closeSpendDialog(false);
-  (legacy().openSettings as ((tab: string) => void) | undefined)?.("spend");
+  page.openSettings("spend");
 }
 
 /**
@@ -111,7 +113,7 @@ export async function spendCommand(arg: unknown, sid: string): Promise<unknown> 
   const off = /^(off|none)$/i.test(a), n = off ? null : L().parseTokenLimit(a);
   if (!off && n === null) return () => t("spend.cmdUsage");
   await api(path(sid), { method: "POST", body: JSON.stringify({ limit: n }) });
-  legacy().notice?.(() => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), "info");
+  page.notice(() => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), "info");
   const d = usage.getState().dlg;
   if (d && d.sid === sid) void spdLoad();
 }

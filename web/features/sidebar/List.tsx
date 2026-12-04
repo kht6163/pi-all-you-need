@@ -11,7 +11,8 @@
 import { createElement, memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { HostSlot } from "../../core/host-slot.tsx";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT, t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { open as openMenu } from "../../core/menus.ts";
@@ -23,7 +24,6 @@ import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { iconHref } from "../../core/icons.ts";
 
 const L = () => pageLib();
-const V = () => legacy() as any;
 
 // ---- one clock for the rows' "N minutes ago" (and the day groups): a minute, while the list shows
 const minuteSubs = new Set<() => void>();
@@ -72,10 +72,10 @@ function RenameBox({ s }: { s: any }): ReactNode {
     if (done.current) return;
     done.current = true;
     const input = ref.current!, v = L().normalizeTitle(input.value);
-    try { if (commit && v && v !== old) await V().renameSession(s.id, v); } finally {
+    try { if (commit && v && v !== old) await page.renameSession(s.id, v); } finally {
       const back = document.activeElement === input || document.activeElement === document.body || !input.isConnected;
       flushSync(() => stores().list.setState({ renaming: null }));
-      V().renderSessions?.();
+      page.renderSessions();
       // keyboard users land back on the renamed row's link
       if (back) (document.querySelector(`#sessions .s-row[data-id="${CSS.escape(s.id)}"] .session`) as HTMLElement | null)?.focus();
     }
@@ -103,7 +103,7 @@ const Row = memo(function Row(p: RowProps): ReactNode {
   return <div className={cls("s-row")} data-id={s.id} data-depth={p.depth || undefined} data-tree={p.tree || undefined} data-state={p.mark || undefined} {...ctxProps(s)}>
     {lead}
     {p.renaming ? <RenameBox s={s} /> : <a className={cls("session")} href={`#${s.id}`} data-id={s.id} data-title={title} title={tip} aria-current={p.active ? "page" : undefined}
-      onClick={(e) => { e.preventDefault(); V().leaveSettings?.(); V().openSession?.(s.id, title); V().setDrawer?.(false); }}>
+      onClick={(e) => { e.preventDefault(); page.leaveSettings(); page.openSession(s.id, title); page.setDrawer(false); }}>
       <span className="s-line">
         {p.color ? <span className="proj-sq" data-color={p.color} aria-hidden="true" title={p.pname} /> : null}
         <span className="s-title">{title}</span>
@@ -151,7 +151,7 @@ function ProjectHead({ p, closed, known, busy }: { p: any; closed: boolean; know
     {/* aria-disabled, not disabled: the tooltip saying why must still show */}
     <button className="proj-btn proj-plus" type="button" aria-label={t("project.newSession", { name })} aria-disabled={down ? "true" : undefined}
       title={down ? t("project.unavailable", { reason: why }) : t("project.newSession", { name })} aria-busy={busy ? "true" : undefined}
-      onClick={() => { if (!down) V().newSession?.(p.id); }}><Icon name="plus" /></button>
+      onClick={() => { if (!down) page.newSession(p.id); }}><Icon name="plus" /></button>
     {known ? <button className="proj-btn proj-more" type="button" title={t("project.menuFor", { name })} aria-label={t("project.menuFor", { name })} aria-haspopup="menu" aria-expanded="false"
       onClick={(e) => { e.stopPropagation(); openMenu("head", known, { button: e.currentTarget }); }}><Icon name="more" /></button> : null}
     {p.display || p.path ? <PathTail cls="proj-path" text={L().projectPlace(p)} title={tip} onClick={fold} /> : null}
@@ -195,7 +195,7 @@ export function SessionList(): ReactNode {
   const out: ReactNode[] = [];
   // (Stage 3.8h) a feature's filter (hook sessionFilter: session tags), or none
   let keep: ((s: any) => boolean) | null = null;
-  try { const f = V().first?.("sessionFilter"); if (typeof f === "function") keep = f; } catch {}
+  try { const f = page.first("sessionFilter"); if (typeof f === "function") keep = f as (s: any) => boolean; } catch {}
   const grouped = l.view === "projects" && !q;
   if (!archived && !q && l.view === "priority") {
     out.push(...priorityNodes(keep ? l.sessions.filter(keep) : l.sessions, l, sid, (s) => row(s)));
@@ -208,7 +208,7 @@ export function SessionList(): ReactNode {
       const pid = g.project.id, closed = l.closed.has(pid), known = projectById(pid);
       // (a filter: only the groups with sessions it keeps; a full list still loads an expanded group's own sessions)
       if (keep && !g.sessions.length) { if (full && known && !closed) lists.push(pid); continue; }
-      out.push(<ProjectHead key={`p:${pid}`} p={g.project} closed={closed} known={known} busy={!!V().newBusy?.(pid)} />);
+      out.push(<ProjectHead key={`p:${pid}`} p={g.project} closed={closed} known={known} busy={!!page.newBusy(pid)} />);
       if (closed) continue;
       if (full && known) lists.push(pid);
       const e = l.projLists[pid];
@@ -251,8 +251,8 @@ export async function setSideView(v: string): Promise<void> {
   if (v === stores().list.getState().view) return;
   pageList().setView(v);
   if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}
-  if (v === "archived") await (V().refreshSessions() as Promise<void>).catch((err: Error) => V().notice?.(() => t("archived.loadFailed", { error: err.message })));
-  else V().renderSessions?.();
+  if (v === "archived") await (page.refreshSessions() as Promise<void>).catch((err: Error) => page.notice(() => t("archived.loadFailed", { error: err.message })));
+  else page.renderSessions();
 }
 /** The view's radio group (the island in #side-view). The Priority tab counts what needs the person. */
 export function SideView(): ReactNode {

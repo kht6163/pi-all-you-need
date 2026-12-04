@@ -7,6 +7,8 @@
 // Chrome: tests/e2e.d/subagents.ts, tests/e2e.d/peek.ts. Run: bun test tests/web-subagents.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { pageStores, stores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -26,22 +28,24 @@ document.body.append(app, title);
 
 const rec = {
   hooks: [] as [string, number, (...a: any[]) => any][], overlays: [] as [string, () => void, Record<string, number>][],
-  menus: [] as unknown[][], own: [] as string[][], resumed: 0, stack: [] as string[],
+  menus: [] as unknown[][], own: [] as string[][], stack: [] as string[],
 };
 let current = "9", known: any[] = [];
 const V: Record<string, any> = {
   on: (name: string, fn: (...a: any[]) => any, order: number) => rec.hooks.push([name, order, fn]),
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => rec.overlays.push([name, o.close, o.closeOn]),
   handlers: () => [],
-  currentSession: () => current, currentProjectId: () => "p1", knownSessions: () => known, modelRows: null as any,
+  currentSession: () => current, currentProjectId: () => "p1", knownSessions: () => known,
   openMenu: (s: unknown, b: unknown) => rec.menus.push([s, b]), currentRow: () => ({ id: current, title: "Child" }),
-  setOwnTitle: (id: string, raw: string) => rec.own.push([id, raw]), teamResume: () => { rec.resumed++; },
+  setOwnTitle: (id: string, raw: string) => rec.own.push([id, raw]),
   backStack: { open: (k: string) => { rec.stack.push(k); }, close: async (k: string) => { rec.stack = rec.stack.filter((x) => x !== k); }, has: () => false, size: () => 0, idle: () => true },
   sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
   focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; }, syncInert: () => {},
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
-afterAll(() => { delete g.PiaynBridge; });
+setPage(V);
+afterAll(() => { setPage(null); });
+// (Stage 8.8r) the open session and the model list are the stores' (session sid, me models)
+W.keep(() => stores().session.setState({ sid: current }));
 await act(async () => { await import("../web/features/subagents/index.ts"); });
 const S = await import("../web/features/subagents/store.ts");
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
@@ -82,15 +86,16 @@ const card = (sid: string, name: string, type = "subagent", agent?: unknown) => 
 const shown = (n: Element) => n.outerHTML.replace(/<use href="#i-(\w[\w-]*)"><\/use>/g, "$1").replace(/ (title|aria-hidden|href|data-peek[\w-]*|aria-label|type)="[^"]*"/g, "");
 async function fresh() {
   current = "9";
+  stores().session.setState({ sid: current });
   known = [];
-  V.modelRows = null;
+  stores().me.setState({ models: null });
   logItems = [];
   logRoot = null; // (each test's renders are unmounted after it)
   drawLog();
   localStorage.clear();
   await act(async () => { S.saSheetClose(false); S.saClear(); });
   S.saUnfolded.clear();
-  Object.assign(rec, { menus: [], own: [], resumed: 0, stack: [] });
+  Object.assign(rec, { menus: [], own: [], stack: [] });
 }
 
 describe("registrations (index.ts)", () => {
@@ -165,7 +170,7 @@ describe("the chat's cards", () => {
     expect(order()).toEqual(["i", "sa-label", "sa-model", "sa-ro", "sa-badge", "sa-open", "sa-more"]);
     expect([n.querySelector(".sa-model")!.textContent, (n.querySelector(".sa-model") as HTMLElement).title, (n.querySelector(".sa-ro") as HTMLElement).title, n.querySelector(".sa-ro .sa-ro-text")!.textContent])
       .toEqual(["stub-key-model", T("sa.modelTitle", { model: "stub-key/stub-key-model" }), T("sa.readOnlyTitle"), T("sa.readOnly")]);
-    V.modelRows = [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }];
+    stores().me.setState({ models: [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }] });
     await act(async () => { S.saSyncCards(); });
     expect(n.querySelector(".sa-model")!.textContent).toBe("Stub Key model");
     await sync({ subagents: [kid("16", "deleted", { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })] });
@@ -263,8 +268,11 @@ describe("the area (Stage 5.8v, D321)", () => {
     expect([work.getAttribute("href"), work.dataset.peekKind, work.querySelector(".sa-progress-now")!.textContent, (work.querySelector(".sa-progress-elapsed") as HTMLElement).dataset.since !== undefined, rows[1]!.querySelector(".sa-row-more")!.getAttribute("data-sid")]).toEqual(["#11", "subagent", "bash ls", true, "11"]);
     expect([rows[2]!.querySelector(".ln-detail")!.textContent, rows[3]!.querySelector(".sa-row-link"), rows[3]!.querySelector(".sa-row-more"), !!rows[3]!.querySelector(".sa-badge")]).toEqual(["model said no", null, null, true]);
     expect([rows[4]!.querySelector(".tm-relay-count")!.textContent, (rows[4]!.querySelector(".tm-relay-count") as HTMLElement).dataset.paused, (rows[5]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.relay", { sent: 20, max: 20 }), "true", "team"]);
+    // (Stage 8.8r) Resume is web/features/teams teamResume: it posts for the page's open session
+    pageStores().session.setState({ sid: "9" });
+    W.fakeApi({ "/api/sessions/9/team": {} });
     await act(async () => { (rows[4]!.querySelector(".tm-resume") as HTMLElement).click(); });
-    expect(rec.resumed).toBe(1);
+    expect(W.calls.filter((c) => c === "/api/sessions/9/team").length).toBe(1);
     expect($("sa-counts").textContent).toBe((globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(S.saChildren())));
     // the fold: this browser's choice, the focus on its button; the rail's badge says how many work
     await act(async () => { S.saFold(false, false); });

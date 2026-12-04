@@ -1,11 +1,12 @@
 // A host place in a vanilla node (Stage 8.6a, D424; web/core/host-slot.tsx hostSlotDom: a tool card's toolCard, a user
-// row's userCard), on the vanilla hub's own registry (lib hookRegistry, as app.js makes it) behind a stand-in PiaynBridge.
+// row's userCard), on the vanilla hub's own registry (lib hookRegistry, as app.js makes it) behind a stand-in page (setPage).
 // (The item views of the same stage, registerItemView in a vanilla row, went in Stage 8.8a: every log item type is a row
 // view — tests/web-transcript.test.tsx, web-workflows, web-teams.) app.js's own lines: tests/ui-memory-call.test.ts,
 // tests/ui-pip.test.ts.
 // Run: bun test tests/web-item-views.test.tsx
 import { describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act } = W;
@@ -16,7 +17,7 @@ const B = await import("../web/core/bridge.ts");
 const g = globalThis as any;
 function hub() {
   const App = g.PiaynLib.hookRegistry(["toolCard", "userCard"]);
-  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: { on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n) } };
+  setPage({ on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n) });
   return App;
 }
 

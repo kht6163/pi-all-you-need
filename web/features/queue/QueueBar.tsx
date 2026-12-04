@@ -8,7 +8,8 @@
 //     are queued and Cancel all.
 // The open session's live state is read from the session store (busy, queuedCount, state.held): a device copy shows none.
 import { useState, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { heldAct, queueUi, withdraw } from "./store.ts";
@@ -60,7 +61,7 @@ function QueueRow(): ReactNode {
   const busy = useStore(stores().session, (s) => s.busy), queued = useStore(stores().session, (s) => s.queuedCount);
   const mode = useStore(stores().composer, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode)); // (the composer's store since Stage 8.7a)
   const pick = (m: string) => {
-    (legacy().setBusyMode as ((m: string) => void) | undefined)?.(m);
+    page.setBusyMode(m);
     if (!matchMedia("(max-width: 899px)").matches) document.getElementById("text")?.focus();
   };
   const seg = (m: string, label: string, title: string, cls = "seg-btn", hidden = false) => (

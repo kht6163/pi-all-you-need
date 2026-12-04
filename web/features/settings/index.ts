@@ -4,7 +4,7 @@
 // browser tab) and its Esc. Also the shared listbox's overlay (web/ui/listbox.tsx; app.d/mcp-listbox.js's registration,
 // at its numbers: login 77, hashchange 37, open:overlay 27, settings 47, open:settings 57).
 import { mountNow, overlay, provide, registerIsland } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { listboxCloser } from "../../ui/listbox-closer.ts";
 import { catchUp, closeSettings, hideSettings, leaveSettings, onEscape, openSettings, selectTab, showSettings, syncHash } from "./frame.ts";
 import { SettingsFrame } from "./Frame.tsx";
@@ -25,4 +25,4 @@ if (typeof document !== "undefined") {
   addEventListener("focus", catchUp);
   addEventListener("keydown", onEscape);
 }
-if (legacy().overlay) overlay("mcp-listbox", () => listboxCloser.f?.(), { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });
+if (page.has("overlay")) overlay("mcp-listbox", () => listboxCloser.f?.(), { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });

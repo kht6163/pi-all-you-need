@@ -118,6 +118,12 @@ export function provide(name: string, value: unknown): void {
   if (name in provided) throw new Error(`${name} provided twice`);
   provided[name] = value;
 }
+/** (Stage 8.8r) What another React feature provided under `name` (window.PiaynBridge.provided: a test's stand-in shell's, else
+ *  this page's; was globals.ts bridgeShell()). */
+export function providedFn(name: string): unknown {
+  const shell = (globalThis as unknown as { PiaynBridge?: { provided?: Record<string, unknown> } }).PiaynBridge;
+  return (shell?.provided ?? provided)[name];
+}
 
 export type Bridge = BridgeShell & {
   stores: Stores;

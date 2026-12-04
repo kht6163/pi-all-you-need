@@ -8,7 +8,7 @@
 import { flushSync } from "react-dom";
 import { mountNow, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { onOpen, onState } from "../../core/lifecycle.ts";
 import { pageList } from "../../core/list.ts";
 import { contribute } from "../../core/slots.ts";
@@ -19,7 +19,6 @@ import { onStorage, seeOpen, syncOwnRow, syncRowStates, syncTab, tabSoon } from 
 import { PrioMark, prioOnActivity, prioOpened } from "./priority.tsx";
 import { revealOpened } from "./tree.ts";
 
-const V = () => legacy() as any;
 
 registerIsland("sessionList", SessionList);
 registerIsland("sideView", SideView);
@@ -35,7 +34,7 @@ provide("syncTab", syncTab);
 contribute("sessionRow", { order: 16, Component: TreeCount });
 contribute("sessionRow", { order: 17, Component: PrioMark });
 
-if (V().on) {
+if (page.has("on")) {
   entry("sessionMenu", 19, ctxUnreadEntry);
   entry("sessionMenu", 49, ctxLinkEntry);
   entry("sessionMenu", 59, ctxPathEntry);
@@ -43,7 +42,7 @@ if (V().on) {
   onOpen(66, (id: string) => revealOpened(id, pageList().knownSessions()));
   onOpen(167, prioOpened);
   // opening a session reads it: its hand mark goes (the session opened from another tab: that tab's mark stays until it opens it)
-  onOpen(197, (id: string) => { if (pageList().markUnread(id, false)) V().syncRowStates?.(); });
+  onOpen(197, (id: string) => { if (pageList().markUnread(id, false)) syncRowStates(); });
   sse("sessions", prioOnActivity, 157); // (Stage 4.1e) after onActivity (10) patched the rows
   onOpen(70, syncRowStates); // opening a session sees its last answer
   onState(90, syncOwnRow); // the sidebar row, tab title and favicon (Stage 2.5c)
@@ -64,14 +63,14 @@ if (V().on) {
     search.addEventListener("focus", () => side.classList.add("side-search"));
     search.addEventListener("blur", () => { if (!low.matches) side.classList.remove("side-search"); });
     low.addEventListener("change", () => { if (!low.matches && document.activeElement !== search) side.classList.remove("side-search"); });
-    search.addEventListener("input", () => V().renderSessions?.());
+    search.addEventListener("input", () => page.renderSessions());
     search.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); (document.querySelector("#sessions .session") as HTMLElement | null)?.click(); }
       else if (e.key === "Escape") {
         e.preventDefault(); e.stopPropagation();
         search.value = "";
-        V().renderSessions?.();
-        if (mobile.matches) { V().setDrawer?.(false); document.getElementById("menu")?.focus(); }
+        page.renderSessions();
+        if (mobile.matches) { page.setDrawer(false); document.getElementById("menu")?.focus(); }
         else document.getElementById("text")?.focus();
       }
     });

@@ -7,13 +7,14 @@
 //   Settings > Providers (web/features/providers) is asked here: whether a save or sign-in is under way (no catching up
 //   then), Esc (a running sign-in closes first) and the close (a running sign-in is cancelled).
 import { flushSync } from "react-dom";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { providersBusy, providersEscape, providersHidden } from "../providers/state.ts";
 
 type Fn = (...a: any[]) => any;
-const L = () => legacy() as Record<string, any>;
-const call = (name: string, ...a: unknown[]): any => { const f = L()[name]; return typeof f === "function" ? (f as Fn)(...a) : undefined; };
+/** A name the page lends (web/core/page-ref.ts; one it does not lend does nothing). */
+const call = (name: string, ...a: unknown[]): any => (page as unknown as Record<string, Fn>)[name]!(...a);
 const ui = () => stores().ui;
 const $ = (id: string): HTMLElement | null => (typeof document === "undefined" ? null : document.getElementById(id));
 /** (the phone layout: web/styles/shell.css's 899px) */
@@ -82,14 +83,14 @@ export function syncHash(): void {
     const want = u.page === "settings" ? `#settings/${u.settingsTab}` : sid ? `#${sid}` : "";
     if (location.hash !== want) history.replaceState(history.state, "", want || location.pathname + location.search);
   };
-  const stack = L().backStack as { whenIdle?: (f: () => void) => void } | undefined;
+  const stack = page.backStack as { whenIdle?: (f: () => void) => void } | undefined;
   if (stack?.whenIdle) stack.whenIdle(run); else run();
 }
 
 /** Opens settings on `tab` with a history entry of its own (the phone's Back button closes it). */
 export function openSettings(tab: string): void {
   if (ui().getState().page === "settings") { selectTab(tabs().includes(tab) ? tab : "providers", true); return; }
-  const stack = L().backStack as { idle(): boolean; whenIdle(f: () => void): void; size(): number } | undefined;
+  const stack = page.backStack as { idle(): boolean; whenIdle(f: () => void): void; size(): number } | undefined;
   // our own go(-n) under way (a layer closed just before): pushed now, the landing would leave the settings entry
   if (stack && !stack.idle()) { stack.whenIdle(() => openSettings(tab)); return; }
   // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer's, the
@@ -118,7 +119,7 @@ export function leaveSettings(): void {
 export function catchUp(): void {
   if (providersBusy()) return; // (never under a running save or sign-in: its card holds typed input)
   const u = ui().getState();
-  call("refreshMe");
+  call("refreshMe")?.catch?.(() => {});
   if (u.page !== "settings") return;
   draw((x: any) => ({ tabShown: x.tabShown + 1 })); // (a React tab loads again: usePaneShown)
   call("emit", "settingsTab", u.settingsTab); // (Stage 3.4b) as selectTab

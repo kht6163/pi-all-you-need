@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { htmlSource, publicSource, spriteSource, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { stores as sessionStores } from "../web/core/store.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -25,7 +27,11 @@ const page = {
   layers: [] as string[],
   notices: [] as string[],
   did: [] as string[],
-  current: "7",
+  // (Stage 8.8r) the open session: the session store's sid (what the q–z features read; W.keep puts it back after
+  // each test's fresh stores) and the stand-in's currentSession
+  sid: "7",
+  get current() { return this.sid; },
+  set current(sid: string) { this.sid = sid; sessionStores().session.setState({ sid }); },
 };
 const app = document.createElement("div");
 app.id = "app";
@@ -38,23 +44,21 @@ const opener = document.createElement("button");
 opener.id = "opener";
 app.append(opener);
 document.body.append(app);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, fn),
-    onSse: (event: string, fn: any, o: { stream: string; order: number }) => page.sse.set(`${event} ${o.order} ${o.stream}`, fn),
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    command: (name: string, run: any) => page.commands.set(name, run),
-    backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-    sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
-    focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; },
-    currentSession: () => page.current,
-    notice: (m: () => string, kind: string) => page.notices.push(`${kind}:${m()}`),
-    openSettings: (tab: string) => page.did.push(`settings:${tab}`),
-    leaveSettings: () => page.did.push("leave"),
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, fn),
+  onSse: (event: string, fn: any, o: { stream: string; order: number }) => page.sse.set(`${event} ${o.order} ${o.stream}`, fn),
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  command: (name: string, run: any) => page.commands.set(name, run),
+  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
+  sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; },
+  currentSession: () => page.current,
+  notice: (m: () => string, kind: string) => page.notices.push(`${kind}:${m()}`),
+  openSettings: (tab: string) => page.did.push(`settings:${tab}`),
+  leaveSettings: () => page.did.push("leave"),
+});
+afterAll(() => { setPage(null); });
+W.keep(() => sessionStores().session.setState({ sid: page.sid }));
 await act(async () => { await import("../web/features/spend/index.ts"); });
 const S = { ...(await import("../web/features/spend/store.ts")), ...(await import("../web/features/spend/usage.ts")) };
 const B = await import("../web/core/bridge.ts");

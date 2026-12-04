@@ -7,9 +7,10 @@
 // rows with an island each). The ⋯ is the same node on every drawing: an open menu keeps its button, and the focus on it
 // stays.
 import { useLayoutEffect, useState, type MouseEvent } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
-import { useStore } from "../../core/store.ts";
+import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { Markdown, TimeNode } from "../../ui/pip-rows.tsx";
 import { cardChoice } from "../transcript/folds.ts";
@@ -17,7 +18,7 @@ import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { saIcon, saOf, saStore, saTeam, saToggleRun, type Child, type SaRun } from "./store.ts";
 
-const V = () => legacy() as any;
+const cur = (): string => stores().session.getState().sid || "";
 const L = () => pageLib();
 
 export function Badge({ status, team }: { status: string; team: boolean }) {
@@ -27,7 +28,7 @@ export function Badge({ status, team }: { status: string; team: boolean }) {
 /** A child's model when it is not the open session's (Stage 3.4s): its name from the model list, "provider/modelId" in the title. */
 export function ModelChip({ m }: { m: { provider: string; modelId: string } }) {
   const t = useT();
-  return <span className="chip sa-model" title={t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` })}>{L().modelRefLabel(m, V().modelRows)}</span>;
+  return <span className="chip sa-model" title={t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` })}>{L().modelRefLabel(m, stores().me.getState().models)}</span>;
 }
 /** A read-only child's chip (Stage 3.4v): a lock and the word (a narrow card hides the word from sight, not from screen readers). */
 export function ReadOnlyChip() {
@@ -41,7 +42,7 @@ export function MoreButton({ cls, sid, title, row, onOpen }: { cls: string; sid?
     e.preventDefault();
     e.stopPropagation();
     const r = { archived: false, rowless: true, ...row() };
-    if (onOpen) onOpen(e, r); else V().openMenu?.(r, e.currentTarget);
+    if (onOpen) onOpen(e, r); else page.openMenu(r, e.currentTarget);
   };
   return (
     <button className={`icon-btn ${cls}`} type="button" data-sid={sid} aria-haspopup="menu" aria-expanded="false" title={t("menu.label")} aria-label={t("menu.rowLabel", { title })} onClick={open}>
@@ -127,7 +128,7 @@ function ReportPart({ p }: { p: any }) {
         {p.kind !== "workflow" && p.sessionId ? <a className="sa-open" href={`#${p.sessionId}`} data-peek={p.sessionId} data-peek-name={p.name} data-peek-kind="subagent" title={t("peek.openTitle")}>{t("sa.open")}</a> : null}
       </div>
       {p.kind !== "answer" ? <p className="sa-part-line">{p.head}</p> : null}
-      {p.body ? <Markdown cls="md sa-part-md" text={p.body} folder={V().currentSession?.() || undefined} /> : null}
+      {p.body ? <Markdown cls="md sa-part-md" text={p.body} folder={cur() || undefined} /> : null}
       {p.cut && p.kind === "answer" ? <p className="sa-cut">{t("report.answerCut")}</p> : null}
     </section>
   );
@@ -176,7 +177,7 @@ export const SaMessageRow: RowView = ({ item, rowKey, rowRef }) => {
         {item.fromId ? <a className="tm-from" href={`#${item.fromId}`} title={t("sa.fromParentTitle")}>{t("sa.fromParent")}</a> : <span className="tm-from">{t("sa.fromParent")}</span>}
         <TimeNode at={item.at} />
       </div>
-      <Markdown cls="md tm-body" text={item.text || ""} folder={V().currentSession?.() || undefined} />
+      <Markdown cls="md tm-body" text={item.text || ""} folder={cur() || undefined} />
       {item.clipped ? <p className="tm-cut">{t("sa.msgCut")}</p> : null}
     </div>
   );
@@ -193,7 +194,7 @@ function goUp(e: MouseEvent<HTMLAnchorElement>, id: string): void {
   const want = `#${id}`;
   let under: string | null = null;
   try {
-    const nav = (window as any).navigation, now = nav && nav.currentEntry, stack = V().backStack;
+    const nav = (window as any).navigation, now = nav && nav.currentEntry, stack = page.backStack as unknown as { size(): number; idle(): boolean };
     if (now && now.index > 0 && stack.size() === 0 && stack.idle()) under = nav.entries()[now.index - 1].url;
   } catch {}
   if (under === location.href.split("#")[0] + want) history.back(); // (hashchange opens it, as the browser's Back)
@@ -221,7 +222,7 @@ export function ParentLine({ host }: { host: HTMLElement }) {
         </span>
       ) : null}
       {/* (the open child: its header's title, as the export names its file) */}
-      <MoreButton cls="sa-parent-more" title={document.getElementById("title")?.textContent || p.name} row={() => V().currentRow()} />
+      <MoreButton cls="sa-parent-more" title={document.getElementById("title")?.textContent || p.name} row={() => page.currentRow()} />
     </div>
   );
 }

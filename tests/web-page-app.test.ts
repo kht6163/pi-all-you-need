@@ -35,10 +35,10 @@ afterAll(() => {
 });
 
 describe("web/core/page/app.ts and window.__piayn (Stage 8.8m)", () => {
-  test("one page; a second call returns it; legacy() is its lent object", async () => {
+  test("one page; a second call returns it; web/core/page-ref.ts reads its lent object", async () => {
     expect(g.PiaynLib.pageApp()).toBe(P);
-    const { legacy } = await import("../web/core/globals.ts");
-    expect(legacy()).toBe(P.lent);
+    const { page } = await import("../web/core/page-ref.ts");
+    expect([page.has("openSession"), (g.__piaynPage as any).lent === P.lent]).toEqual([true, true]);
     for (const n of ["openSession", "refreshSessions", "showApp", "showLogin", "applyMe", "LIST", "DC", "TOPBAR", "COMPOSER"]) expect([n, P[n] !== undefined]).toEqual([n, true]);
   });
 

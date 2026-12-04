@@ -6,7 +6,9 @@
 import { createElement } from "react";
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { command } from "../../core/commands.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -14,13 +16,7 @@ import { SchedChip } from "./SchedChip.tsx";
 import { SchedSheet } from "./SchedSheet.tsx";
 import { closeSchedules, hideChip, noteServerClock, openSchedules, postSchedule, syncSchedules } from "./store.ts";
 
-type Lent = {
-  on?: unknown;
-  command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void;
-  currentSession?: () => string;
-  leaveSettings?: () => void;
-};
-const lent = () => legacy() as Lent;
+const cur = (): string => stores().session.getState().sid || "";
 
 sheetIsland("schedules", () => createElement(SchedSheet));
 registerIsland("schedChip", SchedChip);
@@ -29,20 +25,20 @@ provide("noteServerClock", noteServerClock);
 const host = typeof document !== "undefined" ? document.getElementById("sched-chip") : null;
 if (host) {
   mount(host, "schedChip", { host });
-  host.addEventListener("click", () => { const c = lent().currentSession?.(); if (c) void openSchedules(c); });
+  host.addEventListener("click", () => { const c = cur(); if (c) void openSchedules(c); });
 }
 
-if (lent().on) {
+if (page.has("on")) {
   onState(150, syncSchedules);
   onOpen(190, hideChip);
   onClose(150, hideChip);
   entry("sessionMenu", 110, (menu: { item: (o: object) => void }) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s: { id: string }) => openSchedules(String(s.id)) }));
   entry("launcher", 113, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => {
-    const cur = lent().currentSession?.();
-    if (cur) L.act(t("sched.launcher"), "clock", () => { lent().leaveSettings?.(); void openSchedules(cur); }, { keywords: "schedule scheduled messages later repeat pause resume" });
+    const c = cur();
+    if (c) L.act(t("sched.launcher"), "clock", () => { page.leaveSettings(); void openSchedules(c); }, { keywords: "schedule scheduled messages later repeat pause resume" });
   });
   // /schedule <when> <message>: set one up; /schedule alone opens the session's scheduled messages
-  lent().command?.("schedule", async (arg, sid) => {
+  command("schedule", async (arg, sid) => {
     if (!String(arg ?? "").trim()) { void openSchedules(String(sid)); return; }
     await postSchedule(String(sid), String(arg));
   });

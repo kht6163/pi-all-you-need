@@ -10,7 +10,8 @@
 import { createElement, type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { syncRowStates } from "./marks.ts";
 import { pageList } from "../../core/list.ts";
 import { useT, t } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -20,7 +21,6 @@ import { askSent } from "../ask/store.ts";
 import { iconHref } from "../../core/icons.ts";
 
 const L = () => pageLib();
-const V = () => legacy() as any;
 type Cards = { cards?: any[]; at?: number; loading?: number; failed?: boolean };
 
 /** Asking rows whose cards are unfolded, and each one's cards (GET /ask) or { loading: gen }. */
@@ -64,7 +64,7 @@ function markAll(rows: any[]): void {
     if (typeof r.endedAt === "number") moved = list.markSeen(r.id, r.endedAt) || moved;
     if (list.markUnread(r.id, false)) moved = true; // (Stage 4.1f) one marked unread by hand too
   }
-  if (moved) V().syncRowStates?.();
+  if (moved) syncRowStates();
 }
 
 /** (Stage 5.0j) A `sessions` event's stalled sessions {id: since} and parents' stalled subagents {id: [names]} onto the rows (every event names them all). */

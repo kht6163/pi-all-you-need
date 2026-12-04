@@ -5,7 +5,8 @@
 // it is sent, and it leaves the DOM with the dialog. Closing it without an answer (Esc, Back, the backdrop, another
 // dialog) only puts it aside: the host's card offers [Answer] until it expires.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
@@ -29,7 +30,7 @@ export function AskDialog({ box }: { box: HTMLElement }) {
   // shown: a back-stack layer, #app inert behind it, the field focused; hidden: the layer gone, the focus back
   useLayoutEffect(() => {
     const app = document.getElementById("app") as (HTMLElement & { inert: boolean }) | null;
-    const stack = legacy().backStack;
+    const stack = page.backStack as { open(key: string, close: () => void): void; close(key: string): Promise<void>; has(key: string): boolean } | undefined;
     if (s && box.hidden) {
       box.hidden = false;
       stack?.open("ssh-auth", () => closeAsk(false));
@@ -40,8 +41,8 @@ export function AskDialog({ box }: { box: HTMLElement }) {
       void stack?.close("ssh-auth");
       box.hidden = true;
       if (app) app.inert = c ? c.prevInert : false;
-      (legacy().syncInert as (() => void) | undefined)?.();
-      if (c && c.refocus) (legacy().focusBack as ((n: Element) => void) | undefined)?.(c.refocus);
+      page.syncInert();
+      if (c && c.refocus) page.focusBack(c.refocus);
     }
   });
   useLayoutEffect(() => { if (s) { setShownValue(false); field.current?.focus(); } }, [s?.q.id]);

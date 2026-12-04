@@ -4,7 +4,7 @@
 // path in the log in the viewer. React parts import these; the vanilla page (teams.js) and window.__piayn call them
 // through what is provided here: fillMarkdown, renderRich, renderTheme, openPathFrom.
 import { provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { fillMarkdown } from "./markdown.ts";
 import { installPaths, openPathFrom } from "./paths.ts";
 import { renderRich, renderTheme } from "./render.ts";
@@ -15,4 +15,4 @@ provide("renderTheme", renderTheme);
 provide("openPathFrom", openPathFrom);
 
 const log = typeof document !== "undefined" ? document.getElementById("log") : null;
-if (legacy().on && log) installPaths(log);
+if (page.has("on") && log) installPaths(log);

@@ -66,10 +66,12 @@ export async function webEnv() {
   // (Stage 8.8p; design 8.8 §4) no network: a path no fake answers and no stand-in page takes throws
   setApiBase(async (path) => { throw new Error(`no fake api for ${path} (tests/helpers/web.ts)`); });
   const calls: string[] = [];
+  const kept: (() => void)[] = [];
   afterEach(() => {
     rtl.cleanup();
     setApi(null);
     setStores(null);
+    for (const k of kept) k();
     calls.length = 0;
     // a file with no known warnings: this test fails on its own (one that came after the last test: afterAll below)
     if (!allowed && actWarnings > actSeen) { const n = actWarnings - actSeen; actSeen = actWarnings; throw new Error(`${file}: ${n} React act(...) warning(s) in this test (tests/helpers/web.ts ACT_WARNINGS_KNOWN)`); }
@@ -99,6 +101,9 @@ export async function webEnv() {
     calls,
     /** Fresh stores for the test (also after each test). */
     stores: () => setStores(null),
+    /** (Stage 8.8r) Store state the whole file stands on (the open session's sid, ...): `fn` runs now and after each
+     *  test's fresh stores. */
+    keep(fn: () => void) { kept.push(fn); fn(); },
     /** (Stage 8.7g) A settings tab's registered pane drawn in the page's #st-<tab>, as the settings dialog draws it. */
     async mountPane(tab: string) {
       const { paneHost } = await import("../../web/core/settings.tsx");

@@ -6,7 +6,9 @@
 //     its clock from the server's start, Stop (POST /shell/stop with its id: a late Stop never stops a later command)
 import { useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { api } from "../../core/api.ts";
+import { loggedOut, pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
@@ -16,8 +18,6 @@ import { eidOf, MsgTime, useFold, useFolds, useRow } from "../transcript/items.t
 import type { RowView } from "../transcript/rows.tsx";
 
 const L = () => pageLib();
-type Lent = { api?: (p: string, init?: RequestInit) => Promise<any>; copyText?: (s: string) => Promise<boolean>; notice?: (m: () => string) => void; loggedOut?: (e: unknown) => boolean };
-const V = () => legacy() as Lent;
 const errText = (err: any) => L().requestErrorText(err.code, err.message, err.params);
 
 function Copy({ text }: { text: () => string }): ReactNode {
@@ -25,7 +25,7 @@ function Copy({ text }: { text: () => string }): ReactNode {
   const [said, setSaid] = useState<"" | "ok" | "no">("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const click = async () => {
-    const ok = !!(await V().copyText?.(text()));
+    const ok = !!(await page.copyText(text()));
     setSaid(ok ? "ok" : "no");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setSaid(""), 1500);
@@ -51,15 +51,15 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   const out = shown ? shown.text : item.status === "failed" ? item.error || "" : item.output || "";
   const ms = L().fmtDuration(item.ms);
   const loadFull = async () => {
-    const sid = stores().session.getState().sid, api = V().api;
-    if (!sid || !api || loading) return;
+    const sid = stores().session.getState().sid;
+    if (!sid || loading) return;
     setLoading(true);
     try {
-      const r = await api(`/api/sessions/${sid}/shell/${item.entryId}`);
+      const r: any = await api(`/api/sessions/${sid}/shell/${item.entryId}`);
       if (sid !== stores().session.getState().sid) return;
       flushSync(() => setFull({ id: item.entryId, text: String(r.text ?? "") }));
     } catch (err) {
-      if (!V().loggedOut?.(err)) V().notice?.(() => t("tool.showFullFailed", { error: errText(err) }));
+      if (!loggedOut(err)) page.notice(() => t("tool.showFullFailed", { error: errText(err) }));
     } finally { setLoading(false); }
   };
   return (
@@ -92,11 +92,10 @@ export function ShellBar(): ReactNode {
   const [stopping, setStopping] = useState<string | null>(null);
   const now = useNow();
   const stop = async () => {
-    const api = V().api;
-    if (!sid || !run || !api) return;
+    if (!sid || !run) return;
     setStopping(String(run.id ?? run.at));
     try { await api(`/api/sessions/${sid}/shell/stop`, { method: "POST", body: JSON.stringify(run.id ? { id: String(run.id) } : {}) }); }
-    catch (err) { setStopping(null); if (sid === stores().session.getState().sid && !V().loggedOut?.(err)) V().notice?.(() => t("shell.stopFailed", { error: errText(err) })); }
+    catch (err) { setStopping(null); if (sid === stores().session.getState().sid && !loggedOut(err)) page.notice(() => t("shell.stopFailed", { error: errText(err) })); }
   };
   const busy = !!run && stopping === String(run.id ?? run.at);
   return (

@@ -10,13 +10,13 @@
 // Extensions hands its lists over (bridgeCall tagsFromExtList). relocalize 293 gone (useT).
 import { hook, mountNow, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { contribute } from "../../core/slots.ts";
 import { FilterButton, FilterStrip, TagChips } from "./Parts.tsx";
 import { editTags, fromExtList, loadSwitch, onSwitchEvent, onTagsEvent, tagKeep, tagNewSession, tagRowOf, tags } from "./store.ts";
 
-const V = () => legacy() as any;
 
 registerIsland("tagFilterButton", FilterButton);
 registerIsland("tagFilterStrip", FilterStrip);
@@ -24,12 +24,12 @@ contribute("sessionRow", { order: 13, Component: TagChips });
 provide("tagsFromExtList", fromExtList);
 provide("sessionTags", { store: tags, tagRowOf, editTags });
 
-if (V().on) {
+if (page.has("on")) {
   hook("sessionFilter", 13, tagKeep);
   hook("sessionCreated", 13, tagNewSession);
   // a session with a row in this tab's lists
   entry("sessionMenu", 13, (menu: { item: (o: object) => void }, s: { id: string }) => menu.item({ act: "tags", icon: "tag", label: "tags.menu", hidden: tags.getState().on !== true || !tagRowOf(s.id), run: (x: { id: string }) => editTags(x.id) }));
-  entry("launcher", 63, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { const cur = V().currentSession?.(); if (tags.getState().on === true && cur && tagRowOf(cur)) Lr.act(t("tags.launcher"), "tag", () => { V().leaveSettings?.(); editTags(cur); }, { keywords: "tags label filter" }); });
+  entry("launcher", 63, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { const cur = stores().session.getState().sid || ""; if (tags.getState().on === true && cur && tagRowOf(cur)) Lr.act(t("tags.launcher"), "tag", () => { page.leaveSettings(); editTags(cur); }, { keywords: "tags label filter" }); });
   sse("tags", onTagsEvent, 143); // a session's tags changed (Stage 3.8h)
   sse("extensions", onSwitchEvent, 123); // the "session-tags" switch (Stage 3.8h)
   sse("open", loadSwitch, 133); // the switch as it is now

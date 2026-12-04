@@ -11,6 +11,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render } = W;
@@ -23,11 +24,12 @@ const g = globalThis as any;
 let fold = false;
 const legacy: Record<string, unknown> = {
   copyText: async () => true,
-  foldActivity: () => fold,
   api: async (p: string) => ({ text: `full of ${p}`, truncated: false }),
   handlers: () => [],
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy };
+setPage(legacy);
+// (Stage 8.8r) Keep activity folded is the ui store's foldActivity
+W.keep(() => stores().ui.setState({ foldActivity: fold }));
 
 const views = (item: any) => itemView(item) ?? (item?.type === "mystery" ? NoteView : undefined);
 function draw(items: [string, any][]) {
@@ -98,7 +100,7 @@ describe("messages, notes and answers", () => {
 describe("folding cards", () => {
   test("a tool card opens while it runs and folds when done; a reader's toggle is kept by key; Keep activity folded folds what nobody chose", () => {
     act(() => { stores().session.setState({ sid: "2" }); });
-    fold = false;
+    fold = false; stores().ui.setState({ foldActivity: fold });
     const tool = (status: string) => ({ type: "tool", id: "a", name: "bash", args: { command: "ls" }, status, output: "out" });
     const d = draw([["t:a", tool("running")]]);
     const card = () => d.col.firstElementChild as HTMLDetailsElement;
@@ -112,10 +114,10 @@ describe("folding cards", () => {
     expect([card().open, card().dataset.user]).toEqual([true, "1"]);
     // Keep activity folded: a running card nobody chose stays folded
     const d2 = draw([["t:b", { ...tool("running"), id: "b" }]]);
-    fold = true;
+    fold = true; stores().ui.setState({ foldActivity: fold });
     act(() => { folds.foldsChanged(); });
     expect([(d2.col.firstElementChild as HTMLDetailsElement).open, card().open]).toEqual([false, true]);
-    fold = false;
+    fold = false; stores().ui.setState({ foldActivity: fold });
     d.done(); d2.done();
   });
 
