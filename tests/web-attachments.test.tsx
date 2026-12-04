@@ -21,11 +21,9 @@ const L = () => (globalThis as any).PiaynLib;
 
 /** A fake XHR: what was sent, and the test answers it. */
 class Xhr {
-  static all: Xhr[] = [];
   upload: { onprogress: ((e: any) => void) | null } = { onprogress: null };
   onload: (() => void) | null = null; onerror: (() => void) | null = null; onabort: (() => void) | null = null;
   status = 0; responseText = ""; url = ""; body = ""; aborted = false;
-  constructor() { Xhr.all.push(this); }
   open(_m: string, url: string) { this.url = url; }
   setRequestHeader() {}
   send(body: string) { this.body = body; }
@@ -35,7 +33,7 @@ class Xhr {
 
 let storage: MemStorage, notices: [string, string | undefined][], ready: boolean, logins: number, answer: (path: string) => unknown, focused: number;
 beforeEach(() => {
-  storage = new MemStorage(); notices = []; ready = true; logins = 0; focused = 0; Xhr.all = [];
+  storage = new MemStorage(); notices = []; ready = true; logins = 0; focused = 0;
   answer = () => ({ files: [] });
   document.body.replaceChildren();
 });
@@ -54,15 +52,20 @@ function page(sid: string | null = "11") {
     t: T, storage: () => storage as unknown as Storage, notice: (msg, kind) => { notices.push([typeof msg === "function" ? msg() : msg, kind]); },
     ready: () => ready, uploadMax: () => 100, ensureSession: async () => stores().session.getState().sid || "new1",
     askedForProject: () => false, showLogin: () => { logins++; }, api: async (path) => answer(path), focusBox: () => { focused++; },
-    form: () => form, xhr: () => new Xhr() as unknown as XMLHttpRequest,
+    form: () => form, xhr: () => { const x = new Xhr(); xhrs.push(x); return x as unknown as XMLHttpRequest; },
   });
+  // (Stage 8.8y) this page's own requests: a file read late by an earlier test's queue (its FileReader is happy-dom's,
+  // slower in a loaded worker) never lands in this test's list
+  const xhrs: Xhr[] = [];
   AT.setPageAttachments(a);
   render(<AttChips host={ul} />, { container: ul });
   const chips = () => [...ul.querySelectorAll<HTMLElement>(".att-chip")].map((li) => `${li.dataset.status}:${li.querySelector(".att-name")!.textContent}:${li.querySelector(".att-meta")!.textContent}${li.hasAttribute("data-going") ? ":going" : ""}`);
   const button = (name: string, i: number) => [...ul.querySelectorAll<HTMLElement>(".att-chip")].find((li) => li.querySelector(".att-name")!.textContent === name)!.querySelectorAll<HTMLButtonElement>("button")[i]!;
-  // FileReader is the browser's (happy-dom: async); the queue runs one file at a time
-  const settle = () => act(async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); });
-  return { a, ul, form, chips, button, settle };
+  // FileReader is the browser's (happy-dom: async); the queue runs one file at a time. (Stage 8.8y) Wait until the queue
+  // has made its n-th request (a fixed number of ticks was too few in a loaded worker: a late read changed the chips
+  // outside act, or after the test). Every test ends with its queue waiting on an unanswered request or empty.
+  const settle = (n: number) => W.waitFor(() => expect(xhrs.length).toBe(n));
+  return { a, ul, form, chips, button, settle, xhrs };
 }
 const file = (name: string, size = 10, type = "text/plain") => new File(["x".repeat(size)], name, { type });
 
@@ -71,15 +74,14 @@ describe("the upload queue and the chips", () => {
     const p = page();
     await act(async () => { await p.a.add([file("a.png", 10, "image/png"), file("b.txt", 20)], false); });
     expect([p.ul.hidden, p.chips()]).toEqual([false, [`reading:a.png:${T("att.reading")}`, `reading:b.txt:${T("att.reading")}`]]);
-    await p.settle();
-    expect(Xhr.all.length).toBe(1);
-    const x = Xhr.all[0]!;
+    await p.settle(1);
+    const x = p.xhrs[0]!;
     expect([x.url, JSON.parse(x.body).name, p.chips()[0]]).toEqual(["/api/sessions/11/uploads", "a.png", `uploading:a.png:${T("att.uploading", { percent: 0 })}`]);
     await act(async () => { x.upload.onprogress!({ lengthComputable: true, loaded: 1, total: 2 }); });
     expect(p.chips()[0]).toBe(`uploading:a.png:${T("att.uploading", { percent: 50 })}`);
     await act(async () => { x.answer(201, { name: "a-1.png", display: "a.png", size: 70, image: true }); });
-    await p.settle();
-    expect([p.chips()[0], p.ul.querySelector("img.att-thumb")!.getAttribute("src"), Xhr.all.length]).toEqual([`done:a.png:${L().formatBytes(70)}`, L().uploadUrl("11", "a-1.png"), 2]);
+    await p.settle(2);
+    expect([p.chips()[0], p.ul.querySelector("img.att-thumb")!.getAttribute("src"), p.xhrs.length]).toEqual([`done:a.png:${L().formatBytes(70)}`, L().uploadUrl("11", "a-1.png"), 2]);
     // (the composer's Send follows: a done chip)
     expect(stores().composer.getState().atts.map((v) => v.status)).toEqual(["done", "uploading"]);
   });
@@ -87,9 +89,10 @@ describe("the upload queue and the chips", () => {
   test("over the size limit: an error chip, nothing sent; at most MAX_ATTACH, then why; no provider: why, no chip", async () => {
     const p = page();
     await act(async () => { await p.a.add([file("big.bin", 1000)], false); });
-    expect([p.chips(), Xhr.all.length]).toEqual([[`error:big.bin:${L().uploadErrorText("too_large")}`], 0]);
+    expect([p.chips(), p.xhrs.length]).toEqual([[`error:big.bin:${L().uploadErrorText("too_large")}`], 0]);
     await act(async () => { await p.a.add(Array.from({ length: 12 }, (_, i) => file(`f${i}.txt`)), false); });
     expect([p.chips().length, notices]).toEqual([AT.MAX_ATTACH, [[L().uploadErrorText("too_many_attachments"), undefined]]]);
+    await p.settle(1); // (the first of them uploading, the rest after it)
     ready = false;
     const q = page("12");
     await act(async () => { await q.a.add([file("x.txt")], false); });
@@ -101,21 +104,21 @@ describe("the upload queue and the chips", () => {
     await act(async () => { await p.a.add([file("image.png", 10, "image/png")], true); });
     const name = stores().composer.getState().atts[0]!.display;
     expect(name.startsWith("paste-")).toBe(true);
-    await p.settle();
-    await act(async () => { Xhr.all[0]!.onerror!(); });
+    await p.settle(1);
+    await act(async () => { p.xhrs[0]!.onerror!(); });
     expect(p.chips()).toEqual([`error:${name}:${L().uploadErrorText("network")}`]);
     await act(async () => { p.button(name, 0).click(); }); // Retry
-    await p.settle();
-    expect([Xhr.all.length, p.chips()[0]!.split(":")[0]]).toEqual([2, "uploading"]);
+    await p.settle(2);
+    expect([p.xhrs.length, p.chips()[0]!.split(":")[0]]).toEqual([2, "uploading"]);
     await act(async () => { p.button(name, 0).click(); }); // Remove (no Retry while it uploads)
-    expect([p.chips(), Xhr.all[1]!.aborted, focused, p.ul.hidden]).toEqual([[], true, 1, true]);
+    expect([p.chips(), p.xhrs[1]!.aborted, focused, p.ul.hidden]).toEqual([[], true, 1, true]);
   });
 
   test("a sign-in that ended: the chip says so, the login shows", async () => {
     const p = page();
     await act(async () => { await p.a.add([file("a.txt")], false); });
-    await p.settle();
-    await act(async () => { Xhr.all[0]!.answer(401, {}); });
+    await p.settle(1);
+    await act(async () => { p.xhrs[0]!.answer(401, {}); });
     expect([p.chips(), logins]).toEqual([[`error:a.txt:${T("att.loginRequired")}`], 1]);
   });
 
@@ -130,7 +133,7 @@ describe("the upload queue and the chips", () => {
     expect(p.chips().length).toBe(3);
     act(() => { stores().composer.setState({ hold: null }); p.a.sent("11", new Set([ka!, kb!])); });
     expect(p.chips().map((c) => c.split(":")[1])).toEqual(["c.txt"]);
-    await p.settle();
+    await p.settle(1);
   });
 });
 
@@ -184,5 +187,6 @@ describe("the paperclip and drag and drop", () => {
     expect(drag("dragover", null).defaultPrevented).toBe(false);
     await act(async () => { drag("drop", [file("d.txt")]); await new Promise((r) => setTimeout(r, 0)); });
     expect([p.form.classList.contains("dragover"), p.chips().map((c) => c.split(":")[1])]).toEqual([false, ["d.txt"]]);
+    await p.settle(1);
   });
 });
