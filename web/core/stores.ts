@@ -21,6 +21,8 @@ export type UiState = {
   tabShown: number;
   /** (Stage 8.5j) The folder picker is open (web/features/picker; app.js's store-backed `pk`). */
   picker: boolean;
+  /** (Stage 8.5l) "Own git worktree" for new sessions (web/features/new-session; app.js's store-backed `ownWorktree`). */
+  ownWorktree: boolean;
 };
 
 /**
@@ -96,7 +98,7 @@ export type SessionState = {
 export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState> };
 
 export const meInitial = (): MeState => ({ me: null });
-export const uiInitial = (): UiState => ({ page: "chat", settingsTab: "general", tabShown: 0, picker: false });
+export const uiInitial = (): UiState => ({ page: "chat", settingsTab: "general", tabShown: 0, picker: false, ownWorktree: false });
 export const listInitial = (): ListState => ({
   sessions: [], more: undefined, loaded: false, archived: [], archivedMore: undefined,
   projects: [], projectsLoaded: false, projectsUnreadable: false, projLists: {},

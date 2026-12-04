@@ -142,9 +142,8 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     // newSession + ensureSession through postSession; the body names the project (newSessionBody adds worktree: true
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
     // cannot have one)
-    expect((app.match(/await postSession\(pid\)/g) ?? []).length).toBe(2);
-    expect((app.match(/api\("\/api\/sessions", \{ method: "POST", body: newSessionBody\(pid(?:, false)?\) \}\)/g) ?? []).length).toBe(2);
-    expect(app).toContain("const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : { projectId: pid });");
+    // (Stage 8.5l: postSession and its body are web/features/new-session's, tests/web-new-session.test.ts)
+    expect((app.match(/await postSession\(pid\)/g) ?? []).length).toBe(1);
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST" \}\)/);
     // (the picker's Esc, #app inert, a stale browse answer dropped: tests/web-picker.test.tsx, Stage 8.5j)
     // Archived is never remembered; recent / projects are
@@ -310,15 +309,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
   const css = cssSource();
 
   test("newSession / ensureSession ask for a project when no project can take the session; callers stay quiet", () => {
-    const ask = fnBody(app, "askForProject");
-    expect(ask).toContain("const why = projectAskReason(projects, projectsUnreadable);");
-    // projects.json unreadable: adding a project would fail (503) -> a notice, no picker
-    expect(ask).toContain('if (why === "unreadable") { notice(() => t("err.projects_unreadable")); return; }');
-    expect(ask.indexOf('why === "unreadable"')).toBeLessThan(ask.indexOf("openPicker("));
-    expect(ask).toContain('openPicker("new", { first: why, files: opts.files, pasted: !!opts.pasted });'); // (the picker: tests/web-picker.test.tsx)
-    const ns = fnBody(app, "newSession");
-    expect(ns).toContain("if (!pid) { setDrawer(false); askForProject(); return; }");
-    expect(ns.indexOf("if (!pid)")).toBeLessThan(ns.indexOf('postSession(pid)'));
+    // (askForProject and newSession's own ask: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
     const es = fnBody(app, "ensureSession");
     expect(es).toContain("if (!pid) { askForProject(ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");
     expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('postSession(pid)'));
@@ -330,27 +321,15 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(app).toContain('$("new").onclick = () => newSession();');
     expect(app).toContain('$("new-top").onclick = () => newSession();');
     // (the picker's Open in "new" mode adds the folder and then starts the session in it: tests/web-picker.test.tsx)
-    expect(fnBody(app, "newSession")).toContain("return String(r.id);");
   });
 
   test("the new-session target waits for the projects and the session list still loading after the app shows (Stage 3.0l)", () => {
-    // targetReady: null once both lists answered (no extra await), else both in-flight requests (settled, not raced)
-    const tr = fnBody(app, "targetReady");
-    expect(tr).toContain("if (projectsLoaded && sessionsLoaded) return null;");
-    expect(tr).toContain("Promise.allSettled([projectsLoaded ? null : loadProjects(), sessionsLoaded ? null : sessionsLoading])");
+    // (targetReady and newSession's wait: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts; it
+    // waits for refreshSessions' request, lent as sessionsLoading)
     const rs = fnBody(app, "refreshSessions");
     expect(rs).toContain("if (!sessionsLoaded) sessionsLoading = lp;");
     expect(rs).toContain("LIST.takeActive(ask, listed);"); // (Stage 8.5a: sessions and loaded set there, tests/web-list.test.ts)
     expect(rs.indexOf("sessionsLoading = lp")).toBeLessThan(rs.indexOf("await lp"));
-    // newSession with no project named (the buttons, Alt N, the launcher's "New session") waits before newTarget();
-    // a named project does not wait; a 401 meanwhile (login shown) opens no picker
-    const ns = fnBody(app, "newSession");
-    expect(ns).toContain('const wait = typeof projectId === "string" ? null : targetReady();');
-    // nothing shows while it waits: a repeated call meanwhile (a second click, Alt N) is dropped, not a second session
-    expect(app).toContain("let newWaiting = false;");
-    expect(ns).toContain('if (wait) {\n    if (newWaiting) return;\n    newWaiting = true; await wait; newWaiting = false;\n    if ($("app").hidden) return;\n  }');
-    expect(ns.indexOf("targetReady()")).toBeLessThan(ns.indexOf("newTarget()"));
-    expect(ns.indexOf("targetReady()")).toBeLessThan(ns.indexOf("askForProject()"));
     // ensureSession (a first message, attachment or model change with no session) too
     const es = fnBody(app, "ensureSession");
     expect(es.indexOf("const wait = targetReady();")).toBeGreaterThan(-1);
@@ -364,19 +343,13 @@ describe("no default project: a new session needs a project (askForProject)", ()
 
   test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {
     // (the browser side: tests/e2e.d/new-busy.ts — a click, New session, Alt N and the menu's entry send one POST)
-    const once = fnBody(app, "newOnce");
-    expect(once).toContain("let run = newPending.get(pid);\n  if (run) { newSay(pid); return run; }");
-    // (Stage 6.8h) the controls show it: set as it starts and ends, and where they are drawn again
-    expect(once.indexOf("newPending.set(pid, run);\n  syncNewBusy();")).toBeGreaterThan(-1);
-    expect(once).toContain("newPending.delete(pid);\n    syncNewBusy();");
+    // (newOnce, its busy marks and newSession through it: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
     expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
     expect(LIST_TSX).toContain("busy={!!V().newBusy?.(pid)}");
     expect(fnBody(app, "openProjectMenu")).toContain("busyMark(b, newPending.has(p.id));");
-    expect(fnBody(app, "syncNewTarget")).toContain('busyMark($("new"), on); busyMark($("new-top"), on);');
-    expect(fnBody(app, "newSession")).toContain("return await newOnce(pid, async () => {\n      const r = await postSession(pid);");
     expect(fnBody(app, "ensureSession")).toContain("return newOnce(pid, async () => {\n      const r = await postSession(pid), id = r.id;");
     // every POST of a new session goes through newOnce (postSession is called nowhere else)
-    expect((app.match(/postSession\(/g) ?? []).length).toBe(3); // its definition and the two above
+    expect((app.match(/postSession\(/g) ?? []).length).toBe(2); // its shim and the one above
   });
 
   test("chipFor (attachment chips) does not shadow t() with a local named t: it once did, and every chip threw", () => {
@@ -396,7 +369,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
   test("files pasted or dropped with no project wait in the picker and are attached to the session Open starts", () => {
     expect(fnBody(app, "addFiles")).toContain("await ensureSession(undefined, { files, pasted })");
     // (they wait in the picker and the session Open starts gets them: tests/web-picker.test.tsx, Stage 8.5j)
-    expect(fnBody(app, "askForProject")).toContain("files: opts.files, pasted: !!opts.pasted");
+    // (askForProject hands them on: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
   });
 
   test("a folder that holds $PIAYN_HOME (Stage 6.5i, D354): the first Open shows the warning in the picker, a second Open of that folder sends holdsHome; $PIAYN_HOME itself: the server's refusal as an error", () => {

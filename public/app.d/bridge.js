@@ -44,6 +44,12 @@ window.PiaynBridge = (() => {
     newSession: (pid) => newSession(pid), addFiles: (files, pasted) => addFiles(files, pasted),
     // (Stage 8.5k) Settings > Projects: the send gate after its list, the open session's chip after a project's model
     syncReady: () => syncReady(), refreshSessionModel: () => refreshSessionModel(), get mePinned() { return mePinned; },
+    // (Stage 8.5l) a new session (web/features/new-session): the page's per-session objects (changed there in place), the
+    // lists' requests on their way, the notice line, the open session, the header, the composer's send
+    get sessionProjects() { return sessionProjects; }, get sessionWorktrees() { return sessionWorktrees; }, get sessionPrepares() { return sessionPrepares; }, get wtHeard() { return wtHeard; },
+    get sessionsLoading() { return sessionsLoading; }, get noticeMsg() { return noticeMsg; }, closeProjectMenu: (refocus) => closeProjectMenu(refocus),
+    openSessionAs: (id, title) => openSession(id, title), sessionGone: () => sessionGone(), syncHeader: (s) => syncHeader(s),
+    get sending() { return sending; }, get sendHold() { return sendHold; },
     reloadProjects: () => { loadProjects().then(renderSessions).catch(() => {}); },
     // (Stage 8.3a, D419) the PiP panel: its aux stream, the hub's occasions and commands, the page's route, the shared
     // upload queue and chips, the context dialog, the composer's quotes, the model list and the default

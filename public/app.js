@@ -206,6 +206,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ti
 // actions (LIST, web/core/list.ts) do those, and tests/store-globals.test.ts fails on one in public/. One name per line
 // (tests/fragments.test.ts keeps app.d's names apart from these); the list grows wave by wave and goes in 8.8.
 // (Stage 8.5j) pk: the folder picker is open (web/features/picker); only read here.
+// (Stage 8.5l) ownWorktree: "Own git worktree" for new sessions (web/features/new-session reads it from storage at load).
 const STORES = window.PiaynLib.pageStores();
 const STORE_VARS = {
   current: ["session", "sid"],
@@ -225,6 +226,7 @@ const STORE_VARS = {
   marked: ["list", "marked"],
   since: ["list", "since"],
   pk: ["ui", "picker"],
+  ownWorktree: ["ui", "ownWorktree"],
   lastState: ["session", "state"],
   busy: ["session", "busy"],
   compacting: ["session", "compacting"],
@@ -807,82 +809,22 @@ LIST.load();
 const sessionProjects = {}; // session id -> project id, for sessions not (yet) in a list: just created, or an #id older than the list
 const sessionWorktrees = {}; // session id -> its worktree {branch} (POST /api/sessions, /state), for sessions not (yet) in a list
 // (Stage 6.8k, D365) the new sessions whose worktree is being made (POST /api/sessions answered worktreePending, /state;
-// a list row says it too), and the last `event: worktree` bodies by id (app.d/worktree-prep.js: how one ended, also for
+// a list row says it too), and the last `event: worktree` bodies by id (web/features/new-session since 8.5l: how one ended, also for
 // an answer that comes after it)
 const sessionPrepares = new Set(), wtHeard = new Map();
-/**
- * What POST /api/sessions answered for this tab's new session: its project and worktree (or that one is being made).
- * False when its worktree was not made after all (the event came first): the notice says why, and it is not opened.
- */
-function tookSession(r, pid) {
-  const id = String(r.id), heard = wtHeard.get(id);
-  sessionProjects[id] = r.projectId || pid;
-  if (r.worktree) sessionWorktrees[id] = r.worktree;
-  if (!r.worktreePending) return true;
-  if (!heard) sessionPrepares.add(id);
-  else if (heard.failed) { notice(() => t("worktree.prepareFailed", { error: requestErrorText(heard.failed.code, heard.failed.error, heard.failed.params) })); return false; }
-  else sessionWorktrees[id] = { branch: heard.branch };
-  return true;
-}
+// (Stage 8.5l) tookSession: web/features/new-session (app.js's shim below)
 // session id -> the session it was forked from {sessionId, entryId, title?, gone?} (Stage 2.3e: POST /fork, /state), for
 // the lineage line when the row (which carries {sessionId, entryId} only) or the source's row is not known
 const sessionForks = {};
-// "Own git worktree" (Stage 2.3b; the project chooser's checkbox, remembered): every new session (New session, a
-// project's "+", the chooser, a first message or attachment, the picker's Open) gets a git worktree and branch of its own
-// where the project can have one; elsewhere a normal session (postSession), so the option never blocks a session
-let ownWorktree = false;
-try { ownWorktree = localStorage.getItem("piayn.ownWorktree") === "1"; } catch {}
-// (Stage 6.8k, D365: background) the server answers once the session exists; its worktree is made after (event: worktree)
-const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : { projectId: pid });
-/**
- * POST /api/sessions for project `pid`. With the worktree option on, a project that cannot have a worktree (400
- * worktree_unavailable: not a git repository, a folder inside one, no commits yet) gets a normal session instead, and an
- * info notice says why (and so that the option is on). Any other failure throws as before.
- */
-async function postSession(pid) {
-  try { return await api("/api/sessions", { method: "POST", body: newSessionBody(pid) }); } catch (err) {
-    if (!ownWorktree || err.code !== "worktree_unavailable") throw err;
-    notice(() => t("worktree.fallback", { error: requestErrorText(err.code, err.message, err.params) }), "info");
-    return api("/api/sessions", { method: "POST", body: newSessionBody(pid, false) });
-  }
-}
-// (Stage 6.8g) One new session at a time per project: project id -> the promise of the session being made there (its id
-// once open). newOnce(pid, make) runs make() (POST, then open the session; it resolves to the id) unless one is on its
-// way in that project, and then hands back that one's promise: a repeated "+", New session, Alt N, menu or launcher
-// entry, or a first attachment sends nothing more (an SSH project's worktree took seconds, and each click made a session).
-// (Stage 6.8h) Meanwhile that project's "+", its project menu entry and New session (when it is their target) are
-// aria-busy (a turning ring, app.css), and after NEW_SAY_MS (or at once on a repeated call) the notice line says the
-// session is being made there; it goes when the session opens (a failure's notice stays).
-const newPending = new Map(), NEW_SAY_MS = 1000;
-function newOnce(pid, make) {
-  let run = newPending.get(pid);
-  if (run) { newSay(pid); return run; }
-  const say = setTimeout(() => newSay(pid), NEW_SAY_MS);
-  run = make().finally(() => {
-    clearTimeout(say);
-    newPending.delete(pid);
-    syncNewBusy();
-    if (noticeMsg && noticeMsg.newFor === pid) notice("");
-  });
-  newPending.set(pid, run);
-  syncNewBusy();
-  return run;
-}
-/** The notice "Creating a new session in <project>…" while one is on its way there. */
-function newSay(pid) {
-  if (!newPending.has(pid)) return;
-  const msg = () => { const p = projectById(pid); return t("project.creating", { name: p ? projectLabel(p) : pid }); };
-  msg.newFor = pid;
-  notice(msg, "info");
-}
+// (Stage 8.5l) The new-session flow is web/features/new-session/model.ts: "Own git worktree" (ownWorktree: store-backed,
+// ui.ownWorktree), postSession, newOnce (one at a time per project; newPending.has: one on its way there), tookSession,
+// newTarget, targetReady, askForProject, newSession, syncNewTarget, syncNewBusy. These names stay for the page's callers.
+function postSession(pid) { return bridgeCall("postSession", pid); }
+function newOnce(pid, make) { return bridgeCall("newOnce", pid, make); }
+function tookSession(r, pid) { return bridgeCall("tookSession", r, pid); }
+const newPending = { has: (pid) => !!bridgeCall("newBusy", pid) };
 const busyMark = (b, on) => { if (!b) return; if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy"); };
-/** aria-busy on the new-session controls whose project has a session on its way (newPending). */
-function syncNewBusy() {
-  for (const b of $("sessions").querySelectorAll(".proj-head[data-project] .proj-plus")) busyMark(b, newPending.has(b.closest(".proj-head").dataset.project));
-  for (const b of $("project-menu").querySelectorAll(".proj-opt[data-project]")) busyMark(b, newPending.has(b.dataset.project));
-  const target = newTarget(), on = !!target && newPending.has(target);
-  busyMark($("new"), on); busyMark($("new-top"), on);
-}
+function syncNewBusy() { bridgeCall("syncNewBusy"); }
 const projectById = (id) => projects.find((p) => p.id === id);
 // The active list holds only the 200 most recent sessions. While it is full, each expanded group of the Projects view
 // also loads its project's own list (GET /api/sessions?project=<id>, no scan cap), so a project whose sessions are all
@@ -902,7 +844,7 @@ function currentProjectId() {
   return e ? sessionProject(e) : sessionProjects[current] || null;
 }
 /** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none). */
-const newTarget = () => newSessionTarget(currentProjectId(), projects, sessionList);
+const newTarget = () => bridgeCall("newTarget") ?? null;
 // newTarget() reads the projects and the active session list, and right after the app shows (showApp) both may still be
 // on the way: a "New session" then asked for a first project that exists, or picked one by the projects alone (Stage
 // 3.0l). After the wait, showApp's refreshSessions (it awaits both requests first) has already auto-opened the most
@@ -910,26 +852,8 @@ const newTarget = () => newSessionTarget(currentProjectId(), projects, sessionLi
 // (ensureSession) goes into that session. sessionsLoaded: GET /api/sessions has answered once; sessionsLoading:
 // refreshSessions' request until then.
 let sessionsLoading = null; // (sessionsLoaded: store-backed)
-/**
- * Waits for whichever of the two lists has not arrived yet (the requests already in flight; a failure leaves what is
- * known). null when both are known: the caller goes on in the same task (newSession's history / drawer order).
- */
-function targetReady() {
-  if (projectsLoaded && sessionsLoaded) return null;
-  return Promise.allSettled([projectsLoaded ? null : loadProjects(), sessionsLoaded ? null : sessionsLoading]);
-}
-/**
- * No project can take a new session: the folder picker opens with a line saying why (#pk-lead: none added yet ->
- * project.addFirst, only unusable ones -> project.noneUsable); Open there adds the folder and starts the session in it.
- * projects.json unreadable: adding a project fails too (503), so only a notice says so and no picker opens.
- * opts.files / opts.pasted: files dropped or pasted meanwhile, attached to the new session after Open.
- */
-function askForProject(opts = {}) {
-  const why = projectAskReason(projects, projectsUnreadable);
-  if (why === "unreadable") { notice(() => t("err.projects_unreadable")); return; }
-  setDrawer(false); leaveSettings();
-  openPicker("new", { first: why, files: opts.files, pasted: !!opts.pasted });
-}
+function targetReady() { return bridgeCall("targetReady") ?? null; }
+function askForProject(opts = {}) { bridgeCall("askForProject", opts); }
 /** (Stage 8.5j) The folder picker (web/features/picker): "new" adds a folder and starts a session there, "add" only adds it. */
 function openPicker(mode, opts) { bridgeCall("openPicker", mode, opts); }
 /** ensureSession's error when it had to ask for a project instead: the caller shows nothing more. */
@@ -1209,54 +1133,11 @@ addEventListener("hashchange", () => {
     else if (r === "elsewhere") syncHash(); // another view shows it (PiP's panel, "notAPage"): the address back to what is open
   }).catch(() => {});
 });
-let newWaiting = false; // newSession: a call with no project named is waiting for the lists (targetReady)
-/** A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none). */
-async function newSession(projectId) {
-  // the drawer closes in the same task as openSession (below), as a row tap: its history entry then stays as the new
-  // session's, and Back returns to the one before (closed before the await, its go(-1) would land first and the new
-  // #id would replace the previous session's entry)
-  leaveSettings(); closeProjectMenu(false);
-  // no project named: the target needs the projects and the session list (targetReady); a 401 meanwhile shows the login.
-  // Nothing shows while they load, so a repeated click or Alt N meanwhile is dropped: one session, not one per call.
-  const wait = typeof projectId === "string" ? null : targetReady();
-  if (wait) {
-    if (newWaiting) return;
-    newWaiting = true; await wait; newWaiting = false;
-    if ($("app").hidden) return;
-  }
-  const pid = typeof projectId === "string" ? projectId : newTarget();
-  if (!pid) { setDrawer(false); askForProject(); return; }
-  const first = !newPending.has(pid); // (Stage 6.8g) else the one on its way there: nothing is sent again
-  try {
-    return await newOnce(pid, async () => {
-      const r = await postSession(pid);
-      if (!tookSession(r, pid)) return undefined;
-      App.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
-      setDrawer(false);
-      openSession(r.id, t("session.new"));
-      if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
-      refreshSessions();
-      if (!mobile.matches) text.focus();
-      return String(r.id);
-    });
-  } catch (err) {
-    if (!first) return; // (the call that sent it says why)
-    setDrawer(false);
-    if (loggedOut(err)) return;
-    notice(() => t("project.openFailed", { error: requestErrorText(err.code, err.message, err.params) }));
-    loadProjects().then(renderSessions).catch(() => {}); // a project gone or unusable meanwhile: show its state
-  }
-}
+/** A new session in a project (default: the new-session target), opened at once (web/features/new-session); its id. */
+function newSession(projectId) { return Promise.resolve(bridgeCall("newSession", projectId)); }
 $("new").onclick = () => newSession();
 $("new-top").onclick = () => newSession();
-/** The new-session buttons name their target project in the tooltip. */
-function syncNewTarget() {
-  const p = projectById(newTarget()), base = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
-  const label = ownWorktree ? `${base} · ${t("worktree.option")}` : base; // the remembered option, visible on hover
-  if ($("new").title !== label) { $("new").title = label; $("new-top").title = label; $("new-top").setAttribute("aria-label", label); }
-  const on = !!p && newPending.has(p.id); // (Stage 6.8h) its target has a session on its way
-  busyMark($("new"), on); busyMark($("new-top"), on);
-}
+function syncNewTarget() { bridgeCall("syncNewTarget"); }
 
 // (the sidebar's views, Recent | Projects | Priority | Archived: web/features/sidebar SideView since Stage 8.5d)
 

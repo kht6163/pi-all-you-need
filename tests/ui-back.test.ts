@@ -271,16 +271,13 @@ describe("app.js wiring", () => {
     expect(fnBody(app, "refreshSessions")).not.toContain("history.");
     // New session (the drawer's or the top bar's): the drawer closes in the same task as openSession, after the await,
     // so its entry stays as the new session's and Back returns to the one before (as a row tap)
-    const ns = fnBody(app, "newSession"), open = ns.indexOf("openSession(r.id");
-    expect(ns.indexOf("await postSession")).toBeLessThan(ns.lastIndexOf("setDrawer(false);\n      openSession(r.id"));
-    expect(ns.lastIndexOf("setDrawer(false);\n      openSession(r.id")).toBe(open - "setDrawer(false);\n      ".length);
-    expect(ns.slice(0, ns.indexOf("await postSession"))).not.toMatch(/setDrawer\(false\);(?! askForProject)/);
+    // (newSession: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
     expect(f.indexOf("if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf('App.closeOverlays("open:settings");'));
     expect(f.indexOf('App.closeOverlays("open:settings");')).toBeLessThan(f.indexOf("const st = history.state"));
     // the hashchange handler still closes the picker first (Stage 3.0s: its occasion, tests/ui-overlays.test.ts; the
     // viewer's and the Changes view's registrations are React's since Stage 8.3d / 8.3e: tests/web-viewer.test.tsx,
     // tests/web-changes.test.tsx)
-    const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
+    const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("function newSession("));
     expect(hc).toMatch(/^addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/);
     // (the picker's hashchange 10: web/features/picker since Stage 8.5j, tests/web-picker.test.tsx)
   });

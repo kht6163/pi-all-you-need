@@ -96,7 +96,7 @@ describe("app.js seams and app.d/session-tags.js", () => {
     expect(r).toContain("L().groupByProject(keep ? all.filter(keep) : all, l.projects)");
     expect(r).toContain("shown = keep ? found.filter(keep) : found;");
     expect(r).toContain('t("tags.noMatch")');
-    for (const f of ["newSession", "ensureSession"]) expect(fnBody(app, f)).toContain('App.emit("sessionCreated", String(');
+    expect(fnBody(app, "ensureSession")).toContain('App.emit("sessionCreated", String('); // (newSession's: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
   });
   test("its registrations, with the stage's orders ending in 3", () => {
     const one = (hook: string) => hooks(app, hook).filter((h) => /\btag/i.test(h.fn));
