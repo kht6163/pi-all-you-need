@@ -14,9 +14,10 @@ const DICT = (globalThis as any).PiaynLocales;
 
 describe("Stage 2.5q: archive undo", () => {
   // (Stage 8.5g) archive() and its Undo notice: web/features/menus/actions.ts, tests/web-menus.test.tsx
-  test("the notice's action button runs the action after clearing the notice", () => {
-    const n = between(app, "function notice(msg, kind, action)", "\n}\n");
-    expect(n).toContain('b.onclick = () => { const run = noticeAction && noticeAction.run; notice(""); if (run) run(); };');
+  // (the notice's action button runs the action after clearing the notice: web/features/composer NoticeLine since Stage 8.7a,
+  // tests/web-composer.test.tsx "the notice line")
+  test("the archive's undo is a notice action", () => {
+    expect(app).toContain("function notice(msg, kind, action) { COMPOSER.notice(msg, kind, action); }");
   });
 });
 

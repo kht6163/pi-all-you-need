@@ -64,20 +64,12 @@ function chipFor(a) {
 }
 /**
  * Put words and attached files into session `sid`'s composer (Stage 4.1g, D195: a queued message taken back to edit;
- * reused by 4.1h): the words above what is typed there, on a line of their own, the caret at their end; the files as
- * done chips (already uploaded to `sid`: [{name, display, size, image}]) after the chips there, a name already there
- * once, at most MAX_ATTACH. A history recall showing in the box gives way to the typed draft first. Another session
- * than the open one: its parked text and stored draft get the words.
+ * reused by 4.1h): the words (web/core/composer.ts put: above what is typed there, the caret at their end; a message of
+ * that session on its way: after that send) and the files as done chips (already uploaded to `sid`: [{name, display,
+ * size, image}], putAttachments) after the chips there, a name already there once, at most MAX_ATTACH.
  */
-function putInComposer(sid, put = {}) {
-  // (Stage 4.9d, D248; after pi-pocket (MIT) a6053e8c / c86c6378) a message of that session on its way: the box holds
-  // still (4.6b) and the send clears it only when it still holds the sent words, so what comes now waits for that send
-  // (the form's submit puts it, in order, once the send ended)
-  if (sendHold && sendHold.sid === sid) { putsWaiting.push({ sid, put }); return; }
-  let { text: words = "", attachments = [] } = put || {};
-  const x = { phase: "put", sid, text: String(words || "") };
-  App.emit("composeText", x); // (Stage 4.1h: a quote reply's passage back into its strip)
-  words = String(x.text || "");
+function putInComposer(sid, put = {}) { COMPOSER.put(sid, put); }
+function putAttachments(sid, attachments) {
   const list = drafts.get(sid) || [];
   drafts.set(sid, list);
   for (const a of Array.isArray(attachments) ? attachments : []) {
@@ -87,21 +79,7 @@ function putInComposer(sid, put = {}) {
     list.push({ key: ++attKey, sid, file: null, uploadName: display, display, size: Number(a.size) || 0, status: "done", progress: 1, name: a.name, image: a.image === true });
   }
   keepAttached(sid);
-  const join = (old) => (words && old ? `${words}\n${old}` : words || old);
-  if (sid !== current) {
-    const v = join(texts.get(sid) ?? readDraft(store(), sid));
-    texts.set(sid, v);
-    writeDraft(store(), sid, v);
-    return;
-  }
-  const base = composerDraft();
-  browsing = null;
-  text.value = join(base);
-  text.setSelectionRange(words.length, words.length);
-  autosize();
-  renderAttachments(); // (syncComposer too)
-  scheduleDraft();
-  text.focus();
+  if (sid === current) renderAttachments(); // (syncComposer too)
 }
 function renderAttachments() {
   const list = draft(), ul = $("attachments");
@@ -230,28 +208,7 @@ function upload(sid, a) {
 }
 $("attach").onclick = () => $("file-input").click();
 $("file-input").onchange = () => { const files = [...$("file-input").files]; $("file-input").value = ""; addFiles(files, false); };
-// Pasted files (screenshots): uploaded as attachments. When the clipboard also has text (e.g. copied from an office
-// app, which adds a picture of it), the text is pasted as usual too. A long text goes in as a token (Stage 2.5n).
-text.addEventListener("paste", (e) => {
-  const files = [...((e.clipboardData && e.clipboardData.files) || [])];
-  const value = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-  if (files.length) { if (!value) e.preventDefault(); addFiles(files, true); }
-  if (value && isLongPaste(value)) { e.preventDefault(); insertPaste(value); }
-});
-/** Put a long paste in as "[Pasted #n: …]" at the caret; the text is kept (pastesOf) until the message is sent. */
-function insertPaste(value) {
-  if (text.readOnly) return; // a message on its way (Stage 4.6b): the box holds still
-  const have = pastesOf(current), n = nextPasteId(have);
-  setPastes(current, { ...have, [n]: value });
-  const label = pasteLabel(n, value);
-  // insertText keeps the browser's undo; where it is not supported, setRangeText and the input event by hand
-  let done = false;
-  try { done = document.execCommand("insertText", false, label); } catch {}
-  if (!done || !text.value.includes(label)) {
-    text.setRangeText(label, text.selectionStart, text.selectionEnd, "end");
-    text.dispatchEvent(new Event("input"));
-  }
-}
+// (Pasted files and long pastes: web/core/composer.ts paste, Stage 8.7a: the files come to addFiles)
 // Drag and drop anywhere in the window (a drop that misses the composer must never navigate to the file).
 const hasFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
 addEventListener("dragover", (e) => {

@@ -1,0 +1,496 @@
+// The composer's actions (Stage 8.7a, D427; design 8.5 §2.3, §4.4 C1): what the box holds per session, its drafts and
+// history, long pastes, the keys, the send (its hold while the message is on its way), Stop and Esc twice, the send
+// mode and the notice line, over the `composer` store, with no React. The box itself (textarea#text) is the React
+// part's (web/features/composer, uncontrolled: these actions assign its value only when a session switches or words
+// are put in; typing never goes back into it), read here through env.el(). app.js makes the page's one
+// (PiaynLib.pageComposer(env), before the React bundle: its old names - notice, syncComposer, putInComposer, ... - are
+// one-line adapters the vanilla fragments still call) and hands in what is still its own (the attachments until 8.7b,
+// the @ and / popups until 8.7b-c, the provider's gate, the new session). A test makes its own with createComposer.
+import type { StoreApi } from "zustand/vanilla";
+import type { ComposerState, SessionState } from "./stores";
+
+export type Msg = string | (() => string);
+export type NoticeAction = { label: () => string; run: () => void };
+/** The vanilla attachments of a session's draft (8.7b moves them here): what the send and the gate read. */
+export type DraftAtt = { key: number; status: string; name?: string; display?: string };
+export type Gate = { ready: boolean; blocked: string; pending: boolean; failed: boolean; done: boolean };
+
+export type ComposerEnv = {
+  /** The box (null before the React part drew it) and the form around it (index.html's #form). */
+  el: () => HTMLTextAreaElement | null;
+  form: () => HTMLFormElement | null;
+  storage: () => Storage | null;
+  /** web/lib; default globalThis.PiaynLib. */
+  lib?: () => Record<string, any>;
+  t: (key: string, params?: Record<string, unknown>) => string;
+  /** The send keys' environment (lib sendKey): a Mac, a touch screen. */
+  mac: () => boolean;
+  touch: () => boolean;
+  /** The @ and / popups (app.d mentions.js / commands.js until 8.7b-c): a key they took, whether one shows, closing both, the caret moved or the words changed. */
+  commandKey?: (e: KeyboardEvent) => boolean;
+  mentionKey?: (e: KeyboardEvent) => boolean;
+  popupShown?: () => boolean;
+  closePopups?: () => void;
+  closeCommands?: () => void;
+  typed?: () => void;
+  /** The send button's other conditions (the provider, the attachments) and what follows a hold (the chips going). */
+  gate: (hold: ComposerState["hold"]) => Gate;
+  /** The open session's sent texts in the log, oldest first (↑ recalls them first). */
+  sessionSent: () => string[];
+  /** An expired sign-in's notice stays through a send while its provider is still marked (clearNotice). */
+  keepNotice?: (action: NoticeAction | null) => boolean;
+  // the send
+  first: (hook: string, arg: unknown) => unknown;
+  emit: (hook: string, arg: unknown) => void;
+  refreshMe: () => Promise<unknown>;
+  blockText: () => string;
+  creating: () => Promise<unknown> | null;
+  ensureSession: (title: string) => Promise<string>;
+  rawTitle: (s: string) => string;
+  atts: (sid: string | null) => DraftAtt[];
+  /** The sent attachments leave session `sid`'s draft. */
+  attsSent: (sid: string, keys: Set<number>) => void;
+  /** Files put back with words (a queued message taken back to edit): into session `sid`'s draft. */
+  putAtts?: (sid: string, attachments: unknown[]) => void;
+  addFiles?: (files: File[], pasted: boolean) => void;
+  api: (path: string, init?: RequestInit) => Promise<any>;
+  uuid: () => string;
+  requestErrorText: (code: unknown, message: unknown, params: unknown) => string;
+  askedForProject: (err: unknown) => boolean;
+  vision: () => boolean;
+  /** After a send was taken: the log follows, the session's model chip and the lists. */
+  sent?: (sid: string) => void;
+  refreshSessions?: () => void;
+  /** Stop: a manual compaction still summarizing ends (true: one was). */
+  stopCompaction?: (id: string) => boolean;
+  /** Esc twice may stop now: the app shows, no settings, no picker, no drawer. */
+  escAllowed?: () => boolean;
+  /** The send mode was changed (Settings > General's buttons follow). */
+  modeChanged?: () => void;
+  now?: () => number;
+  later?: (f: () => void, ms: number) => unknown;
+  clear?: (id: unknown) => void;
+};
+
+type Put = { text?: string; attachments?: unknown[] };
+type CX = { phase: string; sid: string | null; text: string; sent?: ((sid: string) => void)[] };
+type Err = Error & { code?: string; params?: Record<string, unknown> };
+
+/** How long after the last keystroke a draft is written (Stage 2.4e). */
+export const DRAFT_MS = 400;
+/** Esc twice within this stops the agent. */
+export const ESC_MS = 1000;
+const MODE_KEY = "piayn-busy-mode";
+
+export function createComposer(store: StoreApi<ComposerState>, session: StoreApi<SessionState>, env: ComposerEnv) {
+  const L = () => (env.lib ? env.lib() : (globalThis as any).PiaynLib) as Record<string, any>;
+  const later = env.later ?? ((f: () => void, ms: number) => setTimeout(f, ms));
+  const clear = env.clear ?? ((id: unknown) => clearTimeout(id as number));
+  const now = env.now ?? (() => performance.now());
+  const get = () => store.getState();
+  const set = (p: Partial<ComposerState>) => store.setState(p);
+  const sid = () => session.getState().sid;
+  const box = () => env.el();
+  const value = () => box()?.value ?? "";
+  // what is not in the store: Maps of the sessions' parked texts and pastes, the draft's timer, the puts waiting
+  const texts = new Map<string, string>(); // session id -> unsent composer text (switching sessions parks it here)
+  const pastes = new Map<string | null, Record<string, string>>(); // session id (null: none open) -> { n: text }
+  let draftTimer: unknown = 0, draftFor: string | null | undefined; // the pending write and whose composer it is for
+  const putsWaiting: { sid: string; put: Put }[] = []; // (Stage 4.9d, D248) put while that session's message was on its way
+  let newDraftShown = false; // the "new" draft goes into the empty no-session composer once per load
+  let sendOther = false; // the next submit came from Ctrl/⌘+Shift+Enter (Stage 4.1l, D199)
+  let escAt = 0, escTimer: unknown = 0;
+
+  // ---- pastes (Stage 2.5n): "[Pasted #n: 300 lines]" tokens, their texts per session here and in storage
+  const pastesOf = (id: string | null | undefined) => {
+    const k = id || null;
+    if (!pastes.has(k)) pastes.set(k, L().readPastes(env.storage(), k));
+    return pastes.get(k)!;
+  };
+  const c = {
+    store,
+    texts,
+    pastesOf,
+    setPastes(id: string | null | undefined, obj: Record<string, string>) {
+      const k = id || null;
+      pastes.set(k, obj);
+      // a full quota only loses the stored copy (the box still has the token and this tab the text): say so once per paste
+      if (!L().writePastes(env.storage(), k, obj) && Object.keys(obj).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
+      if (k === (sid() || null)) c.sync();
+    },
+    /** Drop session `id`'s pastes whose token is no longer in `v` (that session's composer text). */
+    keepPastes(id: string | null, v: string) {
+      const have = pastesOf(id), kept = L().keptPastes(have, v);
+      if (kept !== have) c.setPastes(id, kept);
+    },
+    /** The open composer's draft: while ↑/↓ shows a recalled text, the typed one kept aside. */
+    draft(): string { const b = get().browsing; return b ? b.draft : value(); },
+
+    // ---- what the box shows
+    autosize() { const el = box(); if (!el) return; el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 200)}px`; },
+    /** The box's words and the send's conditions into the store (the React part draws from them); the form's marks now. */
+    sync() {
+      const v = value(), hold = get().hold, held = !!hold && hold.sid === sid();
+      const el = box();
+      // (Stage 4.6b, D213) a message on its way: the box holds still (read-only); set here at once, not at the next
+      // render: the quote strip (MutationObserver on #form) and a put read it right away
+      if (el && el.readOnly !== held) el.readOnly = held;
+      const f = env.form();
+      if (f) {
+        f.toggleAttribute("data-sending", held);
+        if (held) f.setAttribute("aria-busy", "true"); else f.removeAttribute("aria-busy");
+      }
+      const gate = env.gate(hold), g = get().gate;
+      const pasteHint = !!L().hasPastes(v, pastesOf(sid()));
+      const same = g.ready === gate.ready && g.blocked === gate.blocked && g.pending === gate.pending && g.failed === gate.failed && g.done === gate.done;
+      if (v !== get().value || pasteHint !== get().pasteHint || !same) set({ value: v, pasteHint, gate: same ? g : gate });
+    },
+    /** The box was typed in (its input event). */
+    input() {
+      c.autosize();
+      set({ browsing: null }); // (before the popups follow: a recalled "/name" being edited offers commands again)
+      c.sync();
+      env.typed?.();
+      c.scheduleDraft();
+      const id = sid();
+      if (id) L().sendIdDrop(env.storage(), id); // (Stage 4.9d, D248) words edited: a kept request id ends
+    },
+    /** Words into the open box (a suggestion chip, a command's text): the caret at their end. */
+    fill(words: string, focus = true) {
+      const el = box();
+      if (!el || el.readOnly) return;
+      el.value = words;
+      if (focus) el.focus();
+      el.setSelectionRange(words.length, words.length);
+      c.autosize(); c.sync(); c.scheduleDraft();
+    },
+
+    // ---- drafts (Stage 2.4e): piayn.draft.<sid> ("new" with none open) 400 ms after the last keystroke, at once on
+    // pagehide, a hidden tab, a switch or a send
+    scheduleDraft() {
+      const id = sid();
+      if (draftFor !== undefined && draftFor !== id) c.flushDraft();
+      draftFor = id;
+      clear(draftTimer);
+      draftTimer = later(() => c.flushDraft(), DRAFT_MS);
+    },
+    flushDraft() {
+      clear(draftTimer);
+      if (draftFor === undefined) return;
+      const id = draftFor;
+      draftFor = undefined;
+      // the composer still shows that session's text (its typed draft while ↑/↓ shows a recalled one), else its parked copy
+      L().writeDraft(env.storage(), id, id === sid() ? c.draft() : texts.get(id as string) || "");
+    },
+    /** Session `id`'s text goes: parked, pending and stored (a forgotten session, a command that ran in it). */
+    dropDraft(id: string) {
+      texts.delete(id);
+      if (draftFor === id) { clear(draftTimer); draftFor = undefined; }
+      L().writeDraft(env.storage(), id, "");
+    },
+    /** The no-session view: the stored "new" draft back into an empty box (once per load, so a cleared one stays). */
+    showNewDraft() {
+      if (newDraftShown || sid()) return;
+      newDraftShown = true;
+      const el = box();
+      if (el && !el.value) { el.value = L().readDraft(env.storage(), null); c.autosize(); c.sync(); }
+    },
+    /** Stored drafts of sessions not in `keep` go (once per load, with complete lists: app.js pruneStaleDrafts). */
+    pruneDrafts(keep: (string | null | undefined)[]) {
+      L().pruneDrafts(env.storage(), keep.concat(sid(), get().shownFor, draftFor, [...texts.keys()]));
+    },
+    /**
+     * The composer moves to session `id` (web/core/session.ts open's park): whether it held another session's text (or
+     * none since the load). Its typed text parked under the old one, the new one's back (memory first, storage lags).
+     */
+    park(id: string): boolean {
+      const el = box();
+      const opened = get().shownFor !== id;
+      const b = get().browsing;
+      // a recalled history text is not the draft: the typed one comes back before it is parked, stored or moved in
+      if (opened && b && el) { el.value = b.draft; set({ browsing: null }); }
+      if (opened) c.flushDraft(); // the old composer's last keystrokes are stored under its own key first
+      const was = get().shownFor, v = value();
+      if (opened && was) {
+        if (v) texts.set(was, v); else texts.delete(was);
+        if (el) el.value = texts.get(id) ?? L().readDraft(env.storage(), id);
+        c.autosize();
+      } else if (opened && !v) { if (el) el.value = L().readDraft(env.storage(), id); c.autosize(); } // the first session after a load
+      else if (opened) { // typed with no session open: moves in (its pastes too)
+        L().writeDraft(env.storage(), id, v); L().writeDraft(env.storage(), null, "");
+        c.setPastes(id, pastesOf(null)); c.setPastes(null, {});
+      }
+      if (opened) { texts.delete(id); set({ browsing: null }); }
+      set({ shownFor: id });
+      if (opened) c.sync();
+      return opened;
+    },
+    /** The open session closed (deleted): what was typed there stays in the box, now the no-session one. */
+    closed() { set({ shownFor: null }); },
+    /** A session deleted: its pastes (the open one's stay with its text in the box, now no-session ones). */
+    forgetPastes(id: string) {
+      if (sid() === id) c.setPastes(null, pastesOf(id));
+      c.setPastes(id, {});
+    },
+    /** (refreshSessions) The open #id does not exist: its box is the no-session one, its draft and pastes go. */
+    missing(id: string) {
+      set({ shownFor: null });
+      c.dropDraft(id);
+      c.setPastes(null, pastesOf(id)); c.setPastes(id, {});
+    },
+
+    // ---- history (Stage 2.4e): ↑ in an empty box or at caret 0 recalls what was sent (the session's, then this
+    // browser's ring), ↓ on the last line comes forward and back to the draft
+    historyKey(e: KeyboardEvent): boolean {
+      const el = box();
+      if (!el || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || el.readOnly) return false; // (a message on its way: the box holds still)
+      if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+      if (env.popupShown?.() || el.selectionStart !== el.selectionEnd) return false;
+      const b = get().browsing;
+      const list = b ? b.list : L().historyList(sid() ? env.sessionSent() : [], L().readSent(env.storage()));
+      const r = L().browseHistory(b, e.key, el.value, el.selectionStart, list);
+      if (!r) return false;
+      e.preventDefault();
+      if (!b) c.flushDraft(); // the typed draft is stored before the first recall replaces it in the box
+      set({ browsing: r.state && { ...r.state, list } });
+      el.value = r.text;
+      el.setSelectionRange(r.text.length, r.text.length);
+      c.autosize();
+      c.sync();
+      env.closePopups?.(); // (not stored as the draft: the typed one stays stored until the recalled text is edited)
+      return true;
+    },
+
+    /**
+     * The box's keys, in order: nothing while an IME composes (its Enter, Esc and arrows are the composition's), the /
+     * popup's, the @ popup's, the history's, then (Stage 4.8j, D245) Enter is a new line, ⌘/Ctrl+Enter sends, with
+     * Shift the other way (Stage 4.1l); a touch screen sends only with the button (lib sendKey).
+     */
+    keydown(e: KeyboardEvent) {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (env.commandKey?.(e)) return;
+      if (env.mentionKey?.(e)) return;
+      if (c.historyKey(e)) return;
+      const send = L().sendKey(e, { mac: env.mac(), touch: env.touch() });
+      if (send) { e.preventDefault(); sendOther = send === "other"; env.form()?.requestSubmit(); }
+    },
+
+    // ---- pastes: files (screenshots) are attachments; a long text goes in as a token. When the clipboard also has text
+    // (an office app adds a picture of it), the text is pasted as usual too.
+    paste(e: ClipboardEvent) {
+      const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+      const v = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+      if (files.length) { if (!v) e.preventDefault(); env.addFiles?.(files, true); }
+      if (v && L().isLongPaste(v)) { e.preventDefault(); c.insertPaste(v); }
+    },
+    /** A long paste in as "[Pasted #n: …]" at the caret; its text kept (pastesOf) until the message is sent. */
+    insertPaste(v: string) {
+      const el = box();
+      if (!el || el.readOnly) return; // a message on its way (Stage 4.6b): the box holds still
+      const have = pastesOf(sid()), n = L().nextPasteId(have);
+      c.setPastes(sid(), { ...have, [n]: v });
+      const label = L().pasteLabel(n, v);
+      // insertText keeps the browser's undo; where it is not supported, setRangeText and the input event by hand
+      let done = false;
+      try { done = document.execCommand("insertText", false, label); } catch {}
+      if (!done || !el.value.includes(label)) {
+        el.setRangeText(label, el.selectionStart, el.selectionEnd, "end");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    },
+
+    // ---- the notice line above the composer: an error (red) by default, kind "info" for a neutral note. msg may be a
+    // function returning the text (drawn again after a language switch); action {label, run}: a link button after it.
+    notice(msg: Msg, kind?: string, action?: NoticeAction | null) {
+      set({ notice: { msg: msg || "", kind, action: msg && action ? action : null } });
+    },
+    /** notice("") for a send or a command: an expired sign-in's notice stays while its provider is still marked. */
+    clearNotice() { if (!env.keepNotice?.(get().notice.action)) c.notice(""); },
+
+    // ---- the send mode (Stage 3.8b, D145): steer / followUp remembered; Interrupt one use, never remembered
+    setBusyMode(m: string) {
+      if (m === "interrupt") { c.setInterrupt(!get().sendInterrupt); return; } // (a second press puts it back)
+      if (m !== "steer" && m !== "followUp") return;
+      set({ busyMode: m, sendInterrupt: false });
+      try { env.storage()?.setItem(MODE_KEY, m); } catch {}
+      env.modeChanged?.();
+    },
+    setInterrupt(on: boolean) { if (get().sendInterrupt !== on) set({ sendInterrupt: on }); },
+    /** What a message sent now does while the agent works (POST /messages whenBusy). */
+    sendMode(): string { return get().sendInterrupt ? "interrupt" : get().busyMode; },
+    /** The remembered mode at load. */
+    loadMode() { try { const m = env.storage()?.getItem(MODE_KEY); if (m === "steer" || m === "followUp") set({ busyMode: m }); } catch {} },
+
+    /**
+     * Put words and files into session `id`'s composer (Stage 4.1g, D195; 4.1h): the words above what is typed there,
+     * on a line of their own, the caret at their end; the files (env.putAtts). A recall gives way to the typed draft
+     * first. Another session: its parked text and stored draft get the words. (Stage 4.9d, D248) That session's message
+     * on its way: it waits for that send to end (the send puts it, in order).
+     */
+    put(id: string, put: Put = {}) {
+      const hold = get().hold;
+      if (hold && hold.sid === id) { putsWaiting.push({ sid: id, put }); return; }
+      const { text: words0 = "", attachments = [] } = put || {};
+      const x: CX = { phase: "put", sid: id, text: String(words0 || "") };
+      env.emit("composeText", x); // (Stage 4.1h: a quote reply's passage back into its strip)
+      const words = String(x.text || "");
+      env.putAtts?.(id, Array.isArray(attachments) ? attachments : []);
+      const join = (old: string) => (words && old ? `${words}\n${old}` : words || old);
+      if (id !== sid()) {
+        const v = join(texts.get(id) ?? L().readDraft(env.storage(), id));
+        texts.set(id, v);
+        L().writeDraft(env.storage(), id, v);
+        return;
+      }
+      const el = box();
+      const base = c.draft();
+      set({ browsing: null });
+      if (el) {
+        el.value = join(base);
+        el.setSelectionRange(words.length, words.length);
+      }
+      c.autosize();
+      c.sync();
+      c.scheduleDraft();
+      el?.focus();
+    },
+
+    /** The next submit is the other way (the e2e and PiP-less tests set it as the keys do). */
+    sendOtherNext(on: boolean) { sendOther = on; },
+    /**
+     * The form's submit: a "submit" hook may take the text (slash commands); else the message, with its pastes put back
+     * and what the "composeText" handlers make of it, to the open session (one made for it first). Nothing is cleared
+     * until the server took it; meanwhile the box holds still and a put waits.
+     */
+    async submit() {
+      const other = sendOther; // (taken at once: a later send is a plain one)
+      sendOther = false;
+      const v0 = value();
+      const took = env.first("submit", { value: v0, full: L().expandPastes(v0, pastesOf(sid())) });
+      if (took) { await took; return; }
+      env.closeCommands?.(); // a template / skill typed out ("/review"): a message, sent as typed (the server expands it)
+      const stillSending = c.stillSending;
+      if (get().sending) { c.notice(stillSending, "info"); return; } // (Stage 4.9r) not sent: say so (the box keeps it)
+      if (!env.gate(get().hold).ready) {
+        await env.refreshMe().catch(() => {}); // another tab or device may have configured it since
+        if (!env.gate(get().hold).ready) { c.notice(() => env.blockText(), "info"); return; }
+      }
+      // the first attachment may be creating the session right now: wait for it, so the text and the files go there
+      const making = env.creating();
+      if (!sid() && making) { try { await making; } catch { /* ensureSession below tries again */ } }
+      if (get().sending) { c.notice(stillSending, "info"); return; } // another submit went first while this one waited
+      const v = value(), atts = env.atts(sid());
+      // what goes out: the box with its paste tokens replaced, then what the "composeText" handlers make of it
+      const cx: CX = { phase: "send", sid: sid(), text: L().expandPastes(v, pastesOf(sid())), sent: [] };
+      env.emit("composeText", cx);
+      const full = cx.text;
+      if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { c.notice(() => env.t("send.waitUpload")); return; }
+      if (atts.some((a) => a.status === "error")) { c.notice(() => env.t("send.fixFailed")); return; }
+      const done = atts.filter((a) => a.status === "done");
+      if (!v.trim() && !done.length) return;
+      set({ sending: true, hold: { sid: sid(), going: new Set(done.map((a) => a.key)) } }); // (Stage 4.6b) the box holds still
+      c.sync();
+      c.clearNotice();
+      try {
+        const id = sid() || await env.ensureSession(env.rawTitle(full.slice(0, 80)));
+        set({ hold: { ...get().hold!, sid: id } });
+        c.sync();
+        const body: Record<string, unknown> = { text: full, whenBusy: other ? L().otherMode(c.sendMode()) : c.sendMode() };
+        if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
+        // (Stage 4.9d, D248) one request id per message until it is known taken: the same message again after a lost
+        // answer goes with the same id, which the server admits once
+        const fp = L().sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);
+        body.requestId = L().sendIdFor(env.storage(), id, fp, env.uuid);
+        const res = await env.api(`/api/sessions/${id}/messages`, { method: "POST", body: JSON.stringify(body) });
+        L().sendIdDrop(env.storage(), id, body.requestId); // taken (a refusal or no answer keeps it)
+        if (body.whenBusy === "interrupt") c.setInterrupt(false); // one use (Stage 3.8b)
+        const box2 = box();
+        if (box2 && box2.value === v && sid() === id) { box2.value = ""; c.autosize(); set({ browsing: null }); } // cleared only after the server took it
+        else if (texts.get(id) === v) texts.delete(id); // switched away meanwhile: the parked copy was sent, drop it
+        // its stored draft goes too, unless more was typed into it meanwhile (the next debounced write stores that)
+        if (id !== sid() || value() === "") {
+          if (draftFor === id) { clear(draftTimer); draftFor = undefined; }
+          L().writeDraft(env.storage(), id, id === sid() ? "" : texts.get(id) || "");
+        }
+        // the sent pastes go; a token typed again meanwhile keeps its own
+        c.keepPastes(id, id === sid() ? c.draft() : texts.get(id) || "");
+        L().rememberSent(env.storage(), full);
+        // exactly the sent attachments leave the draft (files added meanwhile stay)
+        if (done.length) env.attsSent(id, new Set(done.map((a) => a.key)));
+        for (const f of cx.sent || []) f(id); // (Stage 4.1h) e.g. the quote strip empties
+        if (res && res.images && res.images.skipped > 0 && !env.vision()) c.notice(() => env.t("send.imagesSkipped"), "info");
+        env.sent?.(id);
+      } catch (err) {
+        const e = err as Err;
+        // nothing is cleared: the text and the uploaded attachments stay in the draft for another try
+        if (env.askedForProject(e)) { /* the folder picker asks for a project; the text stays for after it */ }
+        else if (e.code === "provider_unconfigured" || e.code === "model_unavailable" || e.code === "needs_sign_in") {
+          // changed meanwhile (another tab, a refresh that dropped the model, an expired sign-in): re-read the server's view
+          const p = e.params || {};
+          const why = () => e.code === "needs_sign_in" ? env.t("err.needs_sign_in") : e.code === "provider_unconfigured" ? (p.model ? env.t("err.provider_unconfigured") : env.t("send.noProvider"))
+            : p.provider && p.provider !== "cliproxyapi" ? env.t("err.model_unavailable") : env.t("send.modelUnavailable", { model: p.model || env.t("model.none") });
+          c.notice(() => env.t("send.kept", { message: why() }), "info");
+          env.refreshMe().catch(() => {});
+        } else c.notice(() => env.t("send.failed", { error: env.requestErrorText(e.code, e.message, e.params) }));
+      } finally {
+        set({ sending: false, hold: null });
+        c.sync();
+        if (get().notice.msg === stillSending && !value().trim()) c.notice("");
+        // (Stage 4.9d) what was put into its box meanwhile goes in now: after the sent words left it, or above the kept ones
+        for (const w of putsWaiting.splice(0)) c.put(w.sid, w.put);
+      }
+      env.refreshSessions?.();
+    },
+    /** (Stage 4.9r) The notice of a submit while a message is still on its way (it goes when that send ends empty). */
+    stillSending: () => env.t("send.stillSending"),
+
+    /** Stop: the run (and a manual compaction still summarizing) ends; the queue is held (Stage 5.0d). */
+    stop() {
+      const id = sid();
+      if (!id) return;
+      // (cleared before the request: the state that ends the compaction may arrive before the abort answers)
+      const waited = env.stopCompaction?.(id) ?? false;
+      env.api(`/api/sessions/${id}/abort`, { method: "POST" }).then(() => {
+        if (waited && id === sid()) c.notice(() => env.t("ctx.compactAborted"), "info");
+      }, (err: Error) => { if (id === sid()) c.notice(() => env.t("stop.failed", { error: err.message })); });
+    },
+    // Esc twice within 1 s while the agent works stops it (and, like Stop, holds the queued messages). Never during IME
+    // composition (Esc cancels the composition there) or key auto-repeat; an Esc a drawer, a menu or the search box took
+    // (defaultPrevented) does not count. Idle: nothing.
+    hideEscHint() { escAt = 0; clear(escTimer); if (get().escHint) set({ escHint: "" }); },
+    escKey(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
+      const s = session.getState();
+      if (!s.busy || !s.sid || (env.escAllowed && !env.escAllowed())) return;
+      const at = now();
+      if (escAt && at - escAt <= ESC_MS) { e.preventDefault(); c.hideEscHint(); c.stop(); return; }
+      escAt = at;
+      const q = s.queuedCount;
+      set({ escHint: q ? env.t("esc.hintQueue", { count: q }) : env.t("esc.hint") });
+      clear(escTimer);
+      escTimer = later(() => c.hideEscHint(), ESC_MS);
+    },
+  };
+  // the session's moments the composer follows: idle ends an unused Interrupt (it is for the run it was chosen in) and
+  // the Esc hint; another session (or none) too
+  session.subscribe((s, p) => {
+    if (s.sid !== p.sid) { c.hideEscHint(); c.setInterrupt(false); }
+    if (s.busy !== p.busy && !s.busy) { c.hideEscHint(); c.setInterrupt(false); }
+    if (s.sid !== p.sid) c.sync(); // (a hold is the session's: the box follows)
+  });
+  return c;
+}
+
+export type Composer = ReturnType<typeof createComposer>;
+
+const KEY = "__piaynPageComposer";
+/** The page's one composer (app.js makes it with its env; the React part reads it with pageComposerOf). */
+export function pageComposer(env: ComposerEnv, stores?: { composer: StoreApi<ComposerState>; session: StoreApi<SessionState> }): Composer {
+  const g = globalThis as unknown as Record<string, Composer | undefined>;
+  if (g[KEY]) return g[KEY]!;
+  const s = stores ?? (g.__piaynPageStores as unknown as { composer: StoreApi<ComposerState>; session: StoreApi<SessionState> });
+  return (g[KEY] = createComposer(s.composer, s.session, env));
+}
+/** The page's composer once app.js made it (a test sets its own with setPageComposer). */
+export const pageComposerOf = (): Composer | undefined => (globalThis as unknown as Record<string, Composer | undefined>)[KEY];
+export function setPageComposer(c: Composer | undefined): void { (globalThis as unknown as Record<string, Composer | undefined>)[KEY] = c; }

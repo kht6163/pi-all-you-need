@@ -113,9 +113,10 @@ function mentionKey(e) {
 // the caret moved without typing (a click, Home/End, PageUp/PageDown, the arrow keys the popup did not take: ↑/↓ over
 // an empty popup move to another line)
 const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
-text.addEventListener("click", updateMention);
-text.addEventListener("keyup", (e) => { if (CARET_KEYS.has(e.key)) updateMention(); });
-text.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== text) { closeMention(); closeCommands(); } }, 0));
+// (Stage 8.7a: the box is web/features/composer's, drawn after this script: its events come through the form)
+$("form").addEventListener("click", (e) => { if (e.target === text) updateMention(); });
+$("form").addEventListener("keyup", (e) => { if (e.target === text && CARET_KEYS.has(e.key)) updateMention(); });
+$("form").addEventListener("focusout", (e) => { if (e.target === text) setTimeout(() => { if (document.activeElement !== text) { closeMention(); closeCommands(); } }, 0); });
 // mousedown only keeps the focus in the text field (and a phone its keyboard); the pick waits for the click, which a
 // browser does not fire after a finger scrolled the list (adapted from pi-pocket (MIT) composer.js: mousedown + click)
 $("mention").addEventListener("mousedown", (e) => e.preventDefault());
@@ -126,4 +127,4 @@ $("mention").addEventListener("click", (e) => {
 // focusing the composer of a session gets its list ready before the first @
 // (Stage 3.9g: not for a project that cannot be used now — its host down, its folder gone: the server refuses with 409,
 // a console error in the background; a mention typed there still asks)
-text.addEventListener("focus", () => { if (current && !fileLists.has(current) && (projectById(currentProjectId()) || {}).available !== false) loadFileList(current); });
+$("form").addEventListener("focusin", (e) => { if (e.target === text && current && !fileLists.has(current) && (projectById(currentProjectId()) || {}).available !== false) loadFileList(current); });

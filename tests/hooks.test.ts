@@ -91,7 +91,7 @@ describe("app.js registrations", () => {
       "syncLangPickers",
       // (syncSideView 20: the sidebar's view tabs follow the language themselves, web/features/sidebar, Stage 8.5d)
       "() => setStatus(statusKey, busy)",
-      "hideEscHint",
+      // (hideEscHint 50: the hint follows the composer's store, web/core/composer.ts, Stage 8.7a)
       "() => { if (lastMe) applyMe(lastMe); }",
       "renderSessions",
       '() => { if (!current) $("title").textContent = t("session.new"); }',
@@ -106,7 +106,7 @@ describe("app.js registrations", () => {
       "() => { if (mention) renderMention(fileLists.get(mention.sid)); }",
       "() => { if (cmdPop) renderCommands(); }",
       "() => { if (loginErrorKey) setLoginError(loginErrorKey); }",
-      "() => { if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction); }",
+      // (the notice line 270: web/features/composer draws it again in the new language, Stage 8.7a)
     ])).toEqual([]);
   });
 
@@ -128,7 +128,7 @@ describe("app.js registrations", () => {
       '(state) => { $("instr-chip").hidden = !state.instructions; }',
       "watchCompaction",
       "syncTitleTip",
-      "syncComposer",
+      // (syncComposer 180: Send and Stop follow the session store, web/features/composer, Stage 8.7a)
     ])).toEqual([]);
     // busy is set before what reads it (the Esc hint, the status word, the composer's Stop) and after what ran before
     expect(fnBody(app, "syncBusy")).toContain("busy = !!state.busy;\n  // (compacting is set in render)");
@@ -137,9 +137,9 @@ describe("app.js registrations", () => {
   test("sessionOpen: openSession parks the composer text, emits, then opens the stream; the handlers run in the old order", () => {
     // (Stage 8.6a, D424: the order is web/core/session.ts open's — park, sid, emit, focus, stream: tests/web-session.test.ts)
     expect(fnBody(app, "openSession")).toContain("SESSION.open(id, title);");
-    expect(fnBody(app, "parkComposer").trimEnd().endsWith("shownFor = id;\n  return opened;")).toBe(true);
+    expect(fnBody(app, "parkComposer")).toContain("return COMPOSER.park(id);"); // (Stage 8.7a, D427: tests/web-composer.test.tsx)
     const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
-    for (const w of ['opened: (id) => App.emit("sessionOpen", id),', "focus: (opened) => { if (opened && desktop()) text.focus(); }", "stream: (id) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
+    for (const w of ['opened: (id) => App.emit("sessionOpen", id),', "focus: (opened) => { if (opened && desktop() && text) text.focus(); }", "stream: (id) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
     expect(missingFrom(hookFns(app, "sessionOpen"), [
       "closeMention",
       "closeCommands",
@@ -147,8 +147,7 @@ describe("app.js registrations", () => {
       "syncHash",
       // (markOpenRow 60: the list's rows read the open session from the store, web/features/sidebar, Stage 8.5d)
       // (syncRowStates 70: web/features/sidebar/marks.ts since Stage 8.5f)
-      "() => { if (events) events.close(); SESSION.opening(); setInterrupt(false); }", // (3.8b: an unused Interrupt goes; 8.6a: the state and queue, web/core/session.ts)
-      "hideEscHint",
+      "() => { if (events) events.close(); SESSION.opening(); }", // (8.6a: the state and queue, web/core/session.ts; 3.8b's unused Interrupt and the Esc hint 90 go with the session store's id, web/core/composer.ts, Stage 8.7a)
       "renderAttachments",
       "resetEarlier", // (the log itself: one per open session, web/features/transcript, Stage 8.6d)
       "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
@@ -186,9 +185,9 @@ describe("app.js registrations", () => {
   });
 
   test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {
-    const sub = between(app, '$("form").onsubmit = async (e) => {', "\n};\n");
-    expect(sub).toContain('const took = App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) });\n  if (took) { await took; return; }');
-    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("if (sending) { notice(stillSendingText, \"info\"); return; }")); // (/stop while a message is on its way)
+    // (Stage 8.7a, D427: the submit is web/core/composer.ts's; the order - the hook, then a message on its way - in tests/web-composer.test.tsx)
+    expect(app).toContain('$("form").onsubmit = (e) => { e.preventDefault(); return COMPOSER.submit(); };');
+    expect(app).toContain("first: (name, arg) => App.first(name, arg), emit: (name, arg) => App.emit(name, arg),");
     expect(hookFns(app, "submit")).toContain("submitCommand");
     expect(fnBody(app, "submitCommand")).toContain("return command ? runCommand(command, value) : false;");
   });
@@ -199,14 +198,14 @@ describe("app.js registrations", () => {
     expect(missingFrom(hookFns(app, "sessionForget"), [
       "(id) => LIST.forget(id)", // (Stage 8.5a, D421: the lists, its own title and the left-out mark, web/core/list.ts)
       "(id) => { for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } drafts.delete(id); }",
-      '(id) => { texts.delete(id); if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; } writeDraft(store(), id, ""); }',
-      "(id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }",
+      "(id) => COMPOSER.dropDraft(id)", // (Stage 8.7a: its text, parked or stored, web/core/composer.ts)
+      "(id) => COMPOSER.forgetPastes(id)",
     ])).toEqual([]);
     expect(missingFrom(hookFns(app, "sessionClose"), [
       "() => { hub.closeSession(); SESSION.closed(); shownFor = null; }", // (Stage 8.6a: current and lastState, web/core/session.ts)
       "syncHash",
       "() => SESSION.idle()", // (busy, compacting, queuedCount)
-      "hideEscHint",
+      // (hideEscHint 40: the session store's id, web/core/composer.ts, Stage 8.7a)
       '() => setStatus("status.idle", false)',
       "renderAttachments",
       '() => { $("title").textContent = t("session.new"); }',

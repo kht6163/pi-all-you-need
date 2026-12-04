@@ -95,12 +95,11 @@ describe("the session's context in the UI", () => {
     expect(cp).toContain("compactPending.set(sid, r.task);");
     expect(cp).toContain("if (sid === current && lastState && !lastState.compacting && compactEnded(sid, r.task, lastState)) return;");
     // Stop aborts a running manual compaction: its end reads as cancelled, not as compacted
-    const stop = fnBody(app, "stop");
-    expect(stop).toContain("const waited = compactPending.delete(id);");
-    expect(stop).toContain('if (waited && id === current) notice(() => t("ctx.compactAborted"), "info");');
+    // (Stage 8.7a: web/core/composer.ts stop asks the page's stopCompaction first; its notice: tests/web-composer.test.tsx)
+    expect(app).toContain("stopCompaction: (id) => compactPending.delete(id),");
     // Stop shows during a compaction of an idle session too (it is not busy)
     expect(fnBody(app, "render")).toContain("const take = () => SESSION.take(state, !!cached);"); // (Stage 8.6a: take sets compacting, tests/web-session.test.ts)
-    expect(fnBody(app, "syncComposer")).toContain('$("stop").hidden = !(busy || compacting);');
+    expect(require("node:fs").readFileSync(join(ROOT, "web", "features", "composer", "Composer.tsx"), "utf8")).toContain("hidden={!(busy || compacting)}");
     const fill = itemsSource(); // (Stage 8.6e: the note is React — text, never HTML)
     expect(fill).toContain('<div className="handoff">{item.handoff}</div>');
     expect(fill).not.toMatch(/innerHTML/);

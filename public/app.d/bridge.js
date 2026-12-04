@@ -55,7 +55,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.5l) a new session (web/features/new-session): the page's per-session objects (changed there in place), the
     // lists' requests on their way, the notice line, the open session, the header, the composer's send
     get sessionProjects() { return sessionProjects; }, get sessionWorktrees() { return sessionWorktrees; }, get sessionPrepares() { return sessionPrepares; }, get wtHeard() { return wtHeard; },
-    get sessionsLoading() { return sessionsLoading; }, get noticeMsg() { return noticeMsg; }, closeProjectMenu: (refocus) => closeProjectMenu(refocus),
+    get sessionsLoading() { return sessionsLoading; }, get noticeMsg() { return noticeNow().msg; }, closeProjectMenu: (refocus) => closeProjectMenu(refocus),
     openSessionAs: (id, title) => openSession(id, title), sessionGone: () => sessionGone(), syncHeader: (s) => syncHeader(s),
     get sending() { return sending; }, get sendHold() { return sendHold; },
     reloadProjects: () => { loadProjects().then(renderSessions).catch(() => {}); },
@@ -83,7 +83,7 @@ window.PiaynBridge = (() => {
     newTarget: () => newTarget(), syncNewTarget: () => syncNewTarget(), fetchProjects: () => loadProjects(), projectLabel: (p) => projectLabel(p), openPicker: (mode, o) => openPicker(mode, o), showProject: (pid) => showProject(pid),
     focusComposer: () => { if (page !== "settings" && !mobile.matches) text.focus(); },
     currentRow: () => knownSessions().find((s) => s.id === current) || { id: current, title: $("title").textContent },
-    noticeAction: () => noticeAction, dropWorktree: (id) => { delete sessionWorktrees[id]; }, showLogin: () => showLogin(),
+    noticeAction: () => noticeNow().action, dropWorktree: (id) => { delete sessionWorktrees[id]; }, showLogin: () => showLogin(),
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
     openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) groupChoice.set(groupChoiceKey(g), true); },
     foldActivity: () => foldActivity,

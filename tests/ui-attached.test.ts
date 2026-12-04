@@ -77,9 +77,9 @@ describe("app.js wiring (source checks)", () => {
     expect(keep).toContain("keptWaiting.get(sid)"); // a reload's list read before it was put back stays stored
     const remove = fnBody(app, "chipFor"); // (Stage 5.5z: its remove, given to app.js attachmentChip)
     expect(remove.indexOf("keepAttached(a.sid)")).toBeGreaterThan(remove.indexOf("list.splice(i, 1)"));
-    expect(fnBody(app, "putInComposer")).toContain("keepAttached(sid);");
-    const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
-    expect(submit).toContain("drafts.set(sid, (drafts.get(sid) || []).filter((a) => !sent.has(a.key))); keepAttached(sid);");
+    expect(fnBody(app, "putAttachments")).toContain("keepAttached(sid);");
+    // (Stage 8.7a: the send is web/core/composer.ts's; the sent files leave the draft through the page's attsSent)
+    expect(app).toContain("attsSent: (sid, keys) => { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !keys.has(a.key))); keepAttached(sid); renderAttachments(); },");
     expect(hookFns(app, "state")).toContain("restoreAttached");
     const back = fnBody(app, "restoreAttached");
     for (const s of ["keptChecked.has(sid)", "/uploads?names=", "attachedBack(kept, state && state.items, files, sid)", "list.unshift(", "MAX_ATTACH - list.length", 'status: "done"', "touched(sid)"]) expect(back).toContain(s);
@@ -89,19 +89,12 @@ describe("app.js wiring (source checks)", () => {
   });
 
   test("a message on its way: the box holds still (read-only, dimmed, aria-busy) in its session; its files dim and keep their chips; files added meanwhile stay", () => {
-    const sync = fnBody(app, "syncComposer");
-    expect(sync).toContain("const hold = !!sendHold && sendHold.sid === current;");
-    expect(sync).toContain("text.readOnly = hold");
-    expect(sync).toContain('$("form").toggleAttribute("data-sending", hold);');
-    expect(sync).toContain('a.li.toggleAttribute("data-going", hold && sendHold.going.has(a.key))');
-    const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
-    expect(submit.indexOf("sendHold = { sid: current, going: new Set(done.map((a) => a.key)) };")).toBeLessThan(submit.indexOf("await api(`/api/sessions/${sid}/messages`"));
-    expect(submit).toContain("sendHold.sid = sid;");
-    expect(submit.slice(submit.indexOf("} finally {"))).toContain("sendHold = null;");
-    // nothing else changes the box meanwhile: the ↑/↓ history, a long paste, an empty-state suggestion; a going chip's ✕
-    expect(fnBody(app, "historyKey")).toContain("|| text.readOnly) return false;");
-    expect(fnBody(app, "insertPaste")).toContain("if (text.readOnly) return;");
-    expect(app).toContain('b.onclick = () => { if (text.readOnly) return; text.value = b.textContent;');
+    // (Stage 8.7a: the box's hold, the form's marks and the send are web/core/composer.ts's: tests/web-composer.test.tsx;
+    // the history, a long paste and an empty-state suggestion check the box's readOnly there too)
+    expect(app).toContain('for (const a of atts) if (a.li) a.li.toggleAttribute("data-going", held && hold.going.has(a.key));');
+    const cm = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8") as string;
+    expect(cm).toContain('set({ sending: true, hold: { sid: sid(), going: new Set(done.map((a) => a.key)) } });');
+    for (const s of ['if (!el || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || el.readOnly) return false;', "if (!el || el.readOnly) return; // a message on its way"]) expect(cm).toContain(s);
     expect(app).toContain("if (sendHold && sendHold.going.has(a.key)) return; // on its way");
     const css = cssSource();
     expect(css).toContain(".composer[data-sending] #text, .att-chip[data-going]{ opacity:.5;");

@@ -116,9 +116,10 @@ function syncShellHint() {
   h.hidden = !sh;
   if (sh) h.textContent = t(sh.context ? "shell.hintContext" : "shell.hintLocal");
 }
-text.addEventListener("input", syncShellHint);
+// (Stage 8.7a: the box is web/features/composer's, drawn after this script: its events come through the form)
+$("form").addEventListener("input", (e) => { if (e.target === text) syncShellHint(); }, true); // (capture: an input event dispatched without bubbling too)
 // (↑ / ↓ bring back a sent text without an input event)
-text.addEventListener("keyup", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") syncShellHint(); });
+$("form").addEventListener("keyup", (e) => { if (e.target === text && (e.key === "ArrowUp" || e.key === "ArrowDown")) syncShellHint(); });
 
 // A command's card: a folding <details> (makeFoldCard) like a tool's, open unless the user folded it.
 function fillShell(n, item) {

@@ -147,10 +147,12 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
 
   test("UI wiring: whenBusy is sent, Esc-Esc ignores IME/repeat/consumed Escs, Stop warns about the queue", () => {
     const app = appSource();
-    expect(app).toContain("whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode()");
-    expect(app).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
+    // (Stage 8.7a: the send and Esc twice are web/core/composer.ts's - their behavior in tests/web-composer.test.tsx)
+    const cm = readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8");
+    expect(cm).toContain("whenBusy: other ? L().otherMode(c.sendMode()) : c.sendMode()");
+    expect(cm).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
     expect(app).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/);
-    expect(app).toContain('t(queuedCount ? "stop.withQueue" : "stop")');
+    expect(readFileSync(join(import.meta.dir, "..", "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('t(queued ? "stop.withQueue" : "stop")');
     expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)"); // (Stage 5.0d: held, not canceled)
     const html = htmlSource();
     expect((html.match(/id="i-x"/g) ?? []).length).toBe(1);

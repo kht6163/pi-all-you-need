@@ -234,14 +234,18 @@ const STORE_VARS = {
   liveFor: ["session", "liveFor"],
   stick: ["session", "stick"],
   earlier: ["session", "earlier"],
-  busyMode: ["ui", "busyMode"],
-  sendInterrupt: ["ui", "sendInterrupt"],
+  busyMode: ["composer", "busyMode"],
+  sendInterrupt: ["composer", "sendInterrupt"],
   page: ["ui", "page"],
   settingsTab: ["ui", "settingsTab"],
   themePref: ["ui", "themePref"],
   showThinking: ["ui", "showThinking"],
   foldActivity: ["ui", "foldActivity"],
-  appearance: ["ui", "appearance"]
+  appearance: ["ui", "appearance"],
+  sending: ["composer", "sending"],
+  sendHold: ["composer", "hold"],
+  shownFor: ["composer", "shownFor"],
+  browsing: ["composer", "browsing"]
 };
 /** Makes window[name] read and write field `field` of store `st` (the same value again: no write, Stage 8.6a). */
 function storeVar(name, st, field) {
@@ -258,7 +262,7 @@ const SESSION = window.PiaynLib.pageSession({
   streamOpen: () => !!events && events.readyState !== EventSource.CLOSED,
   park: (id) => parkComposer(id),
   opened: (id) => App.emit("sessionOpen", id),
-  focus: (opened) => { if (opened && desktop()) text.focus(); }, // desktop: ready to type in (a phone would pop its keyboard over the transcript)
+  focus: (opened) => { if (opened && desktop() && text) text.focus(); }, // desktop: ready to type in (a phone would pop its keyboard over the transcript)
   stream: (id) => hub.openSession(id),
   closeStream: () => hub.closeSession(),
   forget: (id) => forgetSession(id),
@@ -287,72 +291,75 @@ App.onSse("open", () => { DC.ctx(); }, { stream: "both", order: 137 }); // a loa
 addEventListener("pagehide", () => DC.flushAll(true));
 document.addEventListener("visibilitychange", () => { if (document.hidden) DC.flushAll(true); });
 // (a Mermaid diagram the render frame drew, kept on the device: web/features/rich/render.ts reads the page's DC, Stage 5.7t4, D310)
-// (busy, compacting: store-backed, STORE_VARS, Stage 8.6a)
-let sending = false;
+// (busy, compacting: store-backed, STORE_VARS, Stage 8.6a; sending: a message, a command or a !cmd on its way,
+// store-backed since Stage 8.7a)
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
 // the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
 // is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them; the midnight redraw: web/features/transcript)
-// Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
-// runs after the answer ends; busyMode, store-backed since Stage 8.6g: the queue bar's buttons, web/features/queue) and
-// the Esc-Esc stop timing (the queued count from the last state: queuedCount, store-backed).
-// Interrupt (Stage 3.8b, D145; sendInterrupt, store-backed): the next message stops the run (as Stop: the queue
-// withdrawn too), then goes. One use, never remembered: a send, the agent going idle or another session puts it back to busyMode.
-let escAt = 0, escTimer = 0;
-try { const m = localStorage.getItem("piayn-busy-mode"); if (m === "steer" || m === "followUp") busyMode = m; } catch {}
+// The composer (Stage 8.7a, D427): web/core/composer.ts's actions over the `composer` store (what each session's box
+// holds, drafts and history, long pastes, the keys, the send and its hold, Stop and Esc twice, the busy mode, the notice
+// line), its box drawn by web/features/composer (#text, uncontrolled: read here through the `text` accessor below).
+// Busy input (busyMode, store-backed): what a message sent while the agent works does ("steer": placed after the current
+// tool round, "followUp": after the answer ends; remembered); Interrupt (Stage 3.8b, D145; sendInterrupt): the next one
+// stops the run first, one use. What the composer still asks of this page (its other parts move in 8.7b-c) is its env.
+const COMPOSER = window.PiaynLib.pageComposer({
+  el: () => $("text"), form: () => $("form"), storage: () => store(), t: (k, p) => t(k, p),
+  mac: () => isMac, touch: () => coarse.matches,
+  commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),
+  popupShown: () => !$("mention").hidden || !$("cmd").hidden, closePopups: () => { closeMention(); closeCommands(); },
+  closeCommands: () => closeCommands(), typed: () => updateMention(),
+  gate: (hold) => {
+    const atts = draft(), held = !!hold && hold.sid === current;
+    // (Stage 4.6b) the files going with a message on its way dim and take no clicks; one added meanwhile does not
+    for (const a of atts) if (a.li) a.li.toggleAttribute("data-going", held && hold.going.has(a.key));
+    $("attach").disabled = !providerReady;
+    return { ready: providerReady, blocked: providerReady ? "" : blockText(), pending: atts.some((a) => a.status === "reading" || a.status === "uploading"), failed: atts.some((a) => a.status === "error"), done: atts.some((a) => a.status === "done") };
+  },
+  sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || ""), // (oldest first; queued ones are not sent yet)
+  keepNotice: (action) => action === signInAction && signInMarks.has(signInNoticeFor),
+  first: (name, arg) => App.first(name, arg), emit: (name, arg) => App.emit(name, arg),
+  refreshMe: () => refreshMe(), blockText: () => blockText(), creating: () => creating,
+  ensureSession: (title) => ensureSession(title), rawTitle: (s) => rawTitle(s),
+  atts: () => draft(), attsSent: (sid, keys) => { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !keys.has(a.key))); keepAttached(sid); renderAttachments(); },
+  putAtts: (sid, list) => putAttachments(sid, list), addFiles: (files, pasted) => addFiles(files, pasted),
+  api: (path, init) => api(path, init), uuid: () => uuid(), requestErrorText: (code, msg, params) => requestErrorText(code, msg, params),
+  askedForProject: (err) => askedForProject(err), vision: () => vision,
+  sent: (sid) => { stick = true; if (sid === current) refreshSessionModel(); }, refreshSessions: () => { refreshSessions().catch(() => {}); },
+  stopCompaction: (id) => compactPending.delete(id),
+  escAllowed: () => !$("app").hidden && page !== "settings" && !pk && !document.body.classList.contains("drawer-open"),
+});
+COMPOSER.loadMode();
 // Attachments (see public/app.d/attachments.js): per-session drafts in memory, the server's limits from /api/me.
 const { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
 let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, attKey = 0, uploadChain = Promise.resolve(), creating = null;
 const drafts = new Map(); // session id -> [{ key, sid, file, uploadName, display, size, status: reading|uploading|done|error, progress, name, image, code, detail, xhr }]
 const draft = () => (current && drafts.get(current)) || [];
-let sendHold = null; // (Stage 4.6b) a message on its way: { sid, going: the keys of its files }; that session's box holds still
-// (Stage 4.9d, D248) what putInComposer was given for the session of a message on its way: put once that send ended, in
-// order ([{ sid, put }]), so the sent words leave the box first and are never joined to what is put there
-const putsWaiting = [];
-// The composer text is per session too (like the attachment chips): switching sessions parks the typed text with the
-// session it was typed in, so it is never sent to another session without its files. Text typed with no session open
-// moves into the session that opens next (the one the first attachment or message creates).
-const texts = new Map(); // session id -> unsent composer text
+// (sendHold, store-backed since Stage 8.7a: a message on its way, { sid, going: the keys of its files }; that session's
+// box holds still. The composer's text is per session too, parked by COMPOSER.park when another one opens.)
 // Stage 2.4e: the composer text is also mirrored to localStorage (piayn.draft.<sid>, "new" with no session open; see
 // public/app.d/drafts.js), so a reload or a server restart keeps it. Memory stays the source of truth (storage lags
 // by the debounce and may refuse). Attachments: since Stage 4.6b the references of finished uploads only (never bytes,
 // piayn.attached.<sid>; see public/app.d/attachments.js).
-const { readDraft, writeDraft, pruneDrafts, rememberSent, readSent, historyList, browseHistory } = window.PiaynLib;
+const { readDraft, writeDraft, rememberSent } = window.PiaynLib;
 const store = () => { try { return localStorage; } catch { return null; } };
-let shownFor; // whose text the composer holds: a session id, null (no session open) or undefined (none yet since the load)
-let draftTimer = 0, draftFor; // the pending write and whose composer it is for (undefined: none; null: no session)
-let browsing = null; // ↑/↓ in progress: { index, draft, list } (the list as it was at the first ↑)
-let newDraftShown = false; // the "new" draft is put into the empty no-session composer once per load
+// (shownFor, browsing: store-backed since Stage 8.7a; the drafts' writes and the history: web/core/composer.ts)
 let draftsPruned = false; // stale piayn.draft.* keys are removed once per load (refreshSessions)
-// the open composer's draft: while ↑/↓ shows a recalled text, the typed one is kept aside in browsing.draft
-const composerDraft = () => (browsing ? browsing.draft : text.value);
+// the open composer's draft: while ↑/↓ shows a recalled text, the typed one is kept aside
+const composerDraft = () => COMPOSER.draft();
 // Stage 2.5n: long pastes. A paste over PASTE_LINES / PASTE_CHARS goes into the box as a "[Pasted #n: 300 lines]" token
 // (lib.js pasteLabel); its text is kept per session here and in localStorage (piayn.pastes.<sid|new>, next to the
 // draft, so a reload keeps both) and replaces the token when the message is sent (expandPastes). A token deleted from
 // the box keeps its paste until the message is sent (keepPastes then): undo, redo, cut + paste and a drag inside the box
 // bring the token back and it still expands; nothing is dropped before that, so a paste number is never reused for
 // another text meanwhile (nextPasteId). A command run or a forgotten session drops them with its draft.
-const { isLongPaste, pasteLabel, nextPasteId, expandPastes, keptPastes, hasPastes, readPastes, writePastes, longMessage } = window.PiaynLib;
-const pastes = new Map(); // session id (null: no session open) -> { n: text }; read from storage on first use
-function pastesOf(sid) {
-  const k = sid || null;
-  if (!pastes.has(k)) pastes.set(k, readPastes(store(), k));
-  return pastes.get(k);
-}
-function setPastes(sid, obj) {
-  const k = sid || null;
-  pastes.set(k, obj);
-  // a full quota only loses the stored copy (the box still has the token and this tab the text): say so once per paste
-  if (!writePastes(store(), k, obj) && Object.keys(obj).length) notice(() => t("composer.pasteNotKept"), "info");
-}
-/** Drop the pastes of `sid` whose token is no longer in `value` (that session's composer text). */
-function keepPastes(sid, value) {
-  const have = pastesOf(sid), kept = keptPastes(have, value);
-  if (kept !== have) setPastes(sid, kept);
-}
+// (web/core/composer.ts keeps them: pastesOf, setPastes, keepPastes)
+const { longMessage } = window.PiaynLib;
+const pastesOf = (sid) => COMPOSER.pastesOf(sid);
+const setPastes = (sid, obj) => COMPOSER.setPastes(sid, obj);
 // a forgotten session's pastes; the open one's go with its text, which stays in the composer as the no-session draft
-App.on("sessionForget", (id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }, 40);
+App.on("sessionForget", (id) => COMPOSER.forgetPastes(id), 40);
 const MAX_ATTACH = 10;
 // Settings (#settings/<tab>; web/features/settings since Stage 8.7g). page (store-backed): "chat" or "settings" (the
 // dialog over the app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
@@ -989,11 +996,7 @@ async function refreshSessions(pre) {
     if (usable === "missing") LIST.forgotten(checked); // (an older list that still has it: left out, as a deleted one)
     hub.closeSession(); current = null;
     // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
-    shownFor = null;
-    if (draftFor === checked) { clearTimeout(draftTimer); draftFor = undefined; }
-    texts.delete(checked);
-    writeDraft(store(), checked, "");
-    setPastes(null, pastesOf(checked)); setPastes(checked, {}); // its pastes go with the text (Stage 2.5n)
+    COMPOSER.missing(checked); // (its stored draft goes; its pastes go with the text, Stage 2.5n)
     syncHash(); // (written once the back stack's own go(-n) has landed, if one is under way)
   }
   LIST.catchUp(ask); // (D240, D243: a sessions, title or tags event newer than the ask)
@@ -1001,7 +1004,7 @@ async function refreshSessions(pre) {
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { showNewDraft(); $("title").textContent = t("session.new"); SESSION.closed(); resetEarlier(null); liveSeen = undefined; $("meter").hidden = true; setView(true); }
+  if (!current) { COMPOSER.showNewDraft(); $("title").textContent = t("session.new"); SESSION.closed(); resetEarlier(null); liveSeen = undefined; $("meter").hidden = true; setView(true); }
   if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
 // Settings > Providers' "fetched N minutes ago" stays current (the list's own times: web/features/sidebar, Stage 8.5d)
@@ -1211,23 +1214,8 @@ function openTitle(id, title) {
   $("title").textContent = title || `#${id}`;
   $("title").title = `#${id}`;
 }
-/** The composer moves to session `id` (8.7 C1's): whether it held another session's text (or none since the load). */
-function parkComposer(id) {
-  // opened: the composer held another session's text (or none since the load: a reload on #id sets current early)
-  const opened = shownFor !== id;
-  // a recalled history text is not the draft: the typed one comes back before it is parked, stored or moved in
-  if (opened && browsing) { text.value = browsing.draft; browsing = null; }
-  if (opened) flushDraft(); // the old composer's last keystrokes are stored under its own key first
-  if (opened && shownFor) {
-    if (text.value) texts.set(shownFor, text.value); else texts.delete(shownFor);
-    text.value = texts.get(id) ?? readDraft(store(), id); // memory first (storage lags by the debounce)
-    autosize();
-  } else if (opened && !text.value) { text.value = readDraft(store(), id); autosize(); } // the first session after a load
-  else if (opened) { writeDraft(store(), id, text.value); writeDraft(store(), null, ""); setPastes(id, pastesOf(null)); setPastes(null, {}); } // typed with no session open: moves in (its pastes too)
-  if (opened) { texts.delete(id); browsing = null; } // restored into the composer (or replaced by text typed with no session open)
-  shownFor = id;
-  return opened;
-}
+/** The composer moves to session `id` (web/core/composer.ts park): whether it held another session's text (or none since the load). */
+function parkComposer(id) { return COMPOSER.park(id); }
 App.on("sessionOpen", () => hub.sessionOpened(), 81); // (Stage 5.7f2) an open ends the stream's rest; opened while hidden, its minute starts
 App.on("sessionClose", () => hub.sessionClosed(), 11);
 App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session", order: 40 }); // server closed the stream: logged out or token rotated
@@ -1235,7 +1223,7 @@ App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session",
 // Without this, EventSource would keep retrying against a 404. (web/core/session.ts gone, Stage 8.6a)
 function sessionGone() { SESSION.gone(); }
 App.onSse("gone", sessionGone, { stream: "session", order: 50 });
-App.on("sessionOpen", () => { if (events) events.close(); SESSION.opening(); setInterrupt(false); }, 80); // (the new session's state brings its own queue)
+App.on("sessionOpen", () => { if (events) events.close(); SESSION.opening(); }, 80); // (the new session's state brings its own queue; an unused Interrupt ends: web/core/composer.ts)
 App.on("sessionOpen", () => { stick = true; setView(true); }, 150);
 App.on("sessionClose", () => setView(true), 170);
 
@@ -1516,9 +1504,8 @@ App.on("state", (state) => setView(!state.items.length && !working(state)), 50);
 /** busy and the top bar's status word follow the state. */
 function syncBusy(state) {
   busy = !!state.busy;
-  // (compacting is set in render) a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
-  if (!busy) hideEscHint();
-  if (!busy) setInterrupt(false); // an unused Interrupt is for the run it was chosen in (Stage 3.8b)
+  // (compacting is set in render) a manual compaction of an idle session is not busy; Stop still shows (web/features/composer).
+  // Idle ends the Esc hint and an unused Interrupt (it is for the run it was chosen in, Stage 3.8b): web/core/composer.ts
   setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
 }
 App.on("state", syncBusy, 110);
@@ -1530,217 +1517,53 @@ function syncTitleTip(state) {
 App.on("state", syncTitleTip, 170);
 App.on("relocalize", () => { if (current && lastState) render(lastState); }, 100); // every item refilled in place (see render)
 
-// ---- composer: autosizing textarea; Enter sends, Shift+Enter is a new line (IME composition never sends)
-const text = $("text");
-function autosize() { text.style.height = "auto"; text.style.height = `${Math.min(text.scrollHeight, 200)}px`; }
-function syncComposer() {
-  const atts = draft();
-  const pending = atts.some((a) => a.status === "reading" || a.status === "uploading"), failed = atts.some((a) => a.status === "error");
-  const has = text.value.trim() !== "" || atts.some((a) => a.status === "done");
-  $("send").disabled = sending || !has || pending || failed || !providerReady;
-  // (Stage 4.6b, D213; after pi-pocket (MIT) a02496d0) a message on its way: the box dims and holds still (read-only:
-  // its text stays until the server took it, and stays to edit when refused); the files going with it dim and take no
-  // clicks; a file pasted or dropped meanwhile does not dim (it stays for the next message)
-  const hold = !!sendHold && sendHold.sid === current;
-  if (text.readOnly !== hold) text.readOnly = hold;
-  $("form").toggleAttribute("data-sending", hold);
-  if (hold) $("form").setAttribute("aria-busy", "true"); else $("form").removeAttribute("aria-busy");
-  for (const a of atts) if (a.li) a.li.toggleAttribute("data-going", hold && sendHold.going.has(a.key));
-  const blocked = providerReady ? "" : blockText();
-  $("send").hidden = busy && !has && !pending && !failed; // while the agent works an empty composer shows Stop instead of Send
-  $("attach").disabled = !providerReady;
-  const sendLabel = !providerReady ? blocked : pending ? t("send.waitUpload") : failed ? t("send.fixFailed") : t("send");
-  if ($("send").title !== sendLabel) $("send").title = sendLabel;
-  if ($("send").getAttribute("aria-label") !== t("send")) $("send").setAttribute("aria-label", t("send"));
-  $("stop").hidden = !(busy || compacting); // Stop also cancels a compaction (stop)
-  // Stop holds every queued message for the person to send (Stage 5.0d, app.d/held.js): say so while there are some.
-  const stopLabel = t(queuedCount ? "stop.withQueue" : "stop");
-  if ($("stop").title !== stopLabel) { $("stop").title = stopLabel; $("stop").setAttribute("aria-label", stopLabel); }
-  $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n
-  text.placeholder = !providerReady ? blocked : busy ? t(sendInterrupt ? "composer.busyInterrupt" : busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
-}
-App.on("state", syncComposer, 180);
-App.on("relocalize", syncComposer, 110);
-// steer / follow-up: Enter sends in the selected mode (no extra key chord: Tab is focus navigation, Alt/Ctrl+Enter
-// collide with IMEs and OS shortcuts). Remembered across reloads; the default "steer" is the old behavior.
-function setBusyMode(m) {
-  if (m === "interrupt") { setInterrupt(!sendInterrupt); return; } // (a second press puts it back)
-  busyMode = m;
-  sendInterrupt = false;
-  try { localStorage.setItem("piayn-busy-mode", m); } catch {}
-  syncModeButtons();
-}
-/** Interrupt on or off (Stage 3.8b): busyMode, the remembered choice, stays as it is. */
-function setInterrupt(on) {
-  if (sendInterrupt === on) return;
-  sendInterrupt = on;
-  syncModeButtons();
-}
-/** (The queue bar's buttons follow the ui store: web/features/queue.) */
-function syncModeButtons() { syncComposer(); }
-/** What a message sent now does while the agent works (POST /messages whenBusy). */
-function sendMode() { return sendInterrupt ? "interrupt" : busyMode; }
-setBusyMode(busyMode);
-/** The notice line above the composer: an error (red) by default, kind "info" for a neutral note. */
-// msg may be a function returning the text (what callers pass): relocalize() calls it again after a language switch.
-// action {label: () => text, run}: a link button after the text (the expired sign-in's "Open Providers", Stage 2.5l).
-let noticeMsg = "", noticeKind, noticeAction = null;
+// ---- composer (Stage 8.7a, D427): its box, Send and Stop, the notice line and the Esc hint are web/features/composer;
+// what they do is web/core/composer.ts (COMPOSER, above). The names below are what the vanilla parts still call.
+// The box: textarea#text, drawn by the React part before boot (null on a page without the module bundle)
+Object.defineProperty(window, "text", { get: () => $("text"), configurable: true });
+function autosize() { COMPOSER.autosize(); }
+/** The box's words and the send's conditions into the composer's store (the provider's and the attachments' here: COMPOSER's env gate). */
+function syncComposer() { COMPOSER.sync(); }
+App.on("relocalize", syncComposer, 110); // (the send's blocked reason is this page's text)
+function setBusyMode(m) { COMPOSER.setBusyMode(m); }
+function setInterrupt(on) { COMPOSER.setInterrupt(on); }
+function sendMode() { return COMPOSER.sendMode(); }
+/** The notice line above the composer: an error (red) by default, kind "info" for a neutral note (web/core/composer.ts notice). */
+// msg may be a function returning the text (drawn again after a language switch); action {label: () => text, run}: a
+// link button after the text (the expired sign-in's "Open Providers", Stage 2.5l).
+function notice(msg, kind, action) { COMPOSER.notice(msg, kind, action); }
+const noticeNow = () => STORES.composer.getState().notice;
 /** notice("") for a send or a command: an expired sign-in's notice stays while its provider is still marked. */
-function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }
-function notice(msg, kind, action) {
-  noticeMsg = msg || ""; noticeKind = kind; noticeAction = msg && action ? action : null;
-  const shown = typeof msg === "function" ? msg() : msg || "";
-  $("notice").textContent = shown; $("notice").hidden = !shown; $("notice").classList.toggle("info", kind === "info");
-  if (shown && noticeAction) {
-    const b = el("button", "link-btn notice-act", noticeAction.label());
-    b.type = "button";
-    b.onclick = () => { const run = noticeAction && noticeAction.run; notice(""); if (run) run(); };
-    $("notice").append(" ", b);
-  }
-}
-App.on("relocalize", () => { if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction); }, 270); // shown once: re-rendered from its text function
-// (browsing ends before the popups are updated: a recalled "/name" being edited offers commands again)
-text.addEventListener("input", () => { autosize(); syncComposer(); browsing = null; updateMention(); scheduleDraft(); });
-// (Stage 4.9d, D248) words edited: a request id kept for a send whose answer was lost ends (lib.d sendIdDrop)
-text.addEventListener("input", () => { if (current) window.PiaynLib.sendIdDrop(store(), current); });
-text.onkeydown = (e) => {
-  if (commandKey(e)) return;
-  if (mentionKey(e)) return;
-  if (historyKey(e)) return;
-  // (Stage 4.8j, D245) Enter is a new line; ⌘/Ctrl+Enter sends, with Shift the other way (Stage 4.1l); a touch screen
-  // sends only with the button (lib.d/send-other.js sendKey)
-  const send = window.PiaynLib.sendKey(e, { mac: isMac, touch: coarse.matches });
-  if (send) { e.preventDefault(); sendOther = send === "other"; e.target.form.requestSubmit(); }
-};
-
-/** The next submit came from Ctrl/⌘+Shift+Enter (Stage 4.1l, D199; 4.8j): it sends the other of Steer and Queue (lib otherMode). */
-let sendOther = false;
+function clearNotice() { COMPOSER.clearNotice(); }
+function scheduleDraft() { COMPOSER.scheduleDraft(); }
+function flushDraft() { COMPOSER.flushDraft(); }
+addEventListener("pagehide", flushDraft);
+App.on("sessionForget", (id) => COMPOSER.dropDraft(id), 30); // its text, parked or stored, goes with it
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
 /**
- * (Stage 4.9r) A submit while a message is still on its way is not sent (the box keeps it): this notice says so, instead
- * of nothing. It goes when that send ends with nothing left in the box (it was the same text, pressed again).
+ * Once per load, remove stored drafts of sessions that no longer exist (deleted from another tab, browser or the CLI
+ * while this page was closed: only forgetSession here removes one). Only with complete lists: neither the active nor the
+ * archived list stopped short at the server (its `more`, Stage 5.0b: a scan cap reached by subagent, archived or deleted
+ * conversations leaves fewer than 200 rows that are still not all; the archived one is fetched for this if it was not
+ * loaded). The open and parked sessions' drafts always stay (COMPOSER.pruneDrafts).
  */
-const stillSendingText = () => t("send.stillSending");
-$("form").onsubmit = async (e) => {
-  e.preventDefault();
-  const other = sendOther; // (taken at once: a later send is a plain one)
-  sendOther = false;
-  // A "submit" handler may take the text before it goes to the model (App.first: the first to return something truthy,
-  // a promise awaited here; see the hook list at the top): value is the box's text, full the same with its paste tokens
-  // put back. Slash commands are one (submitCommand); none took it: the message path below.
-  const took = App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) });
-  if (took) { await took; return; }
-  closeCommands(); // a template / skill typed out ("/review"): it is a message, sent as typed (the server expands it)
-  if (sending) { notice(stillSendingText, "info"); return; } // (Stage 4.9r) not sent: say so (the box keeps it)
-  if (!providerReady) {
-    await refreshMe().catch(() => {}); // another tab or device may have configured it since
-    if (!providerReady) { notice(() => blockText(), "info"); return; }
-  }
-  // The first attachment may be creating the session right now (ensureSession's shared promise): wait for it, so the
-  // text and the files go to that one session instead of a second one made here. Read the draft only after that.
-  if (!current && creating) { try { await creating; } catch { /* ensureSession below tries again */ } }
-  if (sending) { notice(stillSendingText, "info"); return; } // another submit went first while this one waited
-  const value = text.value, atts = draft();
-  // what goes out: the box with its paste tokens replaced (read now: a new session takes the "new" pastes over below),
-  // then what the "composeText" handlers make of it (Stage 4.1h: a quote reply's passage first)
-  const cx = { phase: "send", sid: current, text: expandPastes(value, pastesOf(current)), sent: [] };
-  App.emit("composeText", cx);
-  const full = cx.text;
-  if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { notice(() => t("send.waitUpload")); return; }
-  if (atts.some((a) => a.status === "error")) { notice(() => t("send.fixFailed")); return; }
-  const done = atts.filter((a) => a.status === "done");
-  if (!value.trim() && !done.length) return;
-  sending = true;
-  sendHold = { sid: current, going: new Set(done.map((a) => a.key)) }; // (Stage 4.6b) the box holds still until it is taken
-  syncComposer();
-  clearNotice();
-  try {
-    // (attachments imply an open session: addFiles created it). ensureSession, not an inline POST: a file dropped while
-    // this create is in flight joins the same session.
-    const sid = current || await ensureSession(rawTitle(full.slice(0, 80)));
-    sendHold.sid = sid;
-    syncComposer();
-    const body = { text: full, whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };
-    if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
-    // (Stage 4.9d, D248) one request id per message until it is known taken: the same message sent again after a lost
-    // answer goes with the same id, which the server admits once (agent.ts sendMessage's submissionByRequest)
-    const fp = window.PiaynLib.sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);
-    body.requestId = window.PiaynLib.sendIdFor(store(), sid, fp, uuid);
-    const res = await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
-    window.PiaynLib.sendIdDrop(store(), sid, body.requestId); // taken (a refusal or no answer keeps it: see lib.d/send-id.js)
-    if (body.whenBusy === "interrupt") setInterrupt(false); // one use (Stage 3.8b)
-    if (text.value === value) { text.value = ""; autosize(); browsing = null; } // clear only after the server accepted it
-    else if (texts.get(sid) === value) texts.delete(sid); // switched away meanwhile: the parked copy was sent, drop it
-    // its stored draft goes too, unless more was typed into it meanwhile (the next debounced write stores that)
-    if (sid !== current || text.value === "") {
-      if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
-      writeDraft(store(), sid, sid === current ? "" : texts.get(sid) || "");
-    }
-    // the sent pastes go; a token typed again meanwhile keeps its own
-    keepPastes(sid, sid === current ? composerDraft() : texts.get(sid) || "");
-    rememberSent(store(), full);
-    // exactly the sent attachments leave the draft (files added meanwhile stay)
-    const sent = new Set(done.map((a) => a.key));
-    if (done.length) { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !sent.has(a.key))); keepAttached(sid); renderAttachments(); }
-    for (const f of cx.sent) f(sid); // (Stage 4.1h) e.g. the quote strip empties
-    if (res.images && res.images.skipped > 0 && !vision) notice(() => t("send.imagesSkipped"), "info");
-    stick = true;
-    if (sid === current) refreshSessionModel();
-  } catch (err) {
-    // nothing is cleared: the text and the uploaded attachments stay in the draft for another try
-    if (askedForProject(err)) { /* the folder picker asks for a project; the text stays for after it */ }
-    else if (err.code === "provider_unconfigured" || err.code === "model_unavailable" || err.code === "needs_sign_in") {
-      // changed meanwhile (another tab, a refresh that dropped the model, an expired sign-in): re-read the server's view
-      const p = err.params || {};
-      const why = () => err.code === "needs_sign_in" ? t("err.needs_sign_in") : err.code === "provider_unconfigured" ? (p.model ? t("err.provider_unconfigured") : t("send.noProvider"))
-        : p.provider && p.provider !== "cliproxyapi" ? t("err.model_unavailable") : t("send.modelUnavailable", { model: p.model || t("model.none") });
-      notice(() => t("send.kept", { message: why() }), "info");
-      refreshMe().catch(() => {});
-    } else notice(() => t("send.failed", { error: requestErrorText(err.code, err.message, err.params) }));
-  } finally {
-    sending = false;
-    sendHold = null;
-    syncComposer();
-    if (noticeMsg === stillSendingText && !text.value.trim()) notice("");
-    // (Stage 4.9d) what was put into its box meanwhile goes in now: after the sent words left it, or above the kept ones
-    for (const w of putsWaiting.splice(0)) putInComposer(w.sid, w.put);
-  }
-  refreshSessions().catch(() => {});
-};
-// empty state: a suggestion fills the composer (it is not sent until you press Enter)
-for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => { if (text.readOnly) return; text.value = b.textContent; autosize(); syncComposer(); scheduleDraft(); text.focus(); };
-
-function stop() {
-  const id = current;
-  if (!id) return;
-  // Stop also aborts a manual compaction still summarizing (it is not a background task); pi-durable records no failure
-  // for an abort, so its end must not read as "compacted" (watchCompaction)
-  // (cleared before the request: the state that ends the compaction may arrive before the abort answers)
-  const waited = compactPending.delete(id);
-  api(`/api/sessions/${id}/abort`, { method: "POST" }).then(() => {
-    if (waited && id === current) notice(() => t("ctx.compactAborted"), "info");
-  }, (err) => { if (id === current) notice(() => t("stop.failed", { error: err.message })); });
+async function pruneStaleDrafts() {
+  if (draftsPruned || sessionListFull(sessionList, sessionMore)) return;
+  draftsPruned = true;
+  let archived = archivedList, more = archivedMore;
+  if (sideView !== "archived") { try { ({ sessions: archived, more } = await api("/api/sessions?archived=1")); } catch { return; } }
+  if (!Array.isArray(archived) || sessionListFull(archived, more)) return;
+  COMPOSER.pruneDrafts([...sessionList, ...archived].map((s) => s.id));
+  if (!seenPruned) { seenPruned = true; pruneSeen(store(), [...sessionList, ...archived].map((s) => s.id).concat(current)); } // (row status marks too)
 }
-$("stop").onclick = stop;
-
-// Esc twice within 1 s while the agent works stops it (and, like Stop, withdraws the queued messages). Never during
-// IME composition (Esc cancels the composition there) or key auto-repeat; the Esc that closes the drawer or clears
-// the search box is consumed by those handlers (defaultPrevented / stopPropagation) and does not count. Idle: nothing.
-function hideEscHint() { escAt = 0; clearTimeout(escTimer); $("esc-hint").hidden = true; }
-App.on("sessionOpen", hideEscHint, 90);
-App.on("sessionClose", hideEscHint, 40);
-App.on("relocalize", hideEscHint, 50);
-addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
-  if ($("app").hidden || !busy || !current || page === "settings" || pk || document.body.classList.contains("drawer-open")) return;
-  const now = performance.now();
-  if (escAt && now - escAt <= 1000) { e.preventDefault(); hideEscHint(); stop(); return; }
-  escAt = now;
-  const h = $("esc-hint");
-  h.textContent = queuedCount ? t("esc.hintQueue", { count: queuedCount }) : t("esc.hint");
-  h.hidden = false;
-  clearTimeout(escTimer);
-  escTimer = setTimeout(hideEscHint, 1000);
-});
+/** The form's submit: a "submit" hook's (slash commands, !cmd) or the message (web/core/composer.ts submit). */
+$("form").onsubmit = (e) => { e.preventDefault(); return COMPOSER.submit(); };
+// empty state: a suggestion fills the composer (it is not sent until the person sends it)
+for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => COMPOSER.fill(b.textContent);
+function stop() { COMPOSER.stop(); }
+// Esc twice within 1 s while the agent works stops it (web/core/composer.ts escKey: never while an IME composes)
+function hideEscHint() { COMPOSER.hideEscHint(); }
+addEventListener("keydown", (e) => COMPOSER.escKey(e));
 
 
 // ---- settings (#settings/<tab>): one dialog over the app, a tab per page part — web/features/settings since Stage 8.7g
@@ -2300,7 +2123,7 @@ function onSignInChange(data) {
     showSignIn(next);
   } else if (signInNoticeFor === c.id) {
     signInNoticeFor = next ? next.id : null;
-    if (noticeAction === signInAction) { if (next) showSignIn(next); else notice(""); }
+    if (noticeNow().action === signInAction) { if (next) showSignIn(next); else notice(""); }
   }
   if (!flowActive()) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
 }

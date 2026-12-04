@@ -125,46 +125,26 @@ describe("lib.js sent history", () => {
   });
 });
 
-describe("composer drafts / history / focus in the page (source checks)", () => {
+describe("composer drafts in the page (source checks; the drafts, the history and the keys themselves: tests/web-composer.test.tsx since Stage 8.7a)", () => {
   const app = appSource();
-
-  test("the ↑/↓ history key comes after the @ popup's keys and before Enter sends", () => {
-    const keydown = app.slice(app.indexOf("text.onkeydown = (e) => {"), app.indexOf("\n};\n", app.indexOf("text.onkeydown = (e) => {")));
-    const m = keydown.indexOf("if (mentionKey(e)) return;"), h = keydown.indexOf("if (historyKey(e)) return;");
-    expect(m).toBeGreaterThan(-1);
-    expect(h).toBeGreaterThan(m);
-    expect(h).toBeLessThan(keydown.indexOf("requestSubmit()"));
-    const hk = fnBody(app, "historyKey");
-    for (const s of ["e.isComposing", "e.keyCode === 229", "e.ctrlKey", '!$("mention").hidden', "text.selectionStart !== text.selectionEnd", "browseHistory(", "sessionSent()", "readSent(store())", "e.preventDefault()"]) expect(hk).toContain(s);
-    expect(fnBody(app, "sessionSent")).toContain('.msg-user:not(.queued)');
-  });
-  test("drafts: debounced writes on input, flushed on pagehide and on a switch; restored on open; removed on send / delete", () => {
-    expect(app).toContain("browsing = null; updateMention(); scheduleDraft(); });");
+  test("the page's part: flushed on pagehide and a hidden tab, dropped with a deleted or missing session, pruned once with complete lists; the desktop focus on open", () => {
     expect(app).toContain('addEventListener("pagehide", flushDraft);');
-    expect(fnBody(app, "scheduleDraft")).toContain("setTimeout(flushDraft");
-    const open = fnBody(app, "parkComposer"); // (Stage 8.6a: openSession's composer part)
-    expect(open.indexOf("flushDraft()")).toBeLessThan(open.indexOf("readDraft(store(), id)"));
-    expect(open).toContain("texts.get(id) ?? readDraft(store(), id)");
-    expect(app).toContain("focus: (opened) => { if (opened && desktop()) text.focus(); }"); // (web/core/session.ts open calls it after the parts)
-    expect(hookFns(app, "sessionForget")).toContain('(id) => { texts.delete(id); if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; } writeDraft(store(), id, ""); }'); // forgetSession (Stage 3.0p)
-    // a recalled history text is never stored or parked as the draft
-    expect(fnBody(app, "flushDraft")).toContain("sid === current ? composerDraft()");
-    expect(open.indexOf("text.value = browsing.draft")).toBeLessThan(open.indexOf("flushDraft()"));
-    expect(fnBody(app, "historyKey").indexOf("if (!browsing) flushDraft();")).toBeLessThan(fnBody(app, "historyKey").indexOf("text.value = r.text"));
+    expect(app).toContain('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });');
+    expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.dropDraft(id)"); // forgetSession (Stage 3.0p)
+    expect(app).toContain("park: (id) => parkComposer(id),");
+    expect(app).toContain("focus: (opened) => { if (opened && desktop() && text) text.focus(); }"); // (web/core/session.ts open calls it after the parts)
     // a #id that no longer exists: its composer text becomes the no-session one, its stored draft goes
     const refresh = fnBody(app, "refreshSessions"), missing = refresh.slice(refresh.indexOf('usable === "missing"'));
-    expect(missing).toContain("shownFor = null;");
-    expect(missing).toContain('writeDraft(store(), checked, "")');
+    expect(missing).toContain("COMPOSER.missing(checked);");
     expect(refresh).toContain("pruneStaleDrafts()");
+    expect(refresh).toContain("COMPOSER.showNewDraft();");
     const prune = fnBody(app, "pruneStaleDrafts");
     expect(prune).toContain("sessionListFull(sessionList, sessionMore)");
     expect(prune).toContain("sessionListFull(archived, more)");
-    const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
-    expect(submit).toContain("rememberSent(store(), full)"); // the sent text, pastes expanded (Stage 2.5n)
-    expect(submit).toContain("writeDraft(store(), sid,");
-    expect(fnBody(app, "showNewDraft")).toContain("readDraft(store(), null)");
+    expect(prune).toContain("COMPOSER.pruneDrafts([...sessionList, ...archived].map((s) => s.id));");
     // drafts are stored through lib.js only (Stage 4.6b: a finished upload's reference too, tests/ui-attached.test.ts)
     expect(app).not.toMatch(/localStorage\.setItem\([^)]*draft/i);
     expect(app).toContain('const coarse = matchMedia("(pointer: coarse)");');
+    expect(app).toContain("mac: () => isMac, touch: () => coarse.matches,");
   });
 });

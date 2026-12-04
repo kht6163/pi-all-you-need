@@ -421,18 +421,19 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     expect(app).toContain('const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };');
     expect(app).toContain('const showSignIn = (p) => notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);');
     expect(app).toContain("const next = signInNext(signInMarks, c);");
-    expect(app).toContain('if (noticeAction === signInAction) { if (next) showSignIn(next); else notice(""); }');
+    expect(app).toContain('if (noticeNow().action === signInAction) { if (next) showSignIn(next); else notice(""); }');
     // a send, a command, a plan approval or a "!" command (Stage 3.1c) clears the notice line but not a standing sign-in notice
-    expect(app).toContain('function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }');
+    // (Stage 8.7a: web/core/composer.ts clearNotice asks the page's keepNotice; the line itself: tests/web-composer.test.tsx)
+    expect(app).toContain("keepNotice: (action) => action === signInAction && signInMarks.has(signInNoticeFor),");
     // pinned per caller, not by count (Stage 3.5y): another fragment may clear the notice too
     for (const f of ["runCommand", "runShell"]) expect(fnBody(app, f)).toContain("clearNotice();");
-    expect(between(app, '$("form").onsubmit = async (e) => {', "\n};\n")).toContain("clearNotice();"); // a message's send
+    expect(readFileSync(join(ROOT, "web/core/composer.ts"), "utf8")).toContain("c.clearNotice();"); // a message's send
     // a plan approval (web/features/plan since Stage 8.6h: legacy clearNotice)
     expect(readFileSync(join(ROOT, "web/features/plan/Plan.tsx"), "utf8")).toContain("V().clearNotice?.();");
     // the other plain notice("") callers: the link's click, the archive undo's timer (only its own notice, Stage 2.5q)
-    expect(fnBody(app, "notice")).toContain('const run = noticeAction && noticeAction.run; notice(""); if (run) run();');
+    expect(readFileSync(join(ROOT, "web/features/composer/Composer.tsx"), "utf8")).toContain('onClick={() => { const run = act.run; actions()?.notice(""); run(); }}');
     expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (L().noticeAction?.() === action) L().notice("");'); // (Stage 8.5g)
-    expect(app).toContain("if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);"); // a language switch keeps the link
+    // (a language switch keeps the link: web/features/composer NoticeLine draws the text function and the action again)
     expect(app).toContain("if (!flowActive()) afterProviderChange();");
   });
 });

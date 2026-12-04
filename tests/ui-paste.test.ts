@@ -117,43 +117,18 @@ describe("i18n and app.js wiring", () => {
     for (const l of LOCALES) for (const k of ["composer.pasteHint", "composer.pasteNotKept", "chat.showMore", "chat.showLess"]) expect([l, k, typeof DICT[l][k]]).toEqual([l, k, "string"]);
     for (const l of LOCALES) expect(DICT[l]["composer.pasteHint"]).toContain("[Pasted #…]");
   });
-  test("paste: a long text goes in as a token at the caret, its text kept per session (memory + storage)", () => {
-    const paste = app.slice(app.indexOf('text.addEventListener("paste"'), app.indexOf("\n});\n", app.indexOf('text.addEventListener("paste"')));
-    expect(paste).toContain("if (value && isLongPaste(value)) { e.preventDefault(); insertPaste(value); }");
-    expect(paste).toContain("if (files.length) { if (!value) e.preventDefault(); addFiles(files, true); }");
-    const ins = fnBody(app, "insertPaste");
-    expect(ins).toContain("setPastes(current, { ...have, [n]: value });");
-    expect(ins.indexOf("setPastes(")).toBeLessThan(ins.indexOf('execCommand("insertText"')); // kept before the input event prunes
-    expect(ins).toContain('text.setRangeText(label, text.selectionStart, text.selectionEnd, "end");');
-    expect(ins).toContain('text.dispatchEvent(new Event("input"));');
-    expect(fnBody(app, "setPastes")).toContain("writePastes(store(), k, obj)");
-    expect(fnBody(app, "pastesOf")).toContain("readPastes(store(), k)");
-    expect(html).toContain('<p id="paste-hint" class="paste-hint" data-i18n="composer.pasteHint" hidden></p>');
-    expect(fnBody(app, "syncComposer")).toContain('$("paste-hint").hidden = !hasPastes(text.value, pastesOf(current));');
-  });
-  test("a deleted token keeps its paste until the send; a command, a forgotten session drop them; no-session ones move in", () => {
-    // not on input: undo / cut + paste / a drag brings a token back after its input event
-    const input = app.slice(app.indexOf('text.addEventListener("input"'), app.indexOf("\n", app.indexOf('text.addEventListener("input"')));
-    expect(input).toContain("autosize(); syncComposer();");
-    expect(input).not.toContain("Pastes(");
-    expect(app.split("keepPastes(").length - 1).toBe(2); // its definition and the send
-    const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
-    expect(submit).toContain('App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) })'); // (a command: submitCommand parses `full`)
-    expect(submit).toContain('const cx = { phase: "send", sid: current, text: expandPastes(value, pastesOf(current)), sent: [] };'); // (Stage 4.1h: then composeText)
-    expect(submit).toContain("const full = cx.text;");
-    expect(submit.indexOf("const full = cx.text;")).toBeLessThan(submit.indexOf("await ensureSession("));
-    expect(submit).toContain("const body = { text: full,");
-    expect(submit).toContain("rawTitle(full.slice(0, 80))");
-    expect(submit).toContain('keepPastes(sid, sid === current ? composerDraft() : texts.get(sid) || "");');
-    expect(submit.indexOf("keepPastes(sid")).toBeGreaterThan(submit.indexOf("/messages`"));
+  // (Stage 8.7a, D427) the paste, the token's paste kept until the send, the hint: web/core/composer.ts and
+  // web/features/composer (tests/web-composer.test.tsx "long pastes"); a command and a missing #id drop them here
+  test("a command, a forgotten session and a missing #id drop the pastes; no-session ones move in", () => {
     const clr = fnBody(app, "clearCommandText");
     expect(clr.split("setPastes(sid, {});").length - 1).toBe(2);
-    // forgetSession (Stage 3.0p): a "sessionForget" handler, which runs for any session, before the open one's close
-    expect(hookFns(app, "sessionForget")).toContain("(id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }"); // the open one's text stays
+    expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.forgetPastes(id)"); // the open one's text stays
     const fs = fnBody(app, "forgetSession");
     expect(fs.indexOf('App.emit("sessionForget", id);')).toBeLessThan(fs.indexOf("if (current !== id)"));
-    expect(app).toContain('writeDraft(store(), checked, "");\n    setPastes(null, pastesOf(checked)); setPastes(checked, {});'); // a #id gone missing
-    expect(fnBody(app, "parkComposer")).toContain("setPastes(id, pastesOf(null)); setPastes(null, {});"); // (Stage 8.6a: openSession's composer part)
+    const cm = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
+    expect(cm).toContain("c.setPastes(id, pastesOf(null)); c.setPastes(null, {});"); // (park: typed with no session open)
+    expect(cm).toContain("c.setPastes(null, pastesOf(id)); c.setPastes(id, {});"); // (missing)
+    expect(html).not.toContain('id="paste-hint"'); // (drawn by web/features/composer)
   });
   test("a long user message: folded bubble + Show more (delegated click), find unfolds it, the text stays whole", () => {
     const ub = fnBody(app, "userBubble");

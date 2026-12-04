@@ -25,7 +25,7 @@ function vanilla(o: { confirm?: boolean } = {}) {
     setAppearance: (k: string, v: string) => { calls.push(`${k}:${v}`); ui().setState((u) => ({ appearance: { ...u.appearance, [k]: v } })); },
     setShowThinking: (on: boolean) => { calls.push(`thinking:${on}`); ui().setState({ showThinking: on }); },
     setFoldActivity: (on: boolean) => { calls.push(`fold:${on}`); ui().setState({ foldActivity: on }); },
-    setBusyMode: (m: string) => { calls.push(`busy:${m}`); ui().setState({ busyMode: m as "steer" }); },
+    setBusyMode: (m: string) => { calls.push(`busy:${m}`); stores().composer.setState({ busyMode: m as "steer" }); }, // (the composer's store since Stage 8.7a)
     confirmDanger: async (c: any) => { calls.push(`confirm:${c.title()}`); return o.confirm ?? true; },
   } };
   return calls;
@@ -38,7 +38,8 @@ afterEach(() => { delete g.PiaynBridge; });
 describe("Stage 8.7g: Settings > General (web/features/general)", () => {
   test("the cards in order with the ids, data-*-opt and ARIA they had; the choices from the ui store", () => {
     vanilla();
-    stores().ui.setState({ themePref: "system", appearance: { font: "l", width: "wide", density: "compact" }, showThinking: false, foldActivity: true, busyMode: "followUp" });
+    stores().ui.setState({ themePref: "system", appearance: { font: "l", width: "wide", density: "compact" }, showThinking: false, foldActivity: true });
+    stores().composer.setState({ busyMode: "followUp" });
     render(<GeneralPane />);
     const col = document.querySelector(".pv-col")!;
     expect([...col.children].map((n) => `${n.tagName}${n.id ? `#${n.id}` : ""}`)).toEqual(["P", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION#sg-restart-card", "SECTION#sg-about-card"]);

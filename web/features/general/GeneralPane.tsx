@@ -124,7 +124,7 @@ export default function GeneralPane() {
   const look = useStore(ui, (s) => s.appearance);
   const thinking = useStore(ui, (s) => s.showThinking);
   const fold = useStore(ui, (s) => s.foldActivity);
-  const busyMode = useStore(ui, (s) => s.busyMode);
+  const busyMode = useStore(stores().composer, (s) => s.busyMode); // (the composer's store since Stage 8.7a)
   const ap = (kind: string, opts: [string, string][]) => (
     <div className="ap-row"><span id={`sg-${kind}-h`} className="ap-label">{t(`appearance.${kind}`)}</span>
       <Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => call("setAppearance", kind, v)}

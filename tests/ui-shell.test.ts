@@ -78,7 +78,7 @@ describe("the page", () => {
     // (with its id: a late Stop never stops a command started since)
     expect(fnBody(app, "stopShell")).toContain("await api(`/api/sessions/${sid}/shell/stop`, { method: \"POST\", body: JSON.stringify(shellRun.id ? { id: String(shellRun.id) } : {}) });");
     // ↑ / ↓ recall a sent text without an input event: the hint follows on keyup
-    expect(app).toContain('text.addEventListener("keyup", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") syncShellHint(); });');
+    expect(app).toContain('$("form").addEventListener("keyup", (e) => { if (e.target === text && (e.key === "ArrowUp" || e.key === "ArrowDown")) syncShellHint(); });'); // (Stage 8.7a: the box is drawn after the fragments load)
     // the card's buttons have classes of their own (app.js's #log handler acts on .ans-copy / .tool-full)
     expect(fnBody(app, "fillShell")).not.toMatch(/ans-copy|tool-full/);
     expect(fnBody(app, "syncShellHint")).toContain('t(sh.context ? "shell.hintContext" : "shell.hintLocal")');

@@ -61,9 +61,9 @@ describe("the queue bar's mode row", () => {
     await act(() => { stores().session.setState({ busy: false, queuedCount: 2 }); });
     expect([b.q("#queue-row").hidden, btn("interrupt").hidden, btn("interrupt").title, b.q("#queue-count").textContent, b.q("#withdraw-all").hidden]).toEqual([false, true, T("queue.interruptTitleQueue"), T("queue.count", { count: 2 }), false]);
     expect([pressed(), btn("steer").title, btn("followUp").textContent]).toEqual(["steer", T("queue.steerTitle"), T("queue.followUp")]);
-    await act(() => { stores().ui.setState({ busyMode: "followUp" }); });
+    await act(() => { stores().composer.setState({ busyMode: "followUp" }); });
     expect(pressed()).toBe("followUp");
-    await act(() => { stores().ui.setState({ sendInterrupt: true }); });
+    await act(() => { stores().composer.setState({ sendInterrupt: true }); });
     expect(pressed()).toBe("interrupt");
     await act(() => { fireEvent.click(btn("steer")); fireEvent.click(btn("interrupt")); });
     expect(rec.modes).toEqual(["steer", "interrupt"]);

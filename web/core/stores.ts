@@ -23,11 +23,6 @@ export type UiState = {
   picker: boolean;
   /** (Stage 8.5l) "Own git worktree" for new sessions (web/features/new-session; app.js's store-backed `ownWorktree`). */
   ownWorktree: boolean;
-  /** (Stage 8.6g) What a message sent while the agent works does, remembered [busyMode], and Interrupt chosen for the
-   *  next one [sendInterrupt] (app.js setBusyMode / setInterrupt; the queue bar's buttons, web/features/queue). 8.7 C1
-   *  moves both to the composer's store. */
-  busyMode: "steer" | "followUp";
-  sendInterrupt: boolean;
   /** (Stage 8.7g) Settings > General's choices, this browser's (app.js sets them: setTheme, setShowThinking,
    *  setFoldActivity, setAppearance — store-backed [themePref] [showThinking] [foldActivity] [appearance]). */
   themePref: string;
@@ -106,11 +101,40 @@ export type SessionState = {
   earlier: EarlierState;
 };
 
-export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState> };
+/**
+ * (Stage 8.7a, D427) The composer (web/core/composer.ts has the actions; web/features/composer draws it). The vanilla
+ * names in brackets are app.js's store-backed globals (STORE_VARS). The box's own words are the textarea's (uncontrolled):
+ * `value` is what it held at the last input or put, never written back into it.
+ */
+export type ComposerState = {
+  /** A message (or a command, a !cmd) is on its way [sending]. */
+  sending: boolean;
+  /** (Stage 4.6b) That message: its session and the keys of its files; that session's box holds still [sendHold]. */
+  hold: { sid: string | null; going: ReadonlySet<number> } | null;
+  /** Whose text the box holds: a session id, null (none open) or undefined (none yet since the load) [shownFor]. */
+  shownFor: string | null | undefined;
+  /** ↑/↓ in progress: { index, draft, list } (the list as it was at the first ↑) [browsing]. */
+  browsing: { index: number; draft: string; list: string[] } | null;
+  /** (Stage 3.8b, D145; ui's until 8.7a) What a message sent while the agent works does, remembered [busyMode], and
+   *  Interrupt chosen for the next one [sendInterrupt] (the queue bar's buttons, web/features/queue). */
+  busyMode: "steer" | "followUp";
+  sendInterrupt: boolean;
+  /** The box's words at the last input / put, and whether they hold a long paste's token (the hint under the box). */
+  value: string;
+  pasteHint: boolean;
+  /** The send's other conditions (app.js: the provider; the attachments until 8.7b). */
+  gate: { ready: boolean; blocked: string; pending: boolean; failed: boolean; done: boolean };
+  /** The notice line: its text (a function: drawn again in another language), kind ("info": neutral), a link button. */
+  notice: { msg: string | (() => string); kind?: string; action: { label: () => string; run: () => void } | null };
+  /** Esc twice's hint while the first Esc waits ("": hidden). */
+  escHint: string;
+};
+
+export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState>; composer: StoreApi<ComposerState> };
 
 export const meInitial = (): MeState => ({ me: null });
 export const uiInitial = (): UiState => ({
-  page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false, busyMode: "steer", sendInterrupt: false,
+  page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false,
   themePref: "dark", showThinking: true, foldActivity: false, appearance: {},
 });
 export const listInitial = (): ListState => ({
@@ -125,6 +149,12 @@ export const sessionInitial = (): SessionState => ({
   liveNow: null, liveSeen: undefined, liveActive: false, liveFor: null, stick: true, earlier: earlierInitial(),
 });
 
+export const composerInitial = (): ComposerState => ({
+  sending: false, hold: null, shownFor: undefined, browsing: null, busyMode: "steer", sendInterrupt: false,
+  value: "", pasteHint: false, gate: { ready: true, blocked: "", pending: false, failed: false, done: false },
+  notice: { msg: "", action: null }, escHint: "",
+});
+
 /** A fresh set of stores (the page has one; a test makes its own). */
 export function createStores(): Stores {
   return {
@@ -132,6 +162,7 @@ export function createStores(): Stores {
     ui: createStore<UiState>(() => uiInitial()),
     list: createStore<ListState>(() => listInitial()),
     session: createStore<SessionState>(() => sessionInitial()),
+    composer: createStore<ComposerState>(() => composerInitial()),
   };
 }
 

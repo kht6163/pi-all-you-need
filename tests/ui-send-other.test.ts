@@ -41,13 +41,13 @@ describe("send keys (lib.d/send-other.js)", () => {
     for (const r of [["Mod Enter", "keys.send"], ["Enter", "keys.newline"], ["Mod Shift Enter", "keys.sendOther"]]) expect(rows).toContainEqual(r);
     expect(rows.some(([k]: any) => k === "Shift Enter")).toBe(false);
   });
-  test("app.js (PiP's box: tests/web-pip.test.tsx): the keys go through sendKey (Mac, touch); the flag is set before the submit, which takes it at once", () => {
-    const src = appSource();
-    expect(src).toContain('const send = window.PiaynLib.sendKey(e, { mac: isMac, touch: coarse.matches });');
-    expect(src).toContain('if (send) { e.preventDefault(); sendOther = send === "other"; e.target.form.requestSubmit(); }');
-    expect(src).toContain("whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode()");
-    const at = src.indexOf('$("form").onsubmit = async (e) => {');
-    expect(src.slice(at, at + 200)).toContain("const other = sendOther;");
-    expect(readFileSync(new URL("../public/index.html", import.meta.url), "utf8")).toContain('<textarea id="text" rows="1" enterkeyhint="enter"');
+  test("the page's composer (PiP's box: tests/web-pip.test.tsx): the keys go through sendKey with the page's Mac and touch; the flag set before the submit takes it at once (web/core/composer.ts, Stage 8.7a; the behavior: tests/web-composer.test.tsx)", () => {
+    expect(appSource()).toContain("mac: () => isMac, touch: () => coarse.matches,");
+    const comp = readFileSync(new URL("../web/core/composer.ts", import.meta.url), "utf8");
+    expect(comp).toContain('const send = L().sendKey(e, { mac: env.mac(), touch: env.touch() });');
+    expect(comp).toContain('if (send) { e.preventDefault(); sendOther = send === "other"; env.form()?.requestSubmit(); }');
+    expect(comp).toContain("whenBusy: other ? L().otherMode(c.sendMode()) : c.sendMode() };");
+    expect(comp.slice(comp.indexOf("async submit() {"), comp.indexOf("async submit() {") + 200)).toContain("const other = sendOther;");
+    expect(readFileSync(new URL("../web/features/composer/Composer.tsx", import.meta.url), "utf8")).toContain('<textarea ref={ref} id="text" rows={1} enterKeyHint="enter"');
   });
 });

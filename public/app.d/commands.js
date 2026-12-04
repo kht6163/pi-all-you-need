@@ -305,10 +305,8 @@ async function runCommand(cmd, typed) {
 function clearCommandText(sid, typed) {
   if (current !== sid) {
     // switched away meanwhile: the composer is another session's now; only sid's parked copy goes, if it is the command
-    if (sid && texts.get(sid) === typed) {
-      texts.delete(sid);
-      if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
-      writeDraft(store(), sid, "");
+    if (sid && COMPOSER.texts.get(sid) === typed) {
+      COMPOSER.dropDraft(sid);
       setPastes(sid, {});
     }
     return;
@@ -318,8 +316,7 @@ function clearCommandText(sid, typed) {
   closeCommands(); // (the session's template list may have arrived while it ran and opened the popup on "/name" again)
   autosize(); syncComposer();
   browsing = null;
-  if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
-  writeDraft(store(), sid, "");
+  COMPOSER.dropDraft(sid);
   setPastes(sid, {});
 }
 

@@ -136,20 +136,20 @@ const MOVED: [string, string[]][] = [
   // (app.d/file-paths.js, render.js: web/features/rich since Stage 8.6k)
   // (app.d/find.js, fork.js: web/features/find, fork since Stage 8.6i)
   // (app.d/launcher.js: web/features/launcher since Stage 8.5h)
-  ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload", "insertPaste"]],
+  ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload"]], // (insertPaste: web/core/composer.ts since Stage 8.7a)
   // (app.d/settings-projects.js: web/features/projects since Stage 8.5k)
   // (app.d/plan.js: web/features/plan since Stage 8.6h)
   // (app.d/picker.js: web/features/picker since Stage 8.5j)
   ["app.d/mentions.js", ["loadFileList", "closeMention", "updateMention", "renderMention", "pickMention", "mentionKey"]],
-  ["app.d/drafts.js", ["scheduleDraft", "flushDraft", "showNewDraft", "pruneStaleDrafts", "sessionSent", "historyKey"]],
+  // (app.d/drafts.js: web/core/composer.ts since Stage 8.7a)
   ["app.d/commands.js", ["loadCommands", "closeCommands", "updateCommands", "renderCommands", "commandKey", "runCommand", "clearCommandText", "submitCommand"]],
   ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
 ];
 /**
- * Load-time reads loadTimeReads() reports that never run (Stage 5.7a): setBusyMode(busyMode) at load reaches
- * syncComposer, which calls blockText only while providerReady is false; it is true until /api/me answers.
+ * Load-time reads loadTimeReads() reports that never run (Stage 5.7a; none since Stage 8.7a: the composer's load-time
+ * setBusyMode is web/core/composer.ts loadMode).
  */
-const LOAD_READS_OK = [/^app\.js: setBusyMode\(\) -> (?:setInterrupt\(\) -> )?syncModeButtons\(\) -> syncComposer\(\) -> blockText\(\) -> /];
+const LOAD_READS_OK: RegExp[] = [];
 /**
  * The problems of a list of scripts that share one global scope: one that does not parse; a let/const/class name
  * declared twice (all scripts up to it in one function body: JSC names the duplicate); a function declared twice
@@ -280,18 +280,9 @@ describe("guards", () => {
     expect(loadTimeReads([app("const x = 1;\n"), frag("const y = x;\n")])).toEqual([]);
   });
 
-  test("loadTimeReads() on the page: app.js's composer section cut into a fragment would be caught (its const text, read while the page's scripts before it load)", () => {
-    const base = readFileSync(join(PUBLIC, "app.js"), "utf8");
-    const from = base.indexOf("\n// ---- composer:"), to = base.indexOf("\n// ---- ", from + 1); // (to the next section's head)
-    expect([from > 0, to > from]).toEqual([true, true]);
-    const frags = fragmentFiles(PUBLIC, "app.js");
-    const units = [{ name: "app.js", src: base.slice(0, from + 1) + base.slice(to + 1) },
-      ...[...frags, "app.d/composer.js"].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
-        .map((f) => ({ name: f, src: f === "app.d/composer.js" ? base.slice(from + 1, to + 1) : readFileSync(join(PUBLIC, f), "utf8") }))];
-    const got = loadTimeReads(units).filter((l) => !LOAD_READS_OK.some((ok) => ok.test(l)));
-    // (app.js or a fragment named before it: attachments.js's paste listener, for one)
-    expect(got.filter((l) => /(?:: | -> )text \(declared in app\.d\/composer\.js\)$/.test(l)).length).toBeGreaterThan(0);
-  });
+  // (the real-page example of a cut section caught by loadTimeReads - app.js's composer section and its const text, read
+  // while the scripts before it load - went with that section, Stage 8.7a, D427; no section of app.js is read at load by
+  // the scripts before it any more after Stage 8.7g: the guard's own cases are the synthetic ones above)
 
   test("problems(): the parsing grows with the page, not with its square (Stage 5.1n: the public/ guard ran past 5 s under load)", () => {
     const units: Unit[] = Array.from({ length: 100 }, (_, i) => ({ name: `app.d/f${i}.js`, src: `function f${i}() { return ${"1 + ".repeat(200)}1; }\n` }));

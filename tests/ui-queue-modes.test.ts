@@ -6,21 +6,15 @@ import { describe, expect, test } from "bun:test";
 import { appSource, cssSource, fnBody, libSource } from "./helpers/source.ts";
 
 describe("send modes (Stage 3.8b)", () => {
-  const app = appSource();
-  test("Interrupt is never stored: setBusyMode hands it to setInterrupt before the localStorage write; the reader takes steer / followUp only", () => {
-    const body = fnBody(app, "setBusyMode");
-    expect(body.indexOf('if (m === "interrupt") { setInterrupt(!sendInterrupt); return; }')).toBeGreaterThan(-1);
-    expect(body.indexOf("setInterrupt(")).toBeLessThan(body.indexOf("localStorage.setItem"));
-    expect(app).toContain('if (m === "steer" || m === "followUp") busyMode = m;');
-  });
-  test("one use: the send turns it off; idle and another session too", () => {
-    expect(app).toContain("whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };"); // (Ctrl/⌘+Enter swaps steer and followUp only, Stage 4.1l)
-    expect(app).toContain('if (body.whenBusy === "interrupt") setInterrupt(false);');
-    expect(fnBody(app, "syncBusy")).toContain("if (!busy) setInterrupt(false);");
-    expect(app).toMatch(/App\.on\("sessionOpen", \(\) => \{[^\n]*setInterrupt\(false\);[^\n]*\}, 80\);/);
+  // (Stage 8.7a, D427: web/core/composer.ts setBusyMode / setInterrupt / sendMode; one use, never stored, ended by idle and
+  // by another session: tests/web-composer.test.tsx)
+  test("the page's names call the composer's; the queue bar reads the composer's store", () => {
+    const app = appSource();
+    expect(app).toContain("function setBusyMode(m) { COMPOSER.setBusyMode(m); }");
+    expect(app).toContain("COMPOSER.loadMode();");
+    expect(fnBody(app, "syncBusy")).not.toContain("setInterrupt(");
   });
 });
-
 describe("a queued message's row (Stage 3.8c)", () => {
   // (Stage 8.6g) the row is web/features/queue (tests/web-queue.test.tsx: one at a time, Interrupt asks first, aria-disabled, Esc)
   test("touch 44px", () => {
@@ -33,16 +27,13 @@ describe("a queued message's row (Stage 3.8c)", () => {
 
 describe("Edit a queued message (Stage 4.1g, D195)", () => {
   const app = appSource();
-  test("putInComposer: the words above the typed draft (a recall gives way), the caret after them; files as done chips, a name once, MAX_ATTACH; another session: its parked text and draft", () => {
-    const put = fnBody(app, "putInComposer");
-    expect(put).toContain("const join = (old) => (words && old ? `${words}\\n${old}` : words || old);");
-    expect(put).toContain("const base = composerDraft();");
-    expect(put).toContain("browsing = null;");
-    expect(put).toContain("text.setSelectionRange(words.length, words.length);");
+  // (the words: web/core/composer.ts put, tests/web-composer.test.tsx; the files here)
+  test("putAttachments: files as done chips, a name once, MAX_ATTACH", () => {
+    const put = fnBody(app, "putAttachments");
+    expect(fnBody(app, "putInComposer")).toContain("COMPOSER.put(sid, put);");
     expect(put).toContain('status: "done", progress: 1, name: a.name, image: a.image === true');
     expect(put).toContain("list.some((b) => b.name === a.name)");
     expect(put).toContain("if (list.length >= MAX_ATTACH)");
-    expect(put).toContain("writeDraft(store(), sid, v);");
   });
   test("its error codes have texts", () => {
     expect(libSource()).toContain('queue_not_editable: "queue.editNotEditable", queue_text_masked: "queue.editMasked",');

@@ -2,7 +2,7 @@
 // vanilla app writes them and React components read slices with a selector. The state and the page's one set are in
 // web/core/stores.ts (no React: lib.js makes the same set before app.js runs, Stage 8.5a, D421): `me` (applyMe), `ui`
 // (selectTab), `list` (the sidebar's data: app.js's store-backed globals and web/core/list.ts) and `session` (the open
-// session's id). `composer` comes with 8.7.
+// session's id) and `composer` (Stage 8.7a, D427: the box's state; web/core/composer.ts its actions).
 import { useSyncExternalStore } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import { createStores, pageStores, type Stores } from "./stores.ts";

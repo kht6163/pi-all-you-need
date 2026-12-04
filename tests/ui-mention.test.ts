@@ -2,6 +2,7 @@
 // mentionScore / suggestFiles / markedText, the i18n texts, and source checks of index.html / app.js / app.css (the
 // #mention listbox, the keys the popup takes before Enter sends, a click picks). Browser-less.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
@@ -107,13 +108,13 @@ describe("@ mentions in the page (source checks)", () => {
     expect(i).toBeGreaterThan(html.indexOf('<div class="composer-wrap">'));
     expect(i).toBeLessThan(html.indexOf('<form id="form"'));
     expect(html).toContain('<div id="mention" class="mention-menu" role="listbox" data-i18n-aria-label="mention.label" hidden></div>');
-    expect(html).toContain('<textarea id="text" rows="1" enterkeyhint="enter" role="combobox" data-i18n-aria-label="composer.label" aria-autocomplete="list" aria-controls="mention" aria-expanded="false">');
+    // (the text field: web/features/composer's textarea since Stage 8.7a, role combobox, aria-controls "mention": tests/web-composer.test.tsx)
+    expect(readFileSync(join(ROOT, "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('role="combobox" aria-label={t("composer.label")} aria-autocomplete="list" aria-controls="mention"');
   });
 
   test("app.js: the popup's keys come before Enter sends; the list from /files with ?since=; a click picks; closed on a switch; one list kept", () => {
-    const keydown = app.slice(app.indexOf("text.onkeydown = (e) => {"), app.indexOf("\n};\n", app.indexOf("text.onkeydown = (e) => {")));
-    expect(keydown.indexOf("if (mentionKey(e)) return;")).toBeGreaterThan(-1);
-    expect(keydown.indexOf("if (mentionKey(e)) return;")).toBeLessThan(keydown.indexOf("requestSubmit()"));
+    // (the box's keys: web/core/composer.ts keydown, the popup's before the history and the send: tests/web-composer.test.tsx)
+    expect(app).toContain("commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),");
     const keys = fnBody(app, "mentionKey");
     for (const s of ['e.key === "Escape"', '"ArrowDown"', '"ArrowUp"', 'e.key === "Enter"', 'e.key === "Tab"', "e.isComposing", "pickMention(mention.pick)", "e.preventDefault()"]) expect(keys).toContain(s);
     expect(fnBody(app, "loadFileList")).toContain("api(`/api/sessions/${sid}/files${since}`)");
@@ -131,7 +132,7 @@ describe("@ mentions in the page (source checks)", () => {
     expect(app.split("pickMention(Number(").length).toBe(2); // nowhere else (not on mousedown / pointerdown)
     // the caret moved by ↑/↓ (an empty popup does not take them) or PageUp/PageDown updates the popup
     for (const k of ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]) expect(app).toContain(`"${k}"`);
-    expect(app).toContain('text.addEventListener("keyup", (e) => { if (CARET_KEYS.has(e.key)) updateMention(); });');
+    expect(app).toContain('$("form").addEventListener("keyup", (e) => { if (e.target === text && CARET_KEYS.has(e.key)) updateMention(); });'); // (Stage 8.7a: the box is drawn after the fragments load)
     expect(hookFns(app, "sessionOpen")).toContain("closeMention");
     expect(hookFns(app, "sessionOpen")).toContain("(id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }");
     expect(hookFns(app, "relocalize")).toContain("() => { if (mention) renderMention(fileLists.get(mention.sid)); }");

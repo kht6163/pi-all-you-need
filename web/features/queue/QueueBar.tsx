@@ -58,7 +58,7 @@ function HeldGroup({ held }: { held: Held[] }): ReactNode {
 function QueueRow(): ReactNode {
   const t = useT();
   const busy = useStore(stores().session, (s) => s.busy), queued = useStore(stores().session, (s) => s.queuedCount);
-  const mode = useStore(stores().ui, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode));
+  const mode = useStore(stores().composer, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode)); // (the composer's store since Stage 8.7a)
   const pick = (m: string) => {
     (legacy().setBusyMode as ((m: string) => void) | undefined)?.(m);
     if (!matchMedia("(max-width: 899px)").matches) document.getElementById("text")?.focus();

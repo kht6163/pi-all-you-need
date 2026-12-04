@@ -212,9 +212,10 @@
       <!-- plan mode (Stage 2.5f) is on in this session: what it means, and once the agent has answered, Approve plan
            (plan mode off + the approval message) / Keep planning; Turn off otherwise -->
       <div id="plan-bar" class="plan-bar" hidden></div>
-      <p id="esc-hint" class="esc-hint" role="status" hidden></p>
+      <!-- (Stage 8.7a) Esc twice's hint (#esc-hint) and below the notice line (#notice): web/features/composer -->
+      <div id="esc-hint-host" class="host-part"></div>
       <p id="setup-bar" class="setup-bar" hidden><svg class="i"><use href="#i-triangle-alert"/></svg><span id="setup-text"></span><button type="button" id="setup-link" class="link-btn"></button></p>
-      <p id="notice" class="notice" role="status" hidden></p>
+      <div id="notice-host" class="host-part"></div>
       <!-- the composer's model menu (the chip below opens it): this session's model, "follow default", a thinking row under
            the current model, "make default". Rows are built by app.js from GET /api/models. -->
       <div id="model-menu" class="model-menu" role="dialog" data-i18n-aria-label="model.chip_title" hidden>
@@ -232,20 +233,20 @@
       <form id="form" class="composer">
         <!-- attachment chips of this session's draft (uploaded at once into <project>/.piayn/uploads/<id>/, sent with the next message) -->
         <ul id="attachments" class="attachments" data-i18n-aria-label="composer.attachments" hidden></ul>
-        <textarea id="text" rows="1" enterkeyhint="enter" role="combobox" data-i18n-aria-label="composer.label" aria-autocomplete="list" aria-controls="mention" aria-expanded="false"></textarea><!-- placeholder set by app.js -->
-        <!-- shown while the box holds a long paste's "[Pasted #n: …]" token (Stage 2.5n) -->
-        <p id="paste-hint" class="paste-hint" data-i18n="composer.pasteHint" hidden></p>
+        <!-- (Stage 8.7a, D427) the box (textarea#text, uncontrolled) and the long paste's hint (#paste-hint): web/features/composer -->
+        <span id="composer-box" class="host-part"></span>
         <div class="composer-row">
           <button type="button" id="attach" class="icon-btn attach" data-i18n-aria-label="att.label" data-i18n-title="att.title"><svg class="i"><use href="#i-paperclip"/></svg></button>
           <input type="file" id="file-input" multiple hidden>
-          <button type="button" id="model-chip" class="model-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu"><svg class="i"><use href="#i-box"/></svg><span id="model-chip-text" class="mc-text"></span><span id="model-chip-think" class="mc-think" hidden></span><svg class="i mc-chev"><use href="#i-chevron-down"/></svg></button>
+          <!-- (Stage 8.7a) the model and thinking chips' place (8.7 C2 mounts there) -->
+          <span id="chip-host" class="host-part"><button type="button" id="model-chip" class="model-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu"><svg class="i"><use href="#i-box"/></svg><span id="model-chip-text" class="mc-text"></span><span id="model-chip-think" class="mc-think" hidden></span><svg class="i mc-chev"><use href="#i-chevron-down"/></svg></button>
           <!-- the thinking level the next message runs with (Stage 3.6i, public/app.d/think-chip.js): a click lists the model's levels -->
-          <span class="think-wrap"><button type="button" id="think-chip" class="think-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="think-menu" hidden><svg class="i"><use href="#i-lightbulb"/></svg><span id="think-chip-text" class="tc-text"></span><span id="think-chip-bars" class="tc-bars" aria-hidden="true"></span></button><div id="think-menu" class="menu think-menu" role="menu" data-i18n-aria-label="tc.menu" hidden></div></span>
+          <span class="think-wrap"><button type="button" id="think-chip" class="think-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="think-menu" hidden><svg class="i"><use href="#i-lightbulb"/></svg><span id="think-chip-text" class="tc-text"></span><span id="think-chip-bars" class="tc-bars" aria-hidden="true"></span></button><div id="think-menu" class="menu think-menu" role="menu" data-i18n-aria-label="tc.menu" hidden></div></span></span>
           <!-- plan mode on / off for the open session (Stage 2.5f) -->
           <span id="plan-chip-host" class="plan-chip-host"></span>
           <span class="hint hide-mobile" data-i18n="composer.hint"></span>
-          <button type="button" id="stop" class="send stop" hidden><svg class="i"><use href="#i-square"/></svg></button>
-          <button type="submit" id="send" class="send" disabled><svg class="i"><use href="#i-arrow-up"/></svg></button>
+          <!-- Stop and Send (web/features/composer) -->
+          <span id="composer-send" class="host-part"></span>
         </div>
       </form>
     </div>

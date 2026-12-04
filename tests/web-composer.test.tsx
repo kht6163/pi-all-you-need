@@ -1,0 +1,326 @@
+// The composer (Stage 8.7a, D427; was app.js's composer section and public/app.d/drafts.js — the source pins of
+// tests/ui-composer.test.ts, ui-paste.test.ts, ui-send-other.test.ts, ui-queue-modes.test.ts and hooks.test.ts's submit
+// went here): web/core/composer.ts's actions over the `composer` store with web/features/composer's parts. The keys
+// (Stage 4.8j, D245: Enter a new line, ⌘/Ctrl+Enter sends, with Shift the other way, a touch screen only the button;
+// nothing while an IME composes - isComposing or keyCode 229; the / popup, the @ popup and the history first), the box
+// holding still while its message is on its way (Stage 4.6b; a put waits for that send, 4.9d), drafts (400 ms after the
+// last keystroke, at once on pagehide; parked per session), the history (↑/↓), long pastes (Stage 2.5n), Send and Stop,
+// Esc twice, the send modes (Stage 3.8b: Interrupt one use, never stored) and the notice line. The browser flows:
+// tests/e2e.d/composer-send.ts, composer-ime.ts (a real IME composition over CDP), queue-modes.ts.
+// Run: bun test tests/web-composer.test.tsx
+import { beforeEach, describe, expect, test } from "bun:test";
+import { MemStorage } from "./helpers/fakedom.ts";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, render } = W;
+const { stores } = await import("../web/core/store.ts");
+const C = await import("../web/core/composer.ts");
+const { ComposerBox, EscHint, NoticeLine, SendStop } = await import("../web/features/composer/Composer.tsx");
+const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+
+type Env = Parameters<typeof C.createComposer>[2];
+let storage: MemStorage, timers: { f: () => void; ms: number; id: number }[], clock: number, calls: [string, any][];
+let answer: (path: string) => unknown;
+let rec: { order: string[]; emits: [string, any][]; took: unknown };
+let touch = false, compacting = false;
+let gate = { ready: true, blocked: "", pending: false, failed: false, done: false };
+beforeEach(() => {
+  storage = new MemStorage(); timers = []; clock = 1000; calls = []; touch = false; compacting = false;
+  gate = { ready: true, blocked: "", pending: false, failed: false, done: false };
+  answer = () => ({});
+  rec = { order: [], emits: [], took: false };
+  document.body.replaceChildren();
+});
+/** The pending timers run (the draft's debounce, the Esc hint's second). */
+const runTimers = () => { for (const t of timers.splice(0)) t.f(); };
+let timerId = 0;
+
+/** A page: #form with the box's host and Send / Stop's, the notice and the Esc hint; the composer's actions over the test's stores. */
+function page(over: Partial<Env> = {}) {
+  W.stores();
+  const form = document.createElement("form");
+  form.id = "form";
+  const box = document.createElement("span"), send = document.createElement("span"), notice = document.createElement("div"), esc = document.createElement("div");
+  form.append(box, send);
+  document.body.append(esc, notice, form);
+  const env: Env = {
+    el: () => document.getElementById("text") as HTMLTextAreaElement | null, form: () => form, storage: () => storage as unknown as Storage,
+    t: T, mac: () => false, touch: () => touch,
+    commandKey: () => { rec.order.push("cmd"); return false; }, mentionKey: () => { rec.order.push("mention"); return false; },
+    popupShown: () => false, closePopups: () => { rec.order.push("close"); },
+    gate: () => gate, sessionSent: () => ["first sent", "second sent"],
+    first: (name) => { rec.order.push(name); return rec.took; }, emit: (name, x) => { rec.emits.push([name, { ...(x as object) }]); },
+    refreshMe: async () => {}, blockText: () => "no provider", creating: () => null, ensureSession: async () => "new1", rawTitle: (s) => s,
+    atts: () => [], attsSent: () => {}, api: async (path, init) => {
+      calls.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
+      const v = answer(path);
+      if (v instanceof Error) throw v;
+      return v instanceof Promise ? v : v;
+    },
+    uuid: () => "req-1", requestErrorText: (_c, m) => String(m), askedForProject: () => false, vision: () => true,
+    later: (f, ms) => { const id = ++timerId; timers.push({ f, ms, id }); return id; }, clear: (id) => { timers = timers.filter((t) => t.id !== id); },
+    now: () => clock, stopCompaction: () => { const was = compacting; compacting = false; return was; },
+    ...over,
+  };
+  const c = C.createComposer(stores().composer, stores().session, env);
+  C.setPageComposer(c);
+  form.onsubmit = (e) => { e.preventDefault(); void c.submit(); };
+  render(<ComposerBox />, { container: box });
+  render(<SendStop />, { container: send });
+  render(<NoticeLine />, { container: notice });
+  render(<EscHint />, { container: esc });
+  const text = () => document.getElementById("text") as HTMLTextAreaElement;
+  const q = (sel: string) => document.querySelector<HTMLElement>(sel)!;
+  /** Types `v` into the box (its value, then the input event React hears). */
+  const type = async (v: string) => { await act(async () => { text().value = v; text().dispatchEvent(new Event("input", { bubbles: true })); }); };
+  /** A keydown on the box: `o` the key's fields (isComposing and keyCode set on the event as a browser does). */
+  const key = async (o: { key: string; ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number }) => {
+    const e = new KeyboardEvent("keydown", { key: o.key, ctrlKey: !!o.ctrlKey, shiftKey: !!o.shiftKey, metaKey: !!o.metaKey, bubbles: true, cancelable: true });
+    Object.defineProperty(e, "isComposing", { value: !!o.isComposing });
+    Object.defineProperty(e, "keyCode", { value: o.keyCode ?? (o.key === "Enter" ? 13 : 0) });
+    await act(async () => { text().dispatchEvent(e); });
+    return e;
+  };
+  const settle = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); });
+  return { c, env, form, text, q, type, key, settle };
+}
+const sent = () => calls.filter(([p]) => p.endsWith("/messages"));
+
+describe("the keys", () => {
+  test("while an IME composes nothing is taken: Ctrl+Enter, Enter, Esc and ↑ (isComposing, or keyCode 229) neither send nor reach the popups or the history; after it, Ctrl+Enter sends", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1", busy: true }); });
+    await p.type("한글");
+    for (const o of [{ key: "Enter", ctrlKey: true, isComposing: true }, { key: "Enter", ctrlKey: true, keyCode: 229 }, { key: "Enter", isComposing: true }, { key: "Escape", isComposing: true }, { key: "ArrowUp", keyCode: 229 }]) {
+      const e = await p.key(o);
+      p.c.escKey(e);
+      expect([o.key, e.defaultPrevented]).toEqual([o.key, false]);
+    }
+    await p.settle();
+    expect([rec.order, sent().length, p.text().value, stores().composer.getState().escHint]).toEqual([[], 0, "한글", ""]);
+    const e = await p.key({ key: "Enter", ctrlKey: true });
+    await p.settle();
+    expect([e.defaultPrevented, rec.order, sent().map(([, b]) => [b.text, b.whenBusy])]).toEqual([true, ["cmd", "mention", "submit"], [["한글", "steer"]]]);
+    expect(p.text().value).toBe(""); // (cleared once the server took it)
+  });
+
+  test("the order: the / popup, the @ popup, the history, then sendKey; a popup that took the key ends it there", async () => {
+    const p = page({ mentionKey: () => { rec.order.push("mention"); return true; } });
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    await p.type("x @a");
+    await p.key({ key: "Enter", ctrlKey: true });
+    await p.settle();
+    expect([rec.order, sent().length]).toEqual([["cmd", "mention"], 0]);
+  });
+
+  test("Enter is a new line, Ctrl+Shift+Enter sends the other way; on a touch screen no key sends (the button only)", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1", busy: true }); });
+    await p.type("hi");
+    expect((await p.key({ key: "Enter" })).defaultPrevented).toBe(false);
+    await p.key({ key: "Enter", ctrlKey: true, shiftKey: true });
+    await p.settle();
+    expect(sent().map(([, b]) => b.whenBusy)).toEqual(["followUp"]);
+    touch = true;
+    await p.type("on a phone");
+    for (const o of [{ key: "Enter" }, { key: "Enter", ctrlKey: true }, { key: "Enter", metaKey: true }]) expect((await p.key(o)).defaultPrevented).toBe(false);
+    await p.settle();
+    expect(sent().length).toBe(1);
+  });
+});
+
+describe("the send", () => {
+  test("while its message is on its way the box holds still (readOnly, #form data-sending and aria-busy, at once); another submit says so; a put for that session waits and goes above what is left", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    let take!: (v: unknown) => void;
+    answer = (path) => (path.endsWith("/messages") ? new Promise((r) => { take = r; }) : {});
+    await p.type("first words");
+    await act(async () => { p.form.requestSubmit(); });
+    // (set by the action itself, not a later render: the quote strip's MutationObserver and a put read them at once)
+    expect([p.text().readOnly, p.form.hasAttribute("data-sending"), p.form.getAttribute("aria-busy"), (p.q("#send") as HTMLButtonElement).disabled]).toEqual([true, true, "true", true]);
+    await act(async () => { p.form.requestSubmit(); });
+    expect(p.q("#notice").textContent).toBe(T("send.stillSending"));
+    await act(async () => { p.c.put("s1", { text: "> quoted" }); });
+    expect(p.text().value).toBe("first words"); // (waits: the send clears the box only while it still holds its words)
+    await act(async () => { take({}); });
+    await p.settle();
+    expect([p.text().readOnly, p.form.hasAttribute("data-sending"), p.text().value, p.q("#notice").hidden]).toEqual([false, false, "> quoted", true]);
+    expect(rec.emits.map(([n, x]) => [n, x.phase, x.text])).toEqual([["composeText", "send", "first words"], ["composeText", "put", "> quoted"]]);
+    expect(sent()[0]![1]).toEqual({ text: "first words", whenBusy: "steer", requestId: "req-1" });
+  });
+
+  test("a refused send keeps the words and says why; a submit hook that took the text ends it (a command)", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    answer = (path) => (path.endsWith("/messages") ? Object.assign(new Error("boom"), { code: "x" }) : {});
+    await p.type("keep me");
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([p.text().value, p.q("#notice").textContent, p.q("#notice").className]).toEqual(["keep me", T("send.failed", { error: "boom" }), "notice"]);
+    rec.took = Promise.resolve(true);
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([sent().length, p.text().value]).toEqual([1, "keep me"]);
+  });
+
+  test("Send and Stop: an empty box cannot send; while the agent works an empty box shows Stop (its label says the queue is held); a provider not ready: its reason as the title and the placeholder", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    const send = () => p.q("#send") as HTMLButtonElement, stop = () => p.q("#stop") as HTMLButtonElement;
+    expect([send().disabled, send().hidden, stop().hidden, p.text().placeholder]).toEqual([true, false, true, T("composer.placeholder")]);
+    await p.type("x");
+    expect(send().disabled).toBe(false);
+    await p.type("");
+    await act(async () => { stores().session.setState({ busy: true, queuedCount: 2 }); });
+    expect([send().hidden, stop().hidden, stop().title, p.text().placeholder]).toEqual([true, false, T("stop.withQueue"), T("composer.busySteer")]);
+    await act(async () => { stop().click(); });
+    expect(calls.map(([path]) => path)).toEqual(["/api/sessions/s1/abort"]);
+    await act(async () => { stores().session.setState({ busy: false, compacting: true }); });
+    expect(stop().hidden).toBe(false); // (a compaction of an idle session: Stop cancels it)
+    compacting = true;
+    await act(async () => { stop().click(); });
+    await p.settle();
+    expect([p.q("#notice").textContent, p.q("#notice").className]).toEqual([T("ctx.compactAborted"), "notice info"]);
+    await act(async () => { stores().session.setState({ busy: true, compacting: false }); p.c.notice(""); });
+    gate = { ...gate, ready: false, blocked: "no provider" };
+    await act(async () => { stores().session.setState({ busy: false }); p.c.sync(); });
+    await p.type("y");
+    expect([send().disabled, send().title, p.text().placeholder]).toEqual([true, "no provider", "no provider"]);
+  });
+
+  test("the send modes: steer / followUp remembered; Interrupt one use, never stored, ended by idle and by another session", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1", busy: true }); });
+    act(() => { p.c.setBusyMode("followUp"); p.c.setBusyMode("interrupt"); });
+    expect([p.c.sendMode(), storage.getItem("piayn-busy-mode")]).toEqual(["interrupt", "followUp"]);
+    act(() => { p.c.setBusyMode("interrupt"); }); // (a second press puts it back)
+    expect(p.c.sendMode()).toBe("followUp");
+    act(() => { p.c.setBusyMode("interrupt"); });
+    await p.type("now");
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([sent()[0]![1].whenBusy, p.c.sendMode()]).toEqual(["interrupt", "followUp"]);
+    act(() => { p.c.setBusyMode("interrupt"); });
+    act(() => { stores().session.setState({ busy: false }); });
+    expect(p.c.sendMode()).toBe("followUp");
+    act(() => { stores().session.setState({ busy: true }); p.c.setBusyMode("interrupt"); });
+    act(() => { stores().session.setState({ sid: "s2" }); });
+    expect(p.c.sendMode()).toBe("followUp");
+    storage.setItem("piayn-busy-mode", "interrupt");
+    act(() => { stores().composer.setState({ busyMode: "steer" }); p.c.loadMode(); });
+    expect(p.c.sendMode()).toBe("steer");
+  });
+});
+
+describe("Esc twice", () => {
+  test("while the agent works: the first Esc shows the hint (the queue's when there is one), the second within 1 s stops; later, auto-repeat, composing or taken: a new first; idle: nothing", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1", busy: true, queuedCount: 1 }); });
+    const esc = (o: Partial<KeyboardEvent> & { isComposing?: boolean } = {}) => {
+      const e = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, repeat: !!o.repeat });
+      if (o.isComposing) Object.defineProperty(e, "isComposing", { value: true });
+      act(() => { p.c.escKey(e); });
+      return e;
+    };
+    esc();
+    expect([p.q("#esc-hint").hidden, p.q("#esc-hint").textContent]).toEqual([false, T("esc.hintQueue", { count: 1 })]);
+    clock += 1500;
+    esc(); // (too late: a new first press)
+    esc({ repeat: true });
+    esc({ isComposing: true });
+    expect(calls.length).toBe(0);
+    clock += 500;
+    const e = esc();
+    expect([e.defaultPrevented, calls.map(([path]) => path), p.q("#esc-hint").hidden]).toEqual([true, ["/api/sessions/s1/abort"], true]);
+    act(() => { stores().session.setState({ busy: false }); });
+    esc();
+    expect(p.q("#esc-hint").hidden).toBe(true);
+  });
+});
+
+describe("drafts and the history", () => {
+  test("a draft is written 400 ms after the last keystroke (one write for many), at once on a flush (pagehide); parked per session and back on its open; text typed with no session moves into the first one", async () => {
+    const p = page();
+    await p.type("before any");
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); }); // (opened: shownFor was undefined, the box had text)
+    expect([storage.getItem("piayn.draft.s1"), p.text().value]).toEqual(["before any", "before any"]);
+    await p.type("a"); await p.type("ab"); await p.type("abc");
+    expect([timers.length, timers[0]!.ms, storage.getItem("piayn.draft.s1")]).toEqual([1, C.DRAFT_MS, "before any"]);
+    runTimers();
+    expect(storage.getItem("piayn.draft.s1")).toBe("abc");
+    await p.type("abcd");
+    p.c.flushDraft(); // (app.js: pagehide and a hidden tab)
+    expect([storage.getItem("piayn.draft.s1"), timers.length]).toEqual(["abcd", 0]);
+    act(() => { p.c.park("s2"); stores().session.setState({ sid: "s2" }); });
+    expect(p.text().value).toBe("");
+    await p.type("in two");
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    expect([p.text().value, storage.getItem("piayn.draft.s2"), p.c.texts.get("s2")]).toEqual(["abcd", "in two", "in two"]);
+    p.c.dropDraft("s2");
+    expect([storage.getItem("piayn.draft.s2"), p.c.texts.has("s2")]).toEqual([null, false]);
+  });
+
+  test("↑ in an empty box recalls the session's sent texts, newest first, then this browser's; ↓ comes back to the typed draft; not with a modifier, a selection or a held box; a recall is not stored as the draft", async () => {
+    const p = page();
+    storage.setItem("piayn.sent", JSON.stringify(["from elsewhere"]));
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    await p.type("");
+    expect((await p.key({ key: "ArrowUp", ctrlKey: true })).defaultPrevented).toBe(false);
+    const seq: string[] = [];
+    for (const k of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"]) { await p.key({ key: k }); seq.push(p.text().value); }
+    expect(seq).toEqual(["second sent", "first sent", "from elsewhere", "first sent", "second sent", ""]);
+    await p.type("typed");
+    p.text().setSelectionRange(0, 0);
+    await p.key({ key: "ArrowUp" });
+    expect([p.text().value, stores().composer.getState().browsing?.draft]).toEqual(["second sent", "typed"]);
+    runTimers();
+    p.c.flushDraft();
+    expect(storage.getItem("piayn.draft.s1")).toBe("typed");
+    expect(rec.order.filter((x) => x === "close").length).toBeGreaterThan(0); // (the popups close on a recall)
+  });
+});
+
+describe("long pastes", () => {
+  test("a long text goes in as a token at the caret (kept per session, in memory and storage; the hint shows); the send puts it back and drops it; files go to addFiles", async () => {
+    const files: unknown[] = [];
+    const p = page({ addFiles: (f, pasted) => { files.push([f.length, pasted]); } });
+    act(() => { p.c.park("s1"); stores().session.setState({ sid: "s1" }); });
+    await p.type("see ");
+    p.text().setSelectionRange(4, 4);
+    const long = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n");
+    const ev = (data: string, fl: unknown[] = []) => ({ clipboardData: { files: fl, getData: () => data }, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+    const e1 = ev(long);
+    await act(async () => { p.c.paste(e1 as unknown as ClipboardEvent); });
+    const label = W.I18N ? (globalThis as any).PiaynLib.pasteLabel(1, long) : "";
+    expect([e1.defaultPrevented, p.text().value, p.q("#paste-hint").hidden, JSON.parse(storage.getItem("piayn.pastes.s1")!)]).toEqual([true, `see ${label}`, false, { 1: long }]);
+    const e2 = ev("short", [{}]);
+    await act(async () => { p.c.paste(e2 as unknown as ClipboardEvent); });
+    expect([e2.defaultPrevented, files]).toEqual([false, [[1, true]]]);
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([sent()[0]![1].text, p.c.pastesOf("s1"), p.q("#paste-hint").hidden]).toEqual([`see ${long}`, {}, true]);
+  });
+});
+
+describe("the notice line", () => {
+  test("an error by default, info neutral; a text function drawn again in another language; an action's link runs and clears it; clearNotice keeps one the page keeps", async () => {
+    let kept = false;
+    const p = page({ keepNotice: () => kept });
+    act(() => { p.c.notice(() => T("send.waitUpload")); });
+    expect([p.q("#notice").hidden, p.q("#notice").className, p.q("#notice").textContent]).toEqual([false, "notice", T("send.waitUpload")]);
+    const before = W.I18N.locale();
+    await act(async () => { W.I18N.setLocale(before === "en" ? "ko" : "en", { persist: false }); });
+    expect(p.q("#notice").textContent).toBe(T("send.waitUpload"));
+    await act(async () => { W.I18N.setLocale(before, { persist: false }); });
+    let ran = 0;
+    act(() => { p.c.notice("expired", "info", { label: () => "Open", run: () => { ran++; } }); });
+    expect([p.q("#notice").className, p.q("#notice").textContent]).toEqual(["notice info", "expired Open"]);
+    kept = true;
+    act(() => { p.c.clearNotice(); });
+    expect(p.q("#notice").hidden).toBe(false);
+    await act(async () => { p.q(".notice-act").click(); });
+    expect([ran, p.q("#notice").hidden]).toEqual([1, true]);
+  });
+});

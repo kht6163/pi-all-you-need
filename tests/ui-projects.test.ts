@@ -313,7 +313,8 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(es).toContain("if (!pid) { askForProject(ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");
     expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('postSession(pid)'));
     // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
-    expect(app).toContain("if (askedForProject(err)) { /* the folder picker asks for a project; the text stays for after it */ }");
+    expect(app).toContain("askedForProject: (err) => askedForProject(err),"); // (the send's catch: web/core/composer.ts, Stage 8.7a: the text stays for after it)
+    expect(require("node:fs").readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8")).toContain("if (env.askedForProject(e)) { /* the folder picker asks for a project; the text stays for after it */ }");
     expect(app).toContain('if (!askedForProject(err)) notice(() => t("att.sessionFailed"');
     expect(app).toContain('if (!askedForProject(err)) setModelMsg(() => t("model.change_failed"');
     // the new-session buttons go through newSession (no direct POST without a project)
@@ -475,8 +476,8 @@ describe("Stage 5.0b: a list the server stopped short keeps the older sessions' 
       const pruned: string[][] = [];
       const env: Record<string, any> = {
         draftsPruned: false, seenPruned: true, sessionList: rows(166), sessionMore: more, archivedList: [], archivedMore: undefined, sideView: "recent",
-        api: async () => archived, sessionListFull: UI.sessionListFull, store: () => null, current: null, shownFor: null, draftFor: undefined, texts: new Map(),
-        pruneDrafts: (_s: any, keep: string[]) => { pruned.push(keep); }, pruneSeen: () => {},
+        api: async () => archived, sessionListFull: UI.sessionListFull, store: () => null, current: null,
+        COMPOSER: { pruneDrafts: (keep: string[]) => { pruned.push(keep); } }, pruneSeen: () => {}, // (Stage 8.7a: web/core/composer.ts keeps the open and parked ones)
       };
       await new Function("env", `with (env) { return (() => {\n${code}\nreturn pruneStaleDrafts;\n})(); }`)(env)();
       return pruned.length;

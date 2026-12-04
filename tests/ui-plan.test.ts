@@ -67,7 +67,7 @@ describe("plan mode texts and wiring", () => {
   test("index.html: the bar above the composer, the chip's place beside the model chip, the icons; /plan; the CSS", () => {
     expect(html).toContain('<div id="plan-bar" class="plan-bar" hidden></div>');
     expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('<form id="form"'));
-    expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('id="esc-hint"'));
+    expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('id="esc-hint-host"'));
     expect(html.indexOf('<span id="plan-chip-host" class="plan-chip-host"></span>')).toBeGreaterThan(html.indexOf('id="model-chip"'));
     expect(html).toContain('<symbol id="i-list-checks"');
     expect(html).toContain('<symbol id="i-map"'); // (Stage 5.6i: the chip's and the bar's own icon)

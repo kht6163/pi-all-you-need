@@ -120,13 +120,15 @@ describe("quote lines (lib.d/quote-reply.js)", () => {
 describe("the composer's seams (app.js; the feature: web/features/quote-reply since Stage 8.6j, tests/web-quote-reply.test.tsx)", () => {
   const app = appSource();
   test("the hook composeText: send (the form's submit, before the body is made; x.sent after the server took it) and put (putInComposer)", () => {
-    expect(app).toContain('const cx = { phase: "send", sid: current, text: expandPastes(value, pastesOf(current)), sent: [] };');
-    expect(app.indexOf('App.emit("composeText", cx);')).toBeLessThan(app.indexOf("const body = { text: full, whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };"));
-    expect(app).toContain("for (const f of cx.sent) f(sid);");
-    expect(fnBody(app, "putInComposer")).toContain('App.emit("composeText", x);');
+    // (Stage 8.7a, D427: the send and the put are web/core/composer.ts's - the hook's calls in tests/web-composer.test.tsx)
+    const cm = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
+    expect(cm).toContain('const cx: CX = { phase: "send", sid: sid(), text: L().expandPastes(v, pastesOf(sid())), sent: [] };');
+    expect(cm.indexOf('env.emit("composeText", cx);')).toBeLessThan(cm.indexOf("const body: Record<string, unknown> = { text: full,"));
+    expect(cm).toContain("for (const f of cx.sent || []) f(id);");
+    expect(cm).toContain('env.emit("composeText", x);');
     // (Stage 5.0t) the quotes are in what is sent, so in the request id's fingerprint (4.9d, D248): a retry with them is one message
-    expect(app).toContain("const full = cx.text;");
-    expect(app).toContain('const fp = window.PiaynLib.sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);');
+    expect(cm).toContain("const full = cx.text;");
+    expect(cm).toContain('const fp = L().sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);');
   });
   test("touch 44 px; no px placement (CSP: the pill sits in the composer)", () => {
     expect(cssSource()).toContain("@media (hover: none), (pointer: coarse){ .qr-offer{ min-height:44px; padding:6px 16px; } .qr-remove{ width:44px; height:44px; } .qr-clear{ min-height:44px; padding:6px 12px; } }");

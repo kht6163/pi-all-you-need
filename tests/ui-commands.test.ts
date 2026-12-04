@@ -161,6 +161,8 @@ describe("slash command texts", () => {
 describe("slash command wiring (source checks)", () => {
   const html = htmlSource();
   const app = appSource();
+  // (Stage 8.7a, D427) the composer's keys and submit: web/core/composer.ts (their order: tests/web-composer.test.tsx)
+  const comp = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
   const css = cssSource();
   test("index.html: #cmd listbox beside #mention", () => {
     expect(html).toContain('<div id="cmd" class="mention-menu" role="listbox" data-i18n-aria-label="cmd.label" hidden></div>');
@@ -177,22 +179,23 @@ describe("slash command wiring (source checks)", () => {
     expect(app).toContain("if (now && now.key === src.key && commandQuery(text.value) !== null) updateCommands();");
     // ↑ and Edit start from what was typed, not the expansion
     expect(app).toContain('n.__text = cmd ? cmd.typed : item.text || "";');
-    expect(app).toContain('return [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || "");');
+    expect(app).toContain('sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || ""),');
     expect(app).toContain('bridgeCall("editResend", current, u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
     expect(app).toContain("if (e.key === \"Enter\" && !e.shiftKey && !commandTyped(text.value, c))");
     expect(app).toContain("if (cmd) kids.push(commandBubble(cmd, item.text));");
     expect(css).toContain(".cmd-expanded-text{");
     // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
-    const submit = app.slice(app.indexOf("$(\"form\").onsubmit"));
-    expect(submit.indexOf("closeCommands();")).toBeGreaterThan(submit.indexOf("if (took) { await took; return; }"));
-    expect(submit.indexOf("closeCommands();")).toBeLessThan(submit.indexOf("if (sending) { notice(stillSendingText, \"info\"); return; }"));
+    const submit = comp.slice(comp.indexOf("async submit() {"));
+    expect(submit.indexOf("env.closeCommands?.();")).toBeGreaterThan(submit.indexOf("if (took) { await took; return; }"));
+    expect(submit.indexOf("env.closeCommands?.();")).toBeLessThan(submit.indexOf("if (get().sending) { c.notice(stillSending, \"info\"); return; }"));
   });
   test("keys: the command popup before the @ popup and the history; history leaves an open popup alone", () => {
-    const keys = app.slice(app.indexOf("text.onkeydown = (e) => {"));
-    expect(keys.indexOf("commandKey(e)")).toBeGreaterThan(0);
-    expect(keys.indexOf("commandKey(e)")).toBeLessThan(keys.indexOf("mentionKey(e)"));
-    expect(keys.indexOf("mentionKey(e)")).toBeLessThan(keys.indexOf("historyKey(e)"));
-    expect(app).toContain('if (!$("mention").hidden || !$("cmd").hidden || text.selectionStart !== text.selectionEnd) return false;');
+    const keys = comp.slice(comp.indexOf("keydown(e: KeyboardEvent) {"));
+    expect(keys.indexOf("env.commandKey?.(e)")).toBeGreaterThan(0);
+    expect(keys.indexOf("env.commandKey?.(e)")).toBeLessThan(keys.indexOf("env.mentionKey?.(e)"));
+    expect(keys.indexOf("env.mentionKey?.(e)")).toBeLessThan(keys.indexOf("c.historyKey(e)"));
+    expect(comp).toContain("if (env.popupShown?.() || el.selectionStart !== el.selectionEnd) return false;");
+    expect(app).toContain('popupShown: () => !$("mention").hidden || !$("cmd").hidden,');
     // Esc is consumed (the Esc-Esc stop ignores a defaultPrevented one); IME composition is left alone
     const ck = app.slice(app.indexOf("function commandKey(e)"), app.indexOf("function commandKey(e)") + 1200);
     expect(ck).toContain('if (e.key === "Escape") { e.preventDefault();');
@@ -200,14 +203,15 @@ describe("slash command wiring (source checks)", () => {
     // the popup is not offered for a recalled text, and updateMention asks the command popup first
     expect(app).toContain("const q = browsing || text.selectionStart !== text.selectionEnd ? null : commandQuery(text.value);");
     expect(app).toContain('if (updateCommands()) return; // "/name" being typed');
-    expect(app).toContain("browsing = null; updateMention();");
+    expect(comp).toContain("set({ browsing: null }); // (before the popups follow");
+    expect(app).toContain("typed: () => updateMention(),");
   });
   test("submit: a known command runs before anything is sent; every command has a runner", () => {
     // (Stage 3.0o: the composer's "submit" hook, before the message path; slash commands are its submitCommand handler)
-    const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
-    expect(sub.indexOf('App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) })')).toBeGreaterThan(0);
-    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("/messages`"));
-    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("providerReady"));
+    const sub = comp.slice(comp.indexOf("async submit() {"));
+    expect(sub.indexOf('env.first("submit", { value: v0, full: L().expandPastes(v0, pastesOf(sid())) })')).toBeGreaterThan(0);
+    expect(sub.indexOf("env.first(")).toBeLessThan(sub.indexOf("/messages`"));
+    expect(sub.indexOf("env.first(")).toBeLessThan(sub.indexOf(".ready"));
     expect(hookFns(app, "submit")).toContain("submitCommand");
     const sc = fnBody(app, "submitCommand");
     expect(sc).toContain("const command = parseCommand(full);");
@@ -221,7 +225,7 @@ describe("slash command wiring (source checks)", () => {
     // (runCommand to the submit hook's line: the commands' section; the send path after it stays in app.js, Stage 5.7a)
     const rc = between(app, "async function runCommand(", 'App.on("submit", submitCommand, 100);');
     expect(rc).not.toContain("rememberSent");
-    expect(rc).toContain('writeDraft(store(), sid, "")');
+    expect(rc).toContain("COMPOSER.dropDraft(sid);"); // (its stored draft goes: web/core/composer.ts, Stage 8.7a)
     // the box is cleared for the session the command ran in only: a switch meanwhile leaves the new one's text alone
     const clr = fnBody(app, "clearCommandText");
     expect(clr.indexOf("if (current !== sid) {")).toBeGreaterThan(0);
@@ -231,8 +235,8 @@ describe("slash command wiring (source checks)", () => {
     expect(commandRunner(app, "instructions")).toBe('App.command("instructions", (arg, sid) => editInstructions(sid));');
   });
   test("while a message is being sent: commands are parsed first, /stop runs, the others say why they wait", () => {
-    const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
-    expect(sub.indexOf('App.first("submit"')).toBeLessThan(sub.indexOf("if (sending) { notice(stillSendingText, \"info\"); return; }")); // (submitCommand parses it)
+    const sub = comp.slice(comp.indexOf("async submit() {"));
+    expect(sub.indexOf('env.first("submit"')).toBeLessThan(sub.indexOf("if (get().sending) { c.notice(stillSending, \"info\"); return; }")); // (submitCommand parses it)
     const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf("function clearCommandText("));
     expect(rc).toContain('if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }');
     expect(rc.indexOf("if (sending) {")).toBeLessThan(rc.indexOf("sending = true;"));
