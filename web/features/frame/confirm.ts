@@ -1,0 +1,62 @@
+// The confirmation of a destructive action (#confirm; Stage 8.7i, app.js's confirmDanger until then): a modal over
+// everything (#app inert behind it, like the folder picker). Cancel has the focus; Esc, the backdrop, Back and Cancel
+// answer false, the red button true; Tab stays on the two buttons. The texts are functions (a language switch draws them
+// again: Confirm.tsx's useT). Every confirmation goes through it (no window.confirm / alert / prompt, Stage 2.5q).
+// confirmDanger(o) -> Promise<boolean>; app.js's confirmDanger and the React parts' legacy().confirmDanger lead here.
+import { flushSync } from "react-dom";
+import { createStore } from "zustand/vanilla";
+import { legacy } from "../../core/globals.ts";
+import { syncInert } from "./drawer.ts";
+
+const L = () => legacy() as Record<string, any>;
+const $ = (id: string) => document.getElementById(id);
+
+/** What a confirmation says: title, body lines [class, text], its two buttons; plain: nothing destructive (the primary button). */
+export type ConfirmText = { title: () => string; body: () => [string, string][]; ok: () => string; cancel: () => string; plain?: boolean };
+type Open = { o: ConfirmText; resolve: (yes: boolean) => void; opener: HTMLElement | null; again: string | null };
+
+/** The open one (null: none), the texts shown (kept after it closes, until the next one), one more at each renderConfirm. */
+export const confirmStore = createStore<{ open: Open | null; text: ConfirmText | null; rev: number }>(() => ({ open: null, text: null, rev: 0 }));
+
+/** The open confirmation's texts drawn again (a body line that came later: web/features/cleanup). */
+export function renderConfirm(): void {
+  if (confirmStore.getState().open) flushSync(() => confirmStore.setState((s) => ({ rev: s.rev + 1 })));
+}
+
+/** Asks; true when the person said yes. One at a time: an open one answers no first. */
+export function confirmDanger(o: ConfirmText): Promise<boolean> {
+  closeConfirm(false);
+  L().closeOverlays?.("open:overlay");
+  const a = document.activeElement as HTMLElement | null;
+  // a sidebar row's or project header's ⋯: a list redraw while the dialog is open (a new title, a locale switch) may
+  // replace it, so closeConfirm finds the new one by this selector (Stage 3.5h)
+  const row = a?.matches?.("#sessions .s-row .s-more") ? a.closest<HTMLElement>(".s-row") : null;
+  const head = a && !row && a.matches?.("#sessions .proj-head .proj-more") ? a.closest<HTMLElement>(".proj-head") : null;
+  const again = row ? `.s-row[data-id="${CSS.escape(row.dataset.id!)}"] .s-more` : head ? `.proj-head[data-project="${CSS.escape(head.dataset.project!)}"] .proj-more` : null;
+  return new Promise((resolve) => {
+    flushSync(() => confirmStore.setState({ text: o, open: { o, resolve, opener: a && a !== document.body ? a : null, again } })); // (drawn before its Cancel takes the focus)
+    const box = $("confirm");
+    if (box) box.hidden = false;
+    L().backStack?.open("confirm", () => closeConfirm(false)); // Back answers no
+    const app = $("app");
+    if (app) app.inert = true;
+    $("cf-cancel")?.focus();
+  });
+}
+
+/** The open confirmation answers `answer` and closes (none open: nothing). */
+export function closeConfirm(answer: boolean): void {
+  const cur = confirmStore.getState().open;
+  if (!cur) return;
+  const { resolve, opener: o0, again } = cur;
+  confirmStore.setState({ open: null });
+  L().backStack?.close("confirm");
+  const box = $("confirm");
+  if (box) box.hidden = true;
+  const app = $("app"), changes = $("changes");
+  if (app) app.inert = !!changes && !changes.hidden; // a confirmation over the Changes view (Revert): the app stays behind it
+  syncInert(); // the drawer / settings state of the sidebar and the chat
+  const opener = o0 && !o0.isConnected && again ? $("sessions")?.querySelector<HTMLElement>(again) ?? null : o0; // its row drawn again (gone: none)
+  L().focusBack?.(opener);
+  resolve(answer);
+}

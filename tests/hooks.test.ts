@@ -88,7 +88,7 @@ describe("app.js registrations", () => {
     expect(fnBody(app, "relocalize")).toBe('function relocalize() {\n  App.emit("relocalize");');
     expect(app).toContain("I18N.onChange(relocalize);");
     expect(missingFrom(hookFns(app, "relocalize"), [
-      "syncLangPickers",
+      // (syncLangPickers 10, renderConfirm 190, the login error 260: React since Stage 8.7i, web/features/frame — drawn in the language shown)
       // (syncSideView 20: the sidebar's view tabs follow the language themselves, web/features/sidebar, Stage 8.5d)
       "() => setStatus(statusKey, busy)",
       // (hideEscHint 50: the hint follows the composer's store, web/core/composer.ts, Stage 8.7a)
@@ -101,11 +101,9 @@ describe("app.js registrations", () => {
       '() => { if (!provider) return; const shown = pvErrorMsg; pvSig = ""; renderProvider(); if (!pvBusy) showPvError(shown); }',
       "relocalizeProviders",
       // (the restart card's line: web/features/general since Stage 8.7g, drawn in the language shown)
-      "renderConfirm",
       "renderCtxDialog",
       "() => { if (mention) renderMention(fileLists.get(mention.sid)); }",
       "() => { if (cmdPop) renderCommands(); }",
-      "() => { if (loginErrorKey) setLoginError(loginErrorKey); }",
       // (the notice line 270: web/features/composer draws it again in the new language, Stage 8.7a)
     ])).toEqual([]);
   });

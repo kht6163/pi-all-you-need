@@ -29,6 +29,8 @@ export type UiState = {
   showThinking: boolean;
   foldActivity: boolean;
   appearance: Record<string, string>;
+  /** (Stage 8.7i) A phone's sidebar drawer is open (web/features/frame/drawer.ts setDrawer). */
+  drawer: boolean;
 };
 
 /**
@@ -135,7 +137,7 @@ export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: Store
 export const meInitial = (): MeState => ({ me: null });
 export const uiInitial = (): UiState => ({
   page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false,
-  themePref: "dark", showThinking: true, foldActivity: false, appearance: {},
+  themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false,
 });
 export const listInitial = (): ListState => ({
   sessions: [], more: undefined, loaded: false, archived: [], archivedMore: undefined,

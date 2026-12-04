@@ -223,7 +223,7 @@ describe("row status helpers (lib.js)", () => {
     // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides
     // (Stage 8.5c: the SSE hub's syncList, tests/web-sse.test.ts: opened with no session stream, closed when one opens)
     expect(app).toContain("if (!current) hub.syncList();");
-    expect(app).toMatch(/\$\("app"\)\.hidden = true; hub\.syncList\(\);/); // (after hiding: else it would reopen)
+    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toMatch(/if \(app\) app\.hidden = true;\n  L\(\)\.syncList\?\.\(\);/); // (after hiding: else it would reopen; showLogin: web/features/frame since Stage 8.7i)
     expect(html).toContain('<link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">');
     expect(css).toContain(".s-state.busy{");
     expect(css).toContain(".s-state.unread{");

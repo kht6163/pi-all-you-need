@@ -151,7 +151,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
     const cm = readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8");
     expect(cm).toContain("whenBusy: other ? L().otherMode(c.sendMode()) : c.sendMode()");
     expect(cm).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
-    expect(app).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/);
+    expect(readFileSync(join(ROOT, "web/features/frame/drawer.ts"), "utf8")).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/); // (the drawer's Esc: web/features/frame since Stage 8.7i)
     expect(readFileSync(join(import.meta.dir, "..", "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('t(queued ? "stop.withQueue" : "stop")');
     expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)"); // (Stage 5.0d: held, not canceled)
     const html = htmlSource();
@@ -357,10 +357,11 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     // (the browser proofs: tests/e2e.d/core-menus.ts 4.8e step; 4.7v's session-tags row menu closed by a same-size resize;
     // tests/e2e.d/phone-keyboard.ts 7.1b steps: an Android phone's keyboard going down after the menu took the focus)
     const app = appSource();
-    const resize = fnBody(app, "onViewportResize");
+    const drawer = readFileSync(join(ROOT, "web/core/viewport.ts"), "utf8"); // (onViewportResize, followOpener: web/core/viewport.ts since Stage 8.7i; behaviour: tests/web-frame.test.tsx)
+    const resize = fnBody(drawer, "onViewportResize");
     expect(resize).toContain("if (innerWidth === w && innerHeight === h) return;");
-    expect(resize).toContain("const kb = !!keyboard && innerWidth === w && coarse.matches;");
-    expect(resize).toContain("if (kb) keyboard(); else fn();");
+    expect(resize).toContain('const kb = !!keyboard && innerWidth === w && matchMedia("(pointer: coarse)").matches;');
+    expect(resize).toContain("if (kb) keyboard!(); else fn();");
     // (Stage 8.5g: the session and project header menus' own: web/features/menus/MenuHost.tsx listen, the same lent helpers)
     expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (L().coarse?.()) follow(); else close(false); }, { passive: true });\n  L().onViewportResize?.(() => close(false), follow);');
     expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('L().onViewportResize?.(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
@@ -368,7 +369,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (L().coarse?.()) follow(); else closeForkMenu(false); }, { passive: true });\n  L().onViewportResize?.(() => closeForkMenu(false), follow);');
     expect(app).not.toMatch(/addEventListener\("resize", \(\) => close/); // (none closes on any resize)
     // the opener out of sight (not drawn, off the screen, out of its list or log): closed, not placed
-    const follow = fnBody(app, "followOpener");
+    const follow = fnBody(drawer, "followOpener");
     expect(follow).toContain("if (!btn || !btn.isConnected || !btn.getClientRects().length) { close(); return; }");
     expect(follow).toContain('box = btn.closest("#sessions, #log")');
     expect(follow).toContain("if (r.bottom <= top || r.top >= bottom || r.right <= 0 || r.left >= innerWidth) { close(); return; }");
@@ -376,10 +377,10 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
 
   test("7.3b (D382): the drawer's search with the keyboard up lets its head, view tabs and foot wait; the shape stays after a tap moved the focus until the screen is no longer low or the drawer closes", () => {
     // (the browser proof: tests/e2e.d/phone-keyboard.ts 7.3b step: three rows or more at 360 x 320, a result's ⋯ menu)
-    const app = appSource(), css = cssSource();
+    const css = cssSource();
     const low = css.slice(css.indexOf("@media (max-height: 480px) and (max-width: 899px){"));
     expect(low.slice(0, low.indexOf("\n}\n"))).toContain(".sidebar.side-search :is(.side-head, #side-view, .side-foot){ display:none; }");
-    expect(app).toContain('function sideSearch(on) { $("sidebar").classList.toggle("side-search", on); }');
+    // (the drawer: web/features/frame/drawer.ts since Stage 8.7i) its close drops the shape
     // (the search field's listeners: web/features/sidebar since Stage 8.5d) a blur keeps it on a low screen (a tap's
     // mousedown moved the focus; its click comes after)
     const side = readFileSync(join(ROOT, "web/features/sidebar/index.ts"), "utf8");
@@ -387,7 +388,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(side).toContain('search.addEventListener("focus", () => side.classList.add("side-search"));');
     expect(side).toContain('search.addEventListener("blur", () => { if (!low.matches) side.classList.remove("side-search"); });');
     expect(side).toContain('low.addEventListener("change", () => { if (!low.matches && document.activeElement !== search) side.classList.remove("side-search"); });');
-    expect(fnBody(app, "setDrawer")).toContain("if (!open) sideSearch(false);");
+    expect(fnBody(readFileSync(join(ROOT, "web/features/frame/drawer.ts"), "utf8"), "setDrawer")).toContain('if (!open) $("sidebar")?.classList.remove("side-search");');
   });
 });
 

@@ -215,8 +215,7 @@ describe("app.js wiring", () => {
   test("one stack, made before any close function runs; popstate goes to it", () => {
     const made = app.indexOf("const backStack = window.PiaynLib.layerStack({");
     expect(made).toBeGreaterThan(-1);
-    expect(made).toBeLessThan(app.indexOf("function setDrawer("));
-    expect(made).toBeLessThan(app.indexOf("\nsetDrawer(false);"));
+    expect(made).toBeLessThan(app.indexOf("function setDrawer(")); // (the drawer itself: web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
     expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
     expect(app.match(/addEventListener\("popstate"/g)!.length).toBe(1);
     expect(app).toContain("go: (n) => history.go(n)");
@@ -225,20 +224,18 @@ describe("app.js wiring", () => {
 
   test("every layer registers on open and comes off on close", () => {
     const pairs: [string, string, string][] = [
-      ["setDrawer", 'if (open) backStack.open("drawer", () => setDrawer(false)); else backStack.close("drawer");', ""],
+      // (Stage 8.7i: the drawer's layer "drawer" and the confirmation's "confirm", web/features/frame: tests/web-frame.test.tsx)
       // (Stage 8.5g: the session and head menus' layers "session-menu" / "head-menu", web/features/menus useLayer: tests/web-menus.test.tsx)
       // (Stage 8.6i: the fork menu's layer "fork-menu" and find's "find", web/features/fork and find useLayer: tests/web-fork.test.tsx, web-find.test.tsx)
       ["openModelMenu", 'backStack.open("model-menu", () => closeModelMenu(false));', ""],
       ["closeModelMenu", 'backStack.close("model-menu");', ""],
       ["openCtxDialog", 'backStack.open("ctx-dialog", closeCtxDialog);', ""],
       ["closeCtxDialog", 'backStack.close("ctx-dialog");', ""],
-      ["confirmDanger", 'backStack.open("confirm", () => closeConfirm(false));', ""],
-      ["closeConfirm", 'backStack.close("confirm");', ""],
       // (the picker's layer: web/features/picker/store.ts since Stage 8.5j, tests/web-picker.test.tsx)
     ];
     for (const [name, code] of pairs) expect([name, fnBody(app, name).includes(code)]).toEqual([name, true]);
     // a close takes the layer off only when it was open (after the early return of an already closed one)
-    for (const [name, guard] of [["closeModelMenu", "if (m.hidden) return;"], ["closeConfirm", "if (!cf) return;"]]) {
+    for (const [name, guard] of [["closeModelMenu", "if (m.hidden) return;"]]) {
       const f = fnBody(app, name);
       expect([name, f.indexOf(guard) < f.indexOf("backStack.close(")]).toEqual([name, true]);
     }

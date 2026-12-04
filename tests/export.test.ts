@@ -167,8 +167,10 @@ describe("UI wiring (source checks)", () => {
     for (const s of ["const open = choice ?? L().thinkingShown(item.open, foldActivity());", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(items).toContain(s);
     // (Stage 8.6d) a thinking item's open (thinkingOpen), stick and Jump to latest: web/features/transcript
     // (tests/web-transcript.test.tsx "live rows", "following the end")
-    expect(fnBody(app, "setShowThinking")).toContain('localStorage.setItem("piayn.showThinking"');
-    expect(app).toContain('root.classList.toggle("hide-thinking", !showThinking);');
+    const prefs = readFileSync(join(ROOT, "web", "core", "prefs.ts"), "utf8"); // (Stage 8.7i: web/core/prefs.ts)
+    expect(fnBody(prefs, "setShowThinking")).toContain('write("piayn.showThinking", on ? "1" : "0");');
+    expect(fnBody(prefs, "setShowThinking")).toContain('html().classList.toggle("hide-thinking", !on);');
+    expect(fnBody(prefs, "prefsInit")).toContain('html().classList.toggle("hide-thinking", !ui().getState().showThinking);');
     expect(app).not.toContain('$("sg-think")'); // (the pane's: web/features/general)
   });
 

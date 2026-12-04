@@ -135,26 +135,9 @@ describe("a dictionary fetched when picked (Stage 5.7t2, D309)", () => {
     expect([await q.I18N.ready(), q.I18N.locale()]).toEqual([false, "ko"]);
   });
 
-  test("app.js: a pick in a picker puts every picker back on the shown language when its dictionary did not come; boot waits for ready()", async () => {
+  test("app.js: boot waits for ready()", () => {
     const app = appSource();
-    let locale = "ko", answer: (ok: boolean) => void = () => {};
-    const I18N = {
-      LOCALES: [...I18N_LOCALES], nameOf: (c: string) => c, locale: () => locale,
-      setLocale: () => true, ready: () => new Promise<boolean>((r) => { answer = r; }),
-    };
-    const sel = () => ({ options: [] as any[], value: "", append(o: any) { this.options.push(o); } });
-    const pickers = [sel(), sel()];
-    const document = { querySelectorAll: (s: string) => (s === "#login .lang-select" ? pickers : []) }; // (the login card's: Settings > General's is React since Stage 8.7g, tests/web-general.test.tsx)
-    const el = (_t: string, _c: string, text: string) => ({ text });
-    const pickLang = new Function("I18N", "document", "el", `${fnBody(app, "syncLangPickers")}\n}\n${fnBody(app, "pickLang")}\n}\nreturn [syncLangPickers, pickLang];`)(I18N, document, el);
-    pickLang[0]();
-    expect(pickers.map((p) => [p.value, p.options.length])).toEqual([["ko", 4], ["ko", 4]]);
-    pickers[0]!.value = "ja";
-    pickLang[1](pickers[0]);
-    expect(pickers[0]!.value).toBe("ja"); // until the answer
-    answer(false);
-    await tick();
-    expect(pickers.map((p) => p.value)).toEqual(["ko", "ko"]);
+    // (the login card's picker: React since Stage 8.7i, tests/web-frame.test.tsx; Settings > General's: tests/web-general.test.tsx)
     // the boot: /api/me asked first, the screen after the dictionary (or its failure)
     const boot = app.slice(app.lastIndexOf("\nqueueMicrotask(async () => {"));
     expect(boot.indexOf('fetch("/api/me"')).toBeLessThan(boot.indexOf("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);"));

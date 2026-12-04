@@ -203,7 +203,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ti
 // (Stage 8.5j) pk: the folder picker is open (web/features/picker); only read here.
 // (Stage 8.5l) ownWorktree: "Own git worktree" for new sessions (web/features/new-session reads it from storage at load).
 // (Stage 8.7g) page, settingsTab: the settings dialog (web/features/settings); themePref, showThinking, foldActivity,
-// appearance: Settings > General's choices (web/features/general draws them; set here with setTheme … until 8.7i).
+// appearance: Settings > General's choices (web/features/general draws them; web/core/prefs.ts sets them, Stage 8.7i).
 const STORES = window.PiaynLib.pageStores();
 const STORE_VARS = {
   current: ["session", "sid"],
@@ -620,198 +620,31 @@ function worktreeItem(checked, label, hint) {
   return wt;
 }
 
-// ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
-// app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
-const darkOS = matchMedia("(prefers-color-scheme: dark)");
-themePref = "dark";
-try { themePref = window.PiaynLib.themeChoice(localStorage.getItem("piayn-theme")); } catch {}
-function syncThemeColor() {
-  const dark = themePref === "system" ? darkOS.matches : themePref === "dark";
-  document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#0a0a0a" : "#ffffff");
-}
-function setTheme(v) {
-  themePref = v;
-  if (v === "system") delete root.dataset.theme; else root.dataset.theme = v;
-  try { localStorage.setItem("piayn-theme", v); } catch {}
-  syncThemeColor();
-}
-darkOS.addEventListener("change", syncThemeColor);
-syncThemeColor();
-// ---- settings > general > thinking: the model's reasoning blocks shown (folded, the default) or hidden altogether (a
-// root class, so a switch needs no re-render).
-showThinking = true;
-try { showThinking = window.PiaynLib.thinkingChoice(localStorage.getItem("piayn.showThinking")); } catch {}
-root.classList.toggle("hide-thinking", !showThinking);
-function setShowThinking(on) {
-  showThinking = !!on;
-  root.classList.toggle("hide-thinking", !showThinking);
-  try { localStorage.setItem("piayn.showThinking", showThinking ? "1" : "0"); } catch {}
-}
-// ---- settings > general > thinking > keep activity folded (Stage 3.9z2, D185; pi-pocket 0.26.0 #175, off by default,
-// this browser only: localStorage piayn.foldActivity): thinking, tool cards and tool groups stay on their one line until
-// opened by hand, also while the agent works (lib.js toolOpen / groupOpen / thinkingShown get it). A switch refolds or
-// reopens what the log already shows, except what the reader opened or closed by hand.
-foldActivity = false;
-try { foldActivity = window.PiaynLib.foldActivityChoice(localStorage.getItem("piayn.foldActivity")); } catch {}
-function setFoldActivity(on) {
-  foldActivity = !!on;
-  try { localStorage.setItem("piayn.foldActivity", foldActivity ? "1" : "0"); } catch {}
-  bridgeCall("foldsChanged"); // (the React rows: web/features/transcript; the vanilla cards below)
-  for (const d of $("log").querySelectorAll("details.tool, details.reasoning")) {
-    if (d.dataset.user) continue;
-    if (d.classList.contains("tool")) { if (d.__item) d.open = toolOpen(d.__item.status, foldActivity); } else d.open = thinkingShown(d.__auto, foldActivity);
-  }
-}
-// ---- settings > general > appearance (Stage 2.5u): text size, content width, density as data-font / data-width /
-// data-density on <html> (app.css; no attribute = the default). theme.js applied the saved ones before the first paint;
-// a choice here is saved in this browser only (localStorage piayn.<kind>).
-const { APPEARANCE, appearanceChoice } = window.PiaynLib;
-// appearance (store-backed): kind -> its choice, a new object on each change
-appearance = Object.fromEntries(Object.keys(APPEARANCE).map((k) => {
-  let v = APPEARANCE[k][0];
-  try { v = appearanceChoice(k, localStorage.getItem(`piayn.${k}`)); } catch {}
-  return [k, v];
-}));
-function setAppearance(kind, v) {
-  v = appearanceChoice(kind, v);
-  if (v === undefined) return;
-  appearance = { ...appearance, [kind]: v };
-  if (v === APPEARANCE[kind][0]) delete root.dataset[kind]; else root.dataset[kind] = v;
-  try { localStorage.setItem(`piayn.${kind}`, v); } catch {}
-}
+// ---- this browser's display choices (theme, thinking, keep activity folded, appearance): web/core/prefs.ts since Stage
+// 8.7i (lib.js: applied here, while this loads; Settings > General sets them)
+window.PiaynLib.prefsInit();
 
-// ---- language: a picker in settings > general (web/features/general since Stage 8.7g) and one on the login card (here). PiaynI18n picked the locale at load (saved
-// choice, else navigator.languages) and filled the data-i18n texts; a switch re-renders everything app.js built itself,
-// in place: the open session, its stream, the composer text, the drafts and the scroll position are kept.
-function syncLangPickers() {
-  for (const sel of document.querySelectorAll("#login .lang-select")) {
-    if (!sel.options.length) for (const code of I18N.LOCALES) { const o = el("option", "", I18N.nameOf(code)); o.value = code; o.lang = code; sel.append(o); }
-    if (sel.value !== I18N.locale()) sel.value = I18N.locale();
-  }
-}
-/**
- * A pick in a language picker (Stage 5.7t2, D309): a dictionary not on the page is fetched first, and the switch comes
- * with it (relocalize syncs the pickers); one that could not be fetched, or a later pick that won, puts the pickers back
- * on the language shown.
- */
-function pickLang(sel) {
-  I18N.setLocale(sel.value);
-  I18N.ready().then(syncLangPickers);
-}
-for (const sel of document.querySelectorAll("#login .lang-select")) sel.addEventListener("change", () => pickLang(sel));
-syncLangPickers();
+// ---- language: the pickers in Settings > General (web/features/general, Stage 8.7g) and on the login card
+// (web/features/frame, Stage 8.7i). PiaynI18n picked the locale at load (saved choice, else navigator.languages) and
+// filled the data-i18n texts; a switch re-renders everything app.js built itself, in place: the open session, its
+// stream, the composer text, the drafts and the scroll position are kept.
 /** A language switch: each feature registers its rebuild next to its own code (App.on("relocalize", ...)). */
 function relocalize() {
   App.emit("relocalize");
 }
-App.on("relocalize", syncLangPickers, 10);
 I18N.onChange(relocalize);
 
-// ---- sidebar: a drawer below 900px (menu button + scrim; Esc closes), collapsible on desktop
+// ---- the sidebar's drawer (below 900px; collapsible on a desktop), what is inert, the login form: web/features/frame
+// since Stage 8.7i (drawer.ts, login.ts). These adapters stay for app.js's and app.d's callers.
 const mobile = matchMedia("(max-width: 899px)");
 const coarse = matchMedia("(pointer: coarse)");
-/**
- * (Stage 4.8e, D241) `fn` on each window `resize` that changed the window's size. Chrome also fires one with the size as
- * it was: it re-sends a page's sizes late (a document loaded right after device emulation ended got one 0.4-1 s after it
- * loaded, under load), and the menus that close on a resize (their place would be stale) closed under the user's click
- * then (e2e session-tags' row menu: 4.7v's "Edit tags in the menu"). Each listener keeps its own last size.
- * (Stage 7.1b, D378) `keyboard`, when given, runs instead of `fn` when only the height changed on a touch screen: a
- * phone's keyboard going up or down (Android Chrome resizes the page for it, index.html's interactive-widget=
- * resizes-content; iOS Safari does not). A menu takes the focus from the text field when it opens, so the keyboard goes
- * down after it opened: the menu moves to its opener there (followOpener) instead of closing under the person's tap.
- * A rotation changes the width: `fn`, as on a desktop.
- */
-function onViewportResize(fn, keyboard) {
-  let w = innerWidth, h = innerHeight;
-  addEventListener("resize", () => {
-    if (innerWidth === w && innerHeight === h) return;
-    const kb = !!keyboard && innerWidth === w && coarse.matches;
-    w = innerWidth; h = innerHeight;
-    if (kb) keyboard(); else fn();
-  });
-}
-/**
- * (Stage 7.1b, D378) A menu next to its opener `btn`, on a touch screen, once the page moved under it without a hand on
- * it (the keyboard went up or down; the list or the log it is in scrolled with that, or by itself): place() puts it next
- * to the opener again, or close() closes it once the opener is out of sight (not drawn, off the screen, or scrolled out
- * of #sessions or #log when it is in one). A hand on the page closes such a menu first (its pointer down outside), so on
- * a touch screen a scroll of the list or the log follows the opener too; with a mouse that scroll closes the menu.
- */
-function followOpener(btn, place, close) {
-  if (!btn || !btn.isConnected || !btn.getClientRects().length) { close(); return; }
-  const r = btn.getBoundingClientRect(), box = btn.closest("#sessions, #log"), b = box ? box.getBoundingClientRect() : null;
-  const top = Math.max(0, b ? b.top : 0), bottom = Math.min(innerHeight, b ? b.bottom : innerHeight);
-  if (r.bottom <= top || r.top >= bottom || r.right <= 0 || r.left >= innerWidth) { close(); return; }
-  place();
-}
 const desktop = () => !mobile.matches && !coarse.matches; // (a touch screen at any width counts as a phone)
-function setDrawer(open) {
-  closeMenu(false);
-  if (!open) sideSearch(false);
-  if (open) backStack.open("drawer", () => setDrawer(false)); else backStack.close("drawer");
-  document.body.classList.toggle("drawer-open", open);
-  $("menu").setAttribute("aria-expanded", String(open));
-  syncInert();
-}
-App.overlay("drawer", { close: () => setDrawer(false), closeOn: { "open:settings": 10 } }); // (openFind / openLauncher close it themselves, only while open)
-/** Keeps what cannot be reached out of Tab order and screen readers: a closed drawer (off-screen), and everything behind
- * the settings dialog. One writer for both, so a resize while settings is open does not wake the sidebar. */
-function syncInert() {
-  const st = page === "settings";
-  $("sidebar").inert = st || (mobile.matches && !document.body.classList.contains("drawer-open"));
-  document.querySelector(".main").inert = st;
-}
-function openSidebar() { if (mobile.matches) setDrawer(true); else $("app").classList.remove("side-collapsed"); }
-function closeSidebar() { if (mobile.matches) setDrawer(false); else $("app").classList.add("side-collapsed"); }
-$("menu").onclick = openSidebar;
-$("side-close").onclick = () => { closeSidebar(); $("menu").focus(); };
-$("scrim").onclick = () => setDrawer(false);
-/**
- * (Stage 7.3b, D382) The drawer's search with a phone's keyboard up: on a low screen (app.css's max-height 480px, as
- * D317's and D318's rules) .side-search lets the drawer's head, its view tabs and its foot wait, so its list has room
- * for rows (360 x 320: 65 px before, no row whole). It comes with the search field's focus and stays, while the screen
- * is low, after the focus went to something else in the drawer: a tap on a row or its ⋯ moves the focus at its
- * mousedown and clicks after it, so nothing may move in between (dropped at the blur, the drawer moved under the finger
- * and the tap on the launcher's button, a row's ⋯ or the project chooser opened nothing), nor, as the keyboard goes
- * down, under the ⋯ its menu follows (D378). It goes when the screen is no longer low (the keyboard went down; not while
- * the field keeps the focus, as when Android's Back lowers the keyboard: tapped again it comes up with the field still
- * focused) and when the drawer closes. A phone on its side is low with its keyboard down too (as for D317 and D318):
- * there, once the field lost the focus, the shape stays until the drawer closes.
- */
-function sideSearch(on) { $("sidebar").classList.toggle("side-search", on); }
-// (the search field's focus, blur and the low screen's change: web/features/sidebar since Stage 8.5d)
-mobile.addEventListener("change", () => setDrawer(false));
-setDrawer(false);
-addEventListener("keydown", (e) => {
-  // preventDefault: the Esc that closes the drawer is consumed and never counts as a first Esc-Esc press (see below)
-  if (e.key === "Escape" && document.body.classList.contains("drawer-open")) { e.preventDefault(); setDrawer(false); $("menu").focus(); }
-});
-
-let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
-function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
-App.on("relocalize", () => { if (loginErrorKey) setLoginError(loginErrorKey); }, 260); // shown once: re-rendered from its key
-// Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
-// or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in). Each overlay
-// declares the "login" occasion next to its own code (App.overlay(..., { closeOn: { login: n } }), Stage 3.0s).
-function showLogin() { if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList(); $("login").hidden = false; $("token").focus(); }
-async function showApp(pre) {
-  $("login").hidden = true; $("app").hidden = false;
-  await refreshSessions(pre); // (pre: boot's requests on their way)
-  if (current && !$("app").hidden) openSession(current, ""); // still signed in (a 401 while refreshing shows the login)
-}
-
-$("login-form").onsubmit = async (e) => {
-  e.preventDefault();
-  setLoginError("");
-  const res = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: $("token").value }) });
-  $("token").value = "";
-  if (res.ok) {
-    await showApp();
-    if (!$("app").hidden) await refreshMe().catch(() => {}); // the footer model, the gear's target (anyConfigured), the setup bar
-    if (page === "settings" && !$("app").hidden) $(`st-tab-${settingsTab}`).focus(); // settings left open by a 401
-  } else setLoginError(res.status === 401 ? "login.invalidToken" : res.status === 429 ? "login.tooMany" : "login.failed");
-};
-$("logout").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); showLogin(); };
+function setDrawer(open) { bridgeCall("setDrawer", open); }
+function syncInert() { bridgeCall("syncInert"); }
+function openSidebar() { bridgeCall("openSidebar"); }
+// Every 401 lands in showLogin (the "login" occasion's overlays close first, Stage 3.0s); showApp: the lists, then the session
+function showLogin() { bridgeCall("showLogin"); }
+function showApp(pre) { return Promise.resolve(bridgeCall("showApp", pre)); }
 
 // ---- session list: title + relative time, grouped by day (today / yesterday / previous 7 days / older), filtered by the search box
 const { sessionTitle, rawTitle, rawTitleFromState, fullTime, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeTitle, isArchived } = window.PiaynLib;
@@ -2923,60 +2756,9 @@ renderTitles();
 
 // ---- scheduled messages: web/features/schedules (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet; React since Stage 8.2k)
 
-// ---- the confirmation of a destructive action (#confirm): a modal over everything (#app inert behind it, like the
-// folder picker). Cancel has the focus; Esc, the backdrop and Cancel answer false, the red button true; Tab stays on
-// the two buttons. The texts are functions (a language switch re-renders them). confirmDanger(o) -> Promise<boolean>.
-// Every confirmation goes through it (no window.confirm / alert / prompt left, Stage 2.5q).
-let cf = null; // { o: {title, body: () => [[class, text]], ok, cancel, plain?}, resolve, opener, again }
-function renderConfirm() {
-  if (!cf) return;
-  $("cf-title").textContent = cf.o.title();
-  $("cf-body").replaceChildren(...cf.o.body().map(([cls, text]) => el("p", cls, text)));
-  $("cf-ok").textContent = cf.o.ok();
-  $("cf-ok").className = cf.o.plain ? "btn btn-primary" : "btn sp-danger"; // plain: a confirmation of nothing destructive
-  $("cf-cancel").textContent = cf.o.cancel();
-}
-App.on("relocalize", renderConfirm, 190); // the open confirmation, if any
-function confirmDanger(o) {
-  closeConfirm(false);
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  // a sidebar row's or project header's ⋯: a list re-render while the dialog is open (a new title, a locale switch)
-  // replaces it, so closeConfirm finds the new one by this selector (Stage 3.5h)
-  const row = a && a.matches("#sessions .s-row .s-more") ? a.closest(".s-row") : null, head = a && !row && a.matches("#sessions .proj-head .proj-more") ? a.closest(".proj-head") : null;
-  const again = row ? `.s-row[data-id="${CSS.escape(row.dataset.id)}"] .s-more` : head ? `.proj-head[data-project="${CSS.escape(head.dataset.project)}"] .proj-more` : null;
-  return new Promise((resolve) => {
-    cf = { o, resolve, opener: a && a !== document.body ? a : null, again };
-    renderConfirm();
-    $("confirm").hidden = false;
-    backStack.open("confirm", () => closeConfirm(false)); // Back answers no
-    $("app").inert = true;
-    $("cf-cancel").focus();
-  });
-}
-function closeConfirm(answer) {
-  if (!cf) return;
-  const { resolve, opener: o0, again } = cf;
-  cf = null;
-  backStack.close("confirm");
-  $("confirm").hidden = true;
-  $("app").inert = !$("changes").hidden; // a confirmation over the Changes view (Revert): the app stays behind it
-  syncInert(); // the drawer / settings state of the sidebar and the chat
-  const opener = o0 && !o0.isConnected && again ? $("sessions").querySelector(again) : o0; // its row drawn again (gone: none)
-  focusBack(opener);
-  resolve(answer);
-}
-App.overlay("confirm", { close: () => closeConfirm(false), closeOn: { login: 20, "open:ctx-dialog": 10 } });
-$("cf-cancel").onclick = () => closeConfirm(false);
-$("cf-backdrop").onclick = () => closeConfirm(false);
-$("cf-ok").onclick = () => closeConfirm(true);
-$("confirm").addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeConfirm(false); } // not settings, not the drawer
-  else if (e.key === "Tab") {
-    e.preventDefault(); // two buttons: Tab and Shift+Tab both move to the other one
-    ($("cf-cancel") === document.activeElement ? $("cf-ok") : $("cf-cancel")).focus();
-  }
-});
+// ---- the confirmation of a destructive action (#confirm): web/features/frame since Stage 8.7i (confirm.ts); confirmDanger(o)
+// -> Promise<boolean>, every confirmation (no window.confirm / alert / prompt left, Stage 2.5q)
+function confirmDanger(o) { return bridgeCall("confirmDanger", o) || Promise.resolve(false); }
 
 /** A language switch: every text built here is rebuilt in place (a running sign-in and its typed input survive). */
 function relocalizeProviders() {

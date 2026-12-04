@@ -8,6 +8,9 @@
 // tests/e2e.d/{stream-watch,stream-park,aux-streams,device-cache,session-gone,peek,pip}.ts and tests/e2e.test.ts.
 import { describe, expect, test } from "bun:test";
 import { sseHub } from "../web/core/sse.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { appSource, between, fnBody, hookFns, loadLib, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
 
 const lib = loadLib();
@@ -399,7 +402,9 @@ describe("app.js: the page's one hub", () => {
     expect(app).toContain('App.on("sessionOpen", () => hub.sessionOpened(), 81);');
     expect(app).toContain('App.on("sessionClose", () => hub.sessionClosed(), 11);');
     expect(hookFns(app, "sessionClose").at(-1)).toBe("() => hub.syncList()");
-    expect(app).toContain('function showLogin() { if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList();');
+    // (showLogin: web/features/frame/login.ts since Stage 8.7i — the stream, the login occasion, the app hidden, then the feed)
+    expect(fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "showLogin")).toMatch(/L\(\)\.closeStream\?\.\(\);\n  L\(\)\.closeOverlays\?\.\("login"\);\n  const app = \$\("app"\);\n  if \(app\) app\.hidden = true;\n  L\(\)\.syncList\?\.\(\);/);
+    expect(readFileSync(join(ROOT, "public", "app.d", "bridge.js"), "utf8")).toContain("closeStream: () => { if (events) events.close(); }, syncList: () => hub.syncList(),");
     const reg = overlayRegs(app).find((r) => r.name === "aux-streams");
     expect(reg && [reg.close, reg.closeOn]).toEqual(['() => App.closeAux("login")', { login: 67 }]);
     expect(lib.STREAM_PARK_MS).toBe(60000);

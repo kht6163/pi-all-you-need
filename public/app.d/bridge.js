@@ -22,9 +22,9 @@ window.PiaynBridge = (() => {
     loadModels: (force) => loadModels(force), get modelRows() { return modelRows; }, get modelsLoading() { return modelsLoading; },
     // (Stage 8.2j, D418) the sheets moved to React
     overlay: App.overlay, itemType: App.itemType,
-    sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings: () => leaveSettings(),
-    renderConfirm: () => renderConfirm(), forgetSession: (id, render) => forgetSession(id, render), renderSessions: () => renderSessions(),
-    refreshSessions: () => refreshSessions(), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
+    renderConfirm: () => bridgeCall("renderConfirm"), sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings: () => leaveSettings(),
+    forgetSession: (id, render) => forgetSession(id, render), renderSessions: () => renderSessions(),
+    refreshSessions: (pre) => refreshSessions(pre), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (projectsLoaded ? Promise.resolve() : loadProjects()),
     extEventBody: (ev) => extEventBody(ev), extSwitches: () => extSwitches(), openExtension: (id) => openExtension(id),
@@ -71,13 +71,13 @@ window.PiaynBridge = (() => {
     enqueueUpload: (sid, a) => enqueueUpload(sid, a), attachmentChip: (a, o) => attachmentChip(a, o), attMeta: (a) => attMeta(a),
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
-    onViewportResize: (fn, keyboard) => onViewportResize(fn, keyboard), uuid: () => uuid(),
+    onViewportResize: (fn, keyboard) => window.PiaynLib.onViewportResize(fn, keyboard), uuid: () => uuid(),
     // (Stage 8.3f, 8.3l) the Files tile and the design canvas: a person's open and close recorded for the session's panels (app.d/panels.js)
     pnlNote: (sid, k, v) => bridgeCall("pnlNote", sid, k, v), // (web/features/panels since Stage 8.6b)
     // (Stage 8.5g) the session and project header menus (web/features/menus): app.js's menu helpers (kept: the project
     // chooser, the fork and model menus use them), the notice's action, a removed worktree's cache, the login form
     menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),
-    followOpener: (btn, place, close) => followOpener(btn, place, close), coarse: () => coarse.matches,
+    followOpener: (btn, place, close) => window.PiaynLib.followOpener(btn, place, close), coarse: () => coarse.matches,
     // (Stage 8.5h) the launcher's entries and its close (web/features/launcher); the open session's row from the lists
     // this tab has (a stand-in when it is in none)
     newTarget: () => newTarget(), syncNewTarget: () => syncNewTarget(), fetchProjects: () => loadProjects(), projectLabel: (p) => projectLabel(p), openPicker: (mode, o) => openPicker(mode, o), showProject: (pid) => showProject(pid),
@@ -113,7 +113,10 @@ window.PiaynBridge = (() => {
     // Settings > General (web/features/general): the choices app.js applies and stores
     settingsLoad: (tab) => settingsLoad(tab), settingsHidden: () => settingsHidden(), settingsBusy: () => settingsBusy(), settingsEscape: () => settingsEscape(),
     refreshMe: () => refreshMe().catch(() => {}), hideEscHint: () => hideEscHint(),
-    setTheme: (v) => setTheme(v), setAppearance: (k, v) => setAppearance(k, v), setShowThinking: (on) => setShowThinking(on), setFoldActivity: (on) => setFoldActivity(on),
+    // (Stage 8.7i) the choices themselves: web/core/prefs.ts (lib.js)
+    setTheme: (v) => window.PiaynLib.setTheme(v), setAppearance: (k, v) => window.PiaynLib.setAppearance(k, v), setShowThinking: (on) => window.PiaynLib.setShowThinking(on), setFoldActivity: (on) => window.PiaynLib.setFoldActivity(on),
+    // (Stage 8.7i) the frame (web/features/frame): the login form ends the session's stream, then the list's feed follows
+    closeStream: () => { if (events) events.close(); }, syncList: () => hub.syncList(),
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };
   return { ready, resolve: () => resolve(), legacy };

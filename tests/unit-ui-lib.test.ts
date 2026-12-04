@@ -276,7 +276,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(handler).toMatch(/else if \(r === "login"\) current = h;/);
     expect(handler).toMatch(/else if \(r === "missing" && current\) syncHash\(\);/); // (#current again, through syncHash: Stage 2.5t)
-    expect(app).toMatch(/if \(current && !\$\("app"\)\.hidden\) openSession\(current, ""\);/);
+    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('if (sid && !$("app")?.hidden) L().openSession?.(sid, "");'); // (showApp: Stage 8.7i)
   });
   test("3.7n: a list refresh keeps an open session's kept title and a session menu that is no sidebar row's", () => {
     // (the browser proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open)

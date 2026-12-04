@@ -249,10 +249,9 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     // lines and React entry(), Stage 3.0o; their order is pinned in tests/hooks.test.ts; delete and the default model:
     // web/features/projects' entry lines since Stage 8.5k, tests/web-projects.test.tsx; settings: web/features/menus')
     expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
-    const cf = html.slice(html.indexOf('<div id="confirm"'));
-    expect(cf).toContain('role="alertdialog" aria-modal="true" aria-labelledby="cf-title" aria-describedby="cf-body"');
-    for (const id of ["cf-title", "cf-body", "cf-cancel", "cf-ok", "cf-backdrop"]) expect(cf).toContain(`id="${id}"`);
-    expect(cf).toMatch(/id="cf-ok" type="button" class="btn sp-danger"/);
+    // (its inside — alertdialog, cf-title, cf-body, cf-cancel, cf-ok, cf-backdrop: React since Stage 8.7i,
+    // web/features/frame/Confirm.tsx, tests/web-frame.test.tsx)
+    expect(html).toContain('<div id="confirm" class="confirm" hidden></div>');
     expect(css).toMatch(/\.confirm\{[^}]*z-index:80;/); // above the folder picker (70)
   });
 
@@ -268,14 +267,8 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
 
   test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {
     // (deleteProject itself: web/features/projects/store.ts since Stage 8.5k, tests/web-projects.test.tsx)
-    const cd = fnBody(app, "confirmDanger");
-    expect(cd).toContain('$("app").inert = true');
-    expect(cd).toContain('$("cf-cancel").focus()');
-    expect(fnBody(app, "closeConfirm")).toContain("syncInert()");
-    expect(app).toMatch(/\$\("confirm"\)\.addEventListener\("keydown", \(e\) => \{\n  if \(e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeConfirm\(false\); \}/);
-    // a 401 closes it before the login form; a language switch re-renders it
-    expect(overlayRegs(app).find((r) => r.name === "confirm")).toMatchObject({ close: "() => closeConfirm(false)", closeOn: { login: 20 } }); // showLogin (Stage 3.0s)
-    expect(hookFns(app, "relocalize")).toContain("renderConfirm");
+    // (the confirmation itself — inert, Cancel's focus, Esc, a 401, a language switch: web/features/frame since Stage
+    // 8.7i, tests/web-frame.test.tsx)
     expect(app).not.toContain("spConfirm");
     expect(app).not.toContain("sp-confirm");
     // forgetting the open session keeps #settings/<tab> while settings is open

@@ -540,7 +540,7 @@ if (!CHROME) {
     seen = (await closed()).length;
     await page.eval(`document.getElementById("launch-btn").click()`);
     await page.until(`!document.getElementById("launcher").hidden`, "the launcher");
-    await page.eval(`showLogin()`);
+    await page.eval(`__piayn.showLogin()`);
     await page.until(`!document.getElementById("login").hidden && document.getElementById("app").hidden`, "the login form");
     expect([(await closed()).slice(seen), await page.eval(`document.getElementById("launcher").hidden`)]).toEqual([[":true"], true]);
   }, T);

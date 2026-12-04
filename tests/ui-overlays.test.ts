@@ -132,6 +132,10 @@ describe("app.js registrations", () => {
     // (Stage 8.7g, D426) the settings dialog opens and closes from React: web/features/settings/frame.ts
     const frame = readFileSync(join(ROOT, "web", "features", "settings", "frame.ts"), "utf8");
     for (const o of ["settings", "open:settings"]) { expect(frame).toContain(`call("closeOverlays", "${o}");`); called.add(o); }
+    // (Stage 8.7i) the login form and the confirmation are React's: web/features/frame
+    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('L().closeOverlays?.("login");');
+    called.add("login");
+    expect(readFileSync(join(ROOT, "web", "features", "frame", "confirm.ts"), "utf8")).toContain('L().closeOverlays?.("open:overlay");');
     const named = new Set(overlayRegs(app).flatMap((r) => Object.keys(r.closeOn)));
     expect([...named].filter((o) => !called.has(o))).toEqual([]);
     expect([...called].filter((o) => !named.has(o))).toEqual([]);
@@ -141,10 +145,9 @@ describe("app.js registrations", () => {
   test("each place calls its occasion where it closed them before (the rest of the place unchanged)", () => {
     const at: [string, string, string][] = [
       // [function, the text around the call, what], the call where the close calls stood
-      ["showLogin", 'if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList();', "login"],
+      // (showLogin "login", confirmDanger "open:overlay": web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
       // (openFind "open:menu", openForkMenu / openResendMenu "open:overlay": web/features/find and fork since Stage 8.6i,
       // tests/web-find.test.tsx, tests/web-fork.test.tsx)
-      ["confirmDanger", '  closeConfirm(false);\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
       ["openCtxDialog", '  closeCtxDialog();\n  App.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement;', "open:ctx-dialog"],
       // (openKeys / openLauncher: web/features/launcher/store.ts since Stage 8.5h, tests/web-launcher.test.tsx; showSettings
       // and openSettings: web/features/settings/frame.ts since Stage 8.7g, tests/web-settings.test.tsx)
@@ -158,7 +161,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    for (const fn of ["confirmDanger", "openCtxDialog", "openSettings", "showSettings"]) {
+    for (const fn of ["openCtxDialog", "openSettings", "showSettings"]) {
       const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
@@ -167,9 +170,8 @@ describe("app.js registrations", () => {
   test("each registration sits next to its overlay's close function", () => {
     const line = (name: string) => overlayRegs(app).find((r) => r.name === name)!.line;
     const next = (fn: string, name: string) => expect([name, app.slice(app.indexOf(`function ${fn}(`)).startsWith(fnBody(app, fn) + "\n}\n" + line(name))]).toEqual([name, true]);
-    next("setDrawer", "drawer");
     next("closeCtxDialog", "ctx-dialog");
-    next("closeConfirm", "confirm");
+    // (the drawer's and the confirmation's: web/features/frame/index.ts since Stage 8.7i)
     // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
     // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)
     expect(app).toContain(`closeModelMenu(false); }\n${line("model-menu")}`);

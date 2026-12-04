@@ -311,7 +311,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     const models = st.slice(st.indexOf('id="st-models"'));
     for (const id of ["sm-list", "sm-think", "sm-q", "sm-lock"]) expect(models).toContain(`id="${id}"`);
     expect(html).not.toContain('id="st-general"'); // (language, theme and busy mode: web/features/general, tests/web-general.test.tsx)
-    expect((html.match(/class="input lang-select"|class="lang-select"/g) ?? []).length).toBe(1); // the login card's (Settings > General's: React)
+    expect((html.match(/class="input lang-select"|class="lang-select"/g) ?? []).length).toBe(0); // (the login card's and Settings > General's: React, web/features/frame and general)
   });
   test("app.js: push on open, replace on tab switch, #provider redirect, Esc / Back close, focus in and back, inert behind", () => {
     // (Stage 8.7g, D426) the dialog's moves: web/features/settings/frame.ts (behaviour: tests/web-settings.test.tsx)
@@ -332,14 +332,15 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     expect(esc).toContain('if (a && a.tagName === "INPUT" && a.type === "search" && a.value) return;');
     expect(esc).not.toContain('a.tagName === "TEXTAREA"');
     // a login after a 401 refreshes /api/me (footer model, gear target) and puts focus back into an open settings view
-    const login = app.slice(app.indexOf('$("login-form").onsubmit'), app.indexOf('$("logout").onclick'));
-    expect(login).toContain("refreshMe()");
-    expect(login).toContain("$(`st-tab-${settingsTab}`).focus()");
+    const login = fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "signIn"); // (Stage 8.7i)
+    expect(login).toContain("await L().refreshMe?.();");
+    expect(login).toContain("$(`st-tab-${ui.settingsTab}`)?.focus();");
     // the models tab's message is re-rendered on a language switch whichever tab shows
     const rel = app.slice(app.indexOf("function relocalizeProviders"));
     expect(rel.slice(0, rel.indexOf("\n}"))).toMatch(/\n  if \(smMsg\) setSmMsg\(smMsg\.fn, smMsg\.kind\);/);
-    expect(app).toContain('$("sidebar").inert = st || (mobile.matches && !document.body.classList.contains("drawer-open"));');
-    expect(app).toContain('document.querySelector(".main").inert = st;');
+    const drawer = readFileSync(join(ROOT, "web", "features", "frame", "drawer.ts"), "utf8"); // (syncInert: Stage 8.7i)
+    expect(drawer).toContain('if (side) side.inert = st || (isMobile() && !document.body.classList.contains("drawer-open"));');
+    expect(drawer).toContain("if (main) main.inert = st;");
     expect(app).toContain('$("settings-btn").classList.toggle("badge-dot", attention);');
     // the queue bar's toggle is scoped: the settings radios are .seg-btn too
     expect(app).not.toContain('document.querySelectorAll(".seg-btn")');

@@ -50,9 +50,9 @@ describe("Stage 2.5q: in-app confirmations", () => {
     expect(rs).toContain('const ok = await call("confirmDanger", {');
     expect(rs).toContain("if (!ok) return;");
   });
-  test("renderConfirm: plain uses the primary button, otherwise the red one", () => {
-    const r = between(app, "function renderConfirm()", "\n}\n");
-    expect(r).toContain('$("cf-ok").className = cf.o.plain ? "btn btn-primary" : "btn sp-danger";');
+  test("the confirmation: plain uses the primary button, otherwise the red one", () => {
+    const r = readFileSync(join(ROOT, "web", "features", "frame", "Confirm.tsx"), "utf8"); // (Stage 8.7i; behaviour: tests/web-frame.test.tsx)
+    expect(r).toContain('className={o?.plain ? "btn btn-primary" : "btn sp-danger"}');
   });
   test("the new texts exist in every locale (archive.done keeps {title}, prov.logout_title keeps {name})", () => {
     for (const l of LOCALES) {
