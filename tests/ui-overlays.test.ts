@@ -89,7 +89,7 @@ const CLOSES: Record<string, string> = {
   "project-menu": "() => closeChooser(false)", // (Stage 8.5i: web/features/menus)
   "model-menu": "() => closeModelMenu(false)",
   "fork-menu": "() => closeForkMenu(false)",
-  "ctx-dialog": "closeCtxDialog",
+  "ctx-dialog": "closeCtxDialog", // (Stage 8.7e: web/features/ctx)
   confirm: "() => closeConfirm(false)",
   launcher: "() => closeLauncher(false)", // (Stage 8.5h: web/features/launcher, with keys)
   keys: "() => closeKeys()",
@@ -136,7 +136,12 @@ describe("app.js registrations", () => {
     expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('L().closeOverlays?.("login");');
     called.add("login");
     expect(readFileSync(join(ROOT, "web", "features", "frame", "confirm.ts"), "utf8")).toContain('L().closeOverlays?.("open:overlay");');
+    // (Stage 8.7e) the context dialog opens from React: web/features/ctx/dialog.ts (its own close first, then the occasion)
+    const ctx = readFileSync(join(ROOT, "web", "features", "ctx", "dialog.ts"), "utf8");
+    expect(ctx).toContain('  closeCtxDialog();\n  L().closeOverlays?.("open:ctx-dialog");\n  const a = document.activeElement');
+    called.add("open:ctx-dialog");
     const named = new Set(overlayRegs(app).flatMap((r) => Object.keys(r.closeOn)));
+    for (const r of webOverlays()) if (r.name === "cxp" || r.name === "ctx-dialog") for (const o of Object.keys(r.closeOn)) named.add(o); // (8.7e: were app.d's)
     expect([...named].filter((o) => !called.has(o))).toEqual([]);
     expect([...called].filter((o) => !named.has(o))).toEqual([]);
     expect(Object.keys(TODAY).filter((o) => !called.has(o))).toEqual([]); // (a feature's new occasion is free: no exact list)
@@ -148,7 +153,7 @@ describe("app.js registrations", () => {
       // (showLogin "login", confirmDanger "open:overlay": web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
       // (openFind "open:menu", openForkMenu / openResendMenu "open:overlay": web/features/find and fork since Stage 8.6i,
       // tests/web-find.test.tsx, tests/web-fork.test.tsx)
-      ["openCtxDialog", '  closeCtxDialog();\n  App.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement;', "open:ctx-dialog"],
+      // (openCtxDialog "open:ctx-dialog": web/features/ctx/dialog.ts since Stage 8.7e, tests/web-ctx.test.tsx)
       // (openKeys / openLauncher: web/features/launcher/store.ts since Stage 8.5h, tests/web-launcher.test.tsx; showSettings
       // and openSettings: web/features/settings/frame.ts since Stage 8.7g, tests/web-settings.test.tsx)
     ];
@@ -161,7 +166,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    for (const fn of ["openCtxDialog", "openSettings", "showSettings"]) {
+    for (const fn of ["openSettings", "showSettings"]) {
       const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
@@ -170,7 +175,7 @@ describe("app.js registrations", () => {
   test("each registration sits next to its overlay's close function", () => {
     const line = (name: string) => overlayRegs(app).find((r) => r.name === name)!.line;
     const next = (fn: string, name: string) => expect([name, app.slice(app.indexOf(`function ${fn}(`)).startsWith(fnBody(app, fn) + "\n}\n" + line(name))]).toEqual([name, true]);
-    next("closeCtxDialog", "ctx-dialog");
+    // (the context dialog's: web/features/ctx/index.ts since Stage 8.7e)
     // (the drawer's and the confirmation's: web/features/frame/index.ts since Stage 8.7i)
     // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
     // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)

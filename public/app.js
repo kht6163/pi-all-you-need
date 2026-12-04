@@ -336,7 +336,7 @@ const COMPOSER = window.PiaynLib.pageComposer({
   api: (path, init) => api(path, init), uuid: () => uuid(), requestErrorText: (code, msg, params) => requestErrorText(code, msg, params),
   askedForProject: (err) => askedForProject(err), vision: () => vision,
   sent: (sid) => { stick = true; if (sid === current) refreshSessionModel(); }, refreshSessions: () => { refreshSessions().catch(() => {}); },
-  stopCompaction: (id) => compactPending.delete(id),
+  stopCompaction: (id) => bridgeCall("stopCompaction", id), // (web/features/ctx, Stage 8.7e)
   escAllowed: () => !$("app").hidden && page !== "settings" && !pk && !document.body.classList.contains("drawer-open"),
 });
 COMPOSER.loadMode();
@@ -723,7 +723,7 @@ async function refreshSessions(pre) {
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { COMPOSER.showNewDraft(); TOPBAR.none(); SESSION.closed(); resetEarlier(null); liveSeen = undefined; $("meter").hidden = true; setView(true); }
+  if (!current) { COMPOSER.showNewDraft(); TOPBAR.none(); SESSION.closed(); resetEarlier(null); liveSeen = undefined; setView(true); }
   if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
 
@@ -926,7 +926,7 @@ App.on("sessionClose", () => setView(true), 170);
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
 // No vanilla item type is left (shell: web/features/shell since Stage 8.7c); the registerItemView ones (workflow, team-message) are its
 // DOM islands until they move (makeItem / fillItem, lent to it; Stage 8.6l: these go once they are row views too).
-const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, meterView, liveLine, msgTime } = window.PiaynLib;
+const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, liveLine, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1054,21 +1054,18 @@ function setView(empty) {
   syncJump();
   $("empty-sub").textContent = providerReady ? readyModelText() : anyConfigured ? blockText() : t("empty.noModel");
 }
-// Top-bar usage meter (PiaynLib.meterView): token totals (hidden below 900px), context fullness bar and %, full numbers
-// in the tooltip. The bar width is set through CSSOM (style.width), which CSP style-src 'self' allows.
-function renderMeter(usage) {
-  const v = meterView(usage), m = $("meter");
-  m.hidden = !v;
-  if (!v) return;
-  if ($("meter-tokens").textContent !== v.text) $("meter-tokens").textContent = v.text;
-  $("meter-ctx").hidden = v.pct === null;
-  if (v.pct !== null) { $("meter-fill").style.width = `${v.pct}%`; $("meter-pct").textContent = v.pctText; }
-  m.dataset.level = v.level;
-  m.title = `${v.title}\n${t("meter.clickDetail")}`;
-}
-App.on("state", (state) => renderMeter(state.usage), 120);
-App.on("sessionOpen", () => { $("meter").hidden = true; }, 160); // until the new session's state arrives
-App.on("sessionClose", () => { $("meter").hidden = true; }, 120);
+// The session's context (Stage 8.7e: web/features/ctx): the top bar's meter and its context panel, the context dialog
+// (#ctx-dialog) and its instructions / compact / reset flows. What app.d/commands.js, PiP, plan, session tags and the
+// fork menu call by these names:
+function openCtxDialog(o) { bridgeCall("openCtxDialog", o); }
+function closeCtxDialog() { bridgeCall("closeCtxDialog"); }
+function renderCtxDialog() { bridgeCall("renderCtxDialog"); }
+const cxFailed = (err) => bridgeCall("cxFailed", err);
+function editInstructions(id) { return bridgeCall("editInstructions", id); }
+function runCompact(id, text) { return bridgeCall("runCompact", id, text); }
+function runReset(id, text) { return bridgeCall("runReset", id, text); }
+/** A session's title as the dialogs, the schedules sheet and incoming name it (its row's, else #id). */
+const sessionName = (id) => { const s = knownSessions().find((x) => x.id === String(id)); return s ? sessionTitle(s.title) : `#${id}`; };
 // The working row (what the agent does, for how long; its 1 s tick): web/features/transcript/more.tsx (Stage 8.6f)
 App.on("sessionOpen", () => { liveSeen = undefined; }, 140); // (its working row starts its own clock)
 App.on("sessionClose", () => { liveSeen = undefined; }, 110);

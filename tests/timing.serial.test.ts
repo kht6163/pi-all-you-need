@@ -443,20 +443,27 @@ describe("Stage 5.7t1 (a script's first printing without whitespace, src/static.
     const { loadStatic, minifyScript } = await import("../src/static.ts");
     const { ROOT } = await import("./helpers/env.ts");
     const { appSource } = await import("./helpers/source.ts");
-    const serve = loadStatic(join(ROOT, "public"));
-    const page = await serve(new Request("http://x/"), "/")!.text();
-    const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(page)![0];
-    // what a printing of it costs this thread done synchronously (the transpiler's sync call): the bound's measure
+    // (Stage 8.7e) app.js is some 140 KB now (a printing 2-3 ms) and the thread's CPU clock moves in 1 ms ticks: one tick in
+    // the request path once failed a 0.67 ms bound. The least of three of each: a printing on the calling thread would
+    // cost it on every first request; a tick does not come every time.
     const src = appSource();
     const sync = new Bun.Transpiler({ loader: "js", minifyWhitespace: true, deadCodeElimination: false });
-    let t = cpuNow();
-    sync.transformSync(src);
-    const printCpu = cpuNow() - t;
-    // the request path: the answer comes at once; its body is printed on the transpiler's thread and read after
-    t = cpuNow();
-    const r = serve(new Request(`http://x${url}`), url)!;
-    const served = cpuNow() - t;
-    expect(await r.text()).toBe(await minifyScript(src));
+    let printCpu = Infinity, served = Infinity, t = 0;
+    for (let k = 0; k < 3; k++) {
+      // what a printing of it costs this thread done synchronously (the transpiler's sync call): the bound's measure
+      t = cpuNow();
+      sync.transformSync(src);
+      printCpu = Math.min(printCpu, cpuNow() - t);
+      // the request path of a fresh server's first request: the answer comes at once; its body is printed on the
+      // transpiler's thread and read after
+      const serve = loadStatic(join(ROOT, "public"));
+      const page = await serve(new Request("http://x/"), "/")!.text();
+      const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(page)![0];
+      t = cpuNow();
+      const r = serve(new Request(`http://x${url}`), url)!;
+      served = Math.min(served, cpuNow() - t);
+      expect(await r.text()).toBe(await minifyScript(src));
+    }
     console.log(`5.7t1: app.js ${src.length} characters, a synchronous printing ${printCpu.toFixed(1)} ms of this thread's CPU, the first request ${served.toFixed(1)} ms`);
     expect(served).toBeLessThan(printCpu / 3);
   }, 30000);

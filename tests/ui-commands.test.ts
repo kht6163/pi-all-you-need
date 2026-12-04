@@ -185,9 +185,9 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     expect(app).toContain("commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),");
     expect(app).toContain('popupShown: () => !!STORES.composer.getState().mention || !!STORES.composer.getState().cmd,');
     // the dialogs and the commands share one request each
-    expect(app).toContain("submit: (text) => runCompact(id, text),");
-    expect(app).toContain("submit: (text) => runReset(id, text),");
-    expect(app).toContain("submit: (text) => saveInstructions(id, text),");
+    const flows = readFileSync(join(ROOT, "web", "features", "ctx", "flows.ts"), "utf8"); // (Stage 8.7e: app.js's runCompact / runReset / editInstructions lead there)
+    for (const s of ["submit: (text) => runCompact(id, text),", "submit: (text) => runReset(id, text),", "submit: (text) => saveInstructions(id, text),"]) expect(flows).toContain(s);
+    for (const s of ['function runCompact(id, text) { return bridgeCall("runCompact", id, text); }', 'function runReset(id, text) { return bridgeCall("runReset", id, text); }']) expect(app).toContain(s);
     expect(commandRunner(app, "instructions")).toBe('App.command("instructions", (arg, sid) => editInstructions(sid));');
     // a command is not kept in the sent-message ring
     expect(CMD).not.toContain("rememberSent");

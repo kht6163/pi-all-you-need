@@ -1,4 +1,4 @@
-/* ---- context panel (Stage 3.9i, D171; app.d/context-panel.js): the top-bar meter's detail. A popover under the top bar
+/* ---- context panel (Stage 3.9i, D171; web/features/ctx, Stage 8.7e): the top-bar meter's detail. A popover under the top bar
    from 900 px; below (the header wraps) a bottom sheet over a scrim. The bars are SVG rects coloured by class. */
 .meter[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
 .cxp-wrap[hidden]{ display:none; }

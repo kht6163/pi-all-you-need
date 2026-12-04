@@ -581,7 +581,9 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
 
   test("index.html has the meter; app.css has the hl tokens in all three theme blocks", () => {
     const html = htmlSource();
-    for (const id of ["meter", "meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(html).toContain(`id="${id}"`);
+    expect(html).toContain('id="meter"'); // (its inside: web/features/ctx/Meter.tsx since Stage 8.7e)
+    const meter = readFileSync(join(ROOT, "web", "features", "ctx", "Meter.tsx"), "utf8");
+    for (const id of ["meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(meter).toContain(`id="${id}"`);
     const css = cssSource();
     expect((css.match(/--hl-kw:/g) ?? []).length).toBe(3);
     expect(css).not.toMatch(/style=/);

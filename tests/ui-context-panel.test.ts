@@ -1,10 +1,13 @@
 // The meter's context panel in the UI (Stage 3.9i, D171): lib.d/context-panel.js ctxView / ctxUsage / ctxSectionLabel
-// under no DOM, the fragment's registrations (the meter's click, hooks, overlay), CSP (SVG bars, no style writes), and
-// its dictionary keys in every locale. The browser flow: tests/e2e.d/context-panel.ts.
+// under no DOM, CSP of web/features/ctx/Panel.tsx (SVG bars, no style writes), and its dictionary keys in every locale
+// (the panel itself: tests/web-ctx.test.tsx). The browser flow: tests/e2e.d/context-panel.ts.
 // Run: bun test tests/ui-context-panel.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, loadLib, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -73,32 +76,14 @@ describe("ctxView / ctxUsage (lib.d/context-panel.js)", () => {
   }));
 });
 
-describe("the fragment (app.d/context-panel.js)", () => {
-  const app = appSource();
-  const frag = publicSource("app.d/context-panel.js");
-
-  test("the meter opens the panel; its buttons open the dialogs that were behind the meter and the menu", () => {
-    expect(app).toContain('$("meter").onclick = () => { if (current) openCtxPanel(current); };');
-    expect(app).not.toContain("compactDialog(current); };"); // (the old meter click)
-    const click = fnBody(app, "cxpClick");
-    for (const s of ["compactDialog(sid)", "resetDialog(sid)", "editInstructions(sid)", "cxpJump(sid, eid, call)"]) expect(click).toContain(s);
-    // read when it opens, again after the context changed (not while an answer runs)
-    expect(fnBody(app, "openCtxPanel")).toContain('App.closeOverlays("open:overlay")');
-    expect(fnBody(app, "cxpLoad")).toContain("api(`/api/sessions/${sid}/context`)");
-    expect(fnBody(app, "cxpState")).toContain("!(lastState && lastState.busy)");
-  });
-
-  test("hooks and the overlay", () => {
-    expect(hookFns(app, "state")).toContain("cxpState");
-    for (const h of ["sessionOpen", "sessionClose"]) expect(hookFns(app, h)).toContain("() => cxpClose(false)");
-    expect(hookFns(app, "relocalize")).toContain("() => { if (cxp) cxpRender(); }");
-    expect(overlayRegs(app).find((r) => r.name === "cxp")).toMatchObject({ close: "() => cxpClose(false)", closeOn: { login: 81, "open:overlay": 41, "open:ctx-dialog": 41, settings: 51 } });
-    expect(fnBody(app, "cxpClose")).toContain('backStack.close("cxp")');
-  });
+describe("the panel (web/features/ctx, Stage 8.7e; was app.d/context-panel.js)", () => {
+  // (the meter's click, its buttons, the reads, the hooks and the overlay: tests/web-ctx.test.tsx)
+  const panel = ["Panel.tsx", "Meter.tsx"].map((f) => readFileSync(join(ROOT, "web", "features", "ctx", f), "utf8")).join("\n");
 
   test("CSP: the bars are SVG attributes, no style writes; server strings go in as text", () => {
-    expect(frag).not.toMatch(/\.style\b|setAttribute\("style"|innerHTML|insertAdjacentHTML/);
-    expect(frag).toContain('createElementNS(SVG_NS, tag)');
+    // (the meter's fill: its width through CSSOM in a layout effect, as app.js's renderMeter did)
+    expect(panel.replace("fill.current.style.width = `${pct}%`", "")).not.toMatch(/\.style\b|style=\{|setAttribute\("style"|innerHTML|dangerouslySetInnerHTML/);
+    expect(panel).toContain('<svg className={cls} viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">');
     const css = cssSource();
     for (const k of ["system", "tools", "summary", "messages", "results", "images"]) expect(css).toContain(`.cxp-c-${k}{ fill:`);
     expect(css).toContain(".cxp-wrap[hidden]{ display:none; }");

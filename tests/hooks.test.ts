@@ -101,7 +101,7 @@ describe("app.js registrations", () => {
       // (Settings > Providers' card 120 and the limits card 252: web/features/providers and limits since Stage 8.7h)
       "relocalizeProviders",
       // (the restart card's line: web/features/general since Stage 8.7g, drawn in the language shown)
-      "renderCtxDialog",
+      // (the context dialog 200 and panel 291: web/features/ctx, Stage 8.7e, useT)
       // (the @ popup 240: web/features/composer, Stage 8.7b)
       // (the / popup 250: web/features/composer, Stage 8.7c)
       // (the notice line 270: web/features/composer draws it again in the new language, Stage 8.7a)
@@ -122,9 +122,8 @@ describe("app.js registrations", () => {
       "(state) => setView(!state.items.length && !working(state))", // (was setView(items.length === 0): no item, no working row)
       // (syncOwnRow 90: web/features/sidebar/marks.ts since Stage 8.5f, the same list: tests/web-sidebar.test.tsx)
       "syncBusy",
-      "(state) => renderMeter(state.usage)",
-      '(state) => { $("instr-chip").hidden = !state.instructions; }',
-      "watchCompaction",
+      // (the meter 120 and the instructions chip 130: the session store, web/features/ctx, Stage 8.7e; watchCompaction
+      // 160 is its onState line)
       "(state) => TOPBAR.tip(state)", // (the title's tooltip: web/core/topbar.ts, Stage 8.7j)
       // (syncComposer 180: Send and Stop follow the session store, web/features/composer, Stage 8.7a)
     ])).toEqual([]);
@@ -148,8 +147,7 @@ describe("app.js registrations", () => {
       "resetEarlier", // (the log itself: one per open session, web/features/transcript, Stage 8.6d)
       "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
       "() => { stick = true; setView(true); }",
-      '() => { $("meter").hidden = true; }',
-      '() => { $("instr-chip").hidden = true; }',
+      // (the meter 160 and the instructions chip 170: the session store, web/features/ctx, Stage 8.7e)
       "refreshSessionModel",
     ])).toEqual([]);
   });
@@ -158,7 +156,7 @@ describe("app.js registrations", () => {
     // (each as a piece of its handler; the open session's ones only with a session open)
     const fns = [...hooks(app, "launcher"), ...webEntries("launcher")].sort((a, b) => a.order - b.order).map((h) => h.fn);
     const want = ["launcherSessions", 't("session.new")', 'if (findShows()) b.act(t("find.open")', // (web/features/find since Stage 8.6i)
-      'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "SETTINGS_TABS", 't("keys.title")', 'kind: "project"'];
+      'Lr.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "SETTINGS_TABS", 't("keys.title")', 'kind: "project"'];
     expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
   });
 
@@ -207,8 +205,7 @@ describe("app.js registrations", () => {
       // (the header's title 70: syncHeader with none open says "New session", web/core/topbar.ts, Stage 8.7j)
       "() => resetEarlier(null)",
       "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
-      '() => { $("meter").hidden = true; }',
-      '() => { $("instr-chip").hidden = true; }',
+      // (the meter 120 and the instructions chip 130: the session store, web/features/ctx, Stage 8.7e)
       "() => setView(true)",
       "renderSessions",
       "() => hub.syncList()",

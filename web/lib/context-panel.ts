@@ -1,4 +1,4 @@
-// ---- context panel (Stage 3.9i, D171): what the top-bar meter's detail panel shows (app.d/context-panel.js draws it).
+// ---- context panel (Stage 3.9i, D171): what the top-bar meter's detail panel shows (web/features/ctx, Stage 8.7e draws it).
 // ctxView turns GET /api/sessions/:id/context (src/context-usage.ts ContextBreakdown) and the state's usage into rows of
 // texts and numbers; ctxUsage the session's totals (the meter's tooltip numbers). Pure: no DOM.
 export function install(root: any): void {

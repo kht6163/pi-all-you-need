@@ -76,7 +76,7 @@ window.__piayn = Object.freeze({
   get closeCommands() { return closeCommands; },
   get updateCommands() { return updateCommands; },
   get commandNames() { return window.PiaynBridge.provided && window.PiaynBridge.provided.commandNames; },
-  // app.d/ctx-dialog.js
+  // app.js (the dialogs' session name; was app.d/ctx-dialog.js's)
   get sessionName() { return sessionName; },
   // web/features/design (React since Stage 8.3l: what it provides)
   get dsn() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.design; return p ? p.dsn : null; },

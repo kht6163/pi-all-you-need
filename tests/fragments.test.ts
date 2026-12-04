@@ -143,7 +143,7 @@ const MOVED: [string, string[]][] = [
   // (app.d/mentions.js: web/features/composer/mentions.ts since Stage 8.7b)
   // (app.d/drafts.js: web/core/composer.ts since Stage 8.7a)
   ["app.d/commands.js", ["thinkingArgs", "commandModel", "commandModelMenu", "orThrow"]], // (the popup, the run and submit: web/features/composer/commands.ts since Stage 8.7c)
-  ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
+  // (app.d/ctx-dialog.js and app.d/context-panel.js: web/features/ctx since Stage 8.7e)
 ];
 /**
  * Load-time reads loadTimeReads() reports that never run (Stage 5.7a; none since Stage 8.7a: the composer's load-time

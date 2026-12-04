@@ -71,7 +71,7 @@ window.PiaynBridge = (() => {
     thinkingArgs: (partial, again) => thinkingArgs(partial, again), loggedOut: (err) => loggedOut(err),
     // (Stage 8.7c) "!cmd" (web/features/shell): the session it runs in, made first when none is open
     ensureSession: (title) => ensureSession(title), askedForProject: (err) => askedForProject(err),
-    openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
+    openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return window.PiaynBridge.provided && window.PiaynBridge.provided.cxMax; }, // (web/features/ctx, Stage 8.7e)
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
     onViewportResize: (fn, keyboard) => window.PiaynLib.onViewportResize(fn, keyboard), uuid: () => uuid(),
     // (Stage 8.3f, 8.3l) the Files tile and the design canvas: a person's open and close recorded for the session's panels (app.d/panels.js)

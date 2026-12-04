@@ -327,7 +327,7 @@ export function install(root: any): void {
     return best;
   }
   /**
-   * What the panel tells about PiP's compactions when a state comes (as app.d/ctx-dialog.js watchCompaction for the open session).
+   * What the panel tells about PiP's compactions when a state comes (as web/features/ctx/flows.ts watchCompaction for the open session).
    * `seen`: the newest failed task id it knows (undefined: none learned yet - this PiP's first state only learns what
    * is there: shown before, or never the panel's; null: none); only a newer task is news (an older one comes back
    * when the server restarts: its pipCompact is memory, pi-durable's compactionFailure is kept). `pending`: a manual

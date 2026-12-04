@@ -32,7 +32,10 @@ describe("the log's landing (Stage 5.7p)", () => {
     const findGo = readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8");
     expect(findGo).toContain('const land = () => el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });');
     expect(findGo).toContain("if (L().landLog) L().landLog!(land); else land();");
-    expect(app.split(land).length - 1).toBe(1); // the context panel's (cxpJump)
+    expect(app).not.toContain(land); // (the context panel's cxpJump: web/features/ctx/panel.ts since Stage 8.7e, through the lent landLog)
+    const panel = readFileSync(join(ROOT, "web/features/ctx/panel.ts"), "utf8");
+    expect(panel).toContain('const land = () => el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });');
+    expect(panel).toContain("if (L().landLog) L().landLog(land); else land();");
     // a scrollIntoView of the log's items to the middle goes through landLog only
     const bare = [...app.matchAll(/^.*scrollIntoView\(\{ block: "center"[^\n]*$/gm)].map((m) => m[0].trim()).filter((l) => !l.startsWith("landLog("));
     expect(bare).toEqual([]);

@@ -170,8 +170,9 @@
       <span id="goal-chip" class="work-wrap" hidden></span>
       <!-- the session's scheduled messages (Stage 2.5k): how many wait and (Stage 5.0n) how long until the next; opens their sheet (Stage 5.0m; React draws its inside since Stage 8.2k, web/features/schedules) -->
       <button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden></button>
-      <!-- the usage meter is a button: a click opens what fills the context (app.d/context-panel.js, Stage 3.9i) -->
-      <button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
+      <!-- the usage meter is a button: a click opens what fills the context (Stage 3.9i); its inside, its hidden flag,
+           tooltip and level are drawn by web/features/ctx (Stage 8.7e) -->
+      <button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>
       <!-- the open session's Changes (Stage 2.5a): its count of changed files as a badge; opens #changes -->
       <button id="changes-btn" class="icon-btn changes-btn" type="button" aria-haspopup="dialog" hidden></button>
       <span class="status-pill"></span>
@@ -259,25 +260,8 @@
      web/features/frame (Stage 8.7i, confirmDanger) -->
 <div id="confirm" class="confirm" hidden></div>
 <!-- the session's context (Stage 2.2d): one dialog for instructions / compact / new context, a modal like #confirm with a
-     text field; app.js fills it (openCtxDialog) -->
-<div id="ctx-dialog" class="confirm" hidden>
-  <div class="cf-backdrop" id="cx-backdrop"></div>
-  <form id="cx-form" class="cf-panel cx-panel" role="dialog" aria-modal="true" aria-labelledby="cx-title" aria-describedby="cx-lead">
-    <h2 id="cx-title" class="cf-title"></h2>
-    <div id="cx-lead" class="cf-body"></div>
-    <!-- a list the opener gives (scheduled messages, Stage 2.5k: each with Cancel) -->
-    <ul id="cx-list" class="cx-list" hidden></ul>
-    <label id="cx-label" class="cx-label" for="cx-text"></label>
-    <textarea id="cx-text" class="cx-text" rows="6" autocomplete="off" spellcheck="false"></textarea>
-    <div class="cx-foot"><span id="cx-count" class="cx-count" aria-live="polite"></span><span id="cx-msg" class="cx-msg" role="alert"></span></div>
-    <!-- an option of the dialog's action (Edit and resend: Own git worktree); shown when the opener gives one -->
-    <label id="cx-opt" class="cx-opt" hidden><input id="cx-opt-box" type="checkbox"><span id="cx-opt-text"></span></label>
-    <div class="cf-actions">
-      <button id="cx-cancel" type="button" class="btn btn-outline"></button>
-      <button id="cx-ok" type="submit" class="btn btn-primary"></button>
-    </div>
-  </form>
-</div>
+     text field; drawn here by web/features/ctx (Stage 8.7e, openCtxDialog) -->
+<div id="ctx-dialog" class="confirm" hidden></div>
 <!-- (#launcher and #keys, the launcher and the shortcuts list: drawn by web/features/launcher, Stage 8.5h) -->
 <!-- the file viewer (Stage 2.4a): a file, folder or image of the session (GET /api/sessions/:id/view, /raw); a modal like
      #confirm, full screen on phones, after it in the page so it opens over #confirm and the Changes view. React draws its
