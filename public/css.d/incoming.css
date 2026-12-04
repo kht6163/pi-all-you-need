@@ -1,4 +1,4 @@
-/* ---- incoming automation (Stage 5.6l, D295; public/app.d/incoming.js): a session's sheet of what can message it by
+/* ---- incoming automation (Stage 5.6l, D295; web/features/incoming since Stage 8.5i): a session's sheet of what can message it by
    itself (scheduled messages, PR watches, webhooks), read only, its buttons going where each is changed. #confirm's
    scaffolding (.confirm, .cf-backdrop, .cf-panel); a phone gets it at the bottom, full width. No inline styles (CSP). */
 .inc-pnl{ width:min(560px, 100%); max-height:min(88vh, 900px); padding:var(--s-4); gap:var(--s-3); border-top-color:var(--accent); }

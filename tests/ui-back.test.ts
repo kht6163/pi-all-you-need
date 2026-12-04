@@ -226,7 +226,6 @@ describe("app.js wiring", () => {
     const pairs: [string, string, string][] = [
       ["setDrawer", 'if (open) backStack.open("drawer", () => setDrawer(false)); else backStack.close("drawer");', ""],
       // (Stage 8.5g: the session and head menus' layers "session-menu" / "head-menu", web/features/menus useLayer: tests/web-menus.test.tsx)
-      ["closeProjectMenu", 'backStack.close("project-menu");', ""],
       ["openForkMenu", 'backStack.open("fork-menu", () => closeForkMenu(false));', ""],
       ["openResendMenu", 'backStack.open("fork-menu", () => closeForkMenu(false));', ""],
       ["closeForkMenu", 'backStack.close("fork-menu");', ""],
@@ -246,9 +245,7 @@ describe("app.js wiring", () => {
       const f = fnBody(app, name);
       expect([name, f.indexOf(guard) < f.indexOf("backStack.close(")]).toEqual([name, true]);
     }
-    // the project menu opens through openProjectMenu: registered right where it shows
-    const pm = app.slice(app.indexOf("function openProjectMenu("), app.indexOf("function openProjectMenu(") + 4000);
-    expect(pm).toContain('backStack.open("project-menu", () => closeProjectMenu(false));');
+    // (Stage 8.5i: the project chooser's layer "project-menu": web/features/menus/ProjectMenu.tsx useLayer, tests/web-menus.test.tsx)
   });
 
   test("settings stays a route: its entry carries the depth under it and takes over a layer entry just left", () => {

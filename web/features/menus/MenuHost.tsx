@@ -13,6 +13,7 @@ import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { close, isHidden, menuStore, openMenu, type MenuKind, type OpenMenu } from "../../core/menus.ts";
 import { useStore } from "../../core/store.ts";
+import { ProjectMenu } from "./ProjectMenu.tsx";
 
 type Lent = {
   menuKeys?: (e: Event, items: HTMLElement[], close: (refocus: boolean) => void) => void;
@@ -130,6 +131,7 @@ export function MenuHost(): ReactNode {
     <>
       <Box kind="session" label="menu.label" target={app} />
       <Box kind="head" label="project.menuLabel" target={side} />
+      <ProjectMenu />
     </>
   );
 }

@@ -361,7 +361,8 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(resize).toContain("if (kb) keyboard(); else fn();");
     // (Stage 8.5g: the session and project header menus' own: web/features/menus/MenuHost.tsx listen, the same lent helpers)
     expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (L().coarse?.()) follow(); else close(false); }, { passive: true });\n  L().onViewportResize?.(() => close(false), follow);');
-    for (const [close, follow, box] of [["closeProjectMenu", "followProjectMenu", "sessions"], ["closeForkMenu", "followForkMenu", "log"]]) {
+    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('L().onViewportResize?.(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
+    for (const [close, follow, box] of [["closeForkMenu", "followForkMenu", "log"]]) {
       expect(app).toContain(`onViewportResize(() => ${close}(false), ${follow});`);
       expect(app).toContain(`$("${box}").addEventListener("scroll", () => { if (coarse.matches) ${follow}(); else ${close}(false); }, { passive: true });`);
     }

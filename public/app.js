@@ -878,13 +878,6 @@ function openPicker(mode, opts) { bridgeCall("openPicker", mode, opts); }
 const askedForProject = (err) => !!(err && err.askedForProject);
 /** GET /api/projects (one at a time; syncReady after it: LIST's onProjects). `via`: boot's own api. */
 function loadProjects(via) { return LIST.loadProjects(via); }
-/** A project's color square (app.css maps data-color to its --proj-<name> token; no inline style: CSP). */
-function projSq(p, cls) {
-  const n = el("span", cls ? `proj-sq ${cls}` : "proj-sq");
-  n.dataset.color = projectColor(p);
-  n.setAttribute("aria-hidden", "true");
-  return n;
-}
 /**
  * The sidebar's list drawn again now (web/features/sidebar drawList, Stage 8.5d: React, its rows keyed by session id;
  * the search box's text goes with it), with the page parts that follow it: the open session's last answer seen, the
@@ -899,17 +892,6 @@ function renderSessions() {
 }
 App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
 App.on("sessionClose", renderSessions, 180);
-/**
- * (Stage 6.8i) A folder path that, too long for its box, loses its start, not its end ("…/clients/nova-intelli"): the
- * box runs right to left (app.css .path-tail) and the path in it is an isolated left-to-right <bdi>, so its characters
- * keep their order and its text (a copy, a screen reader) is the whole path.
- */
-function pathTail(cls, text) {
-  const s = el("span", `${cls} path-tail`), b = el("bdi", "", text);
-  b.dir = "ltr";
-  s.append(b);
-  return s;
-}
 /** Keep the header in step with the open session's title (list refresh, state updates), not only on openSession. */
 // (lastState: the open session's last state, store-backed, STORE_VARS, Stage 8.6a)
 function syncHeader(state) {
@@ -1136,86 +1118,9 @@ function showProject(pid) {
   if (h) { h.scrollIntoView({ block: "start" }); h.querySelector(".proj-fold").focus({ preventScroll: true }); }
 }
 
-// ---- the project chooser (the chevron next to "New session"): every project (a click starts a session there) and
-// "Add project…" (the folder picker). Arrow keys / Home / End move, Esc or Tab close it, as in the session menu.
-const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];
-function closeProjectMenu(refocus) {
-  const m = $("project-menu");
-  if (m.hidden) return;
-  m.hidden = true;
-  backStack.close("project-menu");
-  $("new-pick").setAttribute("aria-expanded", "false");
-  removeEventListener("pointerdown", projectMenuOutside, true);
-  if (refocus) $("new-pick").focus();
-}
-App.overlay("project-menu", { close: () => closeProjectMenu(false), closeOn: { login: 80, "open:overlay": 20, "open:ctx-dialog": 30, "open:launcher": 20, "open:picker": 10 } });
-App.on("relocalize", () => closeProjectMenu(false), 30); // rebuilt with the new texts when opened again
-function projectMenuOutside(e) { if (!$("project-menu").contains(e.target) && !$("new-pick").contains(e.target)) closeProjectMenu(false); }
-function openProjectMenu() {
-  const m = $("project-menu"), btn = $("new-pick");
-  if (!m.hidden) { closeProjectMenu(true); return; }
-  App.closeOverlays("open:menu");
-  const target = newTarget(), kids = [];
-  for (const p of projects) {
-    const b = el("button", "proj-opt");
-    b.type = "button";
-    b.setAttribute("role", "menuitem");
-    b.dataset.project = p.id;
-    const txt = el("span", "proj-opt-text"), name = projectLabel(p);
-    txt.append(el("span", "proj-opt-name", name), pathTail("proj-opt-path", p.display || p.path)); // (Stage 6.8i) its end shows
-    b.append(projSq(p), txt);
-    if (p.available === false) { b.setAttribute("aria-disabled", "true"); b.title = t("project.unavailable", { reason: projectReasonText(p) }); b.append(icon("triangle-alert", "proj-warn")); }
-    else { b.title = t("project.newSession", { name }); if (p.id === target) b.append(icon("check", "proj-opt-check")); }
-    busyMark(b, newPending.has(p.id)); // (Stage 6.8h) a session on its way there
-    kids.push(b);
-  }
-  if (kids.length) kids.push(el("div", "menu-sep"));
-  // the "Own git worktree" option: a checkbox item; a click toggles it and keeps the menu open
-  kids.push(worktreeItem(ownWorktree, "worktree.option", "worktree.optionHint"));
-  const add = el("button");
-  add.type = "button";
-  add.setAttribute("role", "menuitem");
-  add.dataset.act = "add";
-  add.append(icon("folder-plus"), el("span", "", t("project.add")));
-  kids.push(add);
-  m.replaceChildren(...kids);
-  m.hidden = false;
-  backStack.open("project-menu", () => closeProjectMenu(false));
-  placeProjectMenu(m);
-  btn.setAttribute("aria-expanded", "true");
-  addEventListener("pointerdown", projectMenuOutside, true);
-  const items = projectMenuItems();
-  (items.find((b) => b.dataset.project === target) || items[0]).focus();
-  loadProjects().catch(() => {}); // fresher state for the next opening
-}
-/** The project chooser under the New row, at least 260 px wide. */
-function placeProjectMenu(m) {
-  const r = $("new-pick").closest(".new-row").getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), h = m.offsetHeight;
-  m.style.width = `${w}px`;
-  placeUnder(m, r, "left", w, h);
-}
-/** (Stage 7.1b, D378) On a touch screen, after the keyboard moved or the list scrolled: under the New row again. */
-function followProjectMenu() {
-  const m = $("project-menu");
-  if (!m.hidden) followOpener($("new-pick"), () => placeProjectMenu(m), () => closeProjectMenu(false));
-}
-$("new-pick").onclick = openProjectMenu;
-$("project-menu").addEventListener("keydown", (e) => menuKeys(e, projectMenuItems(), closeProjectMenu));
-$("project-menu").addEventListener("click", (e) => {
-  const b = e.target.closest('[role="menuitem"], [role="menuitemcheckbox"]');
-  if (!b || b.getAttribute("aria-disabled") === "true") return;
-  if (b.dataset.act === "worktree") {
-    ownWorktree = !ownWorktree;
-    b.setAttribute("aria-checked", String(ownWorktree));
-    try { localStorage.setItem("piayn.ownWorktree", ownWorktree ? "1" : "0"); } catch {}
-    syncNewTarget();
-    return;
-  }
-  if (b.dataset.act === "add") { closeProjectMenu(false); setDrawer(false); openPicker("new"); return; }
-  newSession(b.dataset.project);
-});
-$("sessions").addEventListener("scroll", () => { if (coarse.matches) followProjectMenu(); else closeProjectMenu(false); }, { passive: true });
-onViewportResize(() => closeProjectMenu(false), followProjectMenu);
+// ---- the project chooser (the chevron next to "New session"; React since Stage 8.5i: web/features/menus/ProjectMenu.tsx,
+// its state web/core/menus.ts chooserStore). This adapter stays for its callers here and in web/features/new-session.
+function closeProjectMenu(refocus) { if (window.PiaynBridge) bridgeCall("closeProjectMenu", refocus); }
 
 // The session menu and the project header menu (Stage 3.0o; React since Stage 8.5g: web/features/menus, its store
 // web/core/menus.ts). Their entries come from the hooks "sessionMenu" (menu, s) and "headMenu" (menu, p): one line at

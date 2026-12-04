@@ -25,7 +25,11 @@ const side = document.createElement("aside");
 side.id = "sidebar";
 const nav = document.createElement("nav");
 nav.id = "sessions";
-side.append(nav);
+// the New row: New session and the project chooser's chevron
+const newRow = document.createElement("div");
+newRow.className = "new-row";
+newRow.innerHTML = `<button id="new"></button><button id="new-pick" aria-expanded="false"></button>`;
+side.append(newRow, nav);
 document.body.append(app, side);
 
 const src = appSource();
@@ -45,7 +49,7 @@ const page = {
   occasions: [] as string[],
   overlays: new Map<string, [() => void, Record<string, number>]>(),
 };
-const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm"]);
+const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm", "sessionOpen"]);
 g.PiaynBridge = {
   ready: Promise.resolve(), resolve() {},
   legacy: {
@@ -79,6 +83,11 @@ g.PiaynBridge = {
     leaveSettings: () => page.log.push("leaveSettings"),
     currentRow: () => ({ id: page.current, title: "Open one" }),
     knownSessions: () => [{ id: "1", title: "One (fresh)" }],
+    // (Stage 8.5i) the project chooser's and ssh-warm's
+    newTarget: () => "p2", newSession: (pid: string) => page.log.push(`new ${pid}`), newBusy: (pid: string) => pid === "p3",
+    syncNewTarget: () => page.log.push("syncNewTarget"), setDrawer: (o: boolean) => page.log.push(`drawer ${o}`), openPicker: (m: string) => page.log.push(`picker ${m}`),
+    fetchProjects: async () => { page.log.push("fetchProjects"); },
+    currentProjectId: () => "p1", projectById: (id: string) => (pageStores().list.getState().projects as any[]).find((p) => p.id === id),
   },
 };
 afterAll(() => { delete g.PiaynBridge; });
@@ -87,7 +96,9 @@ const { pageList } = await import("../web/core/list.ts");
 pageList({ api: async () => ({}), storage: () => null });
 const { pageStores } = await import("../web/core/stores.ts");
 const M = await import("../web/core/menus.ts");
-await act(async () => { await import("../web/features/menus/index.ts"); });
+await act(async () => { await import("../web/features/menus/index.ts"); await import("../web/features/ssh-warm/index.ts"); });
+const PM = await import("../web/features/menus/ProjectMenu.tsx");
+const SW = await import("../web/features/ssh-warm/index.ts");
 const A = await import("../web/features/menus/actions.ts");
 
 const menu = () => document.getElementById("session-menu")!;
@@ -475,5 +486,101 @@ describe("deleteConfirm (Stage 3.4b, D104; moved from tests/ui-hook-seams.test.t
       lang = "ko"; x.tr["delete.confirm"] = "{title} 삭제할까요?";
       expect(x.asked[0].body()).toEqual([["cf-warn", "Old work 삭제할까요?"], ["cf-note", "팀원은 남아요"]]);
     } finally { x.restore(); }
+  });
+});
+
+describe("the project chooser (web/features/menus/ProjectMenu.tsx, Stage 8.5i)", () => {
+  const chooser = () => document.getElementById("project-menu")!;
+  const P = [
+    { id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true, host: { id: "h1" } },
+    { id: "p2", name: "web", path: "/w/web", color: "green", available: true },
+    { id: "p3", name: "api", path: "/w/api", available: true, host: { id: "h2" } },
+    { id: "p4", name: "gone", path: "/w/gone", available: false, reason: "project_missing", host: { id: "h3" } },
+  ];
+  const pick = () => document.getElementById("new-pick") as HTMLButtonElement;
+  const openIt = () => act(() => { pick().click(); });
+  beforeEach(async () => {
+    await act(() => { M.closeChooser(false); });
+    pageStores().list.setState({ projects: P as any });
+    pageStores().ui.setState({ ownWorktree: false } as any);
+    SW.sshWarmedAt.clear();
+  });
+
+  test("in #sidebar, hidden while closed; the chevron opens it over the \"open:menu\" overlays: a row per project (the target checked and focused, one on its way busy, an unavailable one disabled with why), the worktree option, Add project; a layer; a fresher project list asked", async () => {
+    expect([chooser().parentElement, chooser().hidden, chooser().className, chooser().getAttribute("aria-label")]).toEqual([side, true, "menu proj-menu", tt("project.choose")]);
+    await openIt();
+    expect([chooser().hidden, page.occasions, pick().getAttribute("aria-expanded"), page.layers, page.log.includes("fetchProjects")]).toEqual([false, ["open:menu"], "true", ["project-menu"], true]);
+    const rows = [...chooser().querySelectorAll<HTMLElement>(".proj-opt")];
+    expect(rows.map((b) => [b.dataset.project, b.querySelector(".proj-opt-name")!.textContent, b.getAttribute("aria-disabled"), b.getAttribute("aria-busy"), !!b.querySelector(".proj-opt-check"), !!b.querySelector(".proj-warn")])).toEqual([
+      ["p1", "app", null, null, false, false], ["p2", "web", null, null, true, false], ["p3", "api", null, "true", false, false], ["p4", "gone", "true", null, false, true]]);
+    expect([rows[0]!.querySelector(".proj-opt-path bdi")!.textContent, rows[0]!.querySelector(".proj-opt-path")!.className, rows[0]!.querySelector(".proj-sq")!.getAttribute("data-color"), rows[1]!.title, rows[3]!.title.length > 0]).toEqual(["~/app", "proj-opt-path path-tail", g.PiaynLib.projectColor(P[0]), tt("project.newSession", { name: "web" }), true]);
+    expect([document.activeElement === rows[1], [...chooser().children].slice(-3).map((n) => n.className || (n as HTMLElement).dataset.act)]).toEqual([true, ["menu-sep", "wt-opt", "add"]]);
+    const wt = chooser().querySelector<HTMLElement>('[data-act="worktree"]')!;
+    expect([wt.getAttribute("role"), wt.getAttribute("aria-checked"), wt.title, wt.textContent]).toEqual(["menuitemcheckbox", "false", tt("worktree.optionHint"), tt("worktree.option")]);
+    // the chevron again: closed, the focus on it
+    await openIt();
+    expect([chooser().hidden, document.activeElement === pick(), pick().getAttribute("aria-expanded"), page.layers]).toEqual([true, true, "false", []]);
+  });
+
+  test("a project starts a session there; an unavailable one does nothing; the worktree option toggles, is remembered and keeps the menu open; Add project opens the picker; ↑ ↓ and Esc as in the other menus", async () => {
+    await openIt();
+    await act(() => { (chooser().querySelector('[data-project="p4"]') as HTMLElement).click(); });
+    await act(() => { (chooser().querySelector('[data-project="p1"]') as HTMLElement).click(); });
+    expect(page.log.filter((x) => x.startsWith("new "))).toEqual(["new p1"]);
+    const wt = () => chooser().querySelector<HTMLElement>('[data-act="worktree"]')!;
+    await act(() => { wt().click(); });
+    expect([wt().getAttribute("aria-checked"), localStorage.getItem("piayn.ownWorktree"), chooser().hidden, page.log.at(-1)]).toEqual(["true", "1", false, "syncNewTarget"]);
+    await act(() => { wt().click(); });
+    expect([wt().getAttribute("aria-checked"), localStorage.getItem("piayn.ownWorktree")]).toEqual(["false", "0"]);
+    (chooser().querySelector('[data-project="p2"]') as HTMLElement).focus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect((document.activeElement as HTMLElement).dataset.project).toBe("p3");
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect((document.activeElement as HTMLElement).dataset.act).toBe("add");
+    await act(async () => { (document.activeElement as HTMLElement).click(); });
+    expect([chooser().hidden, page.log.slice(-2)]).toEqual([true, ["drawer false", "picker new"]]);
+    await openIt();
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: "Escape" }); });
+    expect([chooser().hidden, document.activeElement === pick()]).toEqual([true, true]);
+  });
+
+  test("placed under the New row, at least 260 px wide; a pointer down outside closes it, not on the chevron; the overlay \"project-menu\" at its numbers; a language switch closes it", async () => {
+    newRow.getBoundingClientRect = () => ({ left: 10, right: 210, top: 40, bottom: 76, width: 200, height: 36, x: 10, y: 40, toJSON() {} });
+    await openIt();
+    expect([chooser().style.width, chooser().style.left, chooser().style.top]).toEqual(["260px", "10px", "80px"]);
+    await act(async () => { pick().dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(chooser().hidden).toBe(false);
+    await act(async () => { nav.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(chooser().hidden).toBe(true);
+    expect(page.overlays.get("project-menu")![1]).toEqual({ login: 80, "open:overlay": 20, "open:ctx-dialog": 30, "open:launcher": 20, "open:picker": 10 });
+    await openIt();
+    const before = W.I18N.locale(), other = before === "en" ? "ko" : "en";
+    await act(async () => { W.I18N.setLocale(other, { persist: false }); });
+    try { expect(chooser().hidden).toBe(true); } finally { await act(async () => { W.I18N.setLocale(before, { persist: false }); }); }
+    await openIt();
+    await act(() => { page.overlays.get("project-menu")![0](); });
+    expect(chooser().hidden).toBe(true);
+  });
+
+  test("ssh-warm (Stage 6.8m, D366): the chooser's opening asks for its usable SSH projects' hosts, a session's opening for its own; once a minute per host; nothing shown", async () => {
+    page.answers.set("/api/ssh/warm", () => ({ ok: true }));
+    await openIt();
+    await act(() => { M.closeChooser(false); });
+    expect(page.calls.filter((c) => c[0] === "/api/ssh/warm").map((c) => JSON.parse(c[1]!))).toEqual([{ hosts: ["h1", "h2"] }]);
+    await openIt(); // (within the minute: nothing again)
+    await act(() => { M.closeChooser(false); });
+    page.current = "5";
+    App.emit("sessionOpen", "5"); // (its project p1, host h1: asked within the minute already)
+    SW.sshWarmedAt.delete("h1");
+    SW.sshWarmSession("5");
+    SW.sshWarmSession("6"); // (not the open one: nothing)
+    expect(page.calls.filter((c) => c[0] === "/api/ssh/warm").map((c) => JSON.parse(c[1]!))).toEqual([{ hosts: ["h1", "h2"] }, { hosts: ["h1"] }]);
+    const t0 = 1_000_000;
+    SW.sshWarm(Array.from({ length: 20 }, (_, i) => `x${i}`), t0);
+    expect(JSON.parse(page.calls.at(-1)![1]!).hosts.length).toBe(16);
+    SW.sshWarm(["x0"], t0 + SW.SSH_WARM_EVERY_MS - 1);
+    SW.sshWarm(["x0"], t0 + SW.SSH_WARM_EVERY_MS);
+    expect(JSON.parse(page.calls.at(-1)![1]!)).toEqual({ hosts: ["x0"] });
+    expect(App.handlers("sessionOpen").map((h: { order: number }) => h.order)).toEqual([13]);
   });
 });

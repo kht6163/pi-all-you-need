@@ -24,7 +24,7 @@ import { client, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
-import { appSource, fnBody, hookFns } from "./helpers/source.ts";
+
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-warm-");
@@ -247,12 +247,5 @@ describe("POST /api/ssh/warm", () => {
   }, 40_000);
 });
 
-describe("the page (Stage 6.8m, source)", () => {
-  test("the project menu's opening and a session's opening ask for their SSH hosts; once a minute per host; nothing shown", () => {
-    const app = appSource();
-    expect(hookFns(app, "sessionOpen")).toContain("sshWarmSession");
-    expect(app).toContain('$("new-pick").addEventListener("click", () => { if (!$("project-menu").hidden) sshWarm(projects.filter((p) => p.available !== false).map(sshHostOf).filter(Boolean)); });');
-    const warm = fnBody(app, "sshWarm");
-    for (const x of ["now - (sshWarmedAt.get(id) || 0) < SSH_WARM_EVERY_MS", ".slice(0, 16)", 'api("/api/ssh/warm", { method: "POST", body: JSON.stringify({ hosts: want }) }).catch(() => {});']) expect(warm).toContain(x);
-  });
-});
+// (Stage 8.5i) the page's side (the project chooser's opening and a session's opening ask for their SSH hosts; once a
+// minute per host; nothing shown) is web/features/ssh-warm: run in tests/web-menus.test.tsx

@@ -144,9 +144,9 @@ window.__piayn = Object.freeze({
   // app.d/spend.js
   get spDlg() { return spDlg; },
   get spendOn() { return spendOn; }, set spendOn(v) { spendOn = v; },
-  // app.d/ssh-warm.js
-  get sshWarmSession() { return sshWarmSession; },
-  get sshWarmedAt() { return sshWarmedAt; },
+  // web/features/ssh-warm (React side since Stage 8.5i): PiaynBridge.provided.sshWarm
+  get sshWarmSession() { return window.PiaynBridge.provided.sshWarm.session; },
+  get sshWarmedAt() { return window.PiaynBridge.provided.sshWarm.warmedAt; },
   // the SSE hub's rest of the session's stream (Stage 5.7f2; app.d/stream-park.js until 8.5c)
   get streamPark() { return hub.park; },
   get streamParked() { return hub.parked; },

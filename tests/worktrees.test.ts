@@ -113,14 +113,8 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(app.match(/await postSession\(pid\)/g)?.length).toBe(1);
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST"/);
     expect(app).not.toContain("JSON.stringify({ projectId: pid })");
-    const menu = fnBody(app, "openProjectMenu");
-    // (Stage 5.5t) the checkbox item is app.js worktreeItem
-    expect(menu).toContain('worktreeItem(ownWorktree, "worktree.option", "worktree.optionHint")');
-    for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(checked))']) expect(fnBody(app, "worktreeItem")).toContain(x);
-    const click = app.slice(app.indexOf('$("project-menu").addEventListener("click"'));
-    expect(click.slice(0, 700)).toContain('localStorage.setItem("piayn.ownWorktree", ownWorktree ? "1" : "0")');
-    expect(click.slice(0, 700).indexOf("return;")).toBeLessThan(click.slice(0, 700).indexOf("newSession(b.dataset.project)"));
-    expect(app).toContain(`const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];`);
+    // (Stage 8.5i) the chooser's "Own git worktree" checkbox item (a click toggles it, remembered, the menu stays): web/features/menus/ProjectMenu.tsx, tests/web-menus.test.tsx
+    for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(checked))']) expect(fnBody(app, "worktreeItem")).toContain(x); // (the fork menu's)
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
     // (Stage 8.5g: the menu item only with a worktree and removeWorktree are web/features/menus', tests/web-menus.test.tsx)
     const hdr = fnBody(app, "syncHeader");

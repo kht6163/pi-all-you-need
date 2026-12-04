@@ -72,7 +72,7 @@ window.PiaynBridge = (() => {
     followOpener: (btn, place, close) => followOpener(btn, place, close), coarse: () => coarse.matches,
     // (Stage 8.5h) the launcher's entries and its close (web/features/launcher); the open session's row from the lists
     // this tab has (a stand-in when it is in none)
-    newTarget: () => newTarget(), projectLabel: (p) => projectLabel(p), openPicker: (mode, o) => openPicker(mode, o), showProject: (pid) => showProject(pid),
+    newTarget: () => newTarget(), syncNewTarget: () => syncNewTarget(), fetchProjects: () => loadProjects(), projectLabel: (p) => projectLabel(p), openPicker: (mode, o) => openPicker(mode, o), showProject: (pid) => showProject(pid),
     focusComposer: () => { if (page !== "settings" && !mobile.matches) text.focus(); },
     currentRow: () => knownSessions().find((s) => s.id === current) || { id: current, title: $("title").textContent },
     noticeAction: () => noticeAction, dropWorktree: (id) => { delete sessionWorktrees[id]; }, showLogin: () => showLogin(),

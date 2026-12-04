@@ -8,7 +8,7 @@ import { overlay, provide } from "../../core/bridge.ts";
 import { entry, type LaunchBuilder, type MenuBuilder } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { close, closeRow, keepRow, open, openMenu } from "../../core/menus.ts";
+import { close, closeChooser, closeRow, keepRow, open, openMenu } from "../../core/menus.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import type { Row } from "./actions.ts";
 import { MenuHost } from "./MenuHost.tsx";
@@ -25,7 +25,8 @@ provide("menuClose", (refocus?: boolean) => close(!!refocus));
 provide("menuCloseRow", () => closeRow());
 provide("menuKeepRow", (id: string) => keepRow(id, () => L().knownSessions?.() ?? []));
 provide("exportSession", (s: Row) => exportSession(s));
-provide("menuState", () => openMenu()); // (window.__piayn.menu: the e2e reads the open menu's session and opener)
+provide("menuState", () => openMenu());
+provide("closeProjectMenu", (refocus?: boolean) => closeChooser(!!refocus)); // (app.js's closeProjectMenu: newSession, setDrawer's callers) // (window.__piayn.menu: the e2e reads the open menu's session and opener)
 
 if (legacy().on) {
   entry("sessionMenu", 20, (menu: MenuBuilder, s: Row) => menu.item({ act: "archive", icon: s.archived ? "archive-restore" : "archive", text: t(s.archived ? "menu.unarchive" : "menu.archive"), run: (x: Row) => run((a) => a.archive(x, !x.archived)) }));
@@ -39,5 +40,6 @@ if (legacy().on) {
   entry("sessionMenu", 150, (menu: MenuBuilder) => menu.item({ act: "delete", icon: "trash", label: "menu.delete", cls: "danger", run: (x: Row) => run((a) => a.removeSession(x)) }));
   entry("headMenu", 20, (menu: MenuBuilder) => menu.item({ act: "settings", icon: "settings", label: "project.openSettings", run: () => L().openSettings?.("projects") }));
   entry("launcher", 50, (b: LaunchBuilder) => { if (L().currentSession?.()) b.act(t("menu.export"), "download", () => { L().leaveSettings?.(); const r = L().currentRow?.(); if (r) exportSession(r); }, { keywords: "markdown" }); });
+  overlay("project-menu", () => closeChooser(false), { login: 80, "open:overlay": 20, "open:ctx-dialog": 30, "open:launcher": 20, "open:picker": 10 }); // (Stage 8.5i: the project chooser, ./ProjectMenu.tsx)
   overlay("session-menu", () => close(false), { login: 15, "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 });
 }

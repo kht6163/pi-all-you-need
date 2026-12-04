@@ -125,7 +125,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(seg).toContain('role="radiogroup"');
     // (its four radios - recent, projects, priority, archived - are React since Stage 8.5d: tests/web-sidebar.test.tsx)
     expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["priority", "priority.tab"], ["archived", "sidebar.archived"]];');
-    for (const id of ["new", "new-pick", "project-menu", "proj-chip", "proj-chip-name", "picker", "st-tab-projects", "st-projects"]) expect(html).toContain(`id="${id}"`);
+    for (const id of ["new", "new-pick", "proj-chip", "proj-chip-name", "picker", "st-tab-projects", "st-projects"]) expect(html).toContain(`id="${id}"`);
     expect(html.indexOf('id="proj-chip"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
     // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
@@ -138,7 +138,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
   test("app.js: colors as data-color (never an inline style), POST /api/sessions names the project, picker consumes its Esc", () => {
     expect(app).not.toMatch(/setAttribute\("style"/);
     expect(app).not.toMatch(/\.style\.(?:setProperty|cssText)/);
-    expect(app).toContain("n.dataset.color = projectColor(p)");
+    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('data-color={lib().projectColor(p)}'); // (Stage 8.5i: the chooser's squares)
     // newSession + ensureSession through postSession; the body names the project (newSessionBody adds worktree: true
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
     // cannot have one)
@@ -210,7 +210,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
   test("a 401 closes the project menu before the login form shows (the picker: tests/web-picker.test.tsx, Stage 8.5j)", () => {
     // (showLogin closes the "login" occasion's overlays before it shows the form, Stage 3.0s)
     expect(missingFrom(overlayNames(app, "login"), ["project-menu"])).toEqual([]);
-    expect(overlayRegs(app).find((r) => r.name === "project-menu")!.close).toBe("() => closeProjectMenu(false)");
+    // (Stage 8.5i: the chooser is web/features/menus/ProjectMenu.tsx, its overlay there: tests/web-menus.test.tsx)
     expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
     expect(app).not.toContain("pickerPopWait");
     expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/); // (the picker first: Stage 3.0s)
@@ -348,7 +348,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // (newOnce, its busy marks and newSession through it: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
     expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
     expect(LIST_TSX).toContain("busy={!!V().newBusy?.(pid)}");
-    expect(fnBody(app, "openProjectMenu")).toContain("busyMark(b, newPending.has(p.id));");
+    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('aria-busy={L().newBusy?.(p.id) ? "true" : undefined}'); // (Stage 8.5i: the chooser)
     expect(fnBody(app, "ensureSession")).toContain("return newOnce(pid, async () => {\n      const r = await postSession(pid), id = r.id;");
     // every POST of a new session goes through newOnce (postSession is called nowhere else)
     expect((app.match(/postSession\(/g) ?? []).length).toBe(2); // its shim and the one above

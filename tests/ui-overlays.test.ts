@@ -86,7 +86,7 @@ const TODAY: Record<string, string[]> = {
 const CLOSES: Record<string, string> = {
   drawer: "() => setDrawer(false)",
   "session-menu": "() => close(false)", // (Stage 8.5g: web/features/menus, the head menu with it)
-  "project-menu": "() => closeProjectMenu(false)",
+  "project-menu": "() => closeChooser(false)", // (Stage 8.5i: web/features/menus)
   "model-menu": "() => closeModelMenu(false)",
   "fork-menu": "() => closeForkMenu(false)",
   "ctx-dialog": "closeCtxDialog",
@@ -138,7 +138,6 @@ describe("app.js registrations", () => {
       ["showLogin", 'if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList();', "login"],
       ["showSettings", '    page = "settings";\n    App.closeOverlays("settings");\n    hideEscHint();', "settings"],
       ["openSettings", '{ backStack.whenIdle(() => openSettings(tab)); return; }\n  // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer\'s, the\n  // model menu\'s) becomes the settings entry instead of staying under it as a Back that shows nothing\n  App.closeOverlays("open:settings");\n  const st = history.state', "open:settings"],
-      ["openProjectMenu", '  if (!m.hidden) { closeProjectMenu(true); return; }\n  App.closeOverlays("open:menu");\n  const target = newTarget()', "open:menu"],
       ["openFind", '  if (!current || page === "settings") return;\n  App.closeOverlays("open:menu");\n  if (document.body.classList.contains("drawer-open")) setDrawer(false);', "open:menu"],
       ["openForkMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
       ["openResendMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
@@ -155,7 +154,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    for (const fn of ["openForkMenu", "openResendMenu", "confirmDanger", "openCtxDialog", "openSettings", "showSettings", "openProjectMenu", "openFind"]) {
+    for (const fn of ["openForkMenu", "openResendMenu", "confirmDanger", "openCtxDialog", "openSettings", "showSettings", "openFind"]) {
       const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
@@ -167,7 +166,6 @@ describe("app.js registrations", () => {
     next("setDrawer", "drawer");
     next("closeCtxDialog", "ctx-dialog");
     next("closeConfirm", "confirm");
-    next("closeProjectMenu", "project-menu");
     // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
     // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)
     expect(app).toContain(`closeModelMenu(false); }\n${line("model-menu")}`);

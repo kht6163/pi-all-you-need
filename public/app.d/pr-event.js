@@ -1,7 +1,7 @@
 "use strict";
 // ---- PR watch's transcript card (Stage 3.3j; the rest of PR watch is React since Stage 8.3g: web/features/pr-watch)
 // A watch's message to the agent is a folded card (item "pr-event"), drawn with the transcript (vanilla until wave
-// 8.6). openPrWatch: the incoming sheet's button (app.d/incoming.js) opens the dialog through the bridge.
+// 8.6). openPrWatch: the incoming sheet's button (web/features/incoming) opens the dialog through the bridge.
 const { prWatchUrl } = window.PiaynLib;
 /** The PR watch dialog for the open session (web/features/pr-watch). */
 function openPrWatch() { bridgeCall("openPrWatch"); }

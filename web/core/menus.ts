@@ -112,3 +112,27 @@ export function keepRow(id: string, known?: () => { id: string }[]): void {
   if (!btn) { close(false); return; }
   moveTo(btn, known?.().find((s) => s.id === id) ?? cur.arg);
 }
+
+// ---- (Stage 8.5i) the project chooser (the chevron next to "New session", #new-pick): every project (a click starts a
+// session there), "Own git worktree" and "Add project…". Its projects and the new-session target are read when it opens
+// (a fresher project list is asked for then, for the next opening). web/features/menus/ProjectMenu.tsx draws it;
+// web/features/ssh-warm follows its opening.
+export type Chooser = { projects: { id: string; [k: string]: unknown }[]; target: string | null; n: number };
+export const chooserStore = createStore<{ chooser: Chooser | null }>(() => ({ chooser: null }));
+const newPick = () => document.getElementById("new-pick");
+
+/** Opens the chooser (open: closes it, the focus back on the chevron); the "open:menu" overlays close first. */
+export function openChooser(projects: Chooser["projects"], target: string | null): void {
+  if (chooserStore.getState().chooser) { closeChooser(true); return; }
+  (legacy().closeOverlays as ((o: string) => void) | undefined)?.("open:menu");
+  now(() => chooserStore.setState({ chooser: { projects, target, n: ++opened } }));
+  expanded(newPick(), true);
+}
+/** Closes it (closed: nothing); `refocus`: the chevron gets the focus. */
+export function closeChooser(refocus = false): void {
+  if (!chooserStore.getState().chooser) return;
+  now(() => chooserStore.setState({ chooser: null }));
+  const b = newPick();
+  expanded(b, false);
+  if (refocus) b?.focus();
+}

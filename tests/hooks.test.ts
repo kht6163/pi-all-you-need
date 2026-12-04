@@ -90,7 +90,6 @@ describe("app.js registrations", () => {
     expect(missingFrom(hookFns(app, "relocalize"), [
       "syncLangPickers",
       // (syncSideView 20: the sidebar's view tabs follow the language themselves, web/features/sidebar, Stage 8.5d)
-      "() => closeProjectMenu(false)",
       "() => setStatus(statusKey, busy)",
       "hideEscHint",
       "() => { if (lastMe) applyMe(lastMe); }",
