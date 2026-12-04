@@ -14,7 +14,9 @@ import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onForget, onOpen } from "../../core/lifecycle.ts";
+import { contribute } from "../../core/slots.ts";
 import { PipButton, PipHost } from "./Host.tsx";
+import { AskPip, ToPip } from "./QuoteParts.tsx";
 import { pipPut } from "./storage.ts";
 import * as P from "./store.ts";
 
@@ -61,8 +63,8 @@ if (V().on) {
   overlay("pip", () => { void P.closePip(false); }, { login: 64, settings: 34, "open:settings": 44 });
   overlay("pip-model", () => P.A?.modelClose(false), { "open:overlay": 14, "open:menu": 14, "open:launcher": 34 }); // (closePip closes it too)
   overlay("pip-route", P.route, { hashchange: 24 }); // (not a layer: the route's guard)
-  hook("quoteOffer", 4, P.quoteOffer);
-  hook("quoteStrips", 13, P.stripsOffer);
+  contribute("quoteOffer", { order: 4, Component: AskPip, id: "pip" }); // (Stage 8.6j: slots of the composer's quotes, web/features/quote-reply)
+  contribute("quoteStrips", { order: 13, Component: ToPip, id: "pip" });
   hook("notAPage", 41, P.elsewhere);
   onOpen(34, P.notAPage);
   onForget(54, P.forget); // PiP deleted here (its attachments too)
@@ -77,7 +79,6 @@ if (V().on) {
   matchMedia("(max-width: 899px)").addEventListener("change", P.formChanged);
   // another tab changed PiP's quotes (or cleared the storage): read again (not opened yet: read at the first open)
   addEventListener("storage", (e) => { if (e.key === null || e.key === "piayn.pip.quotes") P.A?.quotesReread(); });
-  // Send to PiP beside the composer's quotes follows the switch and PiP's id
-  P.pipStore.subscribe((s, was) => { if (s.now.enabled !== was.now.enabled || s.now.id !== was.now.id) P.toPipSync(); });
+  // (Send to PiP beside the composer's quotes follows the switch and PiP's id: ./QuoteParts.tsx subscribes)
   P.watchMe();
 }

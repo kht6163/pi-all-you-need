@@ -15,7 +15,7 @@ import { uiSources } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
-const { act, waitFor, fireEvent } = W;
+const { act, waitFor, fireEvent, render } = W;
 const I18N = W.I18N;
 const T = (k: string, p?: Record<string, unknown>) => I18N.t(k, p);
 const L = (globalThis as any).PiaynLib;
@@ -26,7 +26,7 @@ const rec = {
   overlays: [] as [string, () => void, Record<string, number>][], aux: [] as [string, any][], commands: [] as [string, (arg: string) => any][],
   syncHash: 0, opened: [] as string[], closedAux: [] as string[], stack: [] as string[], stackClose: new Map<string, () => void>(), focused: [] as unknown[],
   occasions: [] as string[], drawer: [] as boolean[], enqueued: [] as [string, any][], resize: [] as (() => void)[], logDraws: [] as [Element, unknown, unknown][],
-  confirm: true, ctxDialog: null as any, qr: ["a", "b"] as string[], qrLetGo: 0, emitted: [] as unknown[][],
+  confirm: true, ctxDialog: null as any, emitted: [] as unknown[][],
 };
 const V: Record<string, any> = {
   on: (name: string, fn: (...a: any[]) => any, order: number) => rec.hooks.push([name, order, fn]),
@@ -58,8 +58,6 @@ const V: Record<string, any> = {
     return { li, x };
   },
   confirmDanger: async () => rec.confirm, openCtxDialog: (o: any) => { rec.ctxDialog = o; }, cxMax: { compact: 8000 },
-  qrStrips: (list: any[], o: any) => list.map((q) => { const n = document.createElement("div"); n.className = "qr-strip"; n.textContent = `${o.from(q)}|${o.text(q)}|${o.going}`; return n; }),
-  qrLetGo: () => { rec.qrLetGo++; }, qrGet: () => rec.qr, qrSet: (_sid: string, l: string[]) => { rec.qr = l; }, qrGoing: () => false,
   modelRows: [] as any[], favoritesState: [], meDefault: null, meSeq: 1, modelsLoading: null, loadModels: () => Promise.resolve(),
   onViewportResize: (f: () => void) => rec.resize.push(f), pickerOpen: () => false,
   // (Stage 8.4a) every answer's renderer: the rows themselves are web/ui/pip-rows.tsx (tests/web-peek.test.tsx)
@@ -86,6 +84,9 @@ Object.assign(loadedAt, { open: sessionStorage.getItem("piayn.pip.open"), geo: l
 const P = await import("../web/features/pip/store.ts");
 const A = await import("../web/features/pip/actions.ts");
 const G = await import("../web/features/pip/geo.ts");
+const Q = await import("../web/features/quote-reply/store.ts");
+const { pageStores } = await import("../web/core/stores.ts");
+const { list: slotParts } = await import("../web/core/slots.ts");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 
@@ -115,7 +116,10 @@ async function fresh(now: Partial<{ enabled: boolean; id: string | null; busy: b
   media(false);
   V.modelRows = [];
   V.meSeq = 1;
-  Object.assign(rec, { opened: [], closedAux: [], stack: [], occasions: [], drawer: [], enqueued: [], logDraws: [], focused: [], emitted: [], confirm: true, ctxDialog: null, qr: ["a", "b"], qrLetGo: 0 });
+  Object.assign(rec, { opened: [], closedAux: [], stack: [], occasions: [], drawer: [], enqueued: [], logDraws: [], focused: [], emitted: [], confirm: true, ctxDialog: null });
+  Q.resetQuotes();
+  Q.qrSet("12", ["a", "b"]); // (the composer's quotes: web/features/quote-reply since Stage 8.6j)
+  await act(async () => { pageStores().session.setState({ sid: "12" }); });
   await act(async () => { P.pipStore.setState({ now: { enabled: true, id: "17", busy: false, ...now }, quotes: [] }); });
 }
 /** Opens the panel (its lazy chunk drawn). */
@@ -132,7 +136,8 @@ function storeDriven() {
 
 describe("registrations and the load (index.ts)", () => {
   test("the hooks a vanilla host calls, the SSE handlers, the overlays' occasions, the aux kind, /pip: the orders as before; no relocalize", () => {
-    expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["quoteOffer 4", "quoteStrips 13", "notAPage 41", "sessionOpen 34", "sessionForget 54", "sessionForget 83", "launcher 46", "sessionMenu 56", "userCard 54"]);
+    expect(slotParts("quoteOffer").concat(slotParts("quoteStrips")).map((c) => `${c.id} ${c.order}`)).toEqual(["pip 4", "pip 13"]); // (Stage 8.6j: the composer's quotes' slots)
+    expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["notAPage 41", "sessionOpen 34", "sessionForget 54", "sessionForget 83", "launcher 46", "sessionMenu 56", "userCard 54"]);
     expect(rec.sse.map(([e, s, o]) => [e, s, o])).toEqual([["open", "both", 94], ["extensions", "both", 104], ["sessions", "both", 114]]);
     const ov = Object.fromEntries(rec.overlays.map(([n, , c]) => [n, c]));
     expect(ov).toEqual({ pip: { login: 64, settings: 34, "open:settings": 44 }, "pip-model": { "open:overlay": 14, "open:menu": 14, "open:launcher": 34 }, "pip-route": { hashchange: 24 } }); // (no hashchange for the panel: the window stays while sessions change)
@@ -355,7 +360,7 @@ describe("images for PiP (Stage 3.5f, D118) and the send", () => {
     answer = { images: { sent: 0, skipped: 0 } };
     const q1 = { sid: "12", title: "the build", text: "it failed" }, q2 = { sid: "13", title: "", text: "and this" };
     await act(async () => { A.quotesSet([q1, q2]); });
-    expect([...$("pip").querySelectorAll(".pip-quote .qr-strip")].map((n) => n.textContent)).toEqual([`${T("pip.quoteFrom", { id: "12", title: "the build" })}|it failed|false`, `${T("pip.quoteFrom", { id: "13", title: T("session.new") })}|and this|false`]);
+    expect([...$("pip").querySelectorAll(".pip-quote .qr-from, .pip-quote .qr-strip")].map((n) => [n.className, n.className === "qr-strip" ? `${n.querySelector(".qr-text")!.textContent}|${n.querySelector("button")!.disabled}` : n.textContent])).toEqual([["qr-from", T("pip.quoteFrom", { id: "12", title: "the build" })], ["qr-strip", "it failed|false"], ["qr-from", T("pip.quoteFrom", { id: "13", title: T("session.new") })], ["qr-strip", "and this|false"]]);
     await act(async () => { fireEvent.change($("pip-text"), { target: { value: "" } }); });
     const n = posts.length;
     expect([await A.send(), posts.length]).toEqual([false, n]);
@@ -682,41 +687,47 @@ describe("the vanilla hosts' parts (hooks)", () => {
     expect(m.children.length).toBe(0);
   });
 
-  test("Send to PiP beside Reply (quoteOffer 4): offered for a passage while PiP is on and the session is not PiP; it stacks the passage and opens PiP", async () => {
+  test("Send to PiP beside Reply (slot quoteOffer 4): offered for a passage while PiP is on and the session is not PiP; it stacks the passage and opens PiP", async () => {
     await fresh();
     api({});
-    const row = document.createElement("div");
-    hookFn("quoteOffer", 4)(row, "a passage");
-    const pill = row.querySelector(".qr-offer.pip-ask") as HTMLButtonElement;
+    const C = slotParts<{ args: unknown[] }>("quoteOffer")[0]!.Component;
+    const r = render(<div className="qr-offers"><C args={["a passage"]} /></div>);
+    const pill = r.container.querySelector(".qr-offer.pip-ask") as HTMLButtonElement;
     expect([pill.hidden, pill.textContent]).toEqual([false, T("pip.askQuote")]);
-    hookFn("quoteOffer", 4)(row, "");
-    expect([pill.hidden, row.querySelectorAll(".pip-ask").length]).toEqual([true, 1]);
-    hookFn("quoteOffer", 4)(row, "a passage");
-    await act(async () => { pill.click(); await new Promise((r) => setTimeout(r, 0)); });
+    r.rerender(<div className="qr-offers"><C args={[""]} /></div>);
+    expect([pill.hidden, r.container.querySelectorAll(".pip-ask").length]).toEqual([true, 1]);
+    r.rerender(<div className="qr-offers"><C args={["a passage"]} /></div>);
+    await act(async () => { Q.qr.setState({ sel: "a passage" }); pill.click(); await new Promise((r) => setTimeout(r, 0)); });
     await waitFor(() => expect($("pip").hidden).toBe(false));
-    expect([P.pipStore.getState().quotes, rec.qrLetGo, JSON.parse(localStorage.getItem("piayn.pip.quotes")!)]).toEqual([[{ sid: "12", title: "The build", text: "a passage" }], 1, [{ sid: "12", title: "The build", text: "a passage" }]]);
+    expect([P.pipStore.getState().quotes, Q.qr.getState().sel, JSON.parse(localStorage.getItem("piayn.pip.quotes")!)]).toEqual([[{ sid: "12", title: "The build", text: "a passage" }], "", [{ sid: "12", title: "The build", text: "a passage" }]]);
+    r.unmount();
     // a deleted session's quotes leave PiP's list (sessionForget 83)
     await act(async () => { hookFn("sessionForget", 83)("12"); await new Promise((r) => setTimeout(r, 0)); });
     expect(P.pipStore.getState().quotes).toEqual([]);
   });
 
-  test("the composer's strips' Send to PiP (quoteStrips 13): all of them after PiP's, or none past the limit (the line says so)", async () => {
+  test("the composer's strips' Send to PiP (slot quoteStrips 13): all of them after PiP's, or none past the limit (the line says so)", async () => {
     await fresh();
     api({});
-    const acts = document.createElement("div");
-    hookFn("quoteStrips", 13)(acts, "12", 2);
-    const b = acts.querySelector(".qr-act.pip-to-pip") as HTMLButtonElement;
-    expect([b.hidden, b.textContent, b.title]).toEqual([false, T("quote.toPip"), T("quote.toPipTitle")]);
-    hookFn("quoteStrips", 13)(acts, "17", 2);
+    const C = slotParts<{ args: unknown[] }>("quoteStrips")[0]!.Component;
+    const r = render(<div className="qr-acts"><C args={["12", 2, false]} /></div>);
+    const b = r.container.querySelector(".qr-act.pip-to-pip") as HTMLButtonElement;
+    expect([b.hidden, b.disabled, b.textContent, b.title]).toEqual([false, false, T("quote.toPip"), T("quote.toPipTitle")]);
+    r.rerender(<div className="qr-acts"><C args={["12", 2, true]} /></div>);
+    expect(b.disabled).toBe(true); // (a message on its way)
+    await act(async () => { pageStores().session.setState({ sid: "17" }); });
+    r.rerender(<div className="qr-acts"><C args={["17", 2, false]} /></div>);
     expect(b.hidden).toBe(true); // (PiP's own session)
-    hookFn("quoteStrips", 13)(acts, "12", 2);
+    await act(async () => { pageStores().session.setState({ sid: "12" }); });
+    r.rerender(<div className="qr-acts"><C args={["12", 2, false]} /></div>);
     await act(async () => { b.click(); await new Promise((r) => setTimeout(r, 0)); });
     await waitFor(() => expect($("pip").hidden).toBe(false));
-    expect([P.pipStore.getState().quotes, rec.qr]).toEqual([[{ sid: "12", title: "The build", text: "a" }, { sid: "12", title: "The build", text: "b" }], []]);
+    expect([P.pipStore.getState().quotes, Q.qrGet("12")]).toEqual([[{ sid: "12", title: "The build", text: "a" }, { sid: "12", title: "The build", text: "b" }], []]);
+    r.unmount();
     await act(async () => { A.quotesSet(Array.from({ length: 9 }, (_, i) => ({ sid: "1", title: "", text: `p${i}` }))); });
-    rec.qr = ["x", "y"];
+    Q.qrSet("12", ["x", "y"]);
     await act(async () => { A.quotesFromComposer(); });
-    expect([P.pipStore.getState().quotes!.length, rec.qr, err()![2]]).toEqual([9, ["x", "y"], T("quote.full", { n: L.QUOTES_MAX })]);
+    expect([P.pipStore.getState().quotes!.length, Q.qrGet("12"), err()![2]]).toEqual([9, ["x", "y"], T("quote.full", { n: L.QUOTES_MAX })]);
   });
 
   test("the launcher's entry (46) while on; a session's ⋯ (56): hidden while off, its #id into PiP's box, the focus there", async () => {

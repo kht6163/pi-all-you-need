@@ -137,7 +137,6 @@ export function onSwitch(ev: unknown): void {
   if (on === get().now.enabled) return;
   set({ now: { ...get().now, enabled: on } });
   if (!on) { void closePip(false); pipPut("session", OPEN, null); }
-  toPipSync();
 }
 /** `event: sessions`: PiP works / its last run's end, for the button's dot while the panel is closed. */
 export function onActivity(ev: { data: unknown }): void {
@@ -148,9 +147,6 @@ export function onActivity(ev: { data: unknown }): void {
   seeNow();
 }
 export const offerable = () => { const cur = V().currentSession?.() || ""; return get().now.enabled && !!cur && cur !== get().now.id ? cur : ""; };
-let toPip: HTMLButtonElement | null = null; // the composer strips' Send to PiP (hook quoteStrips), made on the first draw
-let ask: HTMLButtonElement | null = null; // the pill beside Reply (hook quoteOffer), made on the first offer
-let askText = "";
 /** A Lucide icon from the page's sprite (as app.js icon). */
 export function iconNode(name: string, cls?: string): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -162,43 +158,8 @@ export function iconNode(name: string, cls?: string): SVGSVGElement {
   return svg;
 }
 const span = (cls: string, text: string) => { const s = document.createElement("span"); if (cls) s.className = cls; s.textContent = text; return s; };
-/** The quoteOffer hook: the pill in the row (once), shown for a passage. */
-export function quoteOffer(row: Element, passage: unknown): void {
-  if (!ask) {
-    ask = document.createElement("button");
-    ask.className = "qr-offer pip-ask";
-    ask.type = "button";
-    ask.append(iconNode("message"), span("qr-offer-text", ""));
-    // pressing it must not take the selection away before the click reads it (as Reply)
-    ask.addEventListener("pointerdown", (e) => e.preventDefault());
-    ask.addEventListener("mousedown", (e) => e.preventDefault());
-    ask.onclick = () => { const p = askText; if (p && offerable()) void actions().then((a) => a.askQuote(p)); };
-  }
-  if (ask.parentNode !== row) row.append(ask);
-  ask.querySelector(".qr-offer-text")!.textContent = t("pip.askQuote");
-  askText = String(passage || "");
-  ask.hidden = !askText || !offerable();
-}
-/** The composer's strips' row (hook quoteStrips): Send to PiP, while PiP is on, the session is not PiP and it has quotes. */
-export function stripsOffer(row: Element, sid: string, count: number): void {
-  if (!toPip) {
-    toPip = document.createElement("button");
-    toPip.className = "qr-act pip-to-pip";
-    toPip.type = "button";
-    toPip.onclick = () => { if (offerable()) void actions().then((a) => a.quotesFromComposer()); };
-  }
-  if (toPip.parentNode !== row) row.append(toPip);
-  if (toPip.textContent !== t("quote.toPip")) toPip.textContent = t("quote.toPip");
-  toPip.title = t("quote.toPipTitle");
-  toPip.hidden = !count || !get().now.enabled || !sid || sid === get().now.id;
-  toPip.disabled = !!byId("form")?.hasAttribute("data-sending");
-}
-/** Send to PiP again when the switch or PiP's id changed: the open session's quotes as the composer keeps them. */
-export function toPipSync(): void {
-  if (!toPip) return;
-  const cur = offerable();
-  toPip.hidden = !cur || !(V().qrGet(cur) as unknown[]).length;
-}
+// (Stage 8.6j) the pill beside Reply and Send to PiP beside the composer's quotes: ./QuoteParts.tsx (slots
+// "quoteOffer" 4 and "quoteStrips" 13), drawn from this store
 
 // ---- PiP is never a page
 /** PiP's project id in its /state (src/pip.ts PIP_PROJECT; a project's own ids are p + 10 characters: never this). */
@@ -244,7 +205,6 @@ export function forget(id: unknown): void {
   remember(null);
   A?.attsClear();
   void closePip(false);
-  toPipSync();
 }
 /** A message PiP sent to a session: "via PiP" above its bubble (Stage 3.3h stores via: "pip"; the userCard hook). */
 export function userCard(n: Element, item: { via?: string }): void {
@@ -279,7 +239,7 @@ export function formChanged(): void {
 /** Test only: a fresh store and this module's state (actions.ts resetActions: its own). */
 export function resetPip(): void {
   pipStore.setState(pipInitial(), true);
-  syncSeq = 0; switchN = 0; toPip = null; ask = null; askText = "";
+  syncSeq = 0; switchN = 0;
   A?.resetActions();
 }
 /** The `me` store changed (applyMe: an /api/me answer): PiP's chip follows the default (Stage 7.9a; the panel shown: loaded). */

@@ -6,6 +6,7 @@
 import { api } from "../../core/api.ts";
 import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { qrGet, qrGoing, qrLetGo, qrSet } from "../quote-reply/store.ts";
 import * as geo from "./geo.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
 import { OPEN, offerable, pipStore, remember, seeNow, setErr, type PipState, type Quote } from "./store.ts";
@@ -464,20 +465,20 @@ export function askQuote(passage: string): void {
   if (!passage || !cur) return;
   const r = L().addQuote(quotes(), L().pipQuoteItem({ sid: cur, title: byId("title")?.textContent || "", text: passage }), L().pipQuoteKey);
   if (!r.why) quotesSet(r.list);
-  V().qrLetGo?.();
+  qrLetGo();
   void openPip({ focus: !coarse() });
   if (r.why === "full") setErr(() => t("quote.full", { n: L().QUOTES_MAX }), "info"); // (PiP's own line, its list in view)
 }
 /** Send to PiP from the composer's strips: the open session's quotes all after PiP's (none when they would pass QUOTES_MAX). */
 export function quotesFromComposer(): void {
   const sid = offerable();
-  if (!sid || V().qrGoing?.()) return;
+  if (!sid || qrGoing()) return;
   const title = byId("title")?.textContent || "";
-  const moving = (V().qrGet(sid) as string[]).map((text) => L().pipQuoteItem({ sid, title, text })).filter(Boolean);
+  const moving = qrGet(sid).map((text) => L().pipQuoteItem({ sid, title, text })).filter(Boolean);
   if (!moving.length) return;
   const now = quotes(), have = new Set(now.map(L().pipQuoteKey)), max = L().QUOTES_MAX;
   const fits = now.length + moving.filter((q: Quote) => !have.has(L().pipQuoteKey(q))).length <= max;
-  if (fits) { quotesSet([...now, ...moving]); V().qrSet(sid, []); }
+  if (fits) { quotesSet([...now, ...moving]); qrSet(sid, []); }
   void openPip({ focus: !coarse() });
   if (!fits) setErr(() => t("quote.full", { n: max }), "info"); // (none moved: PiP's line says why, its list in view)
 }

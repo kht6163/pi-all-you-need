@@ -62,7 +62,6 @@ window.PiaynBridge = (() => {
     get uploadMax() { return uploadMax; }, nextAttKey: () => ++attKey, retryable: (code) => RETRYABLE.has(code),
     enqueueUpload: (sid, a) => enqueueUpload(sid, a), attachmentChip: (a, o) => attachmentChip(a, o), attMeta: (a) => attMeta(a),
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
-    qrStrips: (list, o) => qrStrips(list, o), qrLetGo: () => qrLetGo(), qrGet: (sid) => qrGet(sid), qrSet: (sid, list) => qrSet(sid, list), qrGoing: () => qrGoing(),
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
     onViewportResize: (fn, keyboard) => onViewportResize(fn, keyboard), uuid: () => uuid(),
     // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
@@ -86,7 +85,7 @@ window.PiaynBridge = (() => {
     fillMarkdown: (n, text, sid) => fillMarkdown(n, text, sid), desktop: () => desktop(),
     // (Stage 8.4c) the subagents' cards, area and parent line: the session menu at a button (a rowless one), the open
     // session's row, a child's own title in the header, a team's Continue
-    openMenu: (s, btn, at) => openMenu(s, btn, at), teamResume: (b) => teamResume(b),
+    openMenu: (s, btn, at) => openMenu(s, btn, at), teamResume: (b) => bridgeCall("teamResume", b), // (web/features/teams since Stage 8.6j)
     // (Stage 8.5b, D422) web/core/menus.ts open: the project header's menu; web/core/host-slot.tsx: a hook's vanilla handlers
     openHeadMenu: (p, btn) => openHeadMenu(p, btn), handlers: (name) => App.handlers(name),
     setOwnTitle: (id, raw) => { LIST.setTitle(id, rawTitle(raw)); syncHeader(); },

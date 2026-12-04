@@ -1,10 +1,14 @@
-// Quote reply (Stage 4.1h, D196; lib.d/quote-reply.js, app.d/quote-reply.js): the quote lines a reply goes out with,
-// their split for the transcript, what a quote stops (commands), and the hooks the fragment takes. The selection, the
+// Quote reply (Stage 4.1h, D196; lib.d/quote-reply.js; the page's part: web/features/quote-reply since Stage 8.6j,
+// tests/web-quote-reply.test.tsx): the quote lines a reply goes out with, their split for the transcript, what a quote
+// stops (commands), and the composer's seams (app.js). The selection, the
 // strip and the send run in the browser: tests/e2e.d/quote-reply.ts.
 // Run: bun test tests/ui-quote-reply.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, hooks, loadLib } from "./helpers/source.ts";
-import { FakeEl, fakeDoc, MemStorage } from "./helpers/fakedom.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
+import { MemStorage } from "./helpers/fakedom.ts";
 
 const L = loadLib();
 
@@ -113,63 +117,20 @@ describe("quote lines (lib.d/quote-reply.js)", () => {
   });
 });
 
-describe("the fragment (app.d/quote-reply.js) and its seams", () => {
+describe("the composer's seams (app.js; the feature: web/features/quote-reply since Stage 8.6j, tests/web-quote-reply.test.tsx)", () => {
   const app = appSource();
-  test("the new hook composeText: send (the form's submit, before the body is made; x.sent after the server took it) and put (putInComposer)", () => {
+  test("the hook composeText: send (the form's submit, before the body is made; x.sent after the server took it) and put (putInComposer)", () => {
     expect(app).toContain('const cx = { phase: "send", sid: current, text: expandPastes(value, pastesOf(current)), sent: [] };');
     expect(app.indexOf('App.emit("composeText", cx);')).toBeLessThan(app.indexOf("const body = { text: full, whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };"));
     expect(app).toContain("for (const f of cx.sent) f(sid);");
     expect(fnBody(app, "putInComposer")).toContain('App.emit("composeText", x);');
-    expect(hooks(app, "composeText").filter((h) => h.fn === "qrCompose").map((h) => h.order)).toEqual([19]); // (others: Stage 6.8k wtPrepSend 13)
     // (Stage 5.0t) the quotes are in what is sent, so in the request id's fingerprint (4.9d, D248): a retry with them is one message
     expect(app).toContain("const full = cx.text;");
     expect(app).toContain('const fp = window.PiaynLib.sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);');
-    const comp = fnBody(app, "qrCompose");
-    expect(comp).toContain("x.text = withQuotes(sent, x.text);");
-    expect(comp).toContain("x.sent.push((sid) => qrSet(sid, quotesAfterSend(qrGet(sid), sent)));");
-    // the strips' x and "Remove all" follow the form's data-sending
-    expect(app).toContain('new MutationObserver(qrShow).observe($("form"), { attributes: true, attributeFilter: ["data-sending"] });');
-    expect(fnBody(app, "qrShow")).toContain("qrStrips(list, { going, "); // (Stage 5.6n: one strip builder, PiP's too)
-    expect(fnBody(app, "qrStrips")).toContain("x.disabled = !!o.going;");
-    expect(fnBody(app, "qrShow")).toContain("qrUi.clear.disabled = going;");
-    expect(hooks(app, "sessionForget").find((h) => h.fn.includes("qrQuotes.delete(id); writeQuotes(store(), id, []);"))?.order).toBe(69);
   });
-  test("a command with a quote waiting is not sent (before the shell's 60); the transcript's quote block is textContent only", () => {
-    const sub = hooks(app, "submit").map((h) => [h.order, h.fn]);
-    expect(sub.findIndex((x) => x[1] === "qrSubmit")).toBeLessThan(sub.findIndex((x) => x[1] === "submitShell"));
-    expect(hooks(app, "userCard").find((h) => h.fn === "qrUserCard")?.order).toBe(19);
-    const card = fnBody(app, "qrUserCard");
-    expect(card).toContain('b.replaceChildren(...parts.passages.map((p) => el("div", "qr-quote", p)));'); // (Stage 5.0t: one block each)
-    expect(card).not.toMatch(/innerHTML|fillMarkdown|insertAdjacentHTML/);
-    expect(fnBody(app, "qrSelected")).toContain('closest(".msg-assistant")');
-    expect(fnBody(app, "qrSelected")).toContain("range.endOffset === 0 && range.endContainer !== range.startContainer ? range.commonAncestorContainer : range.endContainer");
-  });
-  test("no px placement (CSP): the pill sits in the composer; touch 44 px", () => {
-    const frag = fnBody(app, "qrMake") + fnBody(app, "qrShow") + fnBody(app, "qrLook");
-    expect(frag).not.toContain(".style");
-    expect(fnBody(app, "qrMake")).toContain('$("form").insertBefore(box, $("attachments"));');
+  test("touch 44 px; no px placement (CSP: the pill sits in the composer)", () => {
     expect(cssSource()).toContain("@media (hover: none), (pointer: coarse){ .qr-offer{ min-height:44px; padding:6px 16px; } .qr-remove{ width:44px; height:44px; } .qr-clear{ min-height:44px; padding:6px 12px; } }");
-  });
-  // (Stage 5.6n, D296) the strips of both places from one builder; the new hook quoteStrips (PiP's Send to PiP); another
-  // tab's change taken; PiP's list: moved in at load, a deleted session's quotes go, the composer's moved over all or none
-  test("(5.6n) qrStrips: a strip per quote, \"#12 \u201ctitle\u201d\" over each run of one session's, x off while going; the hook quoteStrips and its handler", () => {
-    const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-    const removed: string[] = [];
-    const qrStrips = new Function("el", "icon", "t", `${fnBody(app, "qrStrips")}\n}\nreturn qrStrips;`)(el, (n: string) => el("svg", `i ${n}`), (k: string, p?: any) => (p ? `${k}:${JSON.stringify(p)}` : k));
-    const list = [{ sid: "12", text: "a" }, { sid: "12", text: "b" }, { sid: "7", text: "c" }];
-    const nodes: FakeEl[] = qrStrips(list, { going: true, text: (q: any) => q.text, from: (q: any) => `#${q.sid}`, remove: (q: any) => removed.push(q.text) });
-    expect(nodes.map((n) => [n.className, n.className === "qr-strip" ? n.childNodes[1]!.textContent : n.textContent])).toEqual([["qr-from", "#12"], ["qr-strip", "a"], ["qr-strip", "b"], ["qr-from", "#7"], ["qr-strip", "c"]]);
-    const xs = nodes.filter((n) => n.className === "qr-strip").map((n) => n.childNodes[2] as FakeEl);
-    expect(xs.map((x) => [x.disabled, x.attrs["aria-label"]])).toEqual([[true, 'quote.removeN:{"n":1}'], [true, 'quote.removeN:{"n":2}'], [true, 'quote.removeN:{"n":3}']]);
-    xs[1]!.onclick();
-    expect(removed).toEqual(["b"]);
-    // the composer's: strings, no heads
-    expect(qrStrips(["x", "y"], { going: false, remove: () => {} }).map((n: FakeEl) => n.className)).toEqual(["qr-strip", "qr-strip"]);
-    // the hook: emitted by qrShow with the strips' row, the session and its count (PiP's handler at 13: React since
-    // Stage 8.3a, tests/web-pip.test.tsx)
-    expect(fnBody(app, "qrShow")).toContain('App.emit("quoteStrips", qrUi.acts, current, list.length);');
-    // another tab's change: the session's quotes read again
-    expect(fnBody(app, "qrStorage")).toContain('else if (e.key.startsWith("piayn.quotes.")) qrQuotes.delete(e.key.slice("piayn.quotes.".length));');
-    expect(app).toContain('addEventListener("storage", qrStorage);');
+    const src = ["index.ts", "QuoteBox.tsx", "store.ts"].map((f) => readFileSync(join(ROOT, "web/features/quote-reply", f), "utf8")).join("\n");
+    expect(src).not.toMatch(/\.style\b|style=|innerHTML|insertAdjacentHTML/);
   });
 });

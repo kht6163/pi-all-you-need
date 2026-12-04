@@ -1,0 +1,174 @@
+// Teams as React (Stage 8.6j; was app.d/teams.js, Stage 3.3g, D97; 3.4w, D113; 5.0h, D266; 5.8t, D319):
+// web/features/teams in happy-dom on the vanilla hub's own registry (lib hookRegistry), a stand-in page (#notice) and
+// fake vanilla helpers (api, notice, fillMarkdown, knownSessions, refreshSessions). Moved here from
+// tests/ui-teams.test.ts's fake-DOM runs of app.d/teams.js: the team message card (from a link to the sender / the
+// lead, to, the note badge, the time, Original pressed: the whole text as the model got it, the Markdown in this
+// session, the cut note), Continue (POST the resume, the notice; its button off meanwhile) and the paused bar above the
+// notice, the open session's unlisted members bringing the list again once, the sidebar's marks (a member's row with
+// its lead's title or #id, a lead's with its listed members, counted again only when a list is replaced, the row
+// link's tooltip) and a lead's delete lines (GET /team: who goes, who stays; the open session's state decides for it).
+// Chrome: tests/e2e.d/teams.ts.
+// Run: bun test tests/web-teams.test.tsx
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, fireEvent, render } = W;
+const g = globalThis as any;
+const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+
+document.body.innerHTML = `<div id="app"><p id="notice" class="notice" hidden></p></div>`;
+const page = { log: [] as string[], posts: [] as string[], answers: {} as Record<string, unknown>, rows: [] as any[], md: [] as [string, unknown][] };
+const App = g.PiaynLib.hookRegistry(["state", "deleteConfirm", "sessionRow"]);
+g.PiaynBridge = {
+  ready: Promise.resolve(), resolve() {},
+  legacy: {
+    on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
+    api: async (path: string, init?: RequestInit) => {
+      if (init && init.method === "POST") page.posts.push(`${path} ${init.body}`); else page.log.push(`GET ${path}`);
+      const a = page.answers[path];
+      if (a instanceof Error) throw a;
+      return a;
+    },
+    notice: (m: string | (() => string), kind?: string) => page.log.push(`notice ${kind} ${typeof m === "function" ? m() : m}`),
+    fillMarkdown: (n: Element, text: string, sid: unknown) => { page.md.push([text, sid]); n.textContent = text; },
+    knownSessions: () => page.rows,
+    refreshSessions: async () => { page.log.push("refresh"); },
+    fullTime: () => "full", msgTime: () => "8:05",
+  },
+};
+afterAll(() => { delete g.PiaynBridge; });
+
+const { pageStores } = await import("../web/core/stores.ts");
+await act(async () => { await import("../web/features/teams/index.ts"); });
+const { itemViewOf } = await import("../web/core/item-views.ts");
+const { list: slotParts } = await import("../web/core/slots.ts");
+const M = await import("../web/features/teams/marks.tsx");
+const provided = (await import("../web/core/bridge.ts")).install().provided as Record<string, (...a: any[]) => any>;
+const bar = document.getElementById("tm-bar")!;
+const LEAD_STATE = (paused: boolean) => ({ items: [], team: { role: "lead", members: [{ name: "rev", id: "5", status: "working" }, { name: "new", id: "9", status: "idle" }, { name: "gone", id: "10", status: "deleted" }], relay: { sent: 20, max: 20, paused } } });
+
+beforeEach(async () => {
+  page.log = []; page.posts = []; page.answers = {}; page.rows = []; page.md = [];
+  M.resetMarks();
+  await act(() => { pageStores().session.setState({ sid: "4", state: null }); pageStores().list.setState({ sessions: [], archived: [], projLists: {} }); });
+});
+
+/** A team message's row as the log draws it (the view's row class, then the view in the row node). */
+function card(item: Record<string, unknown>) {
+  const v = itemViewOf("team-message")!;
+  const n = document.createElement(v.tag);
+  v.row?.(n, item);
+  document.body.append(n); // (in the page: the toggle keeps the focus)
+  const r = render(<v.Component item={item} host={n} sid="9" />, { container: n });
+  return { n, r };
+}
+
+describe("the team message", () => {
+  test("from (a link to the sender) -> to the lead, its time, Original, the message as Markdown in this session, the cut note", async () => {
+    const item = { type: "team-message", from: "rev", fromId: "16", to: "lead", text: "**done**", lead: "Team member \"rev\" (session 16) finished its run.", clipped: true, at: 1 };
+    const { n } = card(item);
+    expect([n.className, n.dataset.from]).toEqual(["tm-msg", "team"]);
+    const a = n.querySelector<HTMLAnchorElement>(".tm-head > a.tm-from")!;
+    expect([a.textContent, a.getAttribute("href"), a.title, n.querySelector(".tm-to")!.textContent, !!n.querySelector(".tm-head time.msg-time")]).toEqual([tt("team.from", { name: "rev" }), "#16", tt("team.openTitle"), tt("team.to", { name: tt("team.lead") }), true]);
+    const raw = n.querySelector<HTMLButtonElement>(".sa-raw")!;
+    expect([raw.getAttribute("aria-pressed"), raw.className, n.querySelector(".md.tm-body")!.textContent, page.md, n.querySelector(".tm-cut")!.textContent]).toEqual(["false", "chip-btn sa-raw", "**done**", [["**done**", "9"]], tt("team.cut")]);
+    // pressed: the whole text as the target's model got it (the lines around the fence too), no Markdown; again: back
+    raw.focus();
+    await act(() => { fireEvent.click(raw); });
+    expect([raw.getAttribute("aria-pressed"), n.querySelector("pre.term.tm-raw-text")!.textContent, n.querySelector(".tm-body"), document.activeElement === raw]).toEqual(["true", 'Team member "rev" (session 16) finished its run.\n<team-message>\n**done**\n</team-message>', null, true]);
+    await act(() => { fireEvent.click(raw); });
+    expect([raw.getAttribute("aria-pressed"), n.querySelector(".tm-body")!.textContent]).toEqual(["false", "**done**"]);
+  });
+
+  test("from the lead (no link), to a member; the end of a member's run as a note badge (D266), another note none", () => {
+    const l = card({ type: "team-message", from: "lead", fromId: "", to: "rev", text: "go" }).n;
+    expect([l.querySelector("span.tm-from")!.textContent, l.querySelector(".tm-to")!.textContent, l.querySelector("a")]).toEqual([tt("team.fromLead"), tt("team.to", { name: "rev" }), null]);
+    const a = card({ type: "team-message", from: "rev", fromId: "16", to: "lead", note: "failed", text: "why" }).n.querySelector<HTMLElement>(".tm-note")!;
+    expect([a.textContent, a.dataset.note, a.title]).toEqual([tt("team.note.failed"), "failed", tt("team.noteTitle")]);
+    expect(card({ type: "team-message", from: "rev", to: "lead", note: "<b>", text: "y" }).n.querySelector(".tm-note")).toBe(null);
+  });
+});
+
+describe("the paused bar, Continue, the members listed", () => {
+  test("#tm-bar before #notice while the open session's team is paused: its text and Continue, which posts the resume", async () => {
+    expect([bar.nextElementSibling!.id, bar.className, bar.getAttribute("role"), bar.hidden]).toEqual(["notice", "tm-bar", "status", true]);
+    await act(() => { pageStores().session.setState({ state: LEAD_STATE(true) }); });
+    expect([bar.hidden, bar.querySelector(".tm-bar-text")!.textContent, bar.querySelector("svg use")!.getAttribute("href")]).toEqual([false, tt("team.paused", { max: 20 }), "#i-users"]);
+    const b = bar.querySelector<HTMLButtonElement>("button.btn.btn-outline.btn-sm.tm-resume.tm-resume-bar")!;
+    expect([b.textContent, b.title]).toEqual([tt("team.resume"), tt("team.resumeTitle")]);
+    page.answers["/api/sessions/4/team"] = {};
+    await act(async () => { fireEvent.click(b); await new Promise((r) => setTimeout(r, 0)); });
+    expect([page.posts, page.log, b.disabled]).toEqual([['/api/sessions/4/team {"action":"resume"}'], [`notice info ${tt("team.resumed")}`], false]);
+    // a failure: its line; another session: no bar
+    page.answers["/api/sessions/4/team"] = Object.assign(new Error("x"), { code: "boom" });
+    page.log = [];
+    await act(async () => { await provided.teamResume!(null); });
+    expect(page.log[0]!.startsWith("notice error ")).toBe(true);
+    await act(() => { pageStores().session.setState({ sid: "8", state: null }); });
+    expect(bar.hidden).toBe(true);
+  });
+
+  test("state 192: members of the open session's team that no list holds bring the list again, once per id", () => {
+    page.rows = [{ id: "5" }];
+    App.emit("state", LEAD_STATE(false));
+    App.emit("state", LEAD_STATE(false));
+    expect(page.log).toEqual(["refresh"]);
+  });
+});
+
+describe("the sidebar's marks and a lead's delete lines", () => {
+  const LEAD = { id: "40", title: "Lead work" };
+  const MEMBER = { id: "50", title: "rev", link: { kind: "team", sessionId: "40", name: "rev" } };
+  const MEMBER2 = { id: "60", title: "fix", link: { kind: "team", sessionId: "40", name: "fix" } };
+  const ORPHAN = { id: "70", title: "old", link: { kind: "team", sessionId: "99", name: "old" } };
+  const PLAIN = { id: "80", title: "Plain" };
+  const lists = async (sessions: any[], archived: any[], projLists: Record<string, any> = {}) => {
+    page.rows = [...sessions, ...archived, ...Object.values(projLists).flatMap((e: any) => e.rows)];
+    await act(() => { pageStores().list.setState({ sessions, archived, projLists } as never); });
+  };
+  /** A row's link with the slot's part in it: what the mark adds and the link's tooltip after. */
+  const mark = (s: any) => {
+    const C = slotParts<{ args: unknown[] }>("sessionRow").find((c) => c.id === "team")!.Component;
+    const r = render(<a className="session" title="T"><span className="s-line"><C args={[s]} /></span></a>);
+    const out = { svg: r.container.querySelector("svg")?.getAttribute("class") ?? null, title: r.container.querySelector("a")!.title };
+    r.unmount();
+    return out;
+  };
+
+  test("sessionRow 12: a member's row (its lead's title, or #id when unlisted), a lead's (its listed members, each once), none on another row", async () => {
+    expect(slotParts("sessionRow").find((c) => c.id === "team")!.order).toBe(12);
+    await lists([LEAD, MEMBER, ORPHAN, PLAIN], [MEMBER2], { p: { rows: [MEMBER] } });
+    expect(mark(MEMBER)).toEqual({ svg: "i s-team", title: `T · ${tt("team.rowMember", { name: "rev", lead: "Lead work" })}` });
+    expect(mark(ORPHAN).title).toBe(`T · ${tt("team.rowMember", { name: "old", lead: "#99" })}`);
+    expect(mark(LEAD)).toEqual({ svg: "i s-team lead", title: `T · ${tt("team.rowLead", { count: 2 })}` });
+    expect(mark(PLAIN)).toEqual({ svg: null, title: "T" });
+    // counted once for the same lists, again when a list is replaced; a lead renamed in place shows on its members
+    const ix = M.teamIndex();
+    expect(M.teamIndex()).toBe(ix);
+    await lists([LEAD, MEMBER, ORPHAN, PLAIN], [], { p: { rows: [MEMBER] } });
+    expect(mark(LEAD).title).toBe(`T · ${tt("team.rowLead", { count: 1 })}`);
+    page.rows[0] = { ...LEAD, title: "Renamed lead" };
+    expect(mark(MEMBER).title).toBe(`T · ${tt("team.rowMember", { name: "rev", lead: "Renamed lead" })}`);
+  });
+
+  test("deleteConfirm 12: a lead (by the open session's state, else by a listed member) fetches GET /team once: who goes, who stays; others fetch nothing", async () => {
+    await lists([LEAD, MEMBER, PLAIN], []);
+    const ask = async (s: any) => { const added: any[] = []; App.emit("deleteConfirm", s, (p: any) => added.push(p)); return Promise.all(added.map((p) => Promise.resolve(p).then((fn) => (typeof fn === "function" ? fn() : fn), () => "rejected"))); };
+    page.answers["/api/sessions/40/team"] = { role: "lead", members: [{ name: "a", id: "5", inWorktree: true }, { name: "b", id: "6", inWorktree: true }, { name: "c", id: "7", inWorktree: false }, { bad: 1 }] };
+    expect(await ask(LEAD)).toEqual([["cf-warn", tt("team.deleteMembers", { count: 2, names: "a, b" })], ["cf-note", tt("team.deleteOthers", { count: 1, names: "c" })]]);
+    expect(page.log).toEqual(["GET /api/sessions/40/team"]);
+    page.answers["/api/sessions/40/team"] = new Error("down");
+    expect(await ask(LEAD)).toEqual(["rejected", "rejected"]);
+    page.log = [];
+    expect([await ask(PLAIN), await ask(MEMBER), page.log]).toEqual([[], [], []]);
+    // the open session's state decides for it
+    const lead = (status: string) => ({ team: { role: "lead", members: [{ name: "a", id: "5", status }], relay: { sent: 0, max: 20 } } });
+    await act(() => { pageStores().session.setState({ sid: "80", state: lead("idle") }); });
+    expect(M.maybeLead(PLAIN)).toBe(true);
+    await act(() => { pageStores().session.setState({ sid: "40", state: lead("deleted") }); });
+    expect(M.maybeLead(LEAD)).toBe(false);
+    await act(() => { pageStores().session.setState({ sid: "40", state: null }); });
+    expect(M.maybeLead(LEAD)).toBe(true); // (no state yet: the list)
+  });
+});

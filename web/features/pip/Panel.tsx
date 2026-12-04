@@ -2,8 +2,8 @@
 // chunk, fetched the first time the panel opens (Host.tsx), drawn hidden after it closed. Inside #app (a modal's
 // #app.inert covers it), its scrim beside it for the sheet form. Its log draws lib.d pipRows' rows by key
 // (web/ui/pip-rows.tsx, Stage 8.4a: the rows the session preview shares; answers through fillMarkdown, which streams in
-// place). The images' chips (app.d/attachments.js attachmentChip, the composer's) and the quotes' strips
-// (app.d/quote-reply.js qrStrips) are DOM islands too. The line under the log is written by an effect: a step may hide
+// place). The images' chips (app.d/attachments.js attachmentChip, the composer's) are DOM islands; the quotes' strips
+// are web/features/quote-reply's QuoteStrips (Stage 8.6j). The line under the log is written by an effect: a step may hide
 // it by hand, and the next line must show again even when it says the same. Esc closes it (never the main view's
 // Esc-Esc stop), or only its model menu while that shows, or only calls off a drag of the window; drops and pastes
 // inside it stay in it; the sheet keeps Tab inside it.
@@ -13,6 +13,7 @@ import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { PipRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
+import { QuoteStrips } from "../quote-reply/QuoteBox.tsx";
 import * as A from "./actions.ts";
 import * as geo from "./geo.ts";
 import { ModelChip, ModelMenu } from "./ModelMenu.tsx";
@@ -69,16 +70,11 @@ function ErrLine() {
 /** PiP's quotes over its box ("#12 “title”" over each session's run, each ✕, Remove all; off while sending). */
 function Quotes() {
   const t = useT();
-  const ref = useRef<HTMLDivElement>(null);
   const list = useStore(pipStore, (s) => s.quotes) ?? NO_QUOTES;
   const sending = useStore(pipStore, (s) => s.sending);
-  const locale = useLocale();
-  useLayoutEffect(() => {
-    ref.current!.replaceChildren(...V().qrStrips(list, { going: sending, text: (q: Quote) => q.text, from: (q: Quote) => t("pip.quoteFrom", { id: q.sid, title: q.title || t("session.new") }), remove: A.quoteRemove }));
-  }, [list, sending, locale]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="pip-quote" role="group" aria-label={t("quote.label")} hidden={!list.length}>
-      <div className="pip-quotes" ref={ref} />
+      <div className="pip-quotes"><QuoteStrips list={list} going={sending} text={(q: Quote) => q.text} from={(q: Quote) => t("pip.quoteFrom", { id: q.sid, title: q.title || t("session.new") })} remove={A.quoteRemove} /></div>
       <button type="button" className="qr-clear pip-quote-clear" hidden={list.length < 2} disabled={sending} onClick={() => A.quoteRemove(null)}>{t("quote.clearAll")}</button>
     </div>
   );
