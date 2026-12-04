@@ -126,6 +126,9 @@ describe("app.js registrations", () => {
     // (Stage 8.5h) the launcher opens from React too: web/features/launcher/store.ts
     expect(readFileSync(join(ROOT, "web", "features", "launcher", "store.ts"), "utf8")).toContain('L().closeOverlays?.("open:launcher");');
     called.add("open:launcher");
+    // (Stage 8.6i) find opens from React too (the project chooser since 8.5i): web/features/find/logic.ts
+    expect(readFileSync(join(ROOT, "web", "features", "find", "logic.ts"), "utf8")).toContain('L().closeOverlays?.("open:menu");');
+    called.add("open:menu");
     const named = new Set(overlayRegs(app).flatMap((r) => Object.keys(r.closeOn)));
     expect([...named].filter((o) => !called.has(o))).toEqual([]);
     expect([...called].filter((o) => !named.has(o))).toEqual([]);
@@ -138,9 +141,8 @@ describe("app.js registrations", () => {
       ["showLogin", 'if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList();', "login"],
       ["showSettings", '    page = "settings";\n    App.closeOverlays("settings");\n    hideEscHint();', "settings"],
       ["openSettings", '{ backStack.whenIdle(() => openSettings(tab)); return; }\n  // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer\'s, the\n  // model menu\'s) becomes the settings entry instead of staying under it as a Back that shows nothing\n  App.closeOverlays("open:settings");\n  const st = history.state', "open:settings"],
-      ["openFind", '  if (!current || page === "settings") return;\n  App.closeOverlays("open:menu");\n  if (document.body.classList.contains("drawer-open")) setDrawer(false);', "open:menu"],
-      ["openForkMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
-      ["openResendMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
+      // (openFind "open:menu", openForkMenu / openResendMenu "open:overlay": web/features/find and fork since Stage 8.6i,
+      // tests/web-find.test.tsx, tests/web-fork.test.tsx)
       ["confirmDanger", '  closeConfirm(false);\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
       ["openCtxDialog", '  closeCtxDialog();\n  App.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement;', "open:ctx-dialog"],
       // (openKeys / openLauncher: web/features/launcher/store.ts since Stage 8.5h, tests/web-launcher.test.tsx)
@@ -154,7 +156,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    for (const fn of ["openForkMenu", "openResendMenu", "confirmDanger", "openCtxDialog", "openSettings", "showSettings", "openFind"]) {
+    for (const fn of ["confirmDanger", "openCtxDialog", "openSettings", "showSettings"]) {
       const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
@@ -169,8 +171,7 @@ describe("app.js registrations", () => {
     // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
     // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)
     expect(app).toContain(`closeModelMenu(false); }\n${line("model-menu")}`);
-    const lines = app.split("\n"), outside = lines.findIndex((l) => l.startsWith("function forkMenuOutside(e) {"));
-    expect([lines[outside]!.endsWith("closeForkMenu(false); }"), lines[outside + 1]]).toEqual([true, line("fork-menu")]);
+    // (the fork menu's: web/features/fork/ForkMenu.tsx since Stage 8.6i, its overlay in web/features/fork/index.ts)
     const names = regs.map((r) => r.name);
     expect(Object.keys(CLOSES).filter((n) => !names.includes(n))).toEqual([]); // (a feature's new overlay is free: no exact list)
   });

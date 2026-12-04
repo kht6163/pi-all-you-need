@@ -154,10 +154,8 @@
   <div class="scrim" id="scrim"></div>
   <!-- (#session-menu, the rows' and cards' ⋯ menu: drawn in #app by web/features/menus, Stage 8.5g; outside the sidebar,
        Stage 3.3e: a closed phone drawer or a collapsed sidebar would hide it) -->
-  <!-- an answer's Fork button opens it (Stage 2.3e): the "Own git worktree" option and "Fork from here"; app.js fills it.
-       A message's Resend and a note's Retry open it too (Stage 2.3f). Outside the sidebar (Stage 3.3o, as #session-menu
-       in 3.3e): it opens from the main column, and a closed phone drawer (off-screen, inert) or a collapsed sidebar hid it -->
-  <div id="fork-menu" class="menu fork-menu" role="menu" data-i18n-aria-label="fork.menu" hidden></div>
+  <!-- (#fork-menu, an answer's Fork and a message's Resend / Retry: drawn in #app by web/features/fork, Stage 8.6i;
+       outside the sidebar, Stage 3.3o) -->
 
   <main class="main">
     <header class="topbar">
@@ -185,18 +183,9 @@
       <button id="new-top" class="icon-btn only-mobile" data-i18n-aria-label="session.new" data-i18n-title="session.new"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
     <!-- find in session (Stage 2.5i): Ctrl+F / ⌘F or the session ⋯ menu; the server searches the whole history
-         (GET /api/sessions/:id/search), the arrows go to older / newer matches (loading earlier history when needed) -->
-    <div id="find" class="find-bar view-chat" role="search" hidden>
-      <div class="find-row">
-        <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="find-q" class="find-q" type="search" enterkeyhint="search" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-aria-label="find.label" data-i18n-placeholder="find.placeholder">
-        <span id="find-count" class="find-count" role="status" aria-live="polite"></span>
-        <button id="find-prev" class="icon-btn" type="button" data-i18n-aria-label="find.prev" data-i18n-title="find.prev" disabled><svg class="i"><use href="#i-arrow-up"/></svg></button>
-        <button id="find-next" class="icon-btn" type="button" data-i18n-aria-label="find.next" data-i18n-title="find.next" disabled><svg class="i"><use href="#i-arrow-down"/></svg></button>
-        <button id="find-close" class="icon-btn" type="button" data-i18n-aria-label="find.close" data-i18n-title="find.close"><svg class="i"><use href="#i-x"/></svg></button>
-      </div>
-      <div id="find-snip" class="find-snip" hidden></div>
-    </div>
+         (GET /api/sessions/:id/search), the arrows go to older / newer matches (loading earlier history when needed).
+         Its row and snippet are drawn by web/features/find (Stage 8.6i) -->
+    <div id="find" class="find-bar view-chat" role="search" hidden></div>
     <section id="log" class="log view-chat"><div id="forked" class="col forked" hidden></div><div id="earlier" class="col earlier" hidden><button id="earlier-btn" class="earlier-btn" type="button"><svg class="i"><use href="#i-arrow-up"/></svg><span></span></button><div id="hist" class="hist"></div></div><div id="col" class="col"></div></section>
     <section class="empty view-empty">
       <div class="empty-inner">

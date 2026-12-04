@@ -61,15 +61,13 @@ describe("menu helpers (Stage 5.5t)", () => {
 });
 
 test("the four menus use them, and no copy of the ring, the place or the item is left (Stage 5.5t)", () => {
-  for (const [menu, items, close] of [["fork-menu", "forkMenuItems", "closeForkMenu"]]) {
-    expect(app).toContain(`$("${menu}").addEventListener("keydown", (e) => menuKeys(e, ${items}(), ${close}));`);
-  }
   // (Stage 8.5i) the project chooser is React (web/features/menus/ProjectMenu.tsx): the same lent menuKeys / placeUnder
   expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('L().placeUnder?.(box, r, "left", w, h);');
   // (Stage 8.5g) the session and project header menus are React (web/features/menus/MenuHost.tsx): the same helpers, lent
   expect(publicSource("app.d/bridge.js")).toContain("menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),");
-  expect(fnBody(app, "placeForkMenu")).toContain('placeUnder(m, btn.getBoundingClientRect(), "left");');
-  for (const f of ["openForkMenu", "openResendMenu"]) expect([f, fnBody(app, f).includes('const wt = worktreeItem(forkWorktree, "fork.worktree", "fork.worktreeHint");')]).toEqual([f, true]);
+  // (Stage 8.6i) the fork menu is React (web/features/fork/ForkMenu.tsx): the lent helpers too, its option in JSX
+  const fork = readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8");
+  for (const x of ['L().menuKeys?.(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus))', 'L().placeUnder?.(box, btn.getBoundingClientRect(), "left")', 'className="wt-opt" role="menuitemcheckbox"']) expect([x, fork.includes(x)]).toEqual([x, true]);
   const code = uiSources().filter((f) => f.name.endsWith(".js")).map((f) => f.src).join("\n");
   const count = (s: string) => code.split(s).length - 1;
   expect([count("items[(n + items.length) % items.length].focus()"), count("Math.max(8, r.top - h - 4)"), count('el("button", "wt-opt")')]).toEqual([1, 1, 1]);

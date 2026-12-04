@@ -226,7 +226,7 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
     expect(app).toContain("if (favLast) favoritesState = mergeFavorites(favLast.list, favDone);");
     expect(app).not.toContain("favPending === 1");
     expect(html).toContain('<symbol id="i-star"');
-    expect(app).toContain("const rows = [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list
+    expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain("return [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list (React since Stage 8.6i)
     for (const f of I18N_LOCALES) {
       const src = publicSource(`i18n/${f}.js`);
       for (const k of ["model.favorites", "model.star", "model.unstar", "model.favorite_failed", "err.bad_favorites"]) expect([f, k, src.includes(`"${k}":`)]).toEqual([f, k, true]);

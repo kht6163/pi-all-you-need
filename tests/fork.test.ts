@@ -294,11 +294,8 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
 
   test("index.html: the fork icon, the fork menu, the lineage line above the transcript", () => {
     expect(html).toContain('<symbol id="i-git-fork"');
-    expect(html).toMatch(/<div id="fork-menu" class="menu fork-menu" role="menu"[^>]*hidden>/);
-    // (Stage 3.3o) not in the sidebar: its buttons are in the main column, and a closed phone drawer (off-screen, inert)
-    // or a collapsed sidebar (display:none) hid it; inside #app (a modal's #app.inert covers it), as #session-menu (3.3e)
-    const menuAt = html.indexOf('<div id="fork-menu" ');
-    expect([menuAt > html.indexOf("</aside>"), menuAt > html.indexOf('<div id="app" '), menuAt < html.indexOf('<main class="main">')]).toEqual([true, true, true]);
+    // (#fork-menu: drawn in #app by web/features/fork since Stage 8.6i, tests/web-fork.test.tsx; Stage 3.3o: outside the sidebar)
+    expect(html).not.toContain('id="fork-menu"');
     expect(html.indexOf("<aside")).toBeLessThan(html.indexOf("</aside>"));
     expect(html).toMatch(/<section id="log" class="log view-chat"><div id="forked" class="col forked" hidden>/);
     expect(css).toContain(".forked{");
@@ -309,21 +306,9 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
     const fill = itemsSource(); // (Stage 8.6e: the answer is React, web/features/transcript/items.tsx)
     expect(fill).toContain("const forkable = !!item.forkable && typeof item.entryId === \"number\";");
     expect(fill).toContain('t("fork.action")');
-    const post = fnBody(app, "forkFrom");
-    for (const x of ["`/api/sessions/${sid}/fork`", "entryId", "worktree: true", 'err.code !== "worktree_unavailable"', "openSession(r.id", "refreshSessions()"]) expect(post).toContain(x);
-    expect(fnBody(app, "openForkMenu")).toContain('worktreeItem(forkWorktree, "fork.worktree", "fork.worktreeHint")'); // (Stage 5.5t: its menuitemcheckbox)
+    // (the menu, the POST, the lineage line: web/features/fork since Stage 8.6i, tests/web-fork.test.tsx)
+    expect(app).toContain('bridgeCall("forkOpen", fk, fk.closest(".msg-assistant").__entryId)');
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-fork" cls="s-fork" />'); // (the row: React since Stage 8.5d)
-    const lin = fnBody(app, "syncForked");
-    for (const x of ['t("fork.from"', "a.href = `#${f.sessionId}`"]) expect(lin).toContain(x);
-    expect(hookFns(app, "state")).toContain("syncForked");
-    // the lineage of a source that left the lists is asked again (not the POST answer's or an old /state title);
-    // a failed lookup is asked again later
-    expect(post).not.toContain("title:");
-    expect(lin).toContain("cached.asked || cached.gone");
-    expect(fnBody(app, "refreshSessions")).toContain("renderSessions();\n  syncForked();");
-    const look = fnBody(app, "lookupLineage");
-    expect(look).toContain("asked: true");
-    expect(look).toContain("() => { lineageAsked.delete(id); }");
     // the answer's bar stays while its fork menu is open (focus and pointer are in the menu)
     expect(css).toContain('.answer-actions:has([aria-expanded="true"]){ opacity:1; }');
   });

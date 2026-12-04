@@ -5,6 +5,9 @@
 // and lets them be skipped again two frames later. Run:
 //   bun test tests/ui-log-visibility.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { appSource, between, cssSource, fnBody } from "./helpers/source.ts";
 
 const app = appSource();
@@ -25,8 +28,11 @@ describe("the log's items skip layout and paint out of view (Stage 5.7q)", () =>
 describe("the log's landing (Stage 5.7p)", () => {
   test("Find's match and the context panel's jump land through landLog; no other scroll into the log's items", () => {
     const land = 'landLog(() => node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }));';
-    expect(fnBody(app, "findGo")).toContain(land);
-    expect(app.split(land).length - 1).toBe(2); // findGo's and the context panel's (cxpJump)
+    // (find's: web/features/find/logic.ts findGo since Stage 8.6i, through the lent landLog)
+    const findGo = readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8");
+    expect(findGo).toContain('const land = () => el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });');
+    expect(findGo).toContain("if (L().landLog) L().landLog!(land); else land();");
+    expect(app.split(land).length - 1).toBe(1); // the context panel's (cxpJump)
     // a scrollIntoView of the log's items to the middle goes through landLog only
     const bare = [...app.matchAll(/^.*scrollIntoView\(\{ block: "center"[^\n]*$/gm)].map((m) => m[0].trim()).filter((l) => !l.startsWith("landLog("));
     expect(bare).toEqual([]);

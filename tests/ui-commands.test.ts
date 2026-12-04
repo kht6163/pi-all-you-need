@@ -178,7 +178,7 @@ describe("slash command wiring (source checks)", () => {
     // ↑ and Edit start from what was typed, not the expansion
     expect(app).toContain('n.__text = cmd ? cmd.typed : item.text || "";');
     expect(app).toContain('return [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || "");');
-    expect(app).toContain("editAndResend(current, u.__entryId, u.__text)");
+    expect(app).toContain('bridgeCall("editResend", current, u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
     expect(app).toContain("if (e.key === \"Enter\" && !e.shiftKey && !commandTyped(text.value, c))");
     expect(app).toContain("if (cmd) kids.push(commandBubble(cmd, item.text));");
     expect(css).toContain(".cmd-expanded-text{");

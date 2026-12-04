@@ -97,6 +97,12 @@ window.PiaynBridge = (() => {
     renameSession: (id, title) => renameSession(id, title), syncRowStates: () => syncRowStates(),
     // (Stage 8.5e) session tags' editor in the shared context dialog: drawn again after a Remove
     renderCtxDialog: () => renderCtxDialog(),
+    // (Stage 8.6i) find in session (web/features/find): the log's folds it opens for a match (the log is app.js's until 8.6 T1)
+    groupReveal: (eid) => { for (const g of $("log").querySelectorAll(".tool-group")) if (g.__item && groupHides(g.__item, groupWhole.has(groupChoiceKey(g)), eid)) showGroupWhole(g, false); },
+    groupUnfold: (node) => { for (let p = node.parentElement; p && p !== $("log"); p = p.parentElement) if (p.classList.contains("tool-group") && !p.classList.contains("open")) { groupChoice.set(groupChoiceKey(p), true); showGroup(p, true); } },
+    // (Stage 8.6i) the fork menu (web/features/fork): the session's model for Resend's "this model" and whether it is pinned
+    chipRef: () => chipRef(),
+    setUserFold: (u, open) => setUserFold(u, open), showFullOutput: (b) => showFullOutput(b), landLog: (f) => landLog(f), loadEarlier: () => loadEarlier(),
     branchPickable: () => branchPickable(), openInWorktree: () => openInWorktree(), branchSwitched: (sid, res) => branchSwitched(sid, res), sessionBusy: () => !!busy,
   };
   return { ready, resolve: () => resolve(), legacy };

@@ -829,9 +829,6 @@ const sessionWorktrees = {}; // session id -> its worktree {branch} (POST /api/s
 // an answer that comes after it)
 const sessionPrepares = new Set(), wtHeard = new Map();
 // (Stage 8.5l) tookSession: web/features/new-session (app.js's shim below)
-// session id -> the session it was forked from {sessionId, entryId, title?, gone?} (Stage 2.3e: POST /fork, /state), for
-// the lineage line when the row (which carries {sessionId, entryId} only) or the source's row is not known
-const sessionForks = {};
 // (Stage 8.5l) The new-session flow is web/features/new-session/model.ts: "Own git worktree" (ownWorktree: store-backed,
 // ui.ownWorktree), postSession, newOnce (one at a time per project; newPending.has: one on its way there), tookSession,
 // newTarget, targetReady, askForProject, newSession, syncNewTarget, syncNewBusy. These names stay for the page's callers.
@@ -999,12 +996,11 @@ async function refreshSessions(pre) {
     syncHash(); // (written once the back stack's own go(-n) has landed, if one is under way)
   }
   LIST.catchUp(ask); // (D240, D243: a sessions, title or tags event newer than the ask)
-  renderSessions();
-  syncForked(); // the lineage line follows the lists (a source deleted meanwhile: /state is asked, see syncForked)
+  renderSessions(); // (the fork's lineage line follows the lists: web/features/fork, Stage 8.6i)
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { showNewDraft(); $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); syncForked(); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
+  if (!current) { showNewDraft(); $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
   if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
 // Settings > Providers' "fetched N minutes ago" stays current (the list's own times: web/features/sidebar, Stage 8.5d)
@@ -1423,13 +1419,13 @@ $("log").addEventListener("click", async (e) => {
   const fp = e.target.closest("[data-path]"); // a file path (Stage 2.4a): opens the viewer; inside a link, the link wins
   if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }
   const fk = e.target.closest(".ans-fork");
-  if (fk) { openForkMenu(fk, fk.closest(".msg-assistant").__entryId); return; }
+  if (fk) { bridgeCall("forkOpen", fk, fk.closest(".msg-assistant").__entryId); return; } // (web/features/fork, Stage 8.6i)
   const mo = e.target.closest(".msg-more");
   if (mo) { const u = mo.closest(".msg-user"); setUserFold(u, mo.getAttribute("aria-expanded") !== "true"); return; }
   const ed = e.target.closest(".msg-edit");
-  if (ed) { const u = ed.closest(".msg-user"); editAndResend(current, u.__entryId, u.__text); return; }
+  if (ed) { const u = ed.closest(".msg-user"); bridgeCall("editResend", current, u.__entryId, u.__text); return; }
   const rs = e.target.closest(".msg-resend, .note-retry");
-  if (rs) { openResendMenu(rs, rs.closest(".msg-user, .note").__entryId, rs.classList.contains("note-retry")); return; }
+  if (rs) { bridgeCall("resendOpen", rs, rs.closest(".msg-user, .note").__entryId, rs.classList.contains("note-retry")); return; }
   const f = e.target.closest(".cb-fold");
   if (f) {
     const w = f.closest(".codeblock"), open = w.dataset.fold !== "open";
@@ -1559,11 +1555,8 @@ App.on("state", syncDayTimer, 30);
 // items end; when the live window moves past it (new items, a compaction) the dropped items are fetched back
 // (PiaynLib.mergeEarlier), or the loaded ones are dropped if a gap would remain.
 // (earlier: store-backed, STORE_VARS, Stage 8.6a; a new object on each change: SESSION.patchEarlier / resetEarlier)
-// find in session's state (public/app.d/find.js; declared here: resetEarlier closes it)
-let find = { sid: null, q: "", matches: [], total: 0, i: -1, seq: 0, loading: false, error: "", timer: 0 };
-let findObserver = null, findPaintQueued = false;
 function resetEarlier(sid) {
-  if (sid !== earlier.sid) closeFind(false); // another session (or none): its matches are not this one's
+  if (sid !== earlier.sid) bridgeCall("findClose", false); // another session (or none): its matches are not this one's (web/features/find, Stage 8.6i)
   SESSION.resetEarlier(sid); // (#hist and its button follow: web/features/transcript)
 }
 App.on("sessionOpen", resetEarlier, 120);

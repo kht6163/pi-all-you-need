@@ -17,7 +17,7 @@ window.__piayn = Object.freeze({
   get currentProjectId() { return currentProjectId; },
   get earlier() { return earlier; },
   get events() { return hub.session; }, // (Stage 8.5c: the SSE hub's streams)
-  get find() { return find; },
+  get find() { return window.PiaynBridge.provided.find.state; }, // (web/features/find since Stage 8.6i: the one object, changed in place)
   get knownSessions() { return knownSessions; },
   get lastMe() { return lastMe; }, set lastMe(v) { lastMe = v; },
   get lastState() { return lastState; },
@@ -108,11 +108,11 @@ window.__piayn = Object.freeze({
   // the Files tile (React since Stage 8.3f, web/features/files; the names: app.d/file-paths.js)
   get closeFiles() { return closeFiles; },
   get openFiles() { return openFiles; },
-  // app.d/find.js
-  get closeFind() { return closeFind; },
-  get findGo() { return findGo; },
-  get findNode() { return findNode; },
-  get openFind() { return openFind; },
+  // web/features/find (React since Stage 8.6i): PiaynBridge.provided.find
+  get closeFind() { return window.PiaynBridge.provided.find.close; },
+  get findGo() { return window.PiaynBridge.provided.find.go; },
+  get findNode() { return window.PiaynBridge.provided.find.node; },
+  get openFind() { return window.PiaynBridge.provided.find.open; },
   // web/features/launcher (React since Stage 8.5h): PiaynBridge.provided.launcher
   get closeLauncher() { return window.PiaynBridge.provided.launcher.close; },
   get launcherItems() { return window.PiaynBridge.provided.launcher.items; },

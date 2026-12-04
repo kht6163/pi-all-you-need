@@ -3,6 +3,7 @@
 // Map-backed (and a throwing) Storage, the i18n texts, and source checks of app.js (the paste handler, the expansion
 // before a command or a send, where the pastes are dropped or moved, the folded bubble). Browser-less.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
 import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
@@ -163,7 +164,7 @@ describe("i18n and app.js wiring", () => {
     expect(app).toContain('n.__text = cmd ? cmd.typed : item.text || "";');
     expect(fnBody(app, "setUserFold")).toContain("u.__unfolded = open ? u.__text : null;");
     expect(app).toContain('if (mo) { const u = mo.closest(".msg-user"); setUserFold(u, mo.getAttribute("aria-expanded") !== "true"); return; }');
-    expect(fnBody(app, "findGo")).toContain('if (node.classList.contains("msg-user")) setUserFold(node, true);');
+    expect(readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8")).toContain('if (el.classList.contains("msg-user")) L().setUserFold?.(el, true);'); // (find: React since Stage 8.6i)
     const css = cssSource();
     expect(css).toContain(".bubble.long.folded{ max-height:");
     // a folded one that fits after all: no fade, no Show more (measured as its size changes)

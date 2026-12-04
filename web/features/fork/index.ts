@@ -1,0 +1,30 @@
+// Fork and resend (Stage 8.6i; was app.d/fork.js, Stage 2.3e–f, and app.js's sessionForks): #fork-menu
+// (./ForkMenu.tsx, an island at the body's end drawing into #app), the fork's lineage line in #forked (./Lineage.tsx),
+// the actions (./actions.ts, a lazy chunk). The log is app.js's until 8.6 T1: its click delegation calls forkOpen,
+// resendOpen and editResend (bridgeCall). An answer's Fork button: app.js fillAnswer's (vanilla) until the answer is
+// React; then the assistant item's "answerActions" place draws ./ForkButton.tsx (contributed here, order 20). The
+// overlay "fork-menu" closes right after #session-menu wherever that closes (Stage 3.4a), and at login and hashchange.
+import { createElement } from "react";
+import { mountComponentNow, overlay, provide } from "../../core/bridge.ts";
+import { legacy } from "../../core/globals.ts";
+import { sheetIsland } from "../../core/sheet.tsx";
+import { contribute } from "../../core/slots.ts";
+import { ForkButton } from "./ForkButton.tsx";
+import { ForkMenuHost } from "./ForkMenu.tsx";
+import { Lineage } from "./Lineage.tsx";
+import { closeForkMenu, openForkMenu, openResendMenu } from "./menu.ts";
+
+const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
+
+provide("forkOpen", (btn: HTMLElement, entryId: unknown) => openForkMenu(btn, entryId));
+provide("resendOpen", (btn: HTMLElement, entryId: unknown, retry?: boolean) => openResendMenu(btn, entryId, !!retry));
+provide("editResend", (sid: string | null, entryId: unknown, text: string) => run((a) => a.editAndResend(sid, entryId, text)));
+provide("forkClose", (refocus?: boolean) => closeForkMenu(!!refocus));
+contribute("answerActions", { order: 20, Component: ForkButton, id: "fork" });
+
+if (legacy().on) {
+  sheetIsland("fork", () => createElement(ForkMenuHost));
+  const line = typeof document !== "undefined" ? document.getElementById("forked") : null;
+  if (line) mountComponentNow(line, Lineage, { host: line });
+  overlay("fork-menu", () => closeForkMenu(false), { login: 17, hashchange: 27, settings: 17, "open:menu": 17, "open:overlay": 17, "open:ctx-dialog": 27, "open:launcher": 17, "open:picker": 27, "open:settings": 27 });
+}

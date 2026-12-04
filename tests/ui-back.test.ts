@@ -226,13 +226,9 @@ describe("app.js wiring", () => {
     const pairs: [string, string, string][] = [
       ["setDrawer", 'if (open) backStack.open("drawer", () => setDrawer(false)); else backStack.close("drawer");', ""],
       // (Stage 8.5g: the session and head menus' layers "session-menu" / "head-menu", web/features/menus useLayer: tests/web-menus.test.tsx)
-      ["openForkMenu", 'backStack.open("fork-menu", () => closeForkMenu(false));', ""],
-      ["openResendMenu", 'backStack.open("fork-menu", () => closeForkMenu(false));', ""],
-      ["closeForkMenu", 'backStack.close("fork-menu");', ""],
+      // (Stage 8.6i: the fork menu's layer "fork-menu" and find's "find", web/features/fork and find useLayer: tests/web-fork.test.tsx, web-find.test.tsx)
       ["openModelMenu", 'backStack.open("model-menu", () => closeModelMenu(false));', ""],
       ["closeModelMenu", 'backStack.close("model-menu");', ""],
-      ["openFind", 'backStack.open("find", () => closeFind(false));', ""],
-      ["closeFind", 'backStack.close("find");', ""],
       ["openCtxDialog", 'backStack.open("ctx-dialog", closeCtxDialog);', ""],
       ["closeCtxDialog", 'backStack.close("ctx-dialog");', ""],
       ["confirmDanger", 'backStack.open("confirm", () => closeConfirm(false));', ""],
@@ -241,7 +237,7 @@ describe("app.js wiring", () => {
     ];
     for (const [name, code] of pairs) expect([name, fnBody(app, name).includes(code)]).toEqual([name, true]);
     // a close takes the layer off only when it was open (after the early return of an already closed one)
-    for (const [name, guard] of [["closeModelMenu", "if (m.hidden) return;"], ["closeFind", "if (bar.hidden) return;"], ["closeConfirm", "if (!cf) return;"]]) {
+    for (const [name, guard] of [["closeModelMenu", "if (m.hidden) return;"], ["closeConfirm", "if (!cf) return;"]]) {
       const f = fnBody(app, name);
       expect([name, f.indexOf(guard) < f.indexOf("backStack.close(")]).toEqual([name, true]);
     }

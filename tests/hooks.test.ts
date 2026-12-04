@@ -118,7 +118,7 @@ describe("app.js registrations", () => {
     expect(r.trimEnd().endsWith('App.emit("state", state);')).toBe(true);
     expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state"'));
     expect(missingFrom(hookFns(app, "state"), [
-      "syncForked",
+      // (syncForked 20: the lineage line, web/features/fork/Lineage.tsx since Stage 8.6i: the stores)
       "syncDayTimer",
       "syncHeader",
       "(state) => setView(!state.items.length && !working(state))", // (was setView(items.length === 0): no item, no working row)
@@ -152,7 +152,6 @@ describe("app.js registrations", () => {
       "hideEscHint",
       "renderAttachments",
       "resetEarlier", // (the log itself: one per open session, web/features/transcript, Stage 8.6d)
-      "() => syncForked()",
       "() => { liveSeen = undefined; syncLiveTimer(); }",
       "() => { stick = true; setView(true); }",
       '() => { $("meter").hidden = true; }',
@@ -164,7 +163,7 @@ describe("app.js registrations", () => {
   test("launcher (Stage 3.0o): the entries run in the old list's order (Stage 8.5h: the launcher is web/features/launcher; its own entries are entry() lines there, one numbering with App.on)", () => {
     // (each as a piece of its handler; the open session's ones only with a session open)
     const fns = [...hooks(app, "launcher"), ...webEntries("launcher")].sort((a, b) => a.order - b.order).map((h) => h.fn);
-    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")',
+    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) b.act(t("find.open")', // (web/features/find since Stage 8.6i)
       'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "SETTINGS_TABS", 't("keys.title")', 'kind: "project"'];
     expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
   });
@@ -213,7 +212,6 @@ describe("app.js registrations", () => {
       "renderAttachments",
       '() => { $("title").textContent = t("session.new"); }',
       "() => resetEarlier(null)",
-      "() => syncForked()",
       "() => { liveSeen = undefined; syncLiveTimer(); }",
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',

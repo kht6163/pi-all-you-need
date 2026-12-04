@@ -68,55 +68,20 @@ describe("find texts and wiring", () => {
   const app = appSource();
   const css = cssSource();
 
-  test("index.html: the bar between the top bar and the log, the menu entry", () => {
-    expect(html).toContain('<div id="find" class="find-bar view-chat" role="search" hidden>');
-    for (const id of ["find-q", "find-count", "find-prev", "find-next", "find-close", "find-snip"]) expect(html).toContain(`id="${id}"`);
+  test("index.html: the bar's place between the top bar and the log (its row: web/features/find, tests/web-find.test.tsx)", () => {
+    expect(html).toContain('<div id="find" class="find-bar view-chat" role="search" hidden></div>');
     expect(html.indexOf('id="find"')).toBeGreaterThan(html.indexOf('<header class="topbar">'));
     expect(html.indexOf('id="find"')).toBeLessThan(html.indexOf('<section id="log"'));
-    expect(html).toContain('type="search" enterkeyhint="search" maxlength="200"');
-    // the session menu's entry, before export (Stage 3.0o: App.on("sessionMenu", ...) lines, built when the menu opens)
-    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(acts.indexOf("find")).toBeLessThan(acts.indexOf("export"));
-    // the export comment stays right above the export button
   });
 
-  test("app.js: items carry their entry; Ctrl+F / ⌘F guarded; Esc consumed; the menu opens it for the open session", () => {
+  test("app.js: items carry their entry (find's way to a match); another session closes find", () => {
     const fill = fnBody(app, "fillItem");
     expect(fill).toContain('n.dataset.eid = String(item.entryId); n.dataset.itype = item.type;');
     expect(fill.indexOf("dataset.eid")).toBeLessThan(fill.indexOf("App.itemTypeOf(item.type).fill(n, item);")); // (every type)
-    expect(app).toContain('if ((e.key || "").toLowerCase() !== "f" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey)) return;');
-    expect(app).toContain('if ($("app").hidden || $("app").inert || page === "settings" || pk || !current || root.dataset.view !== "chat") return;');
-    expect(app).toContain('if (document.activeElement === $("find-q")) return;');
-    // (an Esc that cancels an IME composition in the box does not close the bar)
-    expect(app).toContain('if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); closeFind(true); return; }');
-    expect(menuEntry(app, "sessionMenu", "find")).toContain("run: () => openFind()");
-    // a phone: the menu is in the drawer, which would cover the bar
-    expect(fnBody(app, "openFind")).toContain('if (document.body.classList.contains("drawer-open")) setDrawer(false);');
-    expect(menuEntry(app, "sessionMenu", "find")).toBe('(menu, s) => menu.item({ act: "find", icon: "search", label: "find.open", hidden: s.id !== current || !findShows(), run: () => openFind() })');
-    // (Stage 7.3a, D382) an empty session's view hides the bar: the menu's and the launcher's Find only where the log
-    // shows, as Ctrl+F (tests/e2e.d/find-empty.ts)
-    expect(fnBody(app, "findShows")).toBe('function findShows() { return !!current && root.dataset.view === "chat";');
-    expect(app).toContain('App.on("launcher", (L) => { if (findShows()) L.act(t("find.open"), "search", () => { leaveSettings(); openFind(); }, { keys: "Mod F" }); }, 30);');
-    // another session closes it; declared before resetEarlier can run
-    expect(fnBody(app, "resetEarlier")).toContain("if (sid !== earlier.sid) closeFind(false);");
-    expect(app.indexOf("let find = {")).toBeLessThan(app.indexOf("function resetEarlier("));
+    expect(fnBody(app, "resetEarlier")).toContain('if (sid !== earlier.sid) bridgeCall("findClose", false);');
   });
 
-  test("app.js: the server search, earlier history loaded for a match, unfolded, marked without touching the log", () => {
-    expect(fnBody(app, "runFind")).toContain("api(`/api/sessions/${sid}/search?q=${encodeURIComponent(q)}`)");
-    const go = fnBody(app, "findGo");
-    expect(go).toContain("await loadEarlier();");
-    expect(go).toContain("oldest <= m.entryId || !more");
-    expect(go).toContain("groupChoice.set(groupChoiceKey(p), true); showGroup(p, true);");
-    expect(go).toContain('node.scrollIntoView({ block: "center"');
-    // a hit in a clipped tool output's start: the full output is loaded first
-    expect(go).toContain('const full = node.querySelector(".tool-body > .tool-full");');
-    expect(go.indexOf("await showFullOutput(full);")).toBeGreaterThan(0);
-    expect(go.indexOf("await showFullOutput(full);")).toBeLessThan(go.indexOf("node.scrollIntoView("));
-    const paint = fnBody(app, "paintFind");
-    expect(paint).toContain('CSS.highlights.set("piayn-find", new Highlight(...all));');
-    expect(paint).toContain('typeof Highlight === "function"');
-    expect(app).toContain("findObserver.observe($(\"log\"), { childList: true, subtree: true, characterData: true });");
+  test("app.css: the marks (CSS Custom Highlight), the hidden bar", () => {
     expect(css).toContain("::highlight(piayn-find){");
     expect(css).toContain(".find-bar[hidden]{ display:none; }");
     for (const k of ["--find-bg", "--find-current-bg", "--find-fg"]) expect(css.split(`${k}:`).length - 1).toBe(3); // light, dark, system dark
