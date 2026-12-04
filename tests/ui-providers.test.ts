@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale, itemsSource, pageSource, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -216,18 +216,21 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
     for (const src of [store, flow, pane]) expect(src).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write/);
   });
   test("app.js: sending is gated on the next model's state (not on 'any provider configured')", () => {
-    expect(app).toContain("providerReady = blockState() === \"ok\";");
-    expect(app).toContain('  if (current && sessionInfo && sessionInfo.sid === current) return sessionInfo.state || "ok";\n  const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());\n  return projectModelRef(p) ? p.defaultModelState || "ok" : meState;');
+    // (Stage 8.8i, D429: /api/me and the send gate are web/core/page/me.ts's; tests/web-page-me.test.ts runs them)
+    const me = pageSource();
+    expect(me).toContain("s.providerReady = blockState() === \"ok\";");
+    expect(me).toContain('    if (cur && info && info.sid === cur) return info.state || "ok";\n    const p = s.mePinned ? null : env.projectById(cur ? env.currentProjectId() : env.newTarget());\n    return projectModelRef(p) ? p.defaultModelState || "ok" : s.meState;');
     expect(app).toContain('const tab = settingsRoute(h) || (!anyConfigured ? "providers" : null);');
-    expect(app).toContain("/api/sessions/${sid}/model");
+    expect(me).toContain("/api/sessions/${sid}/model");
   });
   test("app.js: focus and per-session state survive rebuilds (model menu, sign-in card, empty state, images)", () => {
     // an empty long-poll does not draw the card again (the sign-in card's focus: tests/web-providers.test.tsx)
     expect(readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8")).toContain("if (!same) bump();");
     // (the model menu keeps the keyboard across a rebuild and closes when Tab leaves it: tests/web-model-chip.test.tsx, Stage 8.7d)
     // the empty state names the chip's model; images follow the open session's model
-    expect((app.match(/providerReady \? readyModelText\(\) :/g) ?? []).length).toBe(2);
-    expect(app).toContain('vision = current && sessionInfo && sessionInfo.sid === current && typeof sessionInfo.vision === "boolean" ? sessionInfo.vision : meVision;');
+    expect((app.match(/providerReady \? readyModelText\(\) :/g) ?? []).length).toBe(1); // setView; syncReady's: web/core/page/me.ts (Stage 8.8i)
+    expect(pageSource()).toContain('$("empty-sub").textContent = s.providerReady ? env.readyModelText() : s.anyConfigured ? blockText() : t("empty.noModel");');
+    expect(pageSource()).toContain('s.vision = cur && info && info.sid === cur && typeof info.vision === "boolean" ? info.vision : s.meVision;');
   });
 });
 
@@ -292,7 +295,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     const drawer = readFileSync(join(ROOT, "web", "features", "frame", "drawer.ts"), "utf8"); // (syncInert: Stage 8.7i)
     expect(drawer).toContain('if (side) side.inert = st || (isMobile() && !document.body.classList.contains("drawer-open"));');
     expect(drawer).toContain("if (main) main.inert = st;");
-    expect(app).toContain('$("settings-btn").classList.toggle("badge-dot", attention);');
+    expect(pageSource()).toContain('$("settings-btn").classList.toggle("badge-dot", attention);'); // (web/core/page/me.ts syncReady, Stage 8.8i)
     // the queue bar's toggle is scoped: the settings radios are .seg-btn too
     expect(app).not.toContain('document.querySelectorAll(".seg-btn")');
     expect(readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8")).toContain('api("/api/models/default"'); // the models tab saves the default
@@ -370,13 +373,17 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
   test("wiring: both streams listen; the notice links to Settings > Providers and goes with its mark", () => {
     const app = appSource();
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "providers")).toContain("(ev) => onSignInChange(ev.data)");
-    expect(app).toContain('const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };');
-    expect(app).toContain('const showSignIn = (p) => notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);');
-    expect(app).toContain("const next = signInNext(signInMarks, c);");
-    expect(app).toContain('if (noticeNow().action === signInAction) { if (next) showSignIn(next); else notice(""); }');
+    // (Stage 8.8i, D429: web/core/page/me.ts; its behavior: tests/web-page-me.test.ts)
+    const me = pageSource();
+    expect(me).toContain('const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };');
+    expect(me).toContain('const showSignIn = (p: any) => env.notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);');
+    expect(me).toContain("const next = signInNext(signInMarks, c);");
+    expect(me).toContain('if (env.noticeAction() === signInAction) { if (next) showSignIn(next); else env.notice(""); }');
+    expect(app).toContain("noticeAction: () => noticeNow().action,");
     // a send, a command, a plan approval or a "!" command (Stage 3.1c) clears the notice line but not a standing sign-in notice
     // (Stage 8.7a: web/core/composer.ts clearNotice asks the page's keepNotice; the line itself: tests/web-composer.test.tsx)
-    expect(app).toContain("keepNotice: (action) => action === signInAction && signInMarks.has(signInNoticeFor),");
+    expect(me).toContain("const keepNotice = (action: unknown) => action === signInAction && signInMarks.has(signInNoticeFor as string);");
+    expect(me).toContain("keepNotice: M.keepNotice,"); // (web/core/page/composer.ts)
     // pinned per caller, not by count (Stage 3.5y): another fragment may clear the notice too
     // (Stage 8.7c: a command's run and a !cmd's: web/features/composer/commands.ts, web/features/shell)
     for (const f of ["web/features/composer/commands.ts", "web/features/shell/index.ts"]) expect([f, readFileSync(join(ROOT, f), "utf8").includes("cp?.clearNotice();")]).toEqual([f, true]);
@@ -387,6 +394,6 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     expect(readFileSync(join(ROOT, "web/features/composer/Composer.tsx"), "utf8")).toContain('onClick={() => { const run = act.run; actions()?.notice(""); run(); }}');
     expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (L().noticeAction?.() === action) L().notice("");'); // (Stage 8.5g)
     // (a language switch keeps the link: web/features/composer NoticeLine draws the text function and the action again)
-    expect(app).toContain('if (!bridgeCall("flowActive")) afterProviderChange();');
+    expect(me).toContain('if (!bridgeCall("flowActive")) afterProviderChange();');
   });
 });

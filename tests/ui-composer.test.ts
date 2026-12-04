@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
+import { appSource, fnBody, hookFns, loadLib, pageSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -128,8 +128,9 @@ describe("lib.js sent history", () => {
 describe("composer drafts in the page (source checks; the drafts, the history and the keys themselves: tests/web-composer.test.tsx since Stage 8.7a)", () => {
   const app = appSource();
   test("the page's part: flushed on pagehide and a hidden tab, dropped with a deleted or missing session, pruned once with complete lists; the desktop focus on open", () => {
-    expect(app).toContain('addEventListener("pagehide", flushDraft);');
-    expect(app).toContain('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });');
+    // (the composer's page listeners: web/core/page/composer.ts since Stage 8.8i)
+    expect(pageSource()).toContain('addEventListener("pagehide", flushDraft);');
+    expect(pageSource()).toContain('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });');
     expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.dropDraft(id)"); // forgetSession (Stage 3.0p)
     expect(app).toContain("park: (id) => parkComposer(id),");
     expect(app).toContain("focus: (opened) => { if (opened && desktop() && text) text.focus(); }"); // (web/core/session.ts open calls it after the parts)

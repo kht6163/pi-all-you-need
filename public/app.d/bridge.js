@@ -13,16 +13,16 @@ window.PiaynBridge = (() => {
   // (Stage 8.2d) the settings tabs moved to React call these: functions read when called (app.js's own bindings)
   const legacy = {
     api, backStack, on: App.on, projects: () => projects, notice, onSse: App.onSse,
-    confirmDanger: (o) => confirmDanger(o), openSettings: (tab) => openSettings(tab), copyText: (s) => copyText(s),
+    confirmDanger: (o) => confirmDanger(o), openSettings, copyText: (s) => copyText(s),
     currentSession: () => current || "", currentProjectId: () => (current ? currentProjectId() : ""),
-    afterProviderChange: () => afterProviderChange(),
+    afterProviderChange,
     // (Stage 8.2c) Settings > MCP: its listbox closes the other overlays (its off banner's link: openExtension, 8.2e)
     closeOverlays: (occasion) => App.closeOverlays(occasion),
     // (Stage 8.2g) app.js's model list (GET /api/models) for Settings > Subagents & team: getters, read when asked
     loadModels: (force) => loadModels(force), get modelRows() { return modelRows; }, get modelsLoading() { return modelsLoading; },
     // (Stage 8.2j, D418) the sheets moved to React
     overlay: App.overlay,
-    renderConfirm: () => bridgeCall("renderConfirm"), sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings: () => leaveSettings(),
+    renderConfirm: () => bridgeCall("renderConfirm"), sheetOpener: () => sheetOpener(), focusBack: (n) => focusBack(n), syncInert: () => syncInert(), leaveSettings,
     forgetSession: (id, render) => forgetSession(id, render), renderSessions: () => renderSessions(),
     refreshSessions: (pre) => refreshSessions(pre), projectById: (id) => projectById(id), setDeleting: (id) => { deleting = id; }, deletingNow: () => deleting,
     // (Stage 8.2e) memory and SSH
@@ -50,7 +50,7 @@ window.PiaynBridge = (() => {
     // (Stage 8.5j) the folder picker's Open: a session in the new project, what was dropped meanwhile
     newSession: (pid) => newSession(pid), addFiles: (files, pasted) => ATTS.add(files, pasted),
     // (Stage 8.5k) Settings > Projects: the send gate after its list, the open session's chip after a project's model
-    syncReady: () => syncReady(), refreshSessionModel: () => refreshSessionModel(), get mePinned() { return mePinned; },
+    syncReady, refreshSessionModel, get mePinned() { return mePinned; },
     // (Stage 8.5l) a new session (web/features/new-session): the page's per-session objects (changed there in place), the
     // lists' requests on their way, the notice line, the open session, the header, the composer's send
     get sessionProjects() { return sessionProjects; }, get sessionWorktrees() { return sessionWorktrees; }, get sessionPrepares() { return sessionPrepares; }, get wtHeard() { return wtHeard; },
@@ -61,14 +61,14 @@ window.PiaynBridge = (() => {
     // (Stage 8.3a, D419) the PiP panel: its aux stream, the hub's occasions and commands, the page's route, the shared
     // upload queue and chips, the context dialog, the composer's quotes, the model list and the default
     auxStream: (kind, h) => App.auxStream(kind, h), openAux: (kind, id) => App.openAux(kind, id), closeOverlays: (o) => App.closeOverlays(o),
-    emit: (name, ...a) => App.emit(name, ...a), syncHash: () => syncHash(), setDrawer: (open) => setDrawer(open),
+    emit: (name, ...a) => App.emit(name, ...a), syncHash, setDrawer: (open) => setDrawer(open),
     unknownBusy: (id) => unknownBusy.add(id), get lastActivity() { return LIST.lastActivity; }, get listEvents() { return listOrder.events; },
-    get busyMode() { return busyMode; }, setBusyMode: (m) => setBusyMode(m), // (Stage 8.6g: the queue bar, web/features/queue)
+    get busyMode() { return busyMode; }, setBusyMode, // (Stage 8.6g: the queue bar, web/features/queue)
     // (Stage 8.6h) plan mode, goals and limits (web/features/plan, limits): the goal editor's error, the notice cleared, Stop
-    cxFailed: (err) => cxFailed(err), clearNotice: () => clearNotice(), stop: () => stop(),
+    cxFailed: (err) => cxFailed(err), clearNotice, stop,
     get uploadMax() { return uploadMax; }, nextAttKey: () => ATTS.nextKey(), enqueueUpload: (sid, a, after) => ATTS.enqueue(sid, a, after), // (Stage 8.7b: web/core/attachments.ts)
     // (Stage 8.7c) the / popup (web/features/composer/commands.ts): "/thinking <level>"'s rows from the page's model state, a sign-out
-    thinkingArgs: (partial, again) => thinkingArgs(partial, again), loggedOut: (err) => loggedOut(err),
+    thinkingArgs, loggedOut: (err) => loggedOut(err),
     // (Stage 8.7c) "!cmd" (web/features/shell): the session it runs in, made first when none is open
     ensureSession: (title) => ensureSession(title), askedForProject: (err) => askedForProject(err),
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return window.PiaynBridge.provided && window.PiaynBridge.provided.cxMax; }, // (web/features/ctx, Stage 8.7e)
@@ -107,14 +107,14 @@ window.PiaynBridge = (() => {
     groupReveal: (eid) => { for (const g of $("log").querySelectorAll(".tool-group")) if (g.__item && groupHides(g.__item, groupWhole.has(groupChoiceKey(g)), eid)) showGroupWhole(g, false); },
     groupUnfold: (node) => { for (let p = node.parentElement; p && p !== $("log"); p = p.parentElement) if (p.classList.contains("tool-group") && !p.classList.contains("open")) { groupChoice.set(groupChoiceKey(p), true); showGroup(p, true); } },
     // (Stage 8.6i) the fork menu (web/features/fork): the session's model for Resend's "this model" and whether it is pinned
-    chipRef: () => chipRef(),
+    chipRef,
     setUserFold: (u, open) => setUserFold(u, open), showFullOutput: (b) => showFullOutput(b), landLog: (f) => landLog(f), loadEarlier: () => loadEarlier(),
     // (Stage 8.7g, D426) the settings dialog (web/features/settings): /api/me again; the Esc-Esc hint.
     // Settings > General (web/features/general): the choices app.js applies and stores
     // (Stage 8.7h) Settings > Providers and Models (web/features/providers, models-tab): whether the next message can be
     // sent (after a first setup: "Start chatting"), the model list's cache dropped after a CLIProxyAPI save, the chip
-    get providerReady() { return providerReady; }, modelsStale: () => { modelsAt = 0; }, renderChip: () => renderChip(),
-    refreshMe: () => refreshMe().catch(() => {}), hideEscHint: () => hideEscHint(),
+    get providerReady() { return providerReady; }, modelsStale: () => { modelsAt = 0; }, renderChip,
+    refreshMe: () => refreshMe().catch(() => {}), hideEscHint,
     // (Stage 8.7i) the choices themselves: web/core/prefs.ts (lib.js)
     setTheme: (v) => window.PiaynLib.setTheme(v), setAppearance: (k, v) => window.PiaynLib.setAppearance(k, v), setShowThinking: (on) => window.PiaynLib.setShowThinking(on), setFoldActivity: (on) => window.PiaynLib.setFoldActivity(on),
     // (Stage 8.7i) the frame (web/features/frame): the login form ends the session's stream, then the list's feed follows
@@ -132,10 +132,4 @@ function bridgeCall(name, ...args) {
 }
 /** (Stage 8.3l) The design canvas's opening function for other parts and window.__piayn.App.design (web/features/design). */
 App.design = { open: (want, sid) => bridgeCall("designOpen", want, sid) };
-/** Writes to a React store once the bundle has made them (before that, and without the bundle: nothing). */
-function bridgeSet(store, patch) {
-  const s = window.PiaynBridge.stores;
-  if (s && s[store]) s[store].setState(patch);
-}
-/** /api/me's answer for the React parts (applyMe). */
-function bridgeMe(me) { bridgeSet("me", { me }); }
+// (/api/me's answer for the React parts: web/core/page/me.ts applyMe writes the bundle's me store, Stage 8.8i)

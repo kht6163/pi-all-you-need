@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { COMMAND_LINE, appSource, headSource, commandRegs, commandRunner, cssSource, htmlSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { COMMAND_LINE, appSource, headSource, pageSource, commandRegs, commandRunner, cssSource, htmlSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -172,7 +172,7 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
   });
   test("a sent template shows folded; ↑ and Edit start from what was typed; the composer's keys: the / popup first", () => {
     expect(itemsSource()).toContain('__text: cmd ? cmd.typed : item.text || ""'); // (the log's user row, React since Stage 8.6e / 8.6l)
-    expect(app).toContain('sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || ""),');
+    expect(pageSource()).toContain('sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n: any) => n.__text || ""),'); // (web/core/page/composer.ts since Stage 8.8i)
     expect(app).toContain('bridgeCall("editResend", current, u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
     expect(itemsSource()).toContain('? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded">');
     expect(css).toContain(".cmd-expanded-text{");
@@ -182,13 +182,13 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     expect(submit.indexOf("env.closeCommands?.();")).toBeLessThan(submit.indexOf("if (get().sending) { c.notice(stillSending, \"info\"); return; }"));
     const keys = comp.slice(comp.indexOf("keydown(e: KeyboardEvent) {"));
     expect(keys.indexOf("env.commandKey?.(e)")).toBeLessThan(keys.indexOf("env.mentionKey?.(e)"));
-    expect(app).toContain("commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),");
-    expect(app).toContain('popupShown: () => !!STORES.composer.getState().mention || !!STORES.composer.getState().cmd,');
+    expect(pageSource()).toContain("commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),");
+    expect(pageSource()).toContain('popupShown: () => !!stores.composer.getState().mention || !!stores.composer.getState().cmd,');
     // the dialogs and the commands share one request each
     const flows = readFileSync(join(ROOT, "web", "features", "ctx", "flows.ts"), "utf8"); // (Stage 8.7e: app.js's runCompact / runReset / editInstructions lead there)
     for (const s of ["submit: (text) => runCompact(id, text),", "submit: (text) => runReset(id, text),", "submit: (text) => saveInstructions(id, text),"]) expect(flows).toContain(s);
-    for (const s of ['function runCompact(id, text) { return bridgeCall("runCompact", id, text); }', 'function runReset(id, text) { return bridgeCall("runReset", id, text); }']) expect(app).toContain(s);
-    expect(commandRunner(app, "instructions")).toBe('App.command("instructions", (arg, sid) => editInstructions(sid));');
+    // (Stage 8.8i: the runners are web/core/page/commands.ts's, the same requests by name)
+    for (const s of ['command("compact", (arg, sid) => orThrow(bridgeCall("runCompact", sid, arg)));', 'command("reset", (arg, sid) => orThrow(bridgeCall("runReset", sid, arg)));', 'command("instructions", (arg, sid) => bridgeCall("editInstructions", sid));']) expect(pageSource()).toContain(s);
     // a command is not kept in the sent-message ring
     expect(CMD).not.toContain("rememberSent");
   });
@@ -201,13 +201,15 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     // (Stage 8.8e, D429) App gets the registry in the page head (web/core/page-head.ts), before app.js's first line
     const head = headSource(), made = head.indexOf("\n  Object.assign(App, pageCommands());\n");
     expect(made).toBeGreaterThan(head.indexOf("\n  Object.assign(App, L.overlayRegistry());\n"));
-    expect(app.search(COMMAND_LINE)).toBeGreaterThan(app.indexOf("window.PiaynLib.pageHead({"));
+    // (Stage 8.8i) the page's model commands register on it from web/core/page/commands.ts, called after the head
+    expect(app.indexOf("window.PiaynLib.pageModelCommands(")).toBeGreaterThan(app.indexOf("window.PiaynLib.pageHead({"));
+    const PAGE = readFileSync(join(ROOT, "web", "core", "page", "commands.ts"), "utf8");
     const reg = UI.commandRegistry();
     for (const r of regs) reg.command(r.name, () => {});
     // (Stage 8.2k) the React features' (web/features/<name>/index.ts: command?.("<name>", ...) through legacy App.command)
     // and (Stage 8.7c) those that import command() (web/features/composer/commands.ts: /help; 8.7f spend/index.ts: /spend)
     const web = readdirSync(join(ROOT, "web/features")).flatMap((f) => { try { return [...readFileSync(join(ROOT, "web/features", f, "index.ts"), "utf8").matchAll(/\bcommand(?:\?\.)?\("([\w-]+)"/g)].map((m) => m[1]!); } catch { return []; } })
-      .concat([...CMD.matchAll(/\bcommand\("([\w-]+)"/g)].map((m) => m[1]!));
+      .concat([...CMD.matchAll(/\bcommand\("([\w-]+)"/g)].map((m) => m[1]!), [...PAGE.matchAll(/^  command\("([\w-]+)"/gm)].map((m) => m[1]!));
     for (const n of web) reg.command(n, () => {});
     const entries = names(UI.COMMANDS), runners = [...regs.map((r) => r.name), ...web];
     for (const n of entries) expect([n, runners.filter((x) => x === n).length]).toEqual([n, 1]);

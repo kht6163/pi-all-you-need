@@ -102,8 +102,8 @@ App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { logi
 // (Stage 8.5l) ownWorktree: "Own git worktree" for new sessions (web/features/new-session reads it from storage at load).
 // (Stage 8.7g) page, settingsTab: the settings dialog (web/features/settings); themePref, showThinking, foldActivity,
 // appearance: Settings > General's choices (web/features/general draws them; web/core/prefs.ts sets them, Stage 8.7i).
-// (Stage 8.7d, D428) modelRows, modelsAt, modelsLoading, favoritesState, sessionInfo, sessionGen: the model list and the
-// open session's next model (the `me` store; web/core/models.ts, MODELS below).
+// (Stage 8.7d, D428) modelRows, modelsAt, modelsLoading, favoritesState, sessionInfo: the model list and the
+// open session's next model (the `me` store; web/core/models.ts, made by web/core/page/me.ts).
 const STORES = window.PiaynLib.pageStores();
 const STORE_VARS = {
   current: ["session", "sid"],
@@ -150,8 +150,7 @@ const STORE_VARS = {
   modelsAt: ["me", "modelsAt"],
   modelsLoading: ["me", "modelsLoading"],
   favoritesState: ["me", "favorites"],
-  sessionInfo: ["me", "sessionModel"],
-  sessionGen: ["me", "sessionModelGen"]
+  sessionInfo: ["me", "sessionModel"]
 };
 /** Makes window[name] read and write field `field` of store `st` (the same value again: no write, Stage 8.6a). */
 function storeVar(name, st, field) {
@@ -210,95 +209,35 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) DC.fl
 // (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
 // the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
 // is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them; the midnight redraw: web/features/transcript)
-// The composer (Stage 8.7a, D427): web/core/composer.ts's actions over the `composer` store (what each session's box
-// holds, drafts and history, long pastes, the keys, the send and its hold, Stop and Esc twice, the busy mode, the notice
-// line), its box drawn by web/features/composer (#text, uncontrolled: read here through the `text` accessor below).
-// Busy input (busyMode, store-backed): what a message sent while the agent works does ("steer": placed after the current
-// tool round, "followUp": after the answer ends; remembered); Interrupt (Stage 3.8b, D145; sendInterrupt): the next one
-// stops the run first, one use. What the composer still asks of this page (its other parts move in 8.7b-c) is its env.
-const COMPOSER = window.PiaynLib.pageComposer({
-  el: () => $("text"), form: () => $("form"), storage: () => store(), t: (k, p) => t(k, p),
-  mac: () => isMac, touch: () => coarse.matches,
-  commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),
-  popupShown: () => !!STORES.composer.getState().mention || !!STORES.composer.getState().cmd, closePopups: () => { closeMention(); closeCommands(); },
-  closeCommands: () => closeCommands(), typed: () => updateMention(),
-  gate: () => { $("attach").disabled = !providerReady; return { ready: providerReady, blocked: providerReady ? "" : blockText() }; },
-  sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || ""), // (oldest first; queued ones are not sent yet)
-  keepNotice: (action) => action === signInAction && signInMarks.has(signInNoticeFor),
-  first: (name, arg) => App.first(name, arg), emit: (name, arg) => App.emit(name, arg),
-  refreshMe: () => refreshMe(), blockText: () => blockText(), creating: () => creating,
-  ensureSession: (title) => ensureSession(title), rawTitle: (s) => rawTitle(s),
-  attachments: () => ATTS,
-  api: (path, init) => api(path, init), uuid: () => uuid(), requestErrorText: (code, msg, params) => requestErrorText(code, msg, params),
-  askedForProject: (err) => askedForProject(err), vision: () => vision,
-  sent: (sid) => { stick = true; if (sid === current) refreshSessionModel(); }, refreshSessions: () => { refreshSessions().catch(() => {}); },
-  stopCompaction: (id) => bridgeCall("stopCompaction", id), // (web/features/ctx, Stage 8.7e)
-  escAllowed: () => !$("app").hidden && page !== "settings" && !pk && !document.body.classList.contains("drawer-open"),
+// The composer, /api/me, the send gate and the model chip (Stage 8.8i, D429): web/core/page/me.ts pageMe (/api/me's
+// values as window accessors: lastMe, providerReady, anyConfigured, meDefault, mePinned, meSeq, vision, uploadMax, ...;
+// the model list MODELS, web/core/models.ts; the sign-in marks; the settings adapters and the gear's clicks) and
+// web/core/page/composer.ts pageComposerPart (COMPOSER, web/core/composer.ts, D427, and ATTS, web/core/attachments.ts,
+// with the composer's page listeners: the form's submit, the suggestions, Esc twice, the draft's flush). The names here
+// are what app.js and app.d call; what they ask of this page is their env (functions declared below, read when called).
+const { applyMe, refreshMe, blockText, syncReady, refreshSessionModel, chipRef, renderChip, loadModels, closeModelMenu, onSignInChange, afterProviderChange, showSettings, hideSettings, syncHash, openSettings, closeSettings, leaveSettings } = window.PiaynLib.pageMe({
+  api, currentProjectId, newTarget: () => newTarget(), projectById: (id) => projectById(id), ensureSession: () => ensureSession(), askedForProject: (err) => askedForProject(err),
+  loadProjects: () => loadProjects(), showLogin, loggedOut, readyModelText, syncComposer: () => syncComposer(), notice: (msg, kind, action) => notice(msg, kind, action), noticeAction: () => noticeNow().action,
 });
-COMPOSER.loadMode();
-// The model list and the composer's model chip (web/core/models.ts, Stage 8.7d, D428; drawn by web/features/model-chip):
-// what /api/me and the projects say is app.js's (functions and lets declared below, read only when called)
-const MODELS = window.PiaynLib.pageModels({
-  api: (path, init) => api(path, init), t: (k, p) => t(k, p),
-  meDefault: () => meDefault, mePinned: () => mePinned, projectDefault: () => projectDefault(), blockState: () => blockState(),
-  taken: (r) => bridgeCall("modelsTaken", r), // Settings > Models' code mode and session titles (web/features/models-tab, Stage 8.7h)
-  favorites: () => { if (page === "settings" && settingsTab === "models") bridgeCall("modelsTaken", null); }, // (its starred group)
-  syncReady: () => syncReady(), ensureSession: () => ensureSession(), askedForProject: (err) => askedForProject(err),
-  loggedOut: (err) => loggedOut(err), errText: (code, msg, params) => errText(code, msg, params), refreshMe: () => refreshMe(),
-  closeMenu: () => bridgeCall("modelMenuPicked"),
+const { COMPOSER, ATTS, store, addFiles, closeCommands, updateCommands, syncComposer, setBusyMode, notice, noticeNow, clearNotice, stop, hideEscHint } = window.PiaynLib.pageComposerPart({
+  api, uuid, first: App.first, emit: App.emit, showLogin, mac: () => isMac, touch: () => coarse.matches, mobile: () => mobile.matches,
+  creating: () => creating, ensureSession, askedForProject: (err) => askedForProject(err), refreshSessions: () => { refreshSessions().catch(() => {}); },
 });
-// Attachments (Stage 8.7b: web/core/attachments.ts over the composer store, its chips web/features/composer's): per-session
-// drafts in memory, the server's limits from /api/me. ATTS.install (the paperclip, drag and drop): the React part.
-const { formatBytes, uploadUrl, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
-let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, creating = null;
-const ATTS = window.PiaynLib.pageAttachments({
-  t: (k, p) => t(k, p), storage: () => store(), notice: (msg, kind) => notice(msg, kind), ready: () => providerReady, uploadMax: () => uploadMax,
-  ensureSession: (title, ask) => ensureSession(title, ask), askedForProject: (err) => askedForProject(err), showLogin: () => showLogin(), api: (path) => api(path),
-  focusBox: () => { if (!mobile.matches) text.focus(); }, appShown: () => !$("app").hidden, form: () => $("form"),
-});
-/** Files for the open session's next message (a paste, a drop, the paperclip, the folder picker's Open; the e2e). */
-function addFiles(files, pasted) { return ATTS.add(files, pasted); }
+const { requestErrorText } = window.PiaynLib;
+let creating = null; // the session ensureSession is making (one shared promise)
 App.on("sessionForget", (id) => ATTS.forget(id), 20); // its uploads (files stay in the project folder) and its kept references
 App.on("state", (state) => ATTS.restore(state), 184); // (Stage 4.6b, D213) its finished uploads back after a reload
-// (sendHold, store-backed since Stage 8.7a: a message on its way, { sid, going: the keys of its files }; that session's
-// box holds still. The composer's text is per session too, parked by COMPOSER.park when another one opens.)
-// Stage 2.4e: the composer text is also mirrored to localStorage (piayn.draft.<sid>, "new" with no session open; see
-// public/app.d/drafts.js), so a reload or a server restart keeps it. Memory stays the source of truth (storage lags
-// by the debounce and may refuse). Attachments: since Stage 4.6b the references of finished uploads only (never bytes,
-// piayn.attached.<sid>; see public/app.d/attachments.js).
-const { readDraft, writeDraft, rememberSent } = window.PiaynLib;
-const store = () => { try { return localStorage; } catch { return null; } };
-// (shownFor, browsing: store-backed since Stage 8.7a; the drafts' writes and the history: web/core/composer.ts)
+// (sendHold, shownFor, browsing: store-backed since Stage 8.7a; a message on its way, { sid, going: the keys of its files }.
+// The composer's text is per session, parked by COMPOSER.park when another one opens; mirrored to localStorage
+// (piayn.draft.<sid>, "new" with no session open) and its long pastes too (piayn.pastes.<sid|new>, Stage 2.5n), so a
+// reload keeps both; finished uploads' references in piayn.attached.<sid> (Stage 4.6b): web/core/composer.ts, attachments.ts)
 let draftsPruned = false; // stale piayn.draft.* keys are removed once per load (refreshSessions)
-// the open composer's draft: while ↑/↓ shows a recalled text, the typed one is kept aside
-const composerDraft = () => COMPOSER.draft();
-// Stage 2.5n: long pastes. A paste over PASTE_LINES / PASTE_CHARS goes into the box as a "[Pasted #n: 300 lines]" token
-// (lib.js pasteLabel); its text is kept per session here and in localStorage (piayn.pastes.<sid|new>, next to the
-// draft, so a reload keeps both) and replaces the token when the message is sent (expandPastes). A token deleted from
-// the box keeps its paste until the message is sent (keepPastes then): undo, redo, cut + paste and a drag inside the box
-// bring the token back and it still expands; nothing is dropped before that, so a paste number is never reused for
-// another text meanwhile (nextPasteId). A command run or a forgotten session drops them with its draft.
-// (web/core/composer.ts keeps them: pastesOf, setPastes, keepPastes)
-const pastesOf = (sid) => COMPOSER.pastesOf(sid);
-const setPastes = (sid, obj) => COMPOSER.setPastes(sid, obj);
-// a forgotten session's pastes; the open one's go with its text, which stays in the composer as the no-session draft
-App.on("sessionForget", (id) => COMPOSER.forgetPastes(id), 40);
+App.on("sessionForget", (id) => COMPOSER.forgetPastes(id), 40); // a forgotten session's pastes (the open one's go with its text)
 // Settings (#settings/<tab>; web/features/settings since Stage 8.7g). page (store-backed): "chat" or "settings" (the
-// dialog over the app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
-// answers: an old server without the field counts as configured). (Settings > Providers: web/features/providers since Stage 8.7h)
-let providerReady = true;
+// dialog over the app), independent of data-view (SSE renders flip that one). (providerReady: web/core/page/me.ts)
 
 // (uuid, api, loggedOut, el, icon: web/core/page-head.ts since Stage 8.8e)
-// The composer's @ popup (Stage 8.7b: web/features/composer/mentions.ts): what the composer's keys call
-function closeMention() { bridgeCall("mentionClose"); }
-function updateMention() { bridgeCall("mentionUpdate"); }
-function mentionKey(e) { return !!bridgeCall("mentionKey", e); }
-// (Stage 8.7c) and its / popup (web/features/composer/commands.ts)
-function closeCommands() { bridgeCall("commandsClose"); }
-function updateCommands() { return !!bridgeCall("commandsUpdate"); }
-function commandKey(e) { return !!bridgeCall("commandKey", e); }
-const { parseCommand, matchModels, thinkingFor, thinkingOptions, reasoningModels } = window.PiaynLib;
-const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
+// (the composer's @ and / popups' adapters: web/core/page/composer.ts since Stage 8.8i)
 
 // (the form controls — uiSeg, uiCheck, uiInput — are web/ui/controls.tsx's: their last vanilla user, Settings > Providers'
 // limits card, became React in Stage 8.7h)
@@ -864,28 +803,9 @@ App.on("state", (state) => TOPBAR.tip(state), 170);
 App.on("relocalize", () => { if (current && lastState) render(lastState); }, 100); // every item refilled in place (see render)
 
 // ---- composer (Stage 8.7a, D427): its box, Send and Stop, the notice line and the Esc hint are web/features/composer;
-// what they do is web/core/composer.ts (COMPOSER, above). The names below are what the vanilla parts still call.
-// The box: textarea#text, drawn by the React part before boot (null on a page without the module bundle)
-Object.defineProperty(window, "text", { get: () => $("text"), configurable: true });
-function autosize() { COMPOSER.autosize(); }
-/** The box's words and the send's conditions into the composer's store (the provider's and the attachments' here: COMPOSER's env gate). */
-function syncComposer() { COMPOSER.sync(); }
+// what they do is web/core/composer.ts; the names the vanilla parts call and the listeners: web/core/page/composer.ts (8.8i)
 App.on("relocalize", syncComposer, 110); // (the send's blocked reason is this page's text)
-function setBusyMode(m) { COMPOSER.setBusyMode(m); }
-function setInterrupt(on) { COMPOSER.setInterrupt(on); }
-function sendMode() { return COMPOSER.sendMode(); }
-/** The notice line above the composer: an error (red) by default, kind "info" for a neutral note (web/core/composer.ts notice). */
-// msg may be a function returning the text (drawn again after a language switch); action {label: () => text, run}: a
-// link button after the text (the expired sign-in's "Open Providers", Stage 2.5l).
-function notice(msg, kind, action) { COMPOSER.notice(msg, kind, action); }
-const noticeNow = () => STORES.composer.getState().notice;
-/** notice("") for a send or a command: an expired sign-in's notice stays while its provider is still marked. */
-function clearNotice() { COMPOSER.clearNotice(); }
-function scheduleDraft() { COMPOSER.scheduleDraft(); }
-function flushDraft() { COMPOSER.flushDraft(); }
-addEventListener("pagehide", flushDraft);
 App.on("sessionForget", (id) => COMPOSER.dropDraft(id), 30); // its text, parked or stored, goes with it
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
 /**
  * Once per load, remove stored drafts of sessions that no longer exist (deleted from another tab, browser or the CLI
  * while this page was closed: only forgetSession here removes one). Only with complete lists: neither the active nor the
@@ -902,172 +822,18 @@ async function pruneStaleDrafts() {
   COMPOSER.pruneDrafts([...sessionList, ...archived].map((s) => s.id));
   if (!seenPruned) { seenPruned = true; pruneSeen(store(), [...sessionList, ...archived].map((s) => s.id).concat(current)); } // (row status marks too)
 }
-/** The form's submit: a "submit" hook's (slash commands, !cmd) or the message (web/core/composer.ts submit). */
-$("form").onsubmit = (e) => { e.preventDefault(); return COMPOSER.submit(); };
-// empty state: a suggestion fills the composer (it is not sent until the person sends it)
-for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => COMPOSER.fill(b.textContent);
-function stop() { COMPOSER.stop(); }
-// Esc twice within 1 s while the agent works stops it (web/core/composer.ts escKey: never while an IME composes)
-function hideEscHint() { COMPOSER.hideEscHint(); }
-addEventListener("keydown", (e) => COMPOSER.escKey(e));
 
-
-// ---- settings (#settings/<tab>): one dialog over the app, a tab per page part — web/features/settings since Stage 8.7g
-// (D426): the dialog, its tabs, the history entry it pushes (Back closes it), the hash, Esc, catching up. These names stay
-// for the page's callers. (Settings > Providers and Models: web/features/providers and models-tab since Stage 8.7h)
+// ---- settings (#settings/<tab>; web/features/settings since Stage 8.7g, D426): its adapters and the gear's clicks are
+// web/core/page/me.ts's since Stage 8.8i
 const { settingsRoute } = window.PiaynLib;
-function showSettings(tab) { bridgeCall("showSettings", tab); }
-function hideSettings() { bridgeCall("hideSettings"); }
-function syncHash() { bridgeCall("syncHash"); }
 App.on("sessionOpen", syncHash, 50); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
 App.on("sessionClose", syncHash, 20); // no #id left (#settings/<tab> stays while settings is open: a delete from settings > projects)
-function openSettings(tab) { bridgeCall("openSettings", tab); }
-function closeSettings() { bridgeCall("closeSettings"); }
-/** Opening a session (list click, new session, search Enter) leaves settings without growing the history. */
-function leaveSettings() { bridgeCall("leaveSettings"); }
-// the gear: the providers tab while something needs attention there (its dot), else the tab used last
-$("settings-btn").onclick = () => openSettings(!anyConfigured || meNeedsSignIn > 0 ? "providers" : settingsTab);
-$("setup-cta").onclick = () => openSettings("providers");
-// the setup bar's link: a missing default model is chosen in the model menu, everything else in settings > providers
-$("setup-link").onclick = () => { if (needsChoice()) openModelMenu(); else openSettings("providers"); };
 
-/** /api/me: the next message's model, whether a provider is configured, image support, the upload cap. */
-let lastMe = null;
-function applyMe(me) {
-  me = me || {};
-  if (me !== lastMe) meSeq++; // (a new answer, not relocalize's lastMe again)
-  lastMe = me;
-  bridgeMe(me); // (Stage 8.1d) the React parts' me store
-  // configured: any provider (CLIProxyAPI or built-in); modelState: whether the default model can be sent with
-  // (old servers without the field: configured means ready). The open session may use its own model (sessionInfo).
-  anyConfigured = me.provider ? me.provider.configured !== false : true;
-  meConfigured = me.providers ? Number(me.providers.configured) || 0 : anyConfigured ? 1 : 0;
-  meNeedsSignIn = me.providers ? Number(me.providers.needsSignIn) || 0 : 0;
-  meState = me.provider && typeof me.provider.modelState === "string" ? me.provider.modelState : anyConfigured ? "ok" : "provider_unconfigured";
-  meDefault = me.provider && me.provider.default ? me.provider.default : null;
-  mePinned = !!(me.provider && me.provider.pinned);
-  providerReady = blockState() === "ok";
-  lastModel = me.model || "";
-  meVision = me.vision !== false;
-  if (Number(me.uploadMax) > 0) uploadMax = Number(me.uploadMax);
-  // (Settings > General's restart card follows the me store: web/features/general, Stage 8.7g)
-  syncReady();
-  // the default may have changed (another tab, a sign-in): the open session's chip follows it
-  const sig = JSON.stringify([meDefault, mePinned, meState]);
-  if (sig !== meSig) {
-    meSig = sig;
-    if (current) refreshSessionModel();
-    if (anyConfigured) loadModels().then(renderChip).catch(() => {}); // model names for the chip (cached 30 s)
-  }
-}
+// ---- /api/me (applyMe, refreshMe), the send gate (blockState, syncReady), a provider's expired sign-in (event: providers,
+// the notice line's mark), the model chip's names: web/core/page/me.ts since Stage 8.8i (D429)
 App.on("relocalize", () => { if (lastMe) applyMe(lastMe); }, 60);
-async function refreshMe() {
-  const r = await fetch("/api/me", { credentials: "same-origin" });
-  if (r.status === 401) { showLogin(); return; }
-  if (r.ok) applyMe(await r.json());
-}
-
-// ---- the send gate, a provider's expired sign-in, the composer's model chip and menu --------------------------------
-// (Settings > Providers — the CLIProxyAPI card, the built-in providers and their sign-in card — and Settings > Models:
-// web/features/providers and models-tab since Stage 8.7h)
-const { errText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, stepIndex, blockReason, signInChange, signInNext, hasCodeTag } = window.PiaynLib;
-// (a model's tags, Stage 5.5z: web/features/model-chip ModelTags and web/ui/model-rows.tsx since Stage 8.7d / 8.7h)
-// /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
-// model_unavailable | needs_sign_in), the default itself and whether --model pins it.
-let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
-// /api/me answers applied so far (Stage 7.9a): PiP's chip reads its model again after each (web/features/pip
-// modelFollow, on the `me` store applyMe writes; legacy meSeq) — a read of it may have seen a newer default than meSig, which the next answer can show unchanged
-let meSeq = 0;
-// (sessionInfo, sessionGen: the open session's next model, GET /api/sessions/:id/model, and its request number;
-// modelRows, modelsAt, modelsLoading, favoritesState: GET /api/models and the starred models — store-backed, STORE_VARS,
-// Stage 8.7d: web/core/models.ts)
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * The state of what the next message would use: the open session's model once known, else the default it follows,
- * as chipRef: its project's default model (defaultModelState of the row, Stage 2.4d) when it has one, else the global one.
- */
-function blockState() {
-  if (current && sessionInfo && sessionInfo.sid === current) return sessionInfo.state || "ok";
-  const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());
-  return projectModelRef(p) ? p.defaultModelState || "ok" : meState;
-}
-function blockText() { return blockReason(blockState(), meConfigured, !!chipRef().ref) || t("send.blockReason"); }
-/** No model at all while some provider is set up: the way out is choosing one in the model menu. */
-const needsChoice = () => blockState() === "provider_unconfigured" && meConfigured > 0 && !chipRef().ref;
-/** Composer, setup bar, empty state, badge and chip from the current state. */
-function syncReady() {
-  const st = blockState();
-  providerReady = st === "ok";
-  const attention = !anyConfigured || meNeedsSignIn > 0;
-  $("settings-btn").classList.toggle("badge-dot", attention);
-  $("st-tab-providers").classList.toggle("badge-dot", attention);
-  $("setup-bar").hidden = providerReady;
-  $("setup-text").textContent = providerReady ? "" : blockText();
-  $("setup-link").textContent = t(st === "needs_sign_in" ? "model.sign_in_link" : needsChoice() ? "model.choose_link" : "setup.link");
-  $("setup-cta").hidden = anyConfigured;
-  $("empty-sub").textContent = providerReady ? readyModelText() : anyConfigured ? blockText() : t("empty.noModel");
-  // images: the open session's model once known (it may differ from the default), else the default's (/api/me)
-  vision = current && sessionInfo && sessionInfo.sid === current && typeof sessionInfo.vision === "boolean" ? sessionInfo.vision : meVision;
-  const at = t(vision ? "att.title" : "att.titleNoVision");
-  $("attach").title = at;
-  $("attach").setAttribute("aria-label", at);
-  syncComposer();
-  renderChip();
-}
-function refreshSessionModel() { return MODELS.refreshSession(); }
 App.on("sessionOpen", refreshSessionModel, 200); // the chip: this session's own model or the default
-
-/**
- * `event: providers` (Stage 2.5l): a run found a provider's sign-in expired (the server asked it again and it refused),
- * or a mark went away. The badge, setup bar, chip and the providers list follow at once; a new mark also says so in
- * the notice line with a way to Settings > Providers. When its mark goes, the notice moves to another provider still
- * marked, and goes only with the last one; a send's clear of the notice line (clearNotice) leaves it standing.
- */
-const signInMarks = new Map(); // provider id -> name: the marks this page has seen come and not yet go
-let signInNoticeFor = null; // the provider whose expiry the notice line shows
-const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };
-const showSignIn = (p) => notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);
-function onSignInChange(data) {
-  const c = signInChange(data);
-  if (!c) return;
-  meNeedsSignIn = c.count;
-  syncReady();
-  const next = signInNext(signInMarks, c);
-  if (c.needsSignIn) {
-    signInNoticeFor = c.id;
-    showSignIn(next);
-  } else if (signInNoticeFor === c.id) {
-    signInNoticeFor = next ? next.id : null;
-    if (noticeNow().action === signInAction) { if (next) showSignIn(next); else notice(""); }
-  }
-  if (!bridgeCall("flowActive")) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
-}
 App.onSse("providers", (ev) => onSignInChange(ev.data), { stream: "both", order: 20 }); // a provider's sign-in expired or works again
-/** After a sign-in, logout or CLIProxyAPI change: the list, /api/me, the models and the open session's chip. */
-function afterProviderChange() {
-  modelsAt = 0;
-  bridgeCall("loadProviders"); // (Settings > Providers' list, web/features/providers)
-  refreshMe().catch(() => {});
-  if (current) refreshSessionModel();
-  loadProjects().catch(() => {}); // the projects' defaultModelState (chip, send gate, "Follow ..." row) may have changed
-  if (modelRows) loadModels(true).then(() => { renderChip(); }).catch(() => {});
-}
-
-// -- composer model chip and menu: web/core/models.ts (the list, the stars, the chip's model; MODELS, made above) and
-// web/features/model-chip (the chips and the menu, Stage 8.7d, D428). The names here are one-line adapters for the code
-// that still calls them (app.js, app.d, PiP, Settings > Models / Projects, the fork menu: legacy).
-/**
- * The default the open session (or, with none open, the next new session) follows when its project has a default model
- * of its own (Stage 2.4d; projectModelRef), else null: the global default (meDefault).
- */
-const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));
-function chipRef() { return MODELS.chipRef(); }
-const findModel = (ref) => MODELS.modelOf(ref);
-function renderChip() { MODELS.sync(); }
-function loadModels(force, via) { return MODELS.load(force, via); } // (via: boot's own api, Stage 8.5a)
-function openModelMenu() { bridgeCall("modelMenuOpen"); }
-function closeModelMenu(refocus) { bridgeCall("modelMenuClose", refocus); }
 // (Settings > General > Restart server: web/features/general since Stage 8.7g)
 
 // ---- scheduled messages: web/features/schedules (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet; React since Stage 8.2k)
@@ -1076,11 +842,11 @@ function closeModelMenu(refocus) { bridgeCall("modelMenuClose", refocus); }
 // -> Promise<boolean>, every confirmation (no window.confirm / alert / prompt left, Stage 2.5q)
 function confirmDanger(o) { return bridgeCall("confirmDanger", o) || Promise.resolve(false); }
 
-/** A language switch: every text built here is rebuilt in place. */
-function relocalizeProviders() {
-  syncReady();
-}
-App.on("relocalize", relocalizeProviders, 130); // the send gate (the model chip and menu: useT; Settings > Providers and Models: React)
+App.on("relocalize", syncReady, 130); // (was relocalizeProviders) the send gate (the model chip and menu: useT; Settings > Providers and Models: React)
+
+// ---- the slash commands that read the model state (/model, /thinking, ...; their "/thinking <level>" rows, thinkingArgs):
+// web/core/page/commands.ts since Stage 8.8i (was app.d/commands.js); the popup, the run and the submit: web/features/composer
+const { thinkingArgs } = window.PiaynLib.pageModelCommands({ api, knownSessions: () => knownSessions() });
 
 // Boot, queued as a microtask: it starts once this whole script has run. src/static.ts serves this file with the
 // public/app.d/*.js fragments appended, so their top-level code (declarations, registrations) always comes first

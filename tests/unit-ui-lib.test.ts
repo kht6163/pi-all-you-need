@@ -763,7 +763,7 @@ describe("i18n (web UI languages)", () => {
     // every UI script but the dictionaries, as served (helpers/source.ts uiCode: a new asset or fragment is covered)
     for (const { name: f, src } of uiCode().filter((s) => s.name.endsWith(".js"))) {
       const lits = literals(src);
-      if (f === "app.js" || f === "lib.js") expect([f, lits.length > 20]).toEqual([f, true]);
+      if (f === "app.js" || f === "lib.js") expect([f, lits.length > (f === "app.js" ? 5 : 20)]).toEqual([f, true]); // (app.js's few since Stage 8.8i: web/core/page's are web/)
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }
     // pv.help.p1's {path} keeps its <code> (the CLIProxyAPI card: React since Stage 8.7h, split at {path})

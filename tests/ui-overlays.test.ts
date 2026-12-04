@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { OVERLAY_LINE, appSource, fnBody, headSource, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays } from "./helpers/source.ts";
+import { OVERLAY_LINE, appSource, fnBody, headSource, pageSource, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
@@ -167,8 +167,9 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
+    // (their adapters: web/core/page/me.ts since Stage 8.8i, one line each)
     for (const fn of ["openSettings", "showSettings"]) {
-      const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
+      const body = pageSource().split("\n").find((l) => l.includes(`const ${fn} = `))!;
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
   });

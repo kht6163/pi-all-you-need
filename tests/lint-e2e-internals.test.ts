@@ -145,7 +145,10 @@ describe("e2e page code (D416)", () => {
     expect([...used].filter((k) => !KEYS.includes(k))).toEqual([]);
     // (Stage 8.5a, D421) app.js STORE_VARS: window accessors over the stores, declared there by name, not by let
     const storeVars = [...(/^const STORE_VARS = \{\n([\s\S]*?)\n\};$/m.exec(appSource())?.[1] ?? "").matchAll(/^  (\w+): \[/gm)].map((m) => m[1]!);
-    const declared = new Set([...appFiles().filter((f) => f !== WINDOW).flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...storeVars]);
+    // (Stage 8.8i, D429) web/core/page/me.ts ME_VARS: /api/me's values, window accessors declared there by name
+    const meVars = [...(/^export const ME_VARS = \[([^\]]*)\]/m.exec(readFileSync(join(ROOT, "web/core/page/me.ts"), "utf8"))?.[1] ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1]!);
+    expect(meVars).toContain("lastMe");
+    const declared = new Set([...appFiles().filter((f) => f !== WINDOW).flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...storeVars, ...meVars]);
     if (declared.size) expect(KEYS.filter((k) => !declared.has(k) && !PROVIDED.has(k))).toEqual([]);
   });
 

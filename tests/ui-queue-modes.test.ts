@@ -3,15 +3,15 @@
 // Interrupt with a second tap within 4 s) — web/features/queue since Stage 8.6g: tests/web-queue.test.tsx. The behavior itself runs in the browser: tests/e2e.d/queue-modes.ts.
 // Run: bun test tests/ui-queue-modes.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, libSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, libSource, pageSource } from "./helpers/source.ts";
 
 describe("send modes (Stage 3.8b)", () => {
   // (Stage 8.7a, D427: web/core/composer.ts setBusyMode / setInterrupt / sendMode; one use, never stored, ended by idle and
   // by another session: tests/web-composer.test.tsx)
   test("the page's names call the composer's; the queue bar reads the composer's store", () => {
     const app = appSource();
-    expect(app).toContain("function setBusyMode(m) { COMPOSER.setBusyMode(m); }");
-    expect(app).toContain("COMPOSER.loadMode();");
+    expect(pageSource()).toContain("const { sync: syncComposer, setBusyMode, notice, clearNotice, flushDraft, stop, hideEscHint } = COMPOSER;"); // (web/core/page/composer.ts since Stage 8.8i)
+    expect(pageSource()).toContain("COMPOSER.loadMode();");
     expect(fnBody(app, "syncBusy")).not.toContain("setInterrupt(");
   });
 });

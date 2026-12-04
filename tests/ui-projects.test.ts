@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, spriteSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, pageSource, spriteSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -427,15 +427,18 @@ describe("per-project default model (Stage 2.4d)", () => {
     // the chip and its menu: the project's default first, then the global one
     // (chipRef and the menu's "Follow ..." row: web/core/models.ts and web/features/model-chip since Stage 8.7d,
     // tests/web-model-chip.test.tsx; what app.js hands them is the project's default)
-    expect(app).toContain('const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));');
-    expect(app).toContain("projectDefault: () => projectDefault(),");
+    // (Stage 8.8i, D429: web/core/page/me.ts; app.js hands it the lists' currentProjectId, newTarget, projectById)
+    const me = pageSource();
+    expect(me).toContain('const projectDefault = () => (s.mePinned ? null : projectModelRef(env.projectById(current() ? env.currentProjectId() : env.newTarget())));');
+    expect(me).toContain("meDefault: () => s.meDefault, mePinned: () => s.mePinned, projectDefault, blockState,");
     // the send gate with no session open checks the default the chip shows: the target project's, else the global one
-    const gate = fnBody(app, "blockState");
-    expect(gate).toContain("const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());");
-    expect(gate).toContain('return projectModelRef(p) ? p.defaultModelState || "ok" : meState;');
+    const gate = me.slice(me.indexOf("function blockState(): string {"), me.indexOf("function blockText("));
+    expect(gate).toContain("const p = s.mePinned ? null : env.projectById(cur ? env.currentProjectId() : env.newTarget());");
+    expect(gate).toContain('return projectModelRef(p) ? p.defaultModelState || "ok" : s.meState;');
+    expect(app).toContain("api, currentProjectId, newTarget: () => newTarget(), projectById: (id) => projectById(id),");
     // the rows' defaultModelState stays in step: a projects reload re-syncs; a provider change reloads the projects
     expect(app).toContain("onProjects: () => syncReady()"); // (Stage 8.5a: LIST.loadProjects calls it once projectsLoaded is set, tests/web-list.test.ts)
-    expect(fnBody(app, "afterProviderChange")).toContain("loadProjects().catch(() => {});");
+    expect(me.slice(me.indexOf("function afterProviderChange() {"))).toContain("env.loadProjects().catch(() => {});");
     expect(css).toMatch(/\.sp-mlist\{[^}]*overflow-y:auto/);
   });
 

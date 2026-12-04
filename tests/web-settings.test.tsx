@@ -250,9 +250,9 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
       expect(["openSettings", "showSettings", "selectTab", "hideSettings", "closeSettings", "leaveSettings", "syncHash", "catchUp"].map((n) => p[n])).toEqual([F.openSettings, F.showSettings, F.selectTab, F.hideSettings, F.closeSettings, F.leaveSettings, F.syncHash, F.catchUp]);
       expect([B.install().islands(), regs, document.querySelector("#settings > .st-panel #st-tabs") !== null]).toEqual([["settings"], [["mcp-listbox", { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 }]], true]);
     } finally { act(() => B.resetBridge()); }
-    // app.js keeps one-line adapters for its callers
-    const app = readFileSync(join(ROOT, "public", "app.js"), "utf8");
-    for (const n of ["showSettings", "hideSettings", "syncHash", "openSettings", "closeSettings", "leaveSettings"]) expect([n, new RegExp(`^function ${n}\\([^)]*\\) \\{ bridgeCall\\("${n}"`, "m").test(app)]).toEqual([n, true]);
+    // app.js keeps one-line adapters for its callers (web/core/page/me.ts's since Stage 8.8i, taken by their names)
+    const app = readFileSync(join(ROOT, "public", "app.js"), "utf8"), me = readFileSync(join(ROOT, "web", "core", "page", "me.ts"), "utf8");
+    for (const n of ["showSettings", "hideSettings", "syncHash", "openSettings", "closeSettings", "leaveSettings"]) expect([n, new RegExp(`^  const ${n} = \\([^)]*\\) => \\{ bridgeCall\\("${n}"`, "m").test(me), app.includes(` ${n},`) || app.includes(` ${n} }`)]).toEqual([n, true, true]);
     for (const gone of ["App.settingsPane", "settingsPanes", "settingsOpener", "stTabs", "function catchUp", "function syncSettingsGeneral"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
     for (const gone of ["settingsLoad", "settingsHidden", "settingsBusy", "settingsEscape"]) expect([gone, app.includes(gone)]).toEqual([gone, false]); // (Stage 8.7h)
   });

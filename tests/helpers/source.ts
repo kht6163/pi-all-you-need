@@ -71,6 +71,8 @@ export function withLocale<T>(loc: string, f: () => T): T {
 export const appSource = () => publicSource("app.js");
 /** (Stage 8.8e, D429) The page's head, app.js's first names (the hook list, the hub, the back stack, api): web/core/page-head.ts. */
 export const headSource = () => readFileSync(join(ROOT, "web/core/page-head.ts"), "utf8");
+/** (Stage 8.8i, D429) app.js's /api/me, send gate, model chip, composer and model commands: web/core/page/{me,composer,commands}.ts, one text. */
+export const pageSource = () => ["me", "composer", "commands"].map((f) => readFileSync(join(ROOT, `web/core/page/${f}.ts`), "utf8")).join("\n");
 export const libSource = () => publicSource("lib.js");
 let css: string | undefined;
 /**

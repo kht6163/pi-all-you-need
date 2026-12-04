@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, menuEntry, uiCode } from "./helpers/source.ts";
+import { appSource, between, menuEntry, pageSource, uiCode } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const app = appSource();
@@ -17,7 +17,7 @@ describe("Stage 2.5q: archive undo", () => {
   // (the notice's action button runs the action after clearing the notice: web/features/composer NoticeLine since Stage 8.7a,
   // tests/web-composer.test.tsx "the notice line")
   test("the archive's undo is a notice action", () => {
-    expect(app).toContain("function notice(msg, kind, action) { COMPOSER.notice(msg, kind, action); }");
+    expect(pageSource()).toContain("const { sync: syncComposer, setBusyMode, notice, clearNotice, flushDraft, stop, hideEscHint } = COMPOSER;"); // (web/core/page/composer.ts since Stage 8.8i)
   });
 });
 

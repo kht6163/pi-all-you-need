@@ -136,7 +136,7 @@ const MOVED: [string, string[]][] = [
   // (app.d/picker.js: web/features/picker since Stage 8.5j)
   // (app.d/mentions.js: web/features/composer/mentions.ts since Stage 8.7b)
   // (app.d/drafts.js: web/core/composer.ts since Stage 8.7a)
-  ["app.d/commands.js", ["thinkingArgs", "commandModel", "commandModelMenu", "orThrow"]], // (the popup, the run and submit: web/features/composer/commands.ts since Stage 8.7c)
+  // (app.d/commands.js: web/core/page/commands.ts since Stage 8.8i; the popup, the run and submit: web/features/composer/commands.ts since Stage 8.7c)
   // (app.d/ctx-dialog.js and app.d/context-panel.js: web/features/ctx since Stage 8.7e)
 ];
 /**

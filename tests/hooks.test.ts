@@ -6,7 +6,10 @@
 // menus, submit), Stage 3.0p the session's end (sessionForget, sessionClose); the login form's overlaysClose (3.0p) became
 // the overlay registry's "login" occasion in Stage 3.0s (tests/ui-overlays.test.ts).
 import { describe, expect, test } from "bun:test";
-import { HOOK_LINE, appSource, headSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, webEntries } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { HOOK_LINE, appSource, headSource, pageSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, webEntries } from "./helpers/source.ts";
 
 const { hookRegistry } = loadLib();
 const app = appSource();
@@ -98,7 +101,7 @@ describe("app.js registrations", () => {
       "() => { if (current && lastState) render(lastState); }",
       "syncComposer",
       // (Settings > Providers' card 120 and the limits card 252: web/features/providers and limits since Stage 8.7h)
-      "relocalizeProviders",
+      "syncReady", // (was relocalizeProviders, which only called it: web/core/page/me.ts since Stage 8.8i)
       // (the restart card's line: web/features/general since Stage 8.7g, drawn in the language shown)
       // (the context dialog 200 and panel 291: web/features/ctx, Stage 8.7e, useT)
       // (the @ popup 240: web/features/composer, Stage 8.7b)
@@ -179,8 +182,10 @@ describe("app.js registrations", () => {
 
   test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {
     // (Stage 8.7a, D427: the submit is web/core/composer.ts's; the order - the hook, then a message on its way - in tests/web-composer.test.tsx)
-    expect(app).toContain('$("form").onsubmit = (e) => { e.preventDefault(); return COMPOSER.submit(); };');
-    expect(app).toContain("first: (name, arg) => App.first(name, arg), emit: (name, arg) => App.emit(name, arg),");
+    // (Stage 8.8i, D429: the page's composer part, web/core/page/composer.ts, with app.js's App in its env)
+    expect(pageSource()).toContain('$("form").onsubmit = (e: Event) => { e.preventDefault(); return COMPOSER.submit(); };');
+    expect(pageSource()).toContain("keepNotice: M.keepNotice, first: env.first, emit: env.emit,");
+    expect(app).toContain("first: App.first, emit: App.emit,");
     // (Stage 8.7c) slash commands: web/features/composer's hook("submit", 100, CMD.submitCommand), tests/web-commands.test.tsx
     expect((require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "composer", "commands.ts"), "utf8") as string)).toContain("return cmd ? run(cmd, value) : false;");
   });
@@ -220,7 +225,11 @@ describe("app.js registrations", () => {
     // sessionRow ones (s, line, row), deleteConfirm ones (s, add) (Stage 3.4b): a
     // named function must take that (or a prefix of it) or none. Every
     // declared hook is listed, so a new one gets its parameters here too.
-    const params = (name: string) => /^\(([^)]*)\)/.exec(fnBody(app, name).replace(/^(async )?function \w+/, ""))![1];
+    // (Stage 8.8i, D429) a name app.js takes from web/core/page/*.ts: its function, arrow or (renamed when taken from the
+    // composer or the models, `sync: syncComposer`) method there; types left out
+    const page = pageSource() + ["models", "composer"].map((f) => readFileSync(join(ROOT, `web/core/${f}.ts`), "utf8")).join("\n");
+    const own = (n: string) => new RegExp(`\\b(\\w+): ${n}\\b`).exec(pageSource())?.[1] ?? n;
+    const params = (name: string) => (new RegExp(`(?:async )?function ${name}\\(([^)]*)\\)`).exec(app) ?? new RegExp(`(?:function |const |^ +(?:async )?)${own(name)}(?: = (?:async )?)?\\(([^)]*)\\)`, "m").exec(page))![1]!.replace(/: [^,)]+/g, "");
     const ok: Record<string, string[]> = {
       state: ["", "state"], sessionOpen: ["", "id", "sid"], relocalize: [""], launcher: ["", "L"],
       sessionMenu: ["", "menu", "menu, s"], headMenu: ["", "menu", "menu, p"], submit: ["", "{ value }", "{ value, full }"],

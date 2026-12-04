@@ -1,0 +1,165 @@
+// The page's /api/me, send gate, sign-in marks, composer part and model commands (Stage 8.8i, D429): web/core/page/me.ts
+// pageMe, page/composer.ts pageComposerPart and page/commands.ts pageModelCommands, what app.js takes by name, run in
+// happy-dom on the page's lib with a recording page. Replaces the app.js source checks of ui-providers (the send gate,
+// the expired sign-in's notice), ui-projects (the gate's project default) and ui-thinking (thinkingArgs) as behavior.
+// Run: bun test tests/web-page-me.test.ts
+import { afterAll, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+await webEnv();
+const H = await import("../web/core/page-head.ts");
+const M = await import("../web/core/page/me.ts");
+const C = await import("../web/core/page/composer.ts");
+const K = await import("../web/core/page/commands.ts");
+const { pageStores } = await import("../web/core/stores.ts");
+const g = globalThis as any;
+
+document.body.innerHTML = `<div id="app"><button id="settings-btn"></button><button id="st-tab-providers"></button>
+<div id="setup-bar"><span id="setup-text"></span><button id="setup-link"></button><button id="setup-cta"></button></div>
+<p id="empty-sub"></p><div id="col"></div><form id="form"><textarea id="text"></textarea><button id="attach"></button></form>
+<button class="chip-btn">Hello</button><div id="model-menu" hidden></div><input id="model-search" hidden></div>`;
+
+const log: unknown[][] = [];
+const projects: Record<string, any> = { p1: { id: "p1", defaultModel: { provider: "pp", modelId: "pm" }, defaultModelState: "needs_sign_in" } };
+let target: string | null = "p1", flow = false;
+const calls: string[] = [];
+const api = async (path: string, init?: RequestInit) => {
+  calls.push(`${init?.method ?? "GET"} ${path}`);
+  if (path === "/api/models") return { models: [{ provider: "a", id: "r", name: "R", reasoning: true, thinkingLevels: ["off", "low", "high"] }, { provider: "a", id: "n", name: "N" }] };
+  if (path.endsWith("/model")) return { model: { provider: "a", modelId: "r" }, state: "ok", thinkingLevel: init?.body && JSON.parse(String(init.body)).thinkingLevel };
+  throw new Error(`no fake for ${path}`);
+};
+g.PiaynBridge = { provided: { flowActive: () => flow, loadProviders: () => log.push(["loadProviders"]), modelMenuOpen: () => log.push(["menu"]), openSettings: (t: string) => log.push(["settings", t]) } };
+
+H.resetPageHead(); M.resetPageMe(); C.resetPageComposer();
+const head = H.pageHead({ current: () => null, resume: () => null, render: () => {}, setStatus: () => {}, showLogin: () => log.push(["login"]), probe: async () => "ok", setDrawer: () => {} });
+const me = M.pageMe({
+  api, currentProjectId: () => target, newTarget: () => target, projectById: (id) => (id ? projects[id] : undefined),
+  ensureSession: async () => "s1", askedForProject: () => false, loadProjects: async () => { log.push(["projects"]); }, showLogin: () => log.push(["login"]),
+  loggedOut: () => false, readyModelText: () => "ready-model", syncComposer: () => cp.syncComposer(),
+  notice: (msg, kind, action) => cp.notice(msg, kind as string, action as any), noticeAction: () => cp.noticeNow().action,
+});
+const cp = C.pageComposerPart({
+  api, uuid: () => "u1", first: (n, a) => head.App.first(n, a), emit: (n, a) => head.App.emit(n, a), showLogin: () => {},
+  mac: () => false, touch: () => false, mobile: () => false, creating: () => null, ensureSession: async () => "s1", askedForProject: () => false, refreshSessions: () => {},
+});
+const { thinkingArgs } = K.pageModelCommands({ api, knownSessions: () => [{ id: "s1", title: "One" }] });
+const noticeText = () => { const n: any = pageStores().composer.getState().notice; return n && (typeof n.msg === "function" ? n.msg() : n.msg); };
+afterAll(() => { H.resetPageHead(); M.resetPageMe(); C.resetPageComposer(); delete g.PiaynBridge; for (const k of [...M.ME_VARS, "text"]) delete g[k]; });
+
+describe("pageMe", () => {
+  test("one per page; /api/me's values are window accessors (read and written by name: __piayn's lastMe)", () => {
+    expect(M.pageMe({} as any)).toBe(me);
+    expect(M.meMade()).toBe(me);
+    for (const k of M.ME_VARS) expect([k, g[k]]).toEqual([k, (me.s as any)[k]]);
+    g.lastMe = { x: 1 };
+    expect(me.s.lastMe).toEqual({ x: 1 });
+    g.lastMe = null;
+  });
+
+  test("applyMe: the counts, the default, the pin, the upload cap; a new answer counts once (relocalize's lastMe again does not)", () => {
+    const seq = g.meSeq;
+    const answer = { model: "a/n", vision: false, uploadMax: 123, provider: { configured: true, modelState: "ok", default: { provider: "a", modelId: "n" } }, providers: { configured: 2, needsSignIn: 0 } };
+    target = null; // (no project: the global default's state)
+    me.applyMe(answer);
+    me.applyMe(answer);
+    expect([g.meSeq, g.anyConfigured, me.s.meConfigured, g.meDefault, g.mePinned, g.providerReady, g.lastModel, g.uploadMax, g.vision]).toEqual([seq + 1, true, 2, { provider: "a", modelId: "n" }, false, true, "a/n", 123, false]);
+    expect([document.getElementById("setup-bar")!.hidden, document.getElementById("empty-sub")!.textContent, document.getElementById("attach")!.title.length > 0]).toEqual([true, "ready-model", true]);
+    // an old server without the fields: configured means ready
+    me.applyMe({});
+    expect([g.anyConfigured, me.s.meState, g.providerReady, g.uploadMax]).toEqual([true, "ok", true, 123]);
+    // the React parts' me store: written once the bundle made the stores (before that: nothing, no throw)
+    g.PiaynBridge.stores = { me: pageStores().me };
+    me.applyMe({ model: "m" });
+    expect((pageStores().me.getState() as any).me).toEqual({ model: "m" });
+    delete g.PiaynBridge.stores;
+  });
+
+  test("the send gate: the open session's own model, else its project's default (unless pinned), else the global one", () => {
+    me.applyMe({ provider: { configured: true, modelState: "ok" } });
+    target = "p1";
+    expect(me.blockState()).toBe("needs_sign_in"); // the target project's default
+    me.syncReady();
+    expect([g.providerReady, document.getElementById("setup-bar")!.hidden, (document.getElementById("attach") as HTMLButtonElement).disabled]).toEqual([false, false, true]);
+    expect(document.getElementById("setup-text")!.textContent).toBe(me.blockText());
+    me.applyMe({ provider: { configured: true, modelState: "ok", pinned: true } });
+    expect(me.blockState()).toBe("ok"); // pinned: the project's default does not count
+    pageStores().session.setState({ sid: "s1" } as any);
+    pageStores().me.setState({ sessionModel: { sid: "s1", state: "needs_sign_in" } } as any);
+    expect(me.blockState()).toBe("needs_sign_in");
+    pageStores().me.setState({ sessionModel: null } as any);
+    pageStores().session.setState({ sid: null } as any);
+    target = null;
+    me.applyMe({ provider: { configured: false } });
+    expect([g.anyConfigured, me.blockState(), document.getElementById("setup-cta")!.hidden, document.getElementById("settings-btn")!.classList.contains("badge-dot")]).toEqual([false, "provider_unconfigured", false, true]);
+    // the gear goes to the providers tab while something needs attention there
+    document.getElementById("settings-btn")!.click();
+    expect(log.at(-1)).toEqual(["settings", "providers"]);
+    me.applyMe({ provider: { configured: true, modelState: "ok" } });
+  });
+
+  test("an expired sign-in: the notice names it with its link and stays through a send's clear; it moves to the next mark and goes with the last", () => {
+    log.length = 0;
+    const ev = (id: string, on: boolean, count: number) => JSON.stringify({ provider: { id, name: id.toUpperCase() }, needsSignIn: on, count });
+    me.onSignInChange(ev("x", true, 1));
+    expect([g.meNeedsSignIn, noticeText()?.includes("X"), log.some((l) => l[0] === "loadProviders")]).toEqual([1, true, true]);
+    cp.clearNotice();
+    expect(noticeText()?.includes("X")).toBe(true); // keepNotice: its mark still stands
+    me.onSignInChange(ev("y", true, 2));
+    me.onSignInChange(ev("y", false, 1));
+    expect(noticeText()?.includes("X")).toBe(true); // handed back to the mark still standing
+    flow = true; log.length = 0;
+    me.onSignInChange(ev("x", false, 0));
+    expect([noticeText() ?? "", g.meNeedsSignIn, log.some((l) => l[0] === "loadProviders")]).toEqual(["", 0, false]); // (a running sign-in refreshes when it ends)
+    flow = false;
+  });
+});
+
+describe("pageComposerPart", () => {
+  test("one per page; its names call the composer's; the form's submit and a suggestion are the composer's", () => {
+    expect(C.pageComposerPart({} as any)).toBe(cp);
+    expect(C.composerMade()).toBe(cp);
+    cp.notice("hello", "info");
+    expect([noticeText(), cp.noticeNow().kind]).toEqual(["hello", "info"]);
+    cp.notice("");
+    expect(g.text).toBe(document.getElementById("text"));
+    (document.querySelector(".chip-btn") as HTMLElement).click();
+    expect((document.getElementById("text") as HTMLTextAreaElement).value).toBe("Hello");
+    expect(typeof (document.getElementById("form") as HTMLFormElement).onsubmit).toBe("function");
+  });
+});
+
+describe("pageModelCommands", () => {
+  test("the runners are on the page's registry once; /stop says why when nothing works", async () => {
+    expect(() => K.pageModelCommands({ api, knownSessions: () => [] })).toThrow(); // (once per page: a name twice throws)
+    for (const n of ["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "plan", "until", "export"]) expect([n, head.App.commandNames().includes(n)]).toEqual([n, true]);
+    const why = await head.App.commandRun("stop")("", "s1");
+    expect(typeof why).toBe("function");
+  });
+
+  test("thinkingArgs: null while the list loads (then again); the chip's model's levels, or the models that have them", async () => {
+    pageStores().me.setState({ models: null, modelsAt: 0 } as any);
+    let again = 0;
+    expect(thinkingArgs("", () => again++)).toBe(null);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(again).toBe(1);
+    // no levels (the global default is a model without them): the reasoning models instead
+    me.applyMe({ provider: { configured: true, modelState: "ok", default: { provider: "a", modelId: "n" } } });
+    const none: any = thinkingArgs("", () => {});
+    expect([none.items.map((i: any) => i.fill), typeof none.note.text]).toEqual([["/model a/r"], "string"]);
+    me.applyMe({ provider: { configured: true, modelState: "ok", default: { provider: "a", modelId: "r" } } });
+    const some: any = thinkingArgs("h", () => {});
+    expect(some.items.map((i: any) => i.fill)).toEqual(["/thinking high"]);
+  });
+
+  test("/thinking <level> posts the open session's model with the level and says so", async () => {
+    pageStores().session.setState({ sid: "s1" } as any);
+    calls.length = 0;
+    const gen = (pageStores().me.getState() as any).sessionModelGen;
+    expect(await head.App.commandRun("thinking")("low", "s1")).toBeUndefined();
+    expect(calls).toContain("POST /api/sessions/s1/model");
+    expect([(pageStores().me.getState() as any).sessionModelGen, (pageStores().me.getState() as any).sessionModel.thinkingLevel]).toEqual([gen + 1, "low"]);
+    expect(noticeText()).toBeTruthy();
+    pageStores().session.setState({ sid: null } as any);
+  });
+});

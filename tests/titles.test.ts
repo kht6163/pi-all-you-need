@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, htmlSource, loadLib, publicSource, sseFns } from "./helpers/source.ts";
+import { appSource, htmlSource, loadLib, pageSource, publicSource, sseFns } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -296,7 +296,7 @@ describe("browser side", () => {
     for (const s of ['id="sm-titles"', "data-titles-opt={x}", 'id="sm-titles-msg"']) expect(pane).toContain(s);
     expect(store).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
     expect(store).toContain('if (r && typeof r.autoTitles === "boolean" && !s.titlesBusy) p.autoTitles = r.autoTitles;');
-    expect(app).toContain('taken: (r) => bridgeCall("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d)
+    expect(pageSource()).toContain('taken: (r) => bridgeCall("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d; its env: web/core/page/me.ts, Stage 8.8i)
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
     expect(app).toContain("if (LIST.applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
     expect(app).toContain("LIST.setTitle(current, rawTitle(ev.title));");

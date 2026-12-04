@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between } from "./helpers/source.ts";
+import { appSource, between, pageSource } from "./helpers/source.ts";
 import { ROOT } from "./helpers/env.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -170,32 +170,29 @@ describe("Stage 8.1d: the bridge", () => {
     } finally { g.fetch = realFetch; }
   });
 
-  test("public/app.d/bridge.js: the shell before the bundle, ready on DOMContentLoaded at the latest, store writes", async () => {
+  test("public/app.d/bridge.js: the shell before the bundle, ready on DOMContentLoaded at the latest", async () => {
     const src = readFileSync(join(ROOT, "public", "app.d", "bridge.js"), "utf8");
     const on: unknown[] = [];
     const win: any = {}, listeners: Record<string, () => void> = {};
     const doc = { addEventListener: (ev: string, f: () => void) => { listeners[ev] = f; } };
     const api = () => {}, backStack = {}, App = { on: (...a: unknown[]) => on.push(a) };
     const projects = [{ id: "p1" }], notice = () => {};
-    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", `${src}\nreturn { bridgeMe };`);
-    const fns = run(win, doc, api, backStack, App, projects, notice);
+    // (Stage 8.8i) the page's names it lends as they are (web/core/page/me.ts, composer.ts, commands.ts: made before it)
+    const lent = ["openSettings", "afterProviderChange", "leaveSettings", "syncReady", "refreshSessionModel", "syncHash", "setBusyMode", "clearNotice", "stop", "thinkingArgs", "chipRef", "renderChip", "hideEscHint"];
+    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", ...lent, `${src}\nreturn {};`);
+    run(win, doc, api, backStack, App, projects, notice, ...lent.map(() => () => {}));
     const shell = win.PiaynBridge;
     expect(shell.legacy.api).toBe(api);
     expect(shell.legacy.backStack).toBe(backStack);
     expect([shell.legacy.projects(), shell.legacy.notice]).toEqual([projects, notice]); // (Stage 8.2a)
     shell.legacy.on("settingsTab", api, 18);
     expect(on).toEqual([["settingsTab", api, 18]]);
-    fns.bridgeMe({ model: "m" }); // no stores yet: nothing (and no throw)
     let done = false;
     void shell.ready.then(() => { done = true; });
     listeners.DOMContentLoaded!();
     await shell.ready;
     expect(done).toBe(true);
-    // the bundle filled it: the writes land
-    const s = W.stores();
-    shell.stores = s;
-    fns.bridgeMe({ model: "m" });
-    expect(s.me.getState().me).toEqual({ model: "m" });
+    // (/api/me's write to the bundle's me store: web/core/page/me.ts applyMe since Stage 8.8i, tests/web-page-me.test.ts)
     // (Stage 8.7g, D426) the settings dialog writes the ui store itself (web/features/settings/frame.ts): no bridgeTab / bridgePage
     expect([src.includes("function bridgeTab("), src.includes("function bridgePage(")]).toEqual([false, false]);
   });
@@ -203,7 +200,8 @@ describe("Stage 8.1d: the bridge", () => {
   test("app.js: boot waits for ready; applyMe writes the me store (the settings dialog its ui store: tests/web-settings.test.tsx)", () => {
     const app = appSource();
     expect(app).toContain("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);");
-    expect(between(app, "function applyMe(")).toContain("bridgeMe(me);");
+    // (Stage 8.8i, D429: applyMe is web/core/page/me.ts's; the same write as bridgeMe, to the bundle's stores once made)
+    expect(between(pageSource(), "function applyMe(")).toContain("{ const st = g().PiaynBridge && g().PiaynBridge.stores; if (st && st.me) st.me.setState({ me }); }");
     expect(app).not.toContain("bridgeTab(");
   });
 });
