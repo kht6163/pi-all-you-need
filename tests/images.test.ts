@@ -13,7 +13,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, htmlSource, loadLib, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -197,7 +197,6 @@ describe("lib.js: images in Markdown", () => {
 });
 
 describe("the page wiring (source checks)", () => {
-  const app = appSource();
   const css = cssSource();
   const html = htmlSource();
   test("answers and viewed Markdown resolve image paths (the session's folder / the file's folder); tool cards show thumbnails; keys open an image", () => {

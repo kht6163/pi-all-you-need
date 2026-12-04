@@ -12,7 +12,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, missingKeys, publicSource } from "./helpers/source.ts";
+import { missingKeys, publicSource } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-runfail-");

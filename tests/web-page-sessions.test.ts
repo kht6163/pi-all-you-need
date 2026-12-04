@@ -308,3 +308,88 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
     expect([copied, log.querySelector(".cb-copy span")!.textContent]).toEqual(["", "Copy"]);
   });
 });
+
+// (Stage 8.9b, D439) what tests/{hooks,unit-sessions,unit-ui-lib,worktrees}.test.ts read from this module's source text
+// (fnBody / between), run instead
+describe("web/core/page/sessions.ts at run time (was source checks, Stage 8.9b)", () => {
+  const { sessionUsable } = require("../web/core/page/sessions.ts");
+  const stateFetch = (status: number, body: unknown = {}) => async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const withFetch = async <T>(f: typeof fetch, run: () => Promise<T>): Promise<T> => { const was = g.fetch; g.fetch = f; try { return await run(); } finally { g.fetch = was; } };
+
+  test("renderSessions: a row menu taken off its row before the list draws goes to its new row after; then the header", () => {
+    const close = provided.menuCloseRow;
+    provided.menuCloseRow = (...a: unknown[]) => { did.push(["menuCloseRow", ...a]); return "7"; };
+    try { P.renderSessions(); } finally { provided.menuCloseRow = close!; }
+    expect(did.map((d) => d[0])).toEqual(["seeOpen", "menuCloseRow", "drawList", "menuKeepRow", "topbar.sync"]);
+    expect(did.find((d) => d[0] === "menuKeepRow")).toEqual(["menuKeepRow", "7"]);
+    did.length = 0;
+    P.renderSessions(); // (no menu open: none moved)
+    expect(did.map((d) => d[0])).toEqual(["seeOpen", "menuCloseRow", "drawList", "topbar.sync"]);
+  });
+
+  test("refreshSessions: only an active session opens by itself (an archived one never)", async () => {
+    answers["/api/sessions"] = { sessions: [] };
+    answers["/api/sessions?archived=1"] = { sessions: [{ id: "9", title: "old", archived: true }] };
+    answers["/api/projects"] = { projects: [] };
+    S.list.setState({ view: "archived" } as any); // (the archived list shown: loaded by the refresh)
+    try { await P.refreshSessions(); } finally { S.list.setState({ view: "recent", archived: [] } as any); }
+    expect([did.some((d) => d[0] === "api" && d[1] === "/api/sessions?archived=1"), did.some((d) => d[0] === "open"), S.session.getState().sid]).toEqual([true, false, null]);
+  });
+
+  test("ensureSession: a refused answer (tookSession false: a worktree that could not be made) opens nothing and throws", async () => {
+    S.session.setState({ sid: null });
+    answers["/api/sessions"] = { sessions: [] };
+    answers["/api/projects"] = { projects: [] };
+    const took = provided.tookSession;
+    provided.tookSession = () => false;
+    try {
+      const err = await P.ensureSession().catch((e: unknown) => e);
+      expect([err instanceof Error, did.some((d) => d[0] === "open"), S.session.getState().sid]).toEqual([true, false, null]);
+    } finally { provided.tookSession = took!; await flush(); }
+  });
+
+  test("sessionGone: the session part forgets the open one; no login form", () => {
+    P.sessionGone();
+    expect(did).toEqual([["gone"]]);
+  });
+
+  test("onActivity: the server's clock, the rows' busy marks through the list, then the rows' states", () => {
+    S.list.setState({ sessions: [{ id: "1" }, { id: "2" }] } as any);
+    P.onActivity({ busy: ["2"], ended: {}, now: 123 });
+    expect(did.map((d) => d[0])).toEqual(["noteServerClock", "syncRowStates"]);
+    expect(did[0]).toEqual(["noteServerClock", 123]);
+    expect(S.list.getState().sessions.map((r: any) => !!r.busy)).toEqual([false, true]);
+    S.list.setState({ sessions: [] } as any);
+  });
+
+  test("sessionUsable: a 401 shows the login form; a state names its title (a kept one wins), project, worktree and a worktree being made", async () => {
+    S.list.setState({ sessions: [], archived: [], titles: {} } as any);
+    expect(await withFetch(stateFetch(401) as any, () => sessionUsable("31"))).toBe("login");
+    expect(did.at(-1)).toEqual(["showLogin"]);
+    const st = { items: [{ type: "user", text: "first ask" }], projectId: "pX", worktree: { branch: "b" }, worktreePending: true };
+    expect(await withFetch(stateFetch(200, st) as any, () => sessionUsable("31"))).toBe("ok");
+    expect([S.list.getState().titles["31"], P.sessionProjects["31"], P.sessionWorktrees["31"], P.sessionPrepares.has("31")]).toEqual(["first ask", "pX", { branch: "b" }, true]);
+    S.list.setState({ titles: { 31: "Kept" } } as any);
+    expect(await withFetch(stateFetch(200, { items: [{ type: "user", text: "other" }] }) as any, () => sessionUsable("31"))).toBe("ok");
+    expect([S.list.getState().titles["31"], "31" in P.sessionWorktrees, P.sessionPrepares.has("31")]).toEqual(["Kept", false, false]);
+    S.list.setState({ titles: {} } as any);
+  });
+
+  test("the #hash route: signed out keeps the #id as the open one (opened after the login); a gone one goes back to the open session's; neither opens", async () => {
+    answers["/api/sessions"] = { sessions: [] };
+    answers["/api/sessions?archived=1"] = { sessions: [] };
+    answers["/api/projects"] = { projects: [] };
+    location.hash = "#41";
+    await withFetch(stateFetch(401) as any, async () => { P.onHashChange(); await flush(); });
+    expect([S.session.getState().sid, did.some((d) => d[0] === "open"), did.some((d) => d[0] === "showLogin")]).toEqual(["41", false, true]);
+    // a list refresh while signed out leaves the #id and the open one alone and stops there (showApp refreshes again)
+    did.length = 0;
+    await withFetch(stateFetch(401) as any, () => P.refreshSessions());
+    expect([S.session.getState().sid, did.filter((d) => ["syncHash", "open", "drawList"].includes(d[0] as string))]).toEqual(["41", []]);
+    S.session.setState({ sid: "40" }); did.length = 0;
+    location.hash = "#42";
+    const only42 = async (p: string) => (String(p).includes("/42/") ? stateFetch(404)() : stateFetch(200, { items: [] })());
+    await withFetch(only42 as any, async () => { P.onHashChange(); await flush(); });
+    expect([S.session.getState().sid, did.some((d) => d[0] === "open"), did.at(-1)]).toEqual(["40", false, ["syncHash"]]);
+  });
+});

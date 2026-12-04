@@ -9,7 +9,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, hookFns, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -122,7 +122,6 @@ describe("lib.js: the live line", () => {
 });
 
 describe("the live line and the summary in the UI (source checks)", () => {
-  const app = appSource();
   const css = cssSource();
 
   test("the working row: state for screen readers, seconds hidden from them; a 1 s tick only while the row shows", () => {
@@ -134,16 +133,12 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(w).toContain('<span className="live-time" aria-hidden="true"');
     expect(w).toContain("const v = liveLine(liveNow, compacting, now, active);");
     expect(w).toContain("const now = useNow();");
-    const r = fnBody(sessionsSource(), "drawState"); // (Stage 8.8j: render's body, web/core/page/sessions.ts)
     // (Stage 8.6a, D424) the clock once per arriving state, compacting, "Working…" while the log shows progress and the
     // row for a manual compaction of an idle session: web/core/session.ts take (tests/web-session.test.ts); render takes
-    // them before the row is filled
     // them before the log is drawn (Stage 8.6d: web/features/transcript, synchronously), then the state's handlers
-    expect(r).toContain('const take = () => SESSION().take(state, !!cached);\n  if (!call("transcriptDraw", take)) take();');
-    expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state", state)'));
+    // (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts "drawState (render's body): …")
     expect(sessionsSource()).toContain("export function working(state: { busy?: unknown; compacting?: unknown }): boolean { return !!state.busy || !!state.compacting; }");
-    // switching sessions resets the tab's first sight and the tick
-    expect(hookFns(app, "sessionOpen")).toContain("() => { P.liveSeen = undefined; }");
+    // switching sessions resets the tab's first sight and the tick: tests/hooks.test.ts "sessionOpen: …" (the hub's list)
   });
   test("the compaction note: the summary folded in a <details>", () => {
     const f = itemsSource(); // (Stage 8.6e: React, web/features/transcript/items.tsx; tests/web-items.test.tsx)

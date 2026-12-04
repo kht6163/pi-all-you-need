@@ -15,7 +15,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale, itemsSource, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, hookFns, htmlSource, loadLib, withLocale, itemsSource, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -289,7 +289,6 @@ describe.skipIf(!hasGit)("forks with their own git worktree", () => {
 
 describe("fork in the web UI (source checks of index.html / app.js / app.css; i18n)", () => {
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
   test("index.html: the fork icon, the fork menu, the lineage line above the transcript", () => {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
-import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
+import { cssSource, loadLib } from "./helpers/source.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -48,7 +48,6 @@ describe("unread by hand (lib.js)", () => {
 });
 
 describe("the menu at a point (app.js; the row's part: web/features/sidebar/ctx.ts)", () => {
-  const app = appSource();
   // (Stage 8.5g) the menu at a point (kept on screen by the unscaled size, never a toggle, the point moving with its ⋯
   // after a phone's keyboard moved the page): web/features/menus/MenuHost.tsx place / follow, tests/web-menus.test.tsx
   // (Stage 8.5d) the row's handlers (right-click, a long press, the context-menu key) and the menu's entries (Mark

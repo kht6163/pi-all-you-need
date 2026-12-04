@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, itemsSource } from "./helpers/source.ts";
+import { cssSource, hookFns, htmlSource, loadLib, itemsSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -233,7 +233,6 @@ describe("lib.js earlier helpers", () => {
 });
 
 describe("UI wiring (source checks)", () => {
-  const app = appSource();
   const html = htmlSource();
   const css = cssSource();
 
@@ -244,10 +243,9 @@ describe("UI wiring (source checks)", () => {
   test("app.js: history is fetched by the oldest entry shown, kept in #hist, the reading position kept; full output on the card", () => {
     const early = readFileSync(join(ROOT, "web/features/transcript/earlier.ts"), "utf8"); // (Stage 8.6d)
     expect(early).toContain("/history?before=${before}");
-    expect(fnBody(early, "loadEarlier")).toContain("keepMark(l, mark);"); // (Stage 8.6b: the item read back at its place, every item drawn: tests/e2e.d/device-cache.ts)
-    expect(fnBody(early, "keepMark")).toContain("landLog((x) => {");
-    expect(hookFns(app, "sessionOpen")).toContain("resetEarlier");
-    expect(app).toContain('$("log").addEventListener("click"');
+    // (Stage 8.9b, D439) the reading position kept as the earlier part lands: tests/e2e.d/device-cache.ts (Stage 8.6b: the
+    // item read back at its place, every item drawn); resetEarlier on sessionOpen: tests/hooks.test.ts "sessionOpen: …";
+    // #log's clicks: tests/web-page-sessions.test.ts "#log's copy button: …", the e2e fork-menu and resend steps
     expect(itemsSource()).toContain("const r: any = await api(`/api/sessions/${at}/entry/${id}`);"); // (Stage 8.6e: the tool card's full output, React)
     // the gap refill keeps the reading position too (or the end when following)
     expect(early).toMatch(/async function fillEarlierGap[^]*?if \(S\(\)\.stick\) l\.scrollTop = l\.scrollHeight; else keepMark\(l, mark!\);\n  syncJump\(\);/);

@@ -13,7 +13,7 @@ import { registerSecret } from "../src/mask.ts";
 import { toolGuardTable } from "../src/features/tool-guards.ts";
 import { blockedInPlanMode, blockedReadOnly } from "../src/plan.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { between } from "./helpers/source.ts";
+import { callsIn, fnNode, namesIn } from "./helpers/fn-ast.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -159,13 +159,14 @@ describe("the tool guard table", () => {
 
   test("agent.ts: the secret refusal, then the nested-call cap inline, then the table; plan mode only as a registered guard", () => {
     const src = readFileSync(join(import.meta.dir, "..", "src", "agent.ts"), "utf8");
-    const body = between(src, "beforeTool: async", "afterTool:");
-    const at = (s: string) => body.indexOf(s);
-    expect([at("containsKnownSecretDeep(") > 0, at("countNested(") > at("containsKnownSecretDeep("), at("toolGuards.list()") > at("countNested(")]).toEqual([true, true, true]);
+    // (Stage 8.9b, D439: beforeTool's calls in order, read by the parser — tests/helpers/fn-ast.ts)
+    const before = fnNode("src/agent.ts", "beforeTool"), calls = callsIn(before);
+    const at = (s: string) => calls.indexOf(s);
+    expect([at("containsKnownSecretDeep") >= 0, at("countNested") > at("containsKnownSecretDeep"), at("toolGuards.list") > at("countNested")]).toEqual([true, true, true]);
     // the meta is read after the two inline checks, once
-    expect(body.split("api?.snapshot?.(SessionMeta").length).toBe(2);
-    expect(at("api?.snapshot?.(SessionMeta")).toBeGreaterThan(at("countNested("));
-    expect(body).not.toContain("blockedInPlanMode");
+    expect(calls.filter((c) => c === "api.snapshot").length).toBe(1);
+    expect(at("api.snapshot")).toBeGreaterThan(at("countNested"));
+    expect(namesIn(before).has("blockedInPlanMode")).toBe(false);
     // every registration is one line with a literal key and order; plan mode is 30
     const regs = src.split("\n").filter((l) => l.includes("toolGuards.register("));
     expect(regs.length).toBeGreaterThan(0);

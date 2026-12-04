@@ -12,7 +12,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { spawnServe } from "./helpers/server.ts";
-import { appSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 

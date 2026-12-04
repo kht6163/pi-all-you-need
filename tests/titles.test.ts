@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, htmlSource, loadLib, pageSource, publicSource, sseFns, sessionsSource } from "./helpers/source.ts";
+import { htmlSource, loadLib, pageSource, publicSource, sseFns, sessionsSource } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -275,7 +275,6 @@ describe("over HTTP", () => {
 });
 
 describe("browser side", () => {
-  const app = appSource();
   const html = htmlSource();
 
   test("applyTitle: the session's rows in both lists; nothing for a bad event or no change", () => {
@@ -297,7 +296,8 @@ describe("browser side", () => {
     expect(store).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
     expect(store).toContain('if (r && typeof r.autoTitles === "boolean" && !s.titlesBusy) p.autoTitles = r.autoTitles;');
     expect(pageSource()).toContain('taken: (r) => bridgeCall("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d; its env: web/core/page/me.ts, Stage 8.8i)
-    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
+    // (Stage 8.9b, D439) the title event on both streams: tests/web-sse.test.ts "the page's handlers: … title (both) …";
+    // onTitleEvent's run: tests/web-page-sessions.test.ts "a `title` event: …"
     expect(sessionsSource()).toContain("if (LIST().applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
     expect(sessionsSource()).toContain("LIST().setTitle(cur!, rawTitle(ev.title));");
     // (Stage 4.9a) the title request carries the conversation's provider session: it stays out of its Anthropic thread (Pi 1.5.1)

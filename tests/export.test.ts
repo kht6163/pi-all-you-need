@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, itemsSource, spriteSource } from "./helpers/source.ts";
+import { cssSource, hookFns, htmlSource, loadLib, menuEntry, itemsSource, spriteSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -147,7 +147,6 @@ describe("lib.js reading helpers", () => {
 
 describe("UI wiring (source checks)", () => {
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
 
   test("index.html: the menu entry, the jump button in the composer area, the thinking setting", () => {
@@ -167,11 +166,9 @@ describe("UI wiring (source checks)", () => {
     for (const s of ["const open = choice ?? thinkingShown(item.open, foldActivity());", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(items).toContain(s);
     // (Stage 8.6d) a thinking item's open (thinkingOpen), stick and Jump to latest: web/features/transcript
     // (tests/web-transcript.test.tsx "live rows", "following the end")
-    const prefs = readFileSync(join(ROOT, "web", "core", "prefs.ts"), "utf8"); // (Stage 8.7i: web/core/prefs.ts)
-    expect(fnBody(prefs, "setShowThinking")).toContain('write("piayn.showThinking", on ? "1" : "0");');
-    expect(fnBody(prefs, "setShowThinking")).toContain('html().classList.toggle("hide-thinking", !on);');
-    expect(fnBody(prefs, "prefsInit")).toContain('html().classList.toggle("hide-thinking", !ui().getState().showThinking);');
-    expect(app).not.toContain('$("sg-think")'); // (the pane's: web/features/general)
+    // (Stage 8.9b, D439) the setting kept and the class on <html>, at a load too: tests/web-frame.test.tsx "set: the ui
+    // store, <html>, localStorage and the theme color; the saved ones read back at a load (prefsInit)"; the pane's radios:
+    // tests/web-general.test.tsx
   });
 
   test("app.css: hidden thinking, the jump button's [hidden], the answer actions", () => {

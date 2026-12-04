@@ -9,7 +9,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
-import { appSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();

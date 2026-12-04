@@ -29,7 +29,8 @@ import {
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate as holdGate } from "./helpers/gate.ts";
-import { between, serverSource } from "./helpers/source.ts";
+import { serverSource } from "./helpers/source.ts";
+import { callbacksOf, callsIn, fnNode } from "./helpers/fn-ast.ts";
 import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -442,7 +443,10 @@ describe("over HTTP (stub server, auth off)", () => {
     // (the window is a few awaits wide, so the loop above seldom meets it: the shape is pinned too: a create's and an
     // edit's write that names a session runs under that session's lock, after the check made inside it)
     const src = serverSource();
-    expect(between(src, "const underSession", "\n  };\n")).toContain("withSessionLock(String(first.id), async () => {\n      const conv = await hookSession(String(first.id));\n      return conv ? write(conv) : undefined;");
+    // (Stage 8.9b, D439: read by the parser) inside the session's lock: the session looked up again, then the write
+    const locked = callbacksOf(fnNode("src/features/webhooks.ts", "underSession"), "withSessionLock");
+    expect(locked.length).toBe(1);
+    expect(callsIn(locked[0]!)).toEqual(["hookSession", "String", "write"]);
     expect(src).toContain("await underSession(r.session, (conv) => store.add({ ...r, session: String(conv.id) }));");
     expect(src).toContain("await underSession(patch.session, (conv) => { patch.session = String(conv.id); return store.edit(id, patch); });");
   });

@@ -12,7 +12,9 @@ import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns, topbarSource, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, topbarSource, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { callsIn, fileNode, fnNode } from "./helpers/fn-ast.ts";
+import ts from "typescript";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -146,7 +148,6 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
   }, 60000);
 
   test("UI wiring: whenBusy is sent, Esc-Esc ignores IME/repeat/consumed Escs, Stop warns about the queue", () => {
-    const app = appSource();
     // (Stage 8.7a: the send and Esc twice are web/core/composer.ts's - their behavior in tests/web-composer.test.tsx)
     const cm = readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8");
     expect(cm).toContain("whenBusy: other ? L().otherMode(c.sendMode()) : c.sendMode()");
@@ -315,20 +316,13 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   });
 
   test("UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions", () => {
-    const app = appSource();
     const ss = sessionsSource(); // (Stage 8.8j, D429: the lists' refresh, opening and the session's end, web/core/page/sessions.ts)
-    const refresh = fnBody(ss, "refreshSessions");
-    expect(refresh).toContain("const first = list().sessions[0];\n  if (!current() && first) openSession(first.id");
-    expect(refresh).not.toMatch(/archived\[0\]/);
-    expect(refresh).toContain("await LIST().loadArchived();"); // (Stage 8.5a: GET ?archived=1 in web/core/list.ts)
-    expect(sseFns(app, "session", "gone")).toContain("sessionGone");
-    expect(sseFns(app, "list", "gone")).toEqual([]);
-    const gone = fnBody(ss, "sessionGone");
-    expect(gone).toContain("SESSION().gone();"); // (Stage 8.6a: web/core/session.ts gone forgets the open one, tests/web-session.test.ts)
-    expect(app).toContain("forget: (id: string) => forgetSession(id),");
-    expect(gone).not.toContain("showLogin");
-    // (the rows: React since Stage 8.5d, web/features/sidebar, tests/web-sidebar.test.tsx)
-    expect(fnBody(ss, "renderSessions")).toMatch(/call\("drawList"\);\s*if \(menuKept\) call\("menuKeepRow", menuKept\);[^\n]*\n\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)
+    // (Stage 8.9b, D439: run instead of read) the first listed active session opens, an archived one never, the archived
+    // list looked in for the open one: tests/web-page-sessions.test.ts "refreshSessions: … the first listed opens",
+    // "refreshSessions: only an active session opens by itself"; the gone event on the session's stream only: tests/web-sse.test.ts "the page's
+    // handlers: … gone (the session's)"; sessionGone: tests/web-page-sessions.test.ts "sessionGone: … no login form",
+    // tests/web-session.test.ts "gone with a session open: …", tests/e2e.d/session-gone.ts; the rows drawn with the row
+    // menu kept: tests/web-page-sessions.test.ts "renderSessions: a row menu …"
     // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
     expect(ss).toContain("checkSession(id, knownSessions(), fetchState)");
     const html = htmlSource();
@@ -347,14 +341,13 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   test("4.8a (D237), 4.8d (D240), 4.8f (D242): refreshSessions asks through the list (its ask when the request goes), takes its answer, then catches up before it draws", () => {
     // (the browser proofs: tests/e2e.d/session-tags.ts step 2, limits.ts step 1, session-gone.ts)
     // (Stage 8.8j: web/core/page/sessions.ts; run in tests/web-page-sessions.test.ts)
-    const app = appSource(), ss = sessionsSource(), refresh = fnBody(ss, "refreshSessions");
-    expect(refresh).toContain("const start = pre && pre.list ? pre.list : LIST().startActive(), ask = start.ask;");
-    const at = (s: string) => { const i = refresh.indexOf(s); expect([s, i >= 0]).toEqual([s, true]); return i; };
-    const order = [at("await lp;"), at("LIST().takeActive(ask, listed);"), at("await LIST().loadArchived();"), at("if (usable === \"missing\") LIST().forgotten(checked!);"), at("LIST().catchUp(ask);"), at("renderSessions();")];
+    // (Stage 8.9b, D439: read by the parser) refreshSessions' calls in this order
+    const calls = callsIn(fnNode("web/core/page/sessions.ts", "refreshSessions"));
+    const at = (s: string) => { const i = calls.indexOf(s); expect([s, i >= 0]).toEqual([s, true]); return i; };
+    const order = [at("LIST().startActive"), at("LIST().takeActive"), at("LIST().loadArchived"), at("LIST().forgotten"), at("LIST().catchUp"), at("renderSessions")];
     expect([...order].sort((x, y) => x - y)).toEqual(order);
-    expect(app).toContain("App.on(\"sessionForget\", (id) => LIST.forget(id), 10);");
-    const on = fnBody(ss, "onActivity");
-    expect(on).toContain("const r = LIST().applyActivity(ev);");
+    // (the list forgets a session at sessionForget 10: tests/hooks.test.ts "sessionForget / sessionClose …"; onActivity
+    // through the list: tests/web-page-sessions.test.ts "onActivity: …")
     // (a project's own list: web/features/sidebar asks pageList().ensureProjectList itself; app.js's adapter, unused, went in 8.8j)
     // (the deleted session's changes look: React since Stage 8.3e, tests/web-changes.test.tsx)
   });
@@ -362,23 +355,17 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   test("4.8e (D241): the menus that close on a window resize close only when its size changed; (7.1b, D378) on a touch screen a change of the height alone (the keyboard) and a scroll of their list move them to their opener", () => {
     // (the browser proofs: tests/e2e.d/core-menus.ts 4.8e step; 4.7v's session-tags row menu closed by a same-size resize;
     // tests/e2e.d/phone-keyboard.ts 7.1b steps: an Android phone's keyboard going down after the menu took the focus)
-    const app = appSource();
-    const drawer = readFileSync(join(ROOT, "web/core/viewport.ts"), "utf8"); // (onViewportResize, followOpener: web/core/viewport.ts since Stage 8.7i; behaviour: tests/web-frame.test.tsx)
-    const resize = fnBody(drawer, "onViewportResize");
-    expect(resize).toContain("if (innerWidth === w && innerHeight === h) return;");
-    expect(resize).toContain('const kb = !!keyboard && innerWidth === w && matchMedia("(pointer: coarse)").matches;');
-    expect(resize).toContain("if (kb) keyboard!(); else fn();");
+    // (onViewportResize, followOpener: web/core/viewport.ts since Stage 8.7i; run in tests/web-frame.test.tsx
+    // "onViewportResize: only a size that changed; on a touch screen a height alone is the keyboard; followOpener")
     // (Stage 8.5g: the session and project header menus' own: web/features/menus/MenuHost.tsx listen, the same lent helpers)
     expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });\n  page.onViewportResize(() => close(false), follow);'); // (Stage 8.8q: the page's names through web/core/page-ref.ts)
     expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('page.onViewportResize(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
     // (Stage 8.6i: the fork menu's, web/features/fork/ForkMenu.tsx listen)
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (page.coarse()) follow(); else closeForkMenu(false); }, { passive: true });\n  page.onViewportResize(() => closeForkMenu(false), follow);');
-    expect(app).not.toMatch(/addEventListener\("resize", \(\) => close/); // (none closes on any resize)
-    // the opener out of sight (not drawn, off the screen, out of its list or log): closed, not placed
-    const follow = fnBody(drawer, "followOpener");
-    expect(follow).toContain("if (!btn || !btn.isConnected || !btn.getClientRects().length) { close(); return; }");
-    expect(follow).toContain('box = btn.closest("#sessions, #log")');
-    expect(follow).toContain("if (r.bottom <= top || r.top >= bottom || r.right <= 0 || r.left >= innerWidth) { close(); return; }");
+    // (Stage 8.9b, D439: read by the parser) none of the page's parts listens to a bare "resize" (each goes through
+    // onViewportResize, which skips a resize of the same size); the opener out of sight closes: web-frame's test above
+    const resizeListeners = (file: string) => { let n = 0; const v = (x: ts.Node): void => { if (ts.isCallExpression(x) && /addEventListener$/.test(x.expression.getText()) && x.arguments[0] && ts.isStringLiteral(x.arguments[0]) && x.arguments[0].text === "resize") n++; ts.forEachChild(x, v); }; v(fileNode(file)); return n; };
+    for (const f of ["app", "sessions", "me", "composer", "commands", "lent"]) expect([f, resizeListeners(`web/core/page/${f}.ts`)]).toEqual([f, 0]);
   });
 
   test("7.3b (D382): the drawer's search with the keyboard up lets its head, view tabs and foot wait; the shape stays after a tap moved the focus until the screen is no longer low or the drawer closes", () => {
@@ -394,7 +381,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(side).toContain('search.addEventListener("focus", () => side.classList.add("side-search"));');
     expect(side).toContain('search.addEventListener("blur", () => { if (!low.matches) side.classList.remove("side-search"); });');
     expect(side).toContain('low.addEventListener("change", () => { if (!low.matches && document.activeElement !== search) side.classList.remove("side-search"); });');
-    expect(fnBody(readFileSync(join(ROOT, "web/features/frame/drawer.ts"), "utf8"), "setDrawer")).toContain('if (!open) $("sidebar")?.classList.remove("side-search");');
+    // (its close drops the shape: run in tests/web-frame.test.tsx "a phone: the menu button opens it … Esc and Back close it")
   });
 });
 

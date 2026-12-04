@@ -27,7 +27,6 @@ import { poll } from "./helpers/poll.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, tool, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { fnBody } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-push-http-");
@@ -44,8 +43,8 @@ describe("the route's source", () => {
     expect(handler).toContain("push.request(cid, body, { signal: req.signal, peer })");
     // the gh checks and the read runner are the server's (githubRunners): push makes no runner or checks of its own
     expect(src).not.toMatch(/createGhRunner|createGhChecks|githubRunners\(/);
-    expect(fnBody(src, "registerPushRoutes")).toContain("checks: gh.checks");
-    expect(fnBody(src, "registerPushRoutes")).toContain("gh: gh.gh,");
+    // (Stage 8.9b, D439: that push hands on the server's gh — checks and runner — is the line above plus server.ts's
+    // `gh: ghRunners` below; the checks at run time: "Stage 6.5j (D354): … gh's config with an http_unix_socket still does" below)
     const server = readFileSync(join(ROOT, "src", "server.ts"), "utf8");
     expect(server).toContain("registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners,");
     expect(server).toContain("prWatch: prWatchOptions({ gh: ghRunners.gh })");

@@ -20,7 +20,8 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, sseState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { appSource, fnBody, loadLib, sessionsSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
+import { callsIn, fileNode, fnNode } from "./helpers/fn-ast.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -248,13 +249,13 @@ describe("the card's UI (lib.d/ask.js, web/features/ask)", () => {
   });
   // (Stage 8.6g) the card is web/features/ask: its drawing, keeping, restoring and forgetting are tests/web-ask.test.tsx
   test("only the server's state prunes (not the device cache): askStorePrune only in askState, on the state hook", () => {
-    const store = readFileSync(join(ROOT, "web", "features", "ask", "store.ts"), "utf8");
-    expect(store.split("askStorePrune(").length - 1).toBe(1);
-    expect(fnBody(store, "askState")).toContain("askStorePrune(storage(), sid, state.items, Date.now())");
-    expect(readFileSync(join(ROOT, "web", "features", "ask", "index.ts"), "utf8")).toContain("onState(187, askState);");
+    // (Stage 8.9b, D439: read by the parser) one call in the store, in askState; askState on the state hook 187 prunes:
+    // tests/web-ask.test.tsx "state 187: … an ended call's kept answer goes"
+    const store = "web/features/ask/store.ts";
+    expect(callsIn(fileNode(store)).filter((c) => c === "askStorePrune").length).toBe(1);
+    expect(callsIn(fnNode(store, "askState"))).toContain("askStorePrune");
     // render(state, cached) returns before emitting the state hook, so a page drawn from the device cache never forgets
-    // an answer (after pi-pocket f8b1fd22)
-    expect(fnBody(sessionsSource(), "drawState")).toMatch(/if \(cached\) return;\n\s*\/\/[^\n]*\n\s*head\(\)\.App\.emit\("state", state\);/); // (Stage 8.8j: render's body)
+    // an answer (after pi-pocket f8b1fd22): tests/web-page-sessions.test.ts "drawState … a cached state stops after the log"
   });
 });
 

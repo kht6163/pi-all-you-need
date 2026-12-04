@@ -13,7 +13,7 @@ import { MIN_STREAM_WINDOW_MS, responseSpeed, TIMING_FIELD, timingModels } from 
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -228,7 +228,6 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
     });
   });
   test("wiring: the answer bar and the working row show it; CSS", () => {
-    const app = appSource();
     const css = cssSource();
     // (Stage 8.6e) the answer's bar is React (web/features/transcript/items.tsx): its speed beside its time
     expect(itemsSource()).toContain('return v ? <span className="msg-speed" title={v.title}>{v.text}</span> : null;');

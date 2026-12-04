@@ -17,7 +17,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -300,7 +300,6 @@ describe.skipIf(!hasGit)("resend with its own git worktree", () => {
 });
 
 describe("resend in the web UI (source checks of index.html / app.js / app.css; i18n)", () => {
-  const app = appSource();
   const css = cssSource();
 
   test("app.js: user messages and retryable notes get the actions; the menu and the editor post /resend", () => {

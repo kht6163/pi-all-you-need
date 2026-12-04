@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, htmlSource, spriteSource } from "./helpers/source.ts";
+import { htmlSource, spriteSource } from "./helpers/source.ts";
 
 const ICONISH = /icon/i;
 /** The icon names `src` hands to an icon (see the head). */
@@ -85,7 +85,6 @@ describe("the icons' sprite (web/icons.svg)", () => {
   test("every icon name the page's markup, web/ and public/ scripts use is a symbol of the sprite", () => {
     const used = new Map<string, string>();
     for (const f of files(join(ROOT, "web"), /\.tsx?$/)) for (const n of iconNames(f, readFileSync(f, "utf8"))) if (!used.has(n)) used.set(n, f.slice(ROOT.length + 1));
-    for (const n of iconNames("app.js", appSource())) if (!used.has(n)) used.set(n, "public/app.js (+ app.d)");
     for (const m of htmlSource().matchAll(/\{\{ICONS_SVG\}\}#i-([a-z0-9-]+)/g)) if (!used.has(m[1]!)) used.set(m[1]!, "public/index.html");
     expect(used.size).toBeGreaterThan(50);
     expect([...used].filter(([n]) => !ids.has(n))).toEqual([]);

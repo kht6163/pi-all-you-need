@@ -12,7 +12,7 @@ import { TREE_ENTRIES, TreeError, treeMarks, treePath } from "../src/tree.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, tool } from "./helpers/http.ts";
-import { fnBody } from "./helpers/source.ts";
+import { callsIn, fnNode, namesIn } from "./helpers/fn-ast.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -197,8 +197,9 @@ describe("GET /tree", () => {
     expect((await fetch(`${s.base}/api/sessions/${sid}/tree/other`)).status).toBe(404);
     expect((await fetch(`${s.base}/api/sessions/99999/tree/status`)).status).toBe(404);
     // every request runs its own git status: none joins one that started earlier (it could predate a run's last write)
-    const route = fnBody(readFileSync(join(import.meta.dir, "../src/features/files-tree.ts"), "utf8"), "registerFilesTreeRoutes");
-    expect(route).toContain("const c = await changedPaths(target);");
-    expect(route).not.toMatch(/new Map|Looks\b/);
+    // (Stage 8.9b, D439: read by the parser) the route calls changedPaths itself, keeps no map of runs
+    const route = fnNode("src/features/files-tree.ts", "registerFilesTreeRoutes"), used = [...namesIn(route)];
+    expect(callsIn(route)).toContain("changedPaths");
+    expect(used.filter((n) => n === "Map" || /Looks$/.test(n))).toEqual([]);
   }, 60000);
 });

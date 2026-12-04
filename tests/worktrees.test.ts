@@ -17,7 +17,9 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { fileNode, fnNode } from "./helpers/fn-ast.ts";
+import ts from "typescript";
+import { cssSource, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -94,8 +96,9 @@ describe("createConfinedEnv cwd (a session's worktree inside the project root)",
 
 describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of index.html / app.js / app.css)", () => {
   const html = htmlSource();
-  const app = appSource();
   const css = cssSource();
+  // (Stage 8.9b, D439) the page's own modules, read by the parser
+  const pageFiles = ["app", "lent", "me", "sessions", "composer", "commands"].map((f) => `web/core/page/${f}.ts`);
 
   test("index.html: the branch icon, the hidden Remove worktree item, the header pill", () => {
     expect(spriteSource()).toContain('<symbol id="i-git-branch"');
@@ -112,19 +115,20 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     // (the body with the option, postSession's fallback, the remembered option, the tooltip: web/features/new-session since
     // Stage 8.5l, tests/web-new-session.test.ts) ensureSession (the first message, an attachment) goes through postSession too
     expect(sessionsSource().match(/await call\("postSession", pid\)/g)?.length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
-    expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST"/);
-    expect(app).not.toContain("JSON.stringify({ projectId: pid })");
+    // (Stage 8.9b, D439: read by the parser) no page module asks /api/sessions itself with a body (a POST): only postSession does
+    const posts = (file: string) => { let n = 0; const v = (x: ts.Node): void => { if (ts.isCallExpression(x) && /\bapi$/.test(x.expression.getText()) && x.arguments.length > 1 && x.arguments[0] && ts.isStringLiteralLike(x.arguments[0]) && x.arguments[0].text === "/api/sessions") n++; ts.forEachChild(x, v); }; v(fileNode(file)); return n; };
+    for (const f of pageFiles) expect([f, posts(f)]).toEqual([f, 0]);
     // (Stage 8.5i) the chooser's "Own git worktree" checkbox item (a click toggles it, remembered, the menu stays): web/features/menus/ProjectMenu.tsx, tests/web-menus.test.tsx
     // (the fork menu's: JSX in web/features/fork/ForkMenu.tsx since Stage 8.6i; app.js's worktreeItem, unused, went in 8.8e)
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('className="wt-opt" role="menuitemcheckbox"');
-    expect(app).not.toContain("function worktreeItem(");
+    for (const f of pageFiles) expect(() => fnNode(f, "worktreeItem")).toThrow("no function worktreeItem");
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
     // (Stage 8.5g: the menu item only with a worktree and removeWorktree are web/features/menus', tests/web-menus.test.tsx)
     // (Stage 8.7j) the header's pill: web/core/topbar.ts (hidden with no session open; behaviour: tests/web-topbar.test.tsx)
-    expect(fnBody(sessionsSource(), "syncHeader")).toContain("TOPBAR().sync(state as any);"); // (Stage 8.8j: web/core/page/sessions.ts)
+    // (Stage 8.9b, D439) syncHeader hands the state to the top bar: tests/web-page-sessions.test.ts "forgetSession: …",
+    // "a `title` event: …" (topbar.sync); no pill with no session open: tests/web-topbar.test.tsx "with none open: … no pill …"
     const top = topbarSource();
     expect(top).toContain("pill: pill(entry, last)");
-    expect(fnBody(top, "pill")).toContain("if (!cur) return null;");
   });
 
   test("error texts and keys in every locale", () => {
@@ -140,15 +144,14 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
 
   test("(Stage 6.8k, D365) a session opens before its worktree: the POST asks for it, tookSession keeps it pending, the pill says so, event worktree, the send's notice", () => {
     // (the browser side: tests/e2e.d/worktree-later.ts; the server's: tests/worktree-later.test.ts)
-    const app = appSource();
     // (tookSession, newSession, event worktree and the send's notice: web/features/new-session since Stage 8.5l,
     // tests/web-new-session.test.ts)
-    expect(fnBody(sessionsSource(), "ensureSession")).toContain('if (!call("tookSession", r, pid)) throw');
-    // (Stage 8.7j) the pill: web/core/topbar.ts pill, drawn by web/features/topbar (its class and aria-busy)
-    const top = topbarSource(), pill = fnBody(top, "pill");
-    for (const x of ['env.t("worktree.preparing")', "preparing: true"]) expect(pill).toContain(x);
+    // (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts) ensureSession stops when tookSession refuses the answer
+    // ("ensureSession: … a refused answer …"); a state's worktreePending marks it preparing ("sessionUsable: … a worktree
+    // being made"); the pill's preparing text, class and aria-busy: tests/web-topbar.test.tsx "an open session: … the branch
+    // pill and preparing"
+    const top = topbarSource();
     for (const x of ['p && p.preparing ? "preparing" : ""', 'aria-busy={p && p.preparing ? "true" : undefined}']) expect(top).toContain(x);
-    expect(fnBody(sessionsSource(), "sessionUsable")).toContain("if (r.state.worktreePending) sessionPrepares.add(id); else sessionPrepares.delete(id);");
     expect(sessionsSource()).toContain("function branchPickable(): boolean { return TOPBAR().branchPickable(); }"); // (was app.d/branch.js's, Stage 8.8j)
     expect(top).toContain("return !!env.current() && !!p && !p.preparing;");
     expect(missingKeys(["worktree.preparing", "worktree.preparingTitle", "worktree.sendWaits", "worktree.prepareFailed"])).toEqual([]);

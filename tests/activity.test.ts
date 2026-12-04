@@ -16,7 +16,7 @@ import { MemStorage } from "./helpers/fakedom.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, sseFns, sessionsSource } from "./helpers/source.ts";
+import { cssSource, hookFns, htmlSource, loadLib, sseFns, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -207,10 +207,10 @@ describe("row status helpers (lib.js)", () => {
     for (const l of I18N_LOCALES) for (const k of ["sessions.working", "sessions.unread"]) expect([l, k, typeof LOCALES[l][k] === "string" && LOCALES[l][k].length > 0]).toEqual([l, k, true]);
   });
   test("source checks: the stream's sessions event, the row mark, the favicon link, the CSS", () => {
-    const app = appSource();
     const html = htmlSource();
     const css = cssSource();
-    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "sessions")).toContain("(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }");
+    // (Stage 8.9b, D439) the sessions event on both streams: tests/web-sse.test.ts "the page's handlers: sessions, …";
+    // onActivity's run: tests/web-page-sessions.test.ts "onActivity: the server's clock, the rows' busy marks …"
     // (Stage 4.3b: rowStatus, linked sessions too; the row: React since Stage 8.5d, drawn in tests/web-sidebar.test.tsx)
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('mark: rowMark(s, l.seen, l.since, l.marked) || ""');
     // (the row's own state at 90, the tab shown again: web/features/sidebar since Stage 8.5f, tests/web-sidebar.test.tsx)
@@ -218,8 +218,7 @@ describe("row status helpers (lib.js)", () => {
     expect(side).toContain("onState(90, syncOwnRow);");
     expect(side).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');
     expect(readFileSync(join(ROOT, "web/features/sidebar/marks.ts"), "utf8")).toContain('if (!sid || document.hidden || stores().ui.getState().page === "settings") return false;'); // a hidden tab (or settings over the session) never marks seen
-    // leaving settings takes the mark the covered session missed
-    expect(fnBody(readFileSync(join(ROOT, "web/features/settings/frame.ts"), "utf8"), "hideSettings")).toContain('call("syncRowStates");'); // (Stage 8.7h: the dialog's own close)
+    // leaving settings takes the mark the covered session missed (Stage 8.9b: run in tests/web-settings.test.tsx "closing: … the rows' marks seen …")
     // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides
     // (Stage 8.5c: the SSE hub's syncList, tests/web-sse.test.ts: opened with no session stream, closed when one opens)
     expect(sessionsSource()).toContain("if (!current()) head().hub.syncList();"); // (Stage 8.8j: web/core/page/sessions.ts refreshSessions)

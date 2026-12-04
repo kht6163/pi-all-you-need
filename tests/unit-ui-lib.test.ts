@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, minifyScript, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, templateSource, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssSource, hookFns, htmlSource, loadLib, templateSource, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale, sessionsSource } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
@@ -190,10 +190,9 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.headerTitle({ id: "7", title: "renamed  title" }, st, "old")).toBe("renamed title"); // the server's title wins
     expect(UI.headerTitle(undefined, null, "오래된 세션 질문")).toBe("오래된 세션 질문"); // outside the 200 list
     expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
-    // app.js wiring: header is synced from renderSessions() and render(state) (its "state" hook), not only from openSession()
-    const app = appSource();
-    expect(fnBody(sessionsSource(), "renderSessions")).toMatch(/call\("drawList"\);\s*if \(menuKept\) call\("menuKeepRow", menuKept\);[^\n]*\n\s*syncHeader\(\);/); // (Stage 8.8j: web/core/page/sessions.ts; Stage 4.1k: an open row menu moves to its new row first; the list: React since Stage 8.5d)
-    expect(hookFns(app, "state")).toContain("syncHeader");
+    // the page's wiring: the header is synced from renderSessions() and render(state) (its "state" hook), not only from
+    // openSession() (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts "renderSessions: … then the header" and
+    // tests/hooks.test.ts "state: …" — syncHeader on the hub's state hook)
   });
   test("2.0c: GFM tables: alignment, optional outer pipes, escaped \\|, inline markdown, cell count normalization", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
@@ -257,39 +256,23 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     // nothing changed meanwhile: the check's own result
     hash = "5";
     for (const r of ["ok", "missing", "login"]) expect(await UI.resolveHash("5", async () => {}, async () => r, () => hash)).toBe(r);
-    // app.js wiring: the hashchange handler goes through resolveHash and only acts on its result
-    const handler = fnBody(sessionsSource(), "onHashChange"); // (Stage 8.8j: web/core/page/sessions.ts)
-    expect(handler).toContain("resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
-    expect(handler).toMatch(/if \(r === "ok"\) openSession\(h, ""\);/);
-    expect(handler).not.toMatch(/await sessionUsable/);
+    // the page's hashchange handler goes through resolveHash and only acts on its result (Stage 8.9b, D439: run in
+    // tests/web-page-sessions.test.ts "the #hash route: …" — ok opens, login keeps the #id, a gone one syncs the hash)
   });
   test("2.0c: a 401 from /state keeps the #hash and shows the login (both call sites)", async () => {
     const fake = (status: number) => async () => ({ status, ok: false, json: async () => ({}) }) as any;
     expect(await UI.checkSession("3", [], fake(401))).toEqual({ status: "login" });
-    const ss = sessionsSource(); // (Stage 8.8j: web/core/page/sessions.ts)
-    const usable = fnBody(ss, "sessionUsable");
-    expect(usable).toContain('if (r.status === "login") { call("showLogin"); return "login"; }');
-    expect(usable).not.toContain("replaceState");
-    const refresh = fnBody(ss, "refreshSessions");
-    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(\(usable === "missing" \|\| usable === "elsewhere"\) && current\(\) === checked\) \{[\s\S]*call\("syncHash"\);/); // (the dropped #id: through syncHash, Stage 2.5t; Stage 4.7z: also one another view shows)
-    const handler = fnBody(ss, "onHashChange");
-    expect(handler).toMatch(/else if \(r === "login"\) setCurrent\(h\);/);
-    expect(handler).toMatch(/else if \(r === "missing" && current\(\)\) call\("syncHash"\);/); // (#current again, through syncHash: Stage 2.5t)
+    // (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts) sessionUsable shows the login form on a 401 ("sessionUsable:
+    // a 401 …"); a list refresh while signed out keeps the #id, a dropped #id goes through syncHash, the hashchange keeps a
+    // signed-out #id as the open one ("the #hash route: signed out keeps the #id …", "refreshSessions: a #id that is gone …")
     expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('if (sid && !$("app")?.hidden) page.openSession(sid, "");'); // (showApp: Stage 8.7i)
   });
-  test("3.7n: a list refresh keeps an open session's kept title and a session menu that is no sidebar row's", () => {
-    // (the browser proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open)
-    const app = appSource(), ss = sessionsSource(); // (Stage 8.8j: web/core/page/sessions.ts)
-    const usable = fnBody(ss, "sessionUsable");
-    expect(usable).toContain("if (r.state && !list().titles[id]) LIST().setTitle(id, rawTitleFromState(r.state));"); // (Stage 8.5a: extraTitle is the list store's titles)
-    const render = fnBody(ss, "renderSessions"); // (the list drawn by React since Stage 8.5d: drawList)
-    expect(render).toContain('const menuKept = call("menuCloseRow") || ""; // a row menu stays on its row\'s ⋯ (keepRowMenu)');
-    expect(render).toMatch(/call\("drawList"\);\n  if \(menuKept\) call\("menuKeepRow", menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)
-    expect(render).not.toContain("closeMenu(");
-    // (Stage 8.5g) closeRowMenu / keepRowMenu: web/core/menus.ts closeRow / keepRow (a detached ⋯ closes it, no new row
-    // closes it): tests/web-menus.test.tsx
-    expect(app).not.toContain("function closeRowMenu("); // (Stage 8.8j: renderSessions calls the menus' menuCloseRow / menuKeepRow itself)
-  });
+  // 3.7n: a list refresh keeps an open session's kept title and a session menu that is no sidebar row's (the browser
+  // proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open).
+  // (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts) a kept title wins over the state's ("sessionUsable: … a
+  // kept one wins"); the list drawn with the row menu taken off and put on its new row, nothing else closed
+  // ("renderSessions: a row menu …"). (Stage 8.5g) closeRowMenu / keepRowMenu: web/core/menus.ts closeRow / keepRow (a
+  // detached ⋯ closes it, no new row closes it): tests/web-menus.test.tsx
   test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays correct (its time: tests/timing.serial.test.ts)", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t);
     const long = "https://e.example/" + "a".repeat(200000);
@@ -421,7 +404,7 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
       expect([l, s.slice(0, 6), r !== null && joined(r) === s]).toEqual([l, s.slice(0, 6), true]);
     }
     // a streaming open fence re-rendered on every tick: 20K characters of code in 200-character steps
-    const code = appSource().slice(0, 20000);
+    const code = readFileSync(join(ROOT, "web/core/page/sessions.ts"), "utf8").slice(0, 20000);
     const t0 = performance.now();
     for (let i = 200; i <= code.length; i += 200) UI.renderMarkdown(fakeDoc, "```ts\n" + code.slice(0, i));
     expect(performance.now() - t0).toBeLessThan(3000);
