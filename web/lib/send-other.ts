@@ -4,23 +4,24 @@
 // is; Interrupt is never swapped; with no run it sends as the plain chord does). On a touch screen (a phone, or a tablet
 // even with a hardware keyboard) no key sends: only the Send button. app.js's composer keydown and form submit and the
 // PiP panel's composer (web/features/pip) use it.
+/** The other of steer and followUp (POST /messages whenBusy); interrupt (or anything else) stays. */
+export function otherMode(mode: any) {
+  return mode === "steer" ? "followUp" : mode === "followUp" ? "steer" : mode;
+}
+/**
+ * What a composer keydown does: "send" (Enter with the platform's modifier: ⌘ on a Mac, Ctrl elsewhere; not both),
+ * "other" (the same with Shift), or null (anything else: a plain Enter is a new line). Never on a touch screen
+ * (env.touch), with Alt, or while composing (IME).
+ */
+export function sendKey(e: any, env: any = {}) {
+  if (!e || env.touch || e.key !== "Enter" || e.altKey || e.isComposing || e.keyCode === 229) return null;
+  const mod = env.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (!mod) return null;
+  return e.shiftKey ? "other" : "send";
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  /** The other of steer and followUp (POST /messages whenBusy); interrupt (or anything else) stays. */
-  function otherMode(mode: any) {
-    return mode === "steer" ? "followUp" : mode === "followUp" ? "steer" : mode;
-  }
-  /**
-   * What a composer keydown does: "send" (Enter with the platform's modifier: ⌘ on a Mac, Ctrl elsewhere; not both),
-   * "other" (the same with Shift), or null (anything else: a plain Enter is a new line). Never on a touch screen
-   * (env.touch), with Alt, or while composing (IME).
-   */
-  function sendKey(e: any, env: any = {}) {
-    if (!e || env.touch || e.key !== "Enter" || e.altKey || e.isComposing || e.keyCode === 229) return null;
-    const mod = env.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod) return null;
-    return e.shiftKey ? "other" : "send";
-  }
   api.registerShortcut("keys.composer", "Mod Shift Enter", "keys.sendOther");
   Object.assign(api, { otherMode, sendKey });
 }

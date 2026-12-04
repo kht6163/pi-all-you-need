@@ -15,19 +15,27 @@ A module is one `install(root)` that adds to the object; a new one is one import
 `install(root)` at the end of the file sets that root and holds only the `Object.assign(api, { … })` lines, one per
 section in the sections' order, then `root.PiaynLib = api` — so a caller that imports one helper does not keep the
 rest (`tests/lib-exports.test.ts` checks both). The registries' own entries (`registerCommand` for plan / until /
-schedule, `registerErrors`) stay next to their sections at the top level. The other modules still use the closure
-form below.
+schedule, `registerErrors`) stay next to their sections at the top level.
 
-The registries take entries through
-`registerCommand`, `registerErrors`, `registerSettingsTab` and `registerShortcut`:
+The feature modules (Stage 8.8f, D433) have the same shape: helpers at the top level, each name of PiaynLib also a
+named export; a helper of core or of another feature is a named import (`import { fmtClock } from "./core"`; no
+import cycles: `runLibOn` refuses one). Their `install(root)` holds `const api = root.PiaynLib;`, the registry calls
+(`api.registerX(…)`) and the `Object.assign(api, { … })` lines, in the module's order — so the registries fill in
+install order, as before (a top-level call would fill them in import order). A module that reads `root` (its `t` /
+`I18N`) has core's `let root` and its install sets it. The registries take entries through `registerCommand`,
+`registerErrors`, `registerSettingsTab` and `registerShortcut`:
 
 ```ts
 // <feature> (Stage …): what it is
-export function install(root: any): void {
+import { fmtClock } from "./core";
+let root: any = typeof window !== "undefined" ? window : globalThis;
+const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
+/** … */
+export function myHelper(x: any) { return t("my.key", { x, at: fmtClock(x.at) }); }
+
+export function install(r: any): void {
+  root = r;
   const api = root.PiaynLib;
-  const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
-  /** … */
-  function myHelper(x: any) { return t("my.key", { x }); }
   api.registerCommand({ name: "mine", args: true, session: true }); // its runner: App.command("mine", …) in app.d
   api.registerErrors({ my_code: "my.err.code" }); // only a code whose text is not its err.<code>
   Object.assign(api, { myHelper });

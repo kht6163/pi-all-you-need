@@ -23,7 +23,7 @@ test("fmtClock: the locale's short time of day, as MCP's and SSH's own clocks ga
   for (const loc of ["ko", "en", "ja", "zh-CN"]) {
     withLocale(loc, () => expect([loc, UI.fmtClock(at)]).toEqual([loc, I18N.dateTime(new Date(at), { timeStyle: "short" })]));
   }
-  for (const f of ["lib.d/mcp.js", "lib.d/ssh.js"]) expect([f, publicSource(f).includes("api.fmtClock("), /function clock\(/.test(publicSource(f))]).toEqual([f, true, false]);
+  for (const f of ["lib.d/mcp.js", "lib.d/ssh.js"]) expect([f, publicSource(f).includes(" fmtClock("), /function clock\(/.test(publicSource(f))]).toEqual([f, true, false]);
 });
 
 test("dayNames: exported, the names the schedule editor's day buttons had (Sunday first)", () => {
@@ -47,10 +47,10 @@ test("wfProgress: done, then at work and failed when there are; the card's head 
     expect(UI.runningWorkflowText({ name: "w", run: 3, wave: 2, waves: 3, done: 2, total: 5, running: 1, failed: 0 })).toBe(`${I18N.t("wf.card", { name: "w" })} · ${I18N.t("wf.wave", { current: 2, total: 3 })} · ${I18N.t("wf.done", { done: 2, total: 5 })}, ${I18N.t("wf.running", { count: 1 })}`);
     expect(UI.runningWorkflowText({ run: 3, wave: 4, waves: 3, done: 1, total: 5, running: 0, failed: 2 })).toBe(`${I18N.t("wf.cardRun", { run: 3 })} · ${I18N.t("wf.wave", { current: 3, total: 3 })} · ${I18N.t("wf.done", { done: 1, total: 5 })}, ${I18N.t("wf.failed", { count: 2 })}`);
   });
-  // (lib.d's functions are indented in its IIFE: the line after each one's head; Stage 5.8l: both through wfProgressText)
+  // (the line after each one's head; Stage 5.8l: both through wfProgressText; Stage 8.8f: top-level, no indent)
   const lib = publicSource("lib.d/workflows.js"), after = (head: string) => lib.slice(lib.indexOf(head)).split("\n").slice(0, 4).join("\n");
-  expect([after("  function wfHead(run").includes("wfProgressText("), after("  function runningWorkflowText(w").includes("wfProgressText(")]).toEqual([true, true]);
-  expect([after("  function wfProgressText(").includes("wfProgress("), lib.split('tr("wf.wave"').length - 1]).toEqual([true, 1]);
+  expect([after("export function wfHead(run").includes("wfProgressText("), after("export function runningWorkflowText(w").includes("wfProgressText(")]).toEqual([true, true]);
+  expect([after("export function wfProgressText(").includes("wfProgress("), lib.split('tr("wf.wave"').length - 1]).toEqual([true, 1]);
   expect(lib.split('parts.push(tr("wf.running"').length - 1).toBe(1);
 });
 

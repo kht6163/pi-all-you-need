@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
-import { runLibOn } from "./helpers/web-lib.ts";
+import { runLibOn, webLibFiles } from "./helpers/web-lib.ts";
 
 const UI = loadLib();
 const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
@@ -73,6 +73,21 @@ describe("lib.js exports by section", () => {
     expect(names.filter((n) => !Object.hasOwn(core, n) || core[n] !== UI[n])).toEqual([]);
     const body = src.slice(src.indexOf("\nexport function install("));
     expect(body.split("\n").filter((l) => /^  \S/.test(l) && !/^  (Object\.assign\(api, |root = r;|root\.PiaynLib = api;|return api;)/.test(l))).toEqual([]);
+  });
+
+  test("(Stage 8.8f, D433) the feature modules: each name one puts on PiaynLib is also its named export, the same value; its install only registers and collects", async () => {
+    let all = 0;
+    for (const file of webLibFiles().filter((f) => !f.endsWith("/core.ts"))) {
+      const mod: any = await import(file);
+      const src = readFileSync(file, "utf8");
+      const names = assignedNames(src);
+      all += names.length;
+      expect([file, names.filter((n) => !Object.hasOwn(mod, n) || mod[n] !== UI[n])]).toEqual([file, []]);
+      const body = src.slice(src.indexOf("\nexport function install("));
+      // (a register call's argument may go on over more lines, indented deeper, closed by `});` / `);`)
+      expect([file, body.split("\n").filter((l) => /^  \S/.test(l) && !/^  (Object\.assign\(api, |root = r;|const api = root\.PiaynLib;|api\.register\w+\(|\}\);|\);|\/\/ |\/\*\*| \*)/.test(l))]).toEqual([file, []]);
+    }
+    expect(all).toBeGreaterThan(400);
   });
 
   test("the names are only what the names say: plain identifiers of the closure, not renamed (`a: b`)", () => {

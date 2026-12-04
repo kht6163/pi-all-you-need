@@ -2,8 +2,9 @@
 // module is one install(root) that adds to the export object PiaynLib, as the old classic scripts did: core.ts first
 // (it makes the object and sets root.PiaynLib), then the feature modules in the byte order of their file names (the
 // order src/static.ts served lib.d in). A new module is one import line and one list line here, in that order
-// (tests/web-lib.test.ts checks that every file of this folder is listed, in order). core.ts's helpers are also its
-// named exports (Stage 8.8c, D433; its install only collects them), the first step to importing a helper alone.
+// (tests/web-lib.test.ts checks that every file of this folder is listed, in order). Every module's helpers are also its
+// named exports (Stage 8.8c core, 8.8f the features, D433; an install only registers and collects them), the first
+// step to importing a helper alone.
 // Built two ways: the vanilla page gets a classic IIFE bundle of this file in lib.js's place (it reads window.PiaynLib
 // on load), the React code imports it as ESM. On a page where the IIFE ran first, importing this returns that object
 // instead of making a second one (one set of registries, one layerStack per page).

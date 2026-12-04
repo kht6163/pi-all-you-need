@@ -51,7 +51,7 @@ describe("goals in the page", () => {
   test("index.html: the work chip's wrapper, the icon; /until; a check note's output folded; the CSS", () => {
     expect(html).toContain('<span id="goal-chip" class="work-wrap" hidden></span>');
     expect(html).toContain('<symbol id="i-target"');
-    expect(libSource()).toContain("const c = api.goalChip(state);");
+    expect(libSource()).toContain("const c = goalChip(state);"); // (Stage 8.8f: progress.ts imports core's goalChip)
     expect(app).not.toContain("function syncGoal(");
     expect(app).toContain('\nApp.command("until", async (arg, sid) => {\n');
     expect(app).toContain('if (!String(arg ?? "").trim()) { bridgeCall("editGoal", sid); return; }');

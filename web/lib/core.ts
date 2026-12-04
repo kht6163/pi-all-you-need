@@ -9,6 +9,8 @@
 // as a lib.d fragment, 8.1g as a module; see web/lib/README.md): the register* functions are exported for it.
 /** The page (window; install's root, a test's own root under runLibOn): read at call time, never at load. */
 let root: any = typeof window !== "undefined" ? window : globalThis;
+/** What a feature module reads of its root (Stage 8.8f): the i18n runtime (its `t`) and, in install, PiaynLib. */
+export type LibRoot = { PiaynI18n?: any; PiaynLib?: any };
 /** The exports (globalThis.PiaynLib), filled by install. */
 const api: any = {};
 // UI texts come from the i18n runtime (public/i18n.js + public/i18n/*.js), looked up at call time so a language
@@ -2630,7 +2632,7 @@ export function dayNames(lang: any) {
  * once a repeat skipped turns (Stage 4.9m, D257: its last message still waited), `skipped` {count, at} (at: the last
  * skip, formatted as `next`).
  */
-export function scheduleWhen(s: any, lang: any) {
+export function scheduleWhen(s: any, lang: any): { next: string; repeat?: { key: string; params: Record<string, unknown> }; skipped?: { count: number; at: string } } {
   const o: any = { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
   const when = (at: any) => {
     try { return new Intl.DateTimeFormat(lang, { ...o, timeZone: s.zone || undefined }).format(new Date(at)); }

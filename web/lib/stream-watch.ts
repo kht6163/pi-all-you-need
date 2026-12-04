@@ -15,74 +15,75 @@
 // server's (the last ping's `every`), kept by the watcher for the next stream, so one that dies before its first ping
 // is watched too; a ping without a period is heard and leaves it. A stream the browser or its owner closed (readyState
 // CLOSED) is not the watch's: it ends quietly (its owner's own handlers decide). Pure: `env` injects the clock.
+/** A new stream that hears nothing at all this long (times the tries) is made again. */
+export const STREAM_FIRST_MS = 10000;
+const STREAM_FIRST_TRIES = 6;
+/** Ping periods of silence after which a stream is made again: watched, and when the tab shows again. */
+export const STREAM_QUIET = 2.5, STREAM_BACK = 1.5;
+const CLOSED = 2; // EventSource.CLOSED
+/**
+ * streamWatcher(env): env = { now() -> ms, later(fn, ms) -> timer, clear(timer) }. One for the page (its period is
+ * the server's, its count of streams in a row that heard nothing is the page's: any stream that hears resets it).
+ * Returns { watch(source, stale) -> { heard(), shown(), stop() }, period() -> ms (0: none heard yet) }.
+ */
+export function streamWatcher(env: any) {
+  let period = 0; // the server's ping period (ms), from the last ping that named one
+  let stalls = 0; // streams in a row that heard nothing at all
+  function watch(source: any, stale: any) {
+    let heardAt = env.now(), any = false, done = false, quietT: any = null, firstT: any = null;
+    const silent = (n: any) => period > 0 && env.now() - heardAt > period * n;
+    const stop = () => {
+      if (done) return;
+      done = true;
+      if (quietT != null) env.clear(quietT);
+      if (firstT != null) env.clear(firstT);
+      quietT = firstT = null;
+      try { source.removeEventListener("ping", onPing); } catch {}
+    };
+    const closed = () => source.readyState === CLOSED;
+    const end = (why: any) => {
+      if (done) return;
+      const mine = !closed();
+      stop();
+      if (!mine) return; // (closed by the browser or its owner: theirs; it does not count as a stall either)
+      if (!any) stalls++;
+      stale(why);
+    };
+    const arm = () => {
+      if (quietT != null) env.clear(quietT);
+      quietT = period > 0 ? env.later(look, period) : null;
+    };
+    function look() {
+      quietT = null;
+      if (done) return;
+      if (closed()) stop();
+      else if (silent(STREAM_QUIET)) end("quiet");
+      else arm();
+    }
+    const heard = () => {
+      if (done) return;
+      heardAt = env.now();
+      if (any) return;
+      any = true;
+      stalls = 0;
+      if (firstT != null) env.clear(firstT);
+      firstT = null;
+    };
+    function onPing(ev: any) {
+      heard();
+      let every = 0;
+      try { every = Number(JSON.parse(ev.data).every); } catch {}
+      if (!done && Number.isFinite(every) && every > 0 && every !== period) { period = every; arm(); }
+    }
+    source.addEventListener("ping", onPing);
+    firstT = env.later(() => { firstT = null; if (!any) end("first"); }, STREAM_FIRST_MS * Math.min(stalls + 1, STREAM_FIRST_TRIES));
+    arm();
+    return { heard, shown: () => { if (!done && silent(STREAM_BACK)) end("back"); }, stop };
+  }
+  return { watch, period: () => period };
+}
+
 export function install(root: any): void {
   const api = root.PiaynLib;
-  /** A new stream that hears nothing at all this long (times the tries) is made again. */
-  const STREAM_FIRST_MS = 10000;
-  const STREAM_FIRST_TRIES = 6;
-  /** Ping periods of silence after which a stream is made again: watched, and when the tab shows again. */
-  const STREAM_QUIET = 2.5, STREAM_BACK = 1.5;
-  const CLOSED = 2; // EventSource.CLOSED
-  /**
-   * streamWatcher(env): env = { now() -> ms, later(fn, ms) -> timer, clear(timer) }. One for the page (its period is
-   * the server's, its count of streams in a row that heard nothing is the page's: any stream that hears resets it).
-   * Returns { watch(source, stale) -> { heard(), shown(), stop() }, period() -> ms (0: none heard yet) }.
-   */
-  function streamWatcher(env: any) {
-    let period = 0; // the server's ping period (ms), from the last ping that named one
-    let stalls = 0; // streams in a row that heard nothing at all
-    function watch(source: any, stale: any) {
-      let heardAt = env.now(), any = false, done = false, quietT: any = null, firstT: any = null;
-      const silent = (n: any) => period > 0 && env.now() - heardAt > period * n;
-      const stop = () => {
-        if (done) return;
-        done = true;
-        if (quietT != null) env.clear(quietT);
-        if (firstT != null) env.clear(firstT);
-        quietT = firstT = null;
-        try { source.removeEventListener("ping", onPing); } catch {}
-      };
-      const closed = () => source.readyState === CLOSED;
-      const end = (why: any) => {
-        if (done) return;
-        const mine = !closed();
-        stop();
-        if (!mine) return; // (closed by the browser or its owner: theirs; it does not count as a stall either)
-        if (!any) stalls++;
-        stale(why);
-      };
-      const arm = () => {
-        if (quietT != null) env.clear(quietT);
-        quietT = period > 0 ? env.later(look, period) : null;
-      };
-      function look() {
-        quietT = null;
-        if (done) return;
-        if (closed()) stop();
-        else if (silent(STREAM_QUIET)) end("quiet");
-        else arm();
-      }
-      const heard = () => {
-        if (done) return;
-        heardAt = env.now();
-        if (any) return;
-        any = true;
-        stalls = 0;
-        if (firstT != null) env.clear(firstT);
-        firstT = null;
-      };
-      function onPing(ev: any) {
-        heard();
-        let every = 0;
-        try { every = Number(JSON.parse(ev.data).every); } catch {}
-        if (!done && Number.isFinite(every) && every > 0 && every !== period) { period = every; arm(); }
-      }
-      source.addEventListener("ping", onPing);
-      firstT = env.later(() => { firstT = null; if (!any) end("first"); }, STREAM_FIRST_MS * Math.min(stalls + 1, STREAM_FIRST_TRIES));
-      arm();
-      return { heard, shown: () => { if (!done && silent(STREAM_BACK)) end("back"); }, stop };
-    }
-    return { watch, period: () => period };
-  }
   Object.assign(api, { streamWatcher, STREAM_FIRST_MS, STREAM_QUIET, STREAM_BACK });
 }
