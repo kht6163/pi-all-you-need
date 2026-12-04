@@ -1,8 +1,8 @@
 # public/app.d: app.js fragments
 
 `src/static.ts` serves `public/app.js` followed by every `*.js` file here (sorted by the bytes of the name, dot files
-left out) as one script, `/assets/app.<hash>.js` (`assetBody`, `fragmentFiles`). The same holds for `public/css.d/`
-(`*.css`, after `app.css`). With no fragments the asset is the file as is. (Stage 8.1g) `lib.js` is `web/lib` built
+left out) as one script, `/assets/app.<hash>.js` (`assetBody`, `fragmentFiles`). (Stage 8.8l) The stylesheet
+is `web/styles/` and `web/features/<f>/<f>.css`, built (`src/web-build.ts` `cssFiles`). With no fragments the asset is the file as is. (Stage 8.1g) `lib.js` is `web/lib` built
 (`web/lib/index.ts`: `core.ts`, then one module per feature, each an `install(root)` adding to `PiaynLib`; it was
 `public/lib.js` and `public/lib.d/`).
 Between two script parts comes a newline (when the part lacks one) and a `;` line, so a fragment whose last statement

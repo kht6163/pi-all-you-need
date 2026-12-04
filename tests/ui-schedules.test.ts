@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { readFileSync } from "node:fs";
-import { appSource, cssSource, fnBody, htmlSource, itemsSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssFile, cssSource, fnBody, htmlSource, itemsSource, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -84,7 +84,7 @@ describe("scheduled messages in the page", () => {
     expect(itemsSource()).toContain('{item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}'); // (the log's user row: React, Stage 8.6e / 8.6l)
     expect(fnBody(app, "refreshSessions")).toContain('bridgeCall("noteServerClock", listed && listed.now);');
     expect(fnBody(app, "onActivity")).toContain('bridgeCall("noteServerClock", ev && ev.now);');
-    const own = readFileSync(join(ROOT, "public/css.d/schedules.css"), "utf8");
+    const own = cssFile("features/schedules/schedules.css");
     for (const rule of [".sched-chip{", ".sched-mark{", ".sch-pnl{", ".sch-editing{", "@media (max-width: 599px){\n  .sch-board{ place-items:end stretch;"]) expect([rule, own.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain(".sched-mark{");
     expect(css).toContain(".rn-paused{"); // (Stage 5.0l) Running now says paused

@@ -11,6 +11,12 @@
 //       /assets/icons.<hash>.svg and names it on the page (its preload, the markup's <use href>).
 //   The virtual module "virtual:features" imports every web/features/<name>/index.ts, names in byte order (as
 //   src/static.ts fragmentFiles orders fragments): a new feature adds its folder and edits no list.
+//   (3) (Stage 8.8l, D432) the stylesheet: cssFiles (web/styles/tokens.css, base.css, shell.css, then every
+//       web/features/<f>/<f>.css, folders in byte order: the cascade order, which was public/app.css then css.d/*.css)
+//       as one minified file styles-<hash>.css (a virtual CSS entry of @import lines). Never imported from JS: Bun
+//       1.4.3 puts a lazy chunk's imported CSS into the entry's CSS too. The page links `css.first` in its head
+//       (src/static.ts {{WEB_CSS}}); `css.features` names the file that holds each feature's rules (all `first`
+//       until Stage 8.8w's lazy CSS).
 //   (Stage 8.8b, D431) `extra` (the server's PIAYN_WEB_EXTRA, read once when it starts; tests only: the e2e's fixture
 //   feature tests/fixtures/web-feature) is one more feature folder, imported last; production builds have none.
 // The cache: <cache root>/<source hash>/ holds the built files, their .gz (9) and .br (11) and manifest.json; the cache
@@ -31,12 +37,14 @@ import { errLine } from "./mask.ts";
 /** One built file: its name (hashed already: "main-h3zrq4e0.js"; "lib.js" for (2)), its bytes and compressed forms. */
 export type WebFile = { name: string; body: Uint8Array; gz?: Uint8Array; br?: Uint8Array };
 /** A bundle: the files, the entry, the chunks it imports statically (modulepreload), its stylesheets, (2) when built. */
-export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: string[]; lib?: WebFile; icons?: WebFile };
+export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: WebCss; lib?: WebFile; icons?: WebFile };
+/** (Stage 8.8l) The bundle's stylesheets: the page's first one (none without CSS sources) and, per feature folder with a <f>.css, the file holding its rules. */
+export type WebCss = { first?: string; features: Record<string, string> };
 /** What the server serves: the bundle (absent when none could be built or read), whether this source built, why not. */
 export type WebBuild = { ok: boolean; error?: string; bundle?: WebBundle; from: "cache" | "build" | "last" | "none"; ms: number; compressed: Promise<void>; older?: Map<string, string> };
 
 /** Changes when this file's output changes in a way the hash of its own bytes would not show (it is hashed too). */
-const BUILD_MARK = "web1";
+const BUILD_MARK = "web2";
 /** Cache folders kept (the newest by use). */
 export const KEEP = 3;
 /** How long a server waits for another process making the same folder, ms. */
@@ -99,6 +107,24 @@ export function featureEntries(root: string): string[] {
     .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((n) => join(dir, n, "index.ts"));
 }
 
+/** web/styles/ in cascade order (Stage 8.8l): the tokens (the three theme blocks), the reset, the app's frame and shared parts. */
+export const STYLE_FILES = ["tokens.css", "base.css", "shell.css"] as const;
+
+/**
+ * (Stage 8.8l, D432) The stylesheet's sources in cascade order: web/styles/STYLE_FILES (feature ""), then each
+ * web/features/<f>/<f>.css (folders in byte order, with or without an index.ts), then `extra`'s *.css (feature: its
+ * folder's name; names in byte order). A rule later in this list wins over an earlier one of equal specificity.
+ */
+export function cssFiles(root: string, extra?: string): { feature: string; file: string }[] {
+  const out: { feature: string; file: string }[] = [];
+  for (const n of STYLE_FILES) { const f = join(root, "web", "styles", n); if (existsSync(f)) out.push({ feature: "", file: f }); }
+  const dir = join(root, "web", "features");
+  const names = existsSync(dir) ? readdirSync(dir).filter((n) => !n.startsWith(".")).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))) : [];
+  for (const n of names) { const f = join(dir, n, `${n}.css`); if (existsSync(f)) out.push({ feature: n, file: f }); }
+  if (extra) for (const f of filesUnder(extra, ".")) if (f.endsWith(".css") && !f.includes("/")) out.push({ feature: extra.split("/").filter(Boolean).at(-1)!, file: join(extra, f) });
+  return out;
+}
+
 /**
  * The Bun plugin of the virtual modules: "virtual:features" (with `extra`'s index.ts last) and (2)'s entry
  * "piayn:lib-entry". Also for a test's Bun.plugin.
@@ -110,7 +136,11 @@ export function webPlugin(root: string, extra?: string): BunPlugin {
     setup(b) {
       b.onResolve({ filter: /^virtual:features$/ }, () => ({ path: "features", namespace: "piayn-virtual" }));
       b.onResolve({ filter: /^piayn:lib-entry$/ }, () => ({ path: "lib-entry", namespace: "piayn-virtual" }));
-      b.onLoad({ filter: /.*/, namespace: "piayn-virtual" }, (a) => ({
+      b.onResolve({ filter: /^piayn:styles$/ }, () => ({ path: "styles", namespace: "piayn-virtual" }));
+      b.onLoad({ filter: /.*/, namespace: "piayn-virtual" }, (a) => a.path === "styles" ? {
+        loader: "css",
+        contents: cssFiles(root, extra).map((f) => `@import ${JSON.stringify(f.file)};\n`).join(""),
+      } : ({
         loader: "js",
         contents: a.path === "features"
           ? [...featureEntries(root), ...(extraFile ? [extraFile] : [])].map((f) => `import ${JSON.stringify(f)};\n`).join("") || "export {};\n"
@@ -181,7 +211,19 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
     if (o.kind === "entry-point" && name.endsWith(".js")) main = name;
   }
   if (!main) throw new Error("no entry in the build's output");
-  const css = files.filter((f) => f.name.endsWith(".css")).map((f) => f.name);
+  if (files.some((f) => f.name.endsWith(".css"))) throw new Error("a web/ module imports CSS (a feature's <f>.css is the stylesheet's, never imported: src/web-build.ts (3))");
+  const css: WebCss = { features: {} };
+  const sources = cssFiles(root, extra);
+  if (sources.length) {
+    const s = await Bun.build({ entrypoints: ["piayn:styles"], target: "browser", minify: true, naming: "styles-[hash].[ext]", plugins });
+    if (!s.success) throw new Error(s.logs.map(String).join("; ") || "the stylesheet's build failed");
+    const o = s.outputs.find((x) => x.path.endsWith(".css"));
+    const name = o?.path.replace(/^\.\//, "") ?? "";
+    if (!o || !/^styles-[0-9a-z]+\.css$/.test(name)) throw new Error(`unexpected stylesheet output ${o?.path}`);
+    files.push({ name, body: new Uint8Array(await o.arrayBuffer()) });
+    css.first = name;
+    for (const f of sources) if (f.feature) css.features[f.feature] = name;
+  }
   let lib: WebFile | undefined;
   if (existsSync(join(root, "web", "lib", "index.ts"))) {
     const l = await Bun.build({ entrypoints: ["piayn:lib-entry"], format: "iife", target: "browser", minify: true, define, plugins });
@@ -191,7 +233,9 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
   return { hash, files, main, preload: staticChunks(main, text), css, lib, icons: iconsFile(root) };
 }
 
-type Manifest = { v: 1; hash: string; main: string; preload: string[]; css: string[]; files: string[]; lib: boolean; icons?: string };
+type Manifest = { v: 1 | 2; hash: string; main: string; preload: string[]; css: WebCss | string[]; files: string[]; lib: boolean; icons?: string };
+/** A manifest's css (v1, before Stage 8.8l: the entry's imported stylesheets, a list). */
+const manifestCss = (c: Manifest["css"]): WebCss => Array.isArray(c) ? { first: c[0], features: {} } : { first: c?.first, features: { ...(c?.features ?? {}) } };
 /** A sprite file name of a manifest (anything else: none). */
 const ICONS_NAME = /^icons\.[0-9a-f]{12}\.svg$/;
 
@@ -199,7 +243,7 @@ const ICONS_NAME = /^icons\.[0-9a-f]{12}\.svg$/;
 function readCached(dir: string): WebBundle | undefined {
   try {
     const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
-    if (m.v !== 1) return undefined;
+    if (m.v !== 1 && m.v !== 2) return undefined;
     const read = (name: string): WebFile => {
       const f: WebFile = { name, body: new Uint8Array(readFileSync(join(dir, name))) };
       for (const z of ["gz", "br"] as const) if (existsSync(join(dir, `${name}.${z}`))) f[z] = new Uint8Array(readFileSync(join(dir, `${name}.${z}`)));
@@ -208,7 +252,7 @@ function readCached(dir: string): WebBundle | undefined {
     const now = new Date();
     try { utimesSync(dir, now, now); } catch {} // (in use: pruned last)
     const icons = typeof m.icons === "string" && ICONS_NAME.test(m.icons) ? read(m.icons) : undefined;
-    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: m.css, lib: m.lib ? read("lib.js") : undefined, icons };
+    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: manifestCss(m.css), lib: m.lib ? read("lib.js") : undefined, icons };
   } catch {
     return undefined;
   }
@@ -220,7 +264,7 @@ function writeCached(cacheRoot: string, dir: string, b: WebBundle): void {
   try {
     mkdirSync(tmp, { recursive: true, mode: 0o700 });
     for (const f of extras(b)) writeFileSync(join(tmp, f.name), f.body);
-    const m: Manifest = { v: 1, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib, ...(b.icons ? { icons: b.icons.name } : {}) };
+    const m: Manifest = { v: 2, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib, ...(b.icons ? { icons: b.icons.name } : {}) };
     writeFileSync(join(tmp, "manifest.json"), JSON.stringify(m));
     try { renameSync(tmp, dir); } catch { /* another process put it there first */ }
   } finally {
@@ -358,7 +402,7 @@ export function olderWebFiles(cacheRoot: string, b: WebBundle): Map<string, stri
     if (!/^[0-9a-f]{24}$/.test(n) || n === b.hash) continue;
     try {
       const m = JSON.parse(readFileSync(join(cacheRoot, n, "manifest.json"), "utf8")) as Manifest;
-      if (m.v !== 1 || !Array.isArray(m.files)) continue;
+      if ((m.v !== 1 && m.v !== 2) || !Array.isArray(m.files)) continue;
       for (const f of m.files) if (typeof f === "string" && /^[\w-]+-[0-9a-z]+\.(?:js|css)$/.test(f) && !own.has(f) && !out.has(f)) out.set(f, join(cacheRoot, n));
       if (typeof m.icons === "string" && ICONS_NAME.test(m.icons) && m.icons !== b.icons?.name && !out.has(m.icons)) out.set(m.icons, join(cacheRoot, n));
     } catch {}

@@ -57,7 +57,7 @@ if (V().on) {
 
   // The session search filters the list as typed. In the search box: Enter opens the first match, Esc clears it and
   // returns to the composer. (Stage 7.3b, D382) Its focus gives the drawer's list room on a low screen (.side-search,
-  // app.css): it stays after the focus went elsewhere in the drawer while the screen is low (app.js setDrawer drops it).
+  // web/styles/shell.css): it stays after the focus went elsewhere in the drawer while the screen is low (app.js setDrawer drops it).
   const search = document.getElementById("search") as HTMLInputElement | null, side = document.getElementById("sidebar");
   if (search && side) {
     const low = matchMedia("(max-height: 480px)"), mobile = matchMedia("(max-width: 899px)");

@@ -1,7 +1,7 @@
 // The log's keyed rows (Stage 8.6d; design 8.5 §4.3 T1): one row per item key, drawn again only when its signature
 // changed (memo on `sig`: the locale, the day and the item's JSON, as the vanilla reconcile had it). Each row is a React
 // view (registerTranscriptView, web/features/transcript/views.ts; the basic types' in items.tsx): its own element, the row
-// node itself. Every row node is a direct child of `container` with data-key (app.css #col > [data-key]:
+// node itself. Every row node is a direct child of `container` with data-key (web/styles/shell.css #col > [data-key]:
 // content-visibility; find and the context panel read data-eid / __entryId / __item on them); React keeps them in the
 // rows' order (keyed) and removes the nodes of rows that went. (Stage 8.8a: the DOM islands of vanilla item types, and
 // the list's own order and removal pass they needed, are gone.)

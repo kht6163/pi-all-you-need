@@ -6,10 +6,10 @@
 // tests/web-pip.test.tsx; tests/e2e.d/pip.ts drives the window in Chrome.
 // Run: bun test tests/ui-pip-window.test.ts
 import { describe, expect, test } from "bun:test";
-import { cssSource, loadLib, publicSource } from "./helpers/source.ts";
+import { cssFile, cssSource, loadLib, publicSource } from "./helpers/source.ts";
 
 const UI = loadLib();
-const pcss = publicSource("css.d/pip.css");
+const pcss = cssFile("features/pip/pip.css");
 const VIEW = { w: 1280, h: 900 };
 /** The docked window's rect at 1280 x 900 (bottom-right, 16px in, 400 x 600). */
 const DOCKED = { left: 864, top: 284, width: 400, height: 600 };

@@ -14,7 +14,7 @@ import { pageLib } from "../../core/globals.ts";
 
 type Badge = { head: string; tail?: string; title: string; host: boolean; tool?: string };
 
-/** The badge's words ("MCP · <server>" gives way with an ellipsis, "· host" never: css.d/mcp.css), in the pill itself. */
+/** The badge's words ("MCP · <server>" gives way with an ellipsis, "· host" never: web/features/mcp/mcp.css), in the pill itself. */
 function McpBadge({ b }: { b: Badge }): ReactNode {
   return <><span className="smc-tc-a">{b.head}</span>{b.tail ? <span className="smc-tc-b">{b.tail}</span> : null}</>;
 }

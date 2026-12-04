@@ -11,7 +11,7 @@ import { setFilter, tags, toggleStrip } from "./store.ts";
 
 const L = () => pageLib();
 
-/** A row's chips (sessionRow slot 13): one per tag, a line of their own under the title (css.d/session-tags.css). */
+/** A row's chips (sessionRow slot 13): one per tag, a line of their own under the title (web/features/session-tags/session-tags.css). */
 export function TagChips({ args }: { args: unknown[] }): ReactNode {
   const t = useT();
   const on = useStore(tags, (s) => s.on), filter = useStore(tags, (s) => s.filter);

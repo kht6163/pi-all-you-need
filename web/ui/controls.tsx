@@ -1,6 +1,6 @@
 // The app's form controls for the React parts (Stage 8.2d): app.js's icon, uiInput, uiCheck and uiSeg (Stage 3.7h,
 // 3.7s; user rule 2026-10-22: no native select, no native-looking checkbox, no plain input) with the same markup,
-// classes and data-ui-key, so css (the "form controls" block of app.css) and the e2e find them as before. `disabled`
+// classes and data-ui-key, so css (the "form controls" block of web/styles/shell.css) and the e2e find them as before. `disabled`
 // is the caller's whole answer (a busy flag included).
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../core/i18n.ts";

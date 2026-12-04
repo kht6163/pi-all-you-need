@@ -1,0 +1,18 @@
+*{ box-sizing:border-box; }
+html,body{ height:100%; }
+/* (Stage 4.8i, D244) the document never scrolls: the app grid is the viewport and its panes (the log, the session list,
+   settings) scroll inside it without chaining to the page (on a phone a page scrolled into the empty space below the
+   app, and iOS left it there after the keyboard closed: app.d/viewport.js puts it back at 0). overflow:hidden keeps a
+   touch or wheel from moving it; overscroll-behavior:none keeps the page from bouncing (and Android's pull-to-refresh
+   off it, as in an installed app). On html only: body stays overflow:visible, so it is no scroll box of its own */
+html{ overflow:hidden; overscroll-behavior:none; }
+body{
+  margin:0; background:var(--bg); color:var(--fg);
+  font:15px/1.65 var(--font-sans); -webkit-font-smoothing:antialiased;
+  word-break:keep-all; overflow-wrap:anywhere;
+}
+button{ font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+.i{ width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid var(--border); border-radius:var(--r-sm); padding:3px 5px; margin-left:auto; background:var(--surface); }
+

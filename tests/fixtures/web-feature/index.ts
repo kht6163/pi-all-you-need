@@ -10,7 +10,7 @@ import { command } from "../../../web/core/commands.ts";
 import { entry } from "../../../web/core/entries.ts";
 import { legacy, pageLib } from "../../../web/core/globals.ts";
 import { onClose, onForget } from "../../../web/core/lifecycle.ts";
-import "./e2e.css";
+// (its e2e.css is the folder's stylesheet: src/web-build.ts cssFiles takes an extra folder's *.css, last; never imported)
 
 const w = window as any;
 /** The e2e's window into the page (public/app.d/x-piayn-window.js), read when a handler runs. */

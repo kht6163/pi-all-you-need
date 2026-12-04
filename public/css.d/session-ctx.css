@@ -1,8 +1,0 @@
-/* a session row's long press (Stage 4.1f, D194; app.d/session-ctx.js): on a touch screen a finger held on a row opens
-   the session menu, so the row's text is not selected and the browser's link callout does not show */
-@media (hover: none), (pointer: coarse){
-  .s-row a.session{ -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
-}
-/* the session menu grew (Copy link, Copy folder path, Mark unread): in a short window it scrolls instead of leaving it
-   (placeMenu keeps it inside by its offsetHeight) */
-#session-menu{ max-height:calc(100vh - 16px); max-height:calc(100dvh - 16px); overflow-y:auto; overscroll-behavior:contain; }

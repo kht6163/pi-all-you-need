@@ -11,7 +11,7 @@ import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, headSource, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssFile, cssSource, fnBody, headSource, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -269,7 +269,7 @@ describe("the page", () => {
 
 
   test("CSS: the window and the sheet forms, hidden rules, the button's dot by data-state, tokens only", () => {
-    const pcss = publicSource("css.d/pip.css");
+    const pcss = cssFile("features/pip/pip.css");
     expect(css).toContain(pcss.trim().slice(0, 80)); // (served after app.css)
     for (const sel of [".pip[hidden], .pip-scrim[hidden]{ display:none; }", ".pip[data-form=sheet]{", ".pip-btn[data-state=unread] .pip-dot{", ".pip-btn[data-state=busy] .pip-dot{", ".pip-via{"]) expect([sel, pcss.includes(sel)]).toEqual([sel, true]);
     expect(pcss).not.toMatch(/#[0-9a-f]{3,8}\b/i); // (colors from the theme's tokens: light and dark)

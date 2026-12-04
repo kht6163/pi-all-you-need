@@ -74,7 +74,7 @@ export function prCommentReason(code: any, params: any) {
 /**
  * The confirm dialog's paragraphs ([class, text]; public/app.js confirmDanger renders each as a <p>): the repository
  * and its visibility, the PR, the size, the warnings, a first-time repository, the bots line. Name / value pairs are
- * .prc-cf-k / .prc-cf-v (css.d/pr-comment.css lays them out as two columns).
+ * .prc-cf-k / .prc-cf-v (web/features/pr-comment/pr-comment.css lays them out as two columns).
  */
 export function prCommentConfirmRows(p: any) {
   const rows = [

@@ -1,6 +1,7 @@
 // UI source text for the source-check tests (Stage 3.0a). Every reader goes through publicSource(), which returns the
-// bytes src/static.ts serves for that asset: app.js, lib.js and app.css with their fragment directories appended
-// (Stage 3.0h, assetBody: public/app.d, lib.d, css.d), every other file as is; index.html is the template, before its
+// bytes src/static.ts serves for that asset: app.js with its fragment directory appended (Stage 3.0h, assetBody:
+// public/app.d), every other file as is; (Stage 8.8l) the stylesheet is cssSource(): web/styles/ and the features'
+// <f>.css in cascade order (src/web-build.ts cssFiles), before the build minifies it; index.html is the template, before its
 // {{NAME_EXT}} placeholders are filled. A script's as written: the server prints it without whitespace and comments
 // (Stage 5.7t1, src/static.ts minifyScript). tests/helpers.test.ts checks that the text is what the server serves.
 // (Stage 8.1g) lib.js is the exception: the server serves web/lib built (src/web-build.ts), so its source text is web/lib's
@@ -10,6 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetBody, fragmentFiles, placeholder, STATIC_ASSETS } from "../../src/static.ts";
 import { webLibFiles } from "./web-lib.ts";
+import { cssFiles } from "../../src/web-build.ts";
 import { VENDOR_PUBLIC } from "../../src/vendor.ts";
 import { ROOT } from "./env.ts";
 
@@ -70,7 +72,20 @@ export const appSource = () => publicSource("app.js");
 /** (Stage 8.8e, D429) The page's head, app.js's first names (the hook list, the hub, the back stack, api): web/core/page-head.ts. */
 export const headSource = () => readFileSync(join(ROOT, "web/core/page-head.ts"), "utf8");
 export const libSource = () => publicSource("lib.js");
-export const cssSource = () => publicSource("app.css");
+let css: string | undefined;
+/**
+ * (Stage 8.8l, D432) The stylesheet's source: src/web-build.ts cssFiles' files one after another (a file that does not
+ * end in a newline gets one), as public/app.css with css.d/*.css was (Stage 8.8l moved them here); the build minifies it into one file.
+ */
+export function cssSource(): string {
+  if (css === undefined) {
+    const parts = cssFiles(ROOT).map((f) => readFileSync(f.file, "utf8"));
+    css = parts.map((p, i) => (i < parts.length - 1 && !p.endsWith("\n") ? `${p}\n` : p)).join("");
+  }
+  return css;
+}
+/** (Stage 8.8l) One stylesheet source file under web/: "styles/shell.css", "features/pip/pip.css". */
+export const cssFile = (rel: string) => readFileSync(join(ROOT, "web", rel), "utf8");
 /** public/index.html as written (placeholders not filled). */
 export const htmlSource = () => publicSource("index.html");
 /** (Stage 8.8h, D430) The icons' sprite (web/icons.svg; the page names it as /assets/icons.<hash>.svg): its <symbol>s. */
@@ -84,11 +99,12 @@ export const topbarSource = () => ["web/core/topbar.ts", "web/features/topbar/To
  * Derived lists for the source checks (Stage 3.0t): a lint loops over one of these instead of naming files, so a new
  * asset or fragment is covered without editing the test, and nothing drops out of a check silently. `publicDir`: another
  * copy of public/ (tests/ui-sources.test.ts). The UI's text sources as the browser gets them: every content-hashed asset
- * (src/static.ts STATIC_ASSETS; app.js, lib.js and app.css with their fragments appended), then index.html (the template).
+ * (src/static.ts STATIC_ASSETS; app.js with its fragments appended), then the stylesheet ("web.css": cssSource, Stage
+ * 8.8l), then index.html (the template).
  */
 export function uiSources(publicDir = PUBLIC): { name: string; src: string }[] {
-  const read = (n: string) => (publicDir === PUBLIC || n === "lib.js" ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
-  return [...STATIC_ASSETS, "index.html"].map((name) => ({ name, src: read(name) }));
+  const read = (n: string) => (n === "web.css" ? cssSource() : publicDir === PUBLIC || n === "lib.js" ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
+  return [...STATIC_ASSETS, "web.css", "index.html"].map((name) => ({ name, src: read(name) }));
 }
 /** A language dictionary (public/i18n/<locale>.js): the one place UI text is written. */
 export const isDictionary = (name: string) => name.startsWith("i18n/");

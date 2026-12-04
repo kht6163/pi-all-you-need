@@ -1,5 +1,5 @@
 // The login question (`event: ssh-auth`, design §9 "the login question window", Q12; React since Stage 8.2f): a dialog
-// over everything (#app inert, above #confirm: css.d/ssh.css z-index), drawn into its own <div id="ssh-ask" class="confirm
+// over everything (#app inert, above #confirm: web/features/ssh/ssh.css z-index), drawn into its own <div id="ssh-ask" class="confirm
 // ssh-ask"> at the end of the body. The host's question as text, a password field unless the host echoes, Send /
 // Cancel, the seconds left. The typed answer is never in React's state: the field is the DOM's own, emptied the moment
 // it is sent, and it leaves the DOM with the dialog. Closing it without an answer (Esc, Back, the backdrop, another

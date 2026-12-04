@@ -167,7 +167,7 @@ fi
 echo "== 4. static caching / compression"
 HH=$(hdr -H 'Accept-Encoding: gzip' $B/)
 ET=$(echo "$HH" | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')
-JS=$(curl -s $B/ | grep -o '/assets/app\.[0-9a-f]*\.js'); CSS=$(curl -s $B/ | grep -o '/assets/app\.[0-9a-f]*\.css')
+JS=$(curl -s $B/ | grep -o '/assets/app\.[0-9a-f]*\.js'); CSS=$(curl -s $B/ | grep -o '/assets/web/styles-[0-9a-z]*\.css')
 check "HTML: no-cache + ETag, not compressed" bash -c "echo '$HH' | grep -qi '^cache-control: no-cache' && [ -n '$ET' ] && ! echo '$HH' | grep -qi '^content-encoding'"
 check "HTML revalidation -> 304" test "$(code -H "If-None-Match: $ET" $B/)" = 304
 JH=$(hdr -H 'Accept-Encoding: gzip' $B$JS); JET=$(echo "$JH" | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')
@@ -180,7 +180,7 @@ check "UI JS has no secure-context-only API without fallback (UUID: getRandomVal
 CSP_WANT="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 check "CSP header unchanged on / and on JS assets (self only, no inline script/style)" bash -c "[ \"\$(curl -s -D - -o /dev/null $B/ | grep -i '^content-security-policy:' | cut -d' ' -f2- | tr -d '\r')\" = \"\$1\" ] && [ \"\$(curl -s -D - -o /dev/null $B$JS | grep -i '^content-security-policy:' | cut -d' ' -f2- | tr -d '\r')\" = \"\$1\" ]" _ "$CSP_WANT"
 check "index.html: viewport-fit=cover, no external URLs, no inline script/style; every src/href is same-origin" bash -c "H=\$(curl -s $B/); echo \"\$H\" | grep -q 'viewport-fit=cover' && ! echo \"\$H\" | grep -qiE 'https?://|//[a-z0-9.-]+\\.[a-z]' && ! echo \"\$H\" | grep -qiE '<script>|<script [^>]*>[^<]|<style|style=|\son[a-z]+=' && ! echo \"\$H\" | grep -oE '(src|href)=\"[^\"]*\"' | grep -vqE '=\"(/|#)'"
-check "every JS/CSS asset linked from index.html is served (hashed, immutable); theme, i18n, lib, app and app.css among them" bash -c 'us=$(curl -s $1/ | grep -oE "/assets/[^\"]+\.(js|css)"); for n in theme i18n lib app; do echo "$us" | grep -qE "^/assets/$n\.[0-9a-f]+\.js$" || exit 1; done; echo "$us" | grep -qE "^/assets/app\.[0-9a-f]+\.css$" || exit 1; for u in $us; do echo "$u" | grep -qE "\.[0-9a-f]{6,}\.(js|css)$" && curl -s -D - -o /dev/null $1$u | grep -qi "^cache-control:.*immutable" || exit 1; done' _ "$B"
+check "every JS/CSS asset linked from index.html is served (hashed, immutable); theme, i18n, lib, app and the web stylesheet among them" bash -c 'us=$(curl -s $1/ | grep -oE "/assets/[^\"]+\.(js|css)"); for n in theme i18n lib app; do echo "$us" | grep -qE "^/assets/$n\.[0-9a-f]+\.js$" || exit 1; done; echo "$us" | grep -qE "^/assets/web/styles-[0-9a-z]+\.css$" || exit 1; for u in $us; do echo "$u" | grep -qE "(\.[0-9a-f]{6,}|/web/[a-z]+-[0-9a-z]+)\.(js|css)$" && curl -s -D - -o /dev/null $1$u | grep -qi "^cache-control:.*immutable" || exit 1; done' _ "$B"
 check "UI never parses HTML from strings (no innerHTML/outerHTML/insertAdjacentHTML/document.write in any .js under public/: assets, dictionaries, fragments)" bash -c "! grep -rnE --include='*.js' 'innerHTML|outerHTML|insertAdjacentHTML|document\.write' public"
 # Stage 2.1 sessions: rename / archive / delete on a throwaway session (the global checks apply to the new routes; the
 # 403/415 requests need no credential: Origin and Content-Type are checked before auth)

@@ -126,7 +126,7 @@ export function pipShortcut(e: any, env: any = {}) {
   return String(e.code || "") === "KeyA";
 }
 // ---- the window's geometry (Stage 3.6b, D126; amends D110's steps): free px, moved by its head and resized from its
-// edges (web/features/pip); css.d/pip.css reads them as custom properties from the panel's own adopted stylesheets, written
+// edges (web/features/pip); web/features/pip/pip.css reads them as custom properties from the panel's own adopted stylesheets, written
 // only from pipGeoCss's text (integers, never other text: no inline style under the CSP). A geometry: { w?, h? } docked
 // (the bottom-right place of 3.3i / 3.4n) or { w?, h?, x, y, ax: "l"|"r", ay: "t"|"b" } floating (px from that corner).
 export const PIP_GEO = Object.freeze({ minW: 320, minH: 360, defW: 400, defH: 600, max: 8192, gap: 8, topbar: 48, key: 20, slop: 4, dockSlop: 24 });

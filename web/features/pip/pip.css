@@ -24,7 +24,7 @@
    Stage 5.0s) lifts it higher, 8px above that top (--pip-up), the height shrinking with it (160px at least) */
 .pip[data-form=window]{ --pip-up:max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px)); bottom:var(--pip-up); width:min(var(--pip-w, 400px), var(--pip-max));
   height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))); }
-/* an empty session's composer sits higher (app.css :root[data-view=empty] .composer-wrap: max(18vh, --s-6) under it
+/* an empty session's composer sits higher (web/styles/shell.css :root[data-view=empty] .composer-wrap: max(18vh, --s-6) under it
    instead of --s-4): the window rises by the same amount (Stage 3.4n). From 1200px without the Files tile the rule
    below (more specific) keeps the window in its own column at the bottom instead. */
 :root[data-view=empty] .pip[data-form=window]{ --pip-up:max(calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px));
@@ -134,7 +134,7 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-atts{ flex:none; margin:0; padding:var(--s-2) var(--s-2) 0; max-height:132px; overflow-y:auto; border-top:1px solid var(--border); }
 .pip-atts[hidden]{ display:none; }
 .pip-atts:not([hidden]) + .pip-form{ border-top:none; }
-/* (Stage 5.0u; 5.6n, D296) PiP's quotes over the chips and the box: the composer's strips (css.d/quote-reply.css .qr-strip,
+/* (Stage 5.0u; 5.6n, D296) PiP's quotes over the chips and the box: the composer's strips (web/features/quote-reply/quote-reply.css .qr-strip,
    .qr-from "#12 “title”" over each session's run, .qr-clear), stacked, scrolling past a few */
 .pip-quote{ flex:none; display:flex; flex-direction:column; gap:4px; margin:var(--s-2) var(--s-2) 0; min-width:0; }
 .pip-quote[hidden]{ display:none; }

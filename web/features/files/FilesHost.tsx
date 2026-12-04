@@ -10,7 +10,7 @@ import { closeFiles, files } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 
 const Panel = lazy(() => chunk(import("./FilesPanel.tsx")));
-/** Phones: a full-screen sheet (css.d/files.css). */
+/** Phones: a full-screen sheet (web/features/files/files.css). */
 export const filesPhone = () => typeof matchMedia === "function" && matchMedia("(max-width: 599px)").matches;
 
 export function FilesHost({ host }: { host: HTMLElement }) {

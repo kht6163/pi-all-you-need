@@ -1,7 +1,7 @@
 // The incoming sheet's frame (Stage 5.6l, D295; React since Stage 8.5i, D418's sheet): #inc-sheet (always in the page,
 // hidden while closed) and, while open, its lazy inside (./Body.tsx). A modal: #app inert, a back-stack layer ("incoming":
 // Back closes it), Esc, the backdrop and Close close it with the focus back to where it was opened from; the panel
-// (tabindex -1) takes the focus when it opens; Tab stays in it. A phone gets it at the bottom, full width (css.d).
+// (tabindex -1) takes the focus when it opens; Tab stays in it. A phone gets it at the bottom, full width (incoming.css).
 import { lazy, Suspense, useLayoutEffect, type ComponentType } from "react";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";

@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, sseRegs, withLocale, spriteSource } from "./helpers/source.ts";
+import { appSource, between, cssFile, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, spriteSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -510,7 +510,7 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
   });
 
   test("the shared form controls (Stage 3.7s): web/ui/controls.tsx's UiSeg / UiCheck / UiInput (app.js's gone with their last vanilla user, Stage 8.7h); their styles are app.css's, none left in mcp.css; CSS for MCP's touch and listbox", () => {
-    const mcpCss = publicSource("css.d/mcp.css"), appCss = publicSource("app.css");
+    const mcpCss = cssFile("features/mcp/mcp.css"), appCss = ["tokens", "base", "shell"].map((n) => cssFile(`styles/${n}.css`)).join("");
     for (const n of ["uiSeg", "uiCheck", "uiInput"]) expect([n, app.includes(`\nfunction ${n}(`)]).toEqual([n, false]);
     const controls = readFileSync(join(ROOT, "web/ui/controls.tsx"), "utf8");
     for (const n of ["UiSeg", "UiCheck", "UiInput"]) expect([n, controls.includes(`export function ${n}`)]).toEqual([n, true]);

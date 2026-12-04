@@ -4,7 +4,7 @@
 // it back). In the first chunk: the values are applied at the load (3.4n's stepped size migrated once) and another
 // tab's change is followed from the first open on (3.4n's stepped size is moved at the load: store.ts pipLoadKeys;
 // this module is in the panel's lazy chunk). `rest` is what this browser keeps (localStorage
-// piayn.pip.geo), `live` what is drawn (the same, or a drag's frame). Both reach css.d/pip.css only through apply():
+// piayn.pip.geo), `live` what is drawn (the same, or a drag's frame). Both reach web/features/pip/pip.css only through apply():
 // <body>'s data-pip-ax / data-pip-ay (floating) and the panel's two adopted stylesheets (their text only from lib.d
 // pipGeoCss: integers; no inline style, the CSP). The window's values every frame of a drag, the main column's room
 // (--pip-pw) only when it ends: the column never reflows under a drag. (Stage 5.0s, #22) While the window shows, the

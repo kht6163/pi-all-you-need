@@ -16,7 +16,7 @@
 .tool.shell[data-status=error] .ti{ color:var(--danger); }
 .tool.shell[data-status=interrupted] .ti{ color:var(--warning); }
 .shell-actions{ display:flex; align-items:center; justify-content:flex-end; gap:var(--s-2); padding:2px var(--s-2); background:var(--surface); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:1; }
-/* Copy and the whole output: the looks of .ans-copy / .tool-full (app.css), under classes app.js's #log handler does not act on */
+/* Copy and the whole output: the looks of .ans-copy / .tool-full (web/styles/shell.css), under classes app.js's #log handler does not act on */
 .tool.shell .shell-copy{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-subtle); }
 .tool.shell .shell-copy:hover, .tool.shell .shell-copy:focus-visible{ background:var(--surface-2); color:var(--fg); }
 .tool.shell .shell-copy .i{ width:14px; height:14px; }

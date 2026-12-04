@@ -287,7 +287,7 @@ export function sshPlatformText(h: any) {
 }
 
 // ---- the confirm dialogs: [class, text] paragraphs for confirmDanger. Rows are pairs: ["ssh-cf-k", label] then
-// ["ssh-cf-v", value] (css.d/ssh.css lays them out as a two-column grid); ["cf-warn ssh-cf-w", text] /
+// ["ssh-cf-v", value] (web/features/ssh/ssh.css lays them out as a two-column grid); ["cf-warn ssh-cf-w", text] /
 // ["cf-note ssh-cf-w", text] span both columns.
 const yesNo = (v: any) => t(v ? "ssh.cf.yes" : "ssh.cf.no");
 /** The summary's rows as [label, value, mono] (one row per hop and per file). */

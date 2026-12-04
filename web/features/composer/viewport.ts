@@ -1,5 +1,5 @@
 // The page stays where the app is (Stage 4.8i, D244; was public/app.d/viewport.js until Stage 8.7a): the document never
-// scrolls (app.css: html overflow:hidden, the app grid is the viewport, its panes scroll inside it without chaining).
+// scrolls (web/styles/shell.css: html overflow:hidden, the app grid is the viewport, its panes scroll inside it without chaining).
 // What can still move it is the browser: iOS Safari scrolls the page to show a focused field above its keyboard (its
 // keyboard covers the page instead of resizing it) and sometimes leaves it scrolled after the keyboard closes, the
 // app's top bar off the screen and an empty band below the composer. So the page goes back to 0 whenever it moved and

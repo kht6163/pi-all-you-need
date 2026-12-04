@@ -1127,10 +1127,11 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
 **Language** below). `index.html` loads `theme.js`
 (applies the saved theme before first paint), the dictionaries `i18n/<locale>.js`, the runtime `i18n.js`, `lib.js`
 (pure helpers, unit-tested under bun with a tiny fake DOM) and `app.js`; all are content-hashed `immutable` assets.
-`app.js`, `lib.js` and `app.css` may each have a fragment directory, `public/app.d/*.js`, `public/lib.d/*.js` and
-`public/css.d/*.css`: the server serves the file with its fragments appended (sorted by the bytes of their names) as one
+`app.js` may have a fragment directory, `public/app.d/*.js`: the server serves the file with its fragments appended (sorted by the bytes of their names) as one
 asset under the same `{{APP_JS}}`-style placeholder, hash, ETag and compression; with no fragments the asset is the file
-as is. Every script asset is sent without its whitespace and comments (names kept, the same program; printed by Bun's
+as is. The stylesheet is the web build's (`web/styles/tokens.css`, `base.css`, `shell.css`, then each
+`web/features/<f>/<f>.css`, folders in byte order: the cascade order), one minified `/assets/web/styles-<hash>.css`
+linked in the page's head. Every script asset is sent without its whitespace and comments (names kept, the same program; printed by Bun's
 transpiler on its first request, off the request path, then kept; a script it cannot print is sent as written). A
 feature can live in a fragment of its own, so branches that add features rarely touch the same lines. The rules
 (shared top-level scope, no name declared twice, `app.js`'s boot runs after every fragment) are in
@@ -1968,8 +1969,8 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
 ### Static files and caching
 
 Static: `index.html` (`no-cache`, ETag/304; one page per language carrying that dictionary only, picked by the
-`piayn-lang` cookie or `Accept-Language`, `Vary: Accept-Encoding, Cookie, Accept-Language`), `/assets/app.<hash>.js|css` (with their `app.d` / `css.d`
-fragments; `/assets/lib.<hash>.js` with `lib.d`), `/assets/i18n.<hash>.js`,
+`piayn-lang` cookie or `Accept-Language`, `Vary: Accept-Encoding, Cookie, Accept-Language`), `/assets/app.<hash>.js` (with its `app.d`
+fragments; the web build's files under `/assets/web/`, its stylesheet `styles-<hash>.css` among them; `/assets/lib.<hash>.js` with `lib.d`), `/assets/i18n.<hash>.js`,
 `/assets/i18n/<locale>.<hash>.js` (`immutable`, brotli or gzip, Vary; scripts without whitespace and comments, the
 hash covering the source and Bun's version), `/favicon.svg` and `/favicon.ico` (the same SVG). Browsers advertise `br` only over https, so on plain-http
 Tailscale/loopback they get gzip; curl with `Accept-Encoding: br` gets brotli.

@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, publicSource } from "./helpers/source.ts";
+import { cssFile, cssSource, publicSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -86,7 +86,7 @@ describe("Stage 8.3g: PR comment under the call (React)", () => {
     expect([...page.hooks.keys()].sort()).toEqual(["sessionOpen 198", "state 198", "toolCard 58"]);
     const src = readdirSync(join(ROOT, "web/features/pr-comment")).map((f) => readFileSync(join(ROOT, "web/features/pr-comment", f), "utf8")).join("\n");
     for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", ".style.", "<select", "<input", "plain:"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
-    const css = publicSource("css.d/pr-comment.css");
+    const css = cssFile("features/pr-comment/pr-comment.css");
     for (const s of [".prc-body{", "white-space:pre-wrap", "unicode-bidi:isolate", ".cf-body:has(> .prc-cf-k){", '.prc-call-badge[data-state="pending"]', '.tool-body:has(> .prc-call[data-state="pending"])', ".prc-call[hidden]{ display:none; }"]) expect([s, css.includes(s)]).toEqual([s, true]);
     expect(/\.prc-body\{[^}]*(max-height|overflow:\s*(auto|scroll))/.test(css)).toBe(false); // (every line shows: no inner scroll)
     expect(cssSource()).toContain(".prc-repo{");

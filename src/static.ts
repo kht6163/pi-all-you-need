@@ -11,16 +11,18 @@
 // path: gzip (level 9) for the first gzip request, whose headers go at once and whose body follows when it is made
 // (Stage 5.3l: Bun.gzipSync there held the event loop about 85 ms on a server's first page load, app.js 32 ms); br in
 // the background while that client gets gzip, br once it is made.
-// app.js, lib.js and app.css are each served as one asset: the file followed by its fragment directory's files
-// (public/app.d/*.js, lib.d/*.js, css.d/*.css; Stage 3.0h, assetBody). No fragments: the asset is the file's bytes.
+// app.js is served as one asset: the file followed by its fragment directory's files (public/app.d/*.js; Stage 3.0h,
+// assetBody). No fragments: the asset is the file's bytes. (Stage 8.8l, D432) The stylesheet is the web build's
+// (web/styles/ and web/features/<f>/<f>.css, src/web-build.ts (3)): index.html's {{WEB_CSS}} line links its first file
+// in the head (the line is empty without a build); public/app.css and css.d/ are gone.
 // Every script asset (STATIC_ASSETS' .js: app.js and lib.js with their fragments, theme.js, i18n.js, the dictionaries)
 // is served without its whitespace and comments (Stage 5.7t1, D308; minifyScript): names kept, the same program. Made
 // on its first request, off the request path (Bun.Transpiler's async transform, app.js about 30 ms), then kept, like the
 // compressed forms; a script it cannot make so is served as written.
 // (Stage 8.1b, D414) The web build (src/web-build.ts, given as `web`): its files under /assets/web/<name>-<hash>.<ext>
 // (immutable; their gzip and br made by the build's cache, else when first asked for, as above), named on index.html's
-// {{WEB_MODULES}} line (a modulepreload per chunk the entry imports statically, its stylesheets, the entry as a module
-// script; the line is empty without a build); and its lib.js (web/lib/index.ts as an IIFE) is the lib.js asset, in place
+// {{WEB_MODULES}} line (a modulepreload per chunk the entry imports statically, the entry as a module script; the line
+// is empty without a build); and its lib.js (web/lib/index.ts as an IIFE) is the lib.js asset, in place
 // of public/lib.js and lib.d/ (served as built: already minified).
 // (Stage 8.8d, D435) A tab opened before a restart asks for its own bundle's lazy chunks later: the other bundles the
 // cache keeps (`webOlder`, src/web-build.ts olderWebFiles) are served under /assets/web/ too, read when first asked for
@@ -147,7 +149,7 @@ export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").
  * new asset is linted without editing a test's list. A JS/CSS file under public/ that is neither one of these nor a
  * fragment of one fails tests/ui-sources.test.ts.
  */
-export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js", "i18n.js", "app.css", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
+export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
 
 /**
  * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
@@ -155,7 +157,7 @@ export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js",
  * script's top-level scope (no top-level name declared twice: tests/fragments.test.ts); load-time references across
  * fragments only through function calls. (Stage 8.1g) lib.js has none: it is web/lib, built (src/web-build.ts).
  */
-export const FRAGMENT_DIRS: Readonly<Record<string, string>> = { "app.js": "app.d", "app.css": "css.d" };
+export const FRAGMENT_DIRS: Readonly<Record<string, string>> = { "app.js": "app.d" };
 /**
  * The lib.js served when there is no web/lib build (Stage 8.1g: public/lib.js is gone; the build failed with no good one
  * kept, or a caller gave none): a line in the browser's console instead of a 404, the server's log says why.
@@ -197,6 +199,8 @@ export function assetBody(publicDir: string, name: string): Buffer {
 
 /** index.html's line for the web build's modules (Stage 8.1b): its tags, or nothing without a build. */
 export const WEB_MODULES = "{{WEB_MODULES}}";
+/** (Stage 8.8l) index.html's line in its head for the web build's first stylesheet: its link, or nothing without one. */
+export const WEB_CSS = "{{WEB_CSS}}";
 /** The URL of a web build file. */
 export const webUrl = (name: string) => `/assets/web/${name}`;
 /** index.html's placeholder for the icons' sprite URL (Stage 8.8h). */
@@ -218,7 +222,8 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
   const icons: WebFile | undefined = web?.icons ?? iconsFile(join(publicDir, ".."));
   const iconsUrl = `/assets/${icons?.name ?? "icons.svg"}`;
   if (icons) assets.set(iconsUrl, Object.assign(icons, { zip: true, etag: `"${createHash("sha256").update(icons.body).digest("hex").slice(0, 16)}"`, type: SVG, cache: IMMUTABLE }));
-  const webTags = web ? [...web.preload.map((n) => `<link rel="modulepreload" href="${webUrl(n)}">`), ...web.css.map((n) => `<link rel="stylesheet" href="${webUrl(n)}">`), `<script type="module" src="${webUrl(web.main)}"></script>`].join("\n") : "";
+  const webTags = web ? [...web.preload.map((n) => `<link rel="modulepreload" href="${webUrl(n)}">`), `<script type="module" src="${webUrl(web.main)}"></script>`].join("\n") : "";
+  const cssTag = web?.css.first ? `<link rel="stylesheet" href="${webUrl(web.css.first)}">` : "";
   // the UI's language dictionaries (public/i18n/<locale>.js, see public/i18n/ko.js) are served like the other scripts
   for (const name of STATIC_ASSETS) {
     const js = name.endsWith(".js");
@@ -245,7 +250,9 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
   }
   const page = readFileSync(join(publicDir, "index.html"), "utf8");
   if (web && !page.includes(WEB_MODULES)) throw new Error(`public/index.html: no ${WEB_MODULES} line`);
-  const template = page.replace(`${WEB_MODULES}\n`, webTags ? `${webTags}\n` : "").replaceAll(WEB_MODULES, webTags);
+  if (!page.includes(WEB_CSS)) throw new Error(`public/index.html: no ${WEB_CSS} line`);
+  const template = page.replace(`${WEB_MODULES}\n`, webTags ? `${webTags}\n` : "").replaceAll(WEB_MODULES, webTags)
+    .replace(`${WEB_CSS}\n`, cssTag ? `${cssTag}\n` : "").replaceAll(WEB_CSS, cssTag);
   // (Stage 5.7t3, D309) one page per language: the template's dictionary tags but that language's taken out (each
   // dictionary stays named on i18n.js's tag, data-<locale>, for a later pick); pageLocale picks one per request
   const pages = new Map<I18nLocale, Asset>();

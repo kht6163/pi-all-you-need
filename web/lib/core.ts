@@ -1390,7 +1390,7 @@ export function filterSessions(sessions: any, query: any, projectOf: any) {
 
 // ---- projects (GET /api/projects rows: {id, name, defaultName, path, display, color, colorAuto, available, reason?,
 // lastUsed, createdAt}). There is no default project: every session is created in a project the user added. ---------
-/** The server's PROJECT_COLORS (src/projects.ts), in its order; app.css has a --proj-<name> token for each. */
+/** The server's PROJECT_COLORS (src/projects.ts), in its order; web/styles/tokens.css has a --proj-<name> token for each. */
 export const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"];
 /** Last path segment, like node's basename (trailing slashes ignored; "/" gives ""). */
 function baseName(p: any) { const s = String(p ?? "").replace(/\/+$/, ""); return s.slice(s.lastIndexOf("/") + 1); }

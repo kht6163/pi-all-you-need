@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { cssFile, cssSource, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -329,7 +329,7 @@ describe("what is left of it in the page, and its texts", () => {
     expect(() => publicSource("app.d/cleanup.js")).toThrow();
     expect(src.includes("confirmDanger(")).toBe(false);
     expect(["/api/cleanup/homes", "cuHomes", "cu-homes", "cleanup.homes"].filter((w) => src.includes(w))).toEqual([]);
-    expect(publicSource("css.d/cleanup.css")).not.toContain("cu-homes");
+    expect(cssFile("features/cleanup/cleanup.css")).not.toContain("cu-homes");
     expect(cssSource()).toContain(".cu-pnl{");
     for (const l of ["ko", "en", "ja", "zh-CN"]) expect([l, withLocale(l, () => tt("cleanup.homesLine"))]).toEqual([l, "cleanup.homesLine"]);
   });

@@ -398,8 +398,8 @@ export function mcpMerge(view: any, event: any) {
   return { view: { ...view, servers }, reload: false };
 }
 
-// ---- the confirm dialogs (design §6.3): [class, text] paragraphs for confirmDanger; app.css's .cf-body draws them.
-// Rows are pairs: ["smc-ap-k", label] then ["smc-ap-v", value] (css.d/mcp.css lays them out as a two-column grid);
+// ---- the confirm dialogs (design §6.3): [class, text] paragraphs for confirmDanger; web/styles/shell.css's .cf-body draws them.
+// Rows are pairs: ["smc-ap-k", label] then ["smc-ap-v", value] (web/features/mcp/mcp.css lays them out as a two-column grid);
 // ["cf-warn smc-ap-w", text] / ["cf-note smc-ap-w", text] span both columns.
 const SPEC_ORDER = ["transport", "scope", "projectId", "remote", "install", "stdio", "http"];
 const LAUNCH_ORDER = ["kind", "package", "version", "bin", "python", "with", "image", "tag", "digest", "flags", "command", "args"];

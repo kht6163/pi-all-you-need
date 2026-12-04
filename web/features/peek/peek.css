@@ -1,7 +1,7 @@
 /* ---- the preview of a linked session (Stage 5.8s, D320; public/app.d/peek.js): a modal over the page (#confirm's
    scaffolding: .confirm, .cf-backdrop, .cf-panel), its head (the name, its work, Go to session, Close), its conversation
-   (PiP's rows: css.d/pip.css .pip-msg / .pip-bubble / .pip-md / .pip-steps / .pip-note; a message from the parent or the
-   team: css.d/teams.css .tm-msg) and a box that sends it a message; a phone's fills the screen. */
+   (PiP's rows: web/features/pip/pip.css .pip-msg / .pip-bubble / .pip-md / .pip-steps / .pip-note; a message from the parent or the
+   team: web/features/teams/teams.css .tm-msg) and a box that sends it a message; a phone's fills the screen. */
 .peek{ place-items:center; }
 .peek-panel{ width:min(760px, 100%); height:min(86vh, 860px); max-height:100%; padding:0; gap:0; border-top-color:var(--accent); overflow:hidden; }
 .peek-head{ display:flex; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }

@@ -1,8 +1,0 @@
-/* The design tool's card (Stage 4.0e, web/features/design/Cards.tsx): the outcome, what the check found, Open in Design. */
-.dsg-call{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
-.dsg-call[data-state="pass"]{ border-left:3px solid var(--success); }
-.dsg-call[data-state="fail"]{ border-left:3px solid var(--danger); }
-.dsg-call[data-state="skipped"]{ border-left:3px solid var(--border); }
-.dsg-status{ margin:0; font-weight:600; overflow-wrap:anywhere; }
-.dsg-name{ margin:0; font:12px/1.4 var(--font-mono); color:var(--fg-muted); overflow-wrap:anywhere; }
-.dsg-issues{ margin:0; font-size:13px; color:var(--danger); }

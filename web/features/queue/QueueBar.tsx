@@ -1,5 +1,5 @@
 // The queue bar above the composer (#queue-bar; React since Stage 8.6g). Its rows are its own children, so the bar
-// shows while one of them does (app.css `.queue-bar:not(:has(> :not([hidden])))`):
+// shows while one of them does (web/styles/shell.css `.queue-bar:not(:has(> :not([hidden])))`):
 //   - #held-group (Stage 5.0d, D263; 5.6g: the first row): what a person's Stop held (state.held, lib heldItems): how
 //     many wait, View (the list: each message's start, who it is from and its mode, with Send, Edit for a person's own
 //     words, × to cancel sending it) and Send all. In flight its buttons are aria-disabled (not disabled: the focus stays).

@@ -3,7 +3,7 @@
 // appearance — app.js's store-backed names), localStorage keeps them, <html> shows them. No React: lib.js carries this
 // (web/core/early.ts), so app.js applies the saved ones while it loads (prefsInit), as before; theme.js already put the
 // theme and the appearance on <html> before the first paint.
-// - theme: dark by default (index.html); light, dark or system (no data-theme: app.css follows prefers-color-scheme);
+// - theme: dark by default (index.html); light, dark or system (no data-theme: web/styles/tokens.css follows prefers-color-scheme);
 //   the theme-color meta follows it (and the OS's scheme under "system")
 // - thinking: the model's reasoning blocks shown (folded, the default) or hidden altogether (<html>.hide-thinking: a
 //   switch needs no redraw)

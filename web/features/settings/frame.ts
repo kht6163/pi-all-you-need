@@ -16,7 +16,7 @@ const L = () => legacy() as Record<string, any>;
 const call = (name: string, ...a: unknown[]): any => { const f = L()[name]; return typeof f === "function" ? (f as Fn)(...a) : undefined; };
 const ui = () => stores().ui;
 const $ = (id: string): HTMLElement | null => (typeof document === "undefined" ? null : document.getElementById(id));
-/** (the phone layout: app.css's 899px) */
+/** (the phone layout: web/styles/shell.css's 899px) */
 export const phone = (): boolean => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
 
 /** The tabs in their order (lib SETTINGS_TABS: the built-in ones and those features registered). */

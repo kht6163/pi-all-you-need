@@ -6,7 +6,7 @@
 // Extensions; an outside change to the config files: [Accept] -> #confirm; a file it cannot use), the runtimes, the add
 // card and the list. Every string a server sends is set as text; a secret's field is a password input emptied after a
 // save; no secret or command goes to the URL or storage (localStorage keeps only the chosen view). Colours come from
-// data-* attributes and css.d/mcp.css.
+// data-* attributes and web/features/mcp/mcp.css.
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";

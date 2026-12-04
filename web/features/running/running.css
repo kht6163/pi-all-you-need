@@ -3,7 +3,7 @@
    the next 24 hours, a lane per session, its pins at whole percents: data-x, one rule per step — no inline styles:
    CSP), then a row per session (who, the message its run works on, its scheduled messages); one column on a phone. The
    sidebar's button sits beside the sidebar's close. Stage 5.6b (D291): the modal's two tabs (Sessions, Subagents: the
-   subagents board's pane, css.d/subagents-board.css), each with its count; the pane not shown is hidden. */
+   subagents board's pane, web/features/subagents/subagents.css), each with its count; the pane not shown is hidden. */
 .rn-board{ place-items:center; }
 .rn-panel{ width:min(1180px, 100%); height:min(92vh, 900px); max-height:100%; padding:0; gap:0; border-top-color:var(--accent); overflow:hidden; }
 .rn-panel:focus{ outline:none; }

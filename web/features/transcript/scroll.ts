@@ -2,7 +2,7 @@
 // while the reader is at the bottom [session.stick]; scrolling up stops it, scrolling back down resumes it. While it is
 // off, a "Jump to latest" button over the composer scrolls back to the end (and turns it on again).
 //   (Stage 5.7p, D303; review R8 P6) The end moves after the state's scroll when an item's height comes later: an item
-// off screen is laid out with an estimate until it is drawn (content-visibility, app.css), an image or a diagram grows
+// off screen is laid out with an estimate until it is drawn (content-visibility, web/styles/shell.css), an image or a diagram grows
 // when it loads. While the log follows, a change of #col's or #hist's size puts it at its end again; not within 500 ms
 // of a person's hand in the log (a card opened at the end stays where it was opened; the next state follows, as before).
 // Every scroll here runs in a layout-safe place: after a synchronous draw (the hub's state handlers 70 / 80, after
@@ -34,7 +34,7 @@ export function followEnd(): void {
 let landSeq = 0;
 /**
  * (Stage 5.7p, D303) A scroll that lands on a place in the log (Jump to latest, Find's match, the context panel's jump):
- * every item is drawn for it (#log.log-drawn: none skipped, app.css), so the place and the end are the real ones, not
+ * every item is drawn for it (#log.log-drawn: none skipped, web/styles/shell.css), so the place and the end are the real ones, not
  * estimates of items never drawn; two frames later items off screen may be skipped again, with the sizes they were drawn
  * at (contain-intrinsic-size: auto), so the place stays. `scroll(log)` scrolls.
  */

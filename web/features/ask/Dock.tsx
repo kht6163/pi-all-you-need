@@ -1,5 +1,5 @@
 // Where Ask cards show (Stage 4.1d, D192; React since Stage 8.6g): the dock above the composer (#ask-dock, in the
-// composer's column, never over it: css.d/ask.css) with the open session's waiting cards (its live state's asks: a
+// composer's column, never over it: web/features/ask/ask.css) with the open session's waiting cards (its live state's asks: a
 // page drawn from the device's copy shows none until the stream answers), and the cards of any session (the Priority
 // view's asking row, web/features/sidebar/priority.tsx). The card is a lazy chunk.
 import { lazy, Suspense, useLayoutEffect, type ReactNode } from "react";

@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script src="{{THEME_JS}}"></script>
-<link rel="stylesheet" href="{{APP_CSS}}">
+{{WEB_CSS}}
 <!-- the icons (Lucide; Stage 8.8h, D430): web/icons.svg, served as one immutable file; every icon refers to <this URL>#i-x (web/core/icons.ts iconHref) -->
 <link rel="preload" id="icons" href="{{ICONS_SVG}}" as="image" type="image/svg+xml">
 </head>
@@ -117,7 +117,7 @@
       <button id="jump-latest" class="jump-latest" type="button" data-i18n-aria-label="log.jumpLatest" data-i18n-title="log.jumpLatest" hidden><svg class="i"><use href="{{ICONS_SVG}}#i-arrow-down"/></svg><span data-i18n="log.jumpLatestShort"></span></button>
       <!-- (Stage 4.1d) the open session's Ask cards, above the queue bar (web/features/ask; hidden without one) -->
       <div id="ask-dock" class="ask-dock" hidden></div>
-      <!-- outside the form, which is a flex row below 900px; shown while one of its rows is (app.css): what a Stop held
+      <!-- outside the form, which is a flex row below 900px; shown while one of its rows is (web/styles/shell.css): what a Stop held
            (#held-group), then #queue-row while the agent works or something is queued (web/features/queue draws both) -->
       <div id="queue-bar" class="queue-bar"></div>
       <!-- plan mode (Stage 2.5f) is on in this session: what it means, and once the agent has answered, Approve plan

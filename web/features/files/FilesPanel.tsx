@@ -28,7 +28,7 @@ const FT_FOUND_MAX = 50;
 const FT_LIST_RECHECK_MS = 5000;
 /** The most folder listings asked for at once (each one is a git check-ignore the server runs); the rest wait. */
 export const FT_TREE_PARALLEL = 4;
-/** The deepest indent drawn (css.d/files.css data-depth rules; CSP: no inline styles); deeper rows stay at it. */
+/** The deepest indent drawn (web/features/files/files.css data-depth rules; CSP: no inline styles); deeper rows stay at it. */
 const FT_DEPTH_MAX = 12;
 
 type Folder = { entries?: any[]; truncated?: boolean; hidden?: number; git?: boolean; loading?: boolean; stale?: boolean; error?: () => string };

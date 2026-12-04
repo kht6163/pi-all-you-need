@@ -11,7 +11,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { loadStatic, SECURITY_HEADERS } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
-import { buildWeb, extraEntry, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { buildWeb, cssFiles, extraEntry, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
@@ -76,7 +76,7 @@ describe("buildWeb", () => {
     const at = ["A", "a10", "a9", "b"].map((n) => main.indexOf(`feat-${n}`));
     expect([at.every((i) => i >= 0), [...at].sort((x, y) => x - y)]).toEqual([true, at]);
     expect(main.includes("feat-hidden")).toBe(false);
-    expect(b.css).toEqual([]);
+    expect(b.css).toEqual({ features: {} }); // (no web/styles/, no <f>.css)
   });
   test("web/lib/index.ts: a classic IIFE that makes window.PiaynLib", () => {
     const ctx: any = {};
@@ -177,7 +177,7 @@ describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's 
   const base = tmpHome("piayn-web-extra-");
   const fx = fixture(join(base, "fx"));
   const extra = join(base, "extra");
-  write(extra, "index.ts", `import "./x.css";\nconsole.log("feat-extra");\n`);
+  write(extra, "index.ts", `console.log("feat-extra");\n`);
   write(extra, "x.css", `:root{--x:"extra"}\n`);
   test("imported after every web/features folder, its stylesheet a file of the bundle; the source hash covers its path and files", async () => {
     const h = webSourceHash(fx);
@@ -187,8 +187,8 @@ describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's 
     const main = text(b.files.find((f) => f.name === b.main)!.body);
     const at = ["A", "a10", "a9", "b", "extra"].map((n) => main.indexOf(`feat-${n}`));
     expect([at.every((i) => i >= 0), [...at].sort((x, y) => x - y)]).toEqual([true, at]);
-    expect(b.css.length).toBe(1);
-    expect(text(b.files.find((f) => f.name === b.css[0])!.body)).toContain("--x");
+    expect(b.css).toEqual({ first: b.css.first, features: { extra: b.css.first! } });
+    expect(text(b.files.find((f) => f.name === b.css.first)!.body)).toContain("--x");
     write(extra, "x.css", `:root{--x:"extra2"}\n`);
     expect(webSourceHash(fx, extra)).not.toBe(he);
     expect(webSourceHash(fx)).toBe(h);
@@ -204,9 +204,41 @@ describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's 
   test("the checkout: the production bundle has nothing of the test feature; with it (the e2e's), its registrations and stylesheet", async () => {
     const has = (b: WebBundle) => b.files.some((f) => /e2e launcher entry|--e2e-fragment|e2eFragment/.test(text(f.body)));
     const prod = (await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE })).bundle!;
-    expect([has(prod), prod.css]).toEqual([false, []]);
+    expect([has(prod), typeof prod.css.first]).toEqual([false, "string"]);
     const e2e = (await webBundle({ root: ROOT, cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE })).bundle!;
-    expect([has(e2e), e2e.css.length, e2e.hash === prod.hash]).toEqual([true, 1, false]);
+    expect([has(e2e), e2e.css.first === prod.css.first, e2e.css.features["web-feature"] === e2e.css.first, e2e.hash === prod.hash]).toEqual([true, false, true, false]);
+  });
+});
+
+describe("Stage 8.8l (D432): the stylesheet (web/styles/ and web/features/<f>/<f>.css)", () => {
+  const base = tmpHome("piayn-web-css-");
+  const fx = fixture(join(base, "fx"));
+  for (const [n, body] of [["shell", ".z{color:red}\n"], ["tokens", ":root{--t:1}\n"], ["base", "*{box-sizing:border-box}\n"]]) write(fx, `web/styles/${n}.css`, body!);
+  write(fx, "web/features/b/b.css", ".z{color:blue} /* b */\n.b{ -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }\n");
+  write(fx, "web/features/a10/a10.css", ".z{color:green}\n");
+  write(fx, "web/features/empty/empty.css", ".e{color:gray}\n"); // (a folder without index.ts: its <f>.css is still the stylesheet's)
+  write(fx, "web/features/a9/other.css", ".o{color:pink}\n"); // (not <f>.css: not a source; tests/ui-sources.test.ts refuses one in the checkout)
+  test("cssFiles: tokens, base, shell, then each folder's <f>.css in byte order; one minified file, a rule later in the list after an earlier one, -webkit- kept; css.features names it per folder; the manifest keeps it", async () => {
+    expect(cssFiles(fx).map((f) => [f.feature, f.file.slice(fx.length + 1)])).toEqual([["", "web/styles/tokens.css"], ["", "web/styles/base.css"], ["", "web/styles/shell.css"], ["a10", "web/features/a10/a10.css"], ["b", "web/features/b/b.css"], ["empty", "web/features/empty/empty.css"]]);
+    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    const b = r.bundle!;
+    expect(b.css.first).toMatch(/^styles-[0-9a-z]+\.css$/);
+    expect(b.css.features).toEqual({ a10: b.css.first, b: b.css.first, empty: b.css.first });
+    const css = text(b.files.find((f) => f.name === b.css.first)!.body);
+    const at = ["--t:1", "box-sizing", "color:red", "color:green", "color:#00f", ".e{"].map((s) => css.indexOf(s));
+    expect([at.every((i) => i >= 0), [...at].sort((x, y) => x - y)]).toEqual([true, at]);
+    expect([css.includes("-webkit-backdrop-filter"), css.includes("/* b */"), css.includes(".o{"), css.trimEnd().includes("\n")]).toEqual([true, false, false, false]);
+    const again = await webBundle({ root: fx, cacheRoot: join(base, "cache") }); // (read from the cache: manifest v2)
+    expect([again.from, again.bundle!.css]).toEqual(["cache", b.css]);
+    const serve = loadStatic(join(ROOT, "public"), { web: b });
+    const page = await serve(new Request("http://x/"), "/")!.text();
+    expect(page.slice(0, page.indexOf("</head>"))).toContain(`<link rel="stylesheet" href="/assets/web/${b.css.first}">`);
+  });
+  test("a web/ module that imports CSS fails the build (Bun would put a lazy chunk's CSS in the entry's: never imported)", async () => {
+    const fy = fixture(join(base, "fy"));
+    write(fy, "web/features/b/index.ts", `import "./b.css";\nconsole.log("feat-b");\n`);
+    write(fy, "web/features/b/b.css", ".b{color:red}\n");
+    await expect(buildWeb(fy)).rejects.toThrow("imports CSS");
   });
 });
 
@@ -258,7 +290,7 @@ describe("src/static.ts with a web build", () => {
     const { unlinkSync } = await import("node:fs");
     unlinkSync(join(pub, "index.html"));
     writeFileSync(join(pub, "index.html"), readFileSync(join(ROOT, "public/index.html"), "utf8").replace("{{WEB_MODULES}}\n", ""));
-    const b: WebBundle = { hash: "x", files: [{ name: "main-a.js", body: new Uint8Array() }], main: "main-a.js", preload: [], css: [] };
+    const b: WebBundle = { hash: "x", files: [{ name: "main-a.js", body: new Uint8Array() }], main: "main-a.js", preload: [], css: { features: {} } };
     expect(() => loadStatic(pub, { web: b })).toThrow("no {{WEB_MODULES}} line");
   });
 });
@@ -319,7 +351,12 @@ describe("a server", () => {
       expect([r.status, r.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
       await r.arrayBuffer();
       expect((await (await fetch(`${s.base}/api/me`)).json()).webBuild).toEqual({ ok: true });
-      expect(page.includes('rel="stylesheet" href="/assets/web/')).toBe(false); // (no test feature: PIAYN_WEB_EXTRA unset)
+      // (Stage 8.8l) the stylesheet: the build's first one, in the head, immutable
+      const css = /<link rel="stylesheet" href="(\/assets\/web\/styles-[0-9a-z]+\.css)">/.exec(page)?.[1];
+      expect([typeof css, page.indexOf(css!) < page.indexOf("</head>"), [...page.matchAll(/rel="stylesheet"/g)].length]).toEqual(["string", true, 1]);
+      const c = await fetch(`${s.base}${css}`);
+      expect([c.status, c.headers.get("cache-control"), c.headers.get("content-type")]).toEqual([200, "public, max-age=31536000, immutable", "text/css; charset=utf-8"]);
+      expect([(await c.text()).includes("--e2e-fragment")]).toEqual([false]); // (no test feature: PIAYN_WEB_EXTRA unset)
     } finally {
       await s.stop();
     }
@@ -364,16 +401,21 @@ describe("Stage 8.8d (D435): a tab opened before a restart", () => {
   const cache = join(base, "cache");
   const req = (p: string, h: Record<string, string> = {}) => new Request(`http://x${p}`, { headers: h });
   test("webBundle names the other kept bundles' files (not its own); static serves them under /assets/web/ (immutable, their gzip), a pruned one is a 404", async () => {
+    write(fx, "web/styles/tokens.css", ":root{--old:1}\n");
     const a = await webBundle({ root: fx, cacheRoot: cache });
     await a.compressed;
     expect([...a.older!.keys()]).toEqual([]);
     write(fx, "web/lazy.tsx", readFileSync(join(fx, "web/lazy.tsx"), "utf8").replace("<i>", "<i className=\"z\">"));
     write(fx, "web/icons.svg", readFileSync(join(fx, "web/icons.svg"), "utf8").replace("M1 1h2", "M1 1h3"));
+    write(fx, "web/styles/tokens.css", ":root{--new:1}\n");
     const b = await webBundle({ root: fx, cacheRoot: cache });
     const oldIcons = a.bundle!.icons!.name;
     expect([oldIcons === b.bundle!.icons!.name, b.older!.get(oldIcons)]).toEqual([false, join(cache, a.bundle!.hash)]);
     const old = a.bundle!.files.map((f) => f.name).filter((n) => !b.bundle!.files.some((f) => f.name === n));
-    expect(old.length).toBeGreaterThan(0); // (the lazy chunk and the entry naming it)
+    expect(old.length).toBeGreaterThan(0); // (the lazy chunk and the entry naming it, the stylesheet)
+    expect(old).toContain(a.bundle!.css.first!); // (Stage 8.8l) the old tab's stylesheet too
+    const oc = loadStatic(join(ROOT, "public"), { web: b.bundle, webOlder: b.older })(req(`/assets/web/${a.bundle!.css.first}`), `/assets/web/${a.bundle!.css.first}`)!;
+    expect([oc.status, oc.headers.get("content-type"), (await oc.text()).includes("--old")]).toEqual([200, "text/css; charset=utf-8", true]);
     expect([...b.older!.keys()].sort()).toEqual([...old, oldIcons].sort());
     expect([...b.older!.values()].every((d) => d === join(cache, a.bundle!.hash))).toBe(true);
     const serve = loadStatic(join(ROOT, "public"), { web: b.bundle, webOlder: b.older });

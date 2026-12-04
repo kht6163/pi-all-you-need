@@ -14,7 +14,7 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client, newSession, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
-import { loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { cssFile, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-priority-");
@@ -110,7 +110,7 @@ describe("pure parts", () => {
     const list = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
     expect(list).toContain('mark: L().rowMark(s, l.seen, l.since, l.marked) || ""');
     expect(list).toContain('linked: "sessions.linked"');
-    expect(publicSource("css.d/priority.css")).toContain(".s-state.linked{");
+    expect(cssFile("features/sidebar/sidebar.css")).toContain(".s-state.linked{");
   });
   // (the view's registrations and its tab: tests/web-sidebar.test.tsx since Stage 8.5d, web/features/sidebar)
 });

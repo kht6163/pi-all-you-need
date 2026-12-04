@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, publicSource, spriteSource } from "./helpers/source.ts";
+import { cssFile, cssSource, htmlSource, publicSource, spriteSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -128,7 +128,7 @@ describe("Stage 8.3g: push (React)", () => {
     const src = readdirSync(join(ROOT, "web/features/push")).map((f) => readFileSync(join(ROOT, "web/features/push", f), "utf8")).join("\n");
     for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", "autofocus", ".style.", "<select", "<input", "confirmDanger"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
     // CSS: server strings bidi-isolated, phone-width buttons, colours by data-*
-    const css = publicSource("css.d/push.css");
+    const css = cssFile("features/push/push.css");
     for (const rule of [".psh-repo-name{", ".psh-subject{", ".psh-error{", ".psh-vis[data-vis=public]{", ".psh-kind[data-kind=new]{", ".psh-error[data-tone=info]{ color:var(--fg); }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain("unicode-bidi:isolate");
     expect(cssSource()).toContain(".psh-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; }");

@@ -41,7 +41,7 @@ export function sessionTreeRows(rows: any, opts: any = {}) {
 }
 /**
  * Tree lines (Stage 3.6g, D128): the drawn rows (sessionTreeRows' order) -> the same entries with `tree`, the
- * connectors css.d/session-tree.css draws left of a row. One char per column: an ancestor's column is "|" (its line
+ * connectors web/features/sidebar/sidebar.css draws left of a row. One char per column: an ancestor's column is "|" (its line
  * goes on below this row) or "_" (it ended above), then the row's own "t" (├) or "l" (└, the last of its siblings).
  * grouped (the Projects view's project group): every row hangs under the project ("t"/"l"; a nested row "|t", "|l",
  * "_t", "_l"); else only nested rows hang, under their lead ("t"/"l"), a top-level row has "". Not an array: [].

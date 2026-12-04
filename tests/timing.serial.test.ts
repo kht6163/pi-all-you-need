@@ -422,7 +422,7 @@ describe("Stage 5.3l (an asset's first gzip, src/static.ts loadStatic)", () => {
     const SIZE = 4 << 20;
     const src = readdirSync(join(ROOT, "src")).filter((f) => f.endsWith(".ts")).sort().map((f) => readFileSync(join(ROOT, "src", f), "utf8")).join("\n");
     const raw = new TextEncoder().encode(src.repeat(Math.ceil(SIZE / src.length)).slice(0, SIZE));
-    const serve = loadStatic(join(ROOT, "public"), { web: { hash: "t", files: [{ name: "big.js", body: raw }], main: "big.js", preload: [], css: [] } });
+    const serve = loadStatic(join(ROOT, "public"), { web: { hash: "t", files: [{ name: "big.js", body: raw }], main: "big.js", preload: [], css: { features: {} } } });
     const url = webUrl("big.js");
     // what a gzip of it costs this thread (level 9, as served; the least of three): the bound's measure, not a fixed number of ms
     let gzipCpu = Infinity, t = 0;

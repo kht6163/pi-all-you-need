@@ -1,6 +1,6 @@
-// Fragment directories (Stage 3.0h, src/static.ts assetBody / fragmentFiles): app.js and app.css are served with
-// public/app.d/*.js and css.d/*.css appended in the byte order of their names; without fragments the asset is the
-// file's bytes. (Stage 8.1g) lib.js and lib.d went: lib.js is web/lib built (tests/web-lib.test.ts, web-build.test.ts).
+// Fragment directories (Stage 3.0h, src/static.ts assetBody / fragmentFiles): app.js is served with public/app.d/*.js
+// appended in the byte order of their names; without fragments the asset is the file's bytes. (Stage 8.8l) app.css and
+// css.d went: the stylesheet is web/styles/ and web/features/<f>/<f>.css, built (src/web-build.ts cssFiles). (Stage 8.1g) lib.js and lib.d went: lib.js is web/lib built (tests/web-lib.test.ts, web-build.test.ts).
 // The guards on the real public/: every script parses, no top-level name is declared twice across the page's scripts and
 // their fragments (git merges two branches that each add one without a conflict). Run:
 //   bun test tests/fragments.test.ts
@@ -12,7 +12,8 @@ import { gunzipSync, brotliDecompressSync } from "node:zlib";
 import { assetBody, assetHash, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, LIB_UNBUILT, loadStatic, minifyScript } from "../src/static.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { loadTimeReads } from "./helpers/load-order.ts";
-import { appSource, pageScripts, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, pageScripts } from "./helpers/source.ts";
+import { cssFiles } from "../src/web-build.ts";
 
 const PUBLIC = join(ROOT, "public");
 const tmp = tmpHome("piayn-frag-");
@@ -34,10 +35,10 @@ async function served(serve: ReturnType<typeof loadStatic>, name: string, enc = 
 }
 const hash12 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex").slice(0, 12);
 /** What the server serves for source text `s` of asset `name`: a script without its whitespace and comments (Stage 5.7t1, D308). */
-const servedOf = async (name: string, s: string) => (name.endsWith(".js") ? await minifyScript(s) : s);
+const servedOf = async (name: string, s: string) => { return name.endsWith(".js") ? await minifyScript(s) : s; };
 
 describe("serving (src/static.ts)", () => {
-  test("no fragments (no directory, or only a README.md): app.js, lib.js and app.css are served as the files' bytes (a script's printed without whitespace and comments)", async () => {
+  test("no fragments (no directory, or only a README.md): app.js is served as the file's bytes (a script's printed without whitespace and comments)", async () => {
     const dir = publicCopy("none");
     const serve = loadStatic(dir);
     for (const name of Object.keys(FRAGMENT_DIRS)) {
@@ -72,13 +73,7 @@ describe("serving (src/static.ts)", () => {
     mkdirSync(join(dir, "app.d", "x.js")); // a directory named like a fragment
     symlinkSync(join(dir, "no-such-file"), join(dir, "app.d", "y.js")); // a dangling link
     symlinkSync(join(dir, "app.d", "9-y.js"), join(dir, "app.d", "9-z.js")); // a link to a file: read
-    // a base file without a final newline gets one before its first fragment; app.css takes css.d/*.css, after its own rules
-    const css = readFileSync(join(dir, "app.css"), "utf8").trimEnd();
-    w("app.css", css);
-    w("css.d/feature.css", ".feature{color:red}\n");
-    w("css.d/feature.js", "// not css\n");
     expect(fragmentFiles(dir, "app.js")).toEqual(["app.d/10-x.js", "app.d/9-y.js", "app.d/9-z.js", "app.d/B.js", "app.d/a.js"]);
-    expect(fragmentFiles(dir, "app.css")).toEqual(["css.d/feature.css"]);
     for (const name of ["lib.js", "theme.js", "i18n.js", "i18n/ko.js", "index.html"]) expect(fragmentFiles(dir, name)).toEqual([]); // no fragment directory
     const base = readFileSync(join(dir, "app.js"));
     const want = base.toString("utf8") + ";\n// 10-x, no newline at the end\n;\n// 9-y\n;\n// 9-y\n;\n// B (uppercase sorts first)\n;\n// a\n";
@@ -100,7 +95,6 @@ describe("serving (src/static.ts)", () => {
     for (const until = Date.now() + 10_000; br.r.headers.get("content-encoding") !== "br" && Date.now() < until; await Bun.sleep(15)) br = await served(serve, "app.js", "gzip, br");
     expect([br.r.headers.get("content-encoding"), brotliDecompressSync(br.bytes).toString("utf8")]).toEqual(["br", printed]);
     expect((await served(serve, "lib.js")).bytes.toString("utf8")).toBe(await minifyScript(LIB_UNBUILT)); // (Stage 8.1g) no build given: the stand-in
-    expect((await served(serve, "app.css")).bytes.toString("utf8")).toBe(css + "\n.feature{color:red}\n");
   }, 20000);
 
   test("a fragment whose last statement has no semicolon does not run into the next one's leading \"(\" (the \";\" line)", () => {
@@ -193,14 +187,14 @@ describe("guards", () => {
     expect(problems(units)).toEqual([]);
     // the served (concatenated) app.js parses on its own too
     expect(() => new Function(appSource())).not.toThrow();
-    expect(publicSource("app.css").length).toBeGreaterThan(0);
+    expect(cssSource().length).toBeGreaterThan(0);
   });
 
-  test("css.d (Stage 5.3a): a class's own rule (\".x{\" at the line's start) is in one fragment only (think-chip's .tm-head won over teams' and stacked a team message's head)", () => {
-    // fragments are appended in their names' order, so a later one's rule for the same class wins property by property
+  test("the features' stylesheets (Stage 5.3a; web/features/<f>/<f>.css since 8.8l): a class's own rule (\".x{\" at the line's start) is in one feature's file only (think-chip's .tm-head won over teams' and stacked a team message's head)", () => {
+    // the files come in the folders' order (src/web-build.ts cssFiles), so a later one's rule for the same class wins property by property
     const owner = new Map<string, string[]>();
-    for (const f of fragmentFiles(PUBLIC, "app.css")) {
-      for (const line of readFileSync(join(PUBLIC, f), "utf8").split("\n")) {
+    for (const { feature: f, file } of cssFiles(ROOT).filter((x) => x.feature)) {
+      for (const line of readFileSync(file, "utf8").split("\n")) {
         const m = /^([^@/{}\s][^{]*)\{/.exec(line);
         if (!m) continue;
         for (const sel of m[1]!.split(",")) {

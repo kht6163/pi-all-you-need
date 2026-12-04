@@ -1,0 +1,67 @@
+/* piayn web UI, "Quiet Neutral" (Stage 2.0). Design tokens and values are taken as-is from the approved mockup
+   (/workspace/piayn-mockup/app.css); dark is the default theme (index.html sets data-theme="dark", theme.js applies a
+   saved choice before first paint). Plain CSS, no build, no CDN, no web fonts (the font stacks use local fonts only). */
+:root{
+  color-scheme: light;
+  --bg:#ffffff; --bg-sidebar:#fafafa; --surface:#ffffff; --surface-2:#f5f5f5; --surface-3:#ebebeb;
+  --border:#e5e5e5; --border-strong:#d4d4d4;
+  --fg:#171717; --fg-muted:#737373; --fg-subtle:#a3a3a3;
+  --primary:#171717; --primary-fg:#fafafa;
+  --accent:#2563eb; --accent-soft:#eff6ff; --ring:#2563eb59;
+  --find-bg:#fde68a; --find-current-bg:#f59e0b; --find-fg:#111111;
+  --success:#16a34a; --warning:#d97706; --danger:#dc2626; --danger-soft:#fef2f2; --on-danger:#fff;
+  --code-bg:#f5f5f5; --term-bg:#0a0a0a; --term-fg:#e5e5e5;
+  --diff-add-bg:#ecfdf3; --diff-add-fg:#166534; --diff-del-bg:#fef2f2; --diff-del-fg:#991b1b;
+  /* syntax highlighting (>= 4.6:1 on --code-bg and both diff backgrounds; dark >= 5:1) */
+  --hl-kw:#cf222e; --hl-str:#0a3069; --hl-com:#59636e; --hl-num:#0550ae; --hl-fn:#8250df; --hl-type:#953800;
+  --hl-prop:#0550ae; --hl-tag:#116329; --hl-meta:#8250df; --hl-ins:#116329; --hl-del:#82071e;
+  --scrim:#0000004d; --shadow:0 1px 2px #0000000d, 0 4px 16px #00000010;
+  /* project colors (>= 4.5:1 on the sidebar and on surfaces) */
+  --proj-blue:#2563eb; --proj-green:#15803d; --proj-magenta:#c026d3; --proj-cyan:#0e7490; --proj-orange:#c2410c; --proj-red:#dc2626; --proj-yellow:#a16207; --proj-gray:#71717a;
+
+  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px;
+  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-xl:20px; --r-full:999px;
+  --col:768px; --sidebar:272px; --topbar:48px;
+  --ease:cubic-bezier(.2,.8,.2,1); --dur:160ms;
+
+  --font-sans:"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, Roboto,
+    "Helvetica Neue", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic",
+    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
+  --font-mono:"Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Roboto Mono",
+    "Noto Sans Mono", "DejaVu Sans Mono", "Noto Sans CJK KR", monospace;
+}
+:root[data-theme=dark]{
+  color-scheme: dark;
+  --bg:#0a0a0a; --bg-sidebar:#111111; --surface:#171717; --surface-2:#1f1f1f; --surface-3:#262626;
+  --border:#262626; --border-strong:#404040;
+  --fg:#ededed; --fg-muted:#a3a3a3; --fg-subtle:#737373;
+  --primary:#ededed; --primary-fg:#0a0a0a;
+  --accent:#60a5fa; --accent-soft:#172554; --ring:#60a5fa66;
+  --find-bg:#854d0e; --find-current-bg:#eab308; --find-fg:#fafafa;
+  --success:#4ade80; --warning:#fbbf24; --danger:#f87171; --danger-soft:#2a1215; --on-danger:#1a0505;
+  --code-bg:#171717; --term-bg:#000000; --term-fg:#e5e5e5;
+  --diff-add-bg:#0f2a1a; --diff-add-fg:#86efac; --diff-del-bg:#2a1215; --diff-del-fg:#fca5a5;
+  --hl-kw:#ff7b72; --hl-str:#a5d6ff; --hl-com:#8b949e; --hl-num:#79c0ff; --hl-fn:#d2a8ff; --hl-type:#ffa657;
+  --hl-prop:#79c0ff; --hl-tag:#7ee787; --hl-meta:#d2a8ff; --hl-ins:#7ee787; --hl-del:#ffa198;
+  --scrim:#00000099; --shadow:0 1px 2px #00000066, 0 8px 24px #00000066;
+  --proj-blue:#60a5fa; --proj-green:#4ade80; --proj-magenta:#e879f9; --proj-cyan:#22d3ee; --proj-orange:#fb923c; --proj-red:#f87171; --proj-yellow:#facc15; --proj-gray:#a1a1aa;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme=light]){
+    color-scheme: dark;
+    --bg:#0a0a0a; --bg-sidebar:#111111; --surface:#171717; --surface-2:#1f1f1f; --surface-3:#262626;
+    --border:#262626; --border-strong:#404040;
+    --fg:#ededed; --fg-muted:#a3a3a3; --fg-subtle:#737373;
+    --primary:#ededed; --primary-fg:#0a0a0a;
+    --accent:#60a5fa; --accent-soft:#172554; --ring:#60a5fa66;
+  --find-bg:#854d0e; --find-current-bg:#eab308; --find-fg:#fafafa;
+    --success:#4ade80; --warning:#fbbf24; --danger:#f87171; --danger-soft:#2a1215; --on-danger:#1a0505;
+    --code-bg:#171717; --term-bg:#000000; --term-fg:#e5e5e5;
+    --diff-add-bg:#0f2a1a; --diff-add-fg:#86efac; --diff-del-bg:#2a1215; --diff-del-fg:#fca5a5;
+    --hl-kw:#ff7b72; --hl-str:#a5d6ff; --hl-com:#8b949e; --hl-num:#79c0ff; --hl-fn:#d2a8ff; --hl-type:#ffa657;
+    --hl-prop:#79c0ff; --hl-tag:#7ee787; --hl-meta:#d2a8ff; --hl-ins:#7ee787; --hl-del:#ffa198;
+    --scrim:#00000099; --shadow:0 1px 2px #00000066, 0 8px 24px #00000066;
+    --proj-blue:#60a5fa; --proj-green:#4ade80; --proj-magenta:#e879f9; --proj-cyan:#22d3ee; --proj-orange:#fb923c; --proj-red:#f87171; --proj-yellow:#facc15; --proj-gray:#a1a1aa;
+  }
+}
+

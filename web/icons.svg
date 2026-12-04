@@ -3,7 +3,7 @@
      as part of Feather (MIT); all other copyright (c) for Lucide are held by Lucide Contributors 2022. Path data copied
      into this sprite. (Stage 8.8h, D430) The web build serves it as /assets/icons.<hash>.svg (immutable; src/web-build.ts
      buildWeb, src/static.ts); the page preloads it (#icons) and every icon is <use href="/assets/icons.<hash>.svg#i-x">
-     (web/core/icons.ts iconHref, web/lib/core.ts icon). Each symbol's strokes come from the .i rule of app.css. -->
+     (web/core/icons.ts iconHref, web/lib/core.ts icon). Each symbol's strokes come from the .i rule of web/styles/base.css. -->
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol><!-- (Stage 3.9v) background tasks: the limit stepper -->

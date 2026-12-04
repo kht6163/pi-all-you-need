@@ -3,7 +3,7 @@
 // puts <HostSlot name args /> where those parts go; it draws, in one order:
 //   - the React parts contributed to slot `name` (slots.ts contribute(name, { order, Component }): props { args }),
 //   - the vanilla hub's handlers of hook `name` (App.on, through the bridge's legacy().handlers): each in a part of its
-//     own, an empty <span class="host-part"> (display: contents, css.d/host-slot.css) emptied and handed to it after each
+//     own, an empty <span class="host-part"> (display: contents, web/styles/shell.css) emptied and handed to it after each
 //     render with new args: fn(...args, part). Such a handler adds only inside its part; one that reaches for the host's
 //     own nodes (a row's listener, its data-*) moves to React with its host (design 8.5 §3.3).
 // An equal order: the vanilla handler first (its number was there first). Gone with the bridge in 8.8 (contribute stays).

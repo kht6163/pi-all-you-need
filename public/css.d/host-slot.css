@@ -1,2 +1,0 @@
-/* (Stage 8.5b, D422) web/core/host-slot.tsx: a vanilla handler's part in a React host adds no box of its own */
-.host-part { display: contents; }

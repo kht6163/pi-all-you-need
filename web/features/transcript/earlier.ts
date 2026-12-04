@@ -34,7 +34,7 @@ export function readingMark(l: HTMLElement): Mark {
 }
 /**
  * That item back at its place once the new items are in. Every item drawn for it (landLog: the items off screen have
- * only estimated heights, content-visibility, app.css; those just put above were drawn a frame later and moved the
+ * only estimated heights, content-visibility, web/styles/shell.css; those just put above were drawn a frame later and moved the
  * place read, with a short first window, Stage 8.6b); an item gone meanwhile: the distance from the bottom, as before.
  */
 export function keepMark(l: HTMLElement, mark: Mark): void {

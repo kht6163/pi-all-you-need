@@ -43,7 +43,7 @@
 .ft-hit .ft-name{ flex:none; max-width:60%; }
 .ft-parent{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-muted); font-size:12px; text-align:right; }
 .ft-hit mark{ background:none; color:var(--accent); font-weight:600; }
-/* Stage 3.2d: a changed file's mark (the Changes view's letters and colors, app.css .ch-st), a folder holding a change
+/* Stage 3.2d: a changed file's mark (the Changes view's letters and colors, web/styles/shell.css .ch-st), a folder holding a change
    a dot, the deleted files' count (a link-like button under the meta line, it opens the Changes view) */
 .ft-st{ flex:none; margin-left:auto; min-width:2ch; text-align:center; font:700 12px/1 var(--font-mono); }
 .ft-st.M{ color:var(--warning); }

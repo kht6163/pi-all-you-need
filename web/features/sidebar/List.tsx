@@ -3,7 +3,7 @@
 // group's own list while the active list is full; Archived and a search in the Projects view: one flat list; Priority:
 // priority.tsx), the search filter and a feature's filter (hook sessionFilter: session tags), the session tree
 // (tree.ts), a row's rename box, its ⋯ and right-click / long press (menus.open, ctx.ts). Every row and header is a flat
-// child of #sessions (css.d/session-tree.css, e2e). A row is keyed by its session id, so drawing the list again keeps its
+// child of #sessions (web/features/sidebar/sidebar.css, e2e). A row is keyed by its session id, so drawing the list again keeps its
 // nodes (the focus, an open menu's ⋯, a rename box); a row draws again only when what it shows changed (memo on its
 // signature: rows are patched in place by events, web/core/list.ts touch). A feature's mark goes in the row's line
 // through the sessionRow slot (web/core/host-slot.tsx: vanilla teams 12, tags 13, progress 32; React tree 16, priority
@@ -125,7 +125,7 @@ export function TreeCount({ args }: { args: unknown[] }): ReactNode {
   return e && e.kids && !e.open ? <span className="st-count" aria-hidden="true">{String(e.kids)}</span> : null;
 }
 
-/** (Stage 6.8i) A folder path that, too long for its box, loses its start, not its end (app.css .path-tail). */
+/** (Stage 6.8i) A folder path that, too long for its box, loses its start, not its end (web/styles/shell.css .path-tail). */
 const PathTail = ({ cls, text, title, onClick }: { cls: string; text: string; title?: string; onClick?: () => void }) =>
   <span className={`${cls} path-tail`} title={title} onClick={onClick}><bdi dir="ltr">{text}</bdi></span>;
 

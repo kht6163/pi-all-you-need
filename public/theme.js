@@ -1,6 +1,6 @@
 // Loaded synchronously in <head> (an external file: the CSP allows no inline script) so a saved theme is applied before
 // the first paint. Dark is the default and is already set on <html> by index.html, so it never flashes. "system" drops
-// the attribute: app.css then follows prefers-color-scheme (its :root:not([data-theme=light]) block).
+// the attribute: web/styles/tokens.css then follows prefers-color-scheme (its :root:not([data-theme=light]) block).
 "use strict";
 try {
   const t = localStorage.getItem("piayn-theme");

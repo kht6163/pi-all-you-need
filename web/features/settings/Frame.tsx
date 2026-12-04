@@ -31,7 +31,7 @@ function usePhone(): boolean {
 }
 
 /**
- * (Stage 3.7k; was app.d/extensions.js) Below 600px the tab bar scrolls sideways (css.d/extensions.css): the chosen tab
+ * (Stage 3.7k; was app.d/extensions.js) Below 600px the tab bar scrolls sideways (web/features/extensions/extensions.css): the chosen tab
  * is kept in the bar's view — a tab just chosen (it grows to show its name), not the same tab announced again (a bar a
  * person scrolled stays), and the bar or a tab laid out or resized (opened from the URL, another language, a turned
  * phone). Only when the bar overflows (never on a desktop's column).
