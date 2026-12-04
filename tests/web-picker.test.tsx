@@ -42,7 +42,6 @@ g.PiaynBridge = {
     syncInert: () => page.log.push(["syncInert"]),
     newSession: async (pid: string) => { page.log.push(["newSession", pid, page.layers.includes("picker")]); page.current = "s9"; return "s9"; },
     addFiles: (files: File[], pasted: boolean) => page.log.push(["addFiles", files.map((f) => f.name), pasted]),
-    pickerAdded: (id: string, p: any) => page.log.push(["pickerAdded", id, p && p.id]),
     currentSession: () => page.current,
   },
 };
@@ -67,6 +66,8 @@ const { setApi } = await import("../web/core/api.ts");
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: (p) => fakeApi(p), storage: () => localStorage });
 await import("../web/features/picker/index.ts");
+// (Stage 8.5k) settings > projects told of an "add" (web/features/projects provides it on the page)
+(await import("../web/core/bridge.ts")).provide("projectAdded", (id: string, p: any) => page.log.push(["pickerAdded", id, p && p.id]));
 const S = await import("../web/features/picker/store.ts");
 const slots = await import("../web/core/slots.ts");
 

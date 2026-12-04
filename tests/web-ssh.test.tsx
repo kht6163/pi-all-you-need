@@ -59,6 +59,7 @@ const FakePlaces = {
   Group: (p: any) => (p.children.length ? createElement("div", { className: "pk-places-g" }, createElement("div", { className: "pk-places-h" }, p.title), p.children) : null),
 };
 const pickerGroups = () => qa(".pk-places-g").map((g) => [g.querySelector(".pk-places-h")!.textContent, [...g.querySelectorAll<HTMLElement>(".pk-place")].map((x) => [x.textContent, x.dataset.path, x.dataset.icon, x.dataset.host, x.querySelector(".ssh-dot")?.getAttribute("data-tone")])]);
+const drawNote = () => render(createElement(slots.list<{ args: unknown[] }>("settingsProjects").find((c) => c.order === 19)!.Component, { args: [] }));
 function drawPlaces() {
   const part = slots.list<{ args: unknown[] }>("pickerPlaces").find((c) => c.order === 19)!;
   return render(createElement(part.Component, { args: [FakePlaces] }));
@@ -101,8 +102,8 @@ const ev = (name: string, data: unknown) => act(() => { fns[`sse ${name}`]!({ da
 describe("Stage 8.2f: SSH (React)", () => {
   test("the page and the hub: an empty panel, the dialog's box and the chip made by the feature; the registrations at ssh.js's orders", () => {
     expect(htmlSource()).toContain('<section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden></section>');
-    expect(slots.list("pickerPlaces").map((c) => c.order)).toEqual([19]); // (a slot part since Stage 8.5j)
-    expect(regs.sort()).toEqual(["on sessionOpen 199", "on settingsTab 19", "sse extensions 169 both", "sse open 179 both", "sse ssh 159 both", "sse ssh-auth 189 both"]);
+    expect([slots.list("pickerPlaces").map((c) => c.order), slots.list("settingsProjects").map((c) => c.order)]).toEqual([[19], [19]]); // (slot parts since Stage 8.5j / 8.5k)
+    expect(regs.sort()).toEqual(["on sessionOpen 199", "sse extensions 169 both", "sse open 179 both", "sse ssh 159 both", "sse ssh-auth 189 both"]);
     expect(ui.overlay).toEqual({ name: "ssh-auth", closeOn: { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 } });
     const box = q("#ssh-ask")!;
     expect([box.className, box.hidden, box.parentElement === document.body]).toEqual(["confirm ssh-ask", true, true]);
@@ -338,28 +339,25 @@ describe("Stage 8.2f: SSH (React)", () => {
     act(() => { fns["sessionOpen 199"]!(); });
     await waitFor(() => expect(chip.hidden).toBe(true));
     // Settings > Projects: the line before the list, with its link
-    const parent = document.createElement("div"), sp = document.createElement("div");
-    sp.id = "sp-list";
-    parent.append(sp);
-    document.body.append(parent);
-    act(() => { fns["settingsTab 19"]!("projects"); });
+    const nv = drawNote();
     const note = q("#ssh-proj-note")!;
-    await waitFor(() => expect([note.hidden, note.nextElementSibling === sp, note.textContent!.includes(W.I18N.t("ssh.projNoteGo"))]).toEqual([false, true, true]));
-    parent.remove();
+    await waitFor(() => expect([note.hidden, note.className, note.textContent!.includes(W.I18N.t("ssh.projNoteGo"))]).toEqual([false, "field-hint ssh-proj-note", true]));
+    nv.unmount();
     // the switch off (or no "ssh" switch: an older server): the picker and the projects tab send no SSH request
     for (const ext of [{ extensions: [{ id: "ssh", on: false }] }, { extensions: [{ id: "spend", on: true }] }]) {
       Object.assign(M.S, { data: null, switchOn: null, switchAsked: false, failedAt: 0 });
       ui.projects = [];
       calls = [];
       answer = (p) => (p === "/api/extensions" ? ext : list([host()]));
-      act(() => { fns["settingsTab 19"]!("projects"); });
+      const n1 = drawNote();
       const a1 = drawPlaces();
       await flush();
       a1.unmount();
       const a2 = drawPlaces();
       await flush();
-      expect(pickerGroups()).toEqual([]);
+      expect([pickerGroups(), q("#ssh-proj-note")!.hidden]).toEqual([[], true]);
       a2.unmount();
+      n1.unmount();
       expect(calls.map((c) => c.path)).toEqual(["/api/extensions"]);
     }
   });

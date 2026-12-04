@@ -137,7 +137,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/find.js", ["openFind", "closeFind", "runFind", "findNode", "findGo", "paintFind", "findMove"]],
   ["app.d/launcher.js", ["syncLaunchBtn", "launcherItems", "launcherSessions", "renderLauncher", "openLauncher", "runLauncher", "renderKeys", "openKeys", "closeKeys"]],
   ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload", "insertPaste"]],
-  ["app.d/settings-projects.js", ["loadSettingsProjects", "spRow", "spModelPanel", "setProjectModel", "renderSettingsProjects", "recolorProject", "renameProjectInRow", "deleteProject"]],
+  // (app.d/settings-projects.js: web/features/projects since Stage 8.5k)
   ["app.d/fork.js", ["closeForkMenu", "openForkMenu", "forkFrom", "openResendMenu", "showResendModels", "resendFrom", "editAndResend", "lookupLineage", "syncForked"]],
   ["app.d/plan.js", ["planOn", "setPlan", "syncPlan", "planGoalRow", "rememberGoal", "postGoal", "editGoal"]],
   // (app.d/picker.js: web/features/picker since Stage 8.5j)

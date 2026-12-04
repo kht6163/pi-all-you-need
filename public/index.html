@@ -424,16 +424,9 @@
              or a project's (.piayn/agents), in the view #sag-scope picks (GET / PUT / DELETE /api/agents); a list, or one
              definition's editor. Every string a file holds is drawn as text. Drawn by React (web/features/agent-defs, Stage 8.2i) -->
         <section id="st-agent-defs" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-defs" tabindex="-1" hidden></section>
-        <section id="st-projects" class="st-pane" role="tabpanel" aria-labelledby="st-tab-projects" tabindex="-1" hidden>
-          <div class="pv-col">
-            <p class="pv-lede" data-i18n="settings.projects.lede"></p>
-            <div class="sp-tools"><button id="sp-add" type="button" class="btn btn-primary"><svg class="i"><use href="#i-folder-plus"/></svg><span data-i18n="settings.projects.add"></span></button></div>
-            <p id="sp-msg" class="pv-meta" role="status" hidden></p>
-            <!-- one row per project (built by app.js from GET /api/projects?counts=1): color, name (rename in place), path,
-                 session counts, status, color choice, delete (with its sessions, after the #confirm dialog) -->
-            <div id="sp-list" class="sp-list" role="list" data-i18n-aria-label="settings.projects.list"></div>
-          </div>
-        </section>
+        <!-- Projects: every project with its color, name, path, session counts, status, default model and delete; drawn by
+             React (web/features/projects, Stage 8.5k) -->
+        <section id="st-projects" class="st-pane" role="tabpanel" aria-labelledby="st-tab-projects" tabindex="-1" hidden></section>
         <!-- Extensions (Stage 3.1a): the on/off switches of optional features (GET / POST /api/extensions); one card per
              switch, drawn by React (web/features/extensions, Stage 8.2b) -->
         <section id="st-extensions" class="st-pane" role="tabpanel" aria-labelledby="st-tab-extensions" tabindex="-1" hidden></section>

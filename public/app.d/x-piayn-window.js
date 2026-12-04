@@ -137,7 +137,7 @@ window.__piayn = Object.freeze({
   get tagRowOf() { return tagRowOf; },
   get tagsOn() { return tagsOn; }, set tagsOn(v) { tagsOn = v; },
   // app.d/settings-projects.js
-  get deleteProject() { return deleteProject; },
+  get deleteProject() { return window.PiaynBridge.provided.deleteProject; }, // (web/features/projects since Stage 8.5k)
   // app.d/spend.js
   get spDlg() { return spDlg; },
   get spendOn() { return spendOn; }, set spendOn(v) { spendOn = v; },

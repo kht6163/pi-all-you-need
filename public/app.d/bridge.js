@@ -40,9 +40,10 @@ window.PiaynBridge = (() => {
     setLastSchedules: (items) => { if (!lastState) return; const { schedules: _s, ...rest } = lastState; lastState = items.length ? { ...rest, schedules: items } : rest; },
     // (Stage 8.2f) SSH: whether the folder picker is open (web/features/picker since 8.5j) and the sidebar's projects
     pickerOpen: () => !!pk,
-    // (Stage 8.5j) the folder picker's Open: a session in the new project, what was dropped meanwhile; settings > projects told
+    // (Stage 8.5j) the folder picker's Open: a session in the new project, what was dropped meanwhile
     newSession: (pid) => newSession(pid), addFiles: (files, pasted) => addFiles(files, pasted),
-    pickerAdded: (id, added) => { setSpMsg(() => t("settings.projects.added", { name: added ? projectLabel(added) : id }), "ok"); loadSettingsProjects(); renderSessions(); },
+    // (Stage 8.5k) Settings > Projects: the send gate after its list, the open session's chip after a project's model
+    syncReady: () => syncReady(), refreshSessionModel: () => refreshSessionModel(), get mePinned() { return mePinned; },
     reloadProjects: () => { loadProjects().then(renderSessions).catch(() => {}); },
     // (Stage 8.3a, D419) the PiP panel: its aux stream, the hub's occasions and commands, the page's route, the shared
     // upload queue and chips, the context dialog, the composer's quotes, the model list and the default

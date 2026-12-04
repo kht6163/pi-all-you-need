@@ -123,7 +123,7 @@ describe("settingsTab", () => {
     const node = () => ({ setAttribute: () => {}, focus: () => {}, hidden: false });
     const env = {
       App, $: () => node(), stTabs: () => [], mobile: { matches: false }, pvBusy: false, pvModelBusy: false, flowActive: () => false, page: "settings",
-      loadProvider: () => calls.push("providers"), loadSettingsModels: () => calls.push("models"), loadSettingsProjects: () => calls.push("projects"),
+      loadProvider: () => calls.push("providers"), loadSettingsModels: () => calls.push("models"),
       settingsPanes: new Map([["sample", () => calls.push("sample-pane")]]), syncSettingsGeneral: () => calls.push("general"), bridgeTab: (tab: string) => calls.push(`bridge:${tab}`),
       syncHash: () => calls.push("hash"), refreshMe: () => { calls.push("me"); return Promise.resolve(); },
       ...over,
@@ -133,7 +133,7 @@ describe("settingsTab", () => {
   }
 
   test("selectTab: emits (tab) once after the tab's own load and the React stores' showing, before the URL names it; every tab, built-in or a feature's", () => {
-    for (const [tab, load] of [["models", "models"], ["providers", "providers"], ["projects", "projects"], ["sample", "sample-pane"], ["general", "general"]]) {
+    for (const [tab, load] of [["models", "models"], ["providers", "providers"], ["sample", "sample-pane"], ["general", "general"]]) {
       const { calls, selectTab } = setup();
       selectTab(tab, false);
       expect(calls).toEqual([load, `bridge:${tab}`, `hook:${tab}`, "hash"]);
@@ -142,6 +142,9 @@ describe("settingsTab", () => {
     const { calls, selectTab } = setup();
     selectTab("lsp", false);
     expect(calls).toEqual(["bridge:lsp", "hook:lsp", "hash"]);
+    const p2 = setup(); // (Stage 8.5k) Settings > Projects too
+    p2.selectTab("projects", false);
+    expect(p2.calls).toEqual(["bridge:projects", "hook:projects", "hash"]);
   });
 
   test("catchUp: emits (the open tab) after its reload only while settings is open; never under a running sign-in", () => {

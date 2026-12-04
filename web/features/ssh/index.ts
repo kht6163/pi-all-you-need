@@ -1,6 +1,6 @@
 // SSH as React (Stage 8.2f; was app.d/ssh.js). The settings tab is a lazy chunk (D417); in the first chunk: the host
 // list's model (model.ts), the login question's dialog, the session's host chip, the picker's remote group and
-// Settings > Projects' line, with the hub's registrations at the orders ssh.js had (settingsTab 19, sessionOpen 199,
+// Settings > Projects' line, with the hub's registrations at the orders ssh.js had (settingsTab 19: a slot part since 8.5k, sessionOpen 199,
 // pickerPlaces 19 (a slot part since 8.5j), SSE ssh 159 / extensions 169 / open 179 / ssh-auth 189 on both streams, the ssh-auth overlay).
 import { hook, mount, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";
@@ -8,13 +8,12 @@ import { onOpen } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { contribute } from "../../core/slots.ts";
 import { AskDialog } from "./AskDialog.tsx";
-import { bump, closeAsk, ensure, onAuth, onEvent, onStreamOpen, onSwitch, openSshHost, S } from "./model.ts";
+import { bump, closeAsk, onAuth, onEvent, onStreamOpen, onSwitch, openSshHost } from "./model.ts";
 import { Chip, PickerHosts, ProjNote } from "./Outside.tsx";
 
 settingsPane("ssh", () => import("./SshPane.tsx"));
 registerIsland("ssh:ask", AskDialog);
 registerIsland("ssh:chip", Chip);
-registerIsland("ssh:projNote", ProjNote);
 
 /** The dialog's box, made once at the end of the body. */
 function askBox(): HTMLElement {
@@ -56,18 +55,7 @@ onOpen(199, () => { chip(); bump(); });
 /** The folder picker's remote group (Outside.tsx PickerHosts): each host, its dot; a click browses its home on that host. */
 contribute("pickerPlaces", { order: 19, Component: PickerHosts });
 
-/** Settings > Projects: a line saying where remote projects come from, with a link to this tab. */
-hook("settingsTab", 19, (tab: string) => {
-  if (tab !== "projects") return;
-  if (!S.data) void ensure();
-  const list = document.getElementById("sp-list");
-  if (!list || !list.parentNode || document.getElementById("ssh-proj-note")) return;
-  const n = document.createElement("p");
-  n.id = "ssh-proj-note";
-  n.className = "field-hint ssh-proj-note";
-  n.hidden = true;
-  list.before(n);
-  mount(n, "ssh:projNote", { el: n });
-});
+/** Settings > Projects: a line before the project list saying where remote projects come from (Outside.tsx ProjNote). */
+contribute("settingsProjects", { order: 19, Component: ProjNote });
 
 provide("openSshHost", openSshHost);

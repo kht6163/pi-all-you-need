@@ -7,11 +7,11 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, fnBody, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { cssSource, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
-const { act, waitFor } = W;
+const { act, waitFor, render } = W;
 const g = globalThis as any;
 g.PiaynLib ??= loadLib();
 
@@ -57,6 +57,8 @@ g.PiaynBridge = {
 };
 afterAll(() => { delete g.PiaynBridge; });
 
+const slots = await import("../web/core/slots.ts");
+const { createElement } = await import("react");
 const plan = await import("../web/features/cleanup/plan.ts");
 const lines = await import("../web/features/cleanup/lines.ts");
 const store = await import("../web/features/cleanup/store.ts");
@@ -184,8 +186,9 @@ describe("the archived sessions' cleanup sheet (React)", () => {
   };
   const close = () => act(() => closeCleanup(false));
 
-  test("its ways in and its layer: hooks deleteConfirm 6, settingsTab 26, launcher 86; the overlay's occasions as before; the frame always in the body, hidden", () => {
-    expect(page.hooks.filter(([n]) => ["deleteConfirm", "settingsTab", "launcher"].includes(n))).toEqual([["deleteConfirm", 6], ["settingsTab", 26], ["launcher", 86]]);
+  test("its ways in and its layer: hooks deleteConfirm 6, launcher 86, Settings > Projects' part 26; the overlay's occasions as before; the frame always in the body, hidden", () => {
+    expect(page.hooks.filter(([n]) => ["deleteConfirm", "settingsTab", "launcher"].includes(n))).toEqual([["deleteConfirm", 6], ["launcher", 86]]);
+    expect(slots.list("settingsProjects").map((c) => c.order)).toEqual([26]); // (a slot part of the tab since Stage 8.5k)
     expect(page.overlays.map(([n, o]) => [n, o])).toEqual([["cleanup", { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 }]]);
     const box = $("cu-sheet");
     expect([box.parentElement, box.className, box.hidden]).toEqual([document.body, "confirm cu-board", true]);
@@ -195,14 +198,12 @@ describe("the archived sessions' cleanup sheet (React)", () => {
   });
 
   test("Settings > Projects: the card under the project list (once), its button opens the sheet; the launcher's item leaves settings and opens it", async () => {
-    const pane = document.createElement("div"), list = document.createElement("ul");
-    list.id = "sp-list";
-    pane.append(list);
-    document.body.append(pane);
+    // (the tab draws its slot's parts after the project list: tests/web-projects.test.tsx)
+    const part = slots.list<{ args: unknown[] }>("settingsProjects")[0]!;
+    const view = render(createElement(part.Component, { args: [] }));
     try {
-      await act(async () => { page.hookFns.get("settingsTab")!("models"); page.hookFns.get("settingsTab")!("projects"); page.hookFns.get("settingsTab")!("projects"); });
       const card = $("cu-card");
-      expect([document.querySelectorAll("#cu-card").length, card.previousElementSibling, card.className, card.getAttribute("aria-labelledby")]).toEqual([1, list, "card st-card cu-card", "cu-card-title"]);
+      expect([document.querySelectorAll("#cu-card").length, card.tagName, card.className, card.getAttribute("aria-labelledby")]).toEqual([1, "SECTION", "card st-card cu-card", "cu-card-title"]);
       await waitFor(() => expect($("cu-card-title").textContent).toBe(tt("cleanup.cardTitle")));
       expect([card.querySelector(".cu-card-hint")!.textContent, $("cu-open").textContent]).toEqual([tt("cleanup.cardHint"), tt("cleanup.open")]);
       W.fakeApi({ "/api/cleanup?days=30": { sessions: [], totals: {} } });
@@ -215,7 +216,7 @@ describe("the archived sessions' cleanup sheet (React)", () => {
       await act(async () => item.run());
       expect([cleanup.getState().open, page.log.some((l) => l[0] === "leaveSettings")]).toEqual([true, true]);
       close();
-    } finally { pane.remove(); }
+    } finally { view.unmount(); }
   });
 
   test("opens as a back-stack layer with #app inert, on 30 days: none; any age: the rows with their marks, the totals' warnings", async () => {
@@ -343,10 +344,5 @@ describe("what is left of it in the page, and its texts", () => {
     });
     withLocale("ko", () => expect(tt("cleanup.wtNote", { branch: "piayn/7" })).toBe("워크트리 폴더도 함께 지워져요. 브랜치 piayn/7와 그 커밋은 남아요."));
   });
-  test("settings-projects.js deleteProject: the project's look asked before the counts, waited for at most the short wait, its lines only when the project has sessions", () => {
-    const body = fnBody(publicSource("app.d/settings-projects.js"), "deleteProject");
-    const ask = body.indexOf('bridgeCall("cleanupProjectAsk", p.id)'), counts = body.indexOf('api("/api/projects?counts=1")'), soon = body.indexOf('await bridgeCall("cleanupSoon", wt)');
-    expect([ask > 0, ask < counts, counts < soon]).toEqual([true, true, true]);
-    expect(body).toContain('...((total && wt && bridgeCall("cleanupProjectLines", wt)) || []),\n        ["cf-note", t("project.deleteKeeps")],');
-  });
+  // (Settings > Projects' deleteProject asks the project's look before the counts and adds its lines: tests/web-projects.test.tsx, Stage 8.5k)
 });

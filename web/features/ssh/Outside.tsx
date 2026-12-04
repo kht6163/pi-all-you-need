@@ -48,11 +48,15 @@ export function PickerHosts({ args: [P] }: { args: [PickerPlaces] }) {
   );
 }
 
-export function ProjNote({ el }: { el: HTMLElement }) {
+/** (a slot part of Settings > Projects since 8.5k) The line before the project list, while SSH is on. */
+export function ProjNote() {
   const t = useT();
   useStore(sshUi, (s) => s.rev);
+  useEffect(() => { if (!S.data) void ensure(); }, []);
   const on = !!(S.data && S.data.enabled);
-  useLayoutEffect(() => { el.hidden = !on; });
-  if (!on) return null;
-  return <><Icon name="remote" /><span>{t("ssh.projNote", { count: S.data!.hosts.length })}</span><button type="button" className="link-btn" onClick={() => openSshHost(null)}>{t("ssh.projNoteGo")}</button></>;
+  return (
+    <p id="ssh-proj-note" className="field-hint ssh-proj-note" hidden={!on}>
+      {on ? <><Icon name="remote" /><span>{t("ssh.projNote", { count: S.data!.hosts.length })}</span><button type="button" className="link-btn" onClick={() => openSshHost(null)}>{t("ssh.projNoteGo")}</button></> : null}
+    </p>
+  );
 }

@@ -138,8 +138,8 @@ export async function pickerOpenTarget(): Promise<void> {
   const added = list.projectById(id) || row, mode = s.mode, pending = s.pending;
   list.setClosed(id, false);
   await closePicker();
-  const lent = legacy() as { pickerAdded?: (id: string, p: unknown) => void; newSession?: (pid: string) => Promise<string | undefined>; addFiles?: (f: File[], pasted: boolean) => void; currentSession?: () => string };
-  if (mode === "add") lent.pickerAdded?.(id, added);
+  const lent = legacy() as { newSession?: (pid: string) => Promise<string | undefined>; addFiles?: (f: File[], pasted: boolean) => void; currentSession?: () => string };
+  if (mode === "add") { const f = (globalThis as any).PiaynBridge?.provided?.projectAdded; if (typeof f === "function") f(id, added); } // (web/features/projects)
   else {
     const sid = await lent.newSession?.(id);
     if (sid && pending && lent.currentSession?.() === sid) lent.addFiles?.(pending.files, pending.pasted); // dropped / pasted before there was a project

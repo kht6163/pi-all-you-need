@@ -101,8 +101,6 @@ describe("app.js registrations", () => {
       "syncComposer",
       '() => { if (!provider) return; const shown = pvErrorMsg; pvSig = ""; renderProvider(); if (!pvBusy) showPvError(shown); }',
       "relocalizeProviders",
-      '() => { if (page === "settings" && settingsTab === "projects") renderSettingsProjects(); }',
-      "() => { if (spMsg) setSpMsg(spMsg.fn, spMsg.kind); }",
       "() => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }",
       "renderConfirm",
       "renderCtxDialog",
@@ -189,8 +187,8 @@ describe("app.js registrations", () => {
     const items = acts.filter((a) => a !== "-");
     expect([items.at(-1), new Set(items).size]).toEqual(["delete", items.length]); // delete stays last; no act twice
     const head = menuEntries(app, "headMenu").map((e) => e.act);
-    expect(missingFrom(head, ["model", "settings", "delete"])).toEqual([]);
-    expect(head.at(-1)).toBe("delete");
+    expect(missingFrom(head, ["settings"])).toEqual([]); // (model 10 and delete 30: web/features/projects' entry lines since Stage 8.5k)
+    // (delete stays last: its entry is 30, the highest headMenu number; tests/web-projects.test.tsx)
     // the click runs the opened entry's run after the menu closed; rename keeps the focus it places (refocus: false)
     // (Stage 3.3e: a menu opened from a card's ⋯ has no row, `rowless`: the header's title, or the sidebar row, else hidden)
     const rename = menuEntry(app, "sessionMenu", "rename");

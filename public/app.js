@@ -3025,7 +3025,6 @@ function selectTab(tab, focus) {
   if (focus) $(`st-tab-${tab}`).focus();
   if (tab === "providers") loadProvider();
   else if (tab === "models") loadSettingsModels();
-  else if (tab === "projects") loadSettingsProjects();
   else if (settingsPanes.has(tab)) settingsPanes.get(tab)();
   else if (tab === "general") syncSettingsGeneral(); // (Stage 8.1d) the about card is React's (web/features/about): it loads on bridgeTab
   // (Stage 8.2a, D417) a React tab (web/core/settings.tsx settingsPane) loads on bridgeTab below
@@ -3173,7 +3172,6 @@ function catchUp() {
   if (page !== "settings") refreshMe().catch(() => {});
   else if (settingsTab === "providers") loadProvider();
   else if (settingsTab === "models") loadSettingsModels();
-  else if (settingsTab === "projects") loadSettingsProjects();
   else if (settingsPanes.has(settingsTab)) settingsPanes.get(settingsTab)();
   else refreshMe().catch(() => {});
   if (page === "settings") bridgeTab(settingsTab); // (Stage 8.2a, D417) a React tab loads again, as a registered pane

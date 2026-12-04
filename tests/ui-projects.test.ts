@@ -125,7 +125,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(seg).toContain('role="radiogroup"');
     // (its four radios - recent, projects, priority, archived - are React since Stage 8.5d: tests/web-sidebar.test.tsx)
     expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["priority", "priority.tab"], ["archived", "sidebar.archived"]];');
-    for (const id of ["new", "new-pick", "project-menu", "proj-chip", "proj-chip-name", "picker", "st-tab-projects", "st-projects", "sp-list", "sp-add"]) expect(html).toContain(`id="${id}"`);
+    for (const id of ["new", "new-pick", "project-menu", "proj-chip", "proj-chip-name", "picker", "st-tab-projects", "st-projects"]) expect(html).toContain(`id="${id}"`);
     expect(html.indexOf('id="proj-chip"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
     // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
@@ -149,8 +149,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     // (the picker's Esc, #app inert, a stale browse answer dropped: tests/web-picker.test.tsx, Stage 8.5j)
     // Archived is never remembered; recent / projects are
     expect(LIST_TSX).toContain('if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}'); // (the view tabs: React since Stage 8.5d)
-    // the settings tab loads its list, also on returning to the tab
-    expect((app.match(/loadSettingsProjects\(\);/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    // (the settings tab loads its list when shown and on returning: tests/web-projects.test.tsx, Stage 8.5k)
   });
   test("app.css: --proj-* tokens in all three theme blocks, a data-color rule per color", () => {
     const blocks = [css.slice(css.indexOf(":root{"), css.indexOf("}", css.indexOf(":root{"))), css.slice(css.indexOf(":root[data-theme=dark]{"), css.indexOf("}", css.indexOf(":root[data-theme=dark]{"))), css.slice(css.indexOf(":root:not([data-theme=light]){"), css.indexOf("}", css.indexOf(":root:not([data-theme=light]){")))];
@@ -221,11 +220,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
   test("a project's name can be reset: an emptied field saves \"\" (the automatic name is the placeholder)", () => {
     const edit = fnBody(app, "editTitle");
     expect(edit).toContain("(t || opts.allowEmpty) && t !== old");
-    const ren = fnBody(app, "renameProjectInRow");
-    expect(ren).toContain('const old = String(p.name || "")');
-    expect(ren).toContain("input.placeholder = projectLabel({ ...p, name: \"\" })");
-    expect(ren).toContain("{ allowEmpty: true }");
-    expect(ren).toContain("setSpMsg(null)");
+    // (a project's rename: tests/web-projects.test.tsx, Stage 8.5k)
     // session titles keep refusing an empty title
     expect(LIST_TSX).toContain("if (commit && v && v !== old) await V().renameSession(s.id, v);"); // (a row's rename box, Stage 8.5d)
   });
@@ -253,8 +248,8 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
 
   test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
     expect(html).toContain('<div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>');
-    // (its entries: App.on("headMenu", ...) lines, Stage 3.0o; their order is pinned in tests/hooks.test.ts)
-    expect(menuEntry(app, "headMenu", "delete")).toBe('(menu) => menu.item({ act: "delete", icon: "trash", label: "project.delete", cls: "danger", run: (p) => deleteProject(p, "sidebar") })');
+    // (its entries: App.on("headMenu", ...) lines, Stage 3.0o; their order is pinned in tests/hooks.test.ts; delete and
+    // the default model: web/features/projects' entry lines since Stage 8.5k, tests/web-projects.test.tsx)
     expect(menuEntry(app, "headMenu", "settings")).toContain('label: "project.openSettings", run: () => openSettings("projects")');
     expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
     const cf = html.slice(html.indexOf('<div id="confirm"'));
@@ -282,17 +277,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   });
 
   test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {
-    const del = fnBody(app, "deleteProject");
-    expect(del).toContain('api("/api/projects?counts=1")');
-    expect(del).toContain("await confirmDanger(");
-    expect(del).not.toMatch(/(^|[^\w])confirm\(/);
-    expect(del).toContain('JSON.stringify({ sessions: "delete", expect: { active, archived } })');
-    // the server found other counts than the confirmed ones: ask again with the fresh counts, saying they changed
-    expect(del).toContain('if (err.code === "project_changed" && err.params) { c = err.params; changed = true; continue; }');
-    expect(del).toContain('t("err.project_changed", { active, archived })');
-    expect(del).toContain("forgetSession(id, false)");
-    expect(del).toContain('t("project.deleteKeeps")');
-    expect(del).toContain("if (open) deleting = open;"); // the open session's own `gone` shows no notice
+    // (deleteProject itself: web/features/projects/store.ts since Stage 8.5k, tests/web-projects.test.tsx)
     const cd = fnBody(app, "confirmDanger");
     expect(cd).toContain('$("app").inert = true');
     expect(cd).toContain('$("cf-cancel").focus()');
@@ -301,8 +286,6 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     // a 401 closes it before the login form; a language switch re-renders it
     expect(overlayRegs(app).find((r) => r.name === "confirm")).toMatchObject({ close: "() => closeConfirm(false)", closeOn: { login: 20 } }); // showLogin (Stage 3.0s)
     expect(hookFns(app, "relocalize")).toContain("renderConfirm");
-    // settings > projects uses the same flow; the inline confirm is gone
-    expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; spModel = null; deleteProject(p, "settings"); }');
     expect(app).not.toContain("spConfirm");
     expect(app).not.toContain("sp-confirm");
     // forgetting the open session keeps #settings/<tab> while settings is open
@@ -477,28 +460,12 @@ describe("per-project default model (Stage 2.4d)", () => {
 
   test("the header menu shows the project's model and opens settings > projects with its list", () => {
     // its entry (Stage 3.0o: the menu is built when it opens, the text worked out then)
-    expect(menuEntry(app, "headMenu", "model")).toBe('(menu, p) => menu.item({ act: "model", icon: "sparkle", labelClass: "hm-model", text: t("project.model.current", { model: projectModelText(p, modelRows) }), run: (p) => openProjectModel(p) })');
-    const o = fnBody(app, "openProjectModel");
-    expect(o).toContain('openSettings("projects")');
-    expect(o).toContain("spModel = p.id;");
+    // (the entry and openProjectModel: tests/web-projects.test.tsx, Stage 8.5k)
     expect(css).toMatch(/\.hm-model\{[^}]*text-overflow:ellipsis/);
   });
 
   test("settings > projects: a model button per row, the shared radio rows, POST /api/projects/:id/model, the chip follows", () => {
-    const row = fnBody(app, "spRow");
-    expect(row).toContain('spButton("icon-btn sp-mbtn", "sparkle", t("project.model.label"), "model")');
-    expect(row).toContain("if (spModel === p.id) row.append(spModelPanel(p));");
-    const panel = fnBody(app, "spModelPanel");
-    expect(panel).toContain('modelRadioGroups(rows, keep, cur, "sp-model", locked)');
-    expect(panel).toContain('modelRadioRow("sp-model", "", t("project.model.globalOption"');
-    expect(fnBody(app, "renderSettingsModels")).toContain('modelRadioGroups(rows, keep, cur, "sm-model", locked)'); // one builder for both
-    const save = fnBody(app, "setProjectModel");
-    expect(save).toContain("api(`/api/projects/${encodeURIComponent(p.id)}/model`, { method: \"POST\", body: JSON.stringify(body) })");
-    expect(save).toContain("patchProject({ defaultModelState: undefined, ...row })");
-    expect(save).toContain("refreshSessionModel()");
-    expect(app).toContain("setProjectModel(p, { model: null }, \"m:\")");
-    expect(app).toContain('$("sp-list").addEventListener("change"');
-    expect(app).toContain('modelRadioKeys(e, r0, "sp-model")');
+    // (the row's model button, its list, the save: tests/web-projects.test.tsx, Stage 8.5k)
     // the chip and its menu: the project's default first, then the global one
     expect(fnBody(app, "chipRef")).toContain('project: sessionInfo.follows === "project"');
     expect(app).toContain('const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));');
@@ -512,7 +479,6 @@ describe("per-project default model (Stage 2.4d)", () => {
     // the rows' defaultModelState stays in step: a projects reload re-syncs; a provider change reloads the projects
     expect(app).toContain("onProjects: () => syncReady()"); // (Stage 8.5a: LIST.loadProjects calls it once projectsLoaded is set, tests/web-list.test.ts)
     expect(fnBody(app, "afterProviderChange")).toContain("loadProjects().catch(() => {});");
-    expect(fnBody(app, "setProjectModel")).toContain("syncReady();");
     expect(css).toMatch(/\.sp-mlist\{[^}]*overflow-y:auto/);
   });
 
