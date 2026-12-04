@@ -154,6 +154,37 @@ describe("the log's rows (Transcript.tsx)", () => {
     act(() => { S.setState({ sid: null, drawn: null }); });
     log.remove();
   });
+
+  test("(Stage 8.6k, was app.js syncDayTimer) just after the next local midnight the log draws again while it shows a state; none without one", () => {
+    W.stores();
+    const col = document.createElement("div");
+    (globalThis as any).PiaynBridge = { legacy: { makeItem: () => document.createElement("div"), fillItem: () => {}, itemTypeKnown: () => true } };
+    const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+    const long = new Map<number, [() => void, number]>();
+    let id = 1e6;
+    (globalThis as any).setTimeout = (f: () => void, ms: number, ...a: unknown[]) => (ms > 60_000 ? (long.set(++id, [f, ms]), id) : realSet(f, ms, ...a));
+    (globalThis as any).clearTimeout = (t: number) => (long.delete(t) ? undefined : realClear(t));
+    try {
+      const S = stores().session;
+      const v = render(createElement(T.TranscriptHost, { col }), { container: document.createElement("div") });
+      act(() => { S.setState({ sid: "1" }); });
+      expect(long.size).toBe(0); // (no state shown yet)
+      act(() => { drawNow(() => S.setState({ drawn: { items: [{ type: "x" }] } })); });
+      const next = new Date();
+      next.setHours(24, 0, 1, 0);
+      const [[f, ms]] = [...long.values()] as [[() => void, number]];
+      expect([long.size, Math.abs(ms - (next.getTime() - Date.now())) < 5_000]).toEqual([1, true]);
+      const rev = transcriptStore.getState().rev;
+      act(() => { f(); });
+      expect(transcriptStore.getState().rev).toBe(rev + 1);
+      act(() => { S.setState({ sid: null, drawn: null }); });
+      expect(long.size).toBe(0);
+      v.unmount();
+    } finally {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    }
+  });
 });
 
 describe("following the end (scroll.ts)", () => {

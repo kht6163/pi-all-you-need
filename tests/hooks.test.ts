@@ -119,7 +119,7 @@ describe("app.js registrations", () => {
     expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state"'));
     expect(missingFrom(hookFns(app, "state"), [
       // (syncForked 20: the lineage line, web/features/fork/Lineage.tsx since Stage 8.6i: the stores)
-      "syncDayTimer",
+      // (syncDayTimer 30: web/features/transcript/Transcript.tsx useNewDay since Stage 8.6k, tests/web-transcript.test.tsx)
       "syncHeader",
       "(state) => setView(!state.items.length && !working(state))", // (was setView(items.length === 0): no item, no working row)
       // (syncOwnRow 90: web/features/sidebar/marks.ts since Stage 8.5f, the same list: tests/web-sidebar.test.tsx)

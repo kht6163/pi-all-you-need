@@ -1,8 +1,8 @@
 // Stage 4.7p (D228): math and Mermaid diagrams in answers. Where math starts and ends (public/lib.d/math.js through
 // loadLib: pandoc's rules, so prices and shell variables stay text; pi-pocket's cases), what renderMarkdown marks for
-// public/app.d/render.js (math nodes showing their source, a closed ```mermaid / ```math fence only), the files piayn
+// web/features/rich/render.ts (math nodes showing their source, a closed ```mermaid / ```math fence only), the files piayn
 // serves under /vendor/ (src/vendor.ts: KaTeX, Mermaid without the elk chunk, the render frame with its own CSP, any
-// Origin, GET/HEAD only), the licenses of everything shipped to the browser, and source checks of the page code.
+// Origin, GET/HEAD only) and the licenses of everything shipped to the browser (the page code: tests/web-rich.test.tsx).
 // Run: bun test tests/render.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, fnBody, loadLib, publicSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 
 cleanEnv();
 const UI = loadLib();
@@ -162,25 +162,5 @@ describe("through the server: before the Origin check, after the Host check", ()
   });
 });
 
-describe("page code (app.d/render.js)", () => {
-  const src = publicSource("app.d/render.js");
-  test("no HTML is parsed; the diagram is an <img> of a data: URL from a sandboxed frame; KaTeX with trust off", () => {
-    expect(src).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|DOMParser|createContextualFragment|document\.write/);
-    expect(src).toContain('f.setAttribute("sandbox", "allow-scripts")');
-    expect(src).not.toContain("allow-same-origin");
-    expect(src).toContain("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}");
-    expect(src).toContain("ev.source !== f.contentWindow");
-    const katex = fnBody(src, "renderKatex");
-    for (const s of ["trust: false", "throwOnError: true", 'output: "html"', "maxSize: 5", "maxExpand: 1000"]) expect(katex).toContain(s);
-    // the setAttribute stand-in is put back whatever happens
-    expect(katex).toMatch(/finally \{\s*proto\.setAttribute = setAttr;/);
-    // a style attribute KaTeX writes is dropped (never set: the CSP would report it), nothing styled from here
-    expect(katex).toContain('if (String(name).toLowerCase() !== "style") setAttr.call(this, name, value);');
-    expect(src).not.toMatch(/\.style\b|cssText|setProperty/);
-  });
-  test("fillMarkdown and the viewer's Markdown hand their nodes to renderRich; a PiP window's nodes are left as written", () => {
-    expect(fnBody(appSource(), "fillMarkdown")).toContain("renderRich(n);");
-    // (the viewer's Markdown: React since Stage 8.3d, legacy renderRich after its island, tests/web-viewer.test.tsx)
-    expect(fnBody(src, "renderRich")).toContain("root.ownerDocument !== document");
-  });
-});
+// (the page code, app.d/render.js until Stage 8.6k: web/features/rich/render.ts — what it does and its security lines:
+// tests/web-rich.test.tsx)

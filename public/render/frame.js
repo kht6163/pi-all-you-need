@@ -1,5 +1,5 @@
 // piayn's render frame (Stage 4.7p, D228): Mermaid source in, SVG text out. Runs in public/render/frame.html inside an
-// <iframe sandbox="allow-scripts"> that public/app.d/render.js makes: an opaque origin, so whatever a diagram's source
+// <iframe sandbox="allow-scripts"> that web/features/rich/render.ts makes: an opaque origin, so whatever a diagram's source
 // could make Mermaid do here reaches no cookie, storage, API or page of piayn; its CSP (src/vendor.ts FRAME_CSP) allows
 // no connection. Messages: the page sends { piaynRender: 1, id, source, theme }, this frame answers { piaynRender: 1,
 // id, svg } or { piaynRender: 1, id, error }, one at a time, in order; { piaynRender: 1, ready: true } once loaded. The

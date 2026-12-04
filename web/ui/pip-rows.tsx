@@ -8,6 +8,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { legacy, pageLib } from "../core/globals.ts";
 import { useLocale, useT } from "../core/i18n.ts";
+import { fillMarkdown } from "../features/rich/markdown.ts";
 import { Icon } from "./controls.tsx";
 
 const L = () => pageLib();
@@ -56,7 +57,7 @@ export function Markdown({ text, folder, cls, linkify }: { text: string; folder?
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const n = ref.current!;
-    V().fillMarkdown?.(n, text, folder);
+    fillMarkdown(n, text, folder);
     if (linkify) pipLinkify(n);
   }, [text, folder, linkify]);
   return <div className={cls} ref={ref} />;

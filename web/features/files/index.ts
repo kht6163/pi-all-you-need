@@ -3,7 +3,7 @@
 // screens, a full-screen sheet on phones. Registers on the vanilla hub at app.d/files.js's orders: state 101 (a run's
 // end lists the open tree again), sessionOpen 65, sessionClose 155, sessionForget 50, the launcher 45, the session ⋯
 // menu 55, the project header menu 17, the overlay "files" (login 65, settings 30, open:settings 40); Alt+E opens and
-// closes it. What the vanilla page calls through bridgeCall (app.d/file-paths.js): filesOpen, filesClose (panels.js's
+// closes it. What the vanilla page calls through bridgeCall: filesOpen, filesClose (panels.js's
 // panels put back, window.__piayn).
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";

@@ -52,7 +52,6 @@ g.PiaynBridge = {
     focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
     syncInert: () => page.log.push(["syncInert"]),
     emit: (name: string, v: unknown, head: unknown) => page.emits.push([name, v, head]),
-    renderRich: (root: Element) => page.log.push(["renderRich", root.className]),
     copyText: async (s: string) => { page.copied.push(s); return true; },
     notice: (m: () => string) => page.notices.push(m()),
   },
@@ -61,7 +60,8 @@ const realFetch = g.fetch;
 // happy-dom loads no frame page (its iframe loading is off) and logs that it did not: not this test's failure
 const realError = console.error;
 console.error = (...a: unknown[]) => { if (!/Iframe page loading is disabled/.test(String((a[0] as Error)?.message ?? a[0]))) realError(...a); };
-afterAll(() => { delete g.PiaynBridge; g.fetch = realFetch; console.error = realError; });
+g.katex = { render: (tex: string, out: Element) => { const s = document.createElement("span"); s.className = "k"; s.textContent = tex; out.append(s); } };
+afterAll(() => { delete g.PiaynBridge; delete g.katex; g.fetch = realFetch; console.error = realError; });
 
 await act(async () => { await import("../web/features/viewer/index.ts"); });
 const store = await import("../web/features/viewer/store.ts");
@@ -72,7 +72,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const L = () => g.PiaynLib;
 const view = (path: string) => `/api/sessions/7/view?path=${encodeURIComponent(path)}`;
 const TEXT = { kind: "text", path: "/p/src/a.ts", display: "src/a.ts", size: 2048, lang: "ts", text: "const a = 1;\n", download: true };
-const MD = { kind: "text", path: "/p/docs/r.md", display: "docs/r.md", size: 40, lang: "md", text: "# Hi\n\nSee `../src/a.ts:3` and ![x](img/p.png)\n" };
+const MD = { kind: "text", path: "/p/docs/r.md", display: "docs/r.md", size: 40, lang: "md", text: "# Hi\n\nSee `../src/a.ts:3` and ![x](img/p.png), $x^2$\n" };
 const DIR = { kind: "dir", path: "/p/docs", display: "docs", size: 3, parent: "/p", entries: [{ name: "sub", dir: true }, { name: "r.md" }, { name: "sk-***", masked: true }], truncated: true };
 
 async function open(path: string, answers: Record<string, unknown>, line = 0) {
@@ -163,7 +163,8 @@ describe("what it shows", () => {
     await open("docs/r.md", { [view("docs/r.md")]: MD });
     await waitFor(() => expect(document.querySelector("#fv-body .md.fv-md h1")?.textContent).toBe("Hi"));
     expect(document.querySelector<HTMLImageElement>("#fv-body img")!.getAttribute("src")).toBe("/api/sessions/7/raw?path=%2Fp%2Fdocs%2Fimg%2Fp.png");
-    expect(page.log).toContainEqual(["renderRich", "md fv-md"]);
+    // its math drawn after (web/features/rich renderRich; a stand-in KaTeX)
+    expect([document.querySelector("#fv-body .md-math")!.getAttribute("aria-label"), document.querySelector("#fv-body .md-math .k")?.textContent]).toEqual(["x^2", "x^2"]);
     expect([$("fv-mode").hidden, $("fv-mode").textContent]).toEqual([false, tt("viewer.source")]);
     await act(async () => { $("fv-mode").click(); });
     expect([document.querySelector("#fv-body .md"), document.querySelector("#fv-body .fv-code")?.textContent, $("fv-mode").textContent]).toEqual([null, MD.text, tt("viewer.rendered")]);

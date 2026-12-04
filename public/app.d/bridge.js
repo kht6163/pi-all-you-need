@@ -72,8 +72,6 @@ window.PiaynBridge = (() => {
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
     onViewportResize: (fn, keyboard) => onViewportResize(fn, keyboard), uuid: () => uuid(),
-    // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
-    renderRich: (root) => renderRich(root),
     // (Stage 8.3f, 8.3l) the Files tile and the design canvas: a person's open and close recorded for the session's panels (app.d/panels.js)
     pnlNote: (sid, k, v) => bridgeCall("pnlNote", sid, k, v), // (web/features/panels since Stage 8.6b)
     // (Stage 8.5g) the session and project header menus (web/features/menus): app.js's menu helpers (kept: the project
@@ -89,8 +87,8 @@ window.PiaynBridge = (() => {
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
     openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) groupChoice.set(groupChoiceKey(g), true); },
     foldActivity: () => foldActivity,
-    // (Stage 8.4a) PiP's and the session preview's rows (web/ui/pip-rows.tsx): every answer's renderer; the preview's focus on open
-    fillMarkdown: (n, text, sid) => fillMarkdown(n, text, sid), desktop: () => desktop(),
+    // (Stage 8.4a) the session preview's focus on open (its rows' Markdown: web/features/rich since Stage 8.6k)
+    desktop: () => desktop(),
     // (Stage 8.4c) the subagents' cards, area and parent line: the session menu at a button (a rowless one), the open
     // session's row, a child's own title in the header, a team's Continue
     openMenu: (s, btn, at) => openMenu(s, btn, at), teamResume: (b) => bridgeCall("teamResume", b), // (web/features/teams since Stage 8.6j)

@@ -1,5 +1,5 @@
 // Math and diagrams in answers (Stage 4.7p, D228): the browser libraries piayn serves itself under /vendor/ (no CDN, no
-// egress), loaded by the page only when an answer holds math or a ```mermaid fence (public/app.d/render.js):
+// egress), loaded by the page only when an answer holds math or a ```mermaid fence (web/features/rich/render.ts):
 //   /vendor/katex/katex.min.js, katex.min.css, fonts/*.woff2   KaTeX (MIT), set in the page itself
 //   /vendor/mermaid/mermaid.esm.min.mjs, chunks/mermaid.esm.min/*.mjs   Mermaid (MIT) and what it bundles (MIT, ISC,
 //       BSD, Apache-2.0, Unlicense; DOMPurify as Apache-2.0), run only inside the render frame below. The elk layout

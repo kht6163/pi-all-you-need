@@ -1,8 +1,8 @@
-"use strict";
-// ---- math and diagrams (Stage 4.7p, D228; after pi-pocket (MIT) #253 d161b1cb, 5a5cf5ff, 79338d4d, 8187b9a8): the math
-// and the closed ```mermaid / ```math fences renderMarkdown marked (lib.js mathNode: .md-math[data-tex]; a fence:
-// .codeblock[data-render]; where they start: lib.d/math.js) are drawn here, once each (data-done), after fillMarkdown
-// and the viewer's Markdown. The libraries load only when such a node shows up, from piayn itself (src/vendor.ts):
+// ---- math and diagrams (Stage 4.7p, D228; after pi-pocket (MIT) #253 d161b1cb, 5a5cf5ff, 79338d4d, 8187b9a8; TS since
+// Stage 8.6k, was public/app.d/render.js): the math and the closed ```mermaid / ```math fences renderMarkdown marked
+// (lib mathNode: .md-math[data-tex]; a fence: .codeblock[data-render]; where they start: web/lib math) are drawn here,
+// once each (data-done), after fillMarkdown (markdown.ts) and the viewer's Markdown. The libraries load only when such a
+// node shows up, from piayn itself (src/vendor.ts):
 // - math: KaTeX (/vendor/katex/), set in the page with trust off (no \href, \url, \html*: no link, class, id or style
 //   from the source), output "html", maxSize 5 (pi-pocket 79338d4d: \kern / \raisebox cannot move text far), maxExpand
 //   1000. KaTeX builds DOM nodes (no HTML is parsed) and sets their sizes through the style object (CSSOM, which the
@@ -13,42 +13,50 @@
 // - diagrams: Mermaid, in the sandboxed render frame (public/render/frame.js; an opaque origin), securityLevel strict. The
 //   SVG it returns is shown as an <img> of a data: URL: an image runs no script and loads nothing. A diagram is drawn
 //   once its fence has closed (a streaming fence is a code block, then the same node is kept: fillMarkdown's __same),
-//   and once per source and theme (renderDiagrams). A failure leaves the code block (pi-pocket 8187b9a8). (Stage 5.7t4,
-//   D310) The SVG the frame gave for a session's log is kept on the device (app.d/device-cache.js dcDiagramKeep): a
-//   reload shows it from there, the same <img>, without making the frame (dcDiagram); Mermaid still runs only there.
+//   and once per source and theme (diagrams). A failure leaves the code block (pi-pocket 8187b9a8). (Stage 5.7t4, D310)
+//   The SVG the frame gave for a session's log is kept on the device (web/core/device-cache.ts diagramKeep): a reload
+//   shows it from there, the same <img>, without making the frame (diagram); Mermaid still runs only there.
 // A drawn block keeps its code block: its Copy copies the source, and a button in its head switches between the two.
 // The answer's Copy and the Markdown export use the source text (unchanged).
-const RENDER_FRAME_URL = "/vendor/render/frame.html";
-const RENDER_FRAME_MS = 20_000, RENDER_DIAGRAM_MS = 30_000, RENDER_KEEP = 64;
-let renderKatexLoading = null;
-let renderFrameLoading = null;
-let renderSeq = 0;
-const renderWaits = new Map(); // id -> { resolve, reject, timer }: diagrams sent to the frame
-const renderDiagrams = new Map(); // "<theme>\n<source>" -> the promise of its data: URL (the newest RENDER_KEEP)
-const renderDrawn = new Map(); // the same keys -> the URL once drawn: shown without waiting when a block is rebuilt
+import { pageLib } from "../../core/globals.ts";
+import { t } from "../../core/i18n.ts";
+import { stores } from "../../core/store.ts";
+
+const FRAME_URL = "/vendor/render/frame.html";
+const FRAME_MS = 20_000, DIAGRAM_MS = 30_000, KEEP = 64;
+type Katex = { render(tex: string, out: Element, o: Record<string, unknown>): void };
+type Wait = { resolve: (svg: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+
+let katexLoading: Promise<Katex> | null = null;
+let frameLoading: Promise<HTMLIFrameElement> | null = null;
+let seq = 0;
+const waits = new Map<number, Wait>(); // id -> diagrams sent to the frame
+const diagrams = new Map<string, Promise<string>>(); // "<theme>\n<source>" -> the promise of its data: URL (the newest KEEP)
+const drawn = new Map<string, string>(); // the same keys -> the URL once drawn: shown without waiting when a block is rebuilt
+const win = () => window as unknown as { katex?: Katex };
 
 /** Loads KaTeX's script and stylesheet once: the promise of window.katex. */
-function renderKatexLoad() {
-  if (!renderKatexLoading) renderKatexLoading = new Promise((resolve, reject) => {
+function katexLoad(): Promise<Katex> {
+  katexLoading ??= new Promise((resolve, reject) => {
     const css = document.createElement("link");
     css.rel = "stylesheet";
     css.href = "/vendor/katex/katex.min.css";
     const js = document.createElement("script");
     js.src = "/vendor/katex/katex.min.js";
-    js.addEventListener("load", () => (window.katex ? resolve(window.katex) : reject(new Error("KaTeX did not load"))));
+    js.addEventListener("load", () => { const k = win().katex; if (k) resolve(k); else reject(new Error("KaTeX did not load")); });
     js.addEventListener("error", () => reject(new Error("KaTeX did not load")));
     document.head.append(css, js);
   });
-  return renderKatexLoading;
+  return katexLoading;
 }
 /**
  * `tex` set by KaTeX in a new <span> (throws on a TeX error). While it runs, a style attribute KaTeX writes is left out
  * (the CSP would refuse it; the SVG width it carries is its parent's); setAttribute is restored right after.
  */
-function renderKatex(katex, tex, display) {
+function renderKatex(katex: Katex, tex: string, display: boolean): HTMLSpanElement {
   const out = document.createElement("span");
   const proto = Element.prototype, setAttr = proto.setAttribute;
-  proto.setAttribute = function (name, value) {
+  proto.setAttribute = function (this: Element, name: string, value: string) {
     if (String(name).toLowerCase() !== "style") setAttr.call(this, name, value);
   };
   try {
@@ -60,7 +68,7 @@ function renderKatex(katex, tex, display) {
   return out;
 }
 /** One .md-math: set, with its TeX as its accessible name; as written when KaTeX cannot set it. */
-function renderMath(katex, n) {
+function renderMath(katex: Katex, n: Element): void {
   const tex = n.getAttribute("data-tex") || "";
   try {
     n.replaceChildren(renderKatex(katex, tex, n.getAttribute("data-display") === "1"));
@@ -70,30 +78,34 @@ function renderMath(katex, n) {
   } catch { /* a TeX error: the source as written stays */ }
 }
 /** A drawn view in front of a code block's source, and the head's button that switches between them. */
-function renderShow(wrap, view, label) {
+function renderShow(wrap: HTMLElement, view: HTMLElement, label: string): void {
   view.classList.add("cb-render");
   const head = wrap.querySelector(":scope > .cb-head");
   if (!head) return;
   head.after(view);
-  const b = el("button", "cb-view");
+  const b = document.createElement("button");
+  b.className = "cb-view";
   b.type = "button";
   const relabel = () => {
-    const drawn = wrap.dataset.view === "render";
-    b.replaceChildren(icon(drawn ? "code" : "eye"), el("span", "", t(drawn ? "render.showSource" : label)));
-    b.setAttribute("aria-pressed", String(!drawn));
+    const shown = wrap.dataset.view === "render";
+    const span = document.createElement("span");
+    span.textContent = t(shown ? "render.showSource" : label);
+    b.replaceChildren(pageLib().icon(document, shown ? "code" : "eye"), span);
+    b.setAttribute("aria-pressed", String(!shown));
   };
   b.addEventListener("click", () => { wrap.dataset.view = wrap.dataset.view === "render" ? "source" : "render"; relabel(); });
   wrap.dataset.view = "render";
   relabel();
   head.insertBefore(b, head.querySelector(".cb-copy"));
 }
-function renderMathFence(katex, wrap) {
+function renderMathFence(katex: Katex, wrap: HTMLElement): void {
   const code = wrap.querySelector("pre code");
-  const tex = code ? code.textContent.trim() : "";
-  if (!tex || tex.length > window.PiaynLib.MATH_LIMIT) return;
-  let out;
+  const tex = code ? (code.textContent || "").trim() : "";
+  if (!tex || tex.length > pageLib().MATH_LIMIT) return;
+  let out: HTMLSpanElement;
   try { out = renderKatex(katex, tex, true); } catch { return; } // the code block stays
-  const view = el("div", "md-math md-math-display md-math-on");
+  const view = document.createElement("div");
+  view.className = "md-math md-math-display md-math-on";
   view.setAttribute("role", "math");
   view.setAttribute("aria-label", tex);
   view.append(out);
@@ -101,99 +113,102 @@ function renderMathFence(katex, wrap) {
 }
 
 /** The render frame (once): the promise of the <iframe> once its script has said it is ready. */
-function renderFrame() {
-  if (!renderFrameLoading) renderFrameLoading = new Promise((resolve, reject) => {
+function renderFrame(): Promise<HTMLIFrameElement> {
+  frameLoading ??= new Promise((resolve, reject) => {
     const f = document.createElement("iframe");
     f.className = "render-frame";
     f.setAttribute("sandbox", "allow-scripts");
     f.setAttribute("aria-hidden", "true");
     f.setAttribute("tabindex", "-1");
     f.title = "render";
-    const timer = setTimeout(() => reject(new Error("the render frame did not load")), RENDER_FRAME_MS);
+    const timer = setTimeout(() => reject(new Error("the render frame did not load")), FRAME_MS);
     window.addEventListener("message", (ev) => {
       const d = ev.data;
       if (ev.source !== f.contentWindow || !d || d.piaynRender !== 1) return;
       if (d.ready === true) { clearTimeout(timer); resolve(f); return; }
-      const w = renderWaits.get(d.id);
+      const w = waits.get(d.id);
       if (!w) return;
-      renderWaits.delete(d.id);
+      waits.delete(d.id);
       clearTimeout(w.timer);
       if (typeof d.svg === "string") w.resolve(d.svg); else w.reject(new Error(String(d.error || "not drawn")));
     });
-    f.src = RENDER_FRAME_URL;
+    f.src = FRAME_URL;
     document.body.append(f);
   });
-  return renderFrameLoading;
+  return frameLoading;
 }
 /** The light or dark theme the page shows now (data-theme, or the system's when it follows the system). */
-function renderTheme() {
+export function renderTheme(): "light" | "dark" {
   const set = document.documentElement.dataset.theme;
   if (set === "light" || set === "dark") return set;
   return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
+const deviceCache = () => pageLib().pageDeviceCache() as { diagram(k: string): Promise<unknown>; diagramKeep(k: string, svg: string, sid: string): Promise<unknown> };
 /**
  * The promise of a Mermaid source's drawing as a data: URL, drawn once per source and theme: kept on the device (Stage
- * 5.7t4, D310: dcDiagram), else drawn in the frame and kept there for the session `keepFor()` names once it is drawn
- * (a block in a session's log; none: a viewed file's).
+ * 5.7t4, D310), else drawn in the frame and kept there for the session `keepFor()` names once it is drawn (a block in a
+ * session's log; none: a viewed file's).
  */
-function renderDiagram(source, theme, keepFor) {
+function renderDiagram(source: string, theme: string, keepFor: () => string | null): Promise<string> {
   const key = `${theme}\n${source}`;
-  let p = renderDiagrams.get(key);
+  let p = diagrams.get(key);
   if (p) return p;
-  const draw = () => renderFrame().then((f) => new Promise((resolve, reject) => {
-    const id = ++renderSeq;
-    const timer = setTimeout(() => { renderWaits.delete(id); reject(new Error("timed out")); }, RENDER_DIAGRAM_MS);
-    renderWaits.set(id, { resolve, reject, timer });
-    f.contentWindow.postMessage({ piaynRender: 1, id, source, theme }, "*");
+  const draw = () => renderFrame().then((f) => new Promise<string>((resolve, reject) => {
+    const id = ++seq;
+    const timer = setTimeout(() => { waits.delete(id); reject(new Error("timed out")); }, DIAGRAM_MS);
+    waits.set(id, { resolve, reject, timer });
+    f.contentWindow!.postMessage({ piaynRender: 1, id, source, theme }, "*");
   })).then((svg) => {
     const sid = keepFor();
-    if (sid) dcDiagramKeep(key, svg, sid).catch(() => {});
+    if (sid) deviceCache().diagramKeep(key, svg, sid).catch(() => {});
     return svg;
   });
-  p = dcDiagram(key).catch(() => undefined).then((kept) => (typeof kept === "string" ? kept : draw())).then((svg) => {
+  const kept = (): Promise<unknown> => { try { return deviceCache().diagram(key); } catch (e) { return Promise.reject(e); } };
+  p = kept().catch(() => undefined).then((k) => (typeof k === "string" ? k : draw())).then((svg) => {
     const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    renderDrawn.set(key, url);
-    if (renderDrawn.size > RENDER_KEEP) renderDrawn.delete(renderDrawn.keys().next().value);
+    drawn.set(key, url);
+    if (drawn.size > KEEP) drawn.delete(drawn.keys().next().value!);
     return url;
   });
-  p.catch(() => renderDiagrams.delete(key)); // (a failure is asked again when the block is rebuilt)
-  renderDiagrams.set(key, p);
-  if (renderDiagrams.size > RENDER_KEEP) renderDiagrams.delete(renderDiagrams.keys().next().value);
+  p.catch(() => diagrams.delete(key)); // (a failure is asked again when the block is rebuilt)
+  diagrams.set(key, p);
+  if (diagrams.size > KEEP) diagrams.delete(diagrams.keys().next().value!);
   return p;
 }
-function renderMermaid(wrap) {
+function renderMermaid(wrap: HTMLElement): void {
   const code = wrap.querySelector("pre code");
-  const source = code ? code.textContent : "";
-  if (!source.trim() || source.length > window.PiaynLib.DIAGRAM_LIMIT) return;
+  const source = code ? code.textContent || "" : "";
+  if (!source.trim() || source.length > pageLib().DIAGRAM_LIMIT) return;
   const theme = renderTheme();
-  const show = (url) => {
+  const show = (url: string) => {
     if (wrap.dataset.view) return;
-    const img = el("img");
+    const img = document.createElement("img");
     img.alt = t("render.diagram");
     img.decoding = "async";
     img.src = url;
-    const view = el("div");
+    const view = document.createElement("div");
     view.append(img);
     renderShow(wrap, view, "render.showDiagram");
   };
-  const drawn = renderDrawn.get(`${theme}\n${source}`);
-  if (drawn) { show(drawn); return; }
+  const done = drawn.get(`${theme}\n${source}`);
+  if (done) { show(done); return; }
   // (kept on the device: a block in the session's log, not a viewed file's; asked once drawn: a new answer's block is
   // drawn before its row joins the log)
-  const keepFor = () => (wrap.closest("#log") ? current : null);
+  const keepFor = () => (wrap.closest("#log") ? stores().session.getState().sid || null : null);
   renderDiagram(source, theme, keepFor).then(show, () => { wrap.setAttribute("data-render-failed", ""); }); // the code block stays
 }
 
 /** Draws the math and the diagrams in `root` (a Markdown container of this page) not drawn yet. */
-function renderRich(root) {
+export function renderRich(root: Element | null | undefined): void {
   if (!root || root.ownerDocument !== document || !root.querySelector) return; // (a PiP window's nodes: as written)
-  for (const wrap of root.querySelectorAll('.codeblock[data-render="mermaid"]:not([data-done])')) {
+  for (const wrap of root.querySelectorAll<HTMLElement>('.codeblock[data-render="mermaid"]:not([data-done])')) {
     wrap.setAttribute("data-done", "");
     renderMermaid(wrap);
   }
-  const math = [...root.querySelectorAll('.md-math:not([data-done]), .codeblock[data-render="math"]:not([data-done])')];
+  const math = [...root.querySelectorAll<HTMLElement>('.md-math:not([data-done]), .codeblock[data-render="math"]:not([data-done])')];
   if (!math.length) return;
   for (const n of math) n.setAttribute("data-done", "");
-  const draw = (katex) => { for (const n of math) if (n.classList.contains("codeblock")) renderMathFence(katex, n); else renderMath(katex, n); };
-  if (window.katex) draw(window.katex); else renderKatexLoad().then(draw, () => { /* not loaded: the math stays as written */ });
+  const draw = (katex: Katex) => { for (const n of math) if (n.classList.contains("codeblock")) renderMathFence(katex, n); else renderMath(katex, n); };
+  const k = win().katex;
+  if (k) draw(k); else katexLoad().then(draw, () => { /* not loaded: the math stays as written */ });
 }

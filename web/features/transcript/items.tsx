@@ -14,6 +14,7 @@ import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldActivity, foldStore, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
+import { fillMarkdown } from "../rich/markdown.ts";
 import { moreView } from "./more.tsx";
 import type { RowView } from "./rows.tsx";
 
@@ -169,7 +170,7 @@ export const NoteView: RowView = ({ item, rowKey, rowRef }) => {
   return <div ref={cb} className="note" title={title} data-key={rowKey} {...eidOf(item)}>{body}</div>;
 };
 
-// ---- an answer: its markdown (lib renderMarkdown through app.js fillMarkdown: only changed blocks are replaced while it
+// ---- an answer: its markdown (lib renderMarkdown through web/features/rich fillMarkdown: only changed blocks are replaced while it
 // streams), and once finished Copy (its Markdown source), Fork (a stored answer that called no tools), its time and speed
 const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
   const sid = useSid();
@@ -180,7 +181,7 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
     const el = md.current;
     if (!el) return;
     if (el.__locale !== loc) { el.__locale = loc; el.replaceChildren(); } // (code blocks carry translated labels)
-    (legacy().fillMarkdown as (n: Element, text: string, sid: string | null) => void)(el, item.text || "", sid);
+    fillMarkdown(el, item.text || "", sid);
   }, [item.text, sid, loc]);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   const timer = useRef(0);
@@ -233,7 +234,7 @@ function ToolImages({ sid, item }: { sid: string | null; item: any }): ReactNode
   return <div ref={ref} />;
 }
 function Target({ text, path }: { text: string; path?: string }): ReactNode {
-  // a path opens the viewer (file-paths.js: the log's click and Enter / Space)
+  // a path opens the viewer (web/features/rich paths.ts: the log's click and Enter / Space)
   return path
     ? <code className="target" data-path={path} role="button" tabIndex={0} title={t("viewer.open", { path })}>{text}</code>
     : <code className="target">{text}</code>;

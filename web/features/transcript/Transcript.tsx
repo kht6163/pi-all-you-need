@@ -6,7 +6,7 @@
 // midnight) and the item's JSON. A thinking item carries whether it shows open (it folds when the answer starts); the
 // working row ("thinking live", what the agent does and for how long) goes before the queued bubbles (they wait for the
 // work it stands for: summarize puts queued items last); tool calls in a row fold under one group line (Stage 2.5h).
-import { createElement, Fragment, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -58,6 +58,20 @@ export function histRows(earlier: any[], live: any[], loc: string): { rows: Row[
   return { rows: sign(loc, shown.items, shown.keys), count: items.length };
 }
 
+/**
+ * (was app.js syncDayTimer, Stage 8.6k) The log drawn again just after the next local midnight while it shows a state,
+ * so message times move to "yesterday" (a row's signature carries the day).
+ */
+function useNewDay(on: boolean, day: string): void {
+  useEffect(() => {
+    if (!on) return;
+    const next = new Date();
+    next.setHours(24, 0, 1, 0);
+    const timer = setTimeout(() => transcriptStore.setState((s) => ({ rev: s.rev + 1 })), next.getTime() - Date.now());
+    return () => clearTimeout(timer);
+  }, [on, day]);
+}
+
 function Transcript({ col }: { col: HTMLElement }): ReactNode {
   const S = stores().session;
   const drawn = useStore(S, (s) => s.drawn);
@@ -66,7 +80,9 @@ function Transcript({ col }: { col: HTMLElement }): ReactNode {
   const liveActive = useStore(S, (s) => s.liveActive);
   const earlier = useStore(S, (s) => s.earlier);
   useStore(transcriptStore, (s) => s.rev); // (a draw of the same state: a language switch, a new day)
-  const loc = useLocale() + new Date().toDateString();
+  const day = new Date().toDateString();
+  const loc = useLocale() + day;
+  useNewDay(!!drawn, day);
   const rows = liveRows(drawn, { compacting, liveActive, loc });
   // the earlier part follows the live state only (a device copy draws the log alone, as before)
   const live: any[] = !cached && drawn ? drawn.items : [];

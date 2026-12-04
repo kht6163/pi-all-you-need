@@ -17,7 +17,7 @@ document.body.append(app);
 
 const rec = {
   overlays: [] as [string, () => void, Record<string, number>][], aux: [] as [string, any][], opened: [] as string[], closedAux: [] as string[],
-  stack: [] as string[], occasions: [] as string[], focused: [] as unknown[], md: [] as [string, unknown][], copied: [] as string[], full: false, h: null as any,
+  stack: [] as string[], occasions: [] as string[], focused: [] as unknown[], copied: [] as string[], full: false, h: null as any,
 };
 const V: Record<string, any> = {
   on: () => {},
@@ -34,7 +34,6 @@ const V: Record<string, any> = {
   syncInert: () => {}, closeOverlays: (o: string) => rec.occasions.push(o),
   currentSession: () => "5", knownSessions: () => [{ id: "21", title: "listed one" }],
   busyMode: "steer", uuid: () => "u-1", desktop: () => true,
-  fillMarkdown: (n: Element, text: string, sid: unknown) => { rec.md.push([text, sid]); n.textContent = text; },
   copyText: async (s: string) => { rec.copied.push(s); return !s.includes("FAIL"); },
 };
 g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
@@ -61,7 +60,7 @@ function api(post: (path: string, body: any) => unknown = () => ({})) {
 }
 async function fresh() {
   await act(async () => { S.peekClose(false); S.resetPeek(); });
-  Object.assign(rec, { opened: [], closedAux: [], stack: [], occasions: [], focused: [], md: [], copied: [], full: false });
+  Object.assign(rec, { opened: [], closedAux: [], stack: [], occasions: [], focused: [], copied: [], full: false });
   V.busyMode = "steer";
   V.desktop = () => true;
   localStorage.clear();
@@ -93,9 +92,8 @@ describe("the rows (web/ui/pip-rows.tsx)", () => {
       .toBe(`<div class="pip-steps running" data-kind="steps"><svg class="i">loader</svg><span>${T("pip.steps", { count: 3 })} · ${T("pip.tool.session_read")} · ${T("pip.stepsFailed", { count: 1 })}</span></div>`);
     expect(draw({ kind: "steps", key: "s2", count: 4, name: "other_tool", running: false, failed: 0 }).textContent).toBe(`${T("pip.steps", { count: 4 })} · other_tool`);
     // an answer: through the page's renderer with no folder, then its #12 linked; Copy (and its time) once it is finished
-    rec.md = [];
-    const ans = draw({ kind: "answer", key: "a", text: "see #12 now", live: false, at: 7000 });
-    expect(rec.md).toEqual([["see #12 now", undefined]]);
+    const ans = draw({ kind: "answer", key: "a", text: "see #12 now ![p](p.png)", live: false, at: 7000 });
+    expect([ans.querySelector(".pip-md")!.textContent, ans.querySelector('.pip-md img[src^="/api/"]')]).toEqual(["see #12 now p", null]); // (no folder: no image route, a path chip)
     const ref = ans.querySelector(".pip-md a.pip-ref") as HTMLAnchorElement;
     expect([ref.getAttribute("href"), ref.dataset.sid, ref.textContent, ans.querySelector(".pip-acts .pip-copy")!.getAttribute("aria-label"), !!ans.querySelector(".pip-acts time")]).toEqual(["#12", "12", "#12", T("answer.copy"), true]);
     const rep = draw({ kind: "report", key: "r", reports: [{ sessionId: "12", title: "Fix", status: "answered" }, { sessionId: "13", title: "", status: "failed" }], text: "[report] x #12" });
@@ -197,9 +195,9 @@ describe("the preview (web/features/peek)", () => {
     expect([document.querySelector("#peek-title .peek-name")!.textContent, document.querySelector("#peek-title use")!.getAttribute("href"), $("peek-go").getAttribute("href"), $("peek-log").textContent, $("peek-state").hidden])
       .toEqual(["helper", "#i-users", "#16", T("peek.loading"), true]);
     // its state: the parent's brief (who sent it, Markdown in the child's folder), an answer, working
-    rec.md = [];
-    await act(async () => { handlers().state({ busy: true, items: [{ type: "subagent-message", fromId: "4", text: "do a", at: 10 }, { type: "assistant", text: "done", at: 20 }] }, handle()); });
-    expect([[...$("peek-log").children].map((n) => n.className), document.querySelector("#peek-log .tm-from")!.textContent, rec.md]).toEqual([["tm-msg peek-from", "pip-msg pip-answer", "pip-working"], T("sa.fromParent"), [["do a", "16"], ["done", "16"]]]);
+    await act(async () => { handlers().state({ busy: true, items: [{ type: "subagent-message", fromId: "4", text: "do a", at: 10 }, { type: "assistant", text: "done ![p](p.png)", at: 20 }] }, handle()); });
+    expect([[...$("peek-log").children].map((n) => n.className), document.querySelector("#peek-log .tm-from")!.textContent, document.querySelector("#peek-log .tm-body")!.textContent, document.querySelector("#peek-log .pip-answer img")!.getAttribute("src")])
+      .toEqual([["tm-msg peek-from", "pip-msg pip-answer", "pip-working"], T("sa.fromParent"), "do a", "/api/sessions/16/raw?path=p.png"]); // (the child's folder)
     expect([$("peek-state").hidden, $("peek-state").textContent, $("peek-state").dataset.busy, ($("peek-text") as HTMLTextAreaElement).placeholder]).toEqual([false, T("status.working"), "1", T("peek.placeholderBusy", { name: "helper", mode: T("queue.steer") })]);
     // another handle's state is not this one's; the stream down: Reconnecting
     await act(async () => { handlers().state({ busy: false, items: [] }, { id: "16", close() {} }); handlers().down(); });

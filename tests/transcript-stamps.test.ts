@@ -10,7 +10,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 import { registerSecret } from "../src/mask.ts";
-import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -112,10 +112,9 @@ describe("message times in the UI", () => {
     expect(items).toContain("{item.live ? null : <div className=\"answer-actions\">");
     expect(items).toContain('<time className="msg-time" dateTime={d.toISOString()} title={L().fullTime(at)}>{L().msgTime(at)}</time>');
     const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8"); // (Stage 8.6d: the log's rows)
-    expect(tr).toContain("const loc = useLocale() + new Date().toDateString();");
-    const day = fnBody(app, "syncDayTimer");
-    for (const s of ["clearTimeout(dayTimer);", "next.setHours(24, 0, 1, 0);", "if (current && lastState) render(lastState);"]) expect(day).toContain(s);
-    expect(hookFns(app, "state")).toContain("syncDayTimer");
+    expect(tr).toContain("const day = new Date().toDateString();");
+    expect(tr).toContain("const loc = useLocale() + day;");
+    // (the redraw just after midnight: Transcript.tsx useNewDay since Stage 8.6k, tests/web-transcript.test.tsx)
     // keys stay as they were: itemKeys is not given entry ids
     expect(tr).toContain("const keys: string[] = L().itemKeys(all);");
     for (const s of [".msg-time{", ".msg-user > .msg-time{", ".msg-user:hover > .msg-time{ opacity:1; }"]) expect(css).toContain(s);

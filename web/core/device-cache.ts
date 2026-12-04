@@ -247,7 +247,7 @@ export function createDeviceCache(env: DeviceCacheEnv) {
       return { query: `${have ? `have=${encodeURIComponent(have)}&` : ""}delta=2&win=${STREAM_WINDOW}`, take: take(id, s, have, have ? base : null) };
     },
     // ---- drawn diagrams (Stage 5.7t4, D310) --------------------------------------------------------------------------
-    // A Mermaid diagram the render frame drew for the open session's log (app.d/render.js) is kept on the device too: its
+    // A Mermaid diagram the render frame drew for the open session's log (web/features/rich/render.ts) is kept on the device too: its
     // SVG text (what the frame gave, shown only as an <img> of a data: URL: D228) by "<theme>\n<source>", for the owner and
     // build /api/me names (the build is the code and bun.lock: Mermaid's version), at most DEVICE_CACHE_DIAGRAM_MAX
     // characters each and DEVICE_CACHE_DIAGRAM_LIMIT in all (the one used longest ago dropped first). A reload shows it

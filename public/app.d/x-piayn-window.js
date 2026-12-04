@@ -105,9 +105,9 @@ window.__piayn = Object.freeze({
   // app.d/extensions.js
   get extSwitchesLoad() { const f = window.PiaynBridge.provided && window.PiaynBridge.provided.extSwitchesLoad; return f ? f() : null; }, // (web/features/extensions/shared.ts since Stage 8.7g)
   get openExtension() { return openExtension; },
-  // the Files tile (React since Stage 8.3f, web/features/files; the names: app.d/file-paths.js)
-  get closeFiles() { return closeFiles; },
-  get openFiles() { return openFiles; },
+  // the Files tile (React since Stage 8.3f, web/features/files: what it provides)
+  get closeFiles() { return window.PiaynBridge.provided.filesClose; },
+  get openFiles() { return window.PiaynBridge.provided.filesOpen; },
   // web/features/find (React since Stage 8.6i): PiaynBridge.provided.find
   get closeFind() { return window.PiaynBridge.provided.find.close; },
   get findGo() { return window.PiaynBridge.provided.find.go; },
@@ -132,8 +132,8 @@ window.__piayn = Object.freeze({
   get pipShown() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.pip; return p && p.store.getState().shown; },
   // web/features/push (React since Stage 8.3g): the switch as last seen
   get pushOn() { return window.PiaynBridge.provided.push.on; }, set pushOn(v) { window.PiaynBridge.provided.push.on = v; },
-  // app.d/render.js
-  get renderTheme() { return renderTheme; },
+  // web/features/rich (React since Stage 8.6k, was app.d/render.js): what it provides
+  get renderTheme() { return window.PiaynBridge.provided.renderTheme; },
   // web/features/schedules
   get openSchedules() { return window.PiaynBridge.provided.openSchedules; }, // (React since Stage 8.2k)
   // web/features/session-tags (React since Stage 8.5e): PiaynBridge.provided.sessionTags (the switch in its store)
@@ -166,8 +166,8 @@ window.__piayn = Object.freeze({
   get saUnfolded() { return window.PiaynBridge.provided.subagents.saUnfolded; },
   // app.d/think-chip.js
   get tcClose() { return tcClose; },
-  // app.d/file-paths.js (the viewer: web/features/viewer, React since Stage 8.3d)
-  get openFileViewer() { return openFileViewer; },
+  // web/features/viewer (React since Stage 8.3d): what it provides
+  get openFileViewer() { return window.PiaynBridge.provided.viewerOpen; },
   // web/features/memory (React since Stage 8.2e: what it provides)
   get memCalls() { const m = window.PiaynBridge.provided && window.PiaynBridge.provided.memory; return m && m.memCalls; },
   get memCallsLoad() { const m = window.PiaynBridge.provided && window.PiaynBridge.provided.memory; return m && m.memCallsLoad; },

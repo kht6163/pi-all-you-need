@@ -133,7 +133,7 @@ const TOP_DECL = /^(?:(?:async\s+)?function\b|(?:const|let|var|class)\b)/m;
 const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
 /** The sections of app.js moved into fragments (Stage 5.7, D302, review R8 F7): the fragment, some functions it defines. */
 const MOVED: [string, string[]][] = [
-  ["app.d/file-paths.js", ["openFileViewer", "openPathFrom"]], // (the viewer itself: web/features/viewer, Stage 8.3d)
+  // (app.d/file-paths.js, render.js: web/features/rich since Stage 8.6k)
   // (app.d/find.js, fork.js: web/features/find, fork since Stage 8.6i)
   // (app.d/launcher.js: web/features/launcher since Stage 8.5h)
   ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload", "insertPaste"]],

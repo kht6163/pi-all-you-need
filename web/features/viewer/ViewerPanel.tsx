@@ -13,6 +13,7 @@ import { legacy, pageLib } from "../../core/globals.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { renderRich } from "../rich/render.ts";
 import { closeViewer, openViewer, toggleSource, viewer, type FileView } from "./store.ts";
 
 /** The access codes (Stage 4.7r / 4.7w, D230 / D233) the image and the frame show as text; other failures stay as they were. */
@@ -27,7 +28,7 @@ export async function fvFailCode(url: string): Promise<string> {
   } catch { return ""; }
 }
 
-type Lent = { emit?: (name: string, ...a: unknown[]) => void; renderRich?: (root: Element) => void; copyText?: (s: string) => Promise<boolean>; notice?: (m: () => string) => void };
+type Lent = { emit?: (name: string, ...a: unknown[]) => void; copyText?: (s: string) => Promise<boolean>; notice?: (m: () => string) => void };
 const lent = () => legacy() as Lent;
 
 function AccessError({ code }: { code: string }) {
@@ -66,7 +67,7 @@ function FvMarkdown({ sid, v, text }: { sid: string; v: FileView; text: string }
   const ref = useDomIsland<HTMLDivElement>(() => {
     const L = pageLib(), base = L.dirOf(v.path);
     return L.renderMarkdown(document, text, undefined, { image: (p: string) => L.viewUrl(sid, L.fromBase(base, p), true) });
-  }, [sid, v, text, locale], (el) => lent().renderRich?.(el)); // (Stage 4.7p, app.d/render.js)
+  }, [sid, v, text, locale], (el) => renderRich(el)); // (Stage 4.7p, web/features/rich render.ts)
   return <div className="md fv-md" ref={ref} />;
 }
 

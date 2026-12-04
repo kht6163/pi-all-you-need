@@ -25,7 +25,7 @@ const rec = {
   hooks: [] as [string, number, (...a: any[]) => any][], sse: [] as [string, string, number, (ev: any) => any][],
   overlays: [] as [string, () => void, Record<string, number>][], aux: [] as [string, any][], commands: [] as [string, (arg: string) => any][],
   syncHash: 0, opened: [] as string[], closedAux: [] as string[], stack: [] as string[], stackClose: new Map<string, () => void>(), focused: [] as unknown[],
-  occasions: [] as string[], drawer: [] as boolean[], enqueued: [] as [string, any][], resize: [] as (() => void)[], logDraws: [] as [Element, unknown, unknown][],
+  occasions: [] as string[], drawer: [] as boolean[], enqueued: [] as [string, any][], resize: [] as (() => void)[],
   confirm: true, ctxDialog: null as any, emitted: [] as unknown[][],
 };
 const V: Record<string, any> = {
@@ -61,7 +61,6 @@ const V: Record<string, any> = {
   modelRows: [] as any[], favoritesState: [], meDefault: null, meSeq: 1, modelsLoading: null, loadModels: () => Promise.resolve(),
   onViewportResize: (f: () => void) => rec.resize.push(f), pickerOpen: () => false,
   // (Stage 8.4a) every answer's renderer: the rows themselves are web/ui/pip-rows.tsx (tests/web-peek.test.tsx)
-  fillMarkdown: (n: Element, text: string, sid: unknown) => { rec.logDraws.push([n, text, sid]); n.textContent = text; },
 };
 (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: V };
 const topbar = document.createElement("header"), pill = document.createElement("span"), app = document.createElement("div"), form = document.createElement("form"), title = document.createElement("h1");
@@ -116,7 +115,7 @@ async function fresh(now: Partial<{ enabled: boolean; id: string | null; busy: b
   media(false);
   V.modelRows = [];
   V.meSeq = 1;
-  Object.assign(rec, { opened: [], closedAux: [], stack: [], occasions: [], drawer: [], enqueued: [], logDraws: [], focused: [], emitted: [], confirm: true, ctxDialog: null });
+  Object.assign(rec, { opened: [], closedAux: [], stack: [], occasions: [], drawer: [], enqueued: [], focused: [], emitted: [], confirm: true, ctxDialog: null });
   Q.resetQuotes();
   Q.qrSet("12", ["a", "b"]); // (the composer's quotes: web/features/quote-reply since Stage 8.6j)
   await act(async () => { pageStores().session.setState({ sid: "12" }); });
@@ -187,7 +186,7 @@ describe("the panel", () => {
     const [, handlers] = rec.aux[0]!;
     expect($("pip-log").textContent).toBe(T("pip.loading"));
     await act(async () => { handlers.state({ busy: true, items: [{ type: "assistant", text: "**hi**", at: 5 }], model: "p/m", thinking: "off" }, { id: "17" }); });
-    expect([[...$("pip-log").children].map((n) => n.className), rec.logDraws.at(-1)!.slice(1)]).toEqual([["pip-msg pip-answer", "pip-working"], ["**hi**", undefined]]);
+    expect([[...$("pip-log").children].map((n) => n.className), $("pip-log").querySelector(".pip-answer strong")?.textContent]).toEqual([["pip-msg pip-answer", "pip-working"], "hi"]);
     expect([$("pip-state").textContent, $("pip-stop").hidden, gets]).toEqual([T("status.working"), false, ["/api/sessions/17/model"]]);
     await act(async () => { handlers.state({ busy: false, items: [] }, { id: "99" }); }); // (another id's: not PiP's now)
     expect($("pip-stop").hidden).toBe(false);

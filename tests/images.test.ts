@@ -6,14 +6,14 @@
 // the real read tool returning a png).
 // Run: bun test tests/images.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -201,17 +201,16 @@ describe("the page wiring (source checks)", () => {
   const css = cssSource();
   const html = htmlSource();
   test("answers and viewed Markdown resolve image paths (the session's folder / the file's folder); tool cards show thumbnails; keys open an image", () => {
-    expect(itemsSource()).toContain("(el, item.text || \"\", sid);"); // (Stage 8.6e: the answer is React, its markdown app.js fillMarkdown)
-    expect(fnBody(app, "fillMarkdown")).toContain("const image = sid ? (p) => viewUrl(sid, p, true) : undefined;");
-    expect(fnBody(app, "fillMarkdown")).toContain("renderMarkdown(document, text, old.map((o) => o.__src), { image })");
-    // a rebuilt block (streaming) keeps its images: no second request, no flicker
-    expect(fnBody(app, "fillMarkdown")).toContain("carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b);");
+    expect(itemsSource()).toContain("fillMarkdown(el, item.text || \"\", sid);"); // (Stage 8.6e: the answer is React)
+    // (its markdown: web/features/rich fillMarkdown since Stage 8.6k — the session's folder, a rebuilt block keeping its
+    // images: tests/web-rich.test.tsx)
     // (a viewed Markdown file's images: React since Stage 8.3d, tests/web-viewer.test.tsx)
     expect(itemsSource()).toContain("L().toolImages(document, sid, item)");
     expect(itemsSource()).toContain('t("tool.images", { count: item.images })');
     expect(itemsSource()).toContain('item.status === "pending" || item.images > 0 ? ""');
-    // (Enter / Space on a path in a viewed Markdown file: React since Stage 8.3d, tests/web-viewer.test.tsx)
-    expect(app).toContain('e.target.closest("code[data-path], img[data-path]")');
+    // (Enter / Space on a path in a viewed Markdown file: React since Stage 8.3d, tests/web-viewer.test.tsx; in the log:
+    // web/features/rich paths.ts since Stage 8.6k, tests/web-rich.test.tsx)
+    expect(readFileSync(join(ROOT, "web/features/rich/paths.ts"), "utf8")).toContain('closest?.<HTMLElement>("code[data-path], img[data-path]")');
     expect(css).toContain(".md img.md-img{ display:block; max-width:100%;");
     expect(css).toContain(".tool-images{");
     expect(html).toContain('<symbol id="i-image" viewBox="0 0 24 24">');

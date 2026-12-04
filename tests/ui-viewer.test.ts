@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
 import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -88,21 +88,14 @@ describe("the transcript's paths (source checks; the viewer itself is React sinc
   const app = appSource();
   const css = cssSource();
 
-  test("app.js / app.d/file-paths.js: #log clicks and keys open paths, tool cards mark their path; the vanilla names reach the React viewer", () => {
+  test("tool cards mark their path; #log's own click leaves a path to web/features/rich (its click and keys: tests/web-rich.test.tsx)", () => {
     const click = app.slice(app.indexOf('$("log").addEventListener("click"'));
-    expect(click.slice(0, 300)).toContain('const fp = e.target.closest("[data-path]");');
-    expect(click.slice(0, 300)).toContain('if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }');
-    const from = fnBody(app, "openPathFrom");
-    for (const s of ["e.preventDefault()", "sel.containsNode(p, true)", "splitLine(p.dataset.path)", "openFileViewer(path, line)"]) expect(from).toContain(s);
+    expect(click.slice(0, 200)).toContain('if (e.target.closest("[data-path]")) return;');
     // (Stage 8.6e) the tool card and a script's call rows are React (web/features/transcript/items.tsx): a path as data-path
     const items = itemsSource();
     expect(items).toContain("PATH_TOOLS.has(item.name) && typeof a.path === \"string\" && a.path && !a.path.includes(\"\\n\") ? a.path : undefined");
     expect(items).toContain("(c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut
     expect(items).toContain('<code className="target" data-path={path} role="button" tabIndex={0} title={t("viewer.open", { path })}>');
-    expect(app).toContain('const PATH_TOOLS = new Set(["read", "write", "edit"]);');
-    expect(app).toContain('function openFileViewer(path, line = 0) { bridgeCall("viewerOpen", path, line); }');
-    expect(app).toContain('function closeFileViewer() { bridgeCall("viewerClose"); }');
-    expect(app).toContain('e.target.closest("code[data-path], img[data-path]")');
     const hash = app.slice(app.indexOf('addEventListener("hashchange"'));
     expect(hash.slice(0, 200)).toContain('App.closeOverlays("hashchange");');
   });

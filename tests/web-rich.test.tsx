@@ -1,0 +1,268 @@
+// Markdown, math, diagrams and the log's paths (Stage 8.6k): web/features/rich in happy-dom. Replaces tests/render.test.ts's
+// "page code (app.d/render.js)" source checks, tests/images.test.ts's fillMarkdown source lines, tests/ui-viewer.test.ts's
+// openPathFrom / file-paths.js lines and tests/transcript-stamps.test.ts's syncDayTimer lines: what they pinned is
+// checked here by what the code does (KaTeX through a stand-in window.katex; the render frame's answers by its message
+// events), and the security lines stay as source checks of the new files. Chrome: tests/e2e.d/render.ts (KaTeX and
+// Mermaid for real), viewer, pip, page-scroll.
+// Run: bun test tests/web-rich.test.tsx
+import { afterAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act } = W;
+const g = globalThis as any;
+const ROOT = join(import.meta.dir, "..");
+const src = (f: string) => readFileSync(join(ROOT, f), "utf8");
+
+g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: { currentSession: () => "7", closeOverlays: () => {} } };
+// happy-dom loads no script, stylesheet or frame page (its loading is off) and logs that it did not: not this test's failure
+const realError = console.error;
+console.error = (...a: unknown[]) => { if (!/loading is disabled/.test(String((a[0] as Error)?.message ?? a[0]))) realError(...a); };
+afterAll(() => { delete g.PiaynBridge; delete g.katex; console.error = realError; });
+
+const { fillMarkdown } = await import("../web/features/rich/markdown.ts");
+const { renderRich, renderTheme } = await import("../web/features/rich/render.ts");
+const { installPaths, openPathFrom } = await import("../web/features/rich/paths.ts");
+const viewer = await import("../web/features/viewer/store.ts");
+const openings: [string, number][] = [];
+viewer.viewer.subscribe((s, was) => { if (s.seq !== was.seq) openings.push([s.path, s.line]); });
+
+/** A stand-in KaTeX: writes the TeX as text, sets a style attribute (left out) and a style property (kept); "\\bad" throws. */
+const katexCalls: [string, boolean, Record<string, unknown>][] = [];
+g.katex = {
+  render(tex: string, out: HTMLElement, o: Record<string, unknown>) {
+    katexCalls.push([tex, o.displayMode as boolean, o]);
+    if (tex.includes("\\bad")) throw new Error("ParseError");
+    const s = document.createElement("span");
+    s.className = "katex";
+    s.setAttribute("style", "width:2em");
+    s.setAttribute("data-x", "1");
+    s.textContent = `K(${tex})`;
+    out.append(s);
+  },
+};
+
+describe("fillMarkdown", () => {
+  test("Markdown as DOM nodes; a streaming tick replaces only the changed blocks; extra blocks go; math drawn after", () => {
+    const n = document.createElement("div");
+    document.body.append(n);
+    fillMarkdown(n, "first **para**\n\nsecond", null);
+    expect([n.children.length, n.querySelector("strong")!.textContent, n.lastElementChild!.textContent]).toEqual([2, "para", "second"]);
+    const [p1] = [...n.children];
+    fillMarkdown(n, "first **para**\n\nsecond grows", null);
+    expect([n.firstElementChild === p1, n.lastElementChild!.textContent, n.children.length]).toEqual([true, "second grows", 2]);
+    fillMarkdown(n, "first **para**", null);
+    expect([n.children.length, n.firstElementChild === p1]).toEqual([1, true]);
+    // text only: a tag in the source stays text
+    fillMarkdown(n, "<b onclick=x>hi</b> <script>1</script>", null);
+    expect([n.querySelector("b"), n.querySelector("script"), n.textContent!.includes("<b onclick=x>hi</b>")]).toEqual([null, null, true]);
+    katexCalls.length = 0;
+    fillMarkdown(n, "area $x^2$", null);
+    expect([katexCalls.map(([t, d]) => [t, d]), n.querySelector(".md-math")!.getAttribute("role")]).toEqual([[["x^2", false]], "math"]);
+    n.remove();
+  });
+
+  test("images load through the session's raw route (no session: none); a code block's opened fold stays through a tick", () => {
+    const n = document.createElement("div");
+    fillMarkdown(n, "![x](img/p.png)", "7");
+    expect(n.querySelector("img")!.getAttribute("src")).toBe("/api/sessions/7/raw?path=img%2Fp.png");
+    const m = document.createElement("div");
+    fillMarkdown(m, "![x](img/p.png)", null);
+    expect(m.querySelector('img[src^="/api/"]')).toBeNull();
+    const long = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
+    fillMarkdown(n, "```js\n" + long + "\n```", "7");
+    const w = n.querySelector(".codeblock") as HTMLElement;
+    g.PiaynLib.setFold(w, true, true); // the reader opened it
+    fillMarkdown(n, "```js\n" + long + "\nmore\n```", "7");
+    const w2 = n.querySelector(".codeblock") as HTMLElement;
+    expect([w2 === w, w2.dataset.fold]).toEqual([false, "open"]);
+  });
+
+  test("source: no HTML parsing; images only with a session; carryFold and carryImages before a replace; renderRich last", () => {
+    const md = src("web/features/rich/markdown.ts");
+    expect(md).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|DOMParser|createContextualFragment|document\.write|dangerouslySetInnerHTML/);
+    expect(md).toContain("const image = sid ? (p: string) => L.viewUrl(sid, p, true) : undefined;");
+    expect(md).toContain("L.carryFold(old[i], b); L.carryImages(old[i], b); old[i]!.replaceWith(b);");
+    expect(md).toMatch(/renderRich\(n\);[^\n]*\n\}\n?$/);
+  });
+});
+
+describe("renderRich: math (KaTeX)", () => {
+  test("each .md-math set once, with its TeX as its name; KaTeX's style attribute left out (setAttribute restored); a TeX error stays as written", () => {
+    const n = document.createElement("div");
+    document.body.append(n);
+    n.append(Object.assign(document.createElement("span"), { className: "md-math", textContent: "$a$" }));
+    n.append(Object.assign(document.createElement("span"), { className: "md-math", textContent: "$\\bad$" }));
+    n.children[0]!.setAttribute("data-tex", "a");
+    n.children[1]!.setAttribute("data-tex", "\\bad");
+    n.children[1]!.setAttribute("data-display", "1");
+    const setAttr = Element.prototype.setAttribute;
+    katexCalls.length = 0;
+    renderRich(n);
+    const [ok, bad] = [...n.children] as HTMLElement[];
+    const k = ok!.querySelector(".katex")!;
+    expect([ok!.getAttribute("role"), ok!.getAttribute("aria-label"), ok!.classList.contains("md-math-on"), k.hasAttribute("style"), k.getAttribute("data-x"), ok!.firstElementChild!.getAttribute("aria-hidden")])
+      .toEqual(["math", "a", true, false, "1", "true"]);
+    expect([bad!.textContent, bad!.hasAttribute("role"), bad!.hasAttribute("data-done"), Element.prototype.setAttribute === setAttr]).toEqual(["$\\bad$", false, true, true]);
+    expect(katexCalls.map(([t, d, o]) => [t, d, o.trust, o.throwOnError, o.output, o.maxSize, o.maxExpand])).toEqual([["a", false, false, true, "html", 5, 1000], ["\\bad", true, false, true, "html", 5, 1000]]);
+    katexCalls.length = 0;
+    renderRich(n); // drawn once (data-done)
+    expect(katexCalls.length).toBe(0);
+    n.remove();
+  });
+
+  test("a closed ```math fence: drawn in front of its code, a head button switches; a PiP window's nodes are left as written", () => {
+    const n = document.createElement("div");
+    document.body.append(n);
+    fillMarkdown(n, "```math\nE = mc^2\n```", null);
+    const w = n.querySelector('.codeblock[data-render="math"]') as HTMLElement;
+    const b = w.querySelector(".cb-head .cb-view") as HTMLButtonElement;
+    expect([w.dataset.view, w.querySelector(".cb-render")!.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.textContent, b.nextElementSibling?.className]).toEqual(["render", "E = mc^2", "false", W.I18N.t("render.showSource"), "cb-copy"]);
+    b.click();
+    expect([w.dataset.view, b.getAttribute("aria-pressed"), b.textContent]).toEqual(["source", "true", W.I18N.t("render.showMath")]);
+    // another document's node (a PiP window): nothing drawn
+    const other = document.implementation.createHTMLDocument("pip");
+    const o = other.createElement("div");
+    const m = other.createElement("span");
+    m.className = "md-math";
+    m.setAttribute("data-tex", "z");
+    o.append(m);
+    katexCalls.length = 0;
+    renderRich(o);
+    expect([katexCalls.length, m.hasAttribute("data-done")]).toEqual([0, false]);
+    n.remove();
+  });
+
+  test("without window.katex: its script and stylesheet are added once, from /vendor/katex/", async () => {
+    const k = g.katex;
+    delete g.katex;
+    const n = document.createElement("div");
+    const m = document.createElement("span");
+    m.className = "md-math";
+    m.setAttribute("data-tex", "q");
+    n.append(m);
+    const before = document.head.querySelectorAll('script[src="/vendor/katex/katex.min.js"]').length;
+    renderRich(n);
+    const n2 = document.createElement("div");
+    const m2 = m.cloneNode() as HTMLElement;
+    m2.removeAttribute("data-done");
+    n2.append(m2);
+    renderRich(n2);
+    expect([document.head.querySelectorAll('script[src="/vendor/katex/katex.min.js"]').length - before, !!document.head.querySelector('link[rel=stylesheet][href="/vendor/katex/katex.min.css"]')]).toEqual([1, true]);
+    g.katex = k;
+  });
+});
+
+describe("renderRich: diagrams (Mermaid in the render frame)", () => {
+  test("the sandboxed frame (scripts only) draws it; the SVG is an <img> of a data: URL; once per source and theme; kept on the device for the log's session; a failure leaves the code", async () => {
+    const kept: [string, string, string][] = [];
+    const L = g.PiaynLib, had = L.pageDeviceCache;
+    L.pageDeviceCache = () => ({ diagram: async () => undefined, diagramKeep: async (k: string, svg: string, sid: string) => { kept.push([k, svg, sid]); } });
+    const { stores } = await import("../web/core/store.ts");
+    stores().session.setState({ sid: "7" }); // (the open session: a block in its log is kept for it)
+    const log = document.createElement("div");
+    log.id = "log";
+    document.body.append(log);
+    const n = document.createElement("div");
+    log.append(n);
+    fillMarkdown(n, "```mermaid\ngraph TD; A-->B\n```\n\n```mermaid\ngraph TD; bad\n```", "7");
+    await new Promise((r) => setTimeout(r, 0)); // (the device's copy asked first: none)
+    const f = document.querySelector("iframe.render-frame") as HTMLIFrameElement;
+    expect([f.getAttribute("sandbox"), f.getAttribute("aria-hidden"), f.getAttribute("tabindex"), f.getAttribute("src")]).toEqual(["allow-scripts", "true", "-1", "/vendor/render/frame.html"]);
+    const posted: any[] = [];
+    // (happy-dom makes no frame window while its page loading is off: a stand-in that records what is sent)
+    const cw = { postMessage: (m: any) => posted.push(m) };
+    Object.defineProperty(f, "contentWindow", { value: cw, configurable: true });
+    const say = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source: cw as any }));
+    // a message from elsewhere is not the frame's
+    window.dispatchEvent(new MessageEvent("message", { data: { piaynRender: 1, ready: true }, source: window as any }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(posted).toEqual([]);
+    await act(async () => { say({ piaynRender: 1, ready: true }); await new Promise((r) => setTimeout(r, 0)); });
+    expect(posted.map((p) => [p.piaynRender, p.source, p.theme])).toEqual([[1, "graph TD; A-->B", renderTheme()], [1, "graph TD; bad", renderTheme()]]);
+    await act(async () => { say({ piaynRender: 1, id: posted[0].id, svg: "<svg>a</svg>" }); say({ piaynRender: 1, id: posted[1].id, error: "parse" }); await new Promise((r) => setTimeout(r, 0)); });
+    const [ok, bad] = [...n.querySelectorAll(".codeblock")] as HTMLElement[];
+    const img = ok!.querySelector(".cb-render img") as HTMLImageElement;
+    expect([img.getAttribute("src"), img.alt, ok!.dataset.view, kept]).toEqual([`data:image/svg+xml;charset=utf-8,${encodeURIComponent("<svg>a</svg>")}`, W.I18N.t("render.diagram"), "render", [[`${renderTheme()}\ngraph TD; A-->B`, "<svg>a</svg>", "7"]]]);
+    expect([bad!.hasAttribute("data-render-failed"), bad!.querySelector(".cb-render"), !!bad!.querySelector("pre code")]).toEqual([true, null, true]);
+    // the same source again (a rebuilt block): shown at once, nothing sent
+    const m = document.createElement("div");
+    fillMarkdown(m, "```mermaid\ngraph TD; A-->B\n```", null);
+    expect([!!m.querySelector(".cb-render img"), posted.length, document.querySelectorAll("iframe.render-frame").length]).toEqual([true, 2, 1]);
+    L.pageDeviceCache = had;
+    log.remove();
+  });
+
+  test("source: no HTML parsed, a frame of scripts only (never same-origin), the frame's own messages, KaTeX with trust off and its style attribute dropped", () => {
+    const r = src("web/features/rich/render.ts");
+    expect(r).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|DOMParser|createContextualFragment|document\.write|dangerouslySetInnerHTML/);
+    expect(r).toContain('f.setAttribute("sandbox", "allow-scripts")');
+    expect(r).not.toContain("allow-same-origin");
+    expect(r).toContain("ev.source !== f.contentWindow");
+    expect(r).toMatch(/finally \{\s*proto\.setAttribute = setAttr;/);
+    expect(r).toContain('if (String(name).toLowerCase() !== "style") setAttr.call(this, name, value);');
+    expect(r).not.toMatch(/\.style\b|cssText|setProperty/);
+    expect(r).toContain("root.ownerDocument !== document");
+  });
+});
+
+describe("paths in the log", () => {
+  test("a click or Enter / Space on a path opens the viewer at its line; inside a link the link wins; a selection in it does not open", async () => {
+    const opens: unknown[][] = [];
+    openings.length = 0;
+    // the viewer's open (web/features/viewer store) reads the open session; an empty answer is enough here
+    W.fakeApi({});
+    const log = document.createElement("div");
+    log.id = "log";
+    document.body.append(log);
+    installPaths(log);
+    const code = document.createElement("code");
+    code.dataset.path = "src/a.ts:12";
+    const a = document.createElement("a");
+    a.href = "#x";
+    const inLink = document.createElement("code");
+    inLink.dataset.path = "b.ts";
+    a.append(inLink);
+    log.append(code, a);
+    const after = (e: Event) => opens.push([e.type, e.defaultPrevented]);
+    document.addEventListener("click", after);
+    document.addEventListener("keydown", after);
+    await act(async () => { code.click(); });
+    await act(async () => { inLink.click(); });
+    await act(async () => { code.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    await act(async () => { code.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true, repeat: true })); });
+    await act(async () => { code.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true })); });
+    document.removeEventListener("click", after);
+    document.removeEventListener("keydown", after);
+    // opened: stopped at #log (no document listener saw it), not the link's; a key other than Enter / Space passes on
+    // (a held key's repeat neither)
+    expect([opens, openings]).toEqual([[["click", false], ["keydown", false], ["keydown", false]], [["src/a.ts", 12], ["src/a.ts", 12]]]);
+    await act(async () => { viewer.closeViewer(); });
+    log.remove();
+  });
+
+  test("openPathFrom: the default prevented (a card's summary does not toggle); selecting the path's text does not open it", () => {
+    const p = document.createElement("code");
+    p.dataset.path = "c.ts";
+    p.textContent = "c.ts";
+    document.body.append(p);
+    const sel = getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    (sel as any).containsNode = (n: Node) => n === p; // (happy-dom's containsNode does not see a range in the node)
+    const e = new MouseEvent("click", { bubbles: true, cancelable: true });
+    let stopped = true;
+    openings.length = 0;
+    document.addEventListener("click", () => { stopped = false; }, { once: true });
+    p.addEventListener("click", (ev) => openPathFrom(ev, p), { once: true });
+    p.dispatchEvent(e);
+    expect([e.defaultPrevented, stopped, openings]).toEqual([true, false, []]); // (not stopped: a selection is not an open)
+    delete (sel as any).containsNode;
+    sel.removeAllRanges();
+    p.remove();
+  });
+});

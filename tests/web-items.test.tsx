@@ -20,10 +20,8 @@ const folds = await import("../web/features/transcript/folds.ts");
 const { stores } = await import("../web/core/store.ts");
 
 const g = globalThis as any;
-const md: string[] = [];
 let fold = false;
 const legacy: Record<string, unknown> = {
-  fillMarkdown: (n: HTMLElement, text: string) => { md.push(text); n.textContent = text; },
   copyText: async () => true,
   foldActivity: () => fold,
   api: async (p: string) => ({ text: `full of ${p}`, truncated: false }),
@@ -84,15 +82,16 @@ describe("messages, notes and answers", () => {
   });
 
   test("an answer: its markdown filled, Copy then Copied; Fork only when forkable; while it streams no actions", async () => {
-    md.length = 0;
+    // (its markdown: web/features/rich fillMarkdown, tests/web-rich.test.tsx)
     const d = draw([["a", { type: "assistant", text: "**hi**", live: true }]]);
-    expect([md, !!d.col.querySelector(".answer-actions"), d.col.firstElementChild!.className]).toEqual([["**hi**"], false, "msg-assistant live"]);
+    expect([d.col.querySelector(".md strong")?.textContent, !!d.col.querySelector(".answer-actions"), d.col.firstElementChild!.className]).toEqual(["hi", false, "msg-assistant live"]);
     d.again([["a", { type: "assistant", text: "**hi** there", entryId: 4, at, forkable: false }]]);
-    expect([md, !!d.col.querySelector(".ans-copy"), !!d.col.querySelector(".ans-fork")]).toEqual([["**hi**", "**hi** there"], true, false]);
+    const para = d.col.querySelector(".md > p");
+    expect([d.col.querySelector(".md")!.textContent, !!d.col.querySelector(".ans-copy"), !!d.col.querySelector(".ans-fork")]).toEqual(["hi there", true, false]);
     await act(async () => { (d.col.querySelector(".ans-copy") as HTMLButtonElement).click(); await Promise.resolve(); });
     expect(d.col.querySelector(".ans-copy span")!.textContent).toBe(W.I18N.t("code.copied"));
     d.again([["a", { type: "assistant", text: "**hi** there", entryId: 4, at, forkable: true }]]);
-    expect([!!d.col.querySelector(".ans-fork[aria-haspopup=menu]"), md.length]).toEqual([true, 2]); // (the same text: not filled again)
+    expect([!!d.col.querySelector(".ans-fork[aria-haspopup=menu]"), d.col.querySelector(".md > p") === para]).toEqual([true, true]); // (the same text: not filled again)
     d.done();
   });
 });

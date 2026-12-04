@@ -286,17 +286,14 @@ App.overlay("device-cache", { close: () => DC.signedOut(), closeOn: { login: 87 
 App.onSse("open", () => { DC.ctx(); }, { stream: "both", order: 137 }); // a load's first stream: prune and warm up (or delete when off)
 addEventListener("pagehide", () => DC.flushAll(true));
 document.addEventListener("visibilitychange", () => { if (document.hidden) DC.flushAll(true); });
-// a Mermaid diagram the render frame drew, kept on the device (app.d/render.js, Stage 5.7t4, D310)
-const dcDiagram = (key) => DC.diagram(key);
-const dcDiagramKeep = (key, svg, sid) => DC.diagramKeep(key, svg, sid);
+// (a Mermaid diagram the render frame drew, kept on the device: web/features/rich/render.ts reads the page's DC, Stage 5.7t4, D310)
 // (busy, compacting: store-backed, STORE_VARS, Stage 8.6a)
 let sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
 // the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
-// is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them) the midnight redraw's timer
-let dayTimer;
+// is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them; the midnight redraw: web/features/transcript)
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
 // runs after the answer ends; busyMode, store-backed since Stage 8.6g: the queue bar's buttons, web/features/queue) and
 // the Esc-Esc stop timing (the queued count from the last state: queuedCount, store-backed).
@@ -1245,7 +1242,7 @@ App.on("sessionClose", () => setView(true), 170);
 // #log is drawn by web/features/transcript (Stage 8.6d): keyed rows, only items whose content changed are drawn again, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
 // The item types below are its DOM islands until they move (makeItem / fillItem, lent to it).
-const { oldestEntryId, groupHides, toolOpen, thinkingShown, renderMarkdown, carryFold, carryImages, setFold, meterView, liveLine, msgTime } = window.PiaynLib;
+const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, meterView, liveLine, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1379,25 +1376,7 @@ function fillUser(n, item) {
 }
 App.itemType("user", { fill: fillUser });
 
-// Answers are rendered as markdown built from DOM nodes (PiaynLib.renderMarkdown, no HTML string parsing). While an answer
-// streams, only blocks whose source changed are replaced, so finished paragraphs and code blocks stay untouched; code
-// blocks whose source is unchanged are not even rebuilt (renderMarkdown gets the shown sources and returns __same
-// stand-ins for them), so only the streaming fence is highlighted again on each tick.
-// An image path in an answer (Stage 2.5m: ![alt](shot.png)) loads through the viewer's raw route, relative to the session's
-// folder (sid); a click opens it in the viewer.
-function fillMarkdown(n, text, sid) {
-  const old = Array.from(n.childNodes);
-  const image = sid ? (p) => viewUrl(sid, p, true) : undefined;
-  const blocks = renderMarkdown(document, text, old.map((o) => o.__src), { image });
-  blocks.forEach((b, i) => {
-    if (b.__same) return; // same source as old[i] (which exists: its __src was in prev): keep it
-    if (!old[i]) n.append(b);
-    // a replaced code block keeps the user's expanded fold: through streaming ticks and when its fence closes
-    else if (old[i].__src !== b.__src) { carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b); }
-  });
-  for (const extra of old.slice(blocks.length)) extra.remove();
-  renderRich(n); // math and diagrams not drawn yet (Stage 4.7p, app.d/render.js)
-}
+// An answer's Markdown (with its math and diagrams): web/features/rich (Stage 8.6k)
 
 // Copy: navigator.clipboard needs a secure context (https/localhost); over plain http (Tailscale IP) fall back to a
 // hidden textarea + document.execCommand("copy").
@@ -1420,8 +1399,7 @@ async function copyText(s) {
 }
 // (on #log: the live items in #col and the earlier ones in #hist)
 $("log").addEventListener("click", async (e) => {
-  const fp = e.target.closest("[data-path]"); // a file path (Stage 2.4a): opens the viewer; inside a link, the link wins
-  if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }
+  if (e.target.closest("[data-path]")) return; // a file path (Stage 2.4a): web/features/rich paths.ts opens the viewer
   const fk = e.target.closest(".ans-fork");
   if (fk) { bridgeCall("forkOpen", fk, fk.closest(".msg-assistant").__entryId); return; } // (web/features/fork, Stage 8.6i)
   const mo = e.target.closest(".msg-more");
@@ -1510,14 +1488,6 @@ App.on("sessionClose", () => { $("meter").hidden = true; }, 120);
 // The working row (what the agent does, for how long; its 1 s tick): web/features/transcript/more.tsx (Stage 8.6f)
 App.on("sessionOpen", () => { liveSeen = undefined; }, 140); // (its working row starts its own clock)
 App.on("sessionClose", () => { liveSeen = undefined; }, 110);
-/** Re-render the last state just after the next local midnight, so message times move to "yesterday" (see render). */
-function syncDayTimer() {
-  clearTimeout(dayTimer);
-  const next = new Date();
-  next.setHours(24, 0, 1, 0);
-  dayTimer = setTimeout(() => { if (current && lastState) render(lastState); }, next - Date.now());
-}
-App.on("state", syncDayTimer, 30);
 // ---- the earlier messages (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History): the state holds the newest
 // 400 items of the view, which starts at the last compaction or reset (state.earlier: there is more). "Load earlier
 // messages" at the top pages back through GET /history?before=<oldest entryId shown> into #hist, above #col, keyed

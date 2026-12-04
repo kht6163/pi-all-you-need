@@ -1,6 +1,6 @@
 // Teams as React (Stage 8.6j; was app.d/teams.js, Stage 3.3g, D97; 3.4w, D113; 5.0h, D266; 5.8t, D319):
 // web/features/teams in happy-dom on the vanilla hub's own registry (lib hookRegistry), a stand-in page (#notice) and
-// fake vanilla helpers (api, notice, fillMarkdown, knownSessions, refreshSessions). Moved here from
+// fake vanilla helpers (api, notice, knownSessions, refreshSessions; the Markdown is web/features/rich). Moved here from
 // tests/ui-teams.test.ts's fake-DOM runs of app.d/teams.js: the team message card (from a link to the sender / the
 // lead, to, the note badge, the time, Original pressed: the whole text as the model got it, the Markdown in this
 // session, the cut note), Continue (POST the resume, the notice; its button off meanwhile) and the paused bar above the
@@ -18,7 +18,7 @@ const g = globalThis as any;
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 document.body.innerHTML = `<div id="app"><p id="notice" class="notice" hidden></p></div>`;
-const page = { log: [] as string[], posts: [] as string[], answers: {} as Record<string, unknown>, rows: [] as any[], md: [] as [string, unknown][] };
+const page = { log: [] as string[], posts: [] as string[], answers: {} as Record<string, unknown>, rows: [] as any[] };
 const App = g.PiaynLib.hookRegistry(["state", "deleteConfirm", "sessionRow"]);
 g.PiaynBridge = {
   ready: Promise.resolve(), resolve() {},
@@ -31,7 +31,6 @@ g.PiaynBridge = {
       return a;
     },
     notice: (m: string | (() => string), kind?: string) => page.log.push(`notice ${kind} ${typeof m === "function" ? m() : m}`),
-    fillMarkdown: (n: Element, text: string, sid: unknown) => { page.md.push([text, sid]); n.textContent = text; },
     knownSessions: () => page.rows,
     refreshSessions: async () => { page.log.push("refresh"); },
     fullTime: () => "full", msgTime: () => "8:05",
@@ -49,7 +48,7 @@ const bar = document.getElementById("tm-bar")!;
 const LEAD_STATE = (paused: boolean) => ({ items: [], team: { role: "lead", members: [{ name: "rev", id: "5", status: "working" }, { name: "new", id: "9", status: "idle" }, { name: "gone", id: "10", status: "deleted" }], relay: { sent: 20, max: 20, paused } } });
 
 beforeEach(async () => {
-  page.log = []; page.posts = []; page.answers = {}; page.rows = []; page.md = [];
+  page.log = []; page.posts = []; page.answers = {}; page.rows = [];
   M.resetMarks();
   await act(() => { pageStores().session.setState({ sid: "4", state: null }); pageStores().list.setState({ sessions: [], archived: [], projLists: {} }); });
 });
@@ -72,13 +71,13 @@ describe("the team message", () => {
     const a = n.querySelector<HTMLAnchorElement>(".tm-head > a.tm-from")!;
     expect([a.textContent, a.getAttribute("href"), a.title, n.querySelector(".tm-to")!.textContent, !!n.querySelector(".tm-head time.msg-time")]).toEqual([tt("team.from", { name: "rev" }), "#16", tt("team.openTitle"), tt("team.to", { name: tt("team.lead") }), true]);
     const raw = n.querySelector<HTMLButtonElement>(".sa-raw")!;
-    expect([raw.getAttribute("aria-pressed"), raw.className, n.querySelector(".md.tm-body")!.textContent, page.md, n.querySelector(".tm-cut")!.textContent]).toEqual(["false", "chip-btn sa-raw", "**done**", [["**done**", "9"]], tt("team.cut")]);
+    expect([raw.getAttribute("aria-pressed"), raw.className, n.querySelector(".md.tm-body strong")?.textContent, n.querySelector(".tm-cut")!.textContent]).toEqual(["false", "chip-btn sa-raw", "done", tt("team.cut")]); // (its Markdown: web/features/rich)
     // pressed: the whole text as the target's model got it (the lines around the fence too), no Markdown; again: back
     raw.focus();
     await act(() => { fireEvent.click(raw); });
     expect([raw.getAttribute("aria-pressed"), n.querySelector("pre.term.tm-raw-text")!.textContent, n.querySelector(".tm-body"), document.activeElement === raw]).toEqual(["true", 'Team member "rev" (session 16) finished its run.\n<team-message>\n**done**\n</team-message>', null, true]);
     await act(() => { fireEvent.click(raw); });
-    expect([raw.getAttribute("aria-pressed"), n.querySelector(".tm-body")!.textContent]).toEqual(["false", "**done**"]);
+    expect([raw.getAttribute("aria-pressed"), n.querySelector(".tm-body")!.textContent]).toEqual(["false", "done"]);
   });
 
   test("from the lead (no link), to a member; the end of a member's run as a note badge (D266), another note none", () => {

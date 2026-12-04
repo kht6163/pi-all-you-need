@@ -1,4 +1,4 @@
-/* math and diagrams in answers (Stage 4.7p, D228; public/app.d/render.js). KaTeX's own stylesheet loads with it
+/* math and diagrams in answers (Stage 4.7p, D228; web/features/rich/render.ts). KaTeX's own stylesheet loads with it
    (/vendor/katex/katex.min.css). */
 .md .md-math-display{ display:block; margin:var(--s-2) 0; overflow-x:auto; overflow-y:hidden; text-align:center; }
 .md .md-math .katex{ font-size:1.1em; }

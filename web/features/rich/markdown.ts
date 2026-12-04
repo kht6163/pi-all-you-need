@@ -1,0 +1,28 @@
+// Answers are rendered as markdown built from DOM nodes (lib renderMarkdown, no HTML string parsing; TS since Stage 8.6k,
+// was app.js fillMarkdown). While an answer streams, only blocks whose source changed are replaced, so finished
+// paragraphs and code blocks stay untouched; code blocks whose source is unchanged are not even rebuilt (renderMarkdown
+// gets the shown sources and returns __same stand-ins for them), so only the streaming fence is highlighted again on
+// each tick. An image path in an answer (Stage 2.5m: ![alt](shot.png)) loads through the viewer's raw route, relative to
+// the session's folder (sid); a click opens it in the viewer (paths.ts). The one renderer of every answer: the log's
+// (web/features/transcript items.tsx), PiP's and the session preview's (web/ui/pip-rows.tsx), a team message's (the
+// vanilla teams.js, through bridgeCall("fillMarkdown")).
+import { pageLib } from "../../core/globals.ts";
+import { renderRich } from "./render.ts";
+
+type Block = ChildNode & { __src?: string; __same?: boolean };
+
+/** Fills `n` (a node only this fills) with `text` as Markdown; images relative to session `sid`'s folder. */
+export function fillMarkdown(n: Element, text: string, sid?: string | null): void {
+  const L = pageLib();
+  const old = Array.from(n.childNodes) as Block[];
+  const image = sid ? (p: string) => L.viewUrl(sid, p, true) : undefined;
+  const blocks = L.renderMarkdown(document, text, old.map((o) => o.__src), { image }) as Block[];
+  blocks.forEach((b, i) => {
+    if (b.__same) return; // same source as old[i] (which exists: its __src was in prev): keep it
+    if (!old[i]) n.append(b);
+    // a replaced code block keeps the user's expanded fold: through streaming ticks and when its fence closes
+    else if (old[i]!.__src !== b.__src) { L.carryFold(old[i], b); L.carryImages(old[i], b); old[i]!.replaceWith(b); }
+  });
+  for (const extra of old.slice(blocks.length)) extra.remove();
+  renderRich(n); // math and diagrams not drawn yet (Stage 4.7p, render.ts)
+}

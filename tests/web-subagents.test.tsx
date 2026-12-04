@@ -26,7 +26,7 @@ document.body.append(app, title);
 
 const rec = {
   hooks: [] as [string, number, (...a: any[]) => any][], overlays: [] as [string, () => void, Record<string, number>][], types: new Map<string, any>(),
-  menus: [] as unknown[][], md: [] as [string, unknown][], own: [] as string[][], resumed: 0, stack: [] as string[],
+  menus: [] as unknown[][], own: [] as string[][], resumed: 0, stack: [] as string[],
 };
 let current = "9", known: any[] = [];
 const V: Record<string, any> = {
@@ -37,7 +37,6 @@ const V: Record<string, any> = {
   currentSession: () => current, currentProjectId: () => "p1", knownSessions: () => known, modelRows: null as any,
   openMenu: (s: unknown, b: unknown) => rec.menus.push([s, b]), currentRow: () => ({ id: current, title: "Child" }),
   setOwnTitle: (id: string, raw: string) => rec.own.push([id, raw]), teamResume: () => { rec.resumed++; },
-  fillMarkdown: (n: Element, text: string, sid: unknown) => { rec.md.push([text, sid]); n.textContent = text; },
   backStack: { open: (k: string) => { rec.stack.push(k); }, close: async (k: string) => { rec.stack = rec.stack.filter((x) => x !== k); }, has: () => false, size: () => 0, idle: () => true },
   sheetOpener: () => { const a = document.activeElement; return a && a !== document.body ? a : null; },
   focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; }, syncInert: () => {},
@@ -68,7 +67,7 @@ async function fresh() {
   localStorage.clear();
   await act(async () => { S.saSheetClose(false); S.saClear(); });
   S.saUnfolded.clear();
-  Object.assign(rec, { menus: [], md: [], own: [], resumed: 0, stack: [] });
+  Object.assign(rec, { menus: [], own: [], resumed: 0, stack: [] });
 }
 
 describe("registrations (index.ts)", () => {
@@ -167,14 +166,15 @@ describe("the chat's cards", () => {
 
   test("the reports: who and how in the summary; each under its head (Open: the child's preview), its answer as Markdown in this session; Original and back, the focus kept; another shape as it is; cut", async () => {
     await fresh();
-    const answer = "## Found\n- a.txt";
+    const answer = "## Found\n- a.txt ![p](p.png)";
     const text = `[subagent a answered, no reply needed]\n<subagent-answer>\n${answer}\n</subagent-answer>\n\n[subagent b failed: its model is not available here]`;
     const n = V.makeFoldCard({ type: "subagent-report", reports: [{ name: "a", sessionId: "21", status: "answered" }, { name: "b", sessionId: "22", status: "failed" }], text }) as HTMLElement;
     document.body.append(n);
     expect([n.tagName, n.className, n.querySelector("summary")!.textContent]).toEqual(["DETAILS", "tool sa-report", `${T("sa.report", { count: 2 })}a · ${T("sa.reportStatus.answered")}b · ${T("sa.reportStatus.failed")}`]);
     const parts = [...n.querySelectorAll(".sa-part")] as HTMLElement[];
     expect(parts.map((p) => [p.dataset.kind, p.querySelector(".sa-report-who")!.textContent, (p.querySelector(".sa-open") as HTMLElement).dataset.peek])).toEqual([["answer", `a · ${T("sa.reportStatus.answered")}`, "21"], ["line", `b · ${T("sa.reportStatus.failed")}`, "22"]]);
-    expect([rec.md, parts[1]!.querySelector(".sa-part-line")!.textContent]).toEqual([[[answer, "9"]], "[subagent b failed: its model is not available here]"]);
+    // (its Markdown in this session's folder: web/features/rich fillMarkdown)
+    expect([parts[0]!.querySelector(".sa-part-md h2")?.textContent, parts[0]!.querySelector(".sa-part-md img")!.getAttribute("src"), parts[1]!.querySelector(".sa-part-line")!.textContent]).toEqual(["Found", "/api/sessions/9/raw?path=p.png", "[subagent b failed: its model is not available here]"]);
     const raw = n.querySelector(".sa-raw") as HTMLButtonElement;
     await act(async () => { raw.click(); });
     expect([raw.getAttribute("aria-pressed"), n.querySelector("pre.sa-report-text")!.textContent, n.querySelectorAll(".sa-part").length, document.activeElement === raw, n.querySelector(".sa-raw") === raw]).toEqual(["true", text, 0, true, true]);
@@ -189,9 +189,9 @@ describe("the chat's cards", () => {
   test("the parent's message in a child (Stage 4.7n): from the parent session (a link), the message as Markdown in this session, the cut note", async () => {
     await fresh();
     const n = document.createElement("div");
-    rec.types.get("subagent-message").fill(n, { type: "subagent-message", fromId: "4", text: "**check** a.txt", clipped: true, at: 1 });
-    expect([n.className, n.dataset.from, n.querySelector("a.tm-from")!.getAttribute("href"), (n.querySelector(".tm-from") as HTMLElement).title, n.querySelector(".tm-body")!.textContent, n.querySelector(".tm-cut")!.textContent, rec.md])
-      .toEqual(["tm-msg sa-msg", "subagent", "#4", T("sa.fromParentTitle"), "**check** a.txt", T("sa.msgCut"), [["**check** a.txt", "9"]]]);
+    rec.types.get("subagent-message").fill(n, { type: "subagent-message", fromId: "4", text: "**check** a.txt ![p](p.png)", clipped: true, at: 1 });
+    expect([n.className, n.dataset.from, n.querySelector("a.tm-from")!.getAttribute("href"), (n.querySelector(".tm-from") as HTMLElement).title, n.querySelector(".tm-body strong")?.textContent, n.querySelector(".tm-body img")!.getAttribute("src"), n.querySelector(".tm-cut")!.textContent])
+      .toEqual(["tm-msg sa-msg", "subagent", "#4", T("sa.fromParentTitle"), "check", "/api/sessions/9/raw?path=p.png", T("sa.msgCut")]);
     const m = document.createElement("div");
     rec.types.get("subagent-message").fill(m, { type: "subagent-message", fromId: "", text: "go" });
     expect([m.querySelector("span.tm-from")!.textContent, m.querySelector(".tm-cut")]).toEqual([T("sa.fromParent"), null]);

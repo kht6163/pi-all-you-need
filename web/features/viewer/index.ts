@@ -1,7 +1,7 @@
 // The file viewer (Stage 2.4a; React since Stage 8.3d): GET /api/sessions/:id/view?path= (src/view.ts) in a modal
-// drawn into index.html's #viewer, its inside a lazy chunk. What the vanilla page calls (app.d/file-paths.js through
-// bridgeCall): viewerOpen (a path in the transcript, a tool card, an Archify card, the Files tile, the Changes view,
-// window.__piayn.openFileViewer), viewerClose, viewerNow (web/features/design's Open in Design reads the open file). The login
+// drawn into index.html's #viewer, its inside a lazy chunk. What the vanilla page calls through bridgeCall: viewerOpen
+// (an Archify card, window.__piayn.openFileViewer; a path in the log: web/features/rich, the Files tile, the Changes view
+// import openViewer), viewerClose, viewerNow (web/features/design's Open in Design reads the open file). The login
 // form and a hash change close it (overlay "viewer", the orders app.js had).
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";

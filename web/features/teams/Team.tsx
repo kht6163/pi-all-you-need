@@ -2,7 +2,7 @@
 // teamResume, Stage 3.3g, D97; 5.0h, D266; 5.8t, D319). A team message (item type "team-message": what one session of
 // a team sent another with the team tool) is a card, not a user bubble: who sent it (a link to that session) and to
 // whom, the end of a member's run when it says so, its time, Original (the whole text as the target's model got it,
-// lib teamRawText) and the message as Markdown (app.js fillMarkdown, a DOM island: it streams in place). While the open
+// lib teamRawText) and the message as Markdown (web/features/rich fillMarkdown, a DOM island: it streams in place). While the open
 // session's team is paused (state.team.relay.paused: 20 messages without a person) the bar above the composer
 // (#tm-bar) says so with Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too).
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -11,6 +11,7 @@ import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
+import { fillMarkdown } from "../rich/markdown.ts";
 import { MsgTime } from "../transcript/items.tsx";
 
 type TeamItem = { from?: string; fromId?: string; to?: string; note?: string; clipped?: boolean; at?: number; text?: string };
@@ -21,8 +22,7 @@ const NOTES = ["answer", "failed", "stopped", "stalled"];
 function Markdown({ text, sid }: { text: string; sid: string | null }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const fill = legacy().fillMarkdown as ((n: Element, text: string, sid: string | null) => void) | undefined;
-    if (ref.current && fill) fill(ref.current, text, sid);
+    if (ref.current) fillMarkdown(ref.current, text, sid);
   });
   return <div ref={ref} className="md tm-body" />;
 }
