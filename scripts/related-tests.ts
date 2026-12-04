@@ -16,6 +16,7 @@
 // read only in main().
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
+import { cappedCommand, runPlan } from "./capped.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -259,7 +260,8 @@ async function main(argv: string[]) {
   if (!flag("--run") || (!p.files.length && !p.e2e.length)) return;
   const bun = process.execPath, env = { ...process.env, PIAYN_TEST_PORT: "" };
   let code = 0;
-  const run = async (argv: string[]) => { code ||= await Bun.spawn([bun, "test", ...argv], { cwd: ROOT, env, stdio: ["inherit", "inherit", "inherit"] }).exited; };
+  // (Stage 8.8y5, D436) each run in a memory-capped scope (scripts/capped.ts)
+  const run = async (argv: string[]) => { code ||= await runPlan(cappedCommand([bun, "test", ...argv], env), ROOT); };
   const par = p.files.filter((f) => !f.endsWith(".serial.test.ts")), ser = p.files.filter((f) => f.endsWith(".serial.test.ts"));
   if (par.length) await run([`--parallel=${process.env.PIAYN_TEST_JOBS || "8"}`, ...par.map((f) => `./${f}`)]);
   if (ser.length) await run(ser.map((f) => `./${f}`));

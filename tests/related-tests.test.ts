@@ -115,9 +115,13 @@ describe("scripts/related-tests.ts", () => {
 });
 
 describe("scripts/test-run.ts (bun run test)", () => {
-  test("package.json test runs it with the bun that ran `bun run`; related too", () => {
+  test("package.json test runs it with the bun that ran `bun run`, inside the memory cap (Stage 8.8y5, D436); related too, e2e and t capped", () => {
     const s = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
-    expect([s.test, s.related]).toEqual(["${npm_execpath:-bun} scripts/test-run.ts", "${npm_execpath:-bun} scripts/related-tests.ts"]);
+    const B = "${npm_execpath:-bun}", CAP = `${B} scripts/capped.ts`;
+    expect([s.test, s.related]).toEqual([`${CAP} ${B} scripts/test-run.ts`, `${B} scripts/related-tests.ts`]);
+    expect([s.e2e, s.t, s.capped]).toEqual([`${CAP} ${B} test --parallel tests/e2e`, `${CAP} ${B} test`, CAP]);
+    // (related --run: each of its bun test runs through the cap)
+    expect(readFileSync(join(ROOT, "scripts", "related-tests.ts"), "utf8")).toContain("runPlan(cappedCommand([bun, \"test\", ...argv], env), ROOT)");
   });
 
   test("steps: --parallel (PIAYN_TEST_JOBS, 8 by default) with tests/timings.json, never rewritten, no pinned port, the *.serial.test.ts files left out; then those alone; both with the run's TMPDIR and a junit report", () => {

@@ -205,8 +205,15 @@ describe("the nets: no test reaches the user's systemd manager", () => {
     expect([program.test('Bun.spawn(["systemctl", "--user"])'), program.test('spawnSync("/usr/bin/journalctl")'), shell.test('["sh", "-c", "systemctl --user stop x"]'), program.test('"systemctl --user daemon-reload"'), program.test("// systemctl")]).toEqual([true, true, true, false, false]);
     const bad = testFiles().filter((f) => f !== SELF && f !== FAKE_HELPER).filter((f) => { const s = readFileSync(join(ROOT, "tests", f), "utf8"); return program.test(s) || shell.test(s); });
     expect(bad).toEqual([]);
-    const scripts = readdirSync(join(ROOT, "scripts")).filter((f) => f !== "service-check.sh" && /\b(?:system|journal)ctl\b/.test(readFileSync(join(ROOT, "scripts", f), "utf8")));
+    // (Stage 8.8y5, D436) and capped.ts, the memory-capped test runs' wrapper: systemd-run --scope into its own
+    // piayn-test-* unit, `systemctl --user` is-system-running, show / reset-failed of that <unit>.scope, journalctl of it
+    const scripts = readdirSync(join(ROOT, "scripts")).filter((f) => f !== "service-check.sh" && f !== "capped.ts" && /\b(?:system|journal)ctl\b/.test(readFileSync(join(ROOT, "scripts", f), "utf8")));
     expect(scripts).toEqual([]);
+    const capped = readFileSync(join(ROOT, "scripts", "capped.ts"), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l));
+    const verbs = capped.flatMap((l) => [...l.matchAll(/"(?:system|journal)ctl", "--user", "([^"]+)"/g)].map((m) => m[1]!));
+    expect([...new Set(verbs)].sort()).toEqual(["-u", "is-system-running", "reset-failed", "show"]);
+    expect(capped.join("\n")).not.toMatch(/daemon-reload|piayn\.service|"(?:start|stop|restart|kill)"/);
+    expect(capped.join("\n")).toContain("`piayn-test-${pid}-${rand}`");
     const src: string[] = [];
     const walk = (d: string) => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const p = `${d}/${e.name}`; if (e.isDirectory()) walk(p); else if (e.name.endsWith(".ts")) src.push(p); } };
     walk("src");

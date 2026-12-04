@@ -1,0 +1,169 @@
+// `bun scripts/capped.ts <command...>` (Stage 8.8y5, D436): runs a command, a test run mostly, inside a transient
+// systemd user scope with a memory cap, so a test that allocates without end is killed alone and not the window it
+// runs in (2026-12-04 22:03: one bun test worker grew to 67 GiB, the kernel's global OOM killed it, and the user
+// manager's DefaultOOMPolicy=stop stopped the whole tmux window's scope it was in: pi, its agents, the other runs).
+//   systemd-run --user --scope --quiet --unit=piayn-test-<pid>-<rand> -p MemoryMax=<cap> -p MemorySwapMax=0 -- <command>
+// --scope runs the command as systemd-run's foreground process (same stdio, environment, cwd, exit code); only the
+// scope's processes are counted and killed. The cap is PIAYN_TEST_MEM (a systemd size: 24G, 512M, ...; DEFAULT_CAP
+// otherwise). The command runs with PIAYN_TEST_CAPPED=1, so a capped run inside a capped run is not wrapped again.
+// No cap, a warning line and the command as it is: without systemd-run (CI, a Mac), without the user manager
+// (no XDG_RUNTIME_DIR, `systemctl --user is-system-running` says nothing a running manager says: "degraded" exits 1
+// but is a manager that answers), or already capped. When the scope ends with Result=oom-kill the run says so
+// ("memory cap") and fails; that failed unit is reset (reset-failed) so none is left. PIAYN_TEST_PEAK=1 prints the
+// scope's "memory peak" from the journal at the end (how DEFAULT_CAP was measured).
+// Only transient piayn-test-* units: never the production piayn service, never a daemon-reload (AGENTS 3).
+// package.json: `bun run test` (scripts/test-run.ts whole), `bun run e2e`, `bun run t <files> [-t ...]`,
+// `bun run capped -- <command>`; scripts/related-tests.ts --run wraps its bun test runs with cappedArgv.
+
+import { constants } from "node:os";
+
+/**
+ * The cap when PIAYN_TEST_MEM is not set. Measured as the scope's "memory peak" (wave 8.8, 94 GB RAM, no swap): the
+ * whole `bun run test` PIAYN_TEST_JOBS=5 4.0G (8.8m's tree, PIAYN_TEST_PEAK=1) and 4.6G (8.8o's), the e2e (`bun test
+ * --parallel tests/e2e`) 4.4G; JOBS 8 runs more workers, test servers and Chromes at once. 24G is about five times
+ * the measured peaks (room for JOBS 8 and growth) and keeps one run to a quarter of the machine: three or four runs
+ * at their caps still leave pi and the rest of it alive.
+ */
+export const DEFAULT_CAP = "24G";
+
+/** A systemd size: a number with an optional K/M/G/T suffix (bytes otherwise), or infinity. */
+const SIZE = /^(\d+(\.\d+)?[KMGT]?|infinity)$/;
+
+/** The cap to use: PIAYN_TEST_MEM when it is a size, else DEFAULT_CAP (a bad value is said, not used). */
+export function capLimit(env: Record<string, string | undefined>): { cap: string; bad?: string } {
+  const v = env.PIAYN_TEST_MEM?.trim();
+  if (!v) return { cap: DEFAULT_CAP };
+  return SIZE.test(v) ? { cap: v } : { cap: DEFAULT_CAP, bad: v };
+}
+
+/** What the host offers: systemd-run on PATH, and the user manager's answer to `systemctl --user is-system-running`. */
+export type Probe = { systemdRun: string | null; manager: () => string | null };
+
+/** The states of a user manager that answers (is-system-running exits non-zero for some of them: "degraded"). */
+const ANSWERS = new Set(["running", "degraded", "starting", "initializing", "maintenance", "stopping"]);
+
+export type Plan =
+  | { capped: true; argv: string[]; unit: string; cap: string; env: Record<string, string | undefined>; warn?: string }
+  | { capped: false; argv: string[]; env: Record<string, string | undefined>; warn?: string };
+
+/** The unit's name: piayn-test-<pid>-<rand> (the scope is <name>.scope). */
+export function unitName(pid: number, rand: string): string {
+  return `piayn-test-${pid}-${rand}`;
+}
+
+/**
+ * How to run `cmd`: inside a capped scope, or as it is (with the reason as a warning line, none when already capped).
+ * Pure: the probe is asked only when it is needed (not when already capped).
+ */
+export function capPlan(cmd: string[], env: Record<string, string | undefined>, probe: Probe, id: { pid: number; rand: string }): Plan {
+  if (!cmd.length) throw new Error("capped: no command");
+  if (env.PIAYN_TEST_CAPPED === "1") return { capped: false, argv: cmd, env };
+  const plain = (why: string): Plan => ({ capped: false, argv: cmd, env, warn: `capped: no memory cap (${why}); running ${cmd[0]} as it is` });
+  if (!probe.systemdRun) return plain("no systemd-run");
+  if (!env.XDG_RUNTIME_DIR) return plain("no XDG_RUNTIME_DIR: no systemd user manager");
+  const state = probe.manager();
+  if (!state || !ANSWERS.has(state)) return plain(`systemd user manager not reachable${state ? `: ${state}` : ""}`);
+  const { cap, bad } = capLimit(env);
+  const unit = unitName(id.pid, id.rand);
+  return {
+    capped: true,
+    unit,
+    cap,
+    argv: cappedArgv(probe.systemdRun, unit, cap, cmd),
+    env: { ...env, PIAYN_TEST_CAPPED: "1" },
+    warn: bad ? `capped: PIAYN_TEST_MEM=${bad} is not a size (24G, 512M, ...); using ${cap}` : undefined,
+  };
+}
+
+/** systemd-run's argv for `cmd` in the scope `unit` with the cap. */
+export function cappedArgv(systemdRun: string, unit: string, cap: string, cmd: string[]): string[] {
+  return [systemdRun, "--user", "--scope", "--quiet", `--unit=${unit}`, "-p", `MemoryMax=${cap}`, "-p", "MemorySwapMax=0", "--", ...cmd];
+}
+
+/** The line a run ends with when its scope hit the cap. */
+export function capFailure(unit: string, cap: string): string {
+  return `\ncapped: the run hit its memory cap (MemoryMax=${cap}, PIAYN_TEST_MEM) and was killed: something allocated without end `
+    + `(the scope ${unit}.scope, journalctl --user -u ${unit}.scope). Only this run was stopped.`;
+}
+
+/** "memory peak" of a journal's lines for the unit ("Consumed ... CPU time ..., 9.8G memory peak."), or null. */
+export function peakOf(journal: string): string | null {
+  const m = [...journal.matchAll(/([\d.]+[BKMGT]?) memory peak/g)].pop();
+  return m ? m[1]! : null;
+}
+
+/** The command `argv` (or [`bun`, ...] etc.) as capPlan wraps it, for scripts that spawn tests (related-tests --run). */
+export function cappedCommand(cmd: string[], env: Record<string, string | undefined> = process.env): Plan {
+  return capPlan(cmd, env, hostProbe(), { pid: process.pid, rand: Math.random().toString(36).slice(2, 8) });
+}
+
+function run(argv: string[]): { code: number; out: string } {
+  try {
+    const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "ignore", timeout: 10_000 });
+    return { code: r.exitCode ?? 1, out: r.stdout.toString().trim() };
+  } catch {
+    return { code: 1, out: "" };
+  }
+}
+
+export function hostProbe(): Probe {
+  return {
+    systemdRun: Bun.which("systemd-run"),
+    manager: () => (Bun.which("systemctl") ? run(["systemctl", "--user", "is-system-running"]).out || null : null),
+  };
+}
+
+/** `systemctl show` key=value lines as an object (its order is the unit's, not the -p order asked). */
+export function showProps(out: string): Record<string, string> {
+  return Object.fromEntries(out.split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+}
+
+/**
+ * After a capped run: its scope's Result when the unit is still loaded (a failed one: a scope that ends well is
+ * collected), then reset so none is left. A scope still stopping (its other processes) is waited for, 5 s at most.
+ */
+export async function scopeResult(unit: string): Promise<string | null> {
+  for (let i = 0; i < 50; i++) {
+    const p = showProps(run(["systemctl", "--user", "show", `${unit}.scope`, "-p", "Result", "-p", "LoadState", "-p", "ActiveState"]).out);
+    if (p.LoadState !== "loaded") return null;
+    if (p.ActiveState === "active" || p.ActiveState === "deactivating") { await Bun.sleep(100); continue; }
+    if (p.ActiveState === "failed") run(["systemctl", "--user", "reset-failed", `${unit}.scope`]);
+    return p.Result || null;
+  }
+  return null;
+}
+
+/** Runs a plan with stdio inherited and signals passed on; resolves to the exit code (128 + n for a signal). */
+export async function runPlan(plan: Plan, cwd?: string): Promise<number> {
+  if (plan.warn) console.error(plan.warn);
+  const child = Bun.spawn(plan.argv, { cwd, env: plan.env, stdio: ["inherit", "inherit", "inherit"] });
+  const pass = (sig: NodeJS.Signals) => () => child.kill(sig);
+  const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => [s, pass(s)] as const);
+  for (const [s, h] of handlers) process.on(s, h);
+  let code = await child.exited;
+  for (const [s, h] of handlers) process.off(s, h);
+  if (child.signalCode) code = 128 + (constants.signals[child.signalCode as keyof typeof constants.signals] ?? 0);
+  if (plan.capped) {
+    const result = await scopeResult(plan.unit);
+    if (result === "oom-kill") {
+      console.error(capFailure(plan.unit, plan.cap));
+      if (!code) code = 1;
+    }
+    if (plan.env.PIAYN_TEST_PEAK === "1") {
+      await Bun.sleep(300); // (the journal line comes as the scope ends)
+      const peak = peakOf(run(["journalctl", "--user", "-u", `${plan.unit}.scope`, "--no-pager", "-o", "cat"]).out);
+      console.error(`capped: ${plan.unit}.scope memory peak ${peak ?? "(not in the journal)"} (cap ${plan.cap})`);
+    }
+  }
+  return code;
+}
+
+if (import.meta.main) {
+  const cmd = process.argv.slice(2);
+  if (cmd[0] === "--") cmd.shift();
+  if (!cmd.length) {
+    console.error("usage: bun scripts/capped.ts <command...>   (PIAYN_TEST_MEM=24G: the cap; PIAYN_TEST_PEAK=1: print the peak)");
+    process.exit(2);
+  }
+  process.exit(await runPlan(cappedCommand(cmd)));
+}

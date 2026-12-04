@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "${npm_execpath:-bun} scripts/test-run.ts",
+    "test": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} scripts/test-run.ts",
+    "e2e": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} test --parallel tests/e2e",
+    "t": "${npm_execpath:-bun} scripts/capped.ts ${npm_execpath:-bun} test",
+    "capped": "${npm_execpath:-bun} scripts/capped.ts",
     "serve": "bun bin/piayn.ts serve",
     "token": "bun bin/piayn.ts token",
     "smoke": "bun scripts/smoke.ts",
