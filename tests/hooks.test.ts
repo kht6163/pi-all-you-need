@@ -4,12 +4,14 @@
 // registers a handler (at a free number between the ones it must follow and precede) does not touch this file: its own
 // test checks its registration (hookFns from tests/helpers/source.ts). Stage 3.0o added the lists' hooks (launcher, the
 // menus, submit), Stage 3.0p the session's end (sessionForget, sessionClose); the login form's overlaysClose (3.0p) became
-// the overlay registry's "login" occasion in Stage 3.0s (tests/ui-overlays.test.ts).
+// the overlay registry's "login" occasion in Stage 3.0s (tests/ui-overlays.test.ts). (Stage 8.8k, D431) The hub's lists
+// themselves - every hook name declared, no number twice, the menus' and the launcher's entries in order - are read at
+// runtime by tests/web-registries.test.ts (the page loaded in happy-dom), not from source lines.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { HOOK_LINE, appSource, headSource, pageSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, webEntries } from "./helpers/source.ts";
+import { appSource, headSource, pageSource, between, fnBody, hookFns, hooks, loadLib, missingFrom } from "./helpers/source.ts";
 
 const { hookRegistry } = loadLib();
 const app = appSource();
@@ -74,18 +76,6 @@ describe("hookRegistry", () => {
 });
 
 describe("app.js registrations", () => {
-  test("every App.on( is a one-line top-level registration of a declared hook; one order per handler", () => {
-    const declared: string[] = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec(headSource())![1]!); // (the page head, Stage 8.8e)
-    const all = app.split("\n").filter((l) => l.includes("App.on(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
-    const parsed = [...app.matchAll(HOOK_LINE)];
-    expect(parsed.length).toBe(all.length); // none the parser would miss (indented, split over lines, ...)
-    for (const m of parsed) expect(declared).toContain(m[1]);
-    for (const name of declared) {
-      const orders = hooks(app, name).map((h) => h.order);
-      expect(new Set(orders).size).toBe(orders.length); // the order never depends on where a registration sits
-    }
-  });
-
   test("relocalize: only emits; the handlers run in the old body's order", () => {
     expect(fnBody(app, "relocalize")).toBe('function relocalize() {\n  App.emit("relocalize");');
     expect(app).toContain("I18N.onChange(relocalize);");
@@ -154,30 +144,11 @@ describe("app.js registrations", () => {
     ])).toEqual([]);
   });
 
-  test("launcher (Stage 3.0o): the entries run in the old list's order (Stage 8.5h: the launcher is web/features/launcher; its own entries are entry() lines there, one numbering with App.on)", () => {
-    // (each as a piece of its handler; the open session's ones only with a session open)
-    const fns = [...hooks(app, "launcher"), ...webEntries("launcher")].sort((a, b) => a.order - b.order).map((h) => h.fn);
-    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) b.act(t("find.open")', // (web/features/find since Stage 8.6i)
-      'Lr.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "SETTINGS_TABS", 't("keys.title")', 'kind: "project"'];
-    expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
-  });
-
-  test("sessionMenu / headMenu (Stage 3.0o): the entries in index.html's old order, app.js's App.on lines and React's entry() lines in one numbering (Stage 8.5g: the host is web/features/menus, tests/web-menus.test.tsx)", () => {
+  // (launcher and sessionMenu / headMenu entries in their old order, one numbering for app.js and React, rename's
+  // refocus false: tests/web-registries.test.ts at runtime since Stage 8.8k; the menus' host: tests/web-menus.test.tsx)
+  test("sessionMenu / headMenu (Stage 3.0o): openMenu / openHeadMenu hand the menu to its host (Stage 8.5g: web/features/menus)", () => {
     expect(fnBody(app, "openMenu")).toContain('menuCall("menuOpen", "session", s, btn, at);');
     expect(fnBody(app, "openHeadMenu")).toContain('menuCall("menuOpen", "head", p, btn);');
-    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(missingFrom(acts, ["rename", "archive", "find", "export", "worktree", "-", "instructions", "plan", "goal", "compact", "reset", "-", "delete"])).toEqual([]); // (Stage 8.2k: "schedules" (110) is web/features/schedules' hook; 8.3e: "changes" (50) web/features/changes')
-    const items = acts.filter((a) => a !== "-" && a !== "?"); // ("?": a React entry by a named function, web/features/sidebar's: its act in its own test)
-    expect([items.at(-1), new Set(items).size]).toEqual(["delete", items.length]); // delete stays last; no act twice
-    const head = menuEntries(app, "headMenu").map((e) => e.act);
-    expect(missingFrom(head, ["model", "settings", "delete"])).toEqual([]);
-    expect(head.at(-1)).toBe("delete");
-    // rename keeps the focus it places (refocus: false); the click runs the entry after the menu closed (web-menus)
-    // (Stage 3.3e: a menu opened from a card's ⋯ has no row, `rowless`: the header's title, or the sidebar row, else hidden)
-    const rename = menuEntry(app, "sessionMenu", "rename");
-    expect(rename).toStartWith('(menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", ');
-    expect(rename).toContain("run: (x, row) => row ? renameInRow(x, row) : ");
-    expect(rename).toEndWith(", refocus: false })");
   });
 
   test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {
@@ -260,7 +231,7 @@ describe("app.js registrations", () => {
     // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it; app.js's first line takes it
     const made = app.indexOf("const { $, I18N, t, root, backStack, App,");
     expect(made).toBeGreaterThan(0);
-    expect(app.search(HOOK_LINE)).toBeGreaterThan(made);
+    expect(app.search(/^App\.on\(/m)).toBeGreaterThan(made);
     expect([app.split("hookRegistry(").length, headSource().split("hookRegistry(").length]).toEqual([1, 2]);
   });
 });

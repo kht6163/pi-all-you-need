@@ -1,5 +1,7 @@
 // The order numbers in use per registry, and the free ones ending in a digit (Stage 5.1d): for the plan of a wave
-// (AGENTS.md 1c, docs/coding-rules.md §5). Read from the registrations (tests/helpers/orders.ts).
+// (AGENTS.md 1c, docs/coding-rules.md §5). Read from the registrations (tests/helpers/orders.ts): the page's from its
+// runtime lists (Stage 8.8k: the page loaded in happy-dom in a child process, tests/helpers/web-registries.ts), the
+// server's from src/.
 // Run: bun run orders [--digit N] [--registry <part of a name>] [--who]
 import { ordersReport } from "../tests/helpers/orders.ts";
 

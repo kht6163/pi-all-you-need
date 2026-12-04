@@ -1,6 +1,6 @@
 // The order numbers command (Stage 5.1d, tests/helpers/orders.ts, scripts/orders.ts `bun run orders`): its tables say
-// what the registrations hold — the UI's run through lib.js's own registries (hookRegistry, overlayRegistry,
-// the SSE hub's table, web/core/sse.ts) give the same numbers in the same order, the server's tables parsed every register call there is and the
+// what the registrations hold — the page's are its runtime lists (Stage 8.8k: the hub's hooks with the slots of the same
+// name, the overlays, the SSE streams, tests/helpers/web-registries.ts), the server's tables parsed every register call there is and the
 // switches are the whole extension table — the free numbers end in the digit and skip used and retired ones, and the
 // command prints the report. Run: bun test tests/orders.test.ts
 import { describe, expect, test } from "bun:test";
@@ -8,36 +8,33 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extensions } from "../src/features/extensions.ts";
 import { ROOT } from "./helpers/env.ts";
-import { declaredHooks, webRegs, freeBands, freeOrders, GUARD_CALL, orderTables, ordersReport, ranges, RETIRED, searchEnd, SECTION_CALL, serverCallCount, STATE_CALL } from "./helpers/orders.ts";
-import { appSource, HOOK_LINE, loadLib, overlayRegs, sseAttached } from "./helpers/source.ts";
+import { declaredHooks, freeBands, freeOrders, GUARD_CALL, orderTables, ordersReport, ranges, RETIRED, searchEnd, SECTION_CALL, serverCallCount, STATE_CALL } from "./helpers/orders.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
-const app = appSource();
-const tables = orderTables(app);
+const reg = pageRegistries();
+const tables = orderTables(reg);
 const table = (name: string) => tables.find((t) => t.registry === name)!;
 const nums = (name: string) => table(name).used.map((u) => u.order);
 
 describe("bun run orders (Stage 5.1d)", () => {
-  test("UI hooks: every App.on line and (Stage 8.5b) every React hook / entry line on a hub hook, with the numbers lib.js hookRegistry runs them by", () => {
+  test("UI hooks (Stage 8.8k): each declared hook's table is the hub's runtime list (app.js's App.on and React's hook / entry / onState...) with the slot of the same name", () => {
+    expect(reg.error).toBeNull();
     const declared = declaredHooks();
-    const h = loadLib().hookRegistry(declared);
-    let lines = 0;
-    for (const m of app.matchAll(HOOK_LINE)) { h.on(m[1], () => {}, Number(m[3])); lines++; }
-    const web = webRegs().filter((w) => declared.includes(w.hook));
-    for (const w of web) { h.on(w.hook, () => {}, w.order); lines++; }
-    expect(web.filter((w) => w.hook === "sessionMenu").length).toBeGreaterThanOrEqual(7); // (the React features' menu entries: entry(...))
-    expect(declared.reduce((n, d) => n + table(`hook ${d}`).used.length, 0)).toBe(lines);
-    for (const d of declared) expect([d, nums(`hook ${d}`)]).toEqual([d, h.orders(d)]);
+    expect(reg.declared).toEqual(declared);
+    for (const d of declared) expect([d, nums(`hook ${d}`)]).toEqual([d, [...reg.hooks[d]!, ...(reg.slots[d] ?? [])].map((h) => h.order).sort((a, b) => a - b)]);
+    expect(table("hook sessionMenu").used.filter((u) => u.who.startsWith("web/features/")).length).toBeGreaterThanOrEqual(7); // (the React features' menu entries: entry(...))
+    expect(table("hook sessionForget").used.map((u) => u.who)).toContain("(id) => LIST.forget(id)"); // (an app.js line: its handler's text)
+    expect(nums("hook sessionRow")).toEqual(expect.arrayContaining([12, 13, 32])); // (the sessionRow slot's parts)
     expect(nums("hook relocalize")).toEqual(expect.arrayContaining([70, 110])); // (40, the status word: React since Stage 8.7j; 291, the context panel: useT since 8.7e) // (a few known ones)
   });
 
-  test("overlays and SSE: the order lib.js closes and attaches them in", () => {
-    const reg = loadLib().overlayRegistry(), regs = overlayRegs(app);
-    for (const r of regs) reg.overlay(r.name, { close: () => {}, closeOn: r.closeOn });
-    const occasions = [...new Set(regs.flatMap((r) => Object.keys(r.closeOn)))];
-    expect(occasions).toEqual(expect.arrayContaining(["login"])); // (the rest went with the context panel's "cxp" to web/features/ctx, Stage 8.7e)
-    for (const occ of occasions) expect([occ, table(`overlay ${occ}`).used.map((u) => u.who)]).toEqual([occ, reg.overlays(occ)]);
+  test("overlays and SSE (Stage 8.8k): the order the page's overlay registry closes and its SSE hub attaches them in, React's too", () => {
+    expect(Object.keys(reg.overlays)).toEqual(expect.arrayContaining(["login", "hashchange", "open:overlay"]));
+    for (const occ of Object.keys(reg.overlays)) expect([occ, table(`overlay ${occ}`).used.map((u) => u.who)]).toEqual([occ, reg.overlays[occ]!.map((o) => o.who)]);
+    expect(table("overlay login").used.map((u) => `${u.order} ${u.who}`)).toEqual(expect.arrayContaining(["67 aux-streams", "87 device-cache", "10 picker"]));
     for (const stream of ["session", "list"] as const) {
-      expect([stream, table(`sse ${stream}`).used.map((u) => u.who.replace(/ \(both\)$/, ""))]).toEqual([stream, sseAttached(app, stream).map((a) => `${a.event} ${a.fn}`)]);
+      expect([stream, nums(`sse ${stream}`)]).toEqual([stream, reg.sse[stream].map((h) => h.order)]);
+      expect(table(`sse ${stream}`).used.map((u) => u.who)).toEqual(expect.arrayContaining(["open () => { DC.ctx(); } (both)", "tags web/features/session-tags/index.ts (both)"]));
     }
   });
 

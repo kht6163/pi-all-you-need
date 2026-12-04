@@ -1,7 +1,8 @@
 // The order numbers in use, per registry (Stage 5.1d): what a plan for a wave reads before it hands out numbers (AGENTS.md
 // 1c "order는 착수 전에", docs/coding-rules.md §5), from the registrations themselves, read the way their tests read
-// them: the UI's one-line App.on / App.overlay / App.onSse lines in the served app.js (tests/helpers/source.ts hooks,
-// overlayRegs, sseRegs: tests/hooks.test.ts, ui-overlays, ui-sse), the server's state contributors, prompt sections and
+// them: the page's hub hooks, overlays and SSE handlers from its runtime lists (Stage 8.8k, D431: the served app.js and
+// every web/features folder loaded in happy-dom, tests/helpers/web-registries.ts, tests/web-registries.test.ts; a slot
+// named as a hook shares its numbering), the server's state contributors, prompt sections and
 // tool guards from their register calls in src/ (tests/features.test.ts, prompt-sections, tool-guards), the extension
 // switches from the process's own table (src/features/extensions.ts extensions, filled when the modules load), and the
 // entry ids of tests/fixtures/view-items.json's first case (its bands). tests/orders.test.ts checks that nothing is
@@ -10,7 +11,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extensions } from "../../src/features/extensions.ts";
 import { ROOT } from "./env.ts";
-import { appSource, headSource, hooks, overlayRegs, sseRegs } from "./source.ts";
+import { headSource } from "./source.ts";
+import { pageRegistries, type PageRegistries } from "./web-registries.ts";
 import "../../src/server.ts"; // (every module that registers a switch, at its top level)
 
 /** Numbers no longer in use that are never given again (src/features/sections.ts: 78 was archify_output, D158). */
@@ -48,40 +50,22 @@ export const SECTION_CALL = /\bprompt\.register/;
 export const GUARD_CALL = /\btoolGuards\.register/;
 
 /**
- * (Stage 8.5b, D422) The React features' registrations on the vanilla hub's hooks and slots (web/features/**: one line
- * each, `hook("<name>", N,`, `entry("<name>", N,`, `contribute("<name>", { order: N`), comment lines left out: they
- * share the hooks' numbering with app.js's App.on lines (one list while the bridge lives, design 8.5 §3.5).
+ * (Stage 8.8k, D431) The page's runtime lists as order tables: each hub hook (app.js's App.on and React's hook / entry /
+ * onState..., one list) with the slot of the same name (sessionRow, quoteOffer, quoteStrips: the hooks those slots
+ * replaced, one numbering; who: the part's id or component, "(slot)"), each overlay occasion, each SSE stream (one order
+ * per stream, whatever the event: a "both" handler takes its number on both).
  */
-export function webRegs(): { hook: string; order: number; who: string }[] {
-  const dir = join(ROOT, "web", "features"), out: { hook: string; order: number; who: string }[] = [];
-  // (Stage 8.6a, D424: web/core/lifecycle.ts onState / onOpen / onClose / onForget(N, fn) are the hooks state,
-  // sessionOpen, sessionClose, sessionForget)
-  const life: Record<string, string> = { onState: "state", onOpen: "sessionOpen", onClose: "sessionClose", onForget: "sessionForget" };
-  const re = /\b(?:hook|entry)\("(\w+)", (\d+),|\bcontribute\("(\w+)", \{ order: (\d+)|\b(onState|onOpen|onClose|onForget)\((\d+),/g;
-  for (const f of (readdirSync(dir, { recursive: true }) as string[]).filter((x) => /\.tsx?$/.test(x)).sort()) {
-    for (const l of readFileSync(join(dir, f), "utf8").split("\n")) {
-      if (/^\s*(\/\/|\/\*|\*)/.test(l)) continue;
-      for (const m of l.matchAll(re)) out.push({ hook: m[1] ?? m[3] ?? life[m[5]!]!, order: Number(m[2] ?? m[4] ?? m[6]), who: `web/features/${f}` });
-    }
-  }
+export function pageTables(reg: PageRegistries = pageRegistries()): OrderTable[] {
+  const out: OrderTable[] = [];
+  for (const h of reg.declared) out.push({ registry: `hook ${h}`, kind: "order", used: sorted([...reg.hooks[h]!, ...(reg.slots[h] ?? []).map((s) => ({ order: s.order, who: `${s.who} (slot)` }))]) });
+  for (const occ of Object.keys(reg.overlays).sort()) out.push({ registry: `overlay ${occ}`, kind: "order", used: sorted([...reg.overlays[occ]!]) });
+  for (const stream of ["session", "list"] as const) out.push({ registry: `sse ${stream}`, kind: "order", used: sorted([...reg.sse[stream]]) });
   return out;
 }
 
-/** Every registry's numbers in use (the UI's from the served app.js `app` and, since Stage 8.5b, web/features). */
-export function orderTables(app = appSource()): OrderTable[] {
-  const out: OrderTable[] = [];
-  const web = webRegs();
-  for (const h of declaredHooks()) out.push({ registry: `hook ${h}`, kind: "order", used: sorted([...hooks(app, h).map((x) => ({ order: x.order, who: x.fn })), ...web.filter((w) => w.hook === h).map((w) => ({ order: w.order, who: w.who }))]) });
-  const occasions = new Map<string, OrderUse[]>();
-  for (const r of overlayRegs(app)) for (const [occ, n] of Object.entries(r.closeOn)) {
-    if (!occasions.has(occ)) occasions.set(occ, []);
-    occasions.get(occ)!.push({ order: n, who: r.name });
-  }
-  for (const occ of [...occasions.keys()].sort()) out.push({ registry: `overlay ${occ}`, kind: "order", used: sorted(occasions.get(occ)!) });
-  // (one order per stream, whatever the event: a "both" handler takes its number on both, tests/ui-sse.test.ts)
-  for (const stream of ["session", "list"]) {
-    out.push({ registry: `sse ${stream}`, kind: "order", used: sorted(sseRegs(app).filter((r) => r.stream === stream || r.stream === "both").map((r) => ({ order: r.order, who: `${r.event} ${r.fn}${r.stream === "both" ? " (both)" : ""}` }))) });
-  }
+/** Every registry's numbers in use (the page's from its runtime lists, Stage 8.8k). */
+export function orderTables(reg?: PageRegistries): OrderTable[] {
+  const out: OrderTable[] = pageTables(reg);
   out.push({ registry: "state contributor", kind: "order", used: serverCalls(STATE_CALL) });
   out.push({ registry: "prompt section", kind: "order", used: serverCalls(SECTION_CALL) });
   out.push({ registry: "tool guard", kind: "order", used: serverCalls(GUARD_CALL) });

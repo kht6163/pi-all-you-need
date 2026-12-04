@@ -186,7 +186,8 @@ export function between(src: string, start: string, end = "\n}\n"): string {
 /**
  * The top-level `App.on("<hook>", <fn>, <order>);` registrations in app.js's served text (Stage 3.0i hooks), in the order
  * they run (ascending order, equal ones in source order): [{ fn: its source text, order }]. A registration must be one
- * line at column 0 (tests/hooks.test.ts checks that every App.on( is one of these).
+ * line at column 0 to be read here (the hub's whole list, these and React's, at runtime: tests/helpers/web-registries.ts,
+ * Stage 8.8k).
  */
 export const HOOK_LINE = /^App\.on\("(\w+)", (.+?), (\d+)\);(?: \/\/.*)?$/gm;
 export function hooks(src: string, hook: string): { fn: string; order: number }[] {
