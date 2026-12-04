@@ -30,7 +30,14 @@ const listUrl = (sid: string): string => lib().designListUrl(sid);
 const commentUrl = (sid: string, did: string, cid?: string) => `${listUrl(sid)}/${encodeURIComponent(did)}/comments${cid ? `/${encodeURIComponent(cid)}` : ""}`;
 const notice = (m: () => string, kind?: string) => L().notice?.(m, kind);
 
-/** Reads the session's designs (and the folder's design system with them: design-system's dssLoad). */
+/** A list answer of the right shape (Stage 8.6c: a reply cut while the page reloads comes back from app.js api() as {}). */
+const isList = (r: any): boolean => !!r && typeof r === "object" && Array.isArray(r.designs);
+/** A canvas's answers that were not a list, one after another (read again a few times, then said). */
+const BAD_TRIES = 3;
+const bad = new WeakMap<object, number>();
+
+/** Reads the session's designs (and the folder's design system with them: design-system's dssLoad). An answer that is
+ *  not a list keeps the list before it, or (none yet) is read again a little later. */
 export async function load(): Promise<void> {
   const c = cv;
   if (!c) return;
@@ -40,6 +47,14 @@ export async function load(): Promise<void> {
   let r: any, error = "";
   try { r = await api(listUrl(sid)); } catch (err) { if (loggedOut(err)) return; error = errorText(err); }
   if (!cv || cv !== c || c.seq !== seq) return;
+  if (!error && !isList(r)) {
+    if (c.list) return; // (the list before it stays)
+    const n = (bad.get(c) ?? 0) + 1;
+    bad.set(c, n);
+    if (n < BAD_TRIES) { setTimeout(() => { if (cv === c && c.seq === seq) void load(); }, 200 * n); return; }
+    error = errorText(new Error("bad answer"));
+  }
+  bad.delete(c);
   c.loading = false;
   if (error) c.error = error;
   else {

@@ -285,6 +285,31 @@ describe("design mode (web/features/design)", () => {
     await shut();
   });
 
+  test("a list answer that is not a list (a cut reply that api() reads as {}): the list before it kept, or read again; nothing throws", async () => {
+    const errs: unknown[] = [];
+    const onErr = (e: Event) => errs.push((e as ErrorEvent).error ?? e);
+    window.addEventListener("error", onErr);
+    const good = answers[base]!;
+    try {
+      // the first read cut: no list yet; it is read again and the canvas draws the design
+      let cut = 1;
+      answers[base] = (b) => (cut-- > 0 ? {} : good(b));
+      await shown();
+      await waitFor(() => { if (!frames().length) throw new Error("not drawn"); });
+      expect([actions.current().d?.id, reqs.filter((r) => r.path === base).length, errs]).toEqual(["h-landing", 2, []]);
+      // a list there, a later read cut (a state's rev grew while the page reloaded): the list before it stays
+      const f = frames()[0];
+      answers[base] = () => ({});
+      await act(async () => { hookOf("state", 181)({ design: { count: 2, rev: 2 } }); });
+      await settle();
+      expect([store.cv!.list.designs.length, actions.current().d?.id, frames()[0] === f, errs]).toEqual([2, "h-landing", true, []]);
+    } finally {
+      answers[base] = good;
+      window.removeEventListener("error", onErr);
+    }
+    await shut();
+  });
+
   test("the cards: an archify call's gates and Preview, its Open in Design only with the switch on; a design call's outcome and Open in Design (a mark)", async () => {
     await shut();
     serve();
