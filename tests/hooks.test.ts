@@ -103,7 +103,7 @@ describe("app.js registrations", () => {
       // (the restart card's line: web/features/general since Stage 8.7g, drawn in the language shown)
       "renderCtxDialog",
       // (the @ popup 240: web/features/composer, Stage 8.7b)
-      "() => { if (cmdPop) renderCommands(); }",
+      // (the / popup 250: web/features/composer, Stage 8.7c)
       // (the notice line 270: web/features/composer draws it again in the new language, Stage 8.7a)
     ])).toEqual([]);
   });
@@ -139,8 +139,7 @@ describe("app.js registrations", () => {
     const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
     for (const w of ['opened: (id) => App.emit("sessionOpen", id),', "focus: (opened) => { if (opened && desktop() && text) text.focus(); }", "stream: (id) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
     expect(missingFrom(hookFns(app, "sessionOpen"), [
-      // (closeMention 10 and the @ file lists 30: web/features/composer/mentions.ts onOpen 10, Stage 8.7b)
-      "closeCommands",
+      // (closeMention 10 and the @ file lists 30: web/features/composer/mentions.ts onOpen 10, Stage 8.7b; closeCommands 20 there too, 8.7c)
       "syncHash",
       // (markOpenRow 60: the list's rows read the open session from the store, web/features/sidebar, Stage 8.5d)
       // (syncRowStates 70: web/features/sidebar/marks.ts since Stage 8.5f)
@@ -185,8 +184,8 @@ describe("app.js registrations", () => {
     // (Stage 8.7a, D427: the submit is web/core/composer.ts's; the order - the hook, then a message on its way - in tests/web-composer.test.tsx)
     expect(app).toContain('$("form").onsubmit = (e) => { e.preventDefault(); return COMPOSER.submit(); };');
     expect(app).toContain("first: (name, arg) => App.first(name, arg), emit: (name, arg) => App.emit(name, arg),");
-    expect(hookFns(app, "submit")).toContain("submitCommand");
-    expect(fnBody(app, "submitCommand")).toContain("return command ? runCommand(command, value) : false;");
+    // (Stage 8.7c) slash commands: web/features/composer's hook("submit", 100, CMD.submitCommand), tests/web-commands.test.tsx
+    expect((require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "composer", "commands.ts"), "utf8") as string)).toContain("return cmd ? run(cmd, value) : false;");
   });
 
   test("sessionForget / sessionClose (Stage 3.0p): forgetSession only emits; the handlers run in the old body's order", () => {

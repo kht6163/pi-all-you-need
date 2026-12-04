@@ -51,15 +51,10 @@ describe("lib.js reasoningModels", () => {
 
 describe("app.js \"/thinking\" list", () => {
   test("updateCommands takes \"/thinking <level>\" in a session (Esc keeps it closed for the same text); the list's rows and picks", () => {
-    const u = fnBody(app, "updateCommands");
-    expect(u).toContain("thinkingArgQuery(text.value)");
-    expect(u).toContain("if (text.value === cmdClosedFor) { closeCommands(); return false; }");
-    const s = fnBody(app, "showThinkingArgs");
-    for (const want of ['fill: `/thinking ${lv}`', 't("cmd.noThinking", { model })', 'fill: `/model ${x.provider}/${x.id}`', 'if (c.pinned) note = { text: t("cmd.modelPinned") };', "items.findIndex((x) => x.now)"]) expect(s).toContain(want);
-    expect(fnBody(app, "renderCommands")).toContain("if (cmdPop.arg) renderThinkingArgs(box);");
-    const k = fnBody(app, "commandKey");
-    expect(k).toContain("if (!n) return false;");
-    expect(k).toContain("chooseArg(c, e.key === \"Enter\")");
+    // (Stage 8.7c: the popup, its keys and Esc: web/features/composer/commands.ts, tests/web-commands.test.tsx; the rows
+    // from the page's model state stay app.d/commands.js's thinkingArgs)
+    const s = fnBody(app, "thinkingArgs");
+    for (const want of ['fill: `/thinking ${lv}`', 't("cmd.noThinking", { model })', 'fill: `/model ${x.provider}/${x.id}`', 'if (c.pinned) note = { text: t("cmd.modelPinned") };']) expect(s).toContain(want);
   });
   test("every level has a hint in the four dictionaries", () => {
     const I18N = (globalThis as any).PiaynI18n;

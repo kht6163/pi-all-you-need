@@ -551,7 +551,7 @@ if (!CHROME) {
   test("slash command runners (Stage 3.2b): a built-in and a fragment's command run from the composer", async () => {
     await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
     await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment && !document.getElementById("new").disabled`, "the app with the fragments again");
-    expect(await page.eval(`(() => { const a = App.commandNames().slice().sort(), b = PiaynLib.COMMANDS.map((c) => c.name).sort(); return [JSON.stringify(a) === JSON.stringify(b), a.includes("e2e-cmd"), a.includes("stop")]; })()`)).toEqual([true, true, true]);
+    expect(await page.eval(`(() => { const a = __piayn.commandNames().slice().sort(), b = PiaynLib.COMMANDS.map((c) => c.name).sort(); return [JSON.stringify(a) === JSON.stringify(b), a.includes("e2e-cmd"), a.includes("stop")]; })()`)).toEqual([true, true, true]);
     await page.eval(`document.getElementById("new").click()`);
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");
     const csid = await page.eval(`location.hash.slice(1)`) as string;

@@ -53,9 +53,9 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   - the composer's send: `App.on("submit", ({ value, full }) => ..., order)` runs before the message path (`App.first`):
     return something truthy (the promise of what it does, or `true`) to take the text, so nothing after it runs and no
     message is sent; return a falsy value to leave it to the next handler. `value` is the box's text, `full` the same
-    with its paste tokens put back. Slash commands are the handler at 100 (`submitCommand`); a handler for another
-    prefix ("!cmd") takes a free number before it. Emptying the box, the draft and the history is the handler's to do
-    (as `runCommand` does through `clearCommandText`).
+    with its paste tokens put back. Slash commands are the handler at 100 (`submitCommand`, web/features/composer/commands.ts
+    since Stage 8.7c); a handler for another prefix ("!cmd": web/features/shell, 60) takes a free number before it.
+    Emptying the box, the draft and the history is the handler's to do (as `run` does through `clearText`).
 - A new dialog, sheet, menu or popup is an overlay (Stage 3.0s): it registers once, on the line right after its close
   function, with the occasions that close it and its order in each:
   `App.overlay("<name>", { close: () => closeX(false), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });`

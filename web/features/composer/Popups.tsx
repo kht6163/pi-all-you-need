@@ -5,6 +5,8 @@
 //   AttChips: the open session's chips (the store's `atts`; what they do: web/core/attachments.ts), drawn into
 //     index.html's ul#attachments (kept static: the quote strip goes before it), hidden while there are none
 //   MentionPopup: div#mention, the @ popup's rows (the store's `mention`; what a key or a pick does: ./mentions.ts)
+//   CommandPopup (Stage 8.7c; was app.d/commands.js renderCommands): div#cmd, the / popup's rows (the store's `cmd`;
+//     ./commands.ts)
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { attMeta, pageAttachmentsOf } from "../../core/attachments.ts";
 import { pageLib } from "../../core/globals.ts";
@@ -12,6 +14,7 @@ import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import type { AttView, MentionItem } from "../../core/stores.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { pickRow } from "./commands.ts";
 import { pick } from "./mentions.ts";
 
 type ChipProps = {
@@ -118,6 +121,61 @@ export function MentionPopup(): ReactNode {
     <div ref={ref} id="mention" className="mention-menu" role="listbox" aria-label={t("mention.label")} hidden={!pop}
       onMouseDown={(e) => e.preventDefault()}
       onClick={(e) => { const o = (e.target as Element).closest?.(".mn-opt") as HTMLElement | null; if (o) pick(Number(o.dataset.i)); }}>
+      {rows}
+    </div>
+  );
+}
+
+/** The / popup (empty and hidden while none shows). */
+export function CommandPopup(): ReactNode {
+  const t = useT();
+  const pop = useStore(stores().composer, (s) => s.cmd);
+  const sid = useStore(stores().session, (s) => s.sid);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const on = pop && ref.current?.querySelector(`#cm-${pop.pick}`);
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+  }, [pop]);
+  const opt = (i: number, cls: string, kids: ReactNode, off = false) => (
+    <div key={`o${i}`} className={cls} id={`cm-${i}`} role="option" aria-selected={!!pop && i === pop.pick} aria-disabled={off ? "true" : undefined} data-i={i}>{kids}</div>
+  );
+  let rows: ReactNode[] = [];
+  if (pop && pop.arg) {
+    const { head, note } = pop.arg;
+    rows.push(<div key="head" className="cmd-head">{head}</div>);
+    if (note) {
+      rows.push(<div key="note" className="cmd-note"><Icon name="alert" /><div className="cmd-note-text"><span>{note.text}</span>{note.sub ? <span className="cmd-note-sub">{note.sub}</span> : null}</div></div>);
+      if (note.group) rows.push(<div key="group" className="cmd-head">{note.group}</div>);
+    }
+    pop.items.forEach((it, i) => rows.push(opt(i, "mn-opt cmd-opt cmd-arg", <>
+      <span className={it.now ? "cmd-name now" : "cmd-name"}>{it.name}</span>
+      {it.label ? <span className="cmd-level">{it.label}</span> : null}
+      {it.desc ? <span className="cmd-desc">{it.desc}</span> : null}
+      {it.now ? <><span className="cmd-now">{t("think.now")}</span><Icon name="check" cls="cmd-check" /></> : null}
+    </>)));
+  } else if (pop) {
+    rows = pop.items.map((c, i) => {
+      const off = !!c.session && !sid; // (listed by /help only) picking it says it needs a session
+      const hint = c.server ? c.argumentHint || (c.kind === "skill" ? t("cmd.skillArgs") : "") : "";
+      return opt(i, off ? "mn-opt cmd-opt cmd-off" : "mn-opt cmd-opt", <>
+        <span className="cmd-name"><Marked text={`/${c.name}`} hits={(c.hits || []).map((h: number) => h + 1)} /></span>
+        {c.server ? <>
+          {/* a template / skill: its own hint and description (the file's), and what it is */}
+          {hint ? <span className="cmd-args">{hint}</span> : null}
+          <span className="cmd-kind">{t(c.kind === "skill" ? "cmd.kindSkill" : "cmd.kindTemplate")}</span>
+          {c.description ? <span className="cmd-desc">{c.description}</span> : null}
+        </> : <>
+          {c.args ? <span className="cmd-args">{t(`cmd.${c.name}.args`)}</span> : null}
+          <span className="cmd-desc">{t(`cmd.${c.name}`)}</span>
+        </>}
+      </>, off);
+    });
+  }
+  return (
+    // mousedown keeps the focus (and a phone its keyboard); the pick waits for the click, as in the @ popup
+    <div ref={ref} id="cmd" className="mention-menu" role="listbox" aria-label={t("cmd.label")} hidden={!pop}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => { const o = (e.target as Element).closest?.(".cmd-opt") as HTMLElement | null; if (o) pickRow(Number(o.dataset.i)); }}>
       {rows}
     </div>
   );

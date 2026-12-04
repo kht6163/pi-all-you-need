@@ -7,12 +7,14 @@
 // index.html's. (Stage 8.7b) The @ popup (#mention-host; ./mentions.ts) and the attachments' paperclip and drag and
 // drop (web/core/attachments.ts install). Also the page's viewport rule (was public/app.d/viewport.js).
 import { pageAttachmentsOf } from "../../core/attachments.ts";
-import { mountNow, provide, registerIsland } from "../../core/bridge.ts";
+import { hook, mountNow, provide, registerIsland } from "../../core/bridge.ts";
 import { legacy } from "../../core/globals.ts";
 import { onOpen } from "../../core/lifecycle.ts";
 import { ComposerBox, EscHint, NoticeLine, SendStop } from "./Composer.tsx";
+import { pageCommands } from "../../core/commands.ts";
+import * as CMD from "./commands.ts";
 import { close, install, key, opened, update } from "./mentions.ts";
-import { AttChips, MentionPopup } from "./Popups.tsx";
+import { AttChips, CommandPopup, MentionPopup } from "./Popups.tsx";
 import { installViewport } from "./viewport.ts";
 
 registerIsland("composer:box", ComposerBox);
@@ -21,6 +23,7 @@ registerIsland("composer:notice", NoticeLine);
 registerIsland("composer:esc", EscHint);
 registerIsland("composer:atts", AttChips);
 registerIsland("composer:mention", MentionPopup);
+registerIsland("composer:cmd", CommandPopup);
 
 if (legacy().on) {
   for (const [id, name] of [["composer-box", "composer:box"], ["composer-send", "composer:send"], ["notice-host", "composer:notice"], ["esc-hint-host", "composer:esc"]] as const) {
@@ -30,11 +33,21 @@ if (legacy().on) {
   const atts = document.getElementById("attachments"), pop = document.getElementById("mention-host"), form = document.getElementById("form");
   if (atts) mountNow(atts, "composer:atts", { host: atts });
   if (pop) mountNow(pop, "composer:mention");
+  const cmd = document.getElementById("cmd-host");
+  if (cmd) mountNow(cmd, "composer:cmd");
   if (form) install(form);
   pageAttachmentsOf()?.install();
   provide("mentionClose", close);
   provide("mentionUpdate", update);
   provide("mentionKey", key);
-  onOpen(10, opened); // another session's files
+  onOpen(10, (id: string) => { opened(id); CMD.close(); }); // another session's files; the commands offered depend on one being open
+  // (Stage 8.7c) the / popup: the composer's keys and focus out, the submit hook 100, /help's runner
+  provide("commandKey", CMD.key);
+  provide("commandsClose", CMD.close);
+  provide("commandsUpdate", CMD.update);
+  provide("commandClearText", CMD.clearText);
+  hook("submit", 100, CMD.submitCommand);
+  CMD.registerHelp();
+  provide("commandNames", () => pageCommands().commandNames()); // (the e2e's __piayn.commandNames)
   installViewport();
 }

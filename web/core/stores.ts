@@ -177,6 +177,16 @@ export type ComposerState = {
   atts: AttView[];
   /** (Stage 8.7b) The @ popup while it shows (web/features/composer/mentions.ts). */
   mention: MentionPop | null;
+  /** (Stage 8.7c) The / popup while it shows (web/features/composer/commands.ts). */
+  cmd: CmdPop | null;
+};
+
+/** (Stage 8.7c) The / popup: the commands matching "/name" (q), or "/thinking <level>"'s rows (arg: its head and note). */
+export type CmdPop = {
+  q: string | null; items: any[]; pick: number; key?: string;
+  arg?: { head: string; note: { text: string; sub?: string; group?: string } | null };
+  /** /help with no session open: every command, those needing a session marked off. */
+  all: boolean; sid: string | null;
 };
 
 /** (Stage 8.7b) An attachment of a session's draft as its chip shows it. */
@@ -221,7 +231,7 @@ export const sessionInitial = (): SessionState => ({
 export const composerInitial = (): ComposerState => ({
   sending: false, hold: null, shownFor: undefined, browsing: null, busyMode: "steer", sendInterrupt: false,
   value: "", pasteHint: false, gate: { ready: true, blocked: "", pending: false, failed: false, done: false },
-  notice: { msg: "", action: null }, escHint: "", atts: [], mention: null,
+  notice: { msg: "", action: null }, escHint: "", atts: [], mention: null, cmd: null,
 });
 
 export const topbarInitial = (): TopbarState => ({

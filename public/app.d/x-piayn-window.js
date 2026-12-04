@@ -72,9 +72,10 @@ window.__piayn = Object.freeze({
   // web/features/changes (React since Stage 8.3e: what it provides)
   get changeLooks() { return window.PiaynBridge.provided && window.PiaynBridge.provided.changeLooks; },
   get refreshChangeCount() { return window.PiaynBridge.provided && window.PiaynBridge.provided.refreshChangeCount; },
-  // app.d/commands.js
+  // web/features/composer/commands.ts (Stage 8.7c: app.js's adapters; the registry's names: web/core/commands.ts)
   get closeCommands() { return closeCommands; },
   get updateCommands() { return updateCommands; },
+  get commandNames() { return window.PiaynBridge.provided && window.PiaynBridge.provided.commandNames; },
   // app.d/ctx-dialog.js
   get sessionName() { return sessionName; },
   // web/features/design (React since Stage 8.3l: what it provides)

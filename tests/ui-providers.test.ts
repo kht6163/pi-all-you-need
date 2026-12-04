@@ -378,7 +378,8 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     // (Stage 8.7a: web/core/composer.ts clearNotice asks the page's keepNotice; the line itself: tests/web-composer.test.tsx)
     expect(app).toContain("keepNotice: (action) => action === signInAction && signInMarks.has(signInNoticeFor),");
     // pinned per caller, not by count (Stage 3.5y): another fragment may clear the notice too
-    for (const f of ["runCommand", "runShell"]) expect(fnBody(app, f)).toContain("clearNotice();");
+    // (Stage 8.7c: a command's run and a !cmd's: web/features/composer/commands.ts, web/features/shell)
+    for (const f of ["web/features/composer/commands.ts", "web/features/shell/index.ts"]) expect([f, readFileSync(join(ROOT, f), "utf8").includes("cp?.clearNotice();")]).toEqual([f, true]);
     expect(readFileSync(join(ROOT, "web/core/composer.ts"), "utf8")).toContain("c.clearNotice();"); // a message's send
     // a plan approval (web/features/plan since Stage 8.6h: legacy clearNotice)
     expect(readFileSync(join(ROOT, "web/features/plan/Plan.tsx"), "utf8")).toContain("V().clearNotice?.();");

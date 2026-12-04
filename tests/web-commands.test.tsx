@@ -1,0 +1,150 @@
+// The composer's slash commands (Stage 8.7c; was public/app.d/commands.js — the source pins of tests/ui-commands.test.ts's
+// wiring describe and ui-thinking.test.ts's popup lines came here): web/features/composer/commands.ts over the
+// `composer` store with Popups.tsx's CommandPopup and the page's runner registry (web/core/commands.ts). The popup
+// (the built-ins, the session's templates and skills after them, none needing a session without one), ↑/↓, Tab, Enter
+// (a command without an argument runs at once, one with waits for it), Esc until the text changes, nothing while an
+// IME composes, a recalled text offers nothing, /help without a session (all, the session-only marked off),
+// "/thinking <level>"'s rows; the submit (hook 100): a known name runs its runner, a refusal keeps the text as an info
+// notice, a failure says why, success empties the box and its draft, while a message is on its way only /stop runs.
+// The lib helpers: tests/ui-commands.test.ts; the browser: tests/e2e.test.ts, tests/e2e.d/thinking.ts.
+// Run: bun test tests/web-commands.test.tsx
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, render } = W;
+const g = globalThis as any;
+const { stores } = await import("../web/core/store.ts");
+const R = await import("../web/core/commands.ts");
+const CMD = await import("../web/features/composer/commands.ts");
+const { CommandPopup } = await import("../web/features/composer/Popups.tsx");
+const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+
+let asked: string[], notices: [string, string | undefined][], dropped: string[], submits: number, args: any;
+beforeEach(() => { asked = []; notices = []; dropped = []; submits = 0; args = null; R.resetCommands(); CMD.resetCommandsPopup(); document.body.replaceChildren(); });
+afterEach(() => { delete g.PiaynBridge; delete g.__piaynPageComposer; });
+
+function page(sid: string | null = "1") {
+  W.stores();
+  act(() => { stores().session.setState({ sid }); });
+  g.PiaynBridge = { legacy: {
+    api: async (path: string) => { asked.push(path); return { commands: [{ name: "review", kind: "template", description: "review it", argumentHint: "<what>" }] }; },
+    newTarget: () => "p1", loggedOut: () => false,
+    thinkingArgs: () => args,
+  } };
+  g.__piaynPageComposer = {
+    autosize() {}, sync() {}, scheduleDraft() {}, dropDraft: (id: string) => dropped.push(id), setPastes() {}, texts: new Map(),
+    notice: (m: string | (() => string), kind?: string) => notices.push([typeof m === "function" ? m() : m, kind]), clearNotice() {},
+  };
+  const form = document.createElement("form"), ta = document.createElement("textarea"), host = document.createElement("span");
+  form.id = "form"; ta.id = "text";
+  form.requestSubmit = () => { submits++; };
+  form.append(ta);
+  document.body.append(host, form);
+  render(<CommandPopup />, { container: host });
+  const settle = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); });
+  const type = async (v: string) => { await act(async () => { ta.value = v; ta.setSelectionRange(v.length, v.length); CMD.update(); }); await settle(); };
+  const key = async (k: string, o: { isComposing?: boolean } = {}) => {
+    const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
+    Object.defineProperty(e, "isComposing", { value: !!o.isComposing });
+    let took = false;
+    await act(async () => { took = CMD.key(e); });
+    return took;
+  };
+  const box = () => document.getElementById("cmd")!;
+  const rows = () => [...box().querySelectorAll(".cmd-opt")].map((n) => `${n.getAttribute("aria-selected") === "true" ? ">" : ""}${n.classList.contains("cmd-off") ? "off:" : ""}${n.querySelector(".cmd-name")!.textContent}`);
+  return { ta, box, rows, type, key, settle };
+}
+const L = () => g.PiaynLib;
+
+describe("the / popup", () => {
+  test("the built-ins, then the session's templates (GET /commands once); ↓ moves, Tab completes; Esc closes until the text changes; an IME's keys are not its", async () => {
+    const p = page();
+    await p.type("/");
+    expect(asked).toEqual(["/api/sessions/1/commands"]);
+    await p.type("/"); // (the list arrived: drawn again)
+    const all = p.rows();
+    expect([all[0]!.startsWith(">/"), all.length > 3, p.ta.getAttribute("aria-controls"), p.ta.getAttribute("aria-expanded")]).toEqual([true, true, "cmd", "true"]);
+    await p.type("/rev");
+    expect(p.rows()).toEqual([">/review"]);
+    expect(await p.key("Tab", { isComposing: true })).toBe(false);
+    expect(await p.key("Tab")).toBe(true);
+    expect(p.ta.value).toBe("/review ");
+    await p.type("/com");
+    expect(await p.key("Escape")).toBe(true);
+    expect(p.box().hidden).toBe(true);
+    await p.type("/com"); // (the same text: stays closed)
+    expect(p.box().hidden).toBe(true);
+    await p.type("/comp");
+    expect(p.rows()[0]).toBe(">/compact");
+    // a recalled text (↑) offers nothing
+    act(() => { stores().composer.setState({ browsing: { index: 0, draft: "", list: ["/compact"] } }); });
+    await p.type("/comp");
+    expect(p.box().hidden).toBe(true);
+  });
+
+  test("Enter: one taking an argument waits for it; one without runs at once (the form's submit); with no session: the project's list, none needing a session; /help lists them all, those marked off", async () => {
+    const p = page();
+    await p.type("/compa");
+    expect(await p.key("Enter")).toBe(true);
+    expect([p.ta.value, submits]).toEqual(["/compact ", 0]);
+    await p.type("/sto");
+    expect(await p.key("Enter")).toBe(true);
+    expect([p.ta.value, submits, p.box().hidden]).toEqual(["/stop", 1, true]);
+    act(() => { stores().session.setState({ sid: null }); });
+    await p.type("/");
+    expect([asked.at(-1), p.rows().some((r) => r.includes("/stop"))]).toEqual(["/api/projects/p1/commands", false]);
+    CMD.registerHelp();
+    await act(async () => { R.pageCommands().commandRun("help")!("", ""); });
+    const off = p.rows().filter((r) => r.includes("off:"));
+    expect(off.some((r) => r.includes("/stop"))).toBe(true);
+    const i = p.rows().findIndex((r) => r.includes("/stop"));
+    await act(async () => { (p.box().querySelectorAll(".cmd-opt")[i] as HTMLElement).click(); });
+    expect(notices.at(-1)).toEqual([T("cmd.needSession", { name: "stop" }), "info"]);
+  });
+
+  test("\"/thinking <level>\": the page's rows under their head, the current one picked; Enter on a row sends it", async () => {
+    args = { head: "Levels of M", note: null, items: [{ fill: "/thinking low", name: "low", label: "", desc: "less", now: false }, { fill: "/thinking high", name: "high", label: "", desc: "more", now: true }] };
+    const p = page();
+    await p.type("/thinking ");
+    expect([p.box().querySelector(".cmd-head")!.textContent, p.rows()]).toEqual(["Levels of M", ["low", ">high"]]);
+    expect(await p.key("Enter")).toBe(true);
+    expect([p.ta.value, submits]).toEqual(["/thinking high", 1]);
+  });
+});
+
+describe("the submit (hook 100)", () => {
+  test("a known name runs its runner with its argument and the session; done: the box and its draft empty; a refusal: an info notice, the text kept; a failure says why", async () => {
+    const p = page();
+    const seen: unknown[] = [];
+    let answer: unknown = undefined;
+    R.command("compact", (arg, sid) => { seen.push([arg, sid]); if (answer instanceof Error) throw answer; return answer; });
+    p.ta.value = "/compact keep it short";
+    expect(CMD.submitCommand({ value: "hello", full: "hello" })).toBe(false);
+    await act(async () => { await CMD.submitCommand({ value: p.ta.value, full: p.ta.value }); });
+    expect([seen, p.ta.value, dropped]).toEqual([[["keep it short", "1"]], "", ["1"]]);
+    answer = () => "not now";
+    p.ta.value = "/compact";
+    await act(async () => { await CMD.submitCommand({ value: p.ta.value, full: p.ta.value }); });
+    expect([p.ta.value, notices.at(-1)]).toEqual(["/compact", ["not now", "info"]]);
+    answer = Object.assign(new Error("x"), { why: () => "too small" });
+    await act(async () => { await CMD.submitCommand({ value: p.ta.value, full: p.ta.value }); });
+    expect([p.ta.value, notices.at(-1)]).toEqual(["/compact", [T("cmd.failed", { name: "compact", error: "too small" }), undefined]]);
+    expect(stores().composer.getState().sending).toBe(false);
+  });
+
+  test("while a message is on its way: /stop runs, the others say they wait", async () => {
+    const p = page();
+    let stops = 0;
+    R.command("stop", () => { stops++; });
+    R.command("compact", () => {});
+    act(() => { stores().composer.setState({ sending: true }); });
+    p.ta.value = "/compact";
+    await act(async () => { await CMD.submitCommand({ value: "/compact", full: "/compact" }); });
+    expect([notices.at(-1), p.ta.value]).toEqual([[T("cmd.busy", { name: "compact" }), "info"], "/compact"]);
+    p.ta.value = "/stop";
+    await act(async () => { await CMD.submitCommand({ value: "/stop", full: "/stop" }); });
+    expect([stops, p.ta.value]).toEqual([1, ""]);
+    expect(L().parseCommand("/usr/bin/x")).toBeNull();
+  });
+});

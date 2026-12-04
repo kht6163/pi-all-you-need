@@ -6,11 +6,11 @@
 // list is fetched once per session and checked again (?since=) when a new mention starts after a few seconds; only the
 // open session's list is kept. No session open: no popup, there is no folder yet. A feature's items come first (hook
 // "mentionItems": web/features/agent-defs/mentions.ts). The popup's rows: MentionPopup (Popups.tsx) from the store's
-// `mention`; the box's aria (expanded, active option) is set here at once, as the / popup (app.d/commands.js until
-// 8.7c) sets it. The composer's keys reach mentionKey after the / popup's (web/core/composer.ts keydown).
+// `mention`; the box's aria (expanded, active option) is set here at once, as the / popup's (./commands.ts). The composer's keys reach mentionKey after the / popup's (web/core/composer.ts keydown).
 import { stores } from "../../core/store.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import type { MentionItem, MentionPop } from "../../core/stores.ts";
+import { close as closeCommands, update as updateCommands } from "./commands.ts";
 
 const FILES_RECHECK_MS = 5000;
 type FileList = { list: unknown[] | null; version: string | null; truncated: boolean; at: number; loading: boolean; failed: boolean };
@@ -21,7 +21,7 @@ let now = () => Date.now();
 export function setNow(f: () => number): void { now = f; }
 
 type Lent = {
-  api?: (path: string) => Promise<any>; first?: (name: string, arg: unknown) => unknown; updateCommands?: () => boolean;
+  api?: (path: string) => Promise<any>; first?: (name: string, arg: unknown) => unknown;
   projectById?: (id: string) => { available?: boolean } | undefined; currentProjectId?: () => string;
 };
 const V = () => legacy() as Lent;
@@ -30,13 +30,18 @@ const sid = () => stores().session.getState().sid;
 const get = () => stores().composer.getState().mention;
 const set = (mention: MentionPop | null) => stores().composer.setState({ mention });
 
-function aria(pop: MentionPop | null) {
+/** The box's aria for the popup that shows (the / one, else the @ one): which it controls, open, its picked row. Set at
+ *  once (a key's next read and the e2e see it), not at the next render. */
+export function syncAria(): void {
   const el = box();
   if (!el) return;
-  el.setAttribute("aria-expanded", pop ? "true" : "false");
-  if (pop && pop.items.length) el.setAttribute("aria-activedescendant", `mn-${pop.pick}`);
-  else el.removeAttribute("aria-activedescendant");
+  const { cmd, mention } = stores().composer.getState();
+  el.setAttribute("aria-controls", cmd ? "cmd" : "mention");
+  el.setAttribute("aria-expanded", cmd || mention ? "true" : "false");
+  const on = cmd ? (cmd.items.length ? `cm-${cmd.pick}` : "") : mention && mention.items.length ? `mn-${mention.pick}` : "";
+  if (on) el.setAttribute("aria-activedescendant", on); else el.removeAttribute("aria-activedescendant");
 }
+const aria = (_pop: MentionPop | null) => syncAria();
 
 function loadFileList(id: string) {
   const have = fileLists.get(id);
@@ -65,7 +70,7 @@ export function close(): void {
 }
 /** Shows (or hides) the popup for the @path at the caret (the / popup first: "/name" being typed). */
 export function update(): void {
-  if (V().updateCommands?.()) return;
+  if (updateCommands()) return;
   const el = box(), id = sid();
   const m = id && el && el.selectionStart === el.selectionEnd ? pageLib().mentionAt(el.value, el.selectionStart) as MentionPop["m"] | null : null;
   if (!m) closedAt = null;
@@ -131,7 +136,7 @@ export function install(form: HTMLElement): void {
   form.addEventListener("keyup", (e) => { if (e.target === box() && CARET_KEYS.has(e.key)) update(); });
   form.addEventListener("focusout", (e) => {
     if (e.target !== box()) return;
-    setTimeout(() => { if (document.activeElement !== box()) { close(); (legacy() as { closeCommands?: () => void }).closeCommands?.(); } }, 0);
+    setTimeout(() => { if (document.activeElement !== box()) { close(); closeCommands(); } }, 0);
   });
   // focusing the composer of a session gets its list ready before the first @ (Stage 3.9g: not for a project that
   // cannot be used now — its host down, its folder gone: the server refuses with 409; a mention typed there still asks)

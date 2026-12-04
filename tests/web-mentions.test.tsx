@@ -20,8 +20,8 @@ const { MentionPopup } = await import("../web/features/composer/Popups.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 const FILES = ["src/main.ts", "src/map.ts", "docs/manual.md", "README.md"];
-let asked: string[], cmds: boolean, clock: number, agents: unknown[] | null;
-beforeEach(() => { asked = []; cmds = false; clock = 1000; agents = null; M.resetMentions(); AG.agMentionsClear(); document.body.replaceChildren(); });
+let asked: string[], clock: number, agents: unknown[] | null;
+beforeEach(() => { asked = []; clock = 1000; agents = null; M.resetMentions(); AG.agMentionsClear(); document.body.replaceChildren(); });
 afterEach(() => { delete g.PiaynBridge; });
 
 function page(sid: string | null = "1") {
@@ -31,7 +31,6 @@ function page(sid: string | null = "1") {
   g.PiaynBridge = { legacy: {
     api: async (path: string) => { asked.push(path); return path.endsWith("/agents") ? { agents: agents ?? [] } : { files: FILES, version: "v1" }; },
     first: (name: string, arg: any) => (name === "mentionItems" && agents ? AG.agMentionItems(arg) : undefined),
-    updateCommands: () => cmds,
   } };
   const form = document.createElement("form"), ta = document.createElement("textarea"), host = document.createElement("span");
   ta.id = "text";
@@ -108,10 +107,8 @@ describe("the @ popup", () => {
     expect([down.defaultPrevented, p.box().hidden]).toEqual([true, false]);
     await act(async () => { (p.box().querySelector(".mn-opt") as HTMLElement).click(); });
     expect(p.ta.value).toBe("@README.md ");
-    cmds = true;
-    await p.type("@ma");
-    expect(p.box().hidden).toBe(true);
-    cmds = false;
+    await p.type("/sto"); // (the / popup's, Stage 8.7c: web/features/composer/commands.ts)
+    expect([p.box().hidden, stores().composer.getState().cmd!.items[0].name]).toEqual([true, "stop"]);
     act(() => { stores().session.setState({ sid: null }); });
     await p.type("@ma");
     expect(p.box().hidden).toBe(true);

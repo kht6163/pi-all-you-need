@@ -28,6 +28,8 @@ export function ComposerBox(): ReactNode {
   const busy = useStore(stores().session, (s) => s.busy);
   const mode = useStore(stores().composer, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode));
   const pasteHint = useStore(stores().composer, (s) => s.pasteHint);
+  const value = useStore(stores().composer, (s) => s.value);
+  const shell = (globalThis as { PiaynLib?: { parseShell?: (v: string) => { context: boolean } | null } }).PiaynLib?.parseShell?.(value) ?? null;
   const placeholder = !ready ? blocked : busy ? t(mode === "interrupt" ? "composer.busyInterrupt" : mode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
   // the box's own listeners, on the element (not React's root delegation): an input event a script dispatches without
   // bubbling (a vanilla part setting the value, the e2e) still reaches them, and they run before the page's own
@@ -46,6 +48,8 @@ export function ComposerBox(): ReactNode {
         aria-expanded="false" placeholder={placeholder} readOnly={held} />
       {/* shown while the box holds a long paste's "[Pasted #n: …]" token (Stage 2.5n) */}
       <p id="paste-hint" className="paste-hint" hidden={!pasteHint}>{t("composer.pasteHint")}</p>
+      {/* (Stage 8.7c; was app.d/shell.js) the text is a "!cmd": where it runs and who sees the output (web/features/shell) */}
+      <p id="shell-hint" className="shell-hint" hidden={!shell}>{shell ? t(shell.context ? "shell.hintContext" : "shell.hintLocal") : ""}</p>
     </>
   );
 }

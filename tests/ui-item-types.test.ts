@@ -37,19 +37,13 @@ describe("app.js registrations", () => {
   // (Stage 8.6e, 8.6l) every type app.js drew is a React row view now (web/features/transcript/items.tsx, more.tsx and
   // the features' own: background, subagents; tests/web-items.test.tsx); the vanilla type left is app.d/shell.js's
   // "shell" (8.7c moves it), drawn as a DOM island through makeItem / fillItem
-  test("the page registers only shell; App gets the registry once; a registration is one top-level line", () => {
-    const regs = itemTypeRegs(app); // (appSource: app.js and app.d/*.js)
-    expect(regs.map((r) => [r.type, r.make, r.fill])).toEqual([["shell", "makeFoldCard", "fillShell"]]);
-    expect(app.split("\n").filter((l) => l.includes("App.itemType(") && !/^\s*(\/\/|\/\*|\*)/.test(l)).length).toBe(regs.length); // none the parser would miss
+  test("the page registers no vanilla item type (shell: web/features/shell since Stage 8.7c); App gets the registry once", () => {
+    // (the registry and makeItem / fillItem stay for the registerItemView islands, workflow and team-message, until 8.8 R1)
+    expect(itemTypeRegs(app)).toEqual([]);
+    expect(app.split("\n").filter((l) => l.includes("App.itemType(") && !/^\s*(\/\/|\/\*|\*)/.test(l)).length).toBe(0); // none the parser would miss
     const made = app.indexOf('\nObject.assign(App, window.PiaynLib.itemTypeRegistry("note"));\n');
     expect(made).toBeGreaterThan(app.indexOf("const App = window.PiaynLib.hookRegistry("));
-    expect(app.search(ITEM_TYPE_LINE)).toBeGreaterThan(made);
     expect(app.split("itemTypeRegistry(").length).toBe(2);
-  });
-
-  test("a folding card keeps its reader's choice (makeFoldCard, shell's card)", () => {
-    expect(fnBody(app, "makeFoldCard")).toContain('const n = el("details");');
-    expect(fnBody(app, "makeFoldCard")).toContain('n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });');
   });
 
   test("makeItem and fillItem only dispatch: no branch on item.type; the entry marks come first, for every type", () => {

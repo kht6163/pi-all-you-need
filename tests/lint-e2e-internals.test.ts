@@ -138,6 +138,8 @@ describe("e2e page code (D416)", () => {
 
   test("window.__piayn holds what the steps use and nothing else: each key used as __piayn.<key>, each a name the app declares", () => {
     const used = new Set(ALL.flatMap((c) => [...c.code.matchAll(/\b__piayn\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]!)));
+    // (Stage 8.7c) tests/e2e.test.ts is not read for bare names, but the keys it reads through __piayn count as used
+    for (const m of readFileSync(join(ROOT, "tests", "e2e.test.ts"), "utf8").matchAll(/\b__piayn\.([A-Za-z_$][\w$]*)/g)) used.add(m[1]!);
     expect(KEYS.length).toBeGreaterThan(20);
     expect(KEYS.filter((k) => !used.has(k))).toEqual([]);
     expect([...used].filter((k) => !KEYS.includes(k))).toEqual([]);

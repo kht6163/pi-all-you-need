@@ -66,8 +66,10 @@ window.PiaynBridge = (() => {
     // (Stage 8.6h) plan mode, goals and limits (web/features/plan, limits): the goal editor's error, the notice cleared, Stop
     cxFailed: (err) => cxFailed(err), clearNotice: () => clearNotice(), stop: () => stop(),
     get uploadMax() { return uploadMax; }, nextAttKey: () => ATTS.nextKey(), enqueueUpload: (sid, a, after) => ATTS.enqueue(sid, a, after), // (Stage 8.7b: web/core/attachments.ts)
-    // (Stage 8.7b) the composer's / popup (app.d/commands.js until 8.7c) for the @ popup (web/features/composer/mentions.ts)
-    updateCommands: () => updateCommands(), closeCommands: () => closeCommands(), get browsing() { return browsing; },
+    // (Stage 8.7c) the / popup (web/features/composer/commands.ts): "/thinking <level>"'s rows from the page's model state, a sign-out
+    thinkingArgs: (partial, again) => thinkingArgs(partial, again), loggedOut: (err) => loggedOut(err),
+    // (Stage 8.7c) "!cmd" (web/features/shell): the session it runs in, made first when none is open
+    ensureSession: (title) => ensureSession(title), askedForProject: (err) => askedForProject(err),
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
     onViewportResize: (fn, keyboard) => window.PiaynLib.onViewportResize(fn, keyboard), uuid: () => uuid(),

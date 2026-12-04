@@ -120,8 +120,9 @@ describe("i18n and app.js wiring", () => {
   // (Stage 8.7a, D427) the paste, the token's paste kept until the send, the hint: web/core/composer.ts and
   // web/features/composer (tests/web-composer.test.tsx "long pastes"); a command and a missing #id drop them here
   test("a command, a forgotten session and a missing #id drop the pastes; no-session ones move in", () => {
-    const clr = fnBody(app, "clearCommandText");
-    expect(clr.split("setPastes(sid, {});").length - 1).toBe(2);
+    // (Stage 8.7c: a command's text: web/features/composer/commands.ts clearText, tests/web-commands.test.tsx)
+    const clr = readFileSync(join(ROOT, "web", "features", "composer", "commands.ts"), "utf8");
+    expect(clr.split("c.setPastes(id, {});").length - 1).toBe(2);
     expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.forgetPastes(id)"); // the open one's text stays
     const fs = fnBody(app, "forgetSession");
     expect(fs.indexOf('App.emit("sessionForget", id);')).toBeLessThan(fs.indexOf("if (current !== id)"));

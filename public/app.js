@@ -154,11 +154,12 @@ App.onSse = (event, fn, opts) => hub.on(event, fn, opts);
 Object.assign(App, window.PiaynLib.overlayRegistry());
 // (Stage 8.7j) each occasion is noted in the ui store first (ui.occasion: a React layer's useOccasion, web/core/layers.ts)
 { const closeAll = App.closeOverlays, ui = window.PiaynLib.pageStores().ui; App.closeOverlays = (o) => { ui.setState({ occasion: { name: o, n: ui.getState().occasion.n + 1 } }); return closeAll(o); }; }
-// Slash command runners (Stage 3.2b; lib.js commandRegistry): what "/<name>" does, registered once next to the command's
-// code with App.command("<name>", (arg, sid) => ...) at the top level, its first line at column 0 (the body may go on);
-// the command's entry (name, args, session; the popup's list) is lib's registerCommand. runCommand runs
-// App.commandRun(name). A name registered twice throws; tests/ui-commands.test.ts pairs the runners with COMMANDS.
-Object.assign(App, window.PiaynLib.commandRegistry());
+// Slash command runners (Stage 3.2b; the page's registry: web/core/commands.ts since Stage 8.7c, the React parts import
+// command()): what "/<name>" does, registered once next to the command's code with App.command("<name>", (arg, sid) =>
+// ...) at the top level, its first line at column 0 (the body may go on); the command's entry (name, args, session; the
+// popup's list) is lib's registerCommand. web/features/composer/commands.ts runs App.commandRun(name). A name registered
+// twice throws; tests/ui-commands.test.ts pairs the runners with COMMANDS.
+Object.assign(App, window.PiaynLib.pageCommands());
 // Auxiliary session streams (Stage 3.3d, D96; lib.d/aux-streams.js auxStreamRegistry): a panel (PiP; later a subagent's
 // preview) streams another session next to the open one's stream and the list's feed. A feature declares its kind once,
 // next to its own code, with App.auxStream("<kind>", { state, open, down, closed, on }) at the top level, on one line,
@@ -310,7 +311,6 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) DC.fl
 // (a Mermaid diagram the render frame drew, kept on the device: web/features/rich/render.ts reads the page's DC, Stage 5.7t4, D310)
 // (busy, compacting: store-backed, STORE_VARS, Stage 8.6a; sending: a message, a command or a !cmd on its way,
 // store-backed since Stage 8.7a)
-let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
 // the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
 // is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them; the midnight redraw: web/features/transcript)
@@ -324,7 +324,7 @@ const COMPOSER = window.PiaynLib.pageComposer({
   el: () => $("text"), form: () => $("form"), storage: () => store(), t: (k, p) => t(k, p),
   mac: () => isMac, touch: () => coarse.matches,
   commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),
-  popupShown: () => !!STORES.composer.getState().mention || !$("cmd").hidden, closePopups: () => { closeMention(); closeCommands(); },
+  popupShown: () => !!STORES.composer.getState().mention || !!STORES.composer.getState().cmd, closePopups: () => { closeMention(); closeCommands(); },
   closeCommands: () => closeCommands(), typed: () => updateMention(),
   gate: () => { $("attach").disabled = !providerReady; return { ready: providerReady, blocked: providerReady ? "" : blockText() }; },
   sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || ""), // (oldest first; queued ones are not sent yet)
@@ -415,12 +415,15 @@ async function api(path, opts = {}) {
 function loggedOut(err) { return err.message === "unauthorized" && !err.code; }
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
-const { markedText } = window.PiaynLib;
-// The composer's @ popup (Stage 8.7b: web/features/composer/mentions.ts): what app.d/commands.js and the composer's keys call
+// The composer's @ popup (Stage 8.7b: web/features/composer/mentions.ts): what the composer's keys call
 function closeMention() { bridgeCall("mentionClose"); }
 function updateMention() { bridgeCall("mentionUpdate"); }
 function mentionKey(e) { return !!bridgeCall("mentionKey", e); }
-const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
+// (Stage 8.7c) and its / popup (web/features/composer/commands.ts)
+function closeCommands() { bridgeCall("commandsClose"); }
+function updateCommands() { return !!bridgeCall("commandsUpdate"); }
+function commandKey(e) { return !!bridgeCall("commandKey", e); }
+const { parseCommand, matchModels, thinkingFor, thinkingOptions, reasoningModels } = window.PiaynLib;
 const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
 
 // (the form controls — uiSeg, uiCheck, uiInput — are web/ui/controls.tsx's: their last vanilla user, Settings > Providers'
@@ -989,7 +992,7 @@ App.on("sessionClose", () => setView(true), 170);
 
 // #log is drawn by web/features/transcript (Stage 8.6d): keyed rows, only items whose content changed are drawn again, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-// The vanilla item type left (app.d/shell.js's "shell") and the registerItemView ones (workflow, team-message) are its
+// No vanilla item type is left (shell: web/features/shell since Stage 8.7c); the registerItemView ones (workflow, team-message) are its
 // DOM islands until they move (makeItem / fillItem, lent to it; Stage 8.6l: these go once they are row views too).
 const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, meterView, liveLine, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null

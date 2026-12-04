@@ -156,6 +156,6 @@ describe("app.d/branch.js (the pill and the session lists; the picker is React s
     expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");
     expect(cssSource()).toContain(".bp-opt .bp-track{ white-space:normal; overflow-wrap:anywhere; }");
     // runCommand shows err.why for a refusal (cmd.failed: /branch's "no such branch")
-    expect(fnBody(app, "runCommand")).toContain("const why = err.why || ");
+    expect(require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "composer", "commands.ts"), "utf8") as string).toContain("const why = e.why || "); // (Stage 8.7c: web/features/composer/commands.ts run)
   });
 });

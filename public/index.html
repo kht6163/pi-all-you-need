@@ -209,13 +209,15 @@
       <!-- (Stage 8.7a) Esc twice's hint (#esc-hint) and below the notice line (#notice): web/features/composer -->
       <div id="esc-hint-host" class="host-part"></div>
       <p id="setup-bar" class="setup-bar" hidden><svg class="i"><use href="#i-triangle-alert"/></svg><span id="setup-text"></span><button type="button" id="setup-link" class="link-btn"></button></p>
+      <!-- a "!cmd" running in the open session: what, its clock and Stop (web/features/shell, Stage 8.7c) -->
+      <span id="shell-bar-host" class="host-part"></span>
       <div id="notice-host" class="host-part"></div>
       <!-- (Stage 8.7d, D428) the composer's model menu (#model-menu; the chip below opens it): web/features/model-chip -->
       <div id="model-menu-host" class="host-part"></div>
       <!-- @ file mentions: the open session's files matching the @path at the caret (div#mention: web/features/composer, Stage 8.7b) -->
       <span id="mention-host" class="host-part"></span>
-      <!-- slash commands: the app's commands matching the "/name" being typed (rows built by app.js from lib.js COMMANDS) -->
-      <div id="cmd" class="mention-menu" role="listbox" data-i18n-aria-label="cmd.label" hidden></div>
+      <!-- slash commands: the app's commands matching the "/name" being typed (div#cmd: web/features/composer, Stage 8.7c) -->
+      <span id="cmd-host" class="host-part"></span>
       <form id="form" class="composer">
         <!-- attachment chips of this session's draft (uploaded at once into <project>/.piayn/uploads/<id>/, sent with the next
              message; the chips: web/features/composer, Stage 8.7b) -->

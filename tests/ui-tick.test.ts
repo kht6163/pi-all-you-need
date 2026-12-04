@@ -3,7 +3,10 @@
 // that throws stops no other), and no part of the page keeps a one-second setInterval of its own.
 // Run: bun test tests/ui-tick.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { appSource, between, uiSources } from "./helpers/source.ts";
+const ROOT = join(import.meta.dir, "..");
 
 /** App.tick over stand-ins: `at` the clock (ms), `timers` the pending setTimeouts, `fire()` runs the one due. */
 function clock() {
@@ -87,7 +90,8 @@ test("no part of the page keeps a one-second setInterval of its own (Stage 5.5s)
   const found = uiSources().filter((f) => f.name.endsWith(".js")).flatMap((f) => [...f.src.matchAll(/setInterval\([^;\n]*,\s*1000\)/g)].map((m) => `${f.name}: ${m[0]}`));
   expect(found).toEqual([]);
   // the parts that tick each second ask the page's clock
-  const src = appSource();
-  for (const ask of ["shellClock = App.tick(tick)"]) // (the working row's: web/core/tick.ts useNow since Stage 8.6f)
-    expect([ask, src.includes(ask)]).toEqual([ask, true]); // (the SSH question's seconds: web/core/tick.ts useNow since Stage 8.2f; the subagents board's times: 8.4b; the subagents area's: 8.4c; a limit's waiting line: 8.6h)
+  // (the parts that tick each second ask web/core/tick.ts useNow: the working row's since Stage 8.6f, the SSH question's
+  // seconds 8.2f, the subagents board's times 8.4b, the subagents area's 8.4c, a limit's waiting line 8.6h, a !cmd's
+  // running bar 8.7c)
+  expect(readFileSync(join(ROOT, "web", "features", "shell", "Shell.tsx"), "utf8")).toContain("const now = useNow();");
 });
