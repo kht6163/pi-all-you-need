@@ -271,7 +271,7 @@ App.command("until", async (arg, sid) => {
   if (!String(arg ?? "").trim()) { editGoal(sid); return; }
   await postGoal(sid, { command: arg });
 });
-App.command("export", (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }));
+App.command("export", (arg, sid) => bridgeCall("exportSession", knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }));
 // the popup lists them all, with what they do (without a session too: those needing one are marked off)
 App.command("help", () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: "" }); });
 /** Runs a parsed command typed as `typed`; the box is emptied when it worked and still holds that text. */

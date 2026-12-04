@@ -48,7 +48,7 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
     `text` instead of `label` for a text worked out when it opens, `hidden` to keep it in the menu but not shown
     (in both menus the arrow keys and the first focus skip it),
     `cls: "danger"`, `refocus: false` when `run` places the focus itself; `menu.sep()` is a separator line. The menu is
-    built from the hook each time it opens (`fillMenu`); an `act` taken twice throws. A feature's test checks its line
+    collected from the hook each time it opens (`web/core/menus.ts`; drawn by `web/features/menus`, Stage 8.5g); an `act` taken twice throws. A feature's test checks its line
     with `menuEntry(appSource(), "sessionMenu", "<act>")` (`tests/helpers/source.ts`).
   - the composer's send: `App.on("submit", ({ value, full }) => ..., order)` runs before the message path (`App.first`):
     return something truthy (the promise of what it does, or `true`) to take the text, so nothing after it runs and no

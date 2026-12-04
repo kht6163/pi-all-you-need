@@ -122,15 +122,22 @@ describe("HostSlot (host-slot.tsx)", () => {
 });
 
 describe("menus.open (menus.ts)", () => {
-  test("the session menu at its button or a point, a project header's at its button; no host: an Error", () => {
-    const got: unknown[][] = [];
-    hub({ openMenu: (...a: unknown[]) => got.push(["session", ...a]), openHeadMenu: (...a: unknown[]) => got.push(["head", ...a]) });
+  test("the session menu at its button or a point, a project header's at its button: the menus' store (its host: tests/web-menus.test.tsx); the entries collected once", () => {
+    const occasions: string[] = [];
+    const App = hub({ closeOverlays: (o: string) => occasions.push(o) });
+    let asked = 0;
+    App.on("sessionMenu", (m: any, s: any) => { asked++; m.item({ act: "x", icon: "x", text: s.id, run: () => {} }); }, 10);
+    App.on("headMenu", item("model"), 10);
     const b = document.createElement("button");
-    menus.open("session", { id: "1" }, { button: b });
-    menus.open("session", { id: "1" }, { button: b, at: { x: 3, y: 4 } });
-    menus.open("head", { id: "p" }, { button: b });
-    expect(got).toEqual([["session", { id: "1" }, b, undefined], ["session", { id: "1" }, b, { x: 3, y: 4 }], ["head", { id: "p" }, b]]);
+    act(() => menus.open("session", { id: "1" }, { button: b }));
+    expect([menus.openMenu()!.kind, menus.openMenu()!.arg, menus.openMenu()!.button === b, menus.openMenu()!.at, asked, b.getAttribute("aria-expanded")]).toEqual(["session", { id: "1" }, true, null, 1, "true"]);
+    act(() => menus.open("session", { id: "1" }, { button: b, at: { x: 3, y: 4 } }));
+    expect([menus.openMenu()!.at, asked]).toEqual([{ x: 3, y: 4 }, 2]);
+    act(() => menus.open("head", { id: "p" }, { button: b }));
+    expect([menus.openMenu()!.kind, (menus.openMenu()!.entries[0] as any).act, occasions]).toEqual(["head", "model", ["open:overlay"]]);
+    act(() => menus.close());
+    expect([menus.openMenu(), b.getAttribute("aria-expanded")]).toEqual([null, "false"]);
     delete g.PiaynBridge;
-    expect(() => menus.open("head", {})).toThrow("no menu host for head");
+    expect(() => menus.open("head", {})).toThrow("no vanilla hub for entries headMenu");
   });
 });

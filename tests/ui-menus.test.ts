@@ -5,7 +5,7 @@
 // Run: bun test tests/ui-menus.test.ts
 import { describe, expect, test } from "bun:test";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, fnBody, uiSources } from "./helpers/source.ts";
+import { appSource, fnBody, publicSource, uiSources } from "./helpers/source.ts";
 
 const app = appSource();
 function helpers(env: { active?: unknown; innerWidth?: number; innerHeight?: number } = {}) {
@@ -58,13 +58,13 @@ describe("menu helpers (Stage 5.5t)", () => {
 });
 
 test("the four menus use them, and no copy of the ring, the place or the item is left (Stage 5.5t)", () => {
-  for (const [menu, items, close] of [["project-menu", "projectMenuItems", "closeProjectMenu"], ["session-menu", "menuItems", "closeMenu"], ["project-head-menu", "headMenuItems", "closeHeadMenu"], ["fork-menu", "forkMenuItems", "closeForkMenu"]]) {
+  for (const [menu, items, close] of [["project-menu", "projectMenuItems", "closeProjectMenu"], ["fork-menu", "forkMenuItems", "closeForkMenu"]]) {
     expect(app).toContain(`$("${menu}").addEventListener("keydown", (e) => menuKeys(e, ${items}(), ${close}));`);
   }
   expect(fnBody(app, "openProjectMenu")).toContain("placeProjectMenu(m);");
   expect(fnBody(app, "placeProjectMenu")).toContain('placeUnder(m, r, "left", w, h);');
-  expect(fnBody(app, "placeMenu")).toContain('placeUnder(m, btn.getBoundingClientRect(), "right", w, h);');
-  expect(fnBody(app, "openHeadMenu")).toContain('placeUnder(m, btn.getBoundingClientRect(), "right");');
+  // (Stage 8.5g) the session and project header menus are React (web/features/menus/MenuHost.tsx): the same helpers, lent
+  expect(publicSource("app.d/bridge.js")).toContain("menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),");
   expect(fnBody(app, "placeForkMenu")).toContain('placeUnder(m, btn.getBoundingClientRect(), "left");');
   expect(fnBody(app, "openProjectMenu")).toContain('kids.push(worktreeItem(ownWorktree, "worktree.option", "worktree.optionHint"));');
   for (const f of ["openForkMenu", "openResendMenu"]) expect([f, fnBody(app, f).includes('const wt = worktreeItem(forkWorktree, "fork.worktree", "fork.worktreeHint");')]).toEqual([f, true]);

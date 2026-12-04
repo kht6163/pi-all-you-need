@@ -37,7 +37,7 @@ async function openEditor(ctx: any, id: string) {
   // state says why: open or not, for which row, its entries, the switch and the row as the fragment sees them. 4.8a
   // forced the one cause found: a list asked before the session was made, answered after the click, took the row and
   // closed the menu - refreshSessions now leaves such an answer out, pinned in step 2)
-  const why = `JSON.stringify({ open: !document.getElementById("session-menu").hidden, for: (document.getElementById("session-menu").__s || {}).id, btnInList: !!(document.getElementById("session-menu").__btn && document.getElementById("sessions").contains(document.getElementById("session-menu").__btn)), acts: [...document.querySelectorAll("#session-menu [data-act]")].map((n) => n.dataset.act + (n.hidden ? ":hidden" : "")), tagsOn: __piayn.tagsOn, known: !!__piayn.tagRowOf(${JSON.stringify(id)}), row: !!${row(id)}, active: document.activeElement && (document.activeElement.id || document.activeElement.className) })`;
+  const why = `JSON.stringify({ open: !document.getElementById("session-menu").hidden, for: (__piayn.menu || { arg: {} }).arg.id, btnInList: !!((__piayn.menu || {}).button && document.getElementById("sessions").contains(__piayn.menu.button)), acts: [...document.querySelectorAll("#session-menu [data-act]")].map((n) => n.dataset.act + (n.hidden ? ":hidden" : "")), tagsOn: __piayn.tagsOn, known: !!__piayn.tagRowOf(${JSON.stringify(id)}), row: !!${row(id)}, active: document.activeElement && (document.activeElement.id || document.activeElement.className) })`;
   try { await page.until(`!document.getElementById("session-menu").hidden && !!${entry} && !${entry}.hidden`, "Edit tags in the menu"); }
   catch (e) { throw new Error(`${(e as Error).message}\n  the menu: ${await page.eval<string>(why).catch((x) => String(x))}`); }
   await page.eval(`${entry}.click()`);
@@ -101,9 +101,9 @@ export default [
       await page.eval(`__piayn.refreshSessions()`);
       await page.until(`${listedIds}.includes(${JSON.stringify(b)}) && ${listedIds}.includes(${JSON.stringify(a)})`, "both rows");
       await page.eval(`${row(b)}.querySelector(".s-more").click()`);
-      await page.until(`!document.getElementById("session-menu").hidden && document.getElementById("session-menu").__s.id === ${JSON.stringify(b)}`, "b's menu");
+      await page.until(`!document.getElementById("session-menu").hidden && __piayn.menu.arg.id === ${JSON.stringify(b)}`, "b's menu");
       await page.eval(`(window.__e2eListRelease(), window.__e2eOlder)`);
-      expect(await page.eval<unknown>(`[${listedIds}.includes(${JSON.stringify(b)}), !document.getElementById("session-menu").hidden && (document.getElementById("session-menu").__s || {}).id, __piayn.knownSessions().some((s) => s.id === ${JSON.stringify(b)})]`)).toEqual([true, b, true]);
+      expect(await page.eval<unknown>(`[${listedIds}.includes(${JSON.stringify(b)}), !document.getElementById("session-menu").hidden && (__piayn.menu || { arg: {} }).arg.id, __piayn.knownSessions().some((s) => s.id === ${JSON.stringify(b)})]`)).toEqual([true, b, true]);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("session-menu").hidden`, "b's menu closed");
       // a tap on the chip: only the sessions tagged bug; the strip shows it pressed, the button counts it

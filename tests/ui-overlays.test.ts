@@ -12,10 +12,12 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { OVERLAY_LINE, appSource, fnBody, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs } from "./helpers/source.ts";
+import { OVERLAY_LINE, appSource, fnBody, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs, webOverlays } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
+// (Stage 8.5g) app.js's registrations and the React layers' (web/features/<f>/index.ts overlay lines: the same registry)
+const regs = [...overlayRegs(app), ...webOverlays()];
 
 describe("overlayRegistry", () => {
   test("closes an occasion's overlays by their order in it, not by registration; equal orders in registration order", () => {
@@ -83,7 +85,7 @@ const TODAY: Record<string, string[]> = {
 // each overlay's close as the occasions call it (the quiet one: no focus moved; Back's is its backStack.open closure)
 const CLOSES: Record<string, string> = {
   drawer: "() => setDrawer(false)",
-  "session-menu": "() => closeMenu(false)",
+  "session-menu": "() => close(false)", // (Stage 8.5g: web/features/menus, the head menu with it)
   "project-menu": "() => closeProjectMenu(false)",
   "model-menu": "() => closeModelMenu(false)",
   "fork-menu": "() => closeForkMenu(false)",
@@ -135,7 +137,6 @@ describe("app.js registrations", () => {
       ["openSettings", '{ backStack.whenIdle(() => openSettings(tab)); return; }\n  // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer\'s, the\n  // model menu\'s) becomes the settings entry instead of staying under it as a Back that shows nothing\n  App.closeOverlays("open:settings");\n  const st = history.state', "open:settings"],
       ["openProjectMenu", '  if (!m.hidden) { closeProjectMenu(true); return; }\n  App.closeOverlays("open:menu");\n  const target = newTarget()', "open:menu"],
       ["openFind", '  if (!current || page === "settings") return;\n  App.closeOverlays("open:menu");\n  if (document.body.classList.contains("drawer-open")) setDrawer(false);', "open:menu"],
-      ["openHeadMenu", '{ closeHeadMenu(true); return; } // the same ⋯ again: toggle\n  App.closeOverlays("open:overlay");\n  fillMenu(m, "headMenu", p);', "open:overlay"],
       ["openForkMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
       ["openResendMenu", '{ closeForkMenu(true); return; } // the same button again: toggle\n  closeForkMenu(false); App.closeOverlays("open:overlay");\n  if (!current || typeof entryId !== "number") return;', "open:overlay"],
       ["confirmDanger", '  closeConfirm(false);\n  App.closeOverlays("open:overlay");\n  const a = document.activeElement;', "open:overlay"],
@@ -153,7 +154,7 @@ describe("app.js registrations", () => {
     // the hashchange handler: first, before the route is read
     expect(app).toContain('addEventListener("hashchange", () => {\n  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session\n  const h = location.hash.slice(1), tab = settingsRoute(h);');
     // no close list left in these places: only the self-closes (a toggle, the dialog reopened) stay inline
-    for (const fn of ["openHeadMenu", "openForkMenu", "openResendMenu", "confirmDanger", "openKeys", "openCtxDialog", "openLauncher", "openSettings", "showSettings", "openProjectMenu", "openFind"]) {
+    for (const fn of ["openForkMenu", "openResendMenu", "confirmDanger", "openKeys", "openCtxDialog", "openLauncher", "openSettings", "showSettings", "openProjectMenu", "openFind"]) {
       const body = fnBody(app, fn).replace(/backStack\.open\([^\n]*/g, ""); // (Back's own close stays)
       expect([fn, /closeMenu\(false\)|closeProjectMenu\(false\)|closeModelMenu\(false\)/.test(body)]).toEqual([fn, false]);
     }
@@ -168,19 +169,19 @@ describe("app.js registrations", () => {
     next("closeLauncher", "launcher");
     next("closeKeys", "keys");
     next("closeProjectMenu", "project-menu");
-    // the three menus' outside-click handlers are one-line functions right after their close
-    expect(app).toContain(`closeMenu(false); }\n${line("session-menu")}`);
+    // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
+    // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)
     expect(app).toContain(`closeModelMenu(false); }\n${line("model-menu")}`);
     const lines = app.split("\n"), outside = lines.findIndex((l) => l.startsWith("function forkMenuOutside(e) {"));
     expect([lines[outside]!.endsWith("closeForkMenu(false); }"), lines[outside + 1]]).toEqual([true, line("fork-menu")]);
-    const names = overlayRegs(app).map((r) => r.name);
+    const names = regs.map((r) => r.name);
     expect(Object.keys(CLOSES).filter((n) => !names.includes(n))).toEqual([]); // (a feature's new overlay is free: no exact list)
   });
 
   test("an overlay registered from outside (a fragment) is closed on its declared occasions only, at its order", () => {
     // the page's registry with app.js's registrations, plus one more (as a Files tile would add from its fragment)
     const r = lib.overlayRegistry(), seen: string[] = [];
-    for (const x of overlayRegs(app)) r.overlay(x.name, { close: () => seen.push(x.name), closeOn: x.closeOn });
+    for (const x of regs) r.overlay(x.name, { close: () => seen.push(x.name), closeOn: x.closeOn });
     // (named so no feature's overlay takes the name: a Files tile's fragment may register "files" itself)
     r.overlay("outside-test", { close: () => seen.push("outside-test"), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });
     r.closeOverlays("login");

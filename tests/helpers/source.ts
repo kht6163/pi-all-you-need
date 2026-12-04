@@ -238,11 +238,26 @@ export function overlayRegs(src: string): { name: string; close: string; closeOn
  * [{ name, close (source text) }].
  */
 export function overlayCloses(src: string, occasion: string): { name: string; close: string }[] {
-  const reg = loadLib().overlayRegistry(), regs = overlayRegs(src);
+  const reg = loadLib().overlayRegistry(), regs = [...overlayRegs(src), ...webOverlays()];
   for (const r of regs) reg.overlay(r.name, { close: () => {}, closeOn: r.closeOn });
   return reg.overlays(occasion).map((name: string) => ({ name, close: regs.find((r) => r.name === name)!.close }));
 }
-/** The names of the overlays `occasion` closes, in order. */
+/**
+ * (Stage 8.5g) The React layers' overlay registrations (web/features/<f>/index.ts, one line each: `overlay("name", close,
+ * { occasion: order, ... });`, web/core/bridge.ts overlay: the same vanilla registry) as overlayRegs gives app.js's.
+ */
+export function webOverlays(): { name: string; close: string; closeOn: Record<string, number>; line: string }[] {
+  const dir = join(ROOT, "web", "features"), out: { name: string; close: string; closeOn: Record<string, number>; line: string }[] = [];
+  for (const f of readdirSync(dir).sort()) {
+    let code = "";
+    try { code = readFileSync(join(dir, f, "index.ts"), "utf8"); } catch { continue; }
+    for (const m of code.matchAll(/^\s*overlay\("([\w-]+)", (.+?), \{ ((?:(?:\w+|"[\w:-]+"): \d+(?:, )?)+) \}\);/gm)) {
+      out.push({ name: m[1]!, close: m[2]!, line: m[0].trim(), closeOn: Object.fromEntries([...m[3]!.matchAll(/(\w+|"[\w:-]+"): (\d+)/g)].map((o) => [o[1]!.replace(/"/g, ""), Number(o[2])])) });
+    }
+  }
+  return out;
+}
+/** The names of the overlays `occasion` closes, in order (app.js's and, since Stage 8.5g, the React layers'). */
 export const overlayNames = (src: string, occasion: string) => overlayCloses(src, occasion).map((o) => o.name);
 
 /**
@@ -301,7 +316,21 @@ function openBraces(code: string): number {
  * (the handler's source text), order }]. tests/hooks.test.ts pins today's order; a feature's test checks its own entry.
  */
 export function menuEntries(src: string, hook: "sessionMenu" | "headMenu"): { act: string; fn: string; order: number }[] {
-  return hooks(src, hook).map((h) => ({ ...h, act: /menu\.sep\(\)/.test(h.fn) ? "-" : (/menu\.item\(\{ act: "([\w-]+)"/.exec(h.fn) ?? [, "?"])[1]! }));
+  const all = [...hooks(src, hook), ...webEntries(hook)].sort((a, b) => a.order - b.order);
+  return all.map((h) => ({ ...h, act: /menu\.sep\(\)/.test(h.fn) ? "-" : (/menu\.item\(\{ act: "([\w-]+)"/.exec(h.fn) ?? [, "?"])[1]! }));
+}
+/**
+ * (Stage 8.5g) A React feature's entries of `hook` (web/features/<f>/index.ts, one line each: `entry("hook", N, fn);`, the
+ * same registry and numbering as app.js's App.on lines, web/core/entries.ts): [{ fn, order }].
+ */
+export function webEntries(hook: string): { fn: string; order: number }[] {
+  const dir = join(ROOT, "web", "features"), out: { fn: string; order: number }[] = [];
+  for (const f of readdirSync(dir).sort()) {
+    let code = "";
+    try { code = readFileSync(join(dir, f, "index.ts"), "utf8"); } catch { continue; }
+    for (const m of code.matchAll(/^\s*entry\("(\w+)", (\d+), (.+)\);(?: \/\/.*)?$/gm)) if (m[1] === hook) out.push({ fn: m[3]!, order: Number(m[2]) });
+  }
+  return out;
 }
 /** The source text of the `hook` handler that adds the entry `act` (menuEntries); throws when there is none. */
 export function menuEntry(src: string, hook: "sessionMenu" | "headMenu", act: string): string {

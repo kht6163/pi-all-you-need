@@ -26,8 +26,8 @@ addEventListener("popstate", () => backStack.onPop());
 // - "relocalize" (): a language switch: every text built here is rebuilt in place
 // Stage 3.0o: the append-only lists are hooks too, each entry registered next to its feature:
 // - "launcher" (L): launcherItems, each time the launcher opens (or relocalizes): L.add(item), L.act(label, icon, run, more)
-// - "sessionMenu" (menu, s) / "headMenu" (menu, p): openMenu / openHeadMenu build the session's (a row's ⋯) and the
-//   project header's menu each time they open (fillMenu): menu.item({ act, icon, label | text, run, ... }), menu.sep()
+// - "sessionMenu" (menu, s) / "headMenu" (menu, p): the session's (a row's ⋯) and the project header's menu, collected
+//   each time they open (web/core/menus.ts, Stage 8.5g): menu.item({ act, icon, label | text, run, ... }), menu.sep()
 // - "submit" ({ value, full }): the composer's send, before the message path, through App.first: the first handler that
 //   returns a truthy value (a promise, or true) took the text and the rest, the message too, do not run (slash commands)
 // Stage 3.0p: the session's end:
@@ -1370,181 +1370,19 @@ $("project-menu").addEventListener("click", (e) => {
 $("sessions").addEventListener("scroll", () => { if (coarse.matches) followProjectMenu(); else closeProjectMenu(false); }, { passive: true });
 onViewportResize(() => closeProjectMenu(false), followProjectMenu);
 
-// A shared menu's entries (Stage 3.0o): openMenu / openHeadMenu rebuild #session-menu / #project-head-menu from their
-// hook each time they open; every feature registers its entry next to its own code, one line at column 0:
-// App.on("sessionMenu", (menu, s) => menu.item({ act, icon, label, run }), order) (headMenu: (menu, p)). An item is a
-// <button role="menuitem" data-act> with the icon and a <span>: `label` an i18n key (data-i18n: a language switch while
-// it shows relabels it), or `text` (worked out when it opens); cls ("danger"), labelClass, hidden (in the menu, not
-// shown: the arrow keys skip it); run(s, row) / run(p) after the menu closed; refocus: false when run places the focus
-// itself (the menu's opener gets it back otherwise). menu.sep() is a separator line. An act taken twice throws.
-function fillMenu(m, hook, arg) {
-  // (Stage 8.5b, D422) the entries as descriptions (lib collectEntries: the hook's handlers, vanilla and React's entry(),
-  // in one order; an act twice throws), then drawn here
-  const kids = [], runs = new Map();
-  for (const e of window.PiaynLib.collectEntries(App.emit, hook, arg)) {
-    if (e.sep) { const d = el("div", "menu-sep"); d.setAttribute("role", "separator"); kids.push(d); continue; }
-    const b = el("button");
-    b.type = "button";
-    b.setAttribute("role", "menuitem");
-    b.dataset.act = e.act;
-    if (e.hidden) b.hidden = true;
-    if (e.cls) b.className = e.cls;
-    const svg = icon(e.icon);
-    svg.removeAttribute("aria-hidden"); // (as the entries were written in index.html before)
-    const span = el("span", e.labelClass, e.label ? t(e.label) : e.text);
-    if (e.label) span.dataset.i18n = e.label;
-    b.append(svg, span);
-    kids.push(b);
-    runs.set(e.act, { run: e.run, refocus: e.refocus });
-  }
-  m.replaceChildren(...kids);
-  m.__runs = runs;
-}
-
-// One shared menu for every row. Arrow keys / Home / End move between its items; Esc or Tab closes it and returns focus
-// to the row's ⋯ button. It also closes on a pointer down outside it, a list scroll, the drawer closing and a resize
-// (Stage 7.1b, D378: on a touch screen a resize of the height alone - the keyboard - and a list scroll move it to its ⋯
-// instead, followMenus). Its state lives on the element (menu.__btn / __s), so closeMenu is safe before any other
-// script state exists.
-function menuItems() { return [...$("session-menu").querySelectorAll("button")].filter((b) => !b.hidden); }
-function closeMenu(refocus) {
-  closeHeadMenu(false); // the project header menu closes for every reason this one does
-  const m = $("session-menu");
-  if (m.hidden) return;
-  m.hidden = true;
-  backStack.close("session-menu");
-  const btn = m.__btn;
-  m.__btn = m.__s = m.__at = m.__atBtn = null;
-  removeEventListener("pointerdown", menuOutside, true);
-  if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
-}
-/**
- * Before the sidebar's rows are replaced (renderSessions): a session menu opened elsewhere (a subagent card's, the
- * parent line's, a list row's ⋯: rowless, Stage 3.3e) stays open while that ⋯ is still in the page (Stage 3.7n: a list
- * refresh landing just then closed it under the user's click). One a row's ⋯ opened stays too: the id returned here goes
- * to keepRowMenu once the new rows are in (Stage 4.1k: a refresh landing then - an SSE event, the session-tags switch
- * read after a page load - closed it the same way). Once its ⋯ is gone (its session closed or deleted: sessionClose
- * empties the parent line, a gone child's card goes) the refresh closes it, as before. The project header menu closes
- * either way. Returns the row menu's session id, or "".
- */
-function closeRowMenu() {
-  const m = $("session-menu");
-  if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) { closeHeadMenu(false); return ""; }
-  if (!m.hidden && m.__s && m.__btn && $("sessions").contains(m.__btn)) { closeHeadMenu(false); return String(m.__s.id); }
-  closeMenu(false);
-  return "";
-}
-/** After renderSessions (Stage 4.1k): the row menu of session `id` moves to its new row's ⋯ (the focus stays in it);
- *  no such row any more (deleted, filtered, a folded group): it closes. */
-function keepRowMenu(id) {
-  if (!id) return;
-  const m = $("session-menu");
-  if (m.hidden) return;
-  const row = [...$("sessions").querySelectorAll(".s-row")].find((r) => r.dataset.id === id), btn = row && row.querySelector(".s-more");
-  if (!btn) { closeMenu(false); return; }
-  if (m.__btn && m.__btn !== btn) m.__btn.setAttribute("aria-expanded", "false");
-  m.__btn = btn;
-  m.__s = knownSessions().find((s) => s.id === id) || m.__s;
-  btn.setAttribute("aria-expanded", "true");
-  placeMenu(m, btn);
-}
-function menuOutside(e) { const m = $("session-menu"); if (!m.contains(e.target) && e.target !== m.__btn && !(m.__btn && m.__btn.contains(e.target))) closeMenu(false); }
-App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 15, "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 } }); // (the project header menu with it)
-/**
- * The session menu `m` placed next to its ⋯ `btn`: position:fixed, kept inside the viewport (opens upwards when there is
- * no room below). Again when an entry shows or hides while it is open (Stage 3.7w: push's, once its switch is known).
- * Opened at a point (Stage 4.1f, D194: a row's right-click or long press, m.__at {x, y}): there, to the left of it when
- * there is no room right of it and above it when none below. offsetWidth / offsetHeight: the unscaled size (pi-pocket
- * ab336ff: a size read during an opening scale animation is a little short).
- */
-function placeMenu(m, btn) {
-  const at = m.__at, w = m.offsetWidth, h = m.offsetHeight;
-  if (!at) { placeUnder(m, btn.getBoundingClientRect(), "right", w, h); return; }
-  const r = btn.getBoundingClientRect();
-  m.__atBtn = { x: r.left, y: r.top }; // (Stage 7.1b: where its ⋯ was, so followMenus moves the point with it)
-  m.style.left = `${Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8))}px`;
-  m.style.top = `${Math.max(8, Math.min(at.y + h + 8 > innerHeight ? at.y - h : at.y, innerHeight - h - 8))}px`;
-}
-/** `at` {x, y} (Stage 4.1f): opened at that point (a row's right-click or long press), not under `btn` (the row's ⋯, still
- * its opener: Esc and Tab give it the focus back); never a toggle. */
-function openMenu(s, btn, at) {
-  const m = $("session-menu");
-  if (!at && !m.hidden && m.__btn === btn && !m.__at) { closeMenu(true); return; } // the same ⋯ again: toggle
-  closeMenu(false);
-  fillMenu(m, "sessionMenu", s); // (its entries are registered next to each feature)
-  m.__btn = btn; m.__s = s; m.__at = at || null;
-  m.hidden = false;
-  backStack.open("session-menu", () => closeMenu(false));
-  placeMenu(m, btn);
-  btn.setAttribute("aria-expanded", "true");
-  addEventListener("pointerdown", menuOutside, true);
-  menuItems()[0].focus();
-}
-// (menuKeys consumes Esc: it must not also close the drawer or count as an Esc-Esc stop press)
-$("session-menu").addEventListener("keydown", (e) => menuKeys(e, menuItems(), closeMenu));
-$("session-menu").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-act]"), m = $("session-menu");
-  if (!b || !m.__s) return;
-  const s = m.__s, row = m.__btn && m.__btn.closest(".s-row"), r = m.__runs && m.__runs.get(b.dataset.act);
-  closeMenu(!r || r.refocus); // (rename focuses its own input)
-  if (r) r.run(s, row);
-});
-// the context group and delete sit after a separator line each
-App.on("sessionMenu", (menu) => menu.sep(), 70);
-App.on("sessionMenu", (menu) => menu.sep(), 140);
-/**
- * (Stage 7.1b, D378) The session menu and the project header menu next to their ⋯ again (followOpener): on a touch
- * screen the keyboard moved, or the list scrolled. Opened at a point (a long press), the point moves as its ⋯ did.
- */
-function followMenus() {
-  const m = $("session-menu"), hm = $("project-head-menu");
-  if (!m.hidden) followOpener(m.__btn, () => {
-    if (m.__at && m.__atBtn) { const r = m.__btn.getBoundingClientRect(); m.__at = { x: m.__at.x + r.left - m.__atBtn.x, y: m.__at.y + r.top - m.__atBtn.y }; }
-    placeMenu(m, m.__btn);
-  }, () => closeMenu(false));
-  if (!hm.hidden) followOpener(hm.__btn, () => placeUnder(hm, hm.__btn.getBoundingClientRect(), "right"), () => closeHeadMenu(false));
-}
-$("sessions").addEventListener("scroll", () => { if (coarse.matches) followMenus(); else closeMenu(false); }, { passive: true });
-onViewportResize(() => closeMenu(false), followMenus);
-
-// One shared menu for the project headers of the Projects view (their ⋯): the project's default model (shown; opens
-// settings > projects with its model list), project settings, delete project. The same
-// keys and closing rules as the session menu (a hidden item skipped too); closeMenu closes it too (a list re-render,
-// scroll, resize, the drawer).
-function headMenuItems() { return [...$("project-head-menu").querySelectorAll("button")].filter((b) => !b.hidden); }
-function closeHeadMenu(refocus) {
-  const m = $("project-head-menu");
-  if (m.hidden) return;
-  m.hidden = true;
-  backStack.close("head-menu");
-  const btn = m.__btn;
-  m.__btn = m.__p = null;
-  removeEventListener("pointerdown", headMenuOutside, true);
-  if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
-}
-function headMenuOutside(e) { const m = $("project-head-menu"); if (!m.contains(e.target) && !(m.__btn && m.__btn.contains(e.target))) closeHeadMenu(false); }
-function openHeadMenu(p, btn) {
-  const m = $("project-head-menu");
-  if (!m.hidden && m.__btn === btn) { closeHeadMenu(true); return; } // the same ⋯ again: toggle
-  App.closeOverlays("open:overlay");
-  fillMenu(m, "headMenu", p); // (its entries are registered next to each feature)
-  m.__btn = btn; m.__p = p;
-  m.hidden = false;
-  backStack.open("head-menu", () => closeHeadMenu(false));
-  placeUnder(m, btn.getBoundingClientRect(), "right");
-  btn.setAttribute("aria-expanded", "true");
-  addEventListener("pointerdown", headMenuOutside, true);
-  headMenuItems()[0].focus();
-}
-$("project-head-menu").addEventListener("keydown", (e) => menuKeys(e, headMenuItems(), closeHeadMenu));
-$("project-head-menu").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-act]"), m = $("project-head-menu");
-  if (!b || !m.__p || b.getAttribute("aria-disabled") === "true") return;
-  const p = m.__p, r = m.__runs && m.__runs.get(b.dataset.act);
-  closeHeadMenu(true); // the ⋯ is the opener settings and the confirmation return the focus to
-  if (r) r.run(p);
-});
-App.on("headMenu", (menu) => menu.item({ act: "settings", icon: "settings", label: "project.openSettings", run: () => openSettings("projects") }), 20);
+// The session menu and the project header menu (Stage 3.0o; React since Stage 8.5g: web/features/menus, its store
+// web/core/menus.ts). Their entries come from the hooks "sessionMenu" (menu, s) and "headMenu" (menu, p): one line at
+// column 0 next to each feature, App.on or React's entry(): menu.item({ act, icon, label | text, cls, labelClass, hidden,
+// refocus, run }), menu.sep(). These adapters stay for app.js's callers (the list, the drawer) until they move.
+// (closeMenu runs while the scripts load, setDrawer(false), before app.d/bridge.js made PiaynBridge: nothing is open then)
+function menuCall(name, ...a) { return window.PiaynBridge ? bridgeCall(name, ...a) : undefined; }
+function openMenu(s, btn, at) { menuCall("menuOpen", "session", s, btn, at); }
+function openHeadMenu(p, btn) { menuCall("menuOpen", "head", p, btn); }
+function closeMenu(refocus) { menuCall("menuClose", refocus); } // (the project header menu too: one menu at a time)
+/** Before renderSessions replaces the rows: a row's menu stays (its id, for keepRowMenu), a card's stays, any other closes. */
+function closeRowMenu() { return menuCall("menuCloseRow") || ""; }
+/** After renderSessions (Stage 4.1k): the row menu of session `id` moves to its new row's ⋯ (none: it closes). */
+function keepRowMenu(id) { if (id) menuCall("menuKeepRow", id); }
 
 /**
  * Edit a title in an <input>: Enter or leaving the field saves, Esc cancels (never during IME composition). `done`
@@ -1595,93 +1433,7 @@ async function renameSession(id, t) {
     syncHeader();
   } catch (err) { notice(() => t("rename.failed", { error: requestErrorText(err.code, err.message, err.params) })); }
 }
-// Archiving says so in an info notice whose Undo brings the session back (Stage 2.5q, like pi-pocket's setArchived);
-// the notice goes after ARCHIVE_UNDO_MS unless another one replaced it. Unarchiving (and the undo itself) shows none.
-const ARCHIVE_UNDO_MS = 6000;
-let undoTimer = null;
-async function archive(s, archived, undo = true) {
-  try {
-    await api(`/api/sessions/${s.id}/archive`, { method: "POST", body: JSON.stringify({ archived }) });
-  } catch (err) { notice(() => t(archived ? "archive.failed" : "unarchive.failed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
-  // the archived list is refreshed below only while it is shown: keep the cache in step for the archived pill
-  archivedList = archived ? [{ ...s, archived: true }, ...archivedList.filter((x) => x.id !== s.id)] : archivedList.filter((x) => x.id !== s.id);
-  if (archived) patchProjLists(s.id); // the per-project lists hold active sessions only
-  await refreshSessions().catch(() => {}); // an archived current session stays open (the header shows the archived pill)
-  if (archived && undo) {
-    const action = { label: () => t("archive.undo"), run: () => archive(s, false, false) };
-    notice(() => t("archive.done", { title: sessionTitle(s.title) }), "info", action);
-    clearTimeout(undoTimer);
-    undoTimer = setTimeout(() => { if (noticeAction === action) notice(""); }, ARCHIVE_UNDO_MS);
-  }
-}
-App.on("sessionMenu", (menu, s) => menu.item({ act: "archive", icon: s.archived ? "archive-restore" : "archive", text: t(s.archived ? "menu.unarchive" : "menu.archive"), run: (s) => archive(s, !s.archived) }), 20);
-// Export: GET /api/sessions/:id/export (the whole transcript as Markdown, display-masked) saved as a file named after
-// the session (PiaynLib.exportFileName) through a blob link; fetched, so a failure shows as a notice instead of a page.
-async function exportSession(s) {
-  try {
-    const res = await fetch(`/api/sessions/${s.id}/export`, { credentials: "same-origin" });
-    if (res.status === 401) { showLogin(); return; }
-    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || res.statusText); }
-    const url = URL.createObjectURL(await res.blob());
-    const a = el("a");
-    a.href = url;
-    a.download = exportFileName(s.title, s.id);
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  } catch (err) { notice(() => t("export.failed", { error: err.message })); }
-}
-// the whole transcript as a Markdown file (Stage 2.2f)
-App.on("sessionMenu", (menu) => menu.item({ act: "export", icon: "download", label: "menu.export", run: (s) => exportSession(s) }), 40);
-App.on("launcher", (L) => { if (current) L.act(t("menu.export"), "download", () => { leaveSettings(); exportSession(currentRow()); }, { keywords: "markdown" }); }, 50);
 let deleting = null; // the session this tab is deleting: its own `gone` event shows no notice
-async function removeSession(s) {
-  // what features add to the text (Stage 3.4b, hook deleteConfirm): each a function () => [class, text], or nothing by 1.5 s
-  const more = [];
-  try { App.emit("deleteConfirm", s, (p) => { more.push(p); }); } catch {} // (a throwing handler: the lines added so far, the rest skipped)
-  const extra = more.length ? (await Promise.all(more.map((p) => Promise.race([Promise.resolve(p), new Promise((r) => setTimeout(() => r(null), 1500))]).catch(() => null)))).filter((f) => typeof f === "function") : [];
-  const ok = await confirmDanger({
-    title: () => t("delete.title"),
-    body: () => [["cf-warn", t(s.id === current && busy ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) })], ...extra.flatMap((f) => { try { const l = f(); return Array.isArray(l) ? [l] : []; } catch { return []; } })],
-    ok: () => t("menu.delete"),
-    cancel: () => t("ctx.cancel"),
-  });
-  if (!ok) return;
-  deleting = s.id;
-  try { await api(`/api/sessions/${s.id}/delete`, { method: "POST" }); } catch (err) { notice(() => t("delete.failed", { error: err.message })); return; } finally { deleting = null; }
-  forgetSession(s.id);
-  await refreshSessions().catch(() => {});
-}
-App.on("sessionMenu", (menu) => menu.item({ act: "delete", icon: "trash", label: "menu.delete", cls: "danger", run: (s) => removeSession(s) }), 150);
-/**
- * Remove the session's git worktree (DELETE /api/sessions/:id/worktree): after a confirmation (#confirm), since the folder goes
- * with any uncommitted changes in it; the branch stays. The server refuses while the session works (session_busy). The
- * answer's row replaces the session's in every list (no worktree any more); the transcript gets a note from the server.
- */
-async function removeWorktree(s) {
-  const branch = s.worktree && s.worktree.branch ? s.worktree.branch : "";
-  const ok = await confirmDanger({
-    title: () => t("worktree.removeTitle"),
-    body: () => [["cf-warn", t("worktree.removeConfirm", { title: sessionTitle(s.title), branch })]],
-    ok: () => t("worktree.removeYes"),
-    cancel: () => t("ctx.cancel"),
-  });
-  if (!ok) return;
-  let r;
-  try { r = await api(`/api/sessions/${s.id}/worktree`, { method: "DELETE" }); } catch (err) {
-    if (loggedOut(err)) return;
-    notice(() => t("worktree.removeFailed", { error: requestErrorText(err.code, err.message, err.params) }));
-    return;
-  }
-  delete sessionWorktrees[s.id];
-  if (r.session) {
-    LIST.patchRow(s.id, r.session); // (every list that holds it)
-  }
-  renderSessions();
-  notice(() => t("worktree.removed", { branch: r.branch || branch }), "info");
-}
-App.on("sessionMenu", (menu, s) => menu.item({ act: "worktree", icon: "git-branch", label: "menu.removeWorktree", hidden: !(s.worktree && s.worktree.branch), run: (s) => removeWorktree(s) }), 60); // only a session in its own git worktree (Stage 2.3b)
 /**
  * Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another).
  * render false: the caller re-renders the list once (a project delete forgets many sessions).

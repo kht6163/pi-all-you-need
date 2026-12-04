@@ -117,6 +117,8 @@ window.__piayn = Object.freeze({
   get launcherItems() { return launcherItems; },
   get ln() { return ln; },
   get openLauncher() { return openLauncher; },
+  // web/features/menus (React since Stage 8.5g): the open session or project header menu { kind, arg, button, at } or null
+  get menu() { const f = window.PiaynBridge.provided && window.PiaynBridge.provided.menuState; return f ? f() : null; },
   // web/features/peek (React since Stage 8.4a): PiaynBridge.provided.peek
   get peekOpen() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.peek; return p && p.open; },
   // web/features/pip (React since Stage 8.3a, D419): PiaynBridge.provided.pip (its store and the actions a step calls)

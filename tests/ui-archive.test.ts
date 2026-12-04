@@ -12,19 +12,7 @@ for (const l of LOCALES) require(`../public/i18n/${l}.js`);
 const DICT = (globalThis as any).PiaynLocales;
 
 describe("Stage 2.5q: archive undo", () => {
-  test("archive(): an info notice with an Undo action that unarchives without another notice; a timer clears only its own notice", () => {
-    const a = between(app, "async function archive(s, archived, undo = true)", "\n}\n");
-    expect(app).toContain("const ARCHIVE_UNDO_MS = 6000;");
-    expect(a).toContain("if (archived && undo) {");
-    expect(a).toContain('const action = { label: () => t("archive.undo"), run: () => archive(s, false, false) };');
-    expect(a).toContain('notice(() => t("archive.done", { title: sessionTitle(s.title) }), "info", action);');
-    expect(a).toContain("setTimeout(() => { if (noticeAction === action) notice(\"\"); }, ARCHIVE_UNDO_MS);");
-    // the notice comes after the request succeeded (a failure returns early with its own notice)
-    expect(a.indexOf("/archive`")).toBeLessThan(a.indexOf('t("archive.done"'));
-    expect(a.indexOf('"unarchive.failed"')).toBeLessThan(a.indexOf('t("archive.done"'));
-    // the menu still toggles with the default (undo shown when archiving)
-    expect(menuEntry(app, "sessionMenu", "archive")).toBe('(menu, s) => menu.item({ act: "archive", icon: s.archived ? "archive-restore" : "archive", text: t(s.archived ? "menu.unarchive" : "menu.archive"), run: (s) => archive(s, !s.archived) })'); // (Stage 3.0o)
-  });
+  // (Stage 8.5g) archive() and its Undo notice: web/features/menus/actions.ts, tests/web-menus.test.tsx
   test("the notice's action button runs the action after clearing the notice", () => {
     const n = between(app, "function notice(msg, kind, action)", "\n}\n");
     expect(n).toContain('b.onclick = () => { const run = noticeAction && noticeAction.run; notice(""); if (run) run(); };');
@@ -40,10 +28,7 @@ describe("Stage 2.5q: in-app confirmations", () => {
       expect([f, code.match(/(^|[^\w.$])(window\.)?(confirm|alert|prompt)\(/g)]).toEqual([f, null]);
     }
   });
-  test("delete, hidden model, provider logout and restart ask through confirmDanger before acting", () => {
-    const del = between(app, "async function removeSession", "async function removeWorktree");
-    expect(del).toContain('title: () => t("delete.title")');
-    expect(del.indexOf("await confirmDanger(")).toBeLessThan(del.indexOf("/delete`"));
+  test("hidden model, provider logout and restart ask through confirmDanger before acting (Stage 8.5g: delete, tests/web-menus.test.tsx)", () => {
     const pv = between(app, '$("pv-models").addEventListener("change", async', "\n});\n");
     expect(pv).toContain('title: () => t("pv.hiddenTitle")');
     expect(pv).toContain("plain: true");

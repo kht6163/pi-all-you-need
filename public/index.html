@@ -145,20 +145,15 @@
     <!-- the session list: web/features/sidebar (React since Stage 8.5d) -->
     <nav id="sessions" class="sessions" data-i18n-aria-label="sessions.label"></nav>
     <div id="project-menu" class="menu proj-menu" role="menu" data-i18n-aria-label="project.choose" hidden></div>
-    <!-- one shared menu for the project group headers of the Projects view (the header's ⋯ opens it); its entries:
-         App.on("headMenu", ...) registrations, built each time it opens (Stage 3.0o) -->
-    <div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>
+    <!-- (#project-head-menu, the project headers' ⋯ menu: drawn here by web/features/menus, Stage 8.5g) -->
     <div class="side-foot">
       <button id="settings-btn" class="icon-btn" type="button" aria-haspopup="dialog" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><svg class="i"><use href="#i-settings"/></svg></button>
       <button id="logout" class="icon-btn" data-i18n-aria-label="logout" data-i18n-title="logout"><svg class="i"><use href="#i-log-out"/></svg></button>
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
-  <!-- one shared per-row menu (the ⋯ button of a row opens it; app.js positions it next to that button). Its entries are
-       built each time it opens from App.on("sessionMenu", ...) registrations next to each feature (Stage 3.0o). Outside
-       the sidebar (Stage 3.3e): the ⋯ of a subagent's card, parent line or list row opens it too, and a closed phone
-       drawer (off-screen, inert) or a collapsed sidebar would hide it -->
-  <div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden></div>
+  <!-- (#session-menu, the rows' and cards' ⋯ menu: drawn in #app by web/features/menus, Stage 8.5g; outside the sidebar,
+       Stage 3.3e: a closed phone drawer or a collapsed sidebar would hide it) -->
   <!-- an answer's Fork button opens it (Stage 2.3e): the "Own git worktree" option and "Fork from here"; app.js fills it.
        A message's Resend and a note's Retry open it too (Stage 2.3f). Outside the sidebar (Stage 3.3o, as #session-menu
        in 3.3e): it opens from the main column, and a closed phone drawer (off-screen, inert) or a collapsed sidebar hid it -->

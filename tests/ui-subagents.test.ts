@@ -131,8 +131,8 @@ describe("the page", () => {
   test("the parent line's session menu stays inside #app; CSS and no inline style", () => {
     // (Stage 3.3e) the session menu those ⋯ open is not in the sidebar: a closed phone drawer is off-screen and inert, a
     // collapsed one display:none, and either hid it; it stays inside #app (a modal's #app.inert covers it)
-    const html = htmlSource(), menuAt = html.indexOf('<div id="session-menu" ');
-    expect([menuAt > html.indexOf("</aside>"), menuAt > html.indexOf('<div id="app" '), menuAt < html.indexOf('<main class="main">')]).toEqual([true, true, true]);
+    // (Stage 8.5g: drawn by web/features/menus in #app, not #sidebar: tests/web-menus.test.tsx)
+    expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('<Box kind="session" label="menu.label" target={app} />');
     expect(frag).not.toMatch(/style=|setProperty|innerHTML/);
     // its classes are its own: app.js's #log handler acts on .ans-copy / .tool-full
     expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);

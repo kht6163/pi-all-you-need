@@ -151,7 +151,7 @@ describe("UI wiring (source checks)", () => {
   const css = cssSource();
 
   test("index.html: the menu entry, the jump button in the composer area, the thinking setting", () => {
-    expect(menuEntry(app, "sessionMenu", "export")).toBe('(menu) => menu.item({ act: "export", icon: "download", label: "menu.export", run: (s) => exportSession(s) })'); // (Stage 3.0o)
+    // (Stage 8.5g: the menu entry and exportSession are web/features/menus', tests/web-menus.test.tsx)
     for (const s of ['<symbol id="i-download"', '<symbol id="i-arrow-down"']) expect(html).toContain(s);
     const wrap = html.slice(html.indexOf('<div class="composer-wrap">'));
     expect(wrap.slice(0, 600)).toContain('<button id="jump-latest" class="jump-latest" type="button"');
@@ -160,8 +160,6 @@ describe("UI wiring (source checks)", () => {
   });
 
   test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {
-    const ex = fnBody(app, "exportSession");
-    for (const s of ["/api/sessions/${s.id}/export", "URL.createObjectURL", "a.download = exportFileName(s.title, s.id)", "URL.revokeObjectURL", 't("export.failed"']) expect(ex).toContain(s);
     const ans = fnBody(app, "fillAnswer");
     for (const s of ['el("div", "md")', "fillMarkdown(body, item.text, current)", "n.__text = item.text", '"ans-copy"', 'if (item.live) { if (bar) bar.remove(); return; }']) expect(ans).toContain(s);
     expect(app).toContain('const ok = await copyText(a.closest(".msg-assistant").__text || "");');

@@ -11,6 +11,7 @@ import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen } from "../../core/lifecycle.ts";
+import { openMenu, setHidden } from "../../core/menus.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { PushSheet } from "./PushSheet.tsx";
 import { closePush, dlgLink, push, sw } from "./store.ts";
@@ -19,8 +20,6 @@ type Lent = {
   currentSession?: () => string;
   lastState?: () => { prWatchRefused?: unknown; subagentOf?: unknown } | null;
   command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void;
-  placeMenu?: (m: Element, btn: Element) => void;
-  menuItems?: () => HTMLElement[];
   extSwitches?: () => Promise<unknown>;
   extEventBody?: (ev: unknown) => any;
 };
@@ -39,22 +38,14 @@ export function openPush(remote = ""): void {
   void import("./dialog.ts").then((m) => m.openPush(sid, remote, takePushOn));
 }
 
-type MenuEl = HTMLElement & { __s?: { id?: string } | null; __btn?: HTMLElement | null };
 /**
  * (Stage 3.7w) The switch became known or changed while the session menu shows: its Push entry (built hidden when the
- * menu opened, before GET /api/extensions answered) shows or hides at once, the menu placed again; a focused entry that
- * hides hands the focus to the first one.
+ * menu opened, before GET /api/extensions answered) shows or hides at once (the menu host places it again and hands the
+ * focus of an entry that hid to the first one: web/core/menus.ts setHidden).
  */
 export function pushMenuFollow(): void {
-  const m = document.getElementById("session-menu") as MenuEl | null;
-  const b = !m || m.hidden || !m.__s ? null : m.querySelector<HTMLButtonElement>('button[data-act="push"]');
-  if (!m || !b) return;
-  const hide = !pushMenuShown(m.__s);
-  if (b.hidden === hide) return;
-  const had = document.activeElement === b;
-  b.hidden = hide;
-  if (m.__btn && m.__btn.isConnected) L().placeMenu?.(m, m.__btn);
-  if (had) L().menuItems?.()[0]?.focus();
+  const m = openMenu();
+  if (m && m.kind === "session") setHidden("push", !pushMenuShown(m.arg));
 }
 /** The switch as now known: the menu entry and the launcher follow; an open dialog that said "off" previews now (and the other way). */
 export function takePushOn(on: unknown): void {

@@ -127,10 +127,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(click.slice(0, 700).indexOf("return;")).toBeLessThan(click.slice(0, 700).indexOf("newSession(b.dataset.project)"));
     expect(app).toContain(`const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];`);
     expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
-    expect(menuEntry(app, "sessionMenu", "worktree")).toBe('(menu, s) => menu.item({ act: "worktree", icon: "git-branch", label: "menu.removeWorktree", hidden: !(s.worktree && s.worktree.branch), run: (s) => removeWorktree(s) })');
-    expect(fnBody(app, "menuItems")).toContain(".filter((b) => !b.hidden)");
-    const rm = fnBody(app, "removeWorktree");
-    for (const x of ["confirmDanger({", "`/api/sessions/${s.id}/worktree`, { method: \"DELETE\" }", "LIST.patchRow(s.id, r.session)", "renderSessions()", 't("worktree.removed"']) expect(rm).toContain(x);
+    // (Stage 8.5g: the menu item only with a worktree and removeWorktree are web/features/menus', tests/web-menus.test.tsx)
     const hdr = fnBody(app, "syncHeader");
     expect(hdr.indexOf("syncWorktreePill(entry, current ? lastState : null)")).toBeLessThan(hdr.indexOf("if (!current) return;")); // hidden with no session open
     expect(fnBody(app, "syncWorktreePill")).toContain("pill.hidden = !b;"); // (Stage 2.5b: the branch of every session, tests/branch.test.ts)

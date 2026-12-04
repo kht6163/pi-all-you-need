@@ -225,10 +225,7 @@ describe("app.js wiring", () => {
   test("every layer registers on open and comes off on close", () => {
     const pairs: [string, string, string][] = [
       ["setDrawer", 'if (open) backStack.open("drawer", () => setDrawer(false)); else backStack.close("drawer");', ""],
-      ["openMenu", 'backStack.open("session-menu", () => closeMenu(false));', ""],
-      ["closeMenu", 'backStack.close("session-menu");', ""],
-      ["openHeadMenu", 'backStack.open("head-menu", () => closeHeadMenu(false));', ""],
-      ["closeHeadMenu", 'backStack.close("head-menu");', ""],
+      // (Stage 8.5g: the session and head menus' layers "session-menu" / "head-menu", web/features/menus useLayer: tests/web-menus.test.tsx)
       ["closeProjectMenu", 'backStack.close("project-menu");', ""],
       ["openForkMenu", 'backStack.open("fork-menu", () => closeForkMenu(false));', ""],
       ["openResendMenu", 'backStack.open("fork-menu", () => closeForkMenu(false));', ""],
@@ -245,7 +242,7 @@ describe("app.js wiring", () => {
     ];
     for (const [name, code] of pairs) expect([name, fnBody(app, name).includes(code)]).toEqual([name, true]);
     // a close takes the layer off only when it was open (after the early return of an already closed one)
-    for (const [name, guard] of [["closeMenu", "if (m.hidden) return;"], ["closeModelMenu", "if (m.hidden) return;"], ["closeFind", "if (bar.hidden) return;"], ["closeConfirm", "if (!cf) return;"]]) {
+    for (const [name, guard] of [["closeModelMenu", "if (m.hidden) return;"], ["closeFind", "if (bar.hidden) return;"], ["closeConfirm", "if (!cf) return;"]]) {
       const f = fnBody(app, name);
       expect([name, f.indexOf(guard) < f.indexOf("backStack.close(")]).toEqual([name, true]);
     }
@@ -257,7 +254,7 @@ describe("app.js wiring", () => {
   test("settings stays a route: its entry carries the depth under it and takes over a layer entry just left", () => {
     const f = fnBody(app, "openSettings");
     expect(f).toContain('App.closeOverlays("open:settings");');
-    expect(missingFrom(overlayNames(app, "open:settings"), ["drawer", "session-menu", "model-menu"])).toEqual([]); // (Stage 3.0s)
+    expect(missingFrom(overlayNames(app, "open:settings"), ["drawer", "session-menu", "model-menu"])).toEqual([]); // (Stage 3.0s; 8.5g: "session-menu" is web/features/menus')
     expect(f).toContain("reuse = !!(st && st.piaynLayers > n) && backStack.idle();");
     // the session route is written once our own go(-n) has landed (not onto the layer entry being left)
     expect(fnBody(app, "syncHash")).toMatch(/backStack\.whenIdle\(\(\) => \{\n    const want = [^\n]*\n    if \(location\.hash !== want\) history\.replaceState\(history\.state, /);

@@ -55,13 +55,16 @@ window.PiaynBridge = (() => {
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },
     qrStrips: (list, o) => qrStrips(list, o), qrLetGo: () => qrLetGo(), qrGet: (sid) => qrGet(sid), qrSet: (sid, list) => qrSet(sid, list), qrGoing: () => qrGoing(),
     get favoritesState() { return favoritesState; }, get meDefault() { return meDefault; }, get meSeq() { return meSeq; },
-    onViewportResize: (fn) => onViewportResize(fn), uuid: () => uuid(),
+    onViewportResize: (fn, keyboard) => onViewportResize(fn, keyboard), uuid: () => uuid(),
     // (Stage 8.3d) the file viewer: Mermaid and math in a viewed Markdown file (its head's hook fileViewer: emit, above)
     renderRich: (root) => renderRich(root),
     // (Stage 8.3f, 8.3l) the Files tile and the design canvas: a person's open and close recorded for the session's panels (app.d/panels.js)
     pnlNote: (sid, k, v) => pnlNote(sid, k, v),
-    // (Stage 8.3g) push: the session menu's entry follows the switch (placed again; a hidden focused entry hands the focus on)
-    placeMenu: (m, btn) => placeMenu(m, btn), menuItems: () => menuItems(),
+    // (Stage 8.5g) the session and project header menus (web/features/menus): app.js's menu helpers (kept: the project
+    // chooser, the fork and model menus use them), the notice's action, a removed worktree's cache, the login form
+    menuKeys: (e, items, close) => menuKeys(e, items, close), placeUnder: (m, r, align, w, h) => placeUnder(m, r, align, w, h),
+    followOpener: (btn, place, close) => followOpener(btn, place, close), coarse: () => coarse.matches,
+    noticeAction: () => noticeAction, dropWorktree: (id) => { delete sessionWorktrees[id]; }, showLogin: () => showLogin(),
     // (Stage 8.3g) PR comment: a call waiting for a decision opens its tool group (unless the reader folded it)
     openToolGroup: (g) => { if (!g.classList.contains("open") && groupChoice.get(groupChoiceKey(g)) === undefined) showGroup(g, true); },
     // (Stage 8.4a) PiP's and the session preview's rows (web/ui/pip-rows.tsx): every answer's renderer; the preview's focus on open

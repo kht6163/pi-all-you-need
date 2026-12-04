@@ -326,12 +326,11 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(gone).not.toContain("showLogin");
     // (the rows: React since Stage 8.5d, web/features/sidebar, tests/web-sidebar.test.tsx)
     expect(fnBody(app, "renderSessions")).toMatch(/bridgeCall\("drawList"\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)
-    expect(app.slice(app.indexOf("async function removeSession"), app.indexOf("async function removeWorktree"))).toContain("await confirmDanger("); // Stage 2.5q: no window.confirm
-    expect(app).toContain("/delete`, { method: \"POST\" }");
+    // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
     expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
     const html = htmlSource();
     for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
-    for (const id of ["side-view", "session-menu", "title-btn", "title-input", "archived-pill"]) expect(html).toContain(`id="${id}"`);
+    for (const id of ["side-view", "title-btn", "title-input", "archived-pill"]) expect(html).toContain(`id="${id}"`);
     expect(html).toMatch(/<span id="title"><\/span>/); // filled by app.js (t("session.new") until a session has a title)
     expect(app).toContain('$("title").textContent = t("session.new")');
   });
@@ -360,7 +359,9 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(resize).toContain("if (innerWidth === w && innerHeight === h) return;");
     expect(resize).toContain("const kb = !!keyboard && innerWidth === w && coarse.matches;");
     expect(resize).toContain("if (kb) keyboard(); else fn();");
-    for (const [close, follow, box] of [["closeProjectMenu", "followProjectMenu", "sessions"], ["closeMenu", "followMenus", "sessions"], ["closeForkMenu", "followForkMenu", "log"]]) {
+    // (Stage 8.5g: the session and project header menus' own: web/features/menus/MenuHost.tsx listen, the same lent helpers)
+    expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (L().coarse?.()) follow(); else close(false); }, { passive: true });\n  L().onViewportResize?.(() => close(false), follow);');
+    for (const [close, follow, box] of [["closeProjectMenu", "followProjectMenu", "sessions"], ["closeForkMenu", "followForkMenu", "log"]]) {
       expect(app).toContain(`onViewportResize(() => ${close}(false), ${follow});`);
       expect(app).toContain(`$("${box}").addEventListener("scroll", () => { if (coarse.matches) ${follow}(); else ${close}(false); }, { passive: true });`);
     }

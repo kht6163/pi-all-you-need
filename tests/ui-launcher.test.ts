@@ -255,10 +255,10 @@ describe("Stage 2.5u: app.js wiring", () => {
     // sessions, projects and the actions
     // (Stage 3.0o: launcherItems emits "launcher"; every entry is an App.on("launcher", ...) line next to its feature)
     const items = hookFns(app, "launcher").map((f) => (/^\w+$/.test(f) ? fnBody(app, f) : f)).join("\n"); // (a named handler: its body)
-    for (const s of ['kind: "session"', 'kind: "project"', '"session.new"', '"project.newSession"', '"project.add"', '"find.open"', '"menu.export"', '"settings.appearance"', '"launcher.settings"', '"keys.title"', "showProject(p.id)"]) expect(items).toContain(s);
+    for (const s of ['kind: "session"', 'kind: "project"', '"session.new"', '"project.newSession"', '"project.add"', '"find.open"', '"settings.appearance"', '"launcher.settings"', '"keys.title"', "showProject(p.id)"]) expect(items).toContain(s);
     expect(items).toContain("backStack.whenIdle(() => { openSettings(\"general\");");
     // the open session's actions leave settings first (openFind does nothing under settings)
-    for (const s of ["{ leaveSettings(); openFind(); }", "{ leaveSettings(); exportSession(currentRow()); }", "{ leaveSettings(); editInstructions(current); }"]) expect(items).toContain(s);
+    for (const s of ["{ leaveSettings(); openFind(); }", "{ leaveSettings(); editInstructions(current); }"]) expect(items).toContain(s);
     // the login screen closes both; a language switch re-renders them
     expect(missingFrom(overlayNames(app, "login"), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
     expect(overlayRegs(app).filter((r) => r.name === "launcher" || r.name === "keys").map((r) => r.close)).toEqual(["() => closeLauncher()", "closeKeys"]);

@@ -72,7 +72,7 @@ describe("app.d/incoming.js", () => {
   test("registrations: the session menu's entry (after Scheduled messages), the launcher's, state, sessionForget, relocalize, the overlay", () => {
     expect(menuEntry(app, "sessionMenu", "incoming")).toBe('(menu) => menu.item({ act: "incoming", icon: "log-in", label: "inc.menu", run: (s) => openIncoming(s.id) })');
     const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(acts.indexOf("incoming")).toBe(acts.indexOf("goal") + 1); // (Stage 8.2k: Scheduled messages' entry, 110, is React's: tests/web-schedules.test.tsx)
+    expect(acts.indexOf("incoming")).toBe(acts.indexOf("schedules") + 1); // (Stage 8.2k: Scheduled messages' entry, 110, is React's: menuEntries reads it since Stage 8.5g)
     const frag = publicSource("app.d/incoming.js");
     const mine = (hook: string) => hooks(frag, hook).map((h) => h.order);
     expect([mine("state"), mine("sessionForget"), mine("relocalize"), mine("sessionMenu"), mine("launcher")]).toEqual([[203], [73], [243], [113], [103]]);

@@ -25,7 +25,6 @@ const page = {
   commands: new Map<string, (arg: unknown, sid: string) => unknown>(),
   layers: [] as string[],
   notices: [] as string[],
-  placed: 0,
   ext: [] as string[],
   current: "s1",
   last: null as any,
@@ -34,11 +33,6 @@ const page = {
 const app = document.createElement("div");
 app.id = "app";
 document.body.append(app);
-// the session menu as app.js builds it (its __s / __btn set by openMenu)
-const menu = document.createElement("div") as any;
-menu.id = "session-menu";
-for (const a of ["rename", "find", "push"]) { const b = document.createElement("button"); b.dataset.act = a; menu.append(b); }
-document.body.append(menu);
 const opener = document.createElement("button");
 opener.id = "opener";
 document.body.append(opener);
@@ -57,8 +51,6 @@ g.PiaynBridge = {
     lastState: () => page.last,
     notice: (m: () => string) => page.notices.push(m()),
     openExtension: (id: string) => page.ext.push(id),
-    placeMenu: () => { page.placed++; },
-    menuItems: () => [...menu.querySelectorAll("button")].filter((b: HTMLButtonElement) => !b.hidden),
     extSwitches: () => new Promise((resolve, reject) => page.switches.push({ resolve, reject })),
     extEventBody: (ev: any) => { try { return JSON.parse(ev.data); } catch { return null; } },
   },
@@ -67,6 +59,7 @@ afterAll(() => { delete g.PiaynBridge; });
 
 const P = await import("../web/features/push/index.ts");
 const S = await import("../web/features/push/store.ts");
+const M = await import("../web/core/menus.ts");
 await act(async () => { await import("../web/features/push/dialog.ts"); });
 const D = await import("../web/features/push/dialog.ts");
 
@@ -138,27 +131,26 @@ describe("Stage 8.3g: push (React)", () => {
     expect(publicSource("app.d/extensions.js")).toContain('bridgeCall("pushFromExtList", body);');
   });
 
-  test("Stage 3.7w: the open session menu's Push entry follows the switch (shown, hidden, the menu placed again, a focused entry's focus to the first); Settings > Extensions' own list sets it", () => {
-    const items = [...menu.querySelectorAll("button")] as HTMLButtonElement[];
-    const push = items[2]!;
-    push.hidden = true;
-    menu.hidden = false; menu.__s = { id: "s1" }; menu.__btn = opener;
-    S.sw.on = null; page.placed = 0;
+  test("Stage 3.7w: the open session menu's Push entry follows the switch (shown, hidden: web/core/menus.ts setHidden; the host places it and moves the focus, tests/web-menus.test.tsx); Settings > Extensions' own list sets it", () => {
+    const entries = ["rename", "find", "push"].map((a) => ({ act: a, icon: "x", hidden: a === "push", refocus: true, run: () => {} }));
+    const show = (id: string) => M.menuStore.setState({ menu: { kind: "session", arg: { id }, button: opener, at: null, entries, hidden: {}, n: 1 } });
+    const pushHidden = () => { const m = M.openMenu(); return !m || M.isHidden(m, entries[2]!); };
+    show("s1");
+    S.sw.on = null;
     P.takePushOn(true);
-    expect([push.hidden, page.placed]).toEqual([false, 1]);
-    push.focus();
+    expect(pushHidden()).toBe(false);
     P.takePushOn(false);
-    expect([push.hidden, document.activeElement === items[0], page.placed]).toEqual([true, true, 2]);
+    expect(pushHidden()).toBe(true);
     const seq = S.sw.seq;
     P.pushFromExtList({ extensions: [{ id: "push", on: true }] });
-    expect([push.hidden, S.sw.seq]).toEqual([false, seq + 1]);
+    expect([pushHidden(), S.sw.seq]).toEqual([false, seq + 1]);
     // another session's menu (a card's ⋯), a subagent's, a closed menu: no Push
-    menu.__s = { id: "s2" }; P.takePushOn(false); P.takePushOn(true);
-    expect(push.hidden).toBe(true);
-    menu.__s = { id: "s1" }; page.last = { subagentOf: "p" }; P.takePushOn(false); P.takePushOn(true);
-    expect(push.hidden).toBe(true);
-    page.last = null; menu.hidden = true; P.takePushOn(false); P.takePushOn(true);
-    expect(push.hidden).toBe(true);
+    show("s2"); P.takePushOn(false); P.takePushOn(true);
+    expect(pushHidden()).toBe(true);
+    show("s1"); page.last = { subagentOf: "p" }; P.takePushOn(false); P.takePushOn(true);
+    expect(pushHidden()).toBe(true);
+    page.last = null; M.menuStore.setState({ menu: null }); P.takePushOn(false); P.takePushOn(true);
+    expect(M.openMenu()).toBe(null);
     // the menu hook builds the entry hidden unless shown; the launcher only while on, not for a subagent
     const built: any[] = [];
     page.hooks.get("sessionMenu 68")![1]({ item: (o: any) => built.push(o) }, { id: "s1" });

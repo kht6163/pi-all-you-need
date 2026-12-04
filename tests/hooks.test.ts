@@ -171,36 +171,27 @@ describe("app.js registrations", () => {
     expect(fnBody(app, "launcherItems")).toContain('return window.PiaynLib.collectEntries(App.emit, "launcher");');
     // (each as a piece of its handler; the open session's ones only with a session open)
     const fns = hookFns(app, "launcher");
-    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")', 'if (current) L.act(t("menu.export")',
+    const want = ["launcherSessions", 't("session.new")', 'if (findShows()) L.act(t("find.open")',
       'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "for (const tab of SETTINGS_TABS)", 't("keys.title")', 'kind: "project"'];
     expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
   });
 
-  test("sessionMenu / headMenu (Stage 3.0o): the menus are built when they open (fillMenu); the entries in index.html's old order", () => {
-    expect(fnBody(app, "openMenu")).toContain('fillMenu(m, "sessionMenu", s);');
-    expect(fnBody(app, "openHeadMenu")).toContain('fillMenu(m, "headMenu", p);');
-    const html = htmlSource();
-    expect(html).toContain('<div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden></div>');
-    expect(html).toContain('<div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>');
+  test("sessionMenu / headMenu (Stage 3.0o): the entries in index.html's old order, app.js's App.on lines and React's entry() lines in one numbering (Stage 8.5g: the host is web/features/menus, tests/web-menus.test.tsx)", () => {
+    expect(fnBody(app, "openMenu")).toContain('menuCall("menuOpen", "session", s, btn, at);');
+    expect(fnBody(app, "openHeadMenu")).toContain('menuCall("menuOpen", "head", p, btn);');
     const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
     expect(missingFrom(acts, ["rename", "archive", "find", "export", "worktree", "-", "instructions", "plan", "goal", "compact", "reset", "-", "delete"])).toEqual([]); // (Stage 8.2k: "schedules" (110) is web/features/schedules' hook; 8.3e: "changes" (50) web/features/changes')
-    const items = acts.filter((a) => a !== "-");
+    const items = acts.filter((a) => a !== "-" && a !== "?"); // ("?": a React entry by a named function, web/features/sidebar's: its act in its own test)
     expect([items.at(-1), new Set(items).size]).toEqual(["delete", items.length]); // delete stays last; no act twice
     const head = menuEntries(app, "headMenu").map((e) => e.act);
-    expect(missingFrom(head, ["settings"])).toEqual([]); // (model 10 and delete 30: web/features/projects' entry lines since Stage 8.5k)
-    // (delete stays last: its entry is 30, the highest headMenu number; tests/web-projects.test.tsx)
-    // the click runs the opened entry's run after the menu closed; rename keeps the focus it places (refocus: false)
+    expect(missingFrom(head, ["model", "settings", "delete"])).toEqual([]);
+    expect(head.at(-1)).toBe("delete");
+    // rename keeps the focus it places (refocus: false); the click runs the entry after the menu closed (web-menus)
     // (Stage 3.3e: a menu opened from a card's ⋯ has no row, `rowless`: the header's title, or the sidebar row, else hidden)
     const rename = menuEntry(app, "sessionMenu", "rename");
     expect(rename).toStartWith('(menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", ');
     expect(rename).toContain("run: (x, row) => row ? renameInRow(x, row) : ");
     expect(rename).toEndWith(", refocus: false })");
-    const click = between(app, '$("session-menu").addEventListener("click"', "\n});\n");
-    expect(click).toContain("closeMenu(!r || r.refocus);");
-    expect(click.indexOf("closeMenu(")).toBeLessThan(click.indexOf("r.run(s, row)"));
-    const hclick = between(app, '$("project-head-menu").addEventListener("click"', "\n});\n");
-    expect(hclick.indexOf("closeHeadMenu(true);")).toBeLessThan(hclick.indexOf("r.run(p)"));
-    expect(fnBody(app, "fillMenu")).toContain("for (const e of window.PiaynLib.collectEntries(App.emit, hook, arg)) {"); // (Stage 8.5b: an act twice throws there, tests/web-entries.test.tsx)
   });
 
   test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {

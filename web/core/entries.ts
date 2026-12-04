@@ -3,7 +3,7 @@
 // host collects them when it opens (collect / useEntries) and draws the descriptions. Bridge period (8.5b-8.7): the
 // list is the vanilla hub's hookRegistry, so a fragment's App.on("sessionMenu", fn, 40) and a feature's
 // entry("sessionMenu", 56, fn) are one list with one numbering, and the visible order is the same whichever host draws
-// it (app.js fillMenu, launcher.js, or a React host from wave 8.5 S2). In 8.8 the list moves here (lib hookRegistry
+// it (launcher.js, web/features/menus' MenuHost since Stage 8.5g). In 8.8 the list moves here (lib hookRegistry
 // owned by this module); entry / collect stay.
 //   fn(b, arg): b.item({ act, icon, label | text, cls?, labelClass?, hidden?, refocus?, run }) / b.sep() for a menu,
 //   b.add(item) / b.act(label, icon, run, more?) for the launcher. An act twice in one menu throws.

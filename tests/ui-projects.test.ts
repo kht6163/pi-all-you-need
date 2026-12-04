@@ -204,7 +204,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     // rename / archive / delete keep the loaded per-project lists in step
     // (Stage 8.5a: LIST.patchRow / forget change every list that holds the row, tests/web-list.test.ts)
     expect(fnBody(app, "renameSession")).toContain("LIST.patchRow(id, session)");
-    expect(fnBody(app, "archive")).toContain("patchProjLists(s.id)");
+    expect(readFileSync(join(ROOT, "web", "features", "menus", "actions.ts"), "utf8")).toContain("pageList().patchProjLists(s.id)"); // (Stage 8.5g: archive)
     expect(hookFns(app, "sessionForget").join("\n")).toContain("LIST.forget(id)"); // forgetSession (Stage 3.0p)
   });
 
@@ -247,10 +247,9 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   const css = cssSource();
 
   test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
-    expect(html).toContain('<div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>');
-    // (its entries: App.on("headMenu", ...) lines, Stage 3.0o; their order is pinned in tests/hooks.test.ts; delete and
-    // the default model: web/features/projects' entry lines since Stage 8.5k, tests/web-projects.test.tsx)
-    expect(menuEntry(app, "headMenu", "settings")).toContain('label: "project.openSettings", run: () => openSettings("projects")');
+    // (Stage 8.5g: #project-head-menu is drawn by web/features/menus, tests/web-menus.test.tsx; its entries: App.on("headMenu", ...)
+    // lines and React entry(), Stage 3.0o; their order is pinned in tests/hooks.test.ts; delete and the default model:
+    // web/features/projects' entry lines since Stage 8.5k, tests/web-projects.test.tsx; settings: web/features/menus')
     expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
     const cf = html.slice(html.indexOf('<div id="confirm"'));
     expect(cf).toContain('role="alertdialog" aria-modal="true" aria-labelledby="cf-title" aria-describedby="cf-body"');
@@ -263,17 +262,10 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     const head = LIST_TSX; // (the header: React since Stage 8.5d, web/features/sidebar/List.tsx ProjectHead)
     expect(head).toContain('{known ? <button className="proj-btn proj-more" type="button" title={t("project.menuFor", { name })} aria-label={t("project.menuFor", { name })} aria-haspopup="menu"'); // no menu on a stand-in group
     expect(head).toContain('openMenu("head", known, { button: e.currentTarget })');
-    expect(fnBody(app, "closeMenu")).toContain("closeHeadMenu(false)");
-    const open = fnBody(app, "openHeadMenu");
-    expect(open).not.toContain("aria-disabled");
-    expect(open).not.toContain("defaultNote");
-    expect(open).toContain('btn.setAttribute("aria-expanded", "true")');
-    // (Stage 5.5t) the menus' keys are menuKeys: Esc and Tab close it with the focus back on the ⋯
-    expect(app).toContain('$("project-head-menu").addEventListener("keydown", (e) => menuKeys(e, headMenuItems(), closeHeadMenu));');
+    // (Stage 8.5g) the menu itself (toggles, Esc / Tab return the focus, aria-expanded, aria-disabled entries, run after
+    // closing; one menu at a time): web/features/menus, tests/web-menus.test.tsx
+    expect(fnBody(app, "openHeadMenu")).toContain('menuCall("menuOpen", "head", p, btn);');
     expect(fnBody(app, "menuKeys")).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); close\(true\); \}/);
-    const click = app.slice(app.indexOf('$("project-head-menu").addEventListener("click"'));
-    expect(click.slice(0, 600)).toContain('b.getAttribute("aria-disabled") === "true"');
-    expect(click.slice(0, 600)).toContain("if (r) r.run(p);");
   });
 
   test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {

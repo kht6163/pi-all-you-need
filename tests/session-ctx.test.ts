@@ -49,18 +49,8 @@ describe("unread by hand (lib.js)", () => {
 
 describe("the menu at a point (app.js; the row's part: web/features/sidebar/ctx.ts)", () => {
   const app = appSource();
-  test("placeMenu: a point is kept on screen by the unscaled size; openMenu(s, btn, at) never toggles; closeMenu forgets the point", () => {
-    const body = fnBody(app, "placeMenu");
-    expect(body).toContain("const at = m.__at, w = m.offsetWidth, h = m.offsetHeight;");
-    expect(body).toContain("m.style.left = `${Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8))}px`;");
-    expect(body).not.toContain("getBoundingClientRect().width");
-    expect(fnBody(app, "openMenu")).toContain("if (!at && !m.hidden && m.__btn === btn && !m.__at) { closeMenu(true); return; }");
-    expect(fnBody(app, "openMenu")).toContain("m.__at = at || null;");
-    expect(fnBody(app, "closeMenu")).toContain("m.__btn = m.__s = m.__at = m.__atBtn = null;");
-    // (Stage 7.1b, D378) placed again after a phone's keyboard moved the page: the point moves as its ⋯ did
-    expect(body).toContain("m.__atBtn = { x: r.left, y: r.top };");
-    expect(fnBody(app, "followMenus")).toContain("m.__at = { x: m.__at.x + r.left - m.__atBtn.x, y: m.__at.y + r.top - m.__atBtn.y };");
-  });
+  // (Stage 8.5g) the menu at a point (kept on screen by the unscaled size, never a toggle, the point moving with its ⋯
+  // after a phone's keyboard moved the page): web/features/menus/MenuHost.tsx place / follow, tests/web-menus.test.tsx
   // (Stage 8.5d) the row's handlers (right-click, a long press, the context-menu key) and the menu's entries (Mark
   // unread / read, Copy link, Copy folder path; a session opened loses its mark): web/features/sidebar/ctx.ts, drawn and
   // run in tests/web-sidebar.test.tsx

@@ -178,7 +178,7 @@ export default [
         await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
         await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the parent line's menu again");
         expect(await postFromPage(page, `/api/sessions/${same}/delete`, {})).toBe(200);
-        await page.until(`location.hash !== "#${same}" && document.getElementById("sa-parent").hidden && document.getElementById("session-menu").hidden && !document.getElementById("session-menu").__s && ${layers(0)}`, "the deleted child's menu closed");
+        await page.until(`location.hash !== "#${same}" && document.getElementById("sa-parent").hidden && document.getElementById("session-menu").hidden && !__piayn.menu && ${layers(0)}`, "the deleted child's menu closed");
         expect(page.errors).toEqual([]);
       } finally {
         // the owner's list empty again (the server's default): the later modules' spawns may pick no other model

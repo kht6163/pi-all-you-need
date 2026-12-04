@@ -287,9 +287,9 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(render).toContain("const menuKept = closeRowMenu(); // a row menu stays on its row's ⋯ (keepRowMenu)");
     expect(render).toMatch(/bridgeCall\("drawList"\);\n  keepRowMenu\(menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)
     expect(render).not.toContain("closeMenu(");
-    const rowMenu = app.slice(app.indexOf("function closeRowMenu()"), app.indexOf("function menuOutside"));
-    expect(rowMenu).toContain('if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) { closeHeadMenu(false); return ""; }'); // (a detached ⋯: its session went, the menu closes)
-    expect(rowMenu).toContain("if (!btn) { closeMenu(false); return; }"); // (keepRowMenu: no new row for it, it closes)
+    // (Stage 8.5g) closeRowMenu / keepRowMenu: web/core/menus.ts closeRow / keepRow (a detached ⋯ closes it, no new row
+    // closes it): tests/web-menus.test.tsx
+    expect(fnBody(app, "closeRowMenu")).toContain('return menuCall("menuCloseRow") || "";');
   });
   test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays correct (its time: tests/timing.serial.test.ts)", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t);

@@ -71,7 +71,7 @@ export default [
         await page.eval(`__piayn.refreshSessions()`);
         await page.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
         const entry = `document.querySelector('#session-menu [data-act="push"]')`;
-        const menuOpen = `!document.getElementById("session-menu").hidden && document.getElementById("session-menu").__btn === document.querySelector("#sessions .s-row.active .s-more")`;
+        const menuOpen = `!document.getElementById("session-menu").hidden && (__piayn.menu || {}).button === document.querySelector("#sessions .s-row.active .s-more")`;
         await page.until(`${menuOpen} && !!${entry} && ${entry}.hidden`, "the menu without Push (switch off)");
         expect(await postFromPage(page, "/api/extensions", { id: "push", on: true })).toBe(200);
         await page.until(`${menuOpen} && !${entry}.hidden && ${entry}.getClientRects().length > 0`, "Push shown in the open menu");

@@ -1,6 +1,7 @@
 // Web UI helpers of settings (providers / models tabs) and the composer's model picker (public/lib.js), under a tiny fake DOM; plus
 // wiring checks of app.js / index.html that a browser-less test can make (no network, no server).
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
@@ -433,7 +434,7 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     }
     // the other plain notice("") callers: the link's click, the archive undo's timer (only its own notice, Stage 2.5q)
     expect(fnBody(app, "notice")).toContain('const run = noticeAction && noticeAction.run; notice(""); if (run) run();');
-    expect(fnBody(app, "archive")).toContain('if (noticeAction === action) notice("");');
+    expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (L().noticeAction?.() === action) L().notice("");'); // (Stage 8.5g)
     expect(app).toContain("if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);"); // a language switch keeps the link
     expect(app).toContain("if (!flowActive()) afterProviderChange();");
   });

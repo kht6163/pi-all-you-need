@@ -54,6 +54,11 @@ const { list: slotList } = await import("../web/core/slots.ts");
 const { resetTree } = await import("../web/features/sidebar/tree.ts");
 const { resetPrio } = await import("../web/features/sidebar/priority.tsx");
 const { collect } = await import("../web/core/entries.ts");
+// (Stage 8.5g) menus.open is the React menus' store (web/core/menus.ts): an opening recorded as the vanilla openMenu /
+// openHeadMenu calls were (the menu itself: tests/web-menus.test.tsx)
+const M = await import("../web/core/menus.ts");
+let menuN = 0;
+M.menuStore.subscribe((st) => { const m = st.menu; if (!m || m.n === menuN) return; menuN = m.n; if (m.kind === "session") rec.menus.push([m.arg.id, m.button, m.at ?? undefined]); else rec.heads.push([m.arg.id, m.button]); });
 
 const L = () => pageStores().list, Sn = () => pageStores().session;
 function draw() { S.drawList(); }
@@ -71,6 +76,7 @@ beforeEach(() => {
   setApi(async (p: string) => { asked.push(p); if (p in answers) return answers[p]; throw new Error("HTTP 404"); });
   act(() => { L().setState({ ...listInitial(), projects: [{ id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true } as any] }); Sn().setState(sessionInitial()); search.value = ""; resetTree(); resetPrio(); });
   mem.clear(); localStorage.clear(); asked.length = 0; answers = {};
+  act(() => { M.close(); });
   Object.assign(rec, { opened: [], menus: [], heads: [], renamed: [], refreshed: 0, copied: [], notices: [], news: [], synced: 0 });
 });
 
