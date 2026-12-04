@@ -6,7 +6,7 @@ import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts
 import { useT } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { useNow } from "../../core/tick.ts";
+import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 
 const L = () => pageLib() as Record<string, any>;
@@ -22,7 +22,7 @@ async function limRetry(): Promise<void> {
   try {
     const r = (await api(`/api/sessions/${encodeURIComponent(id)}/limit`, { method: "POST", body: "{}" })) as any;
     const now = limUi.getState().lim;
-    if (stores().session.getState().sid === id && r && r.limit && now) limUi.setState({ lim: { ...r.limit, off: Number.isFinite(r.limit.now) ? Date.now() - r.limit.now : now.off } });
+    if (stores().session.getState().sid === id && r && r.limit && now) limUi.setState({ lim: { ...r.limit, off: Number.isFinite(r.limit.now) ? clockNow() - r.limit.now : now.off } });
   } catch (err) {
     const e = err as ApiError;
     if (!loggedOut(e)) V().notice?.(() => L().requestErrorText(e.code, e.message, e.params), "info");
@@ -61,7 +61,7 @@ export function LimitBox(): ReactNode {
 /** The open session's live state (state 62): its limit kept and placed; its own row's mark at once (as syncOwnRow for busy). */
 export function limState(state: any): void {
   const l = state && state.limit;
-  limUi.setState({ lim: l && typeof l === "object" && Number.isFinite(l.until) ? { ...l, off: Number.isFinite(l.now) ? Date.now() - l.now : 0 } : null });
+  limUi.setState({ lim: l && typeof l === "object" && Number.isFinite(l.until) ? { ...l, off: Number.isFinite(l.now) ? clockNow() - l.now : 0 } : null });
   const sid = stores().session.getState().sid;
   const on = !!limUi.getState().lim && !!(state && state.busy);
   let moved = false;
@@ -76,5 +76,5 @@ export function onLimitEvent(ev: { data: unknown }): void {
   if (!d || typeof d.id !== "string") return;
   const row = (pageList().knownSessions() as any[]).find((s) => s.id === d.id);
   const title = row ? L().sessionTitle(row.title) : `#${d.id}`;
-  V().notice?.(() => L().limitNotice(d, title, Date.now()), "info");
+  V().notice?.(() => L().limitNotice(d, title, clockNow()), "info");
 }

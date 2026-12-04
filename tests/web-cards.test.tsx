@@ -9,7 +9,7 @@
 //     the long wait's notice;
 //   - a session's MCP tool card (Stage 3.7i, D142): the server icon, the tool's name, the badge after it, text only.
 // The browser flows: tests/e2e.d/progress.ts, limits.ts, mcp.ts. Run: bun test tests/web-cards.test.tsx
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -44,6 +44,7 @@ const { progUi } = await import("../web/features/progress/store.ts");
 const { PlanBar, PlanChip } = await import("../web/features/plan/Plan.tsx");
 const { planUi, planGoal } = await import("../web/features/plan/store.ts");
 const { limUi } = await import("../web/features/limits/Line.tsx");
+const { setClock } = await import("../web/core/tick.ts");
 
 const calls: [string, string, any][] = [];
 let answer: (path: string, body: any) => unknown = () => ({});
@@ -275,6 +276,7 @@ describe("plan mode", () => {
 });
 
 describe("a limit's waiting line", () => {
+  afterEach(() => { act(() => { setClock(null); }); });
   test("in the working row: what it waits for, when it tries again, Retry now (POST /limit) and Stop; the row's mark; gone with the limit", async () => {
     pageStores().list.setState({ sessions: [{ id: "s1" }] as any, projLists: {}, archived: [] });
     act(() => { stores().session.setState({ sid: "s1" }); });
@@ -287,11 +289,14 @@ describe("a limit's waiting line", () => {
     document.body.append(col);
     // (Stage 8.6f) the working row is React (web/features/transcript/more.tsx): its slot "workingRow" holds the line
     const slotRoot = W.render(<slots.Slot name="workingRow" props={{}} />, { container: row });
+    // (Stage 8.8y2) one fixed clock for the line and for the words worked out here: the line reads the shared tick
+    // (refreshed each second) and this test read Date.now() later, so across a second's edge they said 2m 00s / 1m 59s
     const now = Date.now();
+    act(() => { setClock(() => now); });
     act(() => { App.emit("state", { busy: true, limit: { kind: "rate", provider: "openai", until: now + 120_000, now, nextTry: now + 60_000 } }); });
     const box = row.querySelector<HTMLElement>(":scope > .live-limit")!;
     expect([!!box, box.querySelector(".live-limit-what")!.getAttribute("role"), box.querySelectorAll("button").length, (pageStores().list.getState().sessions[0] as any).limited, rec.synced]).toEqual([true, "status", 2, true, 1]);
-    const v = g.PiaynLib.limitLine(limUi.getState().lim, Date.now(), limUi.getState().lim.off);
+    const v = g.PiaynLib.limitLine(limUi.getState().lim, now, limUi.getState().lim.off);
     expect([box.querySelector(".live-limit-what")!.textContent, box.querySelector(".live-limit-next")!.textContent]).toEqual([v.what, v.next]);
     const retry = box.querySelector<HTMLButtonElement>(".live-retry:not(.live-stop)")!;
     expect([retry.disabled, retry.title]).toEqual([v.retryIn > 0 || !!v.probing, v.retryIn > 0 ? T("limits.retryIn", { seconds: v.retryIn }) : T("limits.retryHint")]);
