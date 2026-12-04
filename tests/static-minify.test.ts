@@ -47,7 +47,7 @@ function topLevelNames(src: string): string[] {
 }
 
 describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", () => {
-  test("every script asset: \"use strict\" first, smaller (app.js by 30% or more), the same program and top-level names", async () => {
+  test("every script asset: \"use strict\" first, smaller, the same program and top-level names", async () => {
     const { out } = await servedScripts();
     for (const name of SCRIPTS) {
       const src = publicSource(name);
@@ -55,17 +55,13 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
       // the page's scripts are all strict as a whole (tests/fragments.test.ts: lib.d's too): the directive is back
       expect([name, got.startsWith('"use strict";')]).toEqual([name, true]);
       expect([name, got.length < src.length]).toEqual([name, true]);
-      if (name === "app.js") expect([name, got.length <= src.length * 0.7]).toEqual([name, true]);
       expect([name, reprinted(got) === reprinted(src)]).toEqual([name, true]);
       expect([name, (got.match(/\bexports\b/g) ?? []).length]).toEqual([name, 0]);
       expect([name, got.includes("// ----")]).toEqual([name, false]); // the sections' comments are gone
     }
-    // the names the page and the e2e steps call stay (app.js: hundreds of top-level functions, fewer as wave 8.x moves
-    // them to React — Stage 8.6d went under a thousand)
-    const names = topLevelNames(out.get("app.js")!.text);
-    expect(names).toEqual(topLevelNames(publicSource("app.js")));
-    expect(names.length).toBeGreaterThan(100); // (292 after Stage 8.7e; 204 after Stage 8.8i: /api/me, the send gate and the composer's names are web/core/page's; 8.8j: the lists' and the session's too)
-    expect(names).toContain("openSession");
+    // the names a classic script declares stay (app.js, the one with hundreds, went in Stage 8.8m: the page is
+    // web/core/page/app.ts, in lib.js; theme.js is the case now)
+    for (const name of SCRIPTS) expect([name, topLevelNames(out.get(name)!.text)]).toEqual([name, topLevelNames(publicSource(name))]);
   }, 30000);
 
   test("minifyScript: the program kept (an if (false) block, literals printed the printer's way); refused: a top-level this, a \"use strict\" out of the prologue, a syntax error", async () => {
@@ -87,15 +83,13 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
     const dir = join(tmp, "public");
     cpSync(join(ROOT, "public"), dir, { recursive: true });
     for (const d of Object.values(FRAGMENT_DIRS)) rmSync(join(dir, d), { recursive: true, force: true });
-    mkdirSync(join(dir, "app.d"));
-    const broken = "function broken( {\n";
-    writeFileSync(join(dir, "app.d", "x.js"), broken);
+    const broken = "// theme, broken\nfunction broken( {\n";
+    writeFileSync(join(dir, "theme.js"), broken); // (was app.d/x.js appended to app.js, gone in Stage 8.8m)
     const lines: string[] = [];
     const { out } = await servedScripts(dir, { log: (l) => lines.push(l) });
-    expect(out.get("app.js")!.text.endsWith(broken)).toBe(true); // the source, comments and all
-    expect(out.get("app.js")!.text).toContain("// piayn web UI");
+    expect(out.get("theme.js")!.text).toBe(broken); // the source, comments and all
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toStartWith("static: app.js served as written (not minified: ");
+    expect(lines[0]).toStartWith("static: theme.js served as written (not minified: ");
     expect(out.get("i18n/ko.js")!.text.startsWith('"use strict";')).toBe(true); // the others still are
     expect(MINIFY_MARK).toBe(`min1 ${Bun.version}\0`);
     const b = Buffer.from("x");

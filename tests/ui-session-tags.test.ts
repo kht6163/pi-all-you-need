@@ -112,7 +112,7 @@ describe("app.js seams (the page part: web/features/session-tags)", () => {
     expect(css).toContain(".s-line:has(> .s-tags){ flex-wrap:wrap;");
     expect(css).toContain(".tag-filter-btn{ min-width:44px; height:44px; }"); // (touch)
     // Settings > Extensions hands its list over (as spend / push)
-    expect(between(app, "extListTaken: (body) => {")).toContain('bridgeCall("tagsFromExtList", body);');
+    expect(between(app, "extListTaken: (body: unknown) => {")).toContain('bridgeCall("tagsFromExtList", body);');
   });
   test("the i18n section in four languages, translated", () => {
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("tags.") || k === "ext.session-tags.title" || k === "ext.session-tags.desc");

@@ -89,25 +89,21 @@ describe("Stage 8.1d: slots and pipelines", () => {
 });
 
 describe("Stage 8.1d: the bridge", () => {
-  test("install fills the vanilla shell (stores, mount, unmount, hook) and keeps its ready and legacy", async () => {
+  test("install makes window.PiaynBridge (a test's stand-in is filled in place, its legacy kept; Stage 8.8m: no ready)", async () => {
     const legacy = { api: async () => ({}) };
-    let resolved = false;
-    const shell = { ready: new Promise<void>(() => {}), resolve: () => { resolved = true; }, legacy };
+    const shell = { legacy };
     await withShell(shell, () => {
       const b = B.install();
       expect(b).toBe(shell as any);
       expect(b.legacy).toBe(legacy);
       expect(b.stores).toBe(S.stores());
-      expect([typeof b.mount, typeof b.unmount, typeof b.hook]).toEqual(["function", "function", "function"]);
-      b.resolve();
-      expect(resolved).toBe(true);
+      expect([typeof b.mount, typeof b.unmount, typeof b.hook, typeof b.islands, typeof b.provided]).toEqual(["function", "function", "function", "function", "object"]);
     });
-    // no shell (a page without app.d/bridge.js): a fresh one whose resolve settles ready
+    // no shell (the page since Stage 8.8m: app.d/bridge.js is gone): a fresh one, no ready, no legacy of its own
     const b = B.install();
     try {
-      b.resolve();
-      await b.ready;
-      expect(b.legacy).toEqual({});
+      expect(g.PiaynBridge).toBe(b);
+      expect(["ready" in b, "resolve" in b, "legacy" in b]).toEqual([false, false, false]);
     } finally { delete g.PiaynBridge; }
   });
 
@@ -150,9 +146,10 @@ describe("Stage 8.1d: the bridge", () => {
     expect(() => B.provide("e2e:inc", f)).toThrow("provided twice");
     const shell = B.install();
     expect((shell.provided as any)["e2e:inc"]).toBe(f);
-    const src = readFileSync(join(ROOT, "public/app.d/bridge.js"), "utf8");
-    const bridgeCall = new Function("window", `${src.slice(src.indexOf("function bridgeCall("), src.indexOf("\n}\n", src.indexOf("function bridgeCall(")) + 2)}\nreturn bridgeCall;`)({ PiaynBridge: shell });
+    const { bridgeCall } = await import("../web/core/page/me.ts"); // (Stage 8.8m: was app.d/bridge.js's)
+    g.PiaynBridge = shell;
     expect([bridgeCall("e2e:inc", 1), bridgeCall("none", 1)]).toEqual([2, undefined]);
+    delete g.PiaynBridge;
     B.resetBridge();
     expect(B.install().provided).toEqual({});
   });
@@ -170,41 +167,35 @@ describe("Stage 8.1d: the bridge", () => {
     } finally { g.fetch = realFetch; }
   });
 
-  test("public/app.d/bridge.js: the shell before the bundle, ready on DOMContentLoaded at the latest", async () => {
-    const shell0 = (w: any) => w.PiaynBridge;
-    const src = readFileSync(join(ROOT, "public", "app.d", "bridge.js"), "utf8");
+  test("(Stage 8.8m) legacy(): a test's stand-in first, else the page's lent object (web/core/page/lent.ts over the page object)", async () => {
+    const { pageLent } = await import("../web/core/page/lent.ts");
+    const { legacy } = await import("../web/core/globals.ts");
     const on: unknown[] = [];
-    const win: any = {}, listeners: Record<string, () => void> = {};
-    const doc = { addEventListener: (ev: string, f: () => void) => { listeners[ev] = f; } };
-    const api = () => {}, backStack = {}, App = { on: (...a: unknown[]) => on.push(a) };
-    const projects = [{ id: "p1" }], notice = () => {};
-    // (Stage 8.8i) the page's names it lends as they are (web/core/page/me.ts, composer.ts, commands.ts: made before it);
-    // (Stage 8.8j) the session lists' and the open session's (web/core/page/sessions.ts) too
-    const lent = ["openSettings", "afterProviderChange", "leaveSettings", "syncReady", "refreshSessionModel", "syncHash", "setBusyMode", "clearNotice", "stop", "thinkingArgs", "chipRef", "renderChip", "hideEscHint"];
-    const page = ["forgetSession", "renderSessions", "refreshSessions", "projectById", "setDeleting", "deletingNow", "projectOfSession", "knownSessions", "openSession", "sessionName", "sessionGone", "syncHeader", "renameSession", "branchPickable", "openInWorktree", "branchSwitched"];
-    const fake = page.map((n) => Object.assign(() => n, { n }));
-    const run = new Function("window", "document", "api", "backStack", "App", "projects", "notice", ...lent, ...page, `${src}\nreturn {};`);
-    run(win, doc, api, backStack, App, projects, notice, ...lent.map(() => () => {}), ...fake);
-    expect([shell0(win).legacy.openSessionAs, shell0(win).legacy.knownSessions]).toEqual([fake[page.indexOf("openSession")], fake[page.indexOf("knownSessions")]]);
-    const shell = win.PiaynBridge;
-    expect(shell.legacy.api).toBe(api);
-    expect(shell.legacy.backStack).toBe(backStack);
-    expect([shell.legacy.projects(), shell.legacy.notice]).toEqual([projects, notice]); // (Stage 8.2a)
-    shell.legacy.on("settingsTab", api, 18);
+    const api = () => {}, backStack = {}, App = { on: (...a: unknown[]) => on.push(a), onSse() {}, overlay() {}, command() {} };
+    const page: any = { App, hub: {}, $: () => null, api, backStack, projects: [{ id: "p1" }], notice: () => {}, openSession: () => "o", knownSessions: () => [], busy: true, current: "7" };
+    const lent = pageLent(page) as any;
+    expect([lent.api, lent.backStack, lent.projects(), lent.notice, lent.openSessionAs, lent.knownSessions]).toEqual([api, backStack, page.projects, page.notice, page.openSession, page.knownSessions]);
+    lent.on("settingsTab", api, 18);
     expect(on).toEqual([["settingsTab", api, 18]]);
-    let done = false;
-    void shell.ready.then(() => { done = true; });
-    listeners.DOMContentLoaded!();
-    await shell.ready;
-    expect(done).toBe(true);
-    // (/api/me's write to the bundle's me store: web/core/page/me.ts applyMe since Stage 8.8i, tests/web-page-me.test.ts)
-    // (Stage 8.7g, D426) the settings dialog writes the ui store itself (web/features/settings/frame.ts): no bridgeTab / bridgePage
-    expect([src.includes("function bridgeTab("), src.includes("function bridgePage(")]).toEqual([false, false]);
+    expect([lent.sessionBusy(), lent.currentSession()]).toEqual([true, "7"]);
+    page.busy = false; page.current = null; // (read when called: the page object's accessors)
+    expect([lent.sessionBusy(), lent.currentSession()]).toEqual([false, ""]);
+    g.__piaynPage = { lent };
+    try {
+      expect(legacy()).toBe(lent);
+      const stand = { api: async () => 1 };
+      expect(await withShell({ legacy: stand }, () => legacy())).toBe(stand);
+    } finally { delete g.__piaynPage; }
+    expect(legacy()).toEqual({});
   });
 
-  test("app.js: boot waits for ready; applyMe writes the me store (the settings dialog its ui store: tests/web-settings.test.tsx)", () => {
-    const app = appSource();
-    expect(app).toContain("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);");
+  test("boot (web/core/boot.ts, Stage 8.8m) waits for the dictionary, not the bridge; applyMe writes the me store (the settings dialog its ui store: tests/web-settings.test.tsx)", () => {
+    const app = appSource(), boot = readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");
+    expect(boot).toContain("await P.I18N.ready();");
+    expect(boot).not.toContain("PiaynBridge.ready");
+    // the page first, the features, then the bridge, window.__piayn and the boot
+    const at = (s: string) => boot.indexOf(s);
+    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("install();\ninstallTestWindow();\nboot();")]).toEqual([true, true]);
     // (Stage 8.8i, D429: applyMe is web/core/page/me.ts's; the same write as bridgeMe, to the bundle's stores once made)
     expect(between(pageSource(), "function applyMe(")).toContain("{ const st = g().PiaynBridge && g().PiaynBridge.stores; if (st && st.me) st.me.setState({ me }); }");
     expect(app).not.toContain("bridgeTab(");

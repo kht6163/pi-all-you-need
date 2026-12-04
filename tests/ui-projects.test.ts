@@ -264,7 +264,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(head).toContain('openMenu("head", known, { button: e.currentTarget })');
     // (Stage 8.5g) the menu itself (toggles, Esc / Tab return the focus, aria-expanded, aria-disabled entries, run after
     // closing; one menu at a time): web/features/menus, tests/web-menus.test.tsx
-    expect(fnBody(app, "openHeadMenu")).toContain('menuCall("menuOpen", "head", p, btn);');
+    expect(fnBody(app, "openHeadMenu")).toContain('bridgeCall("menuOpen", "head", p, btn);');
     expect(fnBody(readFileSync(join(ROOT, "web/ui/menu-keys.ts"), "utf8"), "menuKeys")).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); close\(true\); \}/);
   });
 

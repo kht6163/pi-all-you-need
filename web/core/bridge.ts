@@ -1,12 +1,13 @@
-// The bridge between the vanilla app and the React parts while both live (Stage 8.1d, D415; design 8.0 §4.3; gone
-// in 8.8). public/app.d/bridge.js makes window.PiaynBridge before this bundle runs ({ ready, resolve, legacy }); boot
-// fills it with install() and resolves `ready` once every feature is registered, and app.js's boot waits for it.
-//   vanilla -> React: PiaynBridge.stores.me / .ui setState (applyMe, selectTab), PiaynBridge.mount(el, name, props)
-//   React -> vanilla: legacy() (app.js's api, backStack, App.on), PiaynBridge.hook(name, order, fn)
+// The bridge between the page (web/core/page, lib.js) and the React parts (Stage 8.1d, D415; design 8.0 §4.3). Since
+// Stage 8.8m (D429) web/core/boot.ts makes window.PiaynBridge with install() once every feature registered ({ islands,
+// provided, stores, mount, ... }; no ready: the boot is the bundle's own), and the page lends its names through
+// legacy() (web/core/page/lent.ts; a test's stand-in first).
+//   page -> React: PiaynBridge.stores.me / .ui setState (applyMe, selectTab), PiaynBridge.mount(el, name, props), provided
+//   React -> page: legacy() (the page's api, backStack, App.on), hook / sse / overlay (the page head's registries)
 import { createElement, type ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { bridgeShell, legacy, type BridgeShell } from "./globals.ts";
+import { legacy, type BridgeShell } from "./globals.ts";
 import { headMade } from "./page-head.ts";
 import { stores, type Stores } from "./store.ts";
 
@@ -110,7 +111,7 @@ export function overlay(name: string, close: () => void, closeOn: Record<string,
 const provided: Record<string, unknown> = {};
 /**
  * (Stage 8.2d) What a React feature lends the vanilla app (and window.__piayn): PiaynBridge.provided[name]. The
- * vanilla side calls it through app.d/bridge.js bridgeCall(name, ...args) (missing: nothing happens).
+ * page calls it through web/core/page/me.ts bridgeCall(name, ...args) (missing: nothing happens); window.__piayn reads it.
  */
 export function provide(name: string, value: unknown): void {
   if (name in provided) throw new Error(`${name} provided twice`);
@@ -127,15 +128,10 @@ export type Bridge = BridgeShell & {
   islands: () => string[];
 };
 
-/** Fills window.PiaynBridge (made by app.d/bridge.js; a page without it gets a fresh one). */
+/** Makes window.PiaynBridge (a test's stand-in is filled in place): e2e reads its islands() and provided. */
 export function install(): Bridge {
   const g = globalThis as unknown as { PiaynBridge?: BridgeShell };
-  let shell = bridgeShell();
-  if (!shell) {
-    let resolve = () => {};
-    const ready = new Promise<void>((r) => { resolve = r; });
-    shell = g.PiaynBridge = { ready, resolve, legacy: {} };
-  }
+  const shell = (g.PiaynBridge ??= {});
   return Object.assign(shell, { stores: stores(), mount, unmount, hook, sse, provided, islands: () => [...islands.keys()].sort() });
 }
 

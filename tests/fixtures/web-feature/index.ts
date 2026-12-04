@@ -13,7 +13,7 @@ import { onClose, onForget } from "../../../web/core/lifecycle.ts";
 // (its e2e.css is the folder's stylesheet: src/web-build.ts cssFiles takes an extra folder's *.css, last; never imported)
 
 const w = window as any;
-/** The e2e's window into the page (public/app.d/x-piayn-window.js), read when a handler runs. */
+/** The e2e's window into the page (web/core/test-window.ts), read when a handler runs. */
 const piayn = () => w.__piayn as { current: string | null; events: EventSource | null; listEvents: EventSource | null };
 
 // Every fetch the page made, in the order they started. This module runs after app.js's boot asked /api/me (a module

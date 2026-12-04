@@ -636,7 +636,7 @@ describe("registrations and app.js", () => {
   const app = appSource();
   test("hooks: shown after the empty view (sessionOpen 157), stored after the state (197), a deleted session (sessionForget 77); the hub's resume (Stage 8.6b: was the hook sessionStream 156)", () => {
     expect(app).toContain('App.on("sessionOpen", (id) => DC.show(id), 157);');
-    expect(app).toContain('App.on("sessionOpen", () => { stick = true; setView(true); }, 150);');
+    expect(app).toContain('App.on("sessionOpen", () => { P.stick = true; setView(true); }, 150);');
     expect(app).toContain('App.on("state", (state) => DC.saw(state), 197);');
     expect(app).toContain('App.on("sessionForget", (id) => DC.forget(id), 77);');
     expect(app).toContain('App.on("sessionClose", () => DC.closed(), 187);');
@@ -649,7 +649,7 @@ describe("registrations and app.js", () => {
   });
   test("render(state, cached): a cached view reconciles the log and returns before the state hook", () => {
     // (Stage 8.8j: app.js's render is the binding a test double replaces; its body is web/core/page/sessions.ts drawState)
-    expect(fnBody(app, "render")).toBe("function render(state, cached) { drawState(state, cached);");
+    expect(app).toContain("let render = (state: any, cached?: boolean): void => { drawState(state, cached); };"); // (web/core/page/app.ts, Stage 8.8m)
     const r = fnBody(sessionsSource(), "drawState");
     expect(r.indexOf("if (cached) return;")).toBeGreaterThan(r.indexOf('call("transcriptDraw", take)'));
     expect(r.indexOf("if (cached) return;")).toBeLessThan(r.indexOf('App.emit("state", state);'));

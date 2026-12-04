@@ -220,7 +220,7 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
     const me = pageSource();
     expect(me).toContain("s.providerReady = blockState() === \"ok\";");
     expect(me).toContain('    if (cur && info && info.sid === cur) return info.state || "ok";\n    const p = s.mePinned ? null : env.projectById(cur ? env.currentProjectId() : env.newTarget());\n    return projectModelRef(p) ? p.defaultModelState || "ok" : s.meState;');
-    expect(app).toContain('const tab = settingsRoute(h) || (!anyConfigured ? "providers" : null);');
+    expect(app).toContain('const tab = L.settingsRoute(h) || (!P.anyConfigured ? "providers" : null);'); // (web/core/boot.ts, Stage 8.8m)
     expect(me).toContain("/api/sessions/${sid}/model");
   });
   test("app.js: focus and per-session state survive rebuilds (model menu, sign-in card, empty state, images)", () => {

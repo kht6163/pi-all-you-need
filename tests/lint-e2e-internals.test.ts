@@ -3,14 +3,13 @@
 // template's substitutions standing in as same-length names) never
 //  - puts a field's value by assigning `.value` (React's controlled input does not see it: setValue / setValueAt in
 //    tests/helpers/e2e.ts), nor
-//  - names one of the app's own top-level names (public/app.js and app.d, a classic script's shared scope: gone once the
-//    frontend is a bundle) other than through window.__piayn (public/app.d/x-piayn-window.js), the steps' one window.
+//  - names one of the page's own names (web/core/page/app.ts's page object; was public/app.js and app.d, a classic
+//    script's shared scope, until Stage 8.8m) other than through window.__piayn (web/core/test-window.ts), the steps' one window.
 // tests/e2e.test.ts is kept as it is and not read; the test feature tests/fixtures/web-feature is app code, not steps.
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { appSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 /** The files whose strings run in the page: the e2e modules and their helper. */
@@ -63,16 +62,26 @@ function topNames(src: string): string[] {
   }
   return out;
 }
-const WINDOW = "public/app.d/x-piayn-window.js";
-const appFiles = () => {
-  try { return ["public/app.js", ...readdirSync(join(ROOT, "public/app.d")).filter((f) => f.endsWith(".js")).map((f) => `public/app.d/${f}`)]; } catch { return []; }
-};
+const WINDOW = "web/core/test-window.ts";
 /** window.__piayn's keys (its getters). */
 const KEYS = [...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\)/gm)].map((m) => m[1]!);
-/** (Stage 8.2d) The keys a React feature lends (their getter reads PiaynBridge.provided): not app declarations. */
-const PROVIDED = new Set([...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\).*(PiaynBridge\.provided|return hub\.|return DC\.)/gm)].map((m) => m[1]!)); // (Stage 8.5c: the SSE hub's streams too; 8.6b: the device cache's, web/core/device-cache.ts)
-/** The names a step must not use bare: the app's top-level names (while it is a classic script) and __piayn's keys. */
-const NAMES = new Set([...appFiles().flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...KEYS]);
+/** (Stage 8.2d) The keys a React feature lends (their getter reads PiaynBridge.provided: pv()), and the hub's, the device cache's and the list's own objects: not the page's names. */
+const PROVIDED = new Set([...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\).*(pv\(\)|return P\(\)\.(?:hub|DC|LIST)\.|P\(\)\.(?:DC|LIST)\.)/gm)].map((m) => m[1]!));
+/**
+ * (Stage 8.8m, D429) The page object's names (web/core/page/app.ts): STORE_VARS, the names object, its own accessors
+ * (render, creating) and /api/me's values (web/core/page/me.ts ME_VARS on it).
+ */
+function pageNames(): string[] {
+  const src = readFileSync(join(ROOT, "web/core/page/app.ts"), "utf8");
+  const store = [...(/^export const STORE_VARS[^{]*\{\n([\s\S]*?)\n\};$/m.exec(src)?.[1] ?? "").matchAll(/^  (\w+): \[/gm)].map((m) => m[1]!);
+  const names = (/\n  const names: Record<string, unknown> = \{\n([\s\S]*?)\n  \};/.exec(src)?.[1] ?? "").split(",").map((x) => x.trim().split(":")[0]!.trim()).filter((x) => /^[A-Za-z_$][\w$]*$/.test(x));
+  const own = [...src.matchAll(/Object\.defineProperty\(P, "(\w+)"/g)].map((m) => m[1]!);
+  const me = [...(/for \(const k of \[([^\]]*)\]\) \{\n    Object\.defineProperty\(P, k/.exec(src)?.[1] ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1]!);
+  return [...store, ...names, ...own, ...me];
+}
+const PAGE = pageNames();
+/** The names a step must not use bare: the page's names and __piayn's keys. */
+const NAMES = new Set([...PAGE, ...KEYS]);
 
 /**
  * The app names `code` uses as free references, when it parses as JS (a fragment that does not parse is not read).
@@ -143,13 +152,10 @@ describe("e2e page code (D416)", () => {
     expect(KEYS.length).toBeGreaterThan(20);
     expect(KEYS.filter((k) => !used.has(k))).toEqual([]);
     expect([...used].filter((k) => !KEYS.includes(k))).toEqual([]);
-    // (Stage 8.5a, D421) app.js STORE_VARS: window accessors over the stores, declared there by name, not by let
-    const storeVars = [...(/^const STORE_VARS = \{\n([\s\S]*?)\n\};$/m.exec(appSource())?.[1] ?? "").matchAll(/^  (\w+): \[/gm)].map((m) => m[1]!);
-    // (Stage 8.8i, D429) web/core/page/me.ts ME_VARS: /api/me's values, window accessors declared there by name
-    const meVars = [...(/^export const ME_VARS = \[([^\]]*)\]/m.exec(readFileSync(join(ROOT, "web/core/page/me.ts"), "utf8"))?.[1] ?? "").matchAll(/"(\w+)"/g)].map((m) => m[1]!);
-    expect(meVars).toContain("lastMe");
-    const declared = new Set([...appFiles().filter((f) => f !== WINDOW).flatMap((f) => topNames(readFileSync(join(ROOT, f), "utf8"))), ...storeVars, ...meVars]);
-    if (declared.size) expect(KEYS.filter((k) => !declared.has(k) && !PROVIDED.has(k))).toEqual([]);
+    // (Stage 8.8m, D429) each key not lent by a feature reads the page object's name of the same name
+    expect(PAGE.length).toBeGreaterThan(100);
+    for (const n of ["current", "lastMe", "render", "sessionInfo", "openSession", "App"]) expect([n, PAGE.includes(n)]).toEqual([n, true]);
+    expect(KEYS.filter((k) => !PROVIDED.has(k) && !PAGE.includes(k))).toEqual([]);
   });
 
   test("the checks see what they look for (known strings)", () => {

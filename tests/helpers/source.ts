@@ -68,7 +68,22 @@ export function withLocale<T>(loc: string, f: () => T): T {
     return r;
   } finally { I18N.setLocale(prev, { persist: false }); }
 }
-export const appSource = () => publicSource("app.js");
+/**
+ * (Stage 8.8m, D429) What was app.js with its app.d fragments, for the source checks: a shim over the page's TypeScript —
+ * the page itself (web/core/page/app.ts), what it lends (lent.ts), the head (web/core/page-head.ts: the hub, the hook
+ * list), the other page modules (web/core/page/*.ts) the boot (web/core/boot.ts) and window.__piayn (web/core/test-window.ts), one text. Wave 8.9
+ * (R2b) turns its readers into runtime checks.
+ */
+export const appSource = () => {
+  let s = cache.get("@app");
+  if (s === undefined) {
+    const page = readdirSync(join(ROOT, "web/core/page")).filter((f) => f.endsWith(".ts") && !["app.ts", "lent.ts"].includes(f)).sort().map((f) => `web/core/page/${f}`);
+    cache.set("@app", (s = ["web/core/page/app.ts", "web/core/page/lent.ts", "web/core/page-head.ts", ...page, "web/core/boot.ts", "web/core/test-window.ts"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n")));
+  }
+  return s;
+};
+/** (Stage 8.8m, D429) What the page lends the React parts by name (was public/app.d/bridge.js): web/core/page/lent.ts. */
+export const lentSource = () => readFileSync(join(ROOT, "web/core/page/lent.ts"), "utf8");
 /** (Stage 8.8e, D429) The page's head, app.js's first names (the hook list, the hub, the back stack, api): web/core/page-head.ts. */
 export const headSource = () => readFileSync(join(ROOT, "web/core/page-head.ts"), "utf8");
 /** (Stage 8.8i, D429) app.js's /api/me, send gate, model chip, composer and model commands: web/core/page/{me,composer,commands}.ts, one text. */
@@ -189,7 +204,7 @@ export function between(src: string, start: string, end = "\n}\n"): string {
  * line at column 0 to be read here (the hub's whole list, these and React's, at runtime: tests/helpers/web-registries.ts,
  * Stage 8.8k).
  */
-export const HOOK_LINE = /^App\.on\("(\w+)", (.+?), (\d+)\);(?: \/\/.*)?$/gm;
+export const HOOK_LINE = /^(?:  )?App\.on\("(\w+)", (.+?), (\d+)\);(?: \/\/.*)?$/gm;
 export function hooks(src: string, hook: string): { fn: string; order: number }[] {
   const out = [...src.matchAll(HOOK_LINE)].filter((m) => m[1] === hook).map((m) => ({ fn: m[2], order: Number(m[3]) }));
   return out.sort((a, b) => a.order - b.order);
@@ -203,7 +218,7 @@ export const hookFns = (src: string, hook: string) => hooks(src, hook).map((h) =
  * served text (Stage 3.0r server-sent events), in source order: [{ event, fn (its source text), stream, order, line }].
  * One line at column 0 each, every option written out (tests/ui-sse.test.ts checks that every App.onSse( is one).
  */
-export const SSE_LINE = /^App\.onSse\("([\w-]+)", (.+?), \{ stream: "(session|list|both)", order: (\d+) \}\);(?: \/\/.*)?$/gm;
+export const SSE_LINE = /^(?:  )?App\.onSse\("([\w-]+)", (.+?), \{ stream: "(session|list|both)", order: (\d+) \}\);(?: \/\/.*)?$/gm;
 export function sseRegs(src: string): { event: string; fn: string; stream: string; order: number; line: string }[] {
   return [...src.matchAll(SSE_LINE)].map((m) => ({ event: m[1]!, fn: m[2]!, stream: m[3]!, order: Number(m[4]), line: m[0] }));
 }
@@ -225,7 +240,7 @@ export const sseFns = (src: string, stream: "session" | "list", event: string) =
  * occasion is written bare (`login`) or quoted (`"open:overlay"`). One line at column 0 each (tests/ui-overlays.test.ts
  * checks that every App.overlay( is one).
  */
-export const OVERLAY_LINE = /^App\.overlay\("([\w-]+)", \{ close: (.+?), closeOn: \{ ((?:(?:\w+|"[\w:-]+"): \d+(?:, )?)+) \} \}\);(?: \/\/.*)?$/gm;
+export const OVERLAY_LINE = /^(?:  )?App\.overlay\("([\w-]+)", \{ close: (.+?), closeOn: \{ ((?:(?:\w+|"[\w:-]+"): \d+(?:, )?)+) \} \}\);(?: \/\/.*)?$/gm;
 export function overlayRegs(src: string): { name: string; close: string; closeOn: Record<string, number>; line: string }[] {
   return [...src.matchAll(OVERLAY_LINE)].map((m) => ({
     name: m[1]!, close: m[2]!, line: m[0],

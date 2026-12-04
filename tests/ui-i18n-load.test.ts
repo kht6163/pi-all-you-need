@@ -138,14 +138,15 @@ describe("a dictionary fetched when picked (Stage 5.7t2, D309)", () => {
     expect([await q.I18N.ready(), q.I18N.locale()]).toEqual([false, "ko"]);
   });
 
-  test("app.js: boot waits for ready()", () => {
+  test("boot (web/core/boot.ts, Stage 8.8m) waits for ready()", () => {
     const app = appSource();
     // (the login card's picker: React since Stage 8.7i, tests/web-frame.test.tsx; Settings > General's: tests/web-general.test.tsx)
     // the boot: /api/me asked first, the screen after the dictionary (or its failure)
-    const boot = app.slice(app.lastIndexOf("\nqueueMicrotask(async () => {"));
-    expect(boot.indexOf('fetch("/api/me"')).toBeLessThan(boot.indexOf("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);"));
-    expect(boot.indexOf("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);")).toBeLessThan(boot.indexOf("showApp()"));
-    expect(boot.indexOf("await Promise.all([I18N.ready(), window.PiaynBridge.ready]);")).toBeLessThan(boot.indexOf("showLogin()"));
+    const boot = app.slice(app.indexOf("async function boot(): Promise<void> {"));
+    const wait = "await P.I18N.ready();";
+    expect(boot.indexOf('fetch("/api/me"')).toBeLessThan(boot.indexOf(wait));
+    expect(boot.indexOf(wait)).toBeLessThan(boot.indexOf("P.showApp(pre)"));
+    expect(boot.indexOf(wait)).toBeLessThan(boot.indexOf("P.showLogin()"));
   });
 });
 
@@ -191,7 +192,7 @@ describe("the page's dictionary (Stage 5.7t3, D309)", () => {
     expect(get({ "if-none-match": ko, cookie: "piayn-lang=en" }).status).toBe(200); // another language's page: not the one cached
     expect(get({ "if-none-match": en, "accept-language": "en" }).status).toBe(304);
     // a script asset does not vary by language
-    const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(await get({}).text())![0];
+    const url = /\/assets\/theme\.[0-9a-f]{12}\.js/.exec(await get({}).text())![0];
     expect(get({}, url).headers.get("vary")).toBe("Accept-Encoding");
   });
 });

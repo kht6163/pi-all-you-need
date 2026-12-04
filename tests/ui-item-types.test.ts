@@ -40,7 +40,7 @@ describe("the page", () => {
   // registerTranscriptView; tests/web-transcript.test.tsx, web-items, web-workflows, web-teams): the vanilla item types and
   // the DOM-island path (makeItem / fillItem / makeFoldCard, App.itemType, PiaynBridge.itemView) are gone
   test("no vanilla item type or island path left in app.js, app.d, the bridge or the React side", () => {
-    const bridge = publicSource("app.d/bridge.js");
+    const bridge = readFileSync(join(ROOT, "web/core/page/lent.ts"), "utf8"); // (was app.d/bridge.js, Stage 8.8m)
     for (const name of ["itemTypeRegistry(", "App.itemType", "function makeItem(", "function fillItem(", "function makeFoldCard(", "function timeNode(", "PiaynBridge.itemView"]) expect([name, app.includes(name)]).toEqual([name, false]);
     for (const name of ["makeItem", "fillItem", "makeFoldCard", "itemTypeKnown", "itemType:"]) expect([name, bridge.includes(name)]).toEqual([name, false]);
     expect(existsSync(join(ROOT, "web/core/item-views.ts"))).toBe(false);

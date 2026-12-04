@@ -102,8 +102,8 @@ describe("app.js registrations", () => {
     // (Stage 8.8e, D429) the registry is the page head's (web/core/page-head.ts), made with App before app.js's first line
     const head = headSource(), made = head.indexOf("\n  Object.assign(App, L.overlayRegistry());\n");
     expect(made).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
-    expect(app.indexOf("window.PiaynLib.pageHead({")).toBeLessThan(app.search(OVERLAY_LINE));
-    expect([app.split("overlayRegistry(").length, head.split("overlayRegistry(").length]).toEqual([1, 2]);
+    expect(app.indexOf("} = pageHead({")).toBeLessThan(app.search(OVERLAY_LINE));
+    expect([app.split("overlayRegistry(").length, head.split("overlayRegistry(").length]).toEqual([2, 2]); // (appSource holds the head since Stage 8.8m)
     const orders: Record<string, number[]> = {};
     for (const r of overlayRegs(app)) for (const [o, n] of Object.entries(r.closeOn)) (orders[o] ??= []).push(n);
     for (const [o, list] of Object.entries(orders)) expect([o, new Set(list).size]).toEqual([o, list.length]); // the order never depends on where a line sits

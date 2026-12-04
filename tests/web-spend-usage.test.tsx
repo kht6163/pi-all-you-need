@@ -5,10 +5,10 @@
 // spend's rows of tests/ui-sheets.test.ts: the same things, run. Chrome: tests/e2e.d/spend.ts.
 // Run: bun test tests/web-spend-usage.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { htmlSource, publicSource, spriteSource } from "./helpers/source.ts";
+import { htmlSource, publicSource, spriteSource, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -116,9 +116,9 @@ describe("Stage 8.7f: the Usage dialog, the chip, /spend and the switch (React)"
     expect([box.className, box.hidden, box.parentElement === document.body, box.querySelector(".cf-backdrop")!.id, box.querySelector(".cf-panel")!.className, box.querySelector(".cf-panel")!.getAttribute("aria-labelledby")])
       .toEqual(["confirm spend-dialog", true, true, "spend-backdrop", "cf-panel spd-panel", "spd-title"]);
     expect(spriteSource()).toContain('<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>');
-    expect(readdirSync(join(ROOT, "public", "app.d")).includes("spend.js")).toBe(false);
+    expect(existsSync(join(ROOT, "public", "app.d", "spend.js"))).toBe(false);
     // the bridge: no vanilla ext adapters left; Settings > Extensions' list reaches the switch through bridgeCall
-    const bridge = publicSource("app.d/bridge.js");
+    const bridge = lentSource();
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension(", "spendFromExtList(body)"]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
     expect(bridge).toContain('bridgeCall("spendFromExtList", body);');
     const provided = B.install().provided as any;

@@ -19,6 +19,8 @@
      web/core/i18n.ts fetches the rest when the page is idle, and another language's parts when it is picked -->
 {{I18N_META}}
 <!-- the icons (Lucide; Stage 8.8h, D430): web/icons.svg, served as one immutable file; every icon refers to <this URL>#i-x (web/core/icons.ts iconHref) -->
+<!-- (Stage 8.8m, D429) /api/me starts while the scripts load: web/core/boot.ts's fetch takes it (same mode: cors, same-origin credentials) -->
+<link rel="preload" as="fetch" href="/api/me" crossorigin>
 <link rel="preload" id="icons" href="{{ICONS_SVG}}" as="image" type="image/svg+xml">
 </head>
 <body>
@@ -189,7 +191,6 @@
      i18n runtime (web/core/i18n.ts) applies the texts as it loads, before app.js -->
 {{I18N_DICT}}
 <script src="{{LIB_JS}}" defer></script>
-<script src="{{APP_JS}}" defer></script>
 {{WEB_MODULES}}
 </body>
 </html>

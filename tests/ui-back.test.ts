@@ -214,12 +214,12 @@ describe("app.js wiring", () => {
 
   test("one stack, made before any close function runs; popstate goes to it", () => {
     // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it: app.js's first line takes it
-    const head = headSource(), made = app.indexOf("const { $, I18N, t, root, backStack, App,");
+    const head = headSource(), made = app.indexOf("const { $, I18N, backStack, App: AppAny, hub, api,");
     expect(made).toBeGreaterThan(-1);
     expect(made).toBeLessThan(app.indexOf("function setDrawer(")); // (the drawer itself: web/features/frame since Stage 8.7i, tests/web-frame.test.tsx)
     expect(head.indexOf("const backStack = L.layerStack({")).toBeLessThan(head.indexOf("const App: any = L.hookRegistry(["));
     expect(head).toContain('addEventListener("popstate", () => backStack.onPop());');
-    expect(`${app}\n${head}`.match(/addEventListener\("popstate"/g)!.length).toBe(1);
+    expect(app.match(/addEventListener\("popstate"/g)!.length).toBe(1); // (appSource holds the head since Stage 8.8m)
     expect(head).toContain("go: (n: number) => history.go(n)");
     expect(app).not.toContain("pickerPopWait");
   });
@@ -257,7 +257,8 @@ describe("app.js wiring", () => {
     expect(sessionsSource()).toContain("else if (r === \"missing\" && current()) call(\"syncHash\"); // no such session"); // (the #hash route: web/core/page/sessions.ts onHashChange, Stage 8.8j)
     // every route write after the load goes through syncHash (whenIdle) or openSettings (pushed only while idle): one
     // made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
-    expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(1); // the load's
+    expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // the stack's push and replace (the page head) and the load's (web/core/boot.ts): appSource holds both since Stage 8.8m
+    expect(readFileSync(join(import.meta.dir, "..", "web/core/boot.ts"), "utf8").match(/history\.(replaceState|pushState)\(/g)!.length).toBe(1); // the load's (web/core/boot.ts)
     expect(headSource().match(/history\.(replaceState|pushState)\(/g)!.length).toBe(2); // the stack's push and replace (the page head)
     expect(frame.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(3); // syncHash, openSettings (2)
     expect(fnBody(frame, "selectTab")).toContain("syncHash();");

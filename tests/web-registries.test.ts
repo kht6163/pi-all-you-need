@@ -16,12 +16,12 @@ const orders = (held: readonly { order: number }[]) => held.map((h) => h.order);
 const twice = (held: readonly { order: number }[]) => orders(held).filter((n, i, a) => a.indexOf(n) !== i);
 
 describe("the page's registries at runtime (Stage 8.8k)", () => {
-  test("the page loads: app.js and every feature folder register without throwing; every hook called is declared", () => {
+  test("the page loads: the page (web/core/page/app.ts) and every feature folder register without throwing; every hook called is declared", () => {
     expect(reg.error).toBeNull(); // (lib hookRegistry throws "unknown hook: <name>", a bad order, a command twice...)
     expect(reg.declared.length).toBeGreaterThan(20);
     expect([...new Set(reg.called)].filter((h) => !reg.declared.includes(h))).toEqual([]);
     expect(Object.keys(reg.hooks).sort()).toEqual([...reg.declared].sort());
-    // (both kinds are in the hub's one list: app.js's App.on lines and React's hook / entry / onForget)
+    // (both kinds are in the hub's one list: the page's App.on lines and React's hook / entry / onForget)
     const who = reg.hooks.sessionForget!.map((h) => h.who);
     expect([who.some((w) => w.startsWith("web/features/")), who.includes("(id) => LIST.forget(id)")]).toEqual([true, true]);
     expect(reg.hooks.sessionMenu!.length).toBeGreaterThanOrEqual(20);

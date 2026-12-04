@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, htmlSource, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, missingKeys, publicSource, withLocale, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -294,14 +294,14 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
   });
 
   test("the page: no panel in index.html (the settings dialog draws it); the vanilla fragments gone, bridge.js's adapters gone (8.7f)", () => {
-    const html = htmlSource(), app = appSource(), bridge = publicSource("app.d/bridge.js");
+    const html = htmlSource(), app = appSource(), bridge = lentSource();
     expect(html).not.toContain('id="st-extensions"');
     for (const f of ["extensions", "no-progress", "mcp-listbox"]) expect([f, existsSync(join(ROOT, "public", "app.d", `${f}.js`))]).toEqual([f, false]);
     for (const gone of ["se-msg", "extBusy = ", "extensionGroups", "extCards(", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
     // (Stage 8.7f) no vanilla adapters left (spend.js went; mcp.js asks bridgeCall itself): the React features borrow the provided ones through legacy
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
-    for (const s of ['extEventBody: (ev) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id) => bridgeCall("openExtension", id),',
-      'extCard: (row, card) => App.emit("extCard", row, card),', 'bridgeCall("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
+    for (const s of ['extEventBody: (ev: unknown) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => bridgeCall("openExtension", id),',
+      'extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),', 'bridgeCall("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
     // (Stage 8.8j: app.d/mcp.js is gone; web/features/mcp/index.ts parses the event once through shared.ts)
     expect(existsSync(join(ROOT, "public", "app.d", "mcp.js"))).toBe(false);
     expect(readFileSync(join(ROOT, "web", "features", "mcp", "index.ts"), "utf8")).toContain("const body = extEventBody(ev);");

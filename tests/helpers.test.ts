@@ -147,7 +147,6 @@ describe("source", () => {
       expect([name, !!url]).toEqual([name, true]);
       return await serve(new Request(`http://x${url}`), url!)!.text();
     };
-    expect(await served("app.js")).toBe(await minifyScript(appSource()));
     // (Stage 8.1g) lib.js is web/lib built (tests/web-build.test.ts); with no build given, the stand-in
     expect(await served("lib.js")).toBe(await minifyScript(LIB_UNBUILT));
     expect(libSource()).toContain("export function install(root: any)");
@@ -156,7 +155,7 @@ describe("source", () => {
     expect(cssSource()).toBe(cssFiles(ROOT).map((f) => readFileSync(f.file, "utf8")).map((s, i, a) => (i < a.length - 1 && !s.endsWith("\n") ? `${s}\n` : s)).join(""));
     expect(cssSource().startsWith(readFileSync(join(ROOT, "web/styles/tokens.css"), "utf8"))).toBe(true);
     for (const name of STATIC_ASSETS.filter((n) => n !== "lib.js")) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
-    expect(htmlSource()).toContain("{{APP_JS}}");
+    expect(htmlSource()).toContain("{{LIB_JS}}"); // (app.js and its {{APP_JS}} went in Stage 8.8m)
     expect(page).not.toContain("{{");
   });
 

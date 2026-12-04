@@ -198,7 +198,7 @@ if (!CHROME) {
     // Stage 3.2c: "/branch" in the composer opens the picker, whose current row shows its upstream (here the local main:
     // even); "/branch main" switches back without it
     git("branch", "-q", "-u", "main");
-    await page.until(`!busy && !sending`, "the session idle");
+    await page.until(`!__piayn.busy && !__piayn.sending`, "the session idle");
     await submit(page, "/branch");
     await page.until(`!document.getElementById("branch-picker").hidden && ${layers(1)} && !!document.querySelector("#bp-list .bp-current .bp-track")`, "the picker from /branch with the upstream line");
     expect(await page.eval(`[document.querySelector("#bp-list .bp-current .bp-name").textContent, document.querySelector("#bp-list .bp-current .bp-track").textContent === PiaynI18n.t("branch.trackEven", { upstream: "main" }), document.getElementById("text").value]`)).toEqual(["dev", true, ""]);
@@ -345,7 +345,7 @@ if (!CHROME) {
     // a "!!" command deletes the committed file: its count shows, and opens the Changes view
     // (the stream's idle state can come before the server lets a command start: its /state says when)
     for (const end = Date.now() + 8000; ;) {
-      if (await page.eval(`fetch("/api/sessions/${sid}/state").then((r) => r.json()).then((j) => !j.busy && !j.items.some((i) => i.queued) && !busy && !sending)`)) break;
+      if (await page.eval(`fetch("/api/sessions/${sid}/state").then((r) => r.json()).then((j) => !j.busy && !j.items.some((i) => i.queued) && !__piayn.busy && !__piayn.sending)`)) break;
       if (Date.now() > end) throw new Error("the session never went idle");
       await Bun.sleep(20);
     }

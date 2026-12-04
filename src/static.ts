@@ -12,11 +12,11 @@
 // path: gzip (level 9) for the first gzip request, whose headers go at once and whose body follows when it is made
 // (Stage 5.3l: Bun.gzipSync there held the event loop about 85 ms on a server's first page load, app.js 32 ms); br in
 // the background while that client gets gzip, br once it is made.
-// app.js is served as one asset: the file followed by its fragment directory's files (public/app.d/*.js; Stage 3.0h,
-// assetBody). No fragments: the asset is the file's bytes. (Stage 8.8l, D432) The stylesheet is the web build's
+// A file with a fragment directory would be served as one asset, the file followed by its fragments (Stage 3.0h,
+// assetBody); none is left since app.js and public/app.d went (Stage 8.8m, D429): an asset is the file's bytes. (Stage 8.8l, D432) The stylesheet is the web build's
 // (web/styles/ and web/features/<f>/<f>.css, src/web-build.ts (3)): index.html's {{WEB_CSS}} line links its first file
 // in the head (the line is empty without a build); public/app.css and css.d/ are gone.
-// Every script asset (STATIC_ASSETS' .js: app.js and lib.js with their fragments, theme.js, the whole dictionaries)
+// Every script asset (STATIC_ASSETS' .js: lib.js, theme.js, the whole dictionaries)
 // is served without its whitespace and comments (Stage 5.7t1, D308; minifyScript): names kept, the same program. Made
 // on its first request, off the request path (Bun.Transpiler's async transform, app.js about 30 ms), then kept, like the
 // compressed forms; a script it cannot make so is served as written.
@@ -150,7 +150,7 @@ export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").
  * new asset is linted without editing a test's list. A JS/CSS file under public/ that is neither one of these nor a
  * fragment of one fails tests/ui-sources.test.ts.
  */
-export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
+export const STATIC_ASSETS: readonly string[] = ["lib.js", "theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
 
 /**
  * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
@@ -158,7 +158,7 @@ export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js",
  * script's top-level scope (no top-level name declared twice: tests/fragments.test.ts); load-time references across
  * fragments only through function calls. (Stage 8.1g) lib.js has none: it is web/lib, built (src/web-build.ts).
  */
-export const FRAGMENT_DIRS: Readonly<Record<string, string>> = { "app.js": "app.d" };
+export const FRAGMENT_DIRS: Readonly<Record<string, string>> = {}; // (Stage 8.8m, D429: app.js and its app.d went; the page is web/core/page/app.ts)
 /**
  * The lib.js served when there is no web/lib build (Stage 8.1g: public/lib.js is gone; the build failed with no good one
  * kept, or a caller gave none): a line in the browser's console instead of a 404, the server's log says why.

@@ -439,14 +439,14 @@ describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the r
   const code = (s: string) => s.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).map((l) => l.replace(/ \/\/ .*$/, "")).join("\n");
   // (Stage 8.8e, D429) the page head (web/core/page-head.ts) wires them; app.js keeps the login form's overlay line
   const head = headSource(), hs = head.indexOf("\n  App.auxStream = (kind: string, spec: unknown) => hub.aux.auxStream(kind, spec);\n"), he = head.indexOf("\n  const api = pageApi(");
-  const start = app.indexOf("window.PiaynLib.pageHead({");
-  const end = app.indexOf("\n// Store-backed globals (Stage 8.5a"); // (the main view's variables follow: STORE_VARS, then `let busy = false, ...`)
+  const start = app.indexOf("} = pageHead({");
+  const end = app.indexOf("\n  // The session lists and the open session's way"); // (web/core/page/app.ts: the lists follow)
 
   test("one line each to the hub's registry, after the hub and before the main view's variables; the browser wired in", () => {
     expect(hs).toBeGreaterThan(head.indexOf("\n  const hub = L.sseHub({\n"));
     expect(he).toBeGreaterThan(hs);
     expect(end).toBeGreaterThan(start);
-    expect(app).toContain('probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"),');
+    expect(app).toContain('probe: (id) => L().checkSession(id, [], fetchState).then((r: any) => r.status, () => "error"),');
     const block = code(head.slice(hs, he));
     expect(block).toContain("App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);");
     expect(block).toContain("App.closeAux = (why: string, which?: unknown) => hub.aux.closeAux(why, which);");

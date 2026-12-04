@@ -325,7 +325,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(sseFns(app, "list", "gone")).toEqual([]);
     const gone = fnBody(ss, "sessionGone");
     expect(gone).toContain("SESSION().gone();"); // (Stage 8.6a: web/core/session.ts gone forgets the open one, tests/web-session.test.ts)
-    expect(app).toContain("forget: (id) => forgetSession(id),");
+    expect(app).toContain("forget: (id: string) => forgetSession(id),");
     expect(gone).not.toContain("showLogin");
     // (the rows: React since Stage 8.5d, web/features/sidebar, tests/web-sidebar.test.tsx)
     expect(fnBody(ss, "renderSessions")).toMatch(/call\("drawList"\);\s*if \(menuKept\) call\("menuKeepRow", menuKept\);[^\n]*\n\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row)

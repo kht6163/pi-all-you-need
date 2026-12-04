@@ -29,7 +29,7 @@ export const E2E_FILES = 3;
  */
 export const E2E_WEIGHTS: Record<string, number> = {
   "about-card": 1000, "activity-fold": 1800, "agent-defs": 800, "agent-models-tab": 500, "all-designs": 1900,
-  "archify-card": 5700, ask: 500, attachments: 900, "aux-streams": 200, background: 8500, cleanup: 600,
+  "archify-card": 5700, ask: 500, attachments: 900, "aux-streams": 200, background: 8500, "boot-preload": 1000, cleanup: 600,
   "composer-ime": 1700, "composer-send": 1100, "context-panel": 500, "core-menus": 900, design: 2200, "design-archify": 3000,
   "design-phone": 500, "design-system": 2300, "design-tool": 3200, "device-cache": 4000, endpoints: 300,
   "ext-switches": 500, files: 800, "find-empty": 300, "fork-menu": 700, "group-fold": 200, header: 200, held: 500,

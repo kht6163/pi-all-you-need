@@ -6,7 +6,7 @@
 // Browser-less (tests/e2e.test.ts opens it in Chrome).
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, topbarSource, withLocale, sessionsSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, topbarSource, withLocale, sessionsSource, lentSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -124,8 +124,8 @@ describe("app.d/branch.js (the pill and the session lists; the picker is React s
     // in tests/web-page-sessions.test.ts (a switch's answer, the open session's state, openInWorktree)
     expect(hooks(app, "state").find((h) => h.fn === "syncBranchPicker")?.order).toBe(185);
     expect(fnBody(sessionsSource(), "openInWorktree")).toContain("e ? e.worktree : cur && sessionWorktrees[cur]"); // as the pill: a session older than the list too
-    const lend = publicSource("app.d/bridge.js");
-    for (const s of ["branchPickable, openInWorktree, branchSwitched, sessionBusy: () => !!busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);
+    const lend = lentSource();
+    for (const s of ["branchPickable: p.branchPickable, openInWorktree: p.openInWorktree, branchSwitched: p.branchSwitched, sessionBusy: () => !!p.busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);
   });
   test("a long branch name and the upstream line wrap on a phone (css.d)", () => {
     expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");

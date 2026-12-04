@@ -78,18 +78,18 @@ describe("hookRegistry", () => {
 
 describe("app.js registrations", () => {
   test("relocalize: only emits; the handlers run in the old body's order", () => {
-    expect(fnBody(app, "relocalize")).toBe('function relocalize() {\n  App.emit("relocalize");');
+    expect(fnBody(app, "relocalize")).toBe('function relocalize() { App.emit("relocalize");');
     expect(app).toContain("I18N.onChange(relocalize);");
     expect(missingFrom(hookFns(app, "relocalize"), [
       // (syncLangPickers 10, renderConfirm 190, the login error 260: React since Stage 8.7i, web/features/frame — drawn in the language shown)
       // (syncSideView 20: the sidebar's view tabs follow the language themselves, web/features/sidebar, Stage 8.5d)
       // (the status word 40: web/features/topbar says it in the page's language, Stage 8.7j)
       // (hideEscHint 50: the hint follows the composer's store, web/core/composer.ts, Stage 8.7a)
-      "() => { if (lastMe) applyMe(lastMe); }",
+      "() => { if (M().s.lastMe) applyMe(M().s.lastMe); }",
       "renderSessions",
       // (the header's "New session" 80: web/features/topbar, Stage 8.7j)
       // (the attachment chips 90: web/features/composer, Stage 8.7b)
-      "() => { if (current && lastState) render(lastState); }",
+      "() => { if (P.current && P.lastState) render(P.lastState); }",
       "syncComposer",
       // (Settings > Providers' card 120 and the limits card 252: web/features/providers and limits since Stage 8.7h)
       "syncReady", // (was relocalizeProviders, which only called it: web/core/page/me.ts since Stage 8.8i)
@@ -105,7 +105,7 @@ describe("app.js registrations", () => {
     // (Stage 8.6d) the log is drawn by web/features/transcript before render goes on (transcriptDraw: synchronous; the
     // earlier part, was syncEarlier 10, in the same draw; the end it follows, state 70 / 80, its onState lines)
     // (Stage 8.8j) app.js's render, the binding a test double replaces, calls web/core/page/sessions.ts drawState
-    expect(fnBody(app, "render")).toBe("function render(state, cached) { drawState(state, cached);");
+    expect(app).toContain("let render = (state: any, cached?: boolean): void => { drawState(state, cached); };"); // (Stage 8.8m: web/core/page/app.ts, the page object's render accessor)
     const r = fnBody(ss, "drawState");
     expect(r).toContain('if (!call("transcriptDraw", take)) take();');
     expect(r.trimEnd().endsWith('head().App.emit("state", state);')).toBe(true);
@@ -130,18 +130,18 @@ describe("app.js registrations", () => {
     // (Stage 8.6a, D424: the order is web/core/session.ts open's — park, sid, emit, focus, stream: tests/web-session.test.ts)
     expect(fnBody(ss, "openSession")).toContain("SESSION().open(id, title as any);");
     expect(fnBody(app, "parkComposer")).toContain("return COMPOSER.park(id);"); // (Stage 8.7a, D427: tests/web-composer.test.tsx)
-    const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
-    for (const w of ['opened: (id) => App.emit("sessionOpen", id),', "focus: (opened) => { if (opened && desktop() && text) text.focus(); }", "stream: (id) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
+    const env = between(app, "const SESSION: any = pageSession({", "\n  } as any);\n");
+    for (const w of ['opened: (id: string) => App.emit("sessionOpen", id),', "focus: (opened: boolean) => { if (opened && desktop()) $(\"text\")?.focus(); }", "stream: (id: string) => hub.openSession(id),"]) expect(env).toContain(w); // (Stage 5.7r; the SSE hub's since 8.5c)
     expect(missingFrom(hookFns(app, "sessionOpen"), [
       // (closeMention 10 and the @ file lists 30: web/features/composer/mentions.ts onOpen 10, Stage 8.7b; closeCommands 20 there too, 8.7c)
       "syncHash",
       // (markOpenRow 60: the list's rows read the open session from the store, web/features/sidebar, Stage 8.5d)
       // (syncRowStates 70: web/features/sidebar/marks.ts since Stage 8.5f)
-      "() => { if (events) events.close(); SESSION.opening(); }", // (8.6a: the state and queue, web/core/session.ts; 3.8b's unused Interrupt and the Esc hint 90 go with the session store's id, web/core/composer.ts, Stage 8.7a)
+      "() => { hub.session?.close(); SESSION.opening(); }", // (8.6a: the state and queue, web/core/session.ts; 3.8b's unused Interrupt and the Esc hint 90 go with the session store's id, web/core/composer.ts, Stage 8.7a)
       // (renderAttachments 100: the chips follow the session store's id, web/core/attachments.ts, Stage 8.7b)
       "resetEarlier", // (the log itself: one per open session, web/features/transcript, Stage 8.6d)
-      "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
-      "() => { stick = true; setView(true); }",
+      "() => { P.liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
+      "() => { P.stick = true; setView(true); }",
       // (the meter 160 and the instructions chip 170: the session store, web/features/ctx, Stage 8.7e)
       "refreshSessionModel",
     ])).toEqual([]);
@@ -150,8 +150,8 @@ describe("app.js registrations", () => {
   // (launcher and sessionMenu / headMenu entries in their old order, one numbering for app.js and React, rename's
   // refocus false: tests/web-registries.test.ts at runtime since Stage 8.8k; the menus' host: tests/web-menus.test.tsx)
   test("sessionMenu / headMenu (Stage 3.0o): openMenu / openHeadMenu hand the menu to its host (Stage 8.5g: web/features/menus)", () => {
-    expect(fnBody(app, "openMenu")).toContain('menuCall("menuOpen", "session", s, btn, at);');
-    expect(fnBody(app, "openHeadMenu")).toContain('menuCall("menuOpen", "head", p, btn);');
+    expect(fnBody(app, "openMenu")).toContain('bridgeCall("menuOpen", "session", s, btn, at);');
+    expect(fnBody(app, "openHeadMenu")).toContain('bridgeCall("menuOpen", "head", p, btn);');
   });
 
   test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {
@@ -174,7 +174,7 @@ describe("app.js registrations", () => {
       "(id) => COMPOSER.forgetPastes(id)",
     ])).toEqual([]);
     expect(missingFrom(hookFns(app, "sessionClose"), [
-      "() => { hub.closeSession(); SESSION.closed(); shownFor = null; }", // (Stage 8.6a: current and lastState, web/core/session.ts)
+      "() => { hub.closeSession(); SESSION.closed(); P.shownFor = null; }", // (Stage 8.6a: current and lastState, web/core/session.ts)
       "syncHash",
       "() => SESSION.idle()", // (busy, compacting, queuedCount)
       // (hideEscHint 40: the session store's id, web/core/composer.ts, Stage 8.7a)
@@ -182,7 +182,7 @@ describe("app.js registrations", () => {
       // (renderAttachments 60: the session store's id, Stage 8.7b)
       // (the header's title 70: syncHeader with none open says "New session", web/core/topbar.ts, Stage 8.7j)
       "() => resetEarlier(null)",
-      "() => { liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
+      "() => { P.liveSeen = undefined; }", // (the working row's tick: React, Stage 8.6f)
       // (the meter 120 and the instructions chip 130: the session store, web/features/ctx, Stage 8.7e)
       "() => setView(true)",
       "renderSessions",
@@ -234,9 +234,9 @@ describe("app.js registrations", () => {
 
   test("App is made before any top-level code that registers (the hooks' list is declared once)", () => {
     // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it; app.js's first line takes it
-    const made = app.indexOf("const { $, I18N, t, root, backStack, App,");
+    const made = app.indexOf("const { $, I18N, backStack, App: AppAny, hub, api,");
     expect(made).toBeGreaterThan(0);
-    expect(app.search(/^App\.on\(/m)).toBeGreaterThan(made);
-    expect([app.split("hookRegistry(").length, headSource().split("hookRegistry(").length]).toEqual([1, 2]);
+    expect(app.search(/^  App\.on\(/m)).toBeGreaterThan(made);
+    expect([app.split("hookRegistry(").length, headSource().split("hookRegistry(").length]).toEqual([2, 2]); // (appSource holds the head since Stage 8.8m)
   });
 });

@@ -322,7 +322,7 @@ describe("a long group draws its newest steps (Stage 3.8d: groupCut / groupHides
     const items = itemsSource(); // (Stage 8.6e: React, web/features/transcript)
     expect(items).toContain("const cut = L().groupCut(item, isWhole(rowKey));");
     expect(items).toContain('t("toolGroup.earlier", { count: cut.hidden })');
-    expect(app).toContain('groupHides(g.__item, groupWhole.has(groupChoiceKey(g)), eid)) showGroupWhole(g, false);');
+    expect(app).toContain('groupHides(gr.__item, p.groupWhole.has(p.groupChoiceKey(gr)), eid)) p.showGroupWhole(gr, false);'); // (web/core/page/lent.ts, Stage 8.8m)
     expect(items).toContain('<button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>');
     expect(app).not.toMatch(/tool-group-earlier[^\n]*\.style\./);
     const css = cssSource();

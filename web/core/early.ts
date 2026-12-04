@@ -27,3 +27,5 @@ export { pageComposerPart } from "./page/composer.ts";
 export { pageModelCommands } from "./page/commands.ts";
 // (Stage 8.8j, D429) the session lists, opening a session, the #hash route and a state's way (app.js takes them from one call)
 export { pageSessions } from "./page/sessions.ts";
+// (Stage 8.8m, D429) the page itself (was app.js): web/core/page-start.ts calls it before the features
+export { pageApp } from "./page/app.ts";

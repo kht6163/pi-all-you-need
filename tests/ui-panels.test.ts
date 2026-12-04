@@ -64,7 +64,7 @@ describe("web/features/panels (Stage 8.6b, D425; was app.d/panels.js) and its ca
   });
   test("only a person's open and close are recorded: the Files tile and the design canvas borrow pnlNote (tests/web-files.test.tsx, tests/web-design.test.tsx)", () => {
     expect(src).toContain('  provide("pnlNote", pnlNote);');
-    expect(app).toContain('pnlNote: (sid, k, v) => bridgeCall("pnlNote", sid, k, v),');
+    expect(app).toContain('pnlNote: (sid: string, k: string, v: unknown) => bridgeCall("pnlNote", sid, k, v),');
     expect(app.split("pnlNote").length - 1).toBe(2); // (the bridge's lend only: no other caller in the page)
   });
 });

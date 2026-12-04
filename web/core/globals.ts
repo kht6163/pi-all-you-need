@@ -1,5 +1,5 @@
 // The classic scripts' globals the web code reads (Stage 8.1d, D415): PiaynI18n (web/core/i18n.ts, made by lib.js since Stage 8.8n) and the vanilla
-// app's PiaynBridge shell (public/app.d/bridge.js). Read through these functions, never copied at import time (a test
+// PiaynBridge (web/core/bridge.ts install; a test's stand-in with its legacy) and the page (web/core/page/app.ts). Read through these functions, never copied at import time (a test
 // installs them after the module loaded; the e2e wraps window functions).
 
 export type I18nApi = {
@@ -57,11 +57,9 @@ export type Legacy = {
   [k: string]: unknown;
 };
 
-/** The object public/app.d/bridge.js makes before this bundle runs; web/core/bridge.ts fills the rest. */
+/** window.PiaynBridge: web/core/bridge.ts install() makes it ({ islands, provided, ... }); a test's stand-in holds `legacy`. */
 export type BridgeShell = {
-  ready: Promise<void>;
-  resolve(): void;
-  legacy: Legacy;
+  legacy?: Legacy;
   [k: string]: unknown;
 };
 
@@ -69,7 +67,11 @@ const w = () => globalThis as unknown as { PiaynI18n?: I18nApi; PiaynBridge?: Br
 
 export const i18nApi = (): I18nApi | undefined => w().PiaynI18n;
 export const bridgeShell = (): BridgeShell | undefined => w().PiaynBridge;
-export const legacy = (): Legacy => bridgeShell()?.legacy ?? {};
+/**
+ * (Stage 8.8m, D429) What the page lends by name: a test's stand-in (globalThis.PiaynBridge.legacy) first, else the
+ * page's own (web/core/page/lent.ts, made with the page in lib.js), else nothing.
+ */
+export const legacy = (): Legacy => bridgeShell()?.legacy ?? (globalThis as unknown as { __piaynPage?: { lent: Legacy } }).__piaynPage?.lent ?? {};
 /**
  * (Stage 8.2a, D417) The page's lib (web/lib, loaded as the classic lib.js before any module): a React part calls its
  * helpers through this instead of importing web/lib (which would put a second copy of the whole lib in the bundle).

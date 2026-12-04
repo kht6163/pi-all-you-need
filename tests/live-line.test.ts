@@ -143,7 +143,7 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(r.indexOf("transcriptDraw")).toBeLessThan(r.indexOf('App.emit("state", state)'));
     expect(sessionsSource()).toContain("export function working(state: { busy?: unknown; compacting?: unknown }): boolean { return !!state.busy || !!state.compacting; }");
     // switching sessions resets the tab's first sight and the tick
-    expect(hookFns(app, "sessionOpen")).toContain("() => { liveSeen = undefined; }");
+    expect(hookFns(app, "sessionOpen")).toContain("() => { P.liveSeen = undefined; }");
   });
   test("the compaction note: the summary folded in a <details>", () => {
     const f = itemsSource(); // (Stage 8.6e: React, web/features/transcript/items.tsx; tests/web-items.test.tsx)

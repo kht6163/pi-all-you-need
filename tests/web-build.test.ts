@@ -302,13 +302,13 @@ describe("src/static.ts with a web build", () => {
   const base = tmpHome("piayn-web-static-");
   const fx = fixture(join(base, "fx"));
   const req = (p: string, h: Record<string, string> = {}) => new Request(`http://x${p}`, { headers: h });
-  test("the page names the entry as a module after app.js, a modulepreload per static chunk; the files are immutable, their compressed forms the cache's; lib.js is web/lib's", async () => {
+  test("the page names the entry as a module after lib.js (app.js went in Stage 8.8m), a modulepreload per static chunk; the files are immutable, their compressed forms the cache's; lib.js is web/lib's", async () => {
     const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
     await r.compressed;
     const b = r.bundle!;
     const serve = loadStatic(join(ROOT, "public"), { web: b });
     const page = await serve(req("/"), "/")!.text();
-    const tail = page.slice(page.indexOf('<script src="/assets/app.'));
+    const tail = page.slice(page.indexOf('<script src="/assets/lib.'));
     expect(tail.split("\n").slice(1, 3)).toEqual([`<link rel="modulepreload" href="/assets/web/${b.preload[0]}">`, `<script type="module" src="/assets/web/${b.main}"></script>`]);
     const m = serve(req(`/assets/web/${b.main}`, { "accept-encoding": "gzip" }), `/assets/web/${b.main}`)!;
     expect([m.status, m.headers.get("cache-control"), m.headers.get("content-type"), m.headers.get("content-encoding")]).toEqual([200, "public, max-age=31536000, immutable", "text/javascript; charset=utf-8", "gzip"]);

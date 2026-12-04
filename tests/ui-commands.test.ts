@@ -195,14 +195,14 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
   test("runners (Stage 3.2b): every COMMANDS entry has exactly one runner and every runner an entry (the page's registry: web/core/commands.ts)", () => {
     // each vanilla registration starts at column 0 (the parser misses none: indented, a name not in quotes, ...), after
     // App has the registry; names are unique (registering them in a real registry would throw on a second one)
-    const all = app.split("\n").filter((l) => l.includes("App.command(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
+    const all = app.split("\n").filter((l) => l.includes("App.command(") && !l.includes("headMade()!.App.command(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out; page/commands.ts registers through its own helper)
     const regs = commandRegs(app);
     expect(regs.length).toBe(all.length);
     // (Stage 8.8e, D429) App gets the registry in the page head (web/core/page-head.ts), before app.js's first line
     const head = headSource(), made = head.indexOf("\n  Object.assign(App, pageCommands());\n");
     expect(made).toBeGreaterThan(head.indexOf("\n  Object.assign(App, L.overlayRegistry());\n"));
     // (Stage 8.8i) the page's model commands register on it from web/core/page/commands.ts, called after the head
-    expect(app.indexOf("window.PiaynLib.pageModelCommands(")).toBeGreaterThan(app.indexOf("window.PiaynLib.pageHead({"));
+    expect(app.indexOf("= pageModelCommands(")).toBeGreaterThan(app.indexOf("} = pageHead({"));
     const PAGE = readFileSync(join(ROOT, "web", "core", "page", "commands.ts"), "utf8");
     const reg = UI.commandRegistry();
     for (const r of regs) reg.command(r.name, () => {});

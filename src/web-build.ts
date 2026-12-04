@@ -2,7 +2,7 @@
 // serves what it built until it ends (pinned, like the SSH helper bundle, D172: a project at the piayn checkout that
 // edits web/ changes nothing on screen before a restart). Nothing built is committed.
 //   (1) web/main.tsx: ESM for the browser, split into chunks, minified, files named <name>-<hash>.js, NODE_ENV
-//       "production". The page loads it as a module after app.js (src/static.ts, index.html's {{WEB_MODULES}} line),
+//       "production". The page loads it as a module after lib.js (src/static.ts, index.html's {{WEB_MODULES}} line),
 //       with a modulepreload for each chunk it imports statically.
 //   (2) web/lib/index.ts, when there is one: a classic IIFE that makes window.PiaynLib (the module's default export, or
 //       a plain object of its named exports). src/static.ts serves it as lib.js in place of public/lib.js + lib.d/.
@@ -24,7 +24,7 @@
 //       in two parts per language, dict-<l>-<hash>.js (the first part) and dict-<l>-rest-<hash>.js (the rest), classic
 //       scripts that add to globalThis.PiaynLocales[<l>] (dictParts). The first part holds the keys of the first
 //       screen's code (firstScreenKeys over the inputs of (1)'s entry with the chunks it imports statically and of (2)
-//       (web/lib's declarations that code reaches: libReach), public/app.js with app.d/ and index.html): every string literal that is a key, every key a template literal of
+//       (web/lib's declarations that code reaches: libReach) and index.html): every string literal that is a key, every key a template literal of
 //       that code makes (`x.${y}` -> x.<a name>, `x.${y}.z` -> x.<a name>.z), and DICT_FIRST (err.*: a request's error
 //       right after boot, wave 8.8 decision 3; think.hint.*; lang.name). The page names its language's first part
 //       (D309); the runtime fetches the rest when the page is idle, a lazy chunk waits for it (web/core/i18n.ts).
@@ -107,7 +107,7 @@ export function webSourceHash(root: string, extra?: string): string {
   for (const f of ["bun.lock"]) if (existsSync(join(root, f))) h.update(f).update("\0").update(readFileSync(join(root, f))).update("\0");
   // (Stage 8.8n) (4)'s sources: the dictionaries and the page's classic scripts and markup it scans for keys
   const page = PAGE_SOURCES.filter((f) => existsSync(join(root, f)));
-  for (const f of [...filesUnder(root, "web"), ...filesUnder(root, join("src", "shared")), ...filesUnder(root, join("public", "i18n")), ...filesUnder(root, join("public", "app.d")), ...page]) {
+  for (const f of [...filesUnder(root, "web"), ...filesUnder(root, join("src", "shared")), ...filesUnder(root, join("public", "i18n")), ...page]) {
     const b = readFileSync(join(root, f));
     h.update(`${f}\0${b.length}\0`).update(b);
   }
@@ -339,8 +339,8 @@ function earlyPart(root: string): string {
 
 /** The web UI's locales (public/i18n/<locale>.js; ko is the source dictionary), in picker order (= web/core/i18n.ts LOCALES). */
 export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
-/** (Stage 8.8n) The page's own files (4) scans besides the builds' inputs: the vanilla app and the markup. */
-const PAGE_SOURCES = [join("public", "app.js"), join("public", "index.html")];
+/** (Stage 8.8n) The page's own files (4) scans besides the builds' inputs: the markup (the vanilla app.js went in Stage 8.8m: web/core/page/app.ts is lib.js's input). */
+const PAGE_SOURCES = [join("public", "index.html")];
 /** (Stage 8.8n) Keys always in a dictionary's first part: request errors (wave 8.8 decision 3), the thinking hints, the language's own name. */
 export const DICT_FIRST = [/^err\./, /^think\.hint\./, /^lang\.name$/];
 /** Checkout `root`'s dictionary of locale `l` (public/i18n/<l>.js run on an object of its own), keys in file order. */
@@ -419,12 +419,12 @@ async function libReach(files: string[], others: string[]): Promise<string[]> {
 }
 /**
  * (Stage 8.8n, D432) (4): each locale's dictionary split by firstScreenKeys over the first screen's code: the files
- * `code` (the builds' inputs; web/lib's through libReach) and PAGE_SOURCES with app.d/*.js; the parts as bundle files.
+ * `code` (the builds' inputs; web/lib's through libReach) and PAGE_SOURCES; the parts as bundle files.
  * None without public/i18n/ko.js.
  */
 export async function dictParts(root: string, code: string[]): Promise<{ files: WebFile[]; dict: WebDict } | undefined> {
   if (!existsSync(join(root, "public", "i18n", "ko.js"))) return undefined;
-  const page = [...PAGE_SOURCES, ...filesUnder(root, join("public", "app.d")).filter((f) => f.endsWith(".js"))].map((f) => join(root, f));
+  const page = PAGE_SOURCES.map((f) => join(root, f));
   const libDir = join(root, "web", "lib") + "/";
   const all = [...new Set([...code, ...page])].filter((f) => existsSync(f));
   const others = all.filter((f) => !f.startsWith(libDir)).map((f) => readFileSync(f, "utf8"));

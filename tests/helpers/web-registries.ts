@@ -1,10 +1,10 @@
 // The page's registries as the page fills them (Stage 8.8k, D431; design 8.8 §2.3 R2a): in happy-dom, lib.js (with
-// web/core/early.ts), index.html's body, the served app.js (its public/app.d fragments appended) run as the page runs
+// web/core/early.ts), index.html's body, the page (lib.js's pageApp, web/core/page/app.ts: was app.js) run as the page runs
 // them, then `virtual:features` (src/web-build.ts webPlugin: every web/features/<f>/index.ts) is imported. What they
 // registered is read from the registries themselves: the hub's hooks (App.handlers: app.js's App.on, React's hook / entry
 // / onState..., one list), the overlay registry, the SSE hub's two streams, the slots, the pipelines, the slash
 // commands, the log's row views. Who holds a number: the web/ file of the registering call (its stack), or app.js's
-// registration line's handler text. Boot never runs (fetch and PiaynBridge.ready never settle).
+// registration line's handler text. Boot never runs (web/core/boot.ts is not loaded; fetch never settles).
 //   pageRegistries(): runs this file as its own process (`bun tests/helpers/web-registries.ts`, JSON on stdout) and
 //   parses it once per process: happy-dom, the page's globalThis keys and the features' modules stay out of the caller
 //   (a serial `bun test` is one process; scripts/orders.ts loads src/server.ts).
@@ -51,8 +51,7 @@ export function pageRegistries(): PageRegistries {
 /** The child: load the page and print its registries. */
 async function main(): Promise<void> {
   const { GlobalRegistrator } = await import("@happy-dom/global-registrator");
-  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
+  const { readFileSync } = await import("node:fs");
   const { I18N_LOCALES } = await import("../../src/static.ts");
   const { webPlugin } = await import("../../src/web-build.ts");
   const { publicSource } = await import("./source.ts");
@@ -66,24 +65,20 @@ async function main(): Promise<void> {
   g.fetch = () => new Promise(() => {}); // (boot's /api/me never answers: nothing after the registrations runs)
   g.EventSource = class { close() {} addEventListener() {} };
   document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(publicSource("index.html"))![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
-  // what app.d/bridge.js finds before the bundle fills it (boot waits on ready: never)
-  g.PiaynBridge = { ready: new Promise(() => {}), resolve() {}, legacy: {} };
 
   const { pageHead } = await import("../../web/core/page-head.ts");
   const head = pageHead({ current: () => null, resume: () => undefined, render() {}, setStatus() {}, showLogin() {}, probe: async () => "ok", setDrawer() {} });
   const App = head.App;
   // (the names the head declares: its hookRegistry([...]) list; the registry itself throws on any other)
   const declared: string[] = JSON.parse(/hookRegistry\((\[[^\]]*\])\)/.exec((await import("./source.ts")).headSource())![1]!);
-  // who registered: the first web/ frame of the call's stack, or app.js's line (its handler's text)
-  const dir = mkdtempSync(join(tmpdir(), "piayn-registries-")), appFile = join(dir, "app.js");
-  const app = publicSource("app.js"), appLines = app.split("\n");
-  writeFileSync(appFile, app);
+  // who registered: the first web/ frame of the call's stack, or the page's line (web/core/page/app.ts: its handler's text)
+  const PAGE = "web/core/page/app.ts", appLines = readFileSync(join(ROOT, PAGE), "utf8").split("\n");
   const caller = (): { file: string; line?: string } => {
     for (const l of (new Error().stack ?? "").split("\n").slice(2)) {
       const m = /\(?((?:\/|[A-Za-z]:)[^():]+):(\d+)(?::\d+)?\)?$/.exec(l.trim()); // (a module's top level: no column)
       if (!m) continue;
-      if (m[1] === appFile) return { file: "app.js", line: appLines[Number(m[2]) - 1] };
       const rel = m[1]!.startsWith(ROOT + "/") ? m[1]!.slice(ROOT.length + 1) : "";
+      if (rel === PAGE) return { file: PAGE, line: appLines[Number(m[2]) - 1]!.trim() };
       if (rel.startsWith("web/") && !/^web\/core\/(bridge|entries|lifecycle|page-head|commands)\.ts$/.test(rel)) return { file: rel };
     }
     return { file: "?" };
@@ -94,7 +89,7 @@ async function main(): Promise<void> {
   App.on = (name: string, fn: Function, order?: number) => {
     called.push(name);
     const c = caller();
-    // (app.js: the line's text between `App.on("<name>", ` and `, <order>);`)
+    // (the page: the line's text between `App.on("<name>", ` and `, <order>);`)
     whoOf.set(fn, c.line ? c.line.slice(c.line.indexOf(", ") + 2, c.line.lastIndexOf(`, ${order});`)) : c.file);
     return on(name, fn, order);
   };
@@ -110,7 +105,7 @@ async function main(): Promise<void> {
 
   let error: string | null = null;
   try {
-    require(appFile);
+    g.PiaynLib.pageApp();
     // the bundle's feature folders (Bun's runtime plugins take a virtual module by b.module, not a bare onResolve)
     let load: ((a: { path: string; namespace: string }) => { contents: string; loader: string }) | undefined;
     webPlugin(ROOT).setup({ onResolve() {}, onLoad(_o: unknown, f: typeof load) { load = f; } } as any);
@@ -120,7 +115,6 @@ async function main(): Promise<void> {
   } catch (e) {
     error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}`.slice(0, 2000) : String(e);
   }
-  rmSync(dir, { recursive: true, force: true });
 
   const hooks: Record<string, Held[]> = {};
   for (const h of declared) hooks[h] = App.handlers(h).map((x: { fn: unknown; order: number }) => ({ order: x.order, who: whoOf.get(x.fn) ?? "?" }));

@@ -1,19 +1,19 @@
-// Store-backed globals (Stage 8.5a, D421; design 8.5 §2.2): app.js's STORE_VARS names are window accessors over a field
-// of the page's stores (web/core/stores.ts, made by lib.js before app.js). The vanilla code reads and assigns them by
-// their bare names; a change in place would bypass the store (its listeners never hear it, a React part keeps the old
-// value), so this file fails on one in public/'s scripts, and on a page script that declares one of the names again.
+// Store-backed names (Stage 8.5a, D421; design 8.5 §2.2; the page object's since Stage 8.8m, D429): web/core/page/app.ts
+// STORE_VARS are accessors of the page object over a field of the page's stores (web/core/stores.ts). The page reads and
+// assigns them (P.x); a change in place would bypass the store (its listeners never hear it, a React part keeps the old
+// value), so this file fails on one in web/core/page/ (app.ts, lent.ts: P.x and p.x).
 //   bun test tests/store-globals.test.ts
 import { describe, expect, test } from "bun:test";
 import ts from "typescript";
 import { createStores } from "../web/core/stores.ts";
-import { appSource, fnBody, uiScripts } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { STORE_VARS, storeAccessors } from "../web/core/page/app.ts";
+import { ROOT } from "./helpers/env.ts";
+import { uiScripts } from "./helpers/source.ts";
 
-/** STORE_VARS as app.js lists it: name -> [store, field]. */
-function storeVars(src = appSource()): Record<string, [string, string]> {
-  const m = /^const STORE_VARS = (\{\n[\s\S]*?\n\});$/m.exec(src);
-  if (!m) throw new Error("no STORE_VARS in app.js");
-  return JSON.parse(m[1]!.replace(/^(\s+)(\w+):/gm, '$1"$2":'));
-}
+/** STORE_VARS: name -> [store, field]. */
+const storeVars = (): Record<string, [string, string]> => STORE_VARS;
 
 /** A script's code with its comments and string / template / regex literals blanked (positions kept). */
 function codeOnly(src: string): string {
@@ -78,12 +78,9 @@ describe("store-backed globals (Stage 8.5a, D421)", () => {
     expect(names).toContain("sessionList");
   });
 
-  test("storeVar: a bare name reads the store's field and an assignment writes it (strict code too), once per write", () => {
+  test("storeAccessors: a name reads the store's field and an assignment writes it, once per write", () => {
     const st = createStores();
-    const win: Record<string, unknown> = {};
-    // app.js's storeVar and its loop, on a stand-in window
-    const make = new Function("window", "STORES", "STORE_VARS", `"use strict";\n${fnBody(appSource(), "storeVar")}\n}\nfor (const [name, [s, field]] of Object.entries(STORE_VARS)) storeVar(name, STORES[s], field);`);
-    make(win, st, vars);
+    const win: Record<string, unknown> = storeAccessors({}, st as any);
     const heard: unknown[] = [];
     st.list.subscribe((s) => heard.push(s.sessions));
     expect(win.sessionList).toEqual([]);
@@ -96,19 +93,14 @@ describe("store-backed globals (Stage 8.5a, D421)", () => {
     expect(win.sideView).toBe("projects");
     win.current = "7";
     expect(st.session.getState().sid).toBe("7");
-    // a classic script's bare name goes to the global object's accessor (as app.js's code does)
-    const g = globalThis as Record<string, unknown>;
-    try {
-      Object.defineProperty(globalThis, "piaynProbeVar", { get: () => st.list.getState().since, set: (v) => st.list.setState({ since: v as number }), configurable: true });
-      new Function('"use strict"; piaynProbeVar = 42;')();
-      expect(st.list.getState().since).toBe(42);
-      expect(new Function("return piaynProbeVar;")()).toBe(42);
-    } finally { delete g.piaynProbeVar; }
   });
 
-  test("no page script changes a store-backed name in place (x[k] = v, x.push(..), a Set's add, lib markSeen on it)", () => {
+  test("the page (web/core/page/app.ts, lent.ts) changes no store-backed name in place (x[k] = v, x.push(..), a Set's add, lib markSeen on it)", () => {
     const found: string[] = [];
-    for (const { name, src } of uiScripts().filter((s) => s.name === "app.js")) for (const l of inPlace(src, names)) found.push(`${name}:${l}`); // (app.js with app.d: lib.js is web/lib, whose helpers take what they are given)
+    for (const name of ["app.ts", "lent.ts"]) {
+      const src = readFileSync(join(ROOT, "web/core/page", name), "utf8").replace(/(?<![\w$.])[Pp]\.(?=[A-Za-z_$])/g, "  "); // (P.x / p.x read as x, positions kept)
+      for (const l of inPlace(src, names)) found.push(`${name}:${l}`);
+    }
     expect(found).toEqual([]);
   });
 

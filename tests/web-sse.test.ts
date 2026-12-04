@@ -354,8 +354,8 @@ describe("app.js: the page's one hub", () => {
     const head = headSource(), made = head.indexOf("\n  const hub = L.sseHub({\n");
     expect(made).toBeGreaterThan(head.indexOf("\n  const App: any = L.hookRegistry(["));
     expect(head.split("sseHub(").length).toBe(2);
-    expect(app.split("sseHub(").length).toBe(1);
-    expect(app.indexOf("window.PiaynLib.pageHead({")).toBeLessThan(app.indexOf("\n// Store-backed globals (Stage 8.5a")); // (the main view's variables: STORE_VARS, then lets)
+    expect(app.split("sseHub(").length).toBe(2); // (appSource holds the head since Stage 8.8m)
+    expect(app.indexOf("} = pageHead({")).toBeLessThan(app.indexOf("const S = pageSessions({")); // (web/core/page/app.ts: the head first)
     expect(head).toContain("    open: (url: string) => new EventSource(url),\n"); // (a page that replaced window.EventSource gets its own)
     expect(app).toContain("resume: (id) => DC.stream(id),"); // (Stage 8.6b: the device cache, web/core/device-cache.ts)
     expect(head).toContain('Object.defineProperty(window, "events", { get: () => hub.session, configurable: true });');
@@ -366,7 +366,7 @@ describe("app.js: the page's one hub", () => {
     expect(head).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
     expect(head).toContain('addEventListener("online", () => hub.online());');
     // nothing else makes a stream or assigns the two names
-    expect(app.split("new EventSource(").length).toBe(1);
+    expect(app.split("new EventSource(").length).toBe(2); // (the head's one: appSource holds it since Stage 8.8m)
     expect(app).not.toMatch(/\b(events|listEvents) = /);
     expect(app).not.toMatch(/\b(events|listEvents)\.addEventListener\(/);
     for (const gone of ["sseRegistry(", "attachSse", "streamWatch", "syncListFeed", "openStream", '"streamOpen"', "auxStreamRegistry("]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
@@ -388,26 +388,26 @@ describe("app.js: the page's one hub", () => {
     expect(line("sessions", "both")[0]).toEqual(["(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }", 10]);
     expect(line("providers", "both")).toEqual([["(ev) => onSignInChange(ev.data)", 20]]);
     expect(line("title", "both")).toEqual([["(ev) => onTitleEvent(ev.data)", 30]]);
-    expect(line("logout", "session")).toEqual([["() => { events.close(); showLogin(); }", 40]]);
+    expect(line("logout", "session")).toEqual([["() => { hub.session?.close(); showLogin(); }", 40]]);
     expect(line("logout", "list")).toEqual([["() => { hub.closeList(); showLogin(); }", 40]]);
     expect(line("gone", "session")).toEqual([["sessionGone", 50]]);
     expect(line("gone", "list")).toEqual([]);
     // (Stage 8.6a, D424: web/core/session.ts gone — the stream closed, forgotten or the feed, the lists: tests/web-session.test.ts)
     expect(fnBody(sessionsSource(), "sessionGone")).toContain("SESSION().gone();"); // (Stage 8.8j: web/core/page/sessions.ts)
-    const env = between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n");
-    for (const w of ["closeStream: () => hub.closeSession(),", "forget: (id) => forgetSession(id),", 'goneNotice: (id) => { if (id !== deletingNow()) notice(() => t("session.deleted")); }', "syncList: () => hub.syncList(),"]) expect(env).toContain(w);
+    const env = between(app, "const SESSION: any = pageSession({", "\n  } as any);\n");
+    for (const w of ["closeStream: () => hub.closeSession(),", "forget: (id: string) => forgetSession(id),", 'goneNotice: (id: string) => { if (id !== deletingNow()) notice(() => I18N.t("session.deleted")); }', "syncList: () => hub.syncList(),"]) expect(env).toContain(w);
   });
 
   test("the page's opens and closes: openSession ends with the hub's stream; the rest at sessionOpen 81 (after 80 closes the old one), sessionClose 11; the feed at sessionClose 190, last", () => {
-    expect(between(app, "const SESSION = window.PiaynLib.pageSession({", "\n});\n")).toContain("stream: (id) => hub.openSession(id),"); // (session.ts open: the stream last, tests/web-session.test.ts)
+    expect(between(app, "const SESSION: any = pageSession({", "\n  } as any);\n")).toContain("stream: (id: string) => hub.openSession(id),"); // (session.ts open: the stream last, tests/web-session.test.ts)
     const open = hookFns(app, "sessionOpen");
-    expect(open.indexOf("() => hub.sessionOpened()")).toBeGreaterThan(open.findIndex((f) => f.startsWith("() => { if (events) events.close();")));
-    expect(app).toContain('App.on("sessionOpen", () => hub.sessionOpened(), 81);');
+    expect(open.indexOf("() => hub.sessionOpened()")).toBeGreaterThan(open.findIndex((f) => f.startsWith("() => { hub.session?.close();")));
+    expect(app).toContain('  App.on("sessionOpen", () => hub.sessionOpened(), 81);');
     expect(app).toContain('App.on("sessionClose", () => hub.sessionClosed(), 11);');
     expect(hookFns(app, "sessionClose").at(-1)).toBe("() => hub.syncList()");
     // (showLogin: web/features/frame/login.ts since Stage 8.7i — the stream, the login occasion, the app hidden, then the feed)
     expect(fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "showLogin")).toMatch(/L\(\)\.closeStream\?\.\(\);\n  L\(\)\.closeOverlays\?\.\("login"\);\n  const app = \$\("app"\);\n  if \(app\) app\.hidden = true;\n  L\(\)\.syncList\?\.\(\);/);
-    expect(readFileSync(join(ROOT, "public", "app.d", "bridge.js"), "utf8")).toContain("closeStream: () => { if (events) events.close(); }, syncList: () => hub.syncList(),");
+    expect(readFileSync(join(ROOT, "web", "core", "page", "lent.ts"), "utf8")).toContain("closeStream: () => { hub.session?.close(); }, syncList: () => hub.syncList(),");
     const reg = overlayRegs(app).find((r) => r.name === "aux-streams");
     expect(reg && [reg.close, reg.closeOn]).toEqual(['() => App.closeAux("login")', { login: 67 }]);
     expect(lib.STREAM_PARK_MS).toBe(60000);

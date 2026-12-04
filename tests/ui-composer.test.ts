@@ -132,8 +132,8 @@ describe("composer drafts in the page (source checks; the drafts, the history an
     expect(pageSource()).toContain('addEventListener("pagehide", flushDraft);');
     expect(pageSource()).toContain('document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });');
     expect(hookFns(app, "sessionForget")).toContain("(id) => COMPOSER.dropDraft(id)"); // forgetSession (Stage 3.0p)
-    expect(app).toContain("park: (id) => parkComposer(id),");
-    expect(app).toContain("focus: (opened) => { if (opened && desktop() && text) text.focus(); }"); // (web/core/session.ts open calls it after the parts)
+    expect(app).toContain("park: (id: string) => parkComposer(id),");
+    expect(app).toContain("focus: (opened: boolean) => { if (opened && desktop()) $(\"text\")?.focus(); }"); // (web/core/session.ts open calls it after the parts)
     // a #id that no longer exists: its composer text becomes the no-session one, its stored draft goes
     // (Stage 8.8j: refreshSessions and pruneStaleDrafts are web/core/page/sessions.ts's)
     const refresh = fnBody(sessionsSource(), "refreshSessions"), missing = refresh.slice(refresh.indexOf('usable === "missing"'));

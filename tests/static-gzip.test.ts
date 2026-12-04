@@ -42,7 +42,7 @@ describe("static compression (Stage 5.3l)", () => {
   test("an asset's first gzip: the headers at once, the body when made; requests meanwhile share it; a 304 and a HEAD wait for nothing", async () => {
     const serve = loadStatic(join(ROOT, "public"));
     const page = await serve(req("/"), "/")!.text();
-    const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(page)![0];
+    const url = /\/assets\/i18n\/ko\.[0-9a-f]{12}\.js/.exec(page)![0];
     const raw = Buffer.from(await serve(req(url), url)!.arrayBuffer());
     const first = serve(req(url, { "accept-encoding": "gzip" }), url)!, second = serve(req(url, { "accept-encoding": "gzip" }), url)!;
     for (const r of [first, second]) expect([r.status, r.headers.get("content-encoding"), r.headers.get("cache-control")]).toEqual([200, "gzip", "public, max-age=31536000, immutable"]);
