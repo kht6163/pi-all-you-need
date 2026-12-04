@@ -130,7 +130,6 @@ export async function ensure(): Promise<void> {
 /** After the list changed: what shows it draws again, and a host this tab added may need its key check. */
 export function afterChange(changed: string[]): void {
   bump();
-  (legacy().renderPlaces as (() => void) | undefined)?.();
   // (Stage 3.9g) a remote project's availability follows its host's state: the sidebar's rows load again
   const projects = legacy().projects?.() ?? [];
   if (changed.some((id) => projects.some((p) => { const host = L().sshProjectHost(p); return !!host && host.id === id; }))) (legacy().reloadProjects as (() => void) | undefined)?.();

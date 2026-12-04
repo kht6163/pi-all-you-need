@@ -19,6 +19,8 @@ export type UiState = {
   settingsTab: string;
   /** Counts selectTab calls: a part that loads when its tab shows (the about card) reacts to each showing. */
   tabShown: number;
+  /** (Stage 8.5j) The folder picker is open (web/features/picker; app.js's store-backed `pk`). */
+  picker: boolean;
 };
 
 /**
@@ -63,7 +65,7 @@ export type SessionState = {
 export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState> };
 
 export const meInitial = (): MeState => ({ me: null });
-export const uiInitial = (): UiState => ({ page: "chat", settingsTab: "general", tabShown: 0 });
+export const uiInitial = (): UiState => ({ page: "chat", settingsTab: "general", tabShown: 0, picker: false });
 export const listInitial = (): ListState => ({
   sessions: [], more: undefined, loaded: false, archived: [], archivedMore: undefined,
   projects: [], projectsLoaded: false, projectsUnreadable: false, projLists: {},

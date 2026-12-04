@@ -1,14 +1,14 @@
 // SSH as React (Stage 8.2f; was app.d/ssh.js). The settings tab is a lazy chunk (D417); in the first chunk: the host
 // list's model (model.ts), the login question's dialog, the session's host chip, the picker's remote group and
 // Settings > Projects' line, with the hub's registrations at the orders ssh.js had (settingsTab 19, sessionOpen 199,
-// pickerPlaces 19, SSE ssh 159 / extensions 169 / open 179 / ssh-auth 189 on both streams, the ssh-auth overlay).
+// pickerPlaces 19 (a slot part since 8.5j), SSE ssh 159 / extensions 169 / open 179 / ssh-auth 189 on both streams, the ssh-auth overlay).
 import { hook, mount, provide, registerIsland, sse } from "../../core/bridge.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { legacy } from "../../core/globals.ts";
 import { settingsPane } from "../../core/settings.tsx";
-import { t } from "../../core/i18n.ts";
+import { contribute } from "../../core/slots.ts";
 import { AskDialog } from "./AskDialog.tsx";
-import { bump, closeAsk, ensure, hostById, onAuth, onEvent, onStreamOpen, onSwitch, openSshHost, S } from "./model.ts";
-import { Chip, ProjNote } from "./Outside.tsx";
+import { bump, closeAsk, ensure, onAuth, onEvent, onStreamOpen, onSwitch, openSshHost, S } from "./model.ts";
+import { Chip, PickerHosts, ProjNote } from "./Outside.tsx";
 
 settingsPane("ssh", () => import("./SshPane.tsx"));
 registerIsland("ssh:ask", AskDialog);
@@ -52,20 +52,8 @@ sse("open", onStreamOpen, 179); // a stream (re)opened
 legacy().overlay?.("ssh-auth", { close: () => closeAsk(false), closeOn: { login: 79, hashchange: 39, "open:overlay": 29, settings: 49, "open:settings": 59 } });
 hook("sessionOpen", 199, () => { chip(); bump(); });
 
-/** The folder picker's remote group: each host, its dot; a click browses its home on that host. */
-hook("pickerPlaces", 19, (add: (title: string, btns: HTMLElement[]) => void) => {
-  if (!S.data) { void ensure(); return; } // (its load draws the open picker's places again)
-  const placeBtn = legacy().placeBtn as (label: string, path: string, icon: string, p: unknown, host: unknown) => HTMLElement;
-  add(t("ssh.picker.group"), pageLib().sshPickerHosts(S.data).map((h: { id: string; name: string; tone: string }) => {
-    const b = placeBtn(h.name, "~", "remote", null, { id: h.id, name: h.name });
-    const dot = document.createElement("span");
-    dot.className = "ssh-dot";
-    dot.dataset.tone = h.tone;
-    b.appendChild(dot);
-    b.title = `${h.name} · ${pageLib().sshStateLine(hostById(h.id), true, false).text}`;
-    return b;
-  }));
-});
+/** The folder picker's remote group (Outside.tsx PickerHosts): each host, its dot; a click browses its home on that host. */
+contribute("pickerPlaces", { order: 19, Component: PickerHosts });
 
 /** Settings > Projects: a line saying where remote projects come from, with a link to this tab. */
 hook("settingsTab", 19, (tab: string) => {

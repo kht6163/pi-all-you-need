@@ -140,7 +140,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/settings-projects.js", ["loadSettingsProjects", "spRow", "spModelPanel", "setProjectModel", "renderSettingsProjects", "recolorProject", "renameProjectInRow", "deleteProject"]],
   ["app.d/fork.js", ["closeForkMenu", "openForkMenu", "forkFrom", "openResendMenu", "showResendModels", "resendFrom", "editAndResend", "lookupLineage", "syncForked"]],
   ["app.d/plan.js", ["planOn", "setPlan", "syncPlan", "planGoalRow", "rememberGoal", "postGoal", "editGoal"]],
-  ["app.d/picker.js", ["openPicker", "closePicker", "pickerGo", "showListing", "renderPlaces", "renderPicker", "syncPickerFoot", "pickerSelect", "pickerMkdir", "pickerTypeAhead"]],
+  // (app.d/picker.js: web/features/picker since Stage 8.5j)
   ["app.d/mentions.js", ["loadFileList", "closeMention", "updateMention", "renderMention", "pickMention", "mentionKey"]],
   ["app.d/drafts.js", ["scheduleDraft", "flushDraft", "showNewDraft", "pruneStaleDrafts", "sessionSent", "historyKey"]],
   ["app.d/commands.js", ["loadCommands", "closeCommands", "updateCommands", "renderCommands", "commandKey", "runCommand", "clearCommandText", "submitCommand"]],

@@ -101,7 +101,6 @@ describe("app.js registrations", () => {
       "syncComposer",
       '() => { if (!provider) return; const shown = pvErrorMsg; pvSig = ""; renderProvider(); if (!pvBusy) showPvError(shown); }',
       "relocalizeProviders",
-      "() => { if (pk) { renderPlaces(); renderPicker(); } }",
       '() => { if (page === "settings" && settingsTab === "projects") renderSettingsProjects(); }',
       "() => { if (spMsg) setSpMsg(spMsg.fn, spMsg.kind); }",
       "() => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }",
@@ -265,7 +264,6 @@ describe("app.js registrations", () => {
       deleteConfirm: ["", "s", "s, add"], // (Stage 3.4b)
       modelChip: ["", "c", "c, m"], // (Stage 3.6i)
       sessionFilter: [""], sessionCreated: ["", "id", "sid"], // (Stage 3.8h)
-      pickerPlaces: ["", "add"], // (Stage 3.9f)
       mentionItems: ["", "{ sid, m }"], // (Stage 3.9l)
       extCard: ["", "row", "row, card"], // (Stage 3.9v)
       fileViewer: ["", "v", "v, head"], // (Stage 4.0b)

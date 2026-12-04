@@ -2,6 +2,7 @@
 // saves, Esc cancels), path, session counts and status; a color choice (automatic or one of the eight); delete (the
 // same flow as the sidebar's project menu, deleteProject: the project together with its sessions; never the default).
 // spModel: the project whose default model list is open (Stage 2.4d; one at a time, like spColor's palette).
+const pkErr = (err) => requestErrorText(err.code || "", err.message, err.params);
 let spRows = null, spComplete = true, spMsg = null, spEdit = null, spColor = null, spModel = null, spModelBusy = false;
 function setSpMsg(fn, kind) {
   spMsg = fn ? { fn, kind } : null;

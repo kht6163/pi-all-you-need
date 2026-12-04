@@ -8,6 +8,7 @@ import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import type { PickerPlaces } from "../picker/Body.tsx";
 import { currentHost, ensure, hostById, openSshHost, S, sshUi, waiting } from "./model.ts";
 
 export function Chip({ el }: { el: HTMLButtonElement }) {
@@ -27,6 +28,24 @@ export function Chip({ el }: { el: HTMLButtonElement }) {
     el.onclick = () => { const x = currentHost(); if (x) openSshHost(x.id); };
   });
   return <><Icon name="remote" /><span className="ssh-chip-text">{host ? name : ""}</span><span className="ssh-dot" /></>;
+}
+
+/** (Stage 3.9f; a slot part of the picker since 8.5j) The folder picker's remote group: each host with its dot; a click browses its home there. */
+export function PickerHosts({ args: [P] }: { args: [PickerPlaces] }) {
+  const t = useT();
+  useStore(sshUi, (s) => s.rev);
+  useEffect(() => { if (!S.data) void ensure(); }); // (its load draws the group)
+  if (!S.data) return null;
+  const L = pageLib();
+  return (
+    <P.Group title={t("ssh.picker.group")}>
+      {L.sshPickerHosts(S.data).map((h: { id: string; name: string; tone: string }) => (
+        <P.Place key={h.id} label={h.name} path="~" icon="remote" host={{ id: h.id, name: h.name }} title={`${h.name} · ${L.sshStateLine(hostById(h.id), true, false).text}`}>
+          <span className="ssh-dot" data-tone={h.tone} />
+        </P.Place>
+      ))}
+    </P.Group>
+  );
 }
 
 export function ProjNote({ el }: { el: HTMLElement }) {

@@ -241,8 +241,7 @@ describe("app.js wiring", () => {
       ["closeCtxDialog", 'backStack.close("ctx-dialog");', ""],
       ["confirmDanger", 'backStack.open("confirm", () => closeConfirm(false));', ""],
       ["closeConfirm", 'backStack.close("confirm");', ""],
-      ["openPicker", 'backStack.open("picker", () => closePicker());', ""],
-      ["closePicker", 'backStack.close("picker");', ""],
+      // (the picker's layer: web/features/picker/store.ts since Stage 8.5j, tests/web-picker.test.tsx)
     ];
     for (const [name, code] of pairs) expect([name, fnBody(app, name).includes(code)]).toEqual([name, true]);
     // a close takes the layer off only when it was open (after the early return of an already closed one)
@@ -286,7 +285,7 @@ describe("app.js wiring", () => {
     // tests/web-changes.test.tsx)
     const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(hc).toMatch(/^addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/);
-    expect(missingFrom(overlayNames(app, "hashchange"), ["picker"])).toEqual([]);
+    // (the picker's hashchange 10: web/features/picker since Stage 8.5j, tests/web-picker.test.tsx)
   });
 });
 

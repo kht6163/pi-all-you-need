@@ -63,9 +63,6 @@ addEventListener("popstate", () => backStack.onPop());
 //   not drawn. None (or a throw, or no function): every session, as before
 // - "sessionCreated" (id): newSession / ensureSession, right after this tab made a session (before its list refresh):
 //   a feature gives it something of its own (session tags: the filter's tags)
-// Stage 3.9f (D166): the folder picker's places:
-// - "pickerPlaces" (add): renderPlaces, after the projects: add(title, buttons) adds a group of places of a feature's
-//   own (SSH's remote hosts: placeBtn with a host); none is shown when the buttons are empty
 // Stage 3.9l (D174): the composer's @ list:
 // - "mentionItems" ({ sid, m }): updateMention, through App.first: a handler that returns a non-empty array puts those
 //   items above the files (the same array for the same list and query, so a pick survives a caret move), each
@@ -125,7 +122,6 @@ const App = window.PiaynLib.hookRegistry([
   "modelChip",
   "sessionFilter",
   "sessionCreated",
-  "pickerPlaces",
   "mentionItems",
   "extCard",
   "fileViewer",
@@ -213,6 +209,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ti
 // before. A change in place (x.push, x[k] = v, a Set's add, lib markSeen on `seen`) would bypass the store: the list's
 // actions (LIST, web/core/list.ts) do those, and tests/store-globals.test.ts fails on one in public/. One name per line
 // (tests/fragments.test.ts keeps app.d's names apart from these); the list grows wave by wave and goes in 8.8.
+// (Stage 8.5j) pk: the folder picker is open (web/features/picker); only read here.
 const STORES = window.PiaynLib.pageStores();
 const STORE_VARS = {
   current: ["session", "sid"],
@@ -230,7 +227,8 @@ const STORE_VARS = {
   extraTitle: ["list", "titles"],
   seen: ["list", "seen"],
   marked: ["list", "marked"],
-  since: ["list", "since"]
+  since: ["list", "since"],
+  pk: ["ui", "picker"]
 };
 /** Makes window[name] read and write field `field` of store `st`. */
 function storeVar(name, st, field) {
@@ -909,9 +907,10 @@ function askForProject(opts = {}) {
   const why = projectAskReason(projects, projectsUnreadable);
   if (why === "unreadable") { notice(() => t("err.projects_unreadable")); return; }
   setDrawer(false); leaveSettings();
-  openPicker("new", { first: why });
-  if (pk && opts.files && opts.files.length) pk.pending = { files: [...opts.files], pasted: !!opts.pasted };
+  openPicker("new", { first: why, files: opts.files, pasted: !!opts.pasted });
 }
+/** (Stage 8.5j) The folder picker (web/features/picker): "new" adds a folder and starts a session there, "add" only adds it. */
+function openPicker(mode, opts) { bridgeCall("openPicker", mode, opts); }
 /** ensureSession's error when it had to ask for a project instead: the caller shows nothing more. */
 const askedForProject = (err) => !!(err && err.askedForProject);
 /** GET /api/projects (one at a time; syncReady after it: LIST's onProjects). `via`: boot's own api. */

@@ -123,10 +123,9 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(seg).toContain('role="radiogroup"');
     expect([...seg.matchAll(/data-side="(\w+)"/g)].map((m) => m[1])).toEqual(["recent", "projects", "priority", "archived"]);
     expect([...seg.matchAll(/role="radio"/g)].length).toBe(4);
-    for (const id of ["new", "new-pick", "project-menu", "proj-chip", "proj-chip-name", "picker", "pk-places", "pk-crumbs", "pk-list", "pk-open", "pk-path", "pk-hidden", "pk-new", "st-tab-projects", "st-projects", "sp-list", "sp-add"]) expect(html).toContain(`id="${id}"`);
+    for (const id of ["new", "new-pick", "project-menu", "proj-chip", "proj-chip-name", "picker", "st-tab-projects", "st-projects", "sp-list", "sp-add"]) expect(html).toContain(`id="${id}"`);
     expect(html.indexOf('id="proj-chip"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
-    const pk = html.slice(html.indexOf('<div id="picker"'));
-    expect(pk).toContain('role="dialog" aria-modal="true" aria-labelledby="pk-title"');
+    // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
     for (const sym of ["i-folder", "i-folder-plus", "i-home", "i-hard-drive", "i-corner-left-up", "i-link"]) expect((html.match(new RegExp(`id="${sym}"`, "g")) ?? []).length).toBe(1);
     // the tab order of settings follows SETTINGS_TABS
@@ -145,11 +144,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect((app.match(/api\("\/api\/sessions", \{ method: "POST", body: newSessionBody\(pid(?:, false)?\) \}\)/g) ?? []).length).toBe(2);
     expect(app).toContain("const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : { projectId: pid });");
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST" \}\)/);
-    const esc = app.slice(app.indexOf('$("picker").addEventListener("keydown"'));
-    expect(esc.slice(0, 600)).toMatch(/e\.key === "Escape"\) \{\s*e\.preventDefault\(\); e\.stopPropagation\(\);/);
-    expect(app).toContain('$("app").inert = true');
-    // a stale browse answer is dropped
-    expect(app).toMatch(/if \(pk !== p \|\| my !== p\.asked\) return;/);
+    // (the picker's Esc, #app inert, a stale browse answer dropped: tests/web-picker.test.tsx, Stage 8.5j)
     // Archived is never remembered; recent / projects are
     expect(app).toContain('if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}');
     // the settings tab loads its list, also on returning to the tab
@@ -212,21 +207,13 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(hookFns(app, "sessionForget").join("\n")).toContain("LIST.forget(id)"); // forgetSession (Stage 3.0p)
   });
 
-  test("a 401 closes the picker (and the project menu) before the login form shows; Back closes only the picker", () => {
+  test("a 401 closes the project menu before the login form shows (the picker: tests/web-picker.test.tsx, Stage 8.5j)", () => {
     // (showLogin closes the "login" occasion's overlays before it shows the form, Stage 3.0s)
-    expect(missingFrom(overlayNames(app, "login"), ["picker", "project-menu"])).toEqual([]);
-    expect(overlayRegs(app).find((r) => r.name === "picker")).toMatchObject({ close: "closePicker", closeOn: { login: 10, hashchange: 10 } });
+    expect(missingFrom(overlayNames(app, "login"), ["project-menu"])).toEqual([]);
     expect(overlayRegs(app).find((r) => r.name === "project-menu")!.close).toBe("() => closeProjectMenu(false)");
-    // a layer of the back stack (Stage 2.5t, tests/ui-back.test.ts): Back closes it; closing it takes its entry off
-    expect(fnBody(app, "openPicker")).toContain('backStack.open("picker", () => closePicker());');
-    const close = fnBody(app, "closePicker");
-    expect(close).toContain('const popped = backStack.close("picker");');
-    expect(close).toContain("return popped;");
     expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
     expect(app).not.toContain("pickerPopWait");
     expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/); // (the picker first: Stage 3.0s)
-    // Open navigates only after the picker's history entry is gone
-    expect(app).toContain("await closePicker();\n  if (mode === \"add\")");
   });
 
   test("a project's name can be reset: an emptied field saves \"\" (the automatic name is the placeholder)", () => {
@@ -353,7 +340,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // projects.json unreadable: adding a project would fail (503) -> a notice, no picker
     expect(ask).toContain('if (why === "unreadable") { notice(() => t("err.projects_unreadable")); return; }');
     expect(ask.indexOf('why === "unreadable"')).toBeLessThan(ask.indexOf("openPicker("));
-    expect(ask).toContain('openPicker("new", { first: why });');
+    expect(ask).toContain('openPicker("new", { first: why, files: opts.files, pasted: !!opts.pasted });'); // (the picker: tests/web-picker.test.tsx)
     const ns = fnBody(app, "newSession");
     expect(ns).toContain("if (!pid) { setDrawer(false); askForProject(); return; }");
     expect(ns.indexOf("if (!pid)")).toBeLessThan(ns.indexOf('postSession(pid)'));
@@ -367,8 +354,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // the new-session buttons go through newSession (no direct POST without a project)
     expect(app).toContain('$("new").onclick = () => newSession();');
     expect(app).toContain('$("new-top").onclick = () => newSession();');
-    // the picker's Open in "new" mode adds the folder and then starts the session in it
-    expect(app).toContain("const sid = await newSession(id);");
+    // (the picker's Open in "new" mode adds the folder and then starts the session in it: tests/web-picker.test.tsx)
     expect(fnBody(app, "newSession")).toContain("return String(r.id);");
   });
 
@@ -433,20 +419,12 @@ describe("no default project: a new session needs a project (askForProject)", ()
 
   test("files pasted or dropped with no project wait in the picker and are attached to the session Open starts", () => {
     expect(fnBody(app, "addFiles")).toContain("await ensureSession(undefined, { files, pasted })");
-    expect(fnBody(app, "askForProject")).toContain("if (pk && opts.files && opts.files.length) pk.pending = { files: [...opts.files], pasted: !!opts.pasted };");
-    const open = app.slice(app.indexOf('$("pk-open").onclick'), app.indexOf('$("pk-cancel").onclick'));
-    // read before closePicker (it clears pk), attached only to the session just opened
-    expect(open.indexOf("pending = p.pending")).toBeLessThan(open.indexOf("await closePicker()"));
-    expect(open).toContain("if (sid && pending && current === sid) addFiles(pending.files, pending.pasted);");
+    // (they wait in the picker and the session Open starts gets them: tests/web-picker.test.tsx, Stage 8.5j)
+    expect(fnBody(app, "askForProject")).toContain("files: opts.files, pasted: !!opts.pasted");
   });
 
   test("a folder that holds $PIAYN_HOME (Stage 6.5i, D354): the first Open shows the warning in the picker, a second Open of that folder sends holdsHome; $PIAYN_HOME itself: the server's refusal as an error", () => {
-    const open = app.slice(app.indexOf('$("pk-open").onclick'), app.indexOf('$("pk-cancel").onclick'));
-    expect(open).toContain("const holdsHome = !p.host && p.homeAck === tg.path;");
-    expect(open).toContain('JSON.stringify(p.host ? { host: p.host, path: tg.path } : { path: tg.path, ...(holdsHome ? { holdsHome: true } : {}) })');
-    const warn = open.slice(open.indexOf('err.code === "project_holds_piayn_home"'));
-    expect(warn.slice(0, warn.indexOf("} else {"))).toContain('p.homeAck = tg.path;\n      p.busy = false;\n      syncPickerFoot();\n      setPkMsg(() => t("picker.holdsHome"), "warn");\n      return;');
-    expect(fnBody(app, "pickerGo")).toContain("p.homeAck = null;"); // (another folder shown: warned again)
+    // (the picker's two Opens and holdsHome: tests/web-picker.test.tsx, Stage 8.5j)
     expect(cssSource()).toContain(".pk-msg.warn{ color:var(--warning); }");
     for (const l of I18N_LOCALES) {
       for (const k of ["picker.holdsHome", "err.project_in_piayn_home"]) expect([l, k, I18N.has(k), withLocale(l, () => I18N.t(k)) !== k]).toEqual([l, k, true, true]);
@@ -454,31 +432,11 @@ describe("no default project: a new session needs a project (askForProject)", ()
     }
   });
   test("\"Create it\": a typed path that is missing offers .pk-create, which makes it (parents too) and shows the new folder", () => {
-    expect(app).toContain('$("pk-path-form").onsubmit = (e) => { e.preventDefault(); const v = $("pk-path").value.trim(); if (v) pickerGo(v, { typed: true }); };');
-    // only a typed path that is missing gets the button, with the path as typed (the server expands "~" and makes parents)
-    expect(fnBody(app, "pickerGo")).toContain('setPkMsg(() => pkErr(err), "error", opts.typed && err.code === "path_missing" ? String(path) : undefined);');
-    const msg = fnBody(app, "setPkMsg");
-    expect(msg).toContain('el("button", "btn btn-sm btn-outline pk-create")');
-    expect(msg).toContain('t("picker.createIt", { path: create })');
-    expect(msg).toContain("b.onclick = () => pickerMkdir(create);");
-    const mk = fnBody(app, "pickerMkdir");
-    expect(mk).toContain('api("/api/fs/mkdir", { method: "POST", body: JSON.stringify(p.host ? { host: p.host, path } : { path }) })'); // (Stage 3.9f: on an SSH host, its id too)
-    expect(mk).toContain("p.asked++;"); // an earlier browse must not replace the new folder
-    expect(mk).toContain("showListing(r, { typed: true });");
-    expect(mk).toContain('setPkMsg(() => pkErr(err), "error");'); // a refusal: the error, no second Create button
+    // (the button, its path, the mkdir request: tests/web-picker.test.tsx, Stage 8.5j)
     for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("picker.createIt", { path: "~/a/b" }))).toContain("~/a/b");
   });
   test("the picker's lead line (#pk-lead): shown only when opened by askForProject; translated in every locale", () => {
-    const pk = html.slice(html.indexOf('<div id="picker"'));
-    expect(pk).toContain('<p id="pk-lead" class="pk-lead" data-i18n="project.addFirst" hidden></p>');
-    expect(pk.indexOf('id="pk-lead"')).toBeLessThan(pk.indexOf('class="pk-body"'));
-    const op = fnBody(app, "openPicker");
-    expect(op).toContain("lead.hidden = !opts.first;");
-    // the reason picks the text (kept in data-i18n so a language switch refills it); the lead describes the dialog
-    expect(op).toContain('lead.dataset.i18n = opts.first === "noneUsable" ? "project.noneUsable" : "project.addFirst";');
-    expect(op).toContain('panel.setAttribute("aria-describedby", "pk-lead");');
-    expect(op).toContain('} else panel.removeAttribute("aria-describedby");');
-    expect(html).toContain('<div class="pk-panel" role="dialog" aria-modal="true" aria-labelledby="pk-title">');
+    // (the line, its text and aria-describedby: tests/web-picker.test.tsx, Stage 8.5j)
     expect(css).toMatch(/\.pk-lead\{[^}]*border-bottom:1px solid var\(--border\);/);
     for (const k of ["project.addFirst", "project.noneUsable", "err.project_required", "err.projects_unreadable", "project.none"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k)));
@@ -568,35 +526,7 @@ describe("per-project default model (Stage 2.4d)", () => {
 });
 
 describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () => {
-  const app = appSource();
-  // the dialog's key handler and pickerTypeAhead after it, to its closing brace (Stage 5.7a: not to the next section's
-  // head, which moves into a fragment named after the picker's: the cut would run on over other fragments)
-  const keys = between(app, '$("picker").addEventListener("keydown"', "\n}\n");
-  test("outside a text field: Ctrl/Cmd+Enter clicks Open, Alt+Up clicks the parent button, a letter jumps", () => {
-    expect(keys.indexOf("if (inField) return;")).toBeGreaterThan(0);
-    const after = keys.slice(keys.indexOf("if (inField) return;"));
-    expect(after).toContain('else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); $("pk-open").click(); }');
-    expect(after).toContain('else if (e.key === "ArrowUp" && e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $("pk-up").click(); }');
-    // Space stays the list's select key; IME composition never reaches here (the handler's first line)
-    expect(after).toContain('else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) pickerTypeAhead(e);');
-    expect(keys).toMatch(/^\$\("picker"\)\.addEventListener\("keydown", \(e\) => \{\n  if \(e\.isComposing \|\| e\.keyCode === 229\) return;/);
-    // the list's own handler ignores modified keys, so Ctrl+Enter / Alt+Up bubble to the dialog's
-    const list = app.slice(app.indexOf('$("pk-list").addEventListener("keydown"'));
-    expect(list.slice(0, 200)).toContain("if (!b || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;");
-  });
-  test("pickerTypeAhead: typeAhead over the shown names, moves the focus (roving tabindex) without selecting", () => {
-    const fn = fnBody(app, "pickerTypeAhead");
-    expect(keys).toContain("function pickerTypeAhead(e) {");
-    expect(fn).toContain('pkTyped = typeAhead(pkTyped, e.key, Date.now(), items.map((b) => b.querySelector(".pk-item-name").textContent));');
-    expect(fn).toContain("for (const x of items) x.tabIndex = x === n ? 0 : -1; n.focus();");
-    expect(fn).not.toContain("pickerSelect");
-    expect(app).toMatch(/const \{[^}]*\btypeAhead\b[^}]*\} = window\.PiaynLib;/);
-    // a new listing (pickerGo / Backspace / Enter into a folder) and closing the dialog start the typed text over
-    const show = app.slice(app.indexOf("function showListing("), app.indexOf("function focusPickerList("));
-    const close = app.slice(app.indexOf("function closePicker("), app.indexOf("function closePicker(") + 200);
-    expect([show.includes("pkTyped = null;"), close.includes("pk = null;\n  pkTyped = null;")]).toEqual([true, true]);
-    expect(app.indexOf("let pkTyped = null;")).toBeLessThan(app.indexOf("function closePicker("));
-  });
+  // (the keys and the type-ahead themselves: tests/web-picker.test.tsx, React since Stage 8.5j)
   test("the list's hint names the keys in every locale", () => {
     const L = (globalThis as any).PiaynLocales;
     for (const loc of I18N_LOCALES) expect([loc, L[loc]["picker.hint"].includes("Ctrl+Enter"), L[loc]["picker.hint"].includes("Alt+↑")]).toEqual([loc, true, true]);

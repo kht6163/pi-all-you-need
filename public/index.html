@@ -534,45 +534,11 @@
     </div>
   </div>
 </div>
-<!-- the folder picker (a modal over everything, settings included): places, a breadcrumb path bar (or a typed path),
-     the subfolders of the shown folder (GET /api/fs), a new folder (POST /api/fs/mkdir); Open adds the folder as a project
-     (POST /api/projects) and starts a session there, or (opened from settings) only adds it. -->
-<div id="picker" class="picker" hidden>
-  <div class="pk-backdrop" id="pk-backdrop"></div>
-  <div class="pk-panel" role="dialog" aria-modal="true" aria-labelledby="pk-title">
-    <header class="pk-head">
-      <h2 id="pk-title" class="st-title" data-i18n="picker.title"></h2>
-      <button id="pk-close" class="icon-btn" type="button" data-i18n-aria-label="picker.cancel" data-i18n-title="picker.cancel"><svg class="i"><use href="#i-x"/></svg></button>
-    </header>
-    <!-- shown when a new session needs a project and none can take one (app.js askForProject) -->
-    <p id="pk-lead" class="pk-lead" data-i18n="project.addFirst" hidden></p>
-    <div class="pk-body">
-      <nav id="pk-places" class="pk-places" data-i18n-aria-label="picker.places"></nav>
-      <div class="pk-main">
-        <div class="pk-bar">
-          <button id="pk-up" class="icon-btn" type="button" data-i18n-aria-label="picker.up" data-i18n-title="picker.up"><svg class="i"><use href="#i-corner-left-up"/></svg></button>
-          <nav id="pk-crumbs" class="pk-crumbs" data-i18n-aria-label="picker.path"></nav>
-          <button id="pk-type" class="icon-btn" type="button" aria-expanded="false" aria-controls="pk-path-form" data-i18n-aria-label="picker.typePath" data-i18n-title="picker.typePath"><svg class="i"><use href="#i-pencil"/></svg></button>
-        </div>
-        <form id="pk-path-form" class="pk-form" hidden><input id="pk-path" class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" data-i18n-aria-label="picker.typePath" data-i18n-placeholder="picker.typePath"><button type="submit" class="btn btn-outline" data-i18n="picker.go"></button></form>
-        <div class="pk-tools">
-          <label class="pk-check"><input id="pk-hidden" type="checkbox"><span data-i18n="picker.hidden"></span></label>
-          <button id="pk-mkdir" type="button" class="btn btn-sm btn-ghost" aria-expanded="false" aria-controls="pk-new-form"><svg class="i"><use href="#i-folder-plus"/></svg><span data-i18n="picker.newFolder"></span></button>
-        </div>
-        <form id="pk-new-form" class="pk-form" hidden><input id="pk-new" class="input" maxlength="255" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-aria-label="picker.folderName" data-i18n-placeholder="picker.folderName"><button type="submit" class="btn btn-outline" data-i18n="picker.create"></button></form>
-        <div id="pk-msg" class="pk-msg" role="status" hidden></div>
-        <div id="pk-list" class="pk-list" role="listbox" data-i18n-aria-label="picker.folders" data-i18n-title="picker.hint"></div>
-      </div>
-    </div>
-    <footer class="pk-foot">
-      <div class="pk-sel"><span class="proj-sq" id="pk-sel-sq" aria-hidden="true" hidden></span><span id="pk-sel-path" class="pk-sel-path"></span><span id="pk-sel-why" class="pk-sel-why"></span></div>
-      <div class="pk-actions">
-        <button id="pk-cancel" type="button" class="btn btn-outline" data-i18n="picker.cancel"></button>
-        <button id="pk-open" type="button" class="btn btn-primary"></button>
-      </div>
-    </footer>
-  </div>
-</div>
+<!-- the folder picker (a modal over everything, settings included; outside #app: #app is inert behind it): places, a
+     breadcrumb path bar (or a typed path), the subfolders of the shown folder (GET /api/fs), a new folder (POST
+     /api/fs/mkdir); Open adds the folder as a project (POST /api/projects) and starts a session there, or (opened from
+     settings) only adds it. React draws its inside (web/features/picker, Stage 8.5j). -->
+<div id="picker" class="picker" hidden></div>
 <!-- the Changes view (Stage 2.5a): the session folder's uncommitted changes (GET /api/sessions/:id/changes) as a list,
      one file's diff (GET /changes/diff) with Revert (POST /changes/revert, after #confirm), and "π only": the files the
      agent edited in the session. A modal like #viewer, full screen on phones; before #confirm and #viewer in the page so
