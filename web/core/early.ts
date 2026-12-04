@@ -14,9 +14,9 @@ export { pageTopbar } from "./topbar.ts";
 // (Stage 8.7c) the slash commands' runners (app.js puts them on App: App.command)
 export { pageCommands } from "./commands.ts";
 // (Stage 8.7i) this browser's display choices: app.js applies the saved ones while it loads (prefsInit); Settings > General
-// sets them through app.d/bridge.js's legacy names (setTheme …)
+// sets them through the page's lent names (setTheme …; web/core/page-ref.ts)
 export { prefsInit, setTheme, setShowThinking, setFoldActivity, setAppearance } from "./prefs.ts";
-// (Stage 8.7i) a menu and the page's size (legacy().onViewportResize, followOpener)
+// (Stage 8.7i) a menu and the page's size (page-ref page.onViewportResize, followOpener; Stage 8.8p)
 export { followOpener, onViewportResize } from "./viewport.ts";
 // (Stage 8.8e, D429) the page's head: back stack, hub, SSE hub, api and the DOM helpers (app.js's first line takes them)
 export { pageHead } from "./page-head.ts";

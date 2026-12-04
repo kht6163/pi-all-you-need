@@ -18,13 +18,19 @@ const { useT, t } = await import("../web/core/i18n.ts");
 const { useLayer } = await import("../web/core/layers.ts");
 const { parseHash, useHash } = await import("../web/core/router.ts");
 const { useNow, tickListeners } = await import("../web/core/tick.ts");
-const { api, setApi } = await import("../web/core/api.ts");
+const { api, setApi, setApiBase } = await import("../web/core/api.ts");
+const { page: P, setPage } = await import("../web/core/page-ref.ts");
 
 const g = globalThis as any;
 /** Runs `f` with window.PiaynBridge set to `shell`, then removes it. */
 async function withShell<T>(shell: any, f: () => T | Promise<T>): Promise<T> {
   g.PiaynBridge = shell;
   try { return await f(); } finally { delete g.PiaynBridge; }
+}
+/** (Stage 8.8p) Runs `f` with `stand` as the page (web/core/page-ref.ts setPage), then none. */
+async function withPage<T>(stand: any, f: () => T | Promise<T>): Promise<T> {
+  setPage(stand);
+  try { return await f(); } finally { setPage(null); }
 }
 
 describe("Stage 8.1d: stores", () => {
@@ -130,7 +136,7 @@ describe("Stage 8.1d: the bridge", () => {
   test("hook goes to the vanilla App.on; without a hub it says so", async () => {
     const got: unknown[] = [];
     const fn = () => {};
-    await withShell({ ready: Promise.resolve(), resolve() {}, legacy: { on: (...a: unknown[]) => got.push(a) } }, () => B.hook("sessionMenu", 128, fn));
+    await withPage({ on: (...a: unknown[]) => got.push(a) }, () => B.hook("sessionMenu", 128, fn));
     expect(got).toEqual([["sessionMenu", fn, 128]]);
     expect(() => B.hook("sessionMenu", 128, fn)).toThrow("no vanilla hub");
   });
@@ -138,7 +144,7 @@ describe("Stage 8.1d: the bridge", () => {
   test("(Stage 8.2d) sse goes to the vanilla App.onSse at its order (both streams by default); provide lends a value once, bridgeCall calls it", async () => {
     const got: unknown[] = [];
     const fn = () => {};
-    await withShell({ ready: Promise.resolve(), resolve() {}, legacy: { onSse: (...a: unknown[]) => got.push(a) } }, () => { B.sse("ssh", fn, 159); B.sse("x", fn, 9, "session"); });
+    await withPage({ onSse: (...a: unknown[]) => got.push(a) }, () => { B.sse("ssh", fn, 159); B.sse("x", fn, 9, "session"); });
     expect(got).toEqual([["ssh", fn, { stream: "both", order: 159 }], ["x", fn, { stream: "session", order: 9 }]]);
     expect(() => B.sse("ssh", fn, 159)).toThrow("no vanilla hub");
     const f = (a: number) => a + 1;
@@ -154,20 +160,22 @@ describe("Stage 8.1d: the bridge", () => {
     expect(B.install().provided).toEqual({});
   });
 
-  test("api: a test's fake, else app.js's api, else fetch (401: unauthorized)", async () => {
+  test("api: a test's fake, else the page's api, else fetch (401: unauthorized); a component test's base throws (Stage 8.8p)", async () => {
     setApi(async (p) => `fake ${p}`);
     expect(await api("/a")).toBe("fake /a");
     setApi(null);
-    expect(await withShell({ ready: Promise.resolve(), resolve() {}, legacy: { api: async (p: string) => `legacy ${p}` } }, () => api("/b"))).toBe("legacy /b");
+    expect(await withPage({ api: async (p: string) => `page ${p}` }, () => api("/b"))).toBe("page /b");
+    await expect(api("/c")).rejects.toThrow("no fake api for /c"); // (tests/helpers/web.ts: never the network)
+    setApiBase(null);
     const realFetch = g.fetch;
     g.fetch = async (p: string) => new Response(p === "/me" ? '{"ok":1}' : "", { status: p === "/me" ? 200 : 401 });
     try {
       expect(await api("/me")).toEqual({ ok: 1 });
       await expect(api("/x")).rejects.toThrow("unauthorized");
-    } finally { g.fetch = realFetch; }
+    } finally { g.fetch = realFetch; setApiBase(async (p) => { throw new Error(`no fake api for ${p} (tests/helpers/web.ts)`); }); }
   });
 
-  test("(Stage 8.8m) legacy(): a test's stand-in first, else the page's lent object (web/core/page/lent.ts over the page object)", async () => {
+  test("(Stage 8.8m) legacy(): a test's stand-in first, else the page's lent object (web/core/page/lent.ts over the page object); (Stage 8.8p) web/core/page-ref.ts's names read the same", async () => {
     const { pageLent } = await import("../web/core/page/lent.ts");
     const { legacy } = await import("../web/core/globals.ts");
     const on: unknown[] = [];
@@ -185,8 +193,13 @@ describe("Stage 8.1d: the bridge", () => {
       expect(legacy()).toBe(lent);
       const stand = { api: async () => 1 };
       expect(await withShell({ legacy: stand }, () => legacy())).toBe(stand);
+      expect(await withPage(stand, () => legacy())).toBe(stand);
+      // (Stage 8.8p) the names through page-ref: the page's, or a stand-in page (whole: a name it lacks is missing)
+      expect([P.projects(), P.currentSession(), P.backStack, P.has("on")]).toEqual([page.projects, "", backStack, true]);
+      expect(await withPage(stand, () => [P.backStack, P.has("on"), P.currentSession(), P.has("api")])).toEqual([undefined, false, undefined, true]);
     } finally { delete g.__piaynPage; }
     expect(legacy()).toEqual({});
+    expect([P.notice("x"), P.modelRows, P.has("on")]).toEqual([undefined, undefined, false]);
   });
 
   test("boot (web/core/boot.ts, Stage 8.8m) waits for the dictionary, not the bridge; applyMe writes the me store (the settings dialog its ui store: tests/web-settings.test.tsx)", () => {
@@ -225,7 +238,7 @@ describe("Stage 8.1d: i18n, layers, route, tick", () => {
       close: async (key: string) => { log.push(`close ${key}`); },
       has: () => false,
     };
-    await withShell({ ready: Promise.resolve(), resolve() {}, legacy: { backStack } }, async () => {
+    await withPage({ backStack }, async () => {
       function Menu({ open, onClose }: { open: boolean; onClose: () => void }) { useLayer(open, "menu", onClose); return null; }
       let closed = 0;
       const r = render(<Menu open={false} onClose={() => closed++} />);

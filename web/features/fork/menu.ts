@@ -2,9 +2,9 @@
 // Stage 2.3e–f). An answer's Fork opens it with "Fork from here" and "Own git worktree"; a message's Resend and a note's
 // Retry with this model, "Another model…" (not while the model is pinned) and the option. The same button again closes
 // it (a toggle); opening closes the page's "open:overlay" overlays first.
-import { legacy } from "../../core/globals.ts";
 import { pageStores } from "../../core/stores.ts";
 import { current, forkMenu, nextN, now, type ForkMenuState } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 const expanded = (b: Element | null | undefined, on: boolean) => { if (b) b.setAttribute("aria-expanded", String(on)); };
 export const openNow = (): ForkMenuState | null => forkMenu.getState().menu;
@@ -22,12 +22,12 @@ function open(kind: ForkMenuState["kind"], btn: HTMLElement, entryId: unknown, r
   const m = openNow();
   if (m && m.btn === btn) { closeForkMenu(true); return; } // the same button again: toggle
   closeForkMenu(false);
-  (legacy().closeOverlays as ((o: string) => void) | undefined)?.("open:overlay");
+  page.closeOverlays("open:overlay");
   const sid = current();
   if (!sid || typeof entryId !== "number") return;
   now(() => forkMenu.setState({ menu: { kind, retry, btn, sid, entryId, worktree: !!pageStores().ui.getState().ownWorktree, models: false, n: nextN() } }));
   expanded(btn, true);
-  if (kind === "resend") (legacy().loadModels as ((f?: boolean) => Promise<unknown>) | undefined)?.().catch(() => {}); // the list "Another model…" shows (cached 30 s)
+  if (kind === "resend") page.loadModels()?.catch(() => {}); // the list "Another model…" shows (cached 30 s)
 }
 
 /** An answer's Fork (Stage 2.3e). */
@@ -44,7 +44,6 @@ export function toggleWorktree(): void {
 export function expandModels(): void {
   const m = openNow();
   if (!m || m.models) return;
-  const L = legacy() as { modelRows?: unknown; loadModels?: () => Promise<unknown> };
   const show = () => { const cur = openNow(); if (cur === m || (cur && cur.n === m.n)) now(() => forkMenu.setState({ menu: { ...openNow()!, models: true, n: nextN() } })); };
-  if (L.modelRows) show(); else L.loadModels?.().then(show, () => {});
+  if (page.modelRows) show(); else page.loadModels()?.then(show, () => {});
 }

@@ -291,7 +291,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     expect(esc).not.toContain('a.tagName === "TEXTAREA"');
     // a login after a 401 refreshes /api/me (footer model, gear target) and puts focus back into an open settings view
     const login = fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "signIn"); // (Stage 8.7i)
-    expect(login).toContain("await L().refreshMe?.();");
+    expect(login).toContain("await page.refreshMe();");
     expect(login).toContain("$(`st-tab-${ui.settingsTab}`)?.focus();");
     const drawer = readFileSync(join(ROOT, "web", "features", "frame", "drawer.ts"), "utf8"); // (syncInert: Stage 8.7i)
     expect(drawer).toContain('if (side) side.inert = st || (isMobile() && !document.body.classList.contains("drawer-open"));');

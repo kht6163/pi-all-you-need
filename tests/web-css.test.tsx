@@ -3,6 +3,7 @@
 // lazy part loaded withCss draws only after both its chunk and its stylesheet are there; a stylesheet that fails says
 // "a new version" (D435) like a failed chunk. Run: bun test tests/web-css.test.tsx
 import { describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -71,7 +72,7 @@ describe("Stage 8.8w: loadCss", () => {
   test("a stylesheet that fails (an old tab's, pruned): its link goes, the part draws nothing, the notice says a new version once", async () => {
     reset();
     const said: string[] = [];
-    g.PiaynBridge = { legacy: { notice: (msg: () => string) => { said.push(msg()); } } };
+    setPage({ notice: (msg: () => string) => { said.push(msg()); } });
     C.resetStaleTab();
     try {
       name("bad", '"2 css-bad-q9.css"');
@@ -82,6 +83,6 @@ describe("Stage 8.8w: loadCss", () => {
       expect([r.container.querySelector("#w")!.innerHTML, links().length, said]).toEqual(["", 0, [W.I18N.t("settings.newVersion")]]);
       expect(C.importFailed(new Error("a stylesheet did not load: css-bad-q9.css"))).toBe(true); // (a loader outside chunk(): the page's unhandledrejection)
       r.unmount();
-    } finally { delete g.PiaynBridge; C.resetStaleTab(); reset(); }
+    } finally { setPage(null); C.resetStaleTab(); reset(); }
   });
 });

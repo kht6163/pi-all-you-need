@@ -6,8 +6,9 @@
 // save answer older than an event is left out, and a list from a restarted server (another boot) is taken.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { stores } from "../../core/store.ts";
+import { page } from "../../core/page-ref.ts";
 
 export type ExtRow = { id: string; on: boolean; default: boolean; set: boolean; title: string; desc: string };
 /** The tab's line: a save's result (drawn in the language shown), or none. */
@@ -47,7 +48,7 @@ export function take(body: unknown, event: boolean): boolean {
   if (!L.extensionNewer(rev, get().rev, event)) return false;
   const rows = L.extensionRows(body) as ExtRow[];
   set({ ...(rev ? { rev } : {}), list: rows, server: rows });
-  if (!event) legacy().extListTaken?.(body); // (the spend, push and session-tags switches; events reach them themselves)
+  if (!event) page.extListTaken(body); // (the spend, push and session-tags switches; events reach them themselves)
   return true;
 }
 
@@ -55,7 +56,7 @@ export function take(body: unknown, event: boolean): boolean {
 export function load(): Promise<void> | undefined {
   if (get().busy) return;
   const seq = get().seq;
-  const ask = legacy().extSwitches ?? (() => api("/api/extensions"));
+  const ask = (page.has("extSwitches") ? page.extSwitches : undefined) ?? (() => api("/api/extensions"));
   return ask().then(
     (r) => {
       // (a save started meanwhile: its answer is newer than this list)

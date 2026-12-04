@@ -8,7 +8,6 @@
 // drop (web/core/attachments.ts install). Also the page's viewport rule (was public/app.d/viewport.js).
 import { pageAttachmentsOf } from "../../core/attachments.ts";
 import { hook, mountNow, provide, registerIsland } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
 import { onOpen } from "../../core/lifecycle.ts";
 import { ComposerBox, EscHint, NoticeLine, SendStop } from "./Composer.tsx";
 import { pageCommands } from "../../core/commands.ts";
@@ -20,6 +19,7 @@ import { CommandFrame, MentionFrame } from "./PopupFrames.tsx";
 import { installViewport } from "./viewport.ts";
 import { chunk } from "../../core/chunk.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
+import { page } from "../../core/page-ref.ts";
 
 // (Stage 8.8g3, D432: lazy parts) the @ and / popups' rows in their chunk, asked for now (they mount at boot); their
 // frames (#mention, #cmd) and the chips are in the first chunk. What a key does (./mentions.ts, ./commands.ts) is here:
@@ -38,7 +38,7 @@ registerIsland("composer:atts", AttChips);
 registerIsland("composer:mention", MentionPopup);
 registerIsland("composer:cmd", CommandPopup);
 
-if (legacy().on) {
+if (page.has("on")) {
   for (const [id, name] of [["composer-box", "composer:box"], ["composer-send", "composer:send"], ["notice-host", "composer:notice"], ["esc-hint-host", "composer:esc"]] as const) {
     const el = document.getElementById(id);
     if (el) mountNow(el, name);

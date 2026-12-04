@@ -7,14 +7,14 @@
 //     (or what the check found), and Open in Design (the canvas on that design and version; it marks the session).
 // Every value is put in as text.
 import { useLayoutEffect } from "react";
-import { legacy } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openViewer } from "../viewer/store.ts";
 import { cv, dz, lib, openDesign } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
-const cur = (): string => legacy().currentSession?.() || "";
+const cur = (): string => page.currentSession() || "";
 
 const ARC_GATES = ["validate", "deliver", "check", "browser-check"];
 export type ArcItem = { name?: string; archify?: { status: string; type: string; artifact?: string; gates: Record<string, string> } };

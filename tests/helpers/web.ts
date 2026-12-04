@@ -62,7 +62,9 @@ export async function webEnv() {
   // Testing Library reads document when it loads: after register
   const rtl = await import("@testing-library/react");
   const { setStores } = await import("../../web/core/store.ts");
-  const { setApi } = await import("../../web/core/api.ts");
+  const { setApi, setApiBase } = await import("../../web/core/api.ts");
+  // (Stage 8.8p; design 8.8 §4) no network: a path no fake answers and no stand-in page takes throws
+  setApiBase(async (path) => { throw new Error(`no fake api for ${path} (tests/helpers/web.ts)`); });
   const calls: string[] = [];
   afterEach(() => {
     rtl.cleanup();
@@ -77,6 +79,10 @@ export async function webEnv() {
     // (Stage 8.2j) the islands a feature mounted itself (a sheet's frame in the body) end before the page goes
     const { resetBridge } = await import("../../web/core/bridge.ts");
     await rtl.act(async () => { resetBridge(); });
+    // (Stage 8.8p) the file's stand-in page (web/core/page-ref.ts setPage) and the no-network api base go with it
+    const { setPage } = await import("../../web/core/page-ref.ts");
+    setPage(null);
+    setApiBase(null);
     // React's scheduler may still hold a task of a last render outside act (an answer that came late): it runs now,
     // while the page's globals are still there
     await new Promise((r) => setTimeout(r, 30));

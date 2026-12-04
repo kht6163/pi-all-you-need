@@ -5,6 +5,7 @@
 // one in Chrome against a fake OpenAI server.
 // Run: bun test tests/web-endpoints.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -28,10 +29,10 @@ const KEY = "sk-test-endpoint-key-0123456789";
 beforeEach(() => {
   calls = []; did = []; rows = [];
   M.ep.setState({ rows: null, draft: null, busy: false, msg: null, focus: null, rev: 0 });
-  (globalThis as any).PiaynBridge = { legacy: {
+  setPage({
     confirmDanger: async (o: any) => { did.push(`confirm:${o.title()}`); return true; },
     afterProviderChange: () => did.push("providers changed"),
-  } };
+  });
   setApi(async (path, init) => {
     const c = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(c);

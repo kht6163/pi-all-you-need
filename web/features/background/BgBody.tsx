@@ -7,12 +7,12 @@
 // output take the whole panel in turn (Back). Times tick each second. Server strings go in as text only.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { legacy } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { bg, bgLoadOutput, bgShow, bgStop, closeBg, focusClose, L, lib, openBg, panel, type Task } from "./store.ts";
+import { bg, bgLoadOutput, bgShow, bgStop, closeBg, focusClose, lib, openBg, panel, type Task } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 const phone = () => typeof matchMedia === "function" && matchMedia("(max-width: 699px)").matches;
 const running = (task: Task) => task.status === "running" || task.status === "starting";
@@ -22,7 +22,7 @@ function meta(task: Task, all: boolean, t: (k: string, p?: Record<string, unknow
   if (task.startedAt) parts.push(t("bg.started", { time: lib().relTime(task.startedAt) }));
   parts.push(t(running(task) ? "bg.runningFor" : "bg.ranFor", { time: lib().bgRan(task) }));
   if (task.pid && running(task)) parts.push(`pid ${task.pid}`);
-  if (all) { const s = (L().knownSessions?.() ?? []).find((x) => x.id === task.sessionId); parts.push(s ? lib().sessionTitle(s.title) : `#${task.sessionId}`); }
+  if (all) { const s = (page.knownSessions() ?? []).find((x) => x.id === task.sessionId); parts.push(s ? lib().sessionTitle(s.title) : `#${task.sessionId}`); }
   return parts.join(" · ");
 }
 
@@ -75,7 +75,7 @@ function Output({ sel }: { sel: Task | null }) {
   const copy = async () => {
     const b = panel.getState().buf;
     if (!b) return;
-    const ok = await ((legacy().copyText as ((s: string) => Promise<boolean>) | undefined)?.(b.text) ?? Promise.resolve(false));
+    const ok = await (page.copyText(b.text) ?? Promise.resolve(false));
     setCopied(ok ? "code.copied" : "code.copyFailed");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(null), 1500);
@@ -107,7 +107,7 @@ export default function BgBody() {
   useNow(); // (times: started, ran for)
   const p = useStore(panel, (x) => x);
   const info = useStore(bg, (d) => d.info);
-  const current = L().currentSession?.() || "";
+  const current = page.currentSession() || "";
   const view = !current && p.view === "session" ? "all" : p.view;
   let sel = view === "session" && p.selected ? (p.tasks || []).find((x) => x.id === p.selected) || null : null;
   // the chosen task left the session's list (a refresh without it): the list again

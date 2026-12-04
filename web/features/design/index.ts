@@ -12,7 +12,6 @@
 import { createElement, lazy, Suspense } from "react";
 import { hook, mount, overlay, provide, registerIsland, sse, unmount } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { canvas, dssForget } from "../design-system/store.ts";
@@ -23,6 +22,7 @@ import { close, compareOff, cv, dz, forget, lib, load, look, lookRead, memOf, op
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
+import { page } from "../../core/page-ref.ts";
 
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
 const ArchifyCard = lazyPart(() => import("./Cards.tsx").then((m) => m.ArchifyCard));
@@ -37,13 +37,7 @@ registerIsland("design:canvas", (p: { box: HTMLElement; grip: HTMLElement }) => 
 registerIsland("design:pill", Pill);
 registerIsland("archify:card", ArchifyCard);
 registerIsland("design:toolCard", DesignToolCard);
-
-type Lent = {
-  on?: unknown; currentSession?: () => string; leaveSettings?: () => void; extEventBody?: (ev: unknown) => any; extSwitches?: () => Promise<unknown>;
-  command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void;
-};
-const lent = () => legacy() as Lent;
-const cur = (): string => lent().currentSession?.() || "";
+const cur = (): string => page.currentSession() || "";
 
 /** What other parts call: the opening function (App.design.open: it marks the session too), the canvas for
  *  app.d/panels.js, and what the e2e reads as window.__piayn.dsn / dsnClose / dsnLoad / dsnOn / openDesign. */
@@ -135,7 +129,7 @@ function viewerBtn(v: { preview?: unknown } | null, head: HTMLElement | null): v
   b.textContent = t("design.openIn");
 }
 
-if (lent().on) {
+if (page.has("on")) {
   lookRead();
   setSplit(look.split, false);
   onState(181, designState);
@@ -145,7 +139,7 @@ if (lent().on) {
   entry("sessionMenu", 81, (menu: { item(o: object): void }, s: { id: string }) => menu.item({ act: "design", icon: "panel", label: "design.menuOpen", hidden: dz.getState().on !== true && !seen.get(String(s.id))?.count, run: (x: { id: string }) => openDesign(x.id, { mark: true }) }));
   entry("launcher", 81, (L: { act(label: string, icon: string, run: () => void, more: object): void }) => {
     const sid = cur();
-    if (sid && (dz.getState().on === true || seen.get(sid)?.count)) L.act(t("design.menuOpen"), "panel", () => { lent().leaveSettings?.(); void openDesign(sid, { mark: true }); }, { keywords: "design canvas html archify" });
+    if (sid && (dz.getState().on === true || seen.get(sid)?.count)) L.act(t("design.menuOpen"), "panel", () => { page.leaveSettings(); void openDesign(sid, { mark: true }); }, { keywords: "design canvas html archify" });
   });
   hook("deleteConfirm", 32, (s: { id: string }, add: (f: () => [string, string]) => void) => { const n = seen.get(String(s.id))?.count; if (n) add(() => ["", t("design.deleteNote", { count: n })]); });
   // Send to Pi's text sent: its comments get their sent mark
@@ -171,7 +165,7 @@ if (lent().on) {
   overlay("design-compare", () => compareOff(true), { login: 92 });
   // the "design" switch (Stage 4.0b)
   sse("extensions", (ev) => {
-    const body = lent().extEventBody?.(ev);
+    const body = page.extEventBody(ev);
     if (!body) return;
     switchSeq++;
     takeSwitch(switchOf(body));
@@ -181,10 +175,10 @@ if (lent().on) {
     if (cv) void load();
     const seq = ++switchSeq;
     let r: unknown;
-    try { r = await lent().extSwitches?.(); } catch { return; }
+    try { r = await page.extSwitches(); } catch { return; }
     if (seq === switchSeq) takeSwitch(switchOf(r));
   }, 171);
-  lent().command?.("design-open", async (arg: unknown, sid: string) => {
+  page.command("design-open", async (arg: unknown, sid: string) => {
     const name = String(arg || "").trim();
     if (name && !lib().DESIGN_NAME_RE.test(name)) return () => t("design.badName");
     // (Stage 4.2d) /design-open system: the System view (a design named "system" stays in the picker)

@@ -9,6 +9,7 @@
 // The lib helpers: tests/ui-commands.test.ts; the browser: tests/e2e.test.ts, tests/e2e.d/thinking.ts.
 // Run: bun test tests/web-commands.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -22,16 +23,16 @@ const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 let asked: string[], notices: [string, string | undefined][], dropped: string[], submits: number, args: any;
 beforeEach(() => { asked = []; notices = []; dropped = []; submits = 0; args = null; R.resetCommands(); CMD.resetCommandsPopup(); document.body.replaceChildren(); });
-afterEach(() => { delete g.PiaynBridge; delete g.__piaynPageComposer; });
+afterEach(() => { setPage(null); delete g.__piaynPageComposer; });
 
 function page(sid: string | null = "1") {
   W.stores();
   act(() => { stores().session.setState({ sid }); });
-  g.PiaynBridge = { legacy: {
+  setPage({
     api: async (path: string) => { asked.push(path); return { commands: [{ name: "review", kind: "template", description: "review it", argumentHint: "<what>" }] }; },
     newTarget: () => "p1", loggedOut: () => false,
     thinkingArgs: () => args,
-  } };
+  });
   g.__piaynPageComposer = {
     autosize() {}, sync() {}, scheduleDraft() {}, dropDraft: (id: string) => dropped.push(id), setPastes() {}, texts: new Map(),
     notice: (m: string | (() => string), kind?: string) => notices.push([typeof m === "function" ? m() : m, kind]), clearNotice() {},

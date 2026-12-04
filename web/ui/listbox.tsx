@@ -6,10 +6,11 @@
 // outside and on the occasions the "mcp-listbox" overlay names (login, hashchange, another overlay, settings closed or
 // opened: web/features/settings/index.ts registers it; its close calls listboxCloser.f).
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { legacy, pageLib } from "../core/globals.ts";
+import { pageLib } from "../core/globals.ts";
 import { useLayer } from "../core/layers.ts";
 import { Icon } from "./controls.tsx";
 import { listboxCloser } from "./listbox-closer.ts";
+import { page } from "../core/page-ref.ts";
 
 export type Option = { value?: string; label?: string; hint?: string; icon?: string; caption?: string; sep?: boolean };
 
@@ -45,7 +46,7 @@ export function Listbox({ uiKey, label, name, options, value, onPick, disabled, 
   const toggle = () => {
     if (open) { close(true); return; }
     holder.f?.();
-    legacy().closeOverlays?.("open:overlay");
+    page.closeOverlays("open:overlay");
     setOpen(true);
   };
   const pick = (v: string) => { close(true); if (v !== value) onPick(v); };

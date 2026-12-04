@@ -5,22 +5,21 @@
 // compaction still summarizing when POST /compact answered (202 with its task id) is told from the session's state
 // (watchCompaction, also for a session opened only later); Stop drops it (stopCompaction: its end reads as aborted).
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { CX_MAX, cxFailed, openCtxDialog } from "./dialog.ts";
+import { page } from "../../core/page-ref.ts";
 
-const L = () => legacy() as Record<string, any>;
 const errText = (e: ApiError): string => pageLib().requestErrorText(e.code, e.message, e.params);
-const notice = (msg: () => string, kind?: string) => L().notice?.(msg, kind);
-const nameOf = (id: string): string => L().sessionName?.(id) ?? `#${id}`;
+const nameOf = (id: string): string => page.sessionName(id) ?? `#${id}`;
 const session = () => stores().session.getState();
 
 /** The instructions editor of session `id` (GET its instructions first; parts hidden by the display mask are said). */
 export async function editInstructions(id: string): Promise<void> {
   let cur = "", masked = false;
   try { const r = (await api(`/api/sessions/${id}/instructions`)) as any; cur = String(r.text || ""); masked = r.masked === true; }
-  catch (err) { const e = err as ApiError; if (!loggedOut(e)) notice(() => t("ctx.loadFailed", { error: errText(e) })); return; }
+  catch (err) { const e = err as ApiError; if (!loggedOut(e)) page.notice(() => t("ctx.loadFailed", { error: errText(e) })); return; }
   const name = nameOf(id);
   openCtxDialog({
     title: () => t("ctx.instructionsTitle", { title: name }),
@@ -39,7 +38,7 @@ export async function saveInstructions(id: string, text: string): Promise<(() =>
   const name = nameOf(id);
   try {
     const r = (await api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) })) as any;
-    notice(() => t(r.text ? "ctx.instructionsSaved" : "ctx.instructionsCleared", { title: name }), "info");
+    page.notice(() => t(r.text ? "ctx.instructionsSaved" : "ctx.instructionsCleared", { title: name }), "info");
   } catch (err) { return cxFailed(err as ApiError); }
   return undefined;
 }
@@ -61,7 +60,7 @@ export function watchCompaction(state: any): void {
   if (known === undefined) seenFailures.set(cur, fid);
   else if (fid !== null && fid !== known) {
     seenFailures.set(cur, fid);
-    notice(() => t("ctx.compactFailed", { error: f.error || "" }));
+    page.notice(() => t("ctx.compactFailed", { error: f.error || "" }));
   }
 }
 
@@ -70,12 +69,12 @@ function compactEnded(id: string, task: number, state: any): boolean {
   const f = state.compactionFailure;
   if (f && f.taskId === task) {
     compactPending.delete(id);
-    if (seenFailures.get(id) !== task) { seenFailures.set(id, task); notice(() => t("ctx.compactFailed", { error: f.error || "" })); }
+    if (seenFailures.get(id) !== task) { seenFailures.set(id, task); page.notice(() => t("ctx.compactFailed", { error: f.error || "" })); }
     return true;
   }
   if (state.compacting) return false;
   compactPending.delete(id);
-  notice(() => t("ctx.compacted"), "info");
+  page.notice(() => t("ctx.compacted"), "info");
   return true;
 }
 
@@ -104,12 +103,12 @@ export async function runCompact(id: string, text: string): Promise<(() => strin
     // the open session's state may already have ended it (in the time this answer took): told from that state
     const s = session();
     if (sid === s.sid && s.state && !s.state.compacting && compactEnded(sid, r.task, s.state)) return undefined;
-    notice(() => t("ctx.compacting"), "info");
+    page.notice(() => t("ctx.compacting"), "info");
   }
-  else if (r.outcome === "done") notice(() => t("ctx.compacted"), "info");
-  else if (r.outcome === "nothing") notice(() => t("ctx.nothing"), "info");
-  else if (r.outcome === "aborted") notice(() => t("ctx.compactAborted"), "info");
-  else { const error = String(r.error || ""); notice(() => t("ctx.compactFailed", { error })); }
+  else if (r.outcome === "done") page.notice(() => t("ctx.compacted"), "info");
+  else if (r.outcome === "nothing") page.notice(() => t("ctx.nothing"), "info");
+  else if (r.outcome === "aborted") page.notice(() => t("ctx.compactAborted"), "info");
+  else { const error = String(r.error || ""); page.notice(() => t("ctx.compactFailed", { error })); }
   return undefined;
 }
 
@@ -131,7 +130,7 @@ export function resetDialog(id: string): void {
 export async function runReset(id: string, text: string): Promise<(() => string) | undefined> {
   try { await api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) }); }
   catch (err) { return cxFailed(err as ApiError); }
-  notice(() => t("ctx.resetDone"), "info");
+  page.notice(() => t("ctx.resetDone"), "info");
   return undefined;
 }
 

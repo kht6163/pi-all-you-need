@@ -4,10 +4,9 @@
 // store, no state and no log (POST /api/login sets the HttpOnly cookie).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy } from "../../core/globals.ts";
 import { stores } from "../../core/store.ts";
+import { page } from "../../core/page-ref.ts";
 
-const L = () => legacy() as Record<string, any>;
 const $ = (id: string) => document.getElementById(id);
 
 /** The form's error line: a dictionary key ("" none), so a language switch draws it again. */
@@ -20,11 +19,11 @@ export const setLoginError = (key: string): void => loginStore.setState({ error:
  * takes the focus.
  */
 export function showLogin(): void {
-  L().closeStream?.();
-  L().closeOverlays?.("login");
+  page.closeStream();
+  page.closeOverlays("login");
   const app = $("app");
   if (app) app.hidden = true;
-  L().syncList?.();
+  page.syncList();
   const box = $("login");
   if (box) box.hidden = false;
   $("token")?.focus();
@@ -35,9 +34,9 @@ export async function showApp(pre?: unknown): Promise<void> {
   const box = $("login"), app = $("app");
   if (box) box.hidden = true;
   if (app) app.hidden = false;
-  await L().refreshSessions?.(pre);
+  await page.refreshSessions(pre);
   const sid = stores().session.getState().sid;
-  if (sid && !$("app")?.hidden) L().openSession?.(sid, ""); // still signed in (a 401 while refreshing shows the login)
+  if (sid && !$("app")?.hidden) page.openSession(sid, ""); // still signed in (a 401 while refreshing shows the login)
 }
 
 /** The form's submit: the token once, the app on a yes (then /api/me, and settings' tab focused if a 401 left it open). */
@@ -46,7 +45,7 @@ export async function signIn(token: string): Promise<void> {
   const res = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) }).catch(() => null);
   if (res && res.ok) {
     await showApp();
-    if (!$("app")?.hidden) await L().refreshMe?.(); // the footer model, the gear's target, the setup bar
+    if (!$("app")?.hidden) await page.refreshMe(); // the footer model, the gear's target, the setup bar
     const ui = stores().ui.getState();
     if (ui.page === "settings" && !$("app")?.hidden) $(`st-tab-${ui.settingsTab}`)?.focus(); // settings left open by a 401
   } else setLoginError(res && res.status === 401 ? "login.invalidToken" : res && res.status === 429 ? "login.tooMany" : "login.failed");

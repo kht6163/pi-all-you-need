@@ -1,9 +1,10 @@
 // The hosts' adapters (Stage 8.5b, D422; design 8.5 §3.2-§3.5): entry slots (web/core/entries.ts, lib collectEntries),
 // the DOM-append host place (web/core/host-slot.tsx HostSlot) and the menus' one opener (web/core/menus.ts), on the
-// vanilla hub's own registry (lib hookRegistry, as app.js makes it) behind a stand-in PiaynBridge.
+// vanilla hub's own registry (lib hookRegistry, as app.js makes it) behind a stand-in page (web/core/page-ref.ts setPage).
 // Moved here: the act-twice throw of app.js fillMenu's builder (tests/hooks.test.ts pinned its source line).
 // Run: bun test tests/web-entries.test.tsx
 import { describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -15,10 +16,10 @@ const slots = await import("../web/core/slots.ts");
 
 const g = globalThis as any;
 const HOOKS = ["sessionMenu", "headMenu", "launcher", "sessionRow"];
-/** A fresh vanilla hub (lib hookRegistry, as app.js's App) lent through a stand-in PiaynBridge; returns it. */
+/** A fresh vanilla hub (lib hookRegistry, as app.js's App) lent through a stand-in page (setPage); returns it. */
 function hub(extra: Record<string, unknown> = {}) {
   const App = g.PiaynLib.hookRegistry(HOOKS);
-  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: { on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n), ...extra } };
+  setPage({ on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n), ...extra });
   return App;
 }
 const item = (act: string, more: object = {}) => (m: any) => m.item({ act, icon: "x", label: `k.${act}`, run: () => {}, ...more });
@@ -79,7 +80,7 @@ describe("entry slots (entries.ts, lib collectEntries)", () => {
   });
 
   test("without the vanilla hub: an Error naming the hook", () => {
-    delete g.PiaynBridge;
+    setPage(null);
     expect(() => E.collect("launcher")).toThrow("no vanilla hub for entries launcher");
   });
 });
@@ -112,7 +113,7 @@ describe("HostSlot (host-slot.tsx)", () => {
 
   test("no vanilla hub, or a name it does not know: the React parts alone", () => {
     slots.resetSlots();
-    delete g.PiaynBridge;
+    setPage(null);
     slots.contribute("pickerPlaces", { order: 19, Component: () => <b>ssh</b>, id: "ssh" });
     expect(hostParts("pickerPlaces").map((p) => p.kind)).toEqual(["react"]);
     hub();
@@ -137,7 +138,7 @@ describe("menus.open (menus.ts)", () => {
     expect([menus.openMenu()!.kind, (menus.openMenu()!.entries[0] as any).act, occasions]).toEqual(["head", "model", ["open:overlay"]]);
     act(() => menus.close());
     expect([menus.openMenu(), b.getAttribute("aria-expanded")]).toEqual([null, "false"]);
-    delete g.PiaynBridge;
+    setPage(null);
     expect(() => menus.open("head", {})).toThrow("no vanilla hub for entries headMenu");
   });
 });

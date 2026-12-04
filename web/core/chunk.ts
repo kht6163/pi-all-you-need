@@ -7,17 +7,16 @@
 // A failed chunk() never settles (its Suspense keeps its fallback; a `.then` does not run). Every other dynamic import
 // that fails unhandled is seen too (the page's unhandledrejection: the browsers' "dynamically imported module" /
 // "module script" messages). (Stage 8.8n) It waits for the rest of the page's dictionary as well (web/core/i18n.ts dictRest).
-import { legacy } from "./globals.ts";
 import { dictRest, t } from "./i18n.ts";
+import { page } from "./page-ref.ts";
 
-type Notice = (msg: () => string, kind?: string, action?: { label: () => string; run: () => void } | null) => void;
 let told = false;
 
 /** Says once that this tab is older than the server's code (the notice line, a Reload button). */
 export function staleTab(): void {
   if (told) return;
   told = true;
-  (legacy().notice as Notice | undefined)?.(() => t("settings.newVersion"), "info", { label: () => t("settings.newVersionReload"), run: () => location.reload() });
+  page.notice(() => t("settings.newVersion"), "info", { label: () => t("settings.newVersionReload"), run: () => location.reload() });
 }
 
 /**

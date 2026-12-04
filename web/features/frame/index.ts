@@ -4,12 +4,12 @@
 // lends setDrawer, syncInert and confirmDanger to the React parts as before (the resize helpers: web/core/viewport.ts). The overlays
 // keep their numbers (drawer: open:settings 10; confirm: login 20, open:ctx-dialog 10).
 import { mountComponentNow, overlay, provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
 import { closeConfirm, confirmDanger, renderConfirm } from "./confirm.ts";
 import { Confirm, confirmKeys } from "./Confirm.tsx";
 import { installDrawer, openSidebar, setDrawer, syncInert } from "./drawer.ts";
 import { showApp, showLogin, signOut } from "./login.ts";
 import { LoginCard } from "./Login.tsx";
+import { page } from "../../core/page-ref.ts";
 
 provide("setDrawer", setDrawer);
 provide("syncInert", syncInert);
@@ -28,7 +28,7 @@ if (typeof document !== "undefined") {
   if (out) out.onclick = () => { void signOut(); };
   if (document.getElementById("sidebar")) installDrawer();
 }
-if (legacy().overlay) {
+if (page.has("overlay")) {
   overlay("drawer", () => setDrawer(false), { "open:settings": 10 }); // (openFind / openLauncher close it themselves, only while open)
   overlay("confirm", () => closeConfirm(false), { login: 20, "open:ctx-dialog": 10 });
 }

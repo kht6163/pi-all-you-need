@@ -4,6 +4,7 @@
 // feature; the fragment's source checks and its new Function runs became these). Chrome: tests/e2e.d/cleanup.ts.
 // Run: bun test tests/web-cleanup.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -31,31 +32,28 @@ document.body.append(app);
 const opener = document.createElement("button");
 opener.id = "opener";
 document.body.append(opener);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    backStack: {
-      open: (key: string, close: () => void) => { page.layers.push([key, close]); },
-      close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
-      has: (key: string) => page.layers.some(([k]) => k === key),
-    },
-    sheetOpener: () => { page.log.push(["sheetOpener"]); const a = document.activeElement; return a && a !== document.body ? a : null; },
-    focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); n?.focus(); return !!n; },
-    syncInert: () => page.log.push(["syncInert"]),
-    renderConfirm: () => page.log.push(["renderConfirm"]),
-    forgetSession: (id: string, render: boolean) => page.log.push(["forgetSession", id, render]),
-    renderSessions: () => page.log.push(["renderSessions"]),
-    refreshSessions: async () => { page.log.push(["refreshSessions"]); },
-    projectById: (id: string) => (id === "p" ? { id: "p", path: "/x/proj", name: "proj" } : undefined),
-    currentSession: () => page.current,
-    setDeleting: (id: string | null) => { page.log.push(["setDeleting", id]); page.deleting = id; },
-    deletingNow: () => page.deleting,
-    leaveSettings: () => page.log.push(["leaveSettings"]),
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  backStack: {
+    open: (key: string, close: () => void) => { page.layers.push([key, close]); },
+    close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
+    has: (key: string) => page.layers.some(([k]) => k === key),
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  sheetOpener: () => { page.log.push(["sheetOpener"]); const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); n?.focus(); return !!n; },
+  syncInert: () => page.log.push(["syncInert"]),
+  renderConfirm: () => page.log.push(["renderConfirm"]),
+  forgetSession: (id: string, render: boolean) => page.log.push(["forgetSession", id, render]),
+  renderSessions: () => page.log.push(["renderSessions"]),
+  refreshSessions: async () => { page.log.push(["refreshSessions"]); },
+  projectById: (id: string) => (id === "p" ? { id: "p", path: "/x/proj", name: "proj" } : undefined),
+  currentSession: () => page.current,
+  setDeleting: (id: string | null) => { page.log.push(["setDeleting", id]); page.deleting = id; },
+  deletingNow: () => page.deleting,
+  leaveSettings: () => page.log.push(["leaveSettings"]),
+});
+afterAll(() => { setPage(null); });
 
 const slots = await import("../web/core/slots.ts");
 const { createElement } = await import("react");
@@ -167,7 +165,7 @@ describe("a delete's lines (hook deleteConfirm 6) and a project's (settings-proj
   test("a project's look: GET /api/cleanup/worktrees?project=, its lines drawn again when it answers; given to the vanilla page by name", async () => {
     let done!: (v: unknown) => void;
     W.fakeApi({ "/api/cleanup/worktrees?project=p1": () => new Promise((r) => { done = r; }) });
-    const P = g.PiaynBridge.provided ?? (await import("../web/core/bridge.ts")).install().provided;
+    const P = g.PiaynBridge?.provided ?? (await import("../web/core/bridge.ts")).install().provided;
     expect(["cleanupProjectAsk", "cleanupSoon", "cleanupProjectLines", "openCleanup"].map((n) => typeof P[n])).toEqual(["function", "function", "function", "function"]);
     const me = P.cleanupProjectAsk("p1");
     expect([W.calls, P.cleanupProjectLines(me)]).toEqual([["/api/cleanup/worktrees?project=p1"], [["cf-note", tt("cleanup.totalChecking")]]]);

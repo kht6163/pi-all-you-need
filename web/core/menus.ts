@@ -8,7 +8,7 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { collect, type MenuEntry } from "./entries.ts";
-import { legacy } from "./globals.ts";
+import { page } from "./page-ref.ts";
 
 export type MenuKind = "session" | "head";
 /** Where it opens: the button that opened it (focus back there on close), and for the session menu a point instead. */
@@ -46,7 +46,7 @@ export const openMenu = (): OpenMenu | null => menuStore.getState().menu;
 export function open(kind: MenuKind, arg: unknown, anchor: MenuAnchor = {}): void {
   const btn = (anchor.button as HTMLElement | null | undefined) ?? null, at = anchor.at ?? null, cur = openMenu();
   if (cur && cur.kind === kind && cur.button === btn && (kind === "head" || (!at && !cur.at))) { close(true); return; }
-  if (kind === "head") (legacy().closeOverlays as ((o: string) => void) | undefined)?.("open:overlay");
+  if (kind === "head") page.closeOverlays("open:overlay");
   close(false);
   const entries = collect(kind === "session" ? "sessionMenu" : "headMenu", arg);
   now(() => menuStore.setState({ menu: { kind, arg, button: btn, at, entries, hidden: {}, n: ++opened } }));
@@ -124,7 +124,7 @@ const newPick = () => document.getElementById("new-pick");
 /** Opens the chooser (open: closes it, the focus back on the chevron); the "open:menu" overlays close first. */
 export function openChooser(projects: Chooser["projects"], target: string | null): void {
   if (chooserStore.getState().chooser) { closeChooser(true); return; }
-  (legacy().closeOverlays as ((o: string) => void) | undefined)?.("open:menu");
+  page.closeOverlays("open:menu");
   now(() => chooserStore.setState({ chooser: { projects, target, n: ++opened } }));
   expanded(newPick(), true);
 }

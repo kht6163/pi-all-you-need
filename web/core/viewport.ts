@@ -1,6 +1,6 @@
 // What a menu does when the page's size changes (Stage 4.8e, D241; Stage 7.1b, D378; app.js's until Stage 8.7i): no
-// React, and lib.js carries it (web/core/early.ts) so it is there before any feature asks — app.d/bridge.js lends it to
-// the React parts as legacy().onViewportResize / followOpener (a menu's listeners start at its first mount, which may
+// React, and lib.js carries it (web/core/early.ts) so it is there before any feature asks — the page lends it to
+// the React parts as web/core/page-ref.ts onViewportResize / followOpener (a menu's listeners start at its first mount, which may
 // come before the bundle's bridge is filled).
 /**
  * (Stage 4.8e, D241) `fn` on each window `resize` that changed the window's size. Chrome also fires one with the size as

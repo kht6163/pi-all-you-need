@@ -2,13 +2,12 @@
 // everything (#app inert behind it, like the folder picker). Cancel has the focus; Esc, the backdrop, Back and Cancel
 // answer false, the red button true; Tab stays on the two buttons. The texts are functions (a language switch draws them
 // again: Confirm.tsx's useT). Every confirmation goes through it (no window.confirm / alert / prompt, Stage 2.5q).
-// confirmDanger(o) -> Promise<boolean>; app.js's confirmDanger and the React parts' legacy().confirmDanger lead here.
+// confirmDanger(o) -> Promise<boolean>; app.js's confirmDanger and the React parts' confirmDanger (web/core/page-ref.ts) lead here.
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import { legacy } from "../../core/globals.ts";
 import { syncInert } from "./drawer.ts";
+import { page } from "../../core/page-ref.ts";
 
-const L = () => legacy() as Record<string, any>;
 const $ = (id: string) => document.getElementById(id);
 
 /** What a confirmation says: title, body lines [class, text], its two buttons; plain: nothing destructive (the primary button). */
@@ -26,7 +25,7 @@ export function renderConfirm(): void {
 /** Asks; true when the person said yes. One at a time: an open one answers no first. */
 export function confirmDanger(o: ConfirmText): Promise<boolean> {
   closeConfirm(false);
-  L().closeOverlays?.("open:overlay");
+  page.closeOverlays("open:overlay");
   const a = document.activeElement as HTMLElement | null;
   // a sidebar row's or project header's ⋯: a list redraw while the dialog is open (a new title, a locale switch) may
   // replace it, so closeConfirm finds the new one by this selector (Stage 3.5h)
@@ -37,7 +36,7 @@ export function confirmDanger(o: ConfirmText): Promise<boolean> {
     flushSync(() => confirmStore.setState({ text: o, open: { o, resolve, opener: a && a !== document.body ? a : null, again } })); // (drawn before its Cancel takes the focus)
     const box = $("confirm");
     if (box) box.hidden = false;
-    L().backStack?.open("confirm", () => closeConfirm(false)); // Back answers no
+    page.backStack?.open("confirm", () => closeConfirm(false)); // Back answers no
     const app = $("app");
     if (app) app.inert = true;
     $("cf-cancel")?.focus();
@@ -50,13 +49,13 @@ export function closeConfirm(answer: boolean): void {
   if (!cur) return;
   const { resolve, opener: o0, again } = cur;
   confirmStore.setState({ open: null });
-  L().backStack?.close("confirm");
+  page.backStack?.close("confirm");
   const box = $("confirm");
   if (box) box.hidden = true;
   const app = $("app"), changes = $("changes");
   if (app) app.inert = !!changes && !changes.hidden; // a confirmation over the Changes view (Revert): the app stays behind it
   syncInert(); // the drawer / settings state of the sidebar and the chat
   const opener = o0 && !o0.isConnected && again ? $("sessions")?.querySelector<HTMLElement>(again) ?? null : o0; // its row drawn again (gone: none)
-  L().focusBack?.(opener);
+  page.focusBack(opener);
   resolve(answer);
 }

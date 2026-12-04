@@ -9,7 +9,8 @@
 //   b.add(item) / b.act(label, icon, run, more?) for the launcher. An act twice in one menu throws.
 import { useMemo } from "react";
 import { hook } from "./bridge.ts";
-import { legacy, pageLib } from "./globals.ts";
+import { pageLib } from "./globals.ts";
+import { page } from "./page-ref.ts";
 import { useLocale } from "./i18n.ts";
 
 export type EntryHook = "sessionMenu" | "headMenu" | "launcher";
@@ -32,7 +33,7 @@ export function entry(name: EntryHook, order: number, fn: (b: any, arg?: any) =>
 export function collect(name: "launcher"): LaunchEntry[];
 export function collect(name: "sessionMenu" | "headMenu", arg: unknown): MenuEntry[];
 export function collect(name: EntryHook, arg?: unknown): (MenuEntry | LaunchEntry)[] {
-  const emit = legacy().emit as ((n: string, ...a: unknown[]) => void) | undefined;
+  const emit = (page.has("emit") ? page.emit : undefined);
   const take = pageLib().collectEntries as ((e: typeof emit, n: string, a?: unknown) => any[]) | undefined;
   if (!emit || !take) throw new Error(`no vanilla hub for entries ${name}`);
   return take(emit, name, arg);

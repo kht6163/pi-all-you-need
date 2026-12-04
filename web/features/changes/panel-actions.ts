@@ -2,14 +2,13 @@
 // Refresh and the filter — the panel's lazy chunk (./ChangesPanel.tsx); the store, the badge's count and the list's load
 // stay ./store.ts's (first chunk).
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { openViewer } from "../viewer/store.ts";
 import { changes, FILTER_KEY, loadChanges, type ChangeRow, type Focus } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
-type Lent = { currentSession?: () => string; confirmDanger?: (o: Record<string, unknown>) => Promise<boolean> };
-const lent = () => legacy() as Lent;
-const cur = () => lent().currentSession?.() ?? "";
+const cur = () => page.currentSession() ?? "";
 const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: pageLib().requestErrorText(e.code, e.message, e.params) }); };
 const focusNext = (to: Focus["to"]): Focus => ({ n: changes.getState().focus.n + 1, to });
 
@@ -36,7 +35,7 @@ export async function revertChange(): Promise<void> {
   const st = changes.getState(), f = st.file;
   if (!st.open || !f || f.noChange || f.masked) return;
   const fresh = f.status === "??" || f.status === "A";
-  const ok = await lent().confirmDanger?.({
+  const ok = await page.confirmDanger({
     title: () => t("changes.revertTitle", { path: f.path }),
     body: () => [["", t(fresh ? "changes.revertBodyNew" : "changes.revertBody")], ["cf-note", t("changes.revertNote")]],
     ok: () => t("changes.revertYes"),

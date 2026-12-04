@@ -23,19 +23,25 @@ const lent = (): Lent => {
 /** The names read as values (not called). */
 const VALUES = /* @__PURE__ */ new Set(/* @__PURE__ */ "backStack busyMode cxMax favoritesState lastActivity listEvents meDefault mePinned meSeq modelRows modelsLoading noticeMsg providerReady sendHold sending sessionPrepares sessionProjects sessionWorktrees sessionsLoading uploadMax wtHeard".split(" "));
 /** The names whose call returns a promise (one nobody lends: a resolved one). */
-const ASYNC = /* @__PURE__ */ new Set(/* @__PURE__ */ "confirmDanger copyText extSwitches fetchProjects loadModels loadProjects newSession refreshMe refreshSessions".split(" "));
+const ASYNC = /* @__PURE__ */ new Set(/* @__PURE__ */ "api confirmDanger copyText extSwitches fetchProjects loadEarlier loadModels loadProjects newSession refreshMe refreshSessions showFullOutput".split(" "));
 
 export type PageApi = {
   /** Whether the page (or a test's stand-in) lends function `name`: a feature registers on the hub only when it is there. */
   has(name: string): boolean;
   addFiles(files: File[], pasted?: boolean): void;
   afterProviderChange(): void;
+  /** The page's api (web/core/page-head.ts; a 401 shows the login). A part calls web/core/api.ts api; this is for its fallback and for a part that asks only when a page is there. */
+  api(path: string, init?: RequestInit): Promise<any>;
   auxStream(kind: string, h: Record<string, unknown>): void;
   backStack: { open(key: string, close: () => void): void; close(key: string): Promise<void>; has(key: string): boolean; whenIdle?(f: () => void): void } | undefined;
+  branchPickable(): boolean | undefined;
+  branchSwitched(sid: string, res: unknown): void;
   busyMode: string | undefined;
+  chipRef(): any | undefined;
   clearNotice(): void;
   closeOverlays(occasion: string): void;
   closeProjectMenu(refocus?: boolean): void;
+  closeStream(): void;
   coarse(): boolean | undefined;
   command(name: string, run: (arg: any, sid: string) => unknown): void;
   confirmDanger(o: Record<string, unknown>): Promise<boolean>;
@@ -50,21 +56,30 @@ export type PageApi = {
   dropWorktree(id: string): void;
   emit(name: string, ...a: any[]): unknown | undefined;
   enqueueUpload(sid: string, a: unknown, after: unknown): void;
+  extCard(row: unknown, card: Element): void;
   extEventBody(ev: unknown): any | undefined;
+  extListTaken(body: unknown): void;
   extSwitches(): Promise<any>;
   favoritesState: any | undefined;
   fetchProjects(): Promise<void>;
+  first(name: string, ...a: unknown[]): unknown | undefined;
   focusBack(n: Element | null | undefined): boolean | undefined;
   focusComposer(): void;
   followOpener(btn: Element | null | undefined, place: () => void, close: () => void): void;
   forgetSession(id: string, render?: boolean): void;
+  groupReveal(eid: string | number): void;
+  groupUnfold(node: Element): void;
+  handlers(name: string): ((...a: any[]) => unknown)[] | undefined;
   knownSessions(): any[] | undefined;
+  landLog(f?: unknown): void;
   lastActivity: any | undefined;
   lastState(): any | undefined;
   leaveSettings(): void;
   listEvents: number | undefined;
+  loadEarlier(): Promise<unknown>;
   loadModels(force?: boolean): Promise<void>;
   loadProjects(): Promise<void>;
+  loggedOut(err: unknown): boolean | undefined;
   meDefault: any | undefined;
   mePinned: boolean | undefined;
   meSeq: number | undefined;
@@ -78,26 +93,34 @@ export type PageApi = {
   notice(msg: string | (() => string), kind?: string, action?: unknown): void;
   noticeAction(): unknown | undefined;
   noticeMsg: any | undefined;
+  /** The page hub's App.on / onSse / overlay (web/core/bridge.ts hook / sse / overlay read them when the head is not made: a test's stand-in). */
+  on(hook: string, fn: (...a: any[]) => unknown, order: number): void;
+  onSse(event: string, fn: (ev: { data: unknown }) => unknown, o: { stream: string; order: number }): void;
   onViewportResize(f: () => void, keyboard?: () => void): void;
   openAux(kind: string, id: string): any | undefined;
   openCtxDialog(o: Record<string, unknown>): any | undefined;
   openExtension(id: string): void;
+  openInWorktree(): unknown | undefined;
   openPicker(mode: string, o?: unknown): void;
   openSession(id: string, title?: string): any | undefined;
   openSessionAs(id: string, title?: string): any | undefined;
   openSettings(tab: string): void;
   openToolGroup(gr: Element): void;
+  overlay(name: string, o: { close: () => void; closeOn: Record<string, number> }): void;
   pickerOpen(): boolean | undefined;
+  pnlNote(sid: string, k: string, v: unknown): void;
   projectById(id: string | null | undefined): any | undefined;
   projectLabel(p: unknown): string | undefined;
   projectOfSession(s: unknown): any | undefined;
   projects(): { id: string; path: string; name?: string; [k: string]: unknown }[] | undefined;
   providerReady: boolean | undefined;
+  putInComposer(sid: string, o: unknown): void;
   refreshMe(): Promise<void>;
   refreshSessionModel(): void;
-  refreshSessions(): Promise<void>;
+  refreshSessions(pre?: unknown): Promise<void>;
   reloadProjects(): void;
   renderChip(): void;
+  renderConfirm(): void;
   renderSessions(): void;
   sendHold: any | undefined;
   sending: boolean | undefined;
@@ -115,16 +138,20 @@ export type PageApi = {
   setFoldActivity(on: boolean): void;
   setShowThinking(on: boolean): void;
   setTheme(v: string): void;
+  setUserFold(u: unknown, open: boolean): void;
   sheetOpener(): Element | null | undefined;
   showLogin(): void;
+  showFullOutput(b: unknown): Promise<unknown>;
   showProject(pid: string): void;
   stop(): void;
   syncHash(): void;
   syncHeader(cached?: unknown): void;
   syncInert(): void;
+  syncList(): void;
   syncNewTarget(): void;
   syncReady(): void;
   syncRowStates(): void;
+  thinkingArgs(...a: any[]): any;
   unknownBusy(id: string): void;
   uploadMax: number | undefined;
   uuid(): string | undefined;

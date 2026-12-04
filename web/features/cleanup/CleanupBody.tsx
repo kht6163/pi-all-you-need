@@ -6,26 +6,17 @@
 // goes with them (the delete's lines, D333); the plan is asked again after. Server strings go in as text only.
 import { useEffect, useLayoutEffect } from "react";
 import { api } from "../../core/api.ts";
-import { legacy } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiSeg } from "../../ui/controls.tsx";
 import { CLEANUP_AGES, cleanupBatches, cleanupPlanView, cleanupRowMarks, cleanupTotalLines, type PlanSession, type PlanView } from "./plan.ts";
 import { cleanup, closeCleanup, cuStep, focus, type CleanupState, type Mode, type Result } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
 const lib = (): any => (globalThis as any).PiaynLib ?? {};
 const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
 const errText = (err: ApiError | null | undefined) => lib().requestErrorText(err?.code, err?.message, err?.params);
-const L = () => legacy() as {
-  projectById?: (id: string) => any;
-  currentSession?: () => string;
-  setDeleting?: (id: string | null) => void;
-  deletingNow?: () => string | null;
-  forgetSession?: (id: string, render: boolean) => void;
-  renderSessions?: () => void;
-  refreshSessions?: () => Promise<unknown>;
-};
 const set = (p: Partial<CleanupState>) => cleanup.setState(p);
 const panelSel = "#cu-sheet .cu-pnl";
 
@@ -54,9 +45,9 @@ async function cuRun(mode: Mode): Promise<void> {
   let done = 0;
   for (const batch of cleanupBatches(ids)) {
     // (the open session among them: its own `gone` shows no notice, as a delete from its menu)
-    const cur = L().currentSession?.() || "";
+    const cur = page.currentSession() || "";
     const open = mode === "sessions" && cur && batch.includes(cur) ? cur : null;
-    if (open) L().setDeleting?.(open);
+    if (open) page.setDeleting(open);
     try {
       const r = (await api("/api/cleanup", { method: "POST", body: JSON.stringify({ ids: batch, mode }) })) as { done?: unknown[]; stayed?: unknown[] };
       result.done.push(...(Array.isArray(r.done) ? r.done.map(String) : []));
@@ -65,12 +56,12 @@ async function cuRun(mode: Mode): Promise<void> {
       if (loggedOut(err)) return;
       result.err = err as ApiError;
       break;
-    } finally { if (open && L().deletingNow?.() === open) L().setDeleting?.(null); }
+    } finally { if (open && page.deletingNow() === open) page.setDeleting(null); }
     done += batch.length;
     if (mine()) set({ progress: { done, total: ids.length } });
   }
-  if (mode === "sessions") { for (const id of result.done) L().forgetSession?.(id, false); L().renderSessions?.(); }
-  L().refreshSessions?.()?.catch(() => {});
+  if (mode === "sessions") { for (const id of result.done) page.forgetSession(id, false); page.renderSessions(); }
+  page.refreshSessions()?.catch(() => {});
   if (!mine()) return;
   set({ step: "list", progress: null, result });
   await cuLoad(run);
@@ -83,7 +74,7 @@ const Note = ({ cls, text }: { cls?: string; text: string }) => <p className={`c
 /** One session's row: its title, project and last use, its worktree's branch and size and what it holds. */
 function Row({ s }: { s: PlanSession }) {
   const t = useT();
-  const p = s.projectId ? L().projectById?.(s.projectId) : null;
+  const p = s.projectId ? page.projectById(s.projectId) : null;
   return (
     <li className="cu-row" data-id={s.id}>
       <span className="cu-name">{lib().sessionTitle(s.title)}</span>

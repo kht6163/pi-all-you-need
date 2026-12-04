@@ -128,18 +128,18 @@ describe("app.js registrations", () => {
     expect(readFileSync(join(ROOT, "web", "features", "launcher", "store.ts"), "utf8")).toContain('page.closeOverlays("open:launcher");');
     called.add("open:launcher");
     // (Stage 8.6i) find opens from React too (the project chooser since 8.5i): web/features/find/logic.ts
-    expect(readFileSync(join(ROOT, "web", "features", "find", "logic.ts"), "utf8")).toContain('L().closeOverlays?.("open:menu");');
+    expect(readFileSync(join(ROOT, "web", "features", "find", "logic.ts"), "utf8")).toContain('page.closeOverlays("open:menu");');
     called.add("open:menu");
     // (Stage 8.7g, D426) the settings dialog opens and closes from React: web/features/settings/frame.ts
     const frame = readFileSync(join(ROOT, "web", "features", "settings", "frame.ts"), "utf8");
     for (const o of ["settings", "open:settings"]) { expect(frame).toContain(`call("closeOverlays", "${o}");`); called.add(o); }
     // (Stage 8.7i) the login form and the confirmation are React's: web/features/frame
-    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('L().closeOverlays?.("login");');
+    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('page.closeOverlays("login");');
     called.add("login");
-    expect(readFileSync(join(ROOT, "web", "features", "frame", "confirm.ts"), "utf8")).toContain('L().closeOverlays?.("open:overlay");');
+    expect(readFileSync(join(ROOT, "web", "features", "frame", "confirm.ts"), "utf8")).toContain('page.closeOverlays("open:overlay");');
     // (Stage 8.7e) the context dialog opens from React: web/features/ctx/dialog.ts (its own close first, then the occasion)
     const ctx = readFileSync(join(ROOT, "web", "features", "ctx", "dialog.ts"), "utf8");
-    expect(ctx).toContain('  closeCtxDialog();\n  L().closeOverlays?.("open:ctx-dialog");\n  const a = document.activeElement');
+    expect(ctx).toContain('  closeCtxDialog();\n  page.closeOverlays("open:ctx-dialog");\n  const a = document.activeElement');
     called.add("open:ctx-dialog");
     const named = new Set(overlayRegs(app).flatMap((r) => Object.keys(r.closeOn)));
     for (const r of webOverlays()) if (r.name === "cxp" || r.name === "ctx-dialog") for (const o of Object.keys(r.closeOn)) named.add(o); // (8.7e: were app.d's)

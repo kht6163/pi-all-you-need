@@ -7,16 +7,15 @@
 // (a view, not a mark: also while the "design" switch is off); the session's title opens the session. A search keeps
 // the designs and sessions whose words hold every word typed. Server strings go in as text only.
 import { useLayoutEffect, type MouseEvent } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiInput } from "../../ui/controls.tsx";
 import { SEARCH } from "./AdSheet.tsx";
 import { ad, adPick, closeAllDesigns, type AdSession } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
-type Project = { id: string; [k: string]: unknown };
-const L = () => legacy() as { projectById?: (id: string) => Project | undefined; currentSession?: () => string };
-const project = (id: string | undefined) => (id ? L().projectById?.(id) : undefined);
+const project = (id: string | undefined) => (id ? page.projectById(id) : undefined);
 const desktop = () => typeof matchMedia === "function" ? !matchMedia("(max-width: 899px)").matches && !matchMedia("(pointer: coarse)").matches : true;
 
 /** One session's card: its head and a row per design; "N more designs" when the server left some out. */
@@ -55,7 +54,7 @@ export function AdGroup({ g, now }: { g: AdSession; now: number }) {
 function click(e: MouseEvent<HTMLDivElement>): void {
   const target = e.target as Element;
   const go = target.closest<HTMLAnchorElement>("a[data-go]");
-  if (go) { if (go.dataset.go === L().currentSession?.()) { e.preventDefault(); closeAllDesigns(false); } return; } // (another: the link's hashchange closes it)
+  if (go) { if (go.dataset.go === page.currentSession()) { e.preventDefault(); closeAllDesigns(false); } return; } // (another: the link's hashchange closes it)
   const b = target.closest<HTMLButtonElement>("button.ad-row");
   if (b) adPick(b.dataset.sid!, b.dataset.did!);
 }

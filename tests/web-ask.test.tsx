@@ -5,6 +5,7 @@
 // the state hook's row mark and prune; the call's own card (toolCard 47) at the top of its body. The browser flow:
 // tests/e2e.d/ask.ts. Run: bun test tests/web-ask.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -12,10 +13,7 @@ const { act, fireEvent, render } = W;
 const g = globalThis as any;
 const App = g.PiaynLib.hookRegistry(["state", "sessionForget", "toolCard"]);
 const rec = { notices: [] as string[], synced: 0 };
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: { on: App.on, handlers: (n: string) => App.handlers(n), notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m), syncRowStates: () => { rec.synced++; } },
-};
+setPage({ on: App.on, handlers: (n: string) => App.handlers(n), notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m), syncRowStates: () => { rec.synced++; } });
 const { setApi } = await import("../web/core/api.ts");
 const { pageStores, stores } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");

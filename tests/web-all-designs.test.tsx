@@ -4,6 +4,7 @@
 // close, a row opening its design); the lib's pieces, the texts and the CSS stay there. Chrome: tests/e2e.d/all-designs.ts.
 // Run: bun test tests/web-all-designs.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -29,28 +30,25 @@ document.body.append(app);
 const opener = document.createElement("button");
 opener.id = "opener";
 document.body.append(opener);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order, fn]); },
-    command: (name: string, run: any) => { page.commands.set(name, run); },
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    backStack: {
-      open: (key: string, close: () => void) => { page.layers.push([key, close]); },
-      close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
-      has: (key: string) => page.layers.some(([k]) => k === key),
-    },
-    sheetOpener: () => { page.log.push(["sheetOpener"]); const a = document.activeElement; return a && a !== document.body ? a : null; },
-    focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); n?.focus(); return !!n; },
-    syncInert: () => {},
-    projectById: (id: string) => (id === "p2" ? { id: "p2", path: "/x/storefront", name: "Storefront", color: "green" } : undefined),
-    currentSession: () => page.current,
-    leaveSettings: () => page.log.push(["leaveSettings"]),
-    openSession: (id: string) => page.log.push(["openSession", id]),
-    closeOverlays: () => {},
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order, fn]); },
+  command: (name: string, run: any) => { page.commands.set(name, run); },
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  backStack: {
+    open: (key: string, close: () => void) => { page.layers.push([key, close]); },
+    close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
+    has: (key: string) => page.layers.some(([k]) => k === key),
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  sheetOpener: () => { page.log.push(["sheetOpener"]); const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); n?.focus(); return !!n; },
+  syncInert: () => {},
+  projectById: (id: string) => (id === "p2" ? { id: "p2", path: "/x/storefront", name: "Storefront", color: "green" } : undefined),
+  currentSession: () => page.current,
+  leaveSettings: () => page.log.push(["leaveSettings"]),
+  openSession: (id: string) => page.log.push(["openSession", id]),
+  closeOverlays: () => {},
+});
+afterAll(() => { setPage(null); });
 
 const store = await import("../web/features/all-designs/store.ts");
 await act(async () => { await import("../web/features/all-designs/index.ts"); });
@@ -180,7 +178,7 @@ describe("all designs (web/features/all-designs)", () => {
     W.fakeApi({});
     // (the canvas's own island stands in: its drawing is tests/web-design.test.tsx's)
     const { registerIsland } = await import("../web/core/bridge.ts");
-    if (!g.PiaynBridge.islands?.().includes("design:canvas")) { try { registerIsland("design:canvas", () => null); } catch {} }
+    if (!g.PiaynBridge?.islands?.().includes("design:canvas")) { try { registerIsland("design:canvas", () => null); } catch {} }
     await act(async () => { (document.querySelector('#ad-body .ad-row[data-did="h-cart"]') as HTMLElement).click(); });
     const canvas = await import("../web/features/design/store.ts");
     expect([ad.getState().open, page.log.at(-1), canvas.cv?.sid, canvas.memOf("7").want, canvas.memOf("7").n, W.calls.includes("/api/sessions/7/design/open")]).toEqual([false, ["openSession", "7"], "7", { design: "h-cart", name: undefined }, 3, false]);

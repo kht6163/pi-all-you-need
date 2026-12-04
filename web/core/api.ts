@@ -1,6 +1,8 @@
-// Server calls from the React parts (Stage 8.1d, D415). While app.js lives, its api() is used (one place handles a
-// 401 by showing the login and throws Error("unauthorized")); a component test sets its own with setApi.
-import { legacy } from "./globals.ts";
+// Server calls from the React parts (Stage 8.1d, D415). The page's api() is used (one place handles a 401 by showing
+// the login and throws Error("unauthorized"); web/core/page-ref.ts, a test's stand-in page first); a component test sets its
+// own with setApi. (Stage 8.8p) Without a page, a component test never reaches the network: tests/helpers/web.ts sets
+// setApiBase to a fake that throws (design 8.8 §4 "test stand-in seam").
+import { page } from "./page-ref.ts";
 
 export type Api = (path: string, init?: RequestInit) => Promise<unknown>;
 
@@ -16,8 +18,12 @@ async function plain(path: string, init?: RequestInit): Promise<unknown> {
   return r.json();
 }
 
+let base: Api = plain;
+/** Test only: what answers when neither a fake nor the page's api is there (null: fetch). */
+export function setApiBase(f: Api | null): void { base = f ?? plain; }
+
 /** GET (or init's method) path: the parsed JSON; throws on a failure ("unauthorized" on 401). */
 export function api(path: string, init?: RequestInit): Promise<unknown> {
-  const f = own ?? legacy().api ?? plain;
+  const f = own ?? (page.has("api") ? page.api : undefined) ?? base;
   return f(path, init);
 }

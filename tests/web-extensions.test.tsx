@@ -8,6 +8,7 @@
 // that file's live checks of takeExtensions / onExtensionsEvent's body. tests/e2e.test.ts and tests/e2e.d/ext-switches.ts
 // click it in Chrome. Run: bun test tests/web-extensions.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -31,7 +32,7 @@ const LIST = (rev = 1, on?: Record<string, boolean>, boot = "a") => ({ extension
 /** The vanilla side: extSwitches (counts its GETs), extCard (adds a marker to background's card), extListTaken. */
 function vanilla(get: () => unknown) {
   const v = { gets: 0, taken: [] as unknown[], emitted: [] as string[], notices: [] as unknown[] };
-  (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+  setPage({
     extSwitches: async () => { v.gets++; const a = get(); if (a instanceof Error) throw a; return a; },
     extCard: (row: { id: string; on: boolean }, card: Element) => {
       v.emitted.push(row.id);
@@ -42,7 +43,7 @@ function vanilla(get: () => unknown) {
       card.append(box);
     },
     extListTaken: (body: unknown) => v.taken.push(body),
-  } };
+  });
   return v;
 }
 function pane() {
@@ -87,7 +88,7 @@ const npRead = () => waitFor(() => expect(document.querySelector('#np-rows [data
 // load and set the card's line outside act (the act warning of "a stream's open loads again…"). Any other path throws.
 beforeEach(() => {
   S.extStore.setState(S.extInitial());
-  delete (globalThis as any).PiaynBridge;
+  setPage(null);
   setApi(async (path) => {
     if (path === "/api/subagents/settings") return { stalledMinutes: 30 };
     if (path === "/api/background") return { quietMinutes: 60 };
@@ -290,7 +291,7 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
       expect([b.provided.extensions, b.provided.extensionsEvent, b.provided.extensionsStreamOpen, b.provided.extensionsWant, b.provided.extensionsRedraw])
         .toEqual([S.extStore, S.onEvent, S.onStreamOpen, S.want, Sh.renderExtensions]);
       expect([b.provided.extSwitches, b.provided.extSwitchesLoad, b.provided.extEventBody, b.provided.openExtension]).toEqual([Sh.extSwitches, Sh.extSwitchesLoad, Sh.extEventBody, Sh.openExtension]);
-    } finally { act(() => resetBridge()); delete (globalThis as any).PiaynBridge; }
+    } finally { act(() => resetBridge()); setPage(null); }
   });
 
   test("the page: no panel in index.html (the settings dialog draws it); the vanilla fragments gone, bridge.js's adapters gone (8.7f)", () => {
@@ -341,11 +342,11 @@ describe("Stage 8.7g: the shared parts (web/features/extensions/shared.ts; was a
     const Sh = await import("../web/features/extensions/shared.ts");
     const regs: [string, string, number][] = [], opened: string[] = [];
     const fns: Record<string, (ev: { data: unknown }) => unknown> = {};
-    (globalThis as any).PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy: {
+    setPage({
       onSse: (event: string, fn: any, o: { stream: string; order: number }) => { regs.push([event, o.stream, o.order]); fns[event] = fn; },
       openSettings: (tab: string) => opened.push(tab),
       extSwitches: async () => LIST(),
-    } };
+    });
     try {
       Sh.startShared();
       expect(regs).toEqual([["extensions", "both", 63], ["open", "both", 73]]);
@@ -353,7 +354,7 @@ describe("Stage 8.7g: the shared parts (web/features/extensions/shared.ts; was a
       expect([S.extStore.getState().rev, S.extStore.getState().list!.find((r) => r.id === "push")!.on]).toEqual([{ rev: 4, boot: "a" }, true]);
       Sh.openExtension("pr-comment");
       expect([S.extStore.getState().want, opened]).toEqual(["pr-comment", ["extensions"]]);
-    } finally { delete (globalThis as any).PiaynBridge; }
+    } finally { setPage(null); }
   });
 });
 

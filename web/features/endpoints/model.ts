@@ -5,8 +5,9 @@
 // the save answers. The draft is a mutable object (Sets and Maps for the models): a change mutates it and bump()s.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, legacyFn, pageLib, loggedOut, type ApiError } from "../../core/globals.ts";
+import { pageLib, loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { page } from "../../core/page-ref.ts";
 
 export type Model = { id: string; contextWindow?: number; [k: string]: unknown };
 export type Row = { id: string; name: string; baseUrl: string; key: "set" | "missing" | "none"; models: Model[]; [k: string]: unknown };
@@ -55,7 +56,11 @@ export function open(r: Row | null): void {
 }
 export function close(): void { set({ draft: null, msg: null }); }
 
-const confirm = (o: object) => legacyFn<(o: object) => Promise<boolean>>("confirmDanger")(o);
+const confirm = (o: Record<string, unknown>): Promise<boolean> => {
+  const f = (page.has("confirmDanger") ? page.confirmDanger : undefined);
+  if (typeof f !== "function") throw new Error("no page confirmDanger");
+  return f(o);
+};
 
 /** A local / LAN / tailnet address: asked once per draft and address (the request then carries allowLocal). */
 async function confirmLocal(net: unknown): Promise<boolean> {
@@ -135,7 +140,7 @@ export async function save(): Promise<void> {
       const warn = r.warningCode === "short_key" ? ` · ${t("ep.shortKey", { min: wp.min })}` : r.warningCode === "low_max_tokens" ? ` · ${t("ep.meta.lowMaxTokens", { max: wp.max, min: wp.min })}` : "";
       setMsg(() => t("ep.saved", { name }) + warn, warn ? "warn" : "ok");
       await load();
-      legacy().afterProviderChange?.();
+      page.afterProviderChange();
     }
   } catch (err) {
     if (!loggedOut(err)) setMsg(() => errText(err as ApiError), "error");
@@ -156,7 +161,7 @@ export async function remove(r: Row): Promise<void> {
     await api(`/api/endpoints/${encodeURIComponent(r.id)}/delete`, { method: "POST", body: "{}" });
     setMsg(() => t("ep.removed", { name: r.name }), "ok");
     await load();
-    legacy().afterProviderChange?.();
+    page.afterProviderChange();
   } catch (err) {
     if (!loggedOut(err)) setMsg(() => errText(err as ApiError), "error");
   } finally { set({ busy: false }); }

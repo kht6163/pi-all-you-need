@@ -406,7 +406,7 @@ describe("app.js: the page's one hub", () => {
     expect(app).toContain('App.on("sessionClose", () => hub.sessionClosed(), 11);');
     expect(hookFns(app, "sessionClose").at(-1)).toBe("() => hub.syncList()");
     // (showLogin: web/features/frame/login.ts since Stage 8.7i — the stream, the login occasion, the app hidden, then the feed)
-    expect(fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "showLogin")).toMatch(/L\(\)\.closeStream\?\.\(\);\n  L\(\)\.closeOverlays\?\.\("login"\);\n  const app = \$\("app"\);\n  if \(app\) app\.hidden = true;\n  L\(\)\.syncList\?\.\(\);/);
+    expect(fnBody(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8"), "showLogin")).toMatch(/page\.closeStream\(\);\n  page\.closeOverlays\("login"\);\n  const app = \$\("app"\);\n  if \(app\) app\.hidden = true;\n  page\.syncList\(\);/);
     expect(readFileSync(join(ROOT, "web", "core", "page", "lent.ts"), "utf8")).toContain("closeStream: () => { hub.session?.close(); }, syncList: () => hub.syncList(),");
     const reg = overlayRegs(app).find((r) => r.name === "aux-streams");
     expect(reg && [reg.close, reg.closeOn]).toEqual(['() => App.closeAux("login")', { login: 67 }]);

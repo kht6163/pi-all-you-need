@@ -7,13 +7,13 @@ import { createElement } from "react";
 import { hook, overlay, provide } from "../../core/bridge.ts";
 import { contribute } from "../../core/slots.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { CleanupCard } from "./CleanupCard.tsx";
 import { CleanupSheet } from "./CleanupSheet.tsx";
 import { cleanupDeleteLines, cleanupProjectAsk, cleanupProjectLines, cleanupSoon } from "./lines.ts";
 import { closeCleanup, openCleanup } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 sheetIsland("cleanup", () => createElement(CleanupSheet));
 provide("cleanupProjectAsk", cleanupProjectAsk);
@@ -27,8 +27,8 @@ function CuCardPart() {
 }
 contribute("settingsProjects", { order: 26, Component: CuCardPart });
 
-if (legacy().on) {
+if (page.has("on")) {
   hook("deleteConfirm", 6, cleanupDeleteLines);
-  entry("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { (legacy().leaveSettings as () => void)?.(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space" }));
+  entry("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { page.leaveSettings(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space" }));
   overlay("cleanup", () => closeCleanup(), { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 });
 }

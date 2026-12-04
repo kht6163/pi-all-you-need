@@ -4,14 +4,14 @@
 // open view reloads) are here too (were app.d/agent-defs.js). (The tab's name in SETTINGS_TABS stays web/lib/agent-defs.ts's
 // registerSettingsTab; a person's call in the transcript: web/features/transcript/more.tsx.)
 import { hook, provide, sse } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
 import { onForget } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { agMentionItems, agMentionsClear, agMentionsForget } from "./mentions.ts";
 import { agStore, reload } from "./state.ts";
 import { withCss } from "../../core/css.ts";
+import { page } from "../../core/page-ref.ts";
 
-if (legacy().on) {
+if (page.has("on")) {
   hook("mentionItems", 100, agMentionItems);
   sse("agents", () => { agMentionsClear(); reload(); }, 174); // a definition saved or deleted (Stage 3.9l)
   onForget(76, agMentionsForget);

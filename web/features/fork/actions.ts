@@ -3,26 +3,15 @@
 // one's history through an answer; POST /resend sends a message (again, edited, with another model) in a new session.
 // The new one opens at once. With the worktree option, a project that cannot have a worktree (400
 // worktree_unavailable) gets a session without one, and an info notice says why (as postSession).
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { api as coreApi } from "../../core/api.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { setFork } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
-type Row = { id: string; title?: unknown };
-type Lent = {
-  api: (path: string, init?: RequestInit) => Promise<any>;
-  notice?: (msg: string | (() => string), kind?: string) => void;
-  knownSessions?: () => Row[];
-  sessionProjects?: Record<string, string>;
-  sessionWorktrees?: Record<string, unknown>;
-  setDrawer?: (open: boolean) => void;
-  leaveSettings?: () => void;
-  openSession?: (id: string, title?: string) => void;
-  refreshSessions?: () => Promise<unknown>;
-  uuid?: () => string;
-  openCtxDialog?: (o: Record<string, unknown>) => void;
-};
-const L = () => legacy() as Lent;
+/** The page's api (a 401 shows the login): JSON of any shape. */
+const api = coreApi as (path: string, init?: RequestInit) => Promise<any>;
 const lib = () => pageLib() as { requestErrorText: (code?: string, msg?: string, params?: unknown) => string; sessionTitle: (raw: unknown) => string };
 const errText = (err: unknown) => { const e = err as ApiError; return lib().requestErrorText(e.code, e.message, e.params); };
 
@@ -32,35 +21,35 @@ type Made = { id: unknown; projectId?: string; worktree?: unknown; forkedFrom?: 
 function took(r: Made, title?: string): string {
   const id = String(r.id);
   // (the page's per-session objects, changed in place: app.js's own, read by its list code)
-  if (r.projectId && L().sessionProjects) L().sessionProjects![id] = r.projectId;
-  if (r.worktree && L().sessionWorktrees) L().sessionWorktrees![id] = r.worktree;
+  const projects = page.sessionProjects, worktrees = page.sessionWorktrees;
+  if (r.projectId && projects) projects[id] = r.projectId;
+  if (r.worktree && worktrees) worktrees[id] = r.worktree;
   if (r.forkedFrom) setFork(id, { ...r.forkedFrom });
-  L().setDrawer?.(false); L().leaveSettings?.();
-  L().openSession?.(id, title);
+  page.setDrawer(false); page.leaveSettings();
+  page.openSession(id, title);
   return id;
 }
 
 /** Fork session `sid` at its answer `entryId` and open the fork (see the head). */
 export async function forkFrom(sid: string, entryId: number, worktree: boolean): Promise<string | undefined> {
-  const api = L().api, notice = L().notice;
   const body = (wt: boolean) => JSON.stringify(wt ? { entryId, worktree: true } : { entryId });
   let r: Made;
   try {
     try { r = await api(`/api/sessions/${sid}/fork`, { method: "POST", body: body(worktree) }); } catch (err) {
       if (!worktree || (err as ApiError).code !== "worktree_unavailable") throw err;
-      notice?.(() => t("fork.fallback", { error: errText(err) }), "info");
+      page.notice?.(() => t("fork.fallback", { error: errText(err) }), "info");
       r = await api(`/api/sessions/${sid}/fork`, { method: "POST", body: body(false) });
     }
   } catch (err) {
     if (loggedOut(err)) return undefined;
-    notice?.(() => t("fork.failed", { error: errText(err) }));
+    page.notice?.(() => t("fork.failed", { error: errText(err) }));
     return undefined;
   }
   // no title from here once the source is in no list: its row names it while listed; /state says otherwise
-  const src = L().knownSessions?.().find((x) => x.id === sid);
+  const src = page.knownSessions()?.find((x) => x.id === sid);
   const id = took(r, src ? `${lib().sessionTitle(src.title)} (fork)` : undefined);
-  if (Array.isArray(r.skipped) && r.skipped.length) notice?.(() => t("worktree.skipped", { count: r.skipped!.length }), "info");
-  L().refreshSessions?.().catch(() => {});
+  if (Array.isArray(r.skipped) && r.skipped.length) page.notice?.(() => t("worktree.skipped", { count: r.skipped!.length }), "info");
+  page.refreshSessions()?.catch(() => {});
   return id;
 }
 
@@ -69,25 +58,24 @@ export async function forkFrom(sid: string, entryId: number, worktree: boolean):
  * repeated request finds its fork). Errors are thrown.
  */
 export async function resendFrom(sid: string, body: { entryId: number; text?: string; model?: { provider: string; modelId: string } }, worktree: boolean): Promise<string> {
-  const api = L().api, notice = L().notice;
-  const requestId = `resend:${L().uuid?.() ?? crypto.randomUUID()}`;
+  const requestId = `resend:${page.uuid() ?? crypto.randomUUID()}`;
   const post = (wt: boolean) => api(`/api/sessions/${sid}/resend`, { method: "POST", body: JSON.stringify({ ...body, requestId, ...(wt ? { worktree: true } : {}) }) });
   let r: Made;
   try { r = await post(worktree); } catch (err) {
     if (!worktree || (err as ApiError).code !== "worktree_unavailable") throw err;
-    notice?.(() => t("resend.fallback", { error: errText(err) }), "info");
+    page.notice?.(() => t("resend.fallback", { error: errText(err) }), "info");
     r = await post(false);
   }
   const id = took(r);
-  if (Array.isArray(r.skipped) && r.skipped.length) notice?.(() => t("worktree.skipped", { count: r.skipped!.length }), "info");
-  else notice?.(() => t("resend.opened"), "info");
-  L().refreshSessions?.().catch(() => {});
+  if (Array.isArray(r.skipped) && r.skipped.length) page.notice?.(() => t("worktree.skipped", { count: r.skipped!.length }), "info");
+  else page.notice?.(() => t("resend.opened"), "info");
+  page.refreshSessions()?.catch(() => {});
   return id;
 }
 
 /** A resend from the menu: errors as a notice (a sign-out says nothing). */
 export function resendNotice(sid: string, body: Parameters<typeof resendFrom>[1], worktree: boolean): void {
-  resendFrom(sid, body, worktree).catch((err) => { if (!loggedOut(err)) L().notice?.(() => t("resend.failed", { error: errText(err) })); });
+  resendFrom(sid, body, worktree).catch((err) => { if (!loggedOut(err)) page.notice(() => t("resend.failed", { error: errText(err) })); });
 }
 
 /**
@@ -96,7 +84,7 @@ export function resendNotice(sid: string, body: Parameters<typeof resendFrom>[1]
  */
 export function editAndResend(sid: string | null, entryId: unknown, text: string): void {
   if (!sid || typeof entryId !== "number") return;
-  L().openCtxDialog?.({
+  page.openCtxDialog({
     title: () => t("resend.editTitle"),
     lead: () => [["", t("resend.editLead")]],
     label: () => t("resend.edit"),

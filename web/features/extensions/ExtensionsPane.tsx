@@ -6,7 +6,8 @@
 // a vanilla feature adds its own setting to (App.emit("extCard"): app.d/background.js's limit), and the "No
 // progress" card stands before the list (NoProgressCard.tsx, Stage 8.7g). Every string is text.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
@@ -26,7 +27,7 @@ function useExtCard(ref: RefObject<HTMLElement | null>, row: ExtRow, locale: str
   rowRef.current = row;
   useLayoutEffect(() => {
     const card = ref.current;
-    const emit = legacy().extCard;
+    const emit = (page.has("extCard") ? page.extCard : undefined);
     if (!card || !emit) return;
     let added: ChildNode[] = [];
     const draw = () => {

@@ -4,9 +4,9 @@
 // its state (hook state 193; sessionOpen 183, sessionClose 173).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
+import { page } from "../../core/page-ref.ts";
 
 export type Task = { id: string; sessionId?: string; command?: string; status?: string; pid?: number; startedAt?: number; [k: string]: unknown };
 export type Buf = { from: number; to: number; text: string; trimmed: boolean };
@@ -22,12 +22,10 @@ export const bg = createStore<BgData>(() => ({ counts: {}, session: null, info: 
 export const panel = createStore<BgPanel>(() => ({ ...sheetClosed(), view: "session", sid: null, tasks: [], all: [], selected: null, want: null, buf: null, loading: false, again: false, queue: [], follow: true, msg: "", draw: { n: 0, full: true } }));
 
 type ApiError = Error & { code?: string; params?: Record<string, unknown> };
-type Lent = { currentSession?: () => string; renderSessions?: () => void; openSession?: (id: string) => void; knownSessions?: () => { id: string; title?: string; archived?: boolean }[] };
-export const L = () => legacy() as Lent;
 export const lib = (): any => (globalThis as any).PiaynLib ?? {};
 export const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
 export const errText = (err: unknown) => { const e = err as ApiError; return lib().requestErrorText(e?.code, e?.message, e?.params); };
-const cur = () => L().currentSession?.() || "";
+const cur = () => page.currentSession() || "";
 
 /** The running tasks of the open session (its state's count, else the list's). */
 export function pillCount(d: BgData, current: string): number {
@@ -79,7 +77,7 @@ function countsTaken(r: { running?: unknown }, ask: number, h: number): Record<s
 function countsChanged(next: Record<string, number>): void {
   if (JSON.stringify(next) === JSON.stringify(bg.getState().counts)) return;
   bg.setState({ counts: next });
-  L().renderSessions?.();
+  page.renderSessions();
 }
 /** `event: background` {id, running}: a session's running tasks changed. */
 export function onBgEvent(ev: { data: unknown }): void {
@@ -89,7 +87,7 @@ export function onBgEvent(ev: { data: unknown }): void {
   const before = bg.getState().counts, next = lib().bgCountsApply(before, d);
   if (next === before || (next[d.id as string] || 0) === (before[d.id as string] || 0)) return;
   bg.setState({ counts: next });
-  L().renderSessions?.();
+  page.renderSessions();
   if (panel.getState().open && panel.getState().view === "all") void bgLoadAll();
 }
 /** GET /api/background: every session's running tasks (a stream (re)opened, the switch's card). */
@@ -177,7 +175,7 @@ export function openBg(view: "session" | "all" = "session", sid?: string, task?:
   const c = cur();
   if (!panel.getState().open) openSheet(panel, { view: "session", sid: c || null, tasks: bg.getState().session ? bg.getState().session!.tasks : [], all: [], selected: null, want: null, buf: null, loading: false, again: false, queue: [], follow: true, msg: "" });
   panel.setState({ view: view === "all" || !c ? "all" : "session" });
-  if (task && sid && sid !== c) { panel.setState({ want: task }); L().openSession?.(sid); }
+  if (task && sid && sid !== c) { panel.setState({ want: task }); page.openSession(sid); }
   else if (task) { panel.setState((x) => ({ selected: task, buf: null, follow: true, draw: { n: x.draw.n + 1, full: true } })); void bgLoadOutput(); }
   focusClose.next = true;
   if (panel.getState().view === "all") void bgLoadAll(); else void bgLoadSession();

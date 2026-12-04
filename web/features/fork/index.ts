@@ -6,13 +6,13 @@
 // overlay "fork-menu" closes right after #session-menu wherever that closes (Stage 3.4a), and at login and hashchange.
 import { createElement } from "react";
 import { mountComponentNow, overlay, provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { contribute } from "../../core/slots.ts";
 import { ForkButton } from "./ForkButton.tsx";
 import { ForkMenuHost } from "./ForkMenu.tsx";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { closeForkMenu, openForkMenu, openResendMenu } from "./menu.ts";
+import { page } from "../../core/page-ref.ts";
 
 // (Stage 8.8g, D432: the lineage line is a lazy part; the menu stays: a sheet island's frame is in the page at load)
 const Lineage = lazyPart(() => import("./Lineage.tsx").then((m) => m.Lineage));
@@ -24,7 +24,7 @@ provide("editResend", (sid: string | null, entryId: unknown, text: string) => ru
 provide("forkClose", (refocus?: boolean) => closeForkMenu(!!refocus));
 contribute("answerActions", { order: 20, Component: ForkButton, id: "fork" });
 
-if (legacy().on) {
+if (page.has("on")) {
   sheetIsland("fork", () => createElement(ForkMenuHost));
   const line = typeof document !== "undefined" ? document.getElementById("forked") : null;
   if (line) mountComponentNow(line, Lineage, { host: line });

@@ -372,7 +372,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });\n  page.onViewportResize(() => close(false), follow);'); // (Stage 8.8q: the page's names through web/core/page-ref.ts)
     expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('page.onViewportResize(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
     // (Stage 8.6i: the fork menu's, web/features/fork/ForkMenu.tsx listen)
-    expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (L().coarse?.()) follow(); else closeForkMenu(false); }, { passive: true });\n  L().onViewportResize?.(() => closeForkMenu(false), follow);');
+    expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (page.coarse()) follow(); else closeForkMenu(false); }, { passive: true });\n  page.onViewportResize(() => closeForkMenu(false), follow);');
     expect(app).not.toMatch(/addEventListener\("resize", \(\) => close/); // (none closes on any resize)
     // the opener out of sight (not drawn, off the screen, out of its list or log): closed, not placed
     const follow = fnBody(drawer, "followOpener");

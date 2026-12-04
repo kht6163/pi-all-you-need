@@ -8,6 +8,7 @@
 // tests/e2e.d/agent-defs.ts, tests/e2e.test.ts.
 // Run: bun test tests/web-mentions.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -22,16 +23,16 @@ const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const FILES = ["src/main.ts", "src/map.ts", "docs/manual.md", "README.md"];
 let asked: string[], clock: number, agents: unknown[] | null;
 beforeEach(() => { asked = []; clock = 1000; agents = null; M.resetMentions(); AG.agMentionsClear(); document.body.replaceChildren(); });
-afterEach(() => { delete g.PiaynBridge; });
+afterEach(() => { setPage(null); });
 
 function page(sid: string | null = "1") {
   W.stores();
   act(() => { stores().session.setState({ sid }); });
   M.setNow(() => clock); AG.setAgNow(() => clock);
-  g.PiaynBridge = { legacy: {
+  setPage({
     api: async (path: string) => { asked.push(path); return path.endsWith("/agents") ? { agents: agents ?? [] } : { files: FILES, version: "v1" }; },
     first: (name: string, arg: any) => (name === "mentionItems" && agents ? AG.agMentionItems(arg) : undefined),
-  } };
+  });
   const form = document.createElement("form"), ta = document.createElement("textarea"), host = document.createElement("span");
   ta.id = "text";
   form.append(ta);

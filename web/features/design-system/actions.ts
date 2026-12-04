@@ -5,16 +5,11 @@
 // Add saves its batch through the edit route then resyncs again), Ask Pi to scan (a ready request in the composer, not
 // sent). Where the focus goes after the next draw: `focus.next` (a selector in the view; `select` selects its text).
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { bump, canvas, dss, dssLoad, memOf, newEdit, setSysState, stateOf, type Edit, type Plan, type Resync } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
-type Lent = {
-  notice?: (msg: string | (() => string), kind?: string) => void;
-  putInComposer?: (sid: string, o: { text: string }) => void;
-  currentSession?: () => string;
-};
-export const L = () => legacy() as Lent;
 export const lib = (): any => pageLib();
 /** A failed request's words (the design area's: too large has its own). */
 export function errText(err: unknown): string {
@@ -42,8 +37,8 @@ export function dirtyOf(ed: Edit): Set<string> {
 
 /** Ask Pi to scan: the request into the open session's composer (the person sends it); a phone shows the chat. */
 export function scan(sid: string): void {
-  if (L().currentSession?.() !== sid) return;
-  L().putInComposer?.(sid, { text: t("design.sys.scan.prompt") });
+  if (page.currentSession() !== sid) return;
+  page.putInComposer(sid, { text: t("design.sys.scan.prompt") });
   if (phone()) canvas.close(false);
 }
 
@@ -240,16 +235,16 @@ export async function save(sid: string): Promise<void> {
       // (the system is gone from the folder: the view shows the way to one)
       m.edit = null;
       setSysState(sid, null);
-      L().notice?.(() => t("design.sys.none"), "info");
+      page.notice(() => t("design.sys.none"), "info");
       canvas.render();
     } else if (now) {
       const dropped = L2.designEditRebase(ed, now);
       ed.bad.clear();
       setSysState(sid, now);
-      L().notice?.(() => t("design.sys.edit.rebased") + (dropped ? ` ${t("design.sys.edit.dropped", { count: dropped })}` : ""), "info");
+      page.notice(() => t("design.sys.edit.rebased") + (dropped ? ` ${t("design.sys.edit.dropped", { count: dropped })}` : ""), "info");
     } else if (e.code === "system_invalid" && e.params && Array.isArray(e.params.problems)) ed.problems = (e.params.problems as unknown[]).filter((x) => x && typeof x === "object");
     else if (e.code === "system_token_in_use" && e.params && typeof e.params.token === "string" && Array.isArray(e.params.by)) ed.note = t("design.sys.edit.usedBy", { name: e.params.token, list: (e.params.by as unknown[]).filter((x) => typeof x === "string").slice(0, 8).join(", ") });
-    else L().notice?.(() => t("design.sys.edit.saveFailed", { error: errText(err) }));
+    else page.notice(() => t("design.sys.edit.saveFailed", { error: errText(err) }));
     bump();
     return;
   }
@@ -259,7 +254,7 @@ export async function save(sid: string): Promise<void> {
     m.edit = newEdit(now);
     setSysState(sid, now);
   }
-  L().notice?.(() => t("design.sys.edit.saved", { count: edits.length + ops.length }) + (ops.some((o: { op: string }) => o.op !== "add") ? ` ${t("design.sys.edit.savedNames")}` : ""), "info");
+  page.notice(() => t("design.sys.edit.saved", { count: edits.length + ops.length }) + (ops.some((o: { op: string }) => o.op !== "add") ? ` ${t("design.sys.edit.savedNames")}` : ""), "info");
   bump();
   canvas.render();
 }
@@ -328,6 +323,6 @@ export async function resyncAdd(sid: string): Promise<void> {
   const now = stateOf(j);
   if (now) setSysState(sid, now);
   const n = r.plan.ops.length;
-  L().notice?.(() => t("design.sys.resync.saved", { count: n }), "info");
+  page.notice(() => t("design.sys.resync.saved", { count: n }), "info");
   void resyncRun(sid);
 }

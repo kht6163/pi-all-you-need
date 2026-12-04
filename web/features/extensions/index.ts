@@ -4,11 +4,11 @@
 // streams' `event: extensions` (63) and `open` (73). "extensions" is the store itself (e2e: a card made stale by hand;
 // __piayn.extBusy).
 import { provide } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { extEventBody, extSwitches, extSwitchesLoad, openExtension, renderExtensions, startShared } from "./shared.ts";
 import { extStore, onEvent, onStreamOpen, want } from "./store.ts";
 import { withCss } from "../../core/css.ts";
+import { page } from "../../core/page-ref.ts";
 
 settingsPane("extensions", () => withCss("extensions", import("./ExtensionsPane.tsx")));
 provide("extensions", extStore);
@@ -20,4 +20,4 @@ provide("extSwitches", extSwitches);
 provide("extSwitchesLoad", extSwitchesLoad);
 provide("extEventBody", extEventBody);
 provide("openExtension", openExtension);
-if (legacy().onSse) startShared();
+if (page.has("onSse")) startShared();

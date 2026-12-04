@@ -6,13 +6,13 @@
 // and reports (pipLinkify, .pip-ref). A code block's fold and Copy in an answer are handled by the log's click
 // (rowsClick: the main log's delegate on #log never sees these). Server strings go in as text only.
 import { useLayoutEffect, useRef, useState } from "react";
-import { legacy, pageLib } from "../core/globals.ts";
+import { pageLib } from "../core/globals.ts";
 import { useLocale, useT } from "../core/i18n.ts";
 import { fillMarkdown } from "../features/rich/markdown.ts";
 import { Icon } from "./controls.tsx";
+import { page } from "../core/page-ref.ts";
 
 const L = () => pageLib();
-const V = () => legacy() as any;
 
 /** A row of lib pipRows / peekRows (its shape by kind). */
 export type Row = { kind: string; key: string; [k: string]: any };
@@ -75,7 +75,7 @@ function useCopied(): ["" | "ok" | "fail", (ok: boolean) => void] {
 function AnswerBar({ text, at }: { text: string; at: unknown }) {
   const t = useT();
   const [st, copied] = useCopied();
-  const copy = async () => copied(!!(await V().copyText?.(text)));
+  const copy = async () => copied(!!(await page.copyText(text)));
   return (
     <div className="pip-acts">
       <button className="pip-copy" type="button" title={t("answer.copy")} aria-label={t("answer.copy")} onClick={() => { void copy(); }}>
@@ -249,7 +249,7 @@ export function useStick(ref: { current: HTMLElement | null }, deps: unknown[]):
 async function codeCopy(b: HTMLElement): Promise<void> {
   const w = b.closest(".codeblock") as (HTMLElement & { __code?: string }) | null;
   if (!w) return;
-  const ok = !!(await V().copyText?.(typeof w.__code === "string" ? w.__code : w.querySelector("pre code")?.textContent ?? ""));
+  const ok = !!(await page.copyText(typeof w.__code === "string" ? w.__code : w.querySelector("pre code")?.textContent ?? ""));
   const label = b.querySelector("span");
   const ic = (name: string) => L().icon(document, name);
   const t = (globalThis as any).PiaynI18n?.t ?? ((k: string) => k);

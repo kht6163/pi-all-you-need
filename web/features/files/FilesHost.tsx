@@ -3,7 +3,7 @@
 // panel keeps Tab inside there), and gives the focus back to its opener when closed by a person or with the focus in
 // it. Its inside (FilesPanel: the tree, the marks, Go to file) is a lazy chunk, drawn only while open.
 import { lazy, Suspense, useLayoutEffect, useRef } from "react";
-import { legacy } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
 import { closeFiles, files } from "./store.ts";
@@ -25,7 +25,7 @@ export function FilesHost({ host }: { host: HTMLElement }) {
     was.current = false;
     const { back, opener } = files.getState();
     if (!back) return;
-    const focusBack = (legacy() as { focusBack?: (n: Element | null) => boolean }).focusBack;
+    const focusBack = (page.has("focusBack") ? page.focusBack : undefined);
     if (focusBack) focusBack(opener);
     else if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   }, [host, open]);

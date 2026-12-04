@@ -5,7 +5,7 @@
 // server refuses a renamed file and a merge conflict, so those have no Revert.
 import { useLayoutEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import { useDomIsland } from "../../core/dom-island.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { revealHost } from "../../core/host-modal.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
@@ -13,8 +13,9 @@ import { Icon } from "../../ui/controls.tsx";
 import { openViewer } from "../viewer/store.ts";
 import { openChangeFile, refreshChanges, revertChange, setChangesFilter } from "./panel-actions.ts";
 import { backToChangeList, changes, closeChanges, type ChangeRow, type ChangesState } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
-const cur = () => (legacy() as { currentSession?: () => string }).currentSession?.() ?? "";
+const cur = () => page.currentSession() ?? "";
 
 /** A file's +/- counts (none: binary or not counted). */
 function Nums({ f }: { f: ChangeRow }) {

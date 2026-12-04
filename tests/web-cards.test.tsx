@@ -10,6 +10,7 @@
 //   - a session's MCP tool card (Stage 3.7i, D142): the server icon, the tool's name, the badge after it, text only.
 // The browser flows: tests/e2e.d/progress.ts, limits.ts, mcp.ts. Run: bun test tests/web-cards.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -18,17 +19,14 @@ const g = globalThis as any;
 const App = g.PiaynLib.hookRegistry(["state", "sessionClose", "sessionMenu", "headMenu", "toolCard"]);
 const rec = { notices: [] as string[], drawn: 0, synced: 0, stopped: 0, ctx: [] as any[], sse: {} as Record<string, (e: { data: unknown }) => void>, overlays: {} as Record<string, () => void>, refreshed: 0 };
 const stack = new Map<string, () => void>();
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: App.on, handlers: (n: string) => App.handlers(n), notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
-    onSse: (event: string, fn: (e: { data: unknown }) => void) => { rec.sse[event] = fn; }, overlay: (name: string, o: { close: () => void }) => { rec.overlays[name] = o.close; },
-    renderSessions: () => { rec.drawn++; }, syncRowStates: () => { rec.synced++; }, refreshSessions: async () => { rec.refreshed++; }, stop: () => { rec.stopped++; },
-    uuid: () => "u-1", currentProjectId: () => "p1", clearNotice: () => {}, closeOverlays: () => {}, sessionName: () => "S",
-    openCtxDialog: (o: any) => rec.ctx.push(o), cxFailed: (e: Error) => () => e.message,
-    backStack: { open: (k: string, f: () => void) => stack.set(k, f), close: async (k: string) => { stack.delete(k); }, has: (k: string) => stack.has(k) },
-  },
-};
+setPage({
+  on: App.on, handlers: (n: string) => App.handlers(n), notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
+  onSse: (event: string, fn: (e: { data: unknown }) => void) => { rec.sse[event] = fn; }, overlay: (name: string, o: { close: () => void }) => { rec.overlays[name] = o.close; },
+  renderSessions: () => { rec.drawn++; }, syncRowStates: () => { rec.synced++; }, refreshSessions: async () => { rec.refreshed++; }, stop: () => { rec.stopped++; },
+  uuid: () => "u-1", currentProjectId: () => "p1", clearNotice: () => {}, closeOverlays: () => {}, sessionName: () => "S",
+  openCtxDialog: (o: any) => rec.ctx.push(o), cxFailed: (e: Error) => () => e.message,
+  backStack: { open: (k: string, f: () => void) => stack.set(k, f), close: async (k: string) => { stack.delete(k); }, has: (k: string) => stack.has(k) },
+});
 const { setApi } = await import("../web/core/api.ts");
 const { pageStores, stores } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");

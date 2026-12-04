@@ -9,9 +9,10 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { mount, unmount } from "../../core/bridge.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
+import { page } from "../../core/page-ref.ts";
 
 export type Mem = { open: boolean; did: string | null; n: number | null; want: { design?: string; name?: string } | null; sheet: boolean; mode: string; tab: string; asked: number; sys: boolean };
 export type Seen = { count: number; rev: number };
@@ -27,13 +28,8 @@ export type Canvas = {
   /** the folder's design system as the System view read it (web/features/design-system) */
   readonly system?: unknown; readonly sysState?: unknown;
 };
-type Lent = {
-  currentSession?: () => string; notice?: (m: string | (() => string), kind?: string) => void; openSession?: (id: string) => void;
-  closeOverlays?: (o: string) => void; pnlNote?: (sid: string, k: string, v: unknown) => void;
-};
-export const L = () => legacy() as Lent;
 export const lib = () => pageLib();
-const cur = (): string => L().currentSession?.() || "";
+const cur = (): string => page.currentSession() || "";
 
 /** The switch (null: not known yet), the open session, and a count of changes the canvas and the pill draw again on. */
 export const dz = createStore(() => ({ on: null as boolean | null, cur: "", tick: 0 }));
@@ -136,7 +132,7 @@ export async function openDesign(sid: unknown, want?: any): Promise<void> {
     catch (err) {
       if (loggedOut(err)) return;
       // (only marking while the switch is off: the canvas still shows what was made before, and says the switch is off)
-      if (!((err as ApiError).code === "design_off" && !("archify" in body) && !("path" in body) && !("design" in body))) { L().notice?.(() => t("design.openFailed", { error: errorText(err) })); return; }
+      if (!((err as ApiError).code === "design_off" && !("archify" in body) && !("path" in body) && !("design" in body))) { page.notice(() => t("design.openFailed", { error: errorText(err) })); return; }
     }
   }
   const m = memOf(id);
@@ -147,7 +143,7 @@ export async function openDesign(sid: unknown, want?: any): Promise<void> {
   else if (r.design || typeof w.design === "string" || typeof w.name === "string") m.sys = false;
   if (r && typeof r.design === "string") { m.did = r.design; m.n = r.added === false && Number.isInteger(r.version) ? r.version : v; m.want = null; }
   else if (typeof w.design === "string" || typeof w.name === "string") { m.want = { design: w.design, name: w.name }; m.n = v; }
-  if (id !== cur()) L().openSession?.(id);
+  if (id !== cur()) page.openSession(id);
   show(id, w.quiet === true);
 }
 
@@ -158,7 +154,7 @@ export function show(sid: string, quiet: boolean): void {
   const again = !!cv && cv.sid === sid;
   if (cv && !again) close(false);
   if (!again) {
-    L().closeOverlays?.("open:overlay");
+    page.closeOverlays("open:overlay");
     const c = { sid, list: null, error: "", loading: true, seq: 0, cseq: 0, rev: undefined, frameKey: "", gen: 0, comments: null, draft: null, editing: null, port: null, ready: null, navigated: false, quiet: false, quietTimer: 0, edits: new Map(), applying: false, compare: null, diff: null } as unknown as Canvas;
     // (Stage 8.3k) the folder's design system as the System view read it
     Object.defineProperties(c, { system: { get: () => dssSystem(sid) }, sysState: { get: () => sysStateFor(sid) ?? null } });
@@ -168,8 +164,8 @@ export function show(sid: string, quiet: boolean): void {
     grip.hidden = false;
     document.querySelector(".main")!.classList.add("dsn-open");
     setSplit(look.split, false);
-    legacy().backStack?.open("design", () => { L().pnlNote?.(sid, "d", 0); close(false); }); // (Back: a person closed it, Stage 5.0w)
-    if (!quiet) L().pnlNote?.(sid, "d", memOf(sid).sys ? "sys" : 1);
+    page.backStack?.open("design", () => { page.pnlNote(sid, "d", 0); close(false); }); // (Back: a person closed it, Stage 5.0w)
+    if (!quiet) page.pnlNote(sid, "d", memOf(sid).sys ? "sys" : 1);
     mount(box, "design:canvas", { box, grip });
   }
   memOf(sid).open = true;
@@ -192,7 +188,7 @@ export function compareOff(draw: boolean): void {
   cv.compare = null;
   cv.diff = null;
   cv.frameKey = "";
-  void legacy().backStack?.close("design-compare");
+  void page.backStack?.close("design-compare");
   if (draw) render();
 }
 
@@ -200,7 +196,7 @@ export function compareOff(draw: boolean): void {
 export function close(refocus: boolean): void {
   if (!cv) return;
   const sid = cv.sid;
-  if (refocus) L().pnlNote?.(sid, "d", 0); // (a person closed it: Esc, Close, the pill; Stage 5.0w)
+  if (refocus) page.pnlNote(sid, "d", 0); // (a person closed it: Esc, Close, the pill; Stage 5.0w)
   compareOff(false);
   portClose();
   dssClear();
@@ -213,7 +209,7 @@ export function close(refocus: boolean): void {
   box.hidden = true;
   grip.hidden = true;
   document.querySelector(".main")!.classList.remove("dsn-open");
-  void legacy().backStack?.close("design");
+  void page.backStack?.close("design");
   render();
   if (refocus) {
     const p = document.getElementById("design-btn");

@@ -7,11 +7,11 @@
 // sessionForget 67, toolCard 47 (sessionOpen 187, sessionClose 177 and relocalize 257 gone: the dock reads the session
 // store, the texts useT).
 import { hook, mountComponentNow, mountNow, registerIsland } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
 import { onForget, onState } from "../../core/lifecycle.ts";
 import { AskCall } from "./Call.tsx";
 import { AskDock } from "./Dock.tsx";
 import { askForget, askState } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 registerIsland("ask:dock", AskDock);
 
@@ -27,7 +27,7 @@ function askCallCard(_n: HTMLElement, item: { name?: string; status?: string; as
   mountComponentNow(host, AskCall, { item });
 }
 
-if (legacy().on) {
+if (page.has("on")) {
   onState(187, askState);
   onForget(67, askForget);
   hook("toolCard", 47, askCallCard);

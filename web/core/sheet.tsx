@@ -11,19 +11,12 @@ import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import { mountNow, registerIsland } from "./bridge.ts";
 import type { StoreApi } from "zustand/vanilla";
-import { legacy } from "./globals.ts";
 import { useLayer } from "./layers.ts";
+import { page } from "./page-ref.ts";
 
 /** What a sheet's store keeps of its frame: open, where it was opened from, and whether its close gives the focus back. */
 export type SheetState = { open: boolean; opener: Element | null; refocus: boolean };
 export const sheetClosed = (): SheetState => ({ open: false, opener: null, refocus: false });
-
-type Lent = {
-  sheetOpener?: () => Element | null;
-  focusBack?: (n: Element | null) => boolean;
-  syncInert?: () => void;
-};
-const lent = () => legacy() as Lent;
 
 /**
  * Opens the sheet of `store` (open already: nothing; false): the page's open:overlay overlays and the drawer close,
@@ -31,7 +24,7 @@ const lent = () => legacy() as Lent;
  */
 export function openSheet<S extends SheetState>(store: StoreApi<S>, more?: Partial<S>): boolean {
   if (store.getState().open) return false;
-  const opener = lent().sheetOpener?.() ?? (document.activeElement !== document.body ? document.activeElement : null);
+  const opener = page.sheetOpener() ?? (document.activeElement !== document.body ? document.activeElement : null);
   store.setState({ ...more, open: true, opener, refocus: false } as Partial<S>);
   return true;
 }
@@ -89,10 +82,10 @@ export function Sheet(p: SheetProps) {
     if (!was.current) return;
     was.current = false;
     if (app) app.inert = !!keep.current?.();
-    lent().syncInert?.();
+    page.syncInert();
     const { refocus, opener } = latest.current;
     if (refocus) {
-      const back = lent().focusBack;
+      const back = (page.has("focusBack") ? page.focusBack : undefined);
       if (back) back(opener);
       else if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     }

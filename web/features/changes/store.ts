@@ -6,8 +6,9 @@
 // way per session, asked once more after it when a run ended meanwhile; a deleted session's look asks nothing again).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
+import { page } from "../../core/page-ref.ts";
 
 export type ChangeRow = { path: string; from?: string; status: string; added?: number; removed?: number; byPi?: boolean; noChange?: boolean; masked?: boolean; conflict?: boolean; entryId?: number };
 export type ChangeList = { git: boolean; noCommits?: boolean; files: ChangeRow[]; more?: number; piOnly: ChangeRow[] };
@@ -44,10 +45,7 @@ export const changes = createStore<ChangesState>(() => ({
 }));
 /** sid -> the count request under way ({again}: asked again meanwhile: once more after it; {gone}: the session deleted). */
 export const changeLooks = new Map<string, { again: boolean; gone: boolean }>();
-
-type Lent = { currentSession?: () => string; closeOverlays?: (o: string) => void; confirmDanger?: (o: Record<string, unknown>) => Promise<boolean> };
-const lent = () => legacy() as Lent;
-const cur = () => lent().currentSession?.() ?? "";
+const cur = () => page.currentSession() ?? "";
 const errText = (key: string, err: unknown) => { const e = err as ApiError; return () => t(key, { error: pageLib().requestErrorText(e.code, e.message, e.params) }); };
 const focusNext = (to: Focus["to"]): Focus => ({ n: changes.getState().focus.n + 1, to });
 
@@ -116,7 +114,7 @@ export function changesSessionForget(id: string): void {
 export function openChanges(sid?: string): void {
   const id = sid || cur();
   if (!id) return;
-  lent().closeOverlays?.("open:overlay");
+  page.closeOverlays("open:overlay");
   const was = changes.getState(), a = document.activeElement;
   changes.setState({
     open: true, seq: was.seq + 1, sid: id, data: was.open && was.sid === id ? was.data : null, error: null, loading: false, filter: storedFilter(),

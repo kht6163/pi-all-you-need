@@ -4,15 +4,15 @@
 // answer, /state: the forks store), the title from the source's row; a fork whose source is in no list asks /state
 // (deleted since, or older than the lists): one request at a time per fork, a failed one asked again on the next draw.
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { forks, setFork, type ForkOf } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
+import { page } from "../../core/page-ref.ts";
 
-type Row = { id: string; title?: unknown; forkedFrom?: ForkOf };
-const known = () => ((legacy().knownSessions as (() => Row[]) | undefined)?.() ?? []);
+const known = () => (page.knownSessions() ?? []);
 const lib = () => pageLib() as { sessionTitle: (raw: unknown) => string };
 
 const asked = new Set<string>();
@@ -20,7 +20,7 @@ const asked = new Set<string>();
 function lookup(id: string): void {
   if (asked.has(id)) return;
   asked.add(id);
-  const api = legacy().api;
+  const api = (page.has("api") ? page.api : undefined);
   if (!api) return;
   api(`/api/sessions/${id}/state`).then((r) => {
     asked.delete(id);

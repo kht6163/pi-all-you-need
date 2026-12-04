@@ -6,9 +6,9 @@
 // the lines warn, they do not refuse. A confirmation waits CLEANUP_WAIT_MS for the answer, then opens with a "checking"
 // line that the answer redraws (app.js renderConfirm); a look that failed or a part that could not be checked says so.
 import { api } from "../../core/api.ts";
-import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { cleanupSessionLines, cleanupTotalLines, type Line } from "./plan.ts";
+import { page } from "../../core/page-ref.ts";
 
 /** How long a confirmation waits for the worktree's answer before it opens (deleteConfirm's own limit is 1.5 s). */
 export const CLEANUP_WAIT_MS = 1200;
@@ -22,7 +22,7 @@ export function cleanupAsk(path: string, absent?: string): Look {
   me.done = api(path).then(
     (r) => { me.r = r; },
     (err: unknown) => { me.r = absent && (err as { code?: string })?.code === absent ? false : null; },
-  ).then(() => { (legacy().renderConfirm as (() => void) | undefined)?.(); });
+  ).then(() => { page.renderConfirm(); });
   return me;
 }
 /** The look's answer, or CLEANUP_WAIT_MS, whichever comes first. */

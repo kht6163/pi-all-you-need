@@ -6,20 +6,17 @@
 import { createElement } from "react";
 import { overlay, provide } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { AdSheet } from "./AdSheet.tsx";
 import { closeAllDesigns, openAllDesigns } from "./store.ts";
-
-type Lent = { on?: unknown; command?: (name: string, run: (arg: unknown, sid: string) => unknown) => void; leaveSettings?: () => void };
-const lent = () => legacy() as Lent;
+import { page } from "../../core/page-ref.ts";
 
 sheetIsland("allDesigns", () => createElement(AdSheet));
 provide("openAllDesigns", openAllDesigns);
 
-if (lent().on) {
-  entry("launcher", 84, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("ad.menu"), "panel", () => { lent().leaveSettings?.(); openAllDesigns(); }, { keywords: "designs all sessions html archify canvas" }));
-  lent().command?.("designs", async () => { lent().leaveSettings?.(); openAllDesigns(); });
+if (page.has("on")) {
+  entry("launcher", 84, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("ad.menu"), "panel", () => { page.leaveSettings(); openAllDesigns(); }, { keywords: "designs all sessions html archify canvas" }));
+  page.command("designs", async () => { page.leaveSettings(); openAllDesigns(); });
   overlay("all-designs", () => closeAllDesigns(), { login: 74, hashchange: 44, "open:overlay": 44, "open:launcher": 54, "open:settings": 64, settings: 54 });
 }

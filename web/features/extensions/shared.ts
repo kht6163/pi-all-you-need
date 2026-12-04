@@ -1,11 +1,11 @@
 // What the page shares about the switches (Stage 3.1a, 5.3k; was public/app.d/extensions.js until Stage 8.7g): the GET
 // of the switches everyone asks for while one is under way, an `event: extensions` body parsed once, openExtension, and
 // the tab's stream handlers. In the first chunk. Provided (extensions/index.ts): app.d/mcp.js asks bridgeCall, the
-// React features that read them through PiaynBridge.legacy get them from bridge.js's legacy (spend imports them, 8.7f).
+// React features that read them through web/core/page-ref.ts get them from the page's lent object (spend imports them, 8.7f).
 import { api } from "../../core/api.ts";
 import { sse } from "../../core/bridge.ts";
-import { legacy } from "../../core/globals.ts";
 import { onEvent, onStreamOpen, redraw, want } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 let switchesLoad: Promise<unknown> | null = null;
 /**
@@ -41,7 +41,7 @@ export function extEventBody(ev: { data?: unknown }): any {
 /** Settings > Extensions with one switch's card in view and its chosen option focused (e.g. MCP's "turn it on" link). */
 export function openExtension(id: string): void {
   want(id); // (the tab's store; its list, when it shows, finds the card)
-  (legacy().openSettings as ((tab: string) => void) | undefined)?.("extensions");
+  page.openSettings("extensions");
 }
 
 /** (Stage 8.2b) The cards a feature added to (extCard) drawn again at once: background's limit after a save or a read. */

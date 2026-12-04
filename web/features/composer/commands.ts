@@ -9,11 +9,12 @@
 // app.d/commands.js's thinkingArgs makes from the page's model state. The rows: CommandPopup (Popups.tsx) from the
 // store's `cmd`. Adapted from pi-pocket (MIT) composer.js / commands.js.
 import { command, pageCommands } from "../../core/commands.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import type { CmdPop } from "../../core/stores.ts";
 import { close as closeMention, syncAria } from "./mentions.ts";
+import { page } from "../../core/page-ref.ts";
 
 const CMD_LIST_MS = 30000; // a list is fetched again after this (someone may be writing a template)
 const lists = new Map<string, { at: number; list: any[]; loading: boolean }>(); // "s:<sid>" / "p:<pid>" -> templates and skills
@@ -23,11 +24,6 @@ let now = () => Date.now();
 /** Test only: the clock. */
 export function setCmdNow(f: () => number): void { now = f; }
 
-type Lent = {
-  api?: (path: string) => Promise<any>; newTarget?: () => string | null; notice?: (msg: string | (() => string), kind?: string) => void;
-  loggedOut?: (err: unknown) => boolean; thinkingArgs?: (partial: string, again: () => void) => { head: string; note: NonNullable<CmdPop["arg"]>["note"]; items: any[] } | null;
-};
-const V = () => legacy() as Lent;
 const L = () => pageLib();
 const box = () => document.getElementById("text") as HTMLTextAreaElement | null;
 const sid = () => stores().session.getState().sid;
@@ -41,12 +37,12 @@ const notice = (m: string | (() => string), kind?: string) => composer()?.notice
 function source(): { key: string; url: string } | null {
   const id = sid();
   if (id) return { key: `s:${id}`, url: `/api/sessions/${id}/commands` };
-  const pid = V().newTarget?.();
+  const pid = page.newTarget();
   return pid ? { key: `p:${pid}`, url: `/api/projects/${encodeURIComponent(pid)}/commands` } : null;
 }
 /** Fetches the templates and skills of `src` unless a fresh list is here; the popup follows when they arrive. */
 function load(src: { key: string; url: string } | null) {
-  const ask = V().api;
+  const ask = (page.has("api") ? page.api : undefined) as ((path: string) => Promise<any>) | undefined;
   if (!src || !ask) return;
   const had = lists.get(src.key);
   if (had && (had.loading || now() - had.at < CMD_LIST_MS)) return;
@@ -82,7 +78,7 @@ export function update(): boolean {
   if (ta !== null) {
     if (el.value === closedFor) { close(); return false; }
     closedFor = null;
-    const r = V().thinkingArgs?.(ta, () => { const b = box(); if (b && L().thinkingArgQuery(b.value) !== null) update(); });
+    const r = page.thinkingArgs(ta, () => { const b = box(); if (b && L().thinkingArgQuery(b.value) !== null) update(); });
     if (!r) { close(); return false; }
     const was = get(), again = was && was.arg && was.key === el.value;
     const pick = again ? Math.min(was!.pick, Math.max(0, r.items.length - 1)) : Math.max(0, r.items.findIndex((x: any) => x.now));
@@ -194,7 +190,7 @@ export async function run(cmd: { name: string; arg: string; command: { session?:
   catch (err) {
     // (a 401 shows the login form instead)
     const e = err as { why?: () => string; code?: string; message?: string; params?: unknown };
-    if (!V().loggedOut?.(err)) { const why = e.why || (() => L().requestErrorText(e.code, e.message, e.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }
+    if (!page.loggedOut(err)) { const why = e.why || (() => L().requestErrorText(e.code, e.message, e.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }
     return;
   } finally { C.setState({ sending: false }); cp?.sync(); }
   if (not) { notice(not as () => string, "info"); return; }

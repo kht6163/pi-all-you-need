@@ -15,9 +15,10 @@
 // two side by side and the Changes tab lists what changed: an HTML design's data-pid texts (the pages' sources parsed
 // with DOMParser: nothing runs), an Archify diagram's candidate labels (lib designLabelDiff).
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut } from "../../core/globals.ts";
+import { loggedOut } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { close, compareOff, cv, errorText, isMobile, L, lib, look, memOf, portClose, render, sending, setSplit, takeSwitch, write } from "./store.ts";
+import { close, compareOff, cv, errorText, isMobile, lib, look, memOf, portClose, render, sending, setSplit, takeSwitch, write } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 export const DESIGN_MODES = ["view", "comment", "edit"];
 /** The modes a design offers: an Archify explainer has no Text mode in phase 1 (Q9: comments only; its Details say so). */
@@ -28,7 +29,6 @@ export const sandboxOf = (d: any): string => (d && d.source === "archify" ? "all
 export const focusNext: { sel: string | null } = { sel: null };
 const listUrl = (sid: string): string => lib().designListUrl(sid);
 const commentUrl = (sid: string, did: string, cid?: string) => `${listUrl(sid)}/${encodeURIComponent(did)}/comments${cid ? `/${encodeURIComponent(cid)}` : ""}`;
-const notice = (m: () => string, kind?: string) => L().notice?.(m, kind);
 
 /** A list answer of the right shape (Stage 8.6c: a reply cut while the page reloads comes back from app.js api() as {}). */
 const isList = (r: any): boolean => !!r && typeof r === "object" && Array.isArray(r.designs);
@@ -158,7 +158,7 @@ async function applyEdits(): Promise<void> {
   try { r = await api(`${listUrl(sid)}/${encodeURIComponent(d.id)}/edit`, { method: "POST", body: JSON.stringify({ version: v.n, edits: [...c.edits.values()] }) }); }
   catch (err) {
     if (cv === c && c.frameKey === key) { c.applying = false; render(); }
-    if (!loggedOut(err)) notice(() => t("design.editFailed", { error: errorText(err) }));
+    if (!loggedOut(err)) page.notice(() => t("design.editFailed", { error: errorText(err) }));
     return;
   }
   if (cv !== c) return;
@@ -167,7 +167,7 @@ async function applyEdits(): Promise<void> {
   const m = memOf(sid);
   m.n = null;
   m.did = d.id;
-  notice(() => t(r.added === false ? "design.editSame" : "design.editApplied", { v: r.version }), "info");
+  page.notice(() => t(r.added === false ? "design.editSame" : "design.editApplied", { v: r.version }), "info");
   await load();
 }
 function discardEdits(): void {
@@ -201,7 +201,7 @@ export async function loadComments(): Promise<void> {
 }
 function fail(err: unknown): void {
   if (err && loggedOut(err)) return;
-  notice(() => t("design.commentFailed", { error: errorText(err) }));
+  page.notice(() => t("design.commentFailed", { error: errorText(err) }));
 }
 async function pin(): Promise<void> {
   const x = document.getElementById("dsn-new-text") as HTMLTextAreaElement | null;
@@ -228,7 +228,7 @@ async function del(cid: string | undefined): Promise<void> {
   const { d } = current();
   const c = cv;
   if (!c || !d || !cid) return;
-  const yes = await legacy().confirmDanger?.({ title: () => t("design.deleteTitle"), body: () => [["", t("design.deleteBody")]], ok: () => t("design.delete"), cancel: () => t("design.cancel") });
+  const yes = await page.confirmDanger({ title: () => t("design.deleteTitle"), body: () => [["", t("design.deleteBody")]], ok: () => t("design.delete"), cancel: () => t("design.cancel") });
   if (!yes || cv !== c) return;
   try { await api(commentUrl(c.sid, d.id, cid), { method: "DELETE" }); } catch (err) { fail(err); return; }
   await loadComments();
@@ -253,7 +253,7 @@ async function resolveSent(): Promise<void> {
 function send(): void {
   const { d, v } = current();
   const text = document.getElementById("text") as HTMLTextAreaElement | null;
-  if (!cv || !d || !v || !text || L().currentSession?.() !== cv.sid) return;
+  if (!cv || !d || !v || !text || page.currentSession() !== cv.sid) return;
   const rows = rowsOf(d, v).filter((r) => r.here && !r.c.resolved);
   if (!rows.length) return;
   const body: string = lib().designSendText(d, v.n, rows);
@@ -279,7 +279,7 @@ function compareOn(): void {
   cv.compare = a < b ? { a, b } : { a: b, b: a };
   cv.diff = null;
   memOf(cv.sid).tab = "changes";
-  legacy().backStack?.open("design-compare", () => compareOff(true));
+  page.backStack?.open("design-compare", () => compareOff(true));
   render();
   void loadDiff();
 }
@@ -323,14 +323,14 @@ async function restore(n: number): Promise<void> {
   c.restoring = true;
   let r: any;
   try { r = await api(`${listUrl(sid)}/${encodeURIComponent(d.id)}/restore`, { method: "POST", body: JSON.stringify({ version: n }) }); }
-  catch (err) { c.restoring = false; if (!loggedOut(err)) notice(() => t("design.restoreFailed", { error: errorText(err) })); return; }
+  catch (err) { c.restoring = false; if (!loggedOut(err)) page.notice(() => t("design.restoreFailed", { error: errorText(err) })); return; }
   if (cv !== c) return;
   c.restoring = false;
   compareOff(false);
   const m = memOf(sid);
   m.n = null;
   m.did = d.id;
-  notice(() => t("design.restored", { n, v: r.version }), "info");
+  page.notice(() => t("design.restored", { n, v: r.version }), "info");
   await load();
 }
 
@@ -358,7 +358,7 @@ export function click(e: Event): void {
   else if (act === "panel") { look.panelOff = !look.panelOff; write("piayn.design.panel", look.panelOff ? "off" : "on"); render(); }
   else if (act === "sheet") { m.sheet = !m.sheet; render(); }
   else if (act.startsWith("tab-")) { m.tab = act.slice(4); m.sheet = true; render(); }
-  else if (act === "switch") { close(false); legacy().openExtension?.("design"); }
+  else if (act === "switch") { close(false); page.openExtension("design"); }
   else if (act === "reload") reload();
   else if (act === "pin") void pin();
   else if (act === "draft-cancel") { cv.draft = null; render(); }

@@ -7,9 +7,10 @@
 // itself is a lazy chunk (AskCard.tsx).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
+import { page } from "../../core/page-ref.ts";
 
 export type AskQuestion = { header: string; question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
 export type AskCardData = { id: string; callId?: string; questions: AskQuestion[] };
@@ -70,7 +71,7 @@ export async function askSend(sid: string, card: AskCardData, decline: boolean):
     L().askStoreDrop(storage(), sid, card.id);
   } catch (err) {
     const e = err as ApiError;
-    if (!loggedOut(e)) legacy().notice?.(() => L().requestErrorText(e.code, e.message, e.params), "info");
+    if (!loggedOut(e)) page.notice(() => L().requestErrorText(e.code, e.message, e.params), "info");
   } finally {
     sending.delete(key);
     bump();
@@ -97,7 +98,7 @@ export function askState(state: any): void {
   const on = cards.length > 0;
   let moved = false;
   for (const r of pageList().knownSessions() as any[]) if (r.id === sid && !!r.asking !== on) { if (on) r.asking = true; else delete r.asking; moved = true; }
-  if (moved) (legacy().syncRowStates as (() => void) | undefined)?.();
+  if (moved) page.syncRowStates();
 }
 
 /** A session deleted (sessionForget 67): its drafts and kept answers go. */

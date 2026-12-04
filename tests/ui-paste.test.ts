@@ -141,7 +141,7 @@ describe("i18n and app.js wiring", () => {
     expect(items).toContain('__text: cmd ? cmd.typed : item.text || ""');
     expect(fnBody(app, "setUserFold")).toContain('bridgeCall("userFold", u.dataset.key, open ? u.__text : null);');
     expect(app).not.toContain('closest(".msg-more")'); // (its button's own click)
-    expect(readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8")).toContain('if (el.classList.contains("msg-user")) L().setUserFold?.(el, true);'); // (find: React since Stage 8.6i)
+    expect(readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8")).toContain('if (el.classList.contains("msg-user")) page.setUserFold(el, true);'); // (find: React since Stage 8.6i)
     const css = cssSource();
     expect(css).toContain(".bubble.long.folded{ max-height:");
     // a folded one that fits after all: no fade, no Show more (measured as its size changes)

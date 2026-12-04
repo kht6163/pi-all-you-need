@@ -7,7 +7,7 @@
 // followOpener, onViewportResize: D378). While open it is a back-stack layer ("fork-menu").
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
@@ -15,17 +15,9 @@ import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { closeForkMenu, expandModels, openNow, toggleWorktree } from "./menu.ts";
 import { forkMenu, type ForkMenuState } from "./store.ts";
 import { iconHref } from "../../core/icons.ts";
+import { page } from "../../core/page-ref.ts";
 
 type Model = { provider: string; id: string; name?: string };
-type Lent = {
-  followOpener?: (btn: Element | null, place: () => void, close: () => void) => void;
-  onViewportResize?: (fn: () => void, keyboard?: () => void) => void;
-  coarse?: () => boolean;
-  modelRows?: Model[] | null;
-  favoritesState?: string[];
-  chipRef?: () => { ref: { provider: string; modelId: string } | null; pinned: boolean };
-};
-const L = () => legacy() as Lent;
 const lib = () => pageLib() as { modelKey: (p: string, id: string) => string; modelRefLabel: (ref: unknown, rows: unknown) => string };
 const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
 
@@ -34,8 +26,8 @@ const place = (box: HTMLElement, btn: Element | null) => { if (btn) placeUnder(b
 
 /** The configured models other than the session's: favorites (Stage 2.5s) first, the server's order otherwise. */
 function otherModels(): Model[] {
-  const c = L().chipRef?.(), fav = new Set(L().favoritesState ?? []);
-  const others = (L().modelRows ?? []).filter((x) => !(c && c.ref && x.provider === c.ref.provider && x.id === c.ref.modelId));
+  const c = page.chipRef(), fav = new Set(page.favoritesState ?? []);
+  const others = (page.modelRows ?? []).filter((x) => !(c && c.ref && x.provider === c.ref.provider && x.id === c.ref.modelId));
   const starred = (x: Model) => fav.has(lib().modelKey(x.provider, x.id));
   return [...others.filter(starred), ...others.filter((x) => !starred(x))];
 }
@@ -53,8 +45,8 @@ function Entries({ m }: { m: ForkMenuState }): ReactNode {
   );
   const sep = <div className="menu-sep" />;
   if (m.kind === "fork") return <>{<Item act="fork" icon="git-fork" label={t("fork.here")} />}{sep}{wt}</>;
-  const c = L().chipRef?.();
-  const same = <Item act="same" icon="rotate-ccw" label={t(m.retry ? "resend.sameRetry" : "resend.same", { model: c && c.ref ? lib().modelRefLabel(c.ref, L().modelRows) : t("model.unset") })} />;
+  const c = page.chipRef();
+  const same = <Item act="same" icon="rotate-ccw" label={t(m.retry ? "resend.sameRetry" : "resend.same", { model: c && c.ref ? lib().modelRefLabel(c.ref, page.modelRows) : t("model.unset") })} />;
   let more: ReactNode = null;
   if (m.models) {
     const rows = otherModels();
@@ -67,7 +59,7 @@ function Entries({ m }: { m: ForkMenuState }): ReactNode {
 
 function follow(): void {
   const m = openNow(), box = document.getElementById("fork-menu");
-  if (m && box) L().followOpener?.(m.btn, () => place(box, m.btn), () => closeForkMenu(false));
+  if (m && box) page.followOpener(m.btn, () => place(box, m.btn), () => closeForkMenu(false));
 }
 
 let listening = false;
@@ -80,8 +72,8 @@ function listen(): void {
     if (!m || (box && box.contains(n)) || m.btn.contains(n)) return;
     closeForkMenu(false);
   }, true);
-  document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (L().coarse?.()) follow(); else closeForkMenu(false); }, { passive: true });
-  L().onViewportResize?.(() => closeForkMenu(false), follow);
+  document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (page.coarse()) follow(); else closeForkMenu(false); }, { passive: true });
+  page.onViewportResize(() => closeForkMenu(false), follow);
 }
 
 function Box({ target }: { target: Element }): ReactNode {
@@ -114,7 +106,7 @@ function Box({ target }: { target: Element }): ReactNode {
     closeForkMenu(false);
     if (b.dataset.act === "fork") { run((a) => a.forkFrom(sid, entryId, worktree)); return; }
     // resend (Stage 2.3f): this session's model (same) or the one picked from the list (model)
-    const pick = b.dataset.act === "model" ? (L().modelRows ?? []).find((x) => lib().modelKey(x.provider, x.id) === b.dataset.key) : undefined;
+    const pick = b.dataset.act === "model" ? (page.modelRows ?? []).find((x) => lib().modelKey(x.provider, x.id) === b.dataset.key) : undefined;
     if (b.dataset.act === "same" || pick) run((a) => a.resendNotice(sid, { entryId, ...(pick ? { model: { provider: pick.provider, modelId: pick.id } } : {}) }, worktree));
   };
   const label = !m ? t("fork.menu") : m.kind === "fork" ? t("fork.menu") : t(m.retry ? "resend.retryMenu" : "resend.menu");

@@ -8,6 +8,7 @@
 // archify-card.ts. The lib's pieces, the CSS and the keys stay in tests/ui-design.test.ts.
 // Run: bun test tests/web-design.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { loadLib } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -37,31 +38,28 @@ sched.id = "sched-chip";
 const text = document.createElement("textarea");
 text.id = "text";
 document.body.append(sched, main, text);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order, fn]); },
-    onSse: (event: string, fn: any, o: { stream: string; order: number }) => { page.sse.push([event, o.stream, o.order, fn]); },
-    command: (name: string, run: any) => { page.commands.set(name, run); },
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    backStack: {
-      open: (key: string) => { page.layers.push(key); },
-      close: async (key: string) => { page.layers = page.layers.filter((k) => k !== key); },
-      has: (key: string) => page.layers.includes(key),
-    },
-    currentSession: () => page.current,
-    openSession: (id: string) => { page.log.push(["openSession", id]); page.current = id; },
-    notice: (m: string | (() => string), kind?: string) => page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]),
-    pnlNote: (sid: string, k: string, v: unknown) => page.log.push(["pnlNote", sid, k, v]),
-    closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
-    confirmDanger: async () => page.confirm,
-    extEventBody: (ev: { data: unknown }) => { page.log.push(["extEventBody"]); try { return JSON.parse(String(ev.data)); } catch { return null; } },
-    extSwitches: async () => { page.log.push(["extSwitches"]); return { extensions: [{ id: "design", on: true }] }; },
-    openExtension: (id: string) => page.log.push(["openExtension", id]),
-    leaveSettings: () => page.log.push(["leaveSettings"]),
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order, fn]); },
+  onSse: (event: string, fn: any, o: { stream: string; order: number }) => { page.sse.push([event, o.stream, o.order, fn]); },
+  command: (name: string, run: any) => { page.commands.set(name, run); },
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  backStack: {
+    open: (key: string) => { page.layers.push(key); },
+    close: async (key: string) => { page.layers = page.layers.filter((k) => k !== key); },
+    has: (key: string) => page.layers.includes(key),
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  currentSession: () => page.current,
+  openSession: (id: string) => { page.log.push(["openSession", id]); page.current = id; },
+  notice: (m: string | (() => string), kind?: string) => page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]),
+  pnlNote: (sid: string, k: string, v: unknown) => page.log.push(["pnlNote", sid, k, v]),
+  closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
+  confirmDanger: async () => page.confirm,
+  extEventBody: (ev: { data: unknown }) => { page.log.push(["extEventBody"]); try { return JSON.parse(String(ev.data)); } catch { return null; } },
+  extSwitches: async () => { page.log.push(["extSwitches"]); return { extensions: [{ id: "design", on: true }] }; },
+  openExtension: (id: string) => page.log.push(["openExtension", id]),
+  leaveSettings: () => page.log.push(["leaveSettings"]),
+});
+afterAll(() => { setPage(null); });
 
 const { setApi } = await import("../web/core/api.ts");
 const { install } = await import("../web/core/bridge.ts");
@@ -141,7 +139,7 @@ describe("design mode (web/features/design)", () => {
     expect(page.sse.map(([e, s, o]) => [e, s, o])).toEqual([["extensions", "both", 161], ["open", "both", 171]]);
     expect(page.overlays.map(([n, on]) => [n, on])).toEqual([["design", { login: 91 }], ["design-compare", { login: 92 }]]);
     expect([...page.commands.keys()]).toEqual(["design-open"]);
-    const provided = g.PiaynBridge.provided ?? {};
+    const provided = g.PiaynBridge?.provided ?? {};
     expect(["openDesign", "designOpen", "dsnNow", "dsnSwitch", "dsnSeenOf", "design"].filter((k) => !(k in provided))).toEqual([]);
   });
 

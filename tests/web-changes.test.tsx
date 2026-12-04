@@ -6,6 +6,7 @@
 // tests/e2e.d/session-gone.ts, header.ts and the files tile steps of tests/e2e.test.ts.
 // Run: bun test tests/web-changes.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -36,25 +37,22 @@ host.id = "changes";
 host.className = "confirm changes";
 host.hidden = true;
 document.body.append(app, host);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    backStack: {
-      open: (key: string, close: () => void) => { page.layers.push([key, close]); },
-      close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
-      has: (key: string) => page.layers.some(([k]) => k === key),
-    },
-    closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
-    currentSession: () => page.current,
-    focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
-    syncInert: () => page.log.push(["syncInert"]),
-    leaveSettings: () => page.log.push(["leaveSettings"]),
-    confirmDanger: async (o: Record<string, any>) => { page.confirm.push(o); return page.answer; },
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  backStack: {
+    open: (key: string, close: () => void) => { page.layers.push([key, close]); },
+    close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
+    has: (key: string) => page.layers.some(([k]) => k === key),
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
+  currentSession: () => page.current,
+  focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
+  syncInert: () => page.log.push(["syncInert"]),
+  leaveSettings: () => page.log.push(["leaveSettings"]),
+  confirmDanger: async (o: Record<string, any>) => { page.confirm.push(o); return page.answer; },
+});
+afterAll(() => { setPage(null); });
 
 await act(async () => { await import("../web/features/changes/index.ts"); });
 const store = await import("../web/features/changes/store.ts");

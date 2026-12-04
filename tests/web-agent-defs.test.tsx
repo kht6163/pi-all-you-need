@@ -1,9 +1,10 @@
 // Settings > Agent definitions as a React settings tab (Stage 3.9l, D174; React since Stage 8.2i, D417):
-// web/features/agent-defs in happy-dom with a fake api and the vanilla parts it borrows (PiaynBridge.legacy: projects,
+// web/features/agent-defs in happy-dom with a fake api and the vanilla parts it borrows (a stand-in page, web/core/page-ref.ts setPage: projects,
 // the current project, the model rows, confirmDanger, app.d/mcp.js's mcpSelect as a stand-in; the composer's @ lists: ./mentions.ts). The
 // vanilla tab had no UI tests (only tests/e2e.d/agent-defs.ts, unchanged in what it checks); these are new.
 // Run: bun test tests/web-agent-defs.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { appSource, cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -47,7 +48,7 @@ function host(o: { cur?: string; rows?: any[]; confirm?: boolean } = {}) {
     loadModels: () => Promise.resolve([]),
     confirmDanger: async (c: any) => { log.push(`confirm:${c.title()}`); return o.confirm ?? true; },
   };
-  g.PiaynBridge = { legacy };
+  setPage(legacy);
   M.agMentionItems({ sid: "s1", m: { start: 0, query: "" } }); // (a session's @ list kept: a save or a delete clears it, Stage 8.7b)
   return { legacy, log };
 }
@@ -61,7 +62,7 @@ const showTab = (tab = "agent-defs") => act(() => { stores().ui.setState((u) => 
 const key = (k: string) => document.querySelector(`#sag-col [data-ui-key="${k}"]`) as HTMLElement & HTMLInputElement & HTMLButtonElement;
 const type = (k: string, v: string) => act(() => { fireEvent.change(key(k), { target: { value: v } }); });
 
-afterEach(() => { act(() => S.resetAgents()); delete g.PiaynBridge; document.body.replaceChildren(); try { localStorage.clear(); } catch {} });
+afterEach(() => { act(() => S.resetAgents()); setPage(null); document.body.replaceChildren(); try { localStorage.clear(); } catch {} });
 
 describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
   test("nothing fetched before the tab shows; then the open session's project's view: where, its cards with their chips, the global ones it inherits", async () => {

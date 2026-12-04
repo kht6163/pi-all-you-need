@@ -11,10 +11,10 @@
 import { flushSync } from "react-dom";
 import { mountComponentNow } from "../../core/bridge.ts";
 import { createStore } from "zustand/vanilla";
-import { legacy, pageLib, type ApiError } from "../../core/globals.ts";
+import { pageLib, type ApiError } from "../../core/globals.ts";
 import { withCss } from "../../core/css.ts";
+import { page } from "../../core/page-ref.ts";
 
-const L = () => legacy() as Record<string, any>;
 const $ = (id: string) => document.getElementById(id);
 
 /** What an opener gives: the texts are functions (a language switch draws them again). */
@@ -74,10 +74,10 @@ export function drawDialog(): Promise<void> {
 /** Opens the dialog (one open closes first); the other overlays close ("open:ctx-dialog"); the field takes the focus. */
 export function openCtxDialog(o: CtxDialogOpts): void {
   closeCtxDialog();
-  L().closeOverlays?.("open:ctx-dialog");
+  page.closeOverlays("open:ctx-dialog");
   const a = document.activeElement as HTMLElement | null;
   now(() => ctxDialog.setState((s) => ({ open: { o, opener: a && a !== document.body ? a : null, n: s.n + 1 }, o, n: s.n + 1, busy: false, msg: null, count: (o.text || "").trim().length })));
-  L().backStack?.open("ctx-dialog", closeCtxDialog);
+  page.backStack?.open("ctx-dialog", closeCtxDialog);
   const app = $("app");
   if (app) app.inert = true;
   const mine = ctxDialog.getState().open;
@@ -95,13 +95,13 @@ export function closeCtxDialog(): void {
   const cur = ctxDialog.getState().open;
   if (!cur) return;
   now(() => ctxDialog.setState({ open: null, busy: false }));
-  void L().backStack?.close("ctx-dialog");
+  void page.backStack?.close("ctx-dialog");
   const box = $("ctx-dialog");
   if (box) box.hidden = true;
   const app = $("app");
   if (app) app.inert = false;
-  L().syncInert?.();
-  L().focusBack?.(cur.opener);
+  page.syncInert();
+  page.focusBack(cur.opener);
 }
 
 /** The open dialog drawn again (its list after a change; the typed text stays). */

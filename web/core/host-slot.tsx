@@ -2,21 +2,21 @@
 // (sessionRow, toolCard, userCard, settingsTab, ...), whose handlers get the host's nodes and add to them. A React host
 // puts <HostSlot name args /> where those parts go; it draws, in one order:
 //   - the React parts contributed to slot `name` (slots.ts contribute(name, { order, Component }): props { args }),
-//   - the vanilla hub's handlers of hook `name` (App.on, through the bridge's legacy().handlers): each in a part of its
+//   - the vanilla hub's handlers of hook `name` (App.on, through web/core/page-ref.ts's handlers): each in a part of its
 //     own, an empty <span class="host-part"> (display: contents, web/styles/shell.css) emptied and handed to it after each
 //     render with new args: fn(...args, part). Such a handler adds only inside its part; one that reaches for the host's
 //     own nodes (a row's listener, its data-*) moves to React with its host (design 8.5 §3.3).
 // An equal order: the vanilla handler first (its number was there first). Gone with the bridge in 8.8 (contribute stays).
 import { createElement, Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { mountComponentNow } from "./bridge.ts";
-import { legacy } from "./globals.ts";
+import { page } from "./page-ref.ts";
 import { list } from "./slots.ts";
 
 type Handler = { fn: (...a: unknown[]) => unknown; order: number };
 
 /** The vanilla hub's handlers of hook `name` ([] without the hub, or for a name it does not know). */
 export function vanillaHandlers(name: string): Handler[] {
-  const f = legacy().handlers as ((n: string) => Handler[]) | undefined;
+  const f = (page.has("handlers") ? page.handlers : undefined) as ((n: string) => Handler[]) | undefined;
   if (typeof f !== "function") return [];
   try { return f(name); } catch { return []; }
 }

@@ -6,6 +6,7 @@
 // Enter and Escape, composites); the lib's pieces, the CSS and the keys stay there. Chrome: tests/e2e.d/design-system.ts.
 // Run: bun test tests/web-design-system.test.tsx
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { memoryFs, readSystemState } from "../src/design/system-edit.ts";
@@ -25,15 +26,12 @@ let adopted: unknown[] = [];
 Object.defineProperty(document, "adoptedStyleSheets", { configurable: true, get: () => adopted, set: (v) => { adopted = v; } });
 
 const page = { log: [] as unknown[][], current: "5" };
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    notice: (m: string | (() => string), kind?: string) => page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]),
-    putInComposer: (sid: string, o: { text: string }) => page.log.push(["putInComposer", sid, o.text]),
-    currentSession: () => page.current,
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  notice: (m: string | (() => string), kind?: string) => page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]),
+  putInComposer: (sid: string, o: { text: string }) => page.log.push(["putInComposer", sid, o.text]),
+  currentSession: () => page.current,
+});
+afterAll(() => { setPage(null); });
 
 const store = await import("../web/features/design-system/store.ts");
 await import("../web/features/design-system/index.ts");

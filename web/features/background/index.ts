@@ -9,7 +9,6 @@ import { createElement } from "react";
 import { api } from "../../core/api.ts";
 import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
@@ -17,14 +16,8 @@ import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
 import { BgPill, BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
-import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, L, lib, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
-
-type Lent = {
-  on?: unknown;
-  leaveSettings?: () => void;
-  projectOfSession?: (s: unknown) => { id: string } | null;
-};
-const lent = () => legacy() as Lent;
+import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, lib, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 sheetIsland("background", () => createElement(BgSheet));
 registerIsland("bgPill", BgPill);
@@ -65,8 +58,8 @@ function bgMarkHeads(): void {
   if (!nav) return;
   const counts = bg.getState().counts, byProject: Record<string, number> = {};
   if (Object.keys(counts).length) {
-    for (const s of L().knownSessions?.() ?? []) {
-      const k = counts[s.id], p = k ? lent().projectOfSession?.(s) : null;
+    for (const s of page.knownSessions() ?? []) {
+      const k = counts[s.id], p = k ? page.projectOfSession(s) : null;
       if (p && !byProject[`${p.id}|${s.id}`]) { byProject[`${p.id}|${s.id}`] = 1; byProject[p.id] = (byProject[p.id] || 0) + k!; }
     }
   }
@@ -95,7 +88,7 @@ async function bgSaveLimit(n: number, d: number): Promise<void> {
     bg.setState((x) => ({ info: { ...x.info, limit: r.limit ?? null } }));
   } catch (err) {
     const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    if (!(e.message === "unauthorized" && !e.code)) (legacy().notice as ((m: () => string) => void) | undefined)?.(() => t("bg.limitFailed", { error: lib().requestErrorText(e.code, e.message, e.params) }));
+    if (!(e.message === "unauthorized" && !e.code)) page.notice(() => t("bg.limitFailed", { error: lib().requestErrorText(e.code, e.message, e.params) }));
   }
   if (redrawExtensions()) {
     // (the card's part was built again: the focus goes back to the button pressed, or the other one at an end)
@@ -138,14 +131,14 @@ function bgLimitCard(row: { id: string }, card: HTMLElement): void {
 
 contribute("sessionRow", { order: 23, Component: BgRowMark }); // (a row's running tasks: the list's row, Stage 8.5d)
 
-if (lent().on) {
+if (page.has("on")) {
   onState(193, bgFromState);
   onOpen(183, bgOpened);
   onClose(173, bgClosed);
   hook("extCard", 13, bgLimitCard);
-  entry("launcher", 73, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("bg.menu"), "terminal", () => { lent().leaveSettings?.(); openBg(L().currentSession?.() ? "session" : "all"); }, { keywords: "background tasks running now dev server" }));
+  entry("launcher", 73, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("bg.menu"), "terminal", () => { page.leaveSettings(); openBg(page.currentSession() ? "session" : "all"); }, { keywords: "background tasks running now dev server" }));
   sse("background", onBgEvent, 153, "both"); // a session's running tasks changed (Stage 3.9v)
-  sse("open", () => { void bgLoadCounts(); const p = panel.getState(); if (p.open && p.selected && p.sid === L().currentSession?.()) void bgLoadOutput(); }, 173, "both"); // (events may have been missed)
+  sse("open", () => { void bgLoadCounts(); const p = panel.getState(); if (p.open && p.selected && p.sid === page.currentSession()) void bgLoadOutput(); }, 173, "both"); // (events may have been missed)
   sse("bg-output", onBgOutput, 163, "session"); // a running task printed (Stage 3.9v)
   overlay("background", () => closeBg(), { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 });
 }

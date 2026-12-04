@@ -7,6 +7,7 @@
 // e2e (header, touch-targets, phone-keyboard, queue-phone, lang-load, tests/e2e.test.ts's drawer, Back, language and
 // login steps) run them in Chrome. Run: bun test tests/web-frame.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { pageOwn, setPage } from "../web/core/page-ref.ts";
 import { htmlSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -21,18 +22,19 @@ const { LoginCard } = await import("../web/features/frame/Login.tsx");
 const { stores } = await import("../web/core/store.ts");
 const g = globalThis as any;
 
-/** The page's vanilla side (app.d/bridge.js legacy), each call recorded in order; `media`: what matchMedia answers. */
+/** The page's side (a stand-in page: web/core/page-ref.ts setPage), each call recorded in order; `media`: what matchMedia answers. */
 function vanilla(o: { mobile?: boolean; coarse?: boolean } = {}) {
   const calls: string[] = [];
   const layers = new Map<string, () => void>();
   g.matchMedia = (q: string) => ({ matches: q.includes("max-width") ? !!o.mobile : q.includes("coarse") ? !!o.coarse : q.includes("dark") ? true : false, addEventListener() {}, removeEventListener() {} });
-  g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, provided: {}, legacy: {
+  g.PiaynBridge = { provided: {} };
+  setPage({
     closeOverlays: (x: string) => calls.push(`overlays:${x}`),
     backStack: { open: (k: string, f: () => void) => { calls.push(`open:${k}`); layers.set(k, f); }, close: (k: string) => { calls.push(`close:${k}`); layers.delete(k); return Promise.resolve(); }, has: (k: string) => layers.has(k) },
     focusBack: (n: HTMLElement | null) => { calls.push(`focusBack:${n ? n.id || n.className : ""}`); n?.focus(); return !!n; },
     closeStream: () => calls.push("stream"), syncList: () => calls.push("feed"),
     refreshSessions: async (pre: unknown) => { calls.push(`refresh:${pre ?? ""}`); }, openSession: (id: string) => calls.push(`openSession:${id}`), refreshMe: async () => { calls.push("me"); },
-  } };
+  });
   return { calls, back: (k: string) => layers.get(k)?.() };
 }
 function page() {
@@ -43,7 +45,7 @@ function page() {
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 beforeEach(() => { page(); localStorage.clear(); stores().ui.setState({ page: "chat", drawer: false }); });
-afterEach(() => { delete g.PiaynBridge; document.body.innerHTML = ""; });
+afterEach(() => { delete g.PiaynBridge; setPage(null); document.body.innerHTML = ""; });
 
 describe("Stage 8.7i: this browser's display choices (web/core/prefs.ts)", () => {
   test("set: the ui store, <html>, localStorage and the theme color; the saved ones read back at a load (prefsInit)", () => {
@@ -271,7 +273,7 @@ describe("Stage 8.7i: the login form (web/features/frame, #login)", () => {
     expect([v.calls, $("app").hidden, $("login").hidden, document.activeElement!.id]).toEqual([["stream", "overlays:login", "feed"], true, false, "token"]);
     // showApp(pre): boot's requests; a 401 meanwhile (the app hidden again): the session is not opened
     v.calls.length = 0;
-    g.PiaynBridge.legacy.refreshSessions = async (pre: unknown) => { v.calls.push(`refresh:${pre}`); $("app").hidden = true; };
+    (pageOwn() as any).refreshSessions = async (pre: unknown) => { v.calls.push(`refresh:${pre}`); $("app").hidden = true; };
     await G.showApp("pre");
     expect(v.calls).toEqual(["refresh:pre"]);
     stores().ui.setState({ page: "chat" });

@@ -3,7 +3,8 @@
 // to: `focusN` (a person opened it, or opened it again: the focus goes into it) and `reload` (a run of its session
 // ended or its branch changed: the open tree is listed again in place). Kept small: this is the first chunk.
 import { createStore } from "zustand/vanilla";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 
 export type FilesState = {
   open: boolean;
@@ -18,10 +19,7 @@ export type FilesState = {
 };
 
 export const files = createStore<FilesState>(() => ({ open: false, sid: "", opener: null, focusN: 0, reload: 0, back: false }));
-
-type Lent = { currentSession?: () => string; closeOverlays?: (o: string) => void; pnlNote?: (sid: string, k: string, v: number) => void };
-const lent = () => legacy() as Lent;
-const cur = () => lent().currentSession?.() ?? "";
+const cur = () => page.currentSession() ?? "";
 const box = () => document.getElementById("files");
 const storage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 
@@ -35,17 +33,17 @@ export function openFiles({ quiet = false }: { quiet?: boolean } = {}): void {
   const s = files.getState();
   if (s.open && s.sid === sid) { if (!quiet) files.setState({ focusN: s.focusN + 1 }); return; }
   const a = document.activeElement, b = box();
-  lent().closeOverlays?.("open:overlay"); // the session and project menus
+  page.closeOverlays("open:overlay"); // the session and project menus
   files.setState({ open: true, sid, opener: a && a !== document.body && !(b && b.contains(a)) ? a : null, back: false, ...(quiet ? {} : { focusN: s.focusN + 1 }) });
   document.body.classList.add("files-open");
-  if (!quiet) lent().pnlNote?.(sid, "f", 1);
+  if (!quiet) page.pnlNote(sid, "f", 1);
 }
 
 /** Closes the tile; `refocus` true: a person closed it (Esc, Back, the close button, Alt+E): recorded, the focus back. */
 export function closeFiles(refocus?: unknown): void {
   const s = files.getState();
   if (!s.open) return;
-  if (refocus === true) lent().pnlNote?.(s.sid, "f", 0); // (Stage 5.0w)
+  if (refocus === true) page.pnlNote(s.sid, "f", 0); // (Stage 5.0w)
   const b = box();
   files.setState({ open: false, back: refocus === true || !!(b && b.contains(document.activeElement)) });
   document.body.classList.remove("files-open");

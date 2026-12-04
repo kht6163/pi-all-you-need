@@ -11,6 +11,7 @@
 // Chrome: tests/e2e.d/context-panel.ts, session-ctx.ts, pip.ts, plan (progress.ts), session-tags.ts.
 // Run: bun test tests/web-ctx.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -40,8 +41,8 @@ const legacy: Record<string, unknown> = {
   groupReveal: (eid: number) => page.revealed.push(eid), groupUnfold: () => { page.unfolded++; }, landLog: (f: () => void) => { page.landed++; f(); },
   loadEarlier: async () => {},
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy };
-afterAll(() => { delete g.PiaynBridge; });
+setPage(legacy);
+afterAll(() => { setPage(null); });
 
 const { setApi } = await import("../web/core/api.ts");
 const fake = async (path: string, init?: RequestInit) => {

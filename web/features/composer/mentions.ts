@@ -8,9 +8,10 @@
 // "mentionItems": web/features/agent-defs/mentions.ts). The popup's rows: MentionPopup (Popups.tsx) from the store's
 // `mention`; the box's aria (expanded, active option) is set here at once, as the / popup's (./commands.ts). The composer's keys reach mentionKey after the / popup's (web/core/composer.ts keydown).
 import { stores } from "../../core/store.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import type { MentionItem, MentionPop } from "../../core/stores.ts";
 import { close as closeCommands, update as updateCommands } from "./commands.ts";
+import { page } from "../../core/page-ref.ts";
 
 const FILES_RECHECK_MS = 5000;
 type FileList = { list: unknown[] | null; version: string | null; truncated: boolean; at: number; loading: boolean; failed: boolean };
@@ -20,11 +21,6 @@ let now = () => Date.now();
 /** Test only: the clock. */
 export function setNow(f: () => number): void { now = f; }
 
-type Lent = {
-  api?: (path: string) => Promise<any>; first?: (name: string, arg: unknown) => unknown;
-  projectById?: (id: string) => { available?: boolean } | undefined; currentProjectId?: () => string;
-};
-const V = () => legacy() as Lent;
 const box = () => document.getElementById("text") as HTMLTextAreaElement | null;
 const sid = () => stores().session.getState().sid;
 const get = () => stores().composer.getState().mention;
@@ -50,7 +46,7 @@ function loadFileList(id: string) {
   entry.loading = true;
   fileLists.set(id, entry);
   const since = entry.version ? `?since=${encodeURIComponent(entry.version)}` : "";
-  const ask = V().api;
+  const ask = (page.has("api") ? page.api : undefined) as ((path: string) => Promise<any>) | undefined;
   if (!ask) return;
   ask(`/api/sessions/${id}/files${since}`).then((r) => {
     if (!r || !r.same) Object.assign(entry, { list: pageLib().prepareFiles(Array.isArray(r && r.files) ? r.files : []), version: (r && r.version) || null, truncated: !!(r && r.truncated) });
@@ -79,7 +75,7 @@ export function update(): void {
   if (fresh) loadFileList(id); // a new mention checks the list again (in the background)
   const entry = fileLists.get(id);
   const files: MentionItem[] = entry && entry.list ? pageLib().suggestFiles(entry.list, m.query) : [];
-  const extra = (() => { try { const x = V().first?.("mentionItems", { sid: id, m }); return Array.isArray(x) ? x as MentionItem[] : []; } catch { return []; } })();
+  const extra = (() => { try { const x = page.first("mentionItems", { sid: id, m }); return Array.isArray(x) ? x as MentionItem[] : []; } catch { return []; } })();
   const items = extra.length ? [...extra, ...files] : files;
   const same = was && !fresh && was.m.query === m.query && was.files === files && was.extra.length === extra.length && was.extra.every((x, i) => x.key === extra[i]!.key);
   const pop: MentionPop = {
@@ -143,7 +139,7 @@ export function install(form: HTMLElement): void {
   form.addEventListener("focusin", (e) => {
     const id = sid();
     if (e.target !== box() || !id || fileLists.has(id)) return;
-    const p = V().projectById?.(V().currentProjectId?.() ?? "");
+    const p = page.projectById(page.currentProjectId() ?? "");
     if ((p || {}).available !== false) loadFileList(id);
   });
 }

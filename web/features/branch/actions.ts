@@ -6,7 +6,8 @@
 import { api } from "../../core/api.ts";
 import { pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { bp, closeBranchPicker, L, openBranchPicker, pickable, type Bp, type Row } from "./store.ts";
+import { bp, closeBranchPicker, openBranchPicker, pickable, type Bp, type Row } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 const lib = () => pageLib();
 
@@ -69,7 +70,7 @@ export async function pickBranch(i: number): Promise<void> {
     }
     const now = bp.getState();
     if (now.open && now.sid === sid) closeBranchPicker(true);
-    L().branchSwitched?.(sid, res);
+    page.branchSwitched(sid, res);
   } catch (err) {
     const now = bp.getState();
     if (!now.open || now.sid !== sid) return;
@@ -91,5 +92,5 @@ export async function branchCommand(arg: unknown, sid: string): Promise<unknown>
   try { res = await postBranch(sid, c.create ? { name: c.name, create: true } : { name: c.name }); }
   catch (err) { if ((err as ApiError).code === "no_such_branch") (err as { why?: () => string }).why = () => t("branch.cmdNoSuch", { name: c.name }); throw err; }
   if (!res.changed) return () => t("branch.cmdSame", { branch: res.branch });
-  L().branchSwitched?.(sid, res);
+  page.branchSwitched(sid, res);
 }

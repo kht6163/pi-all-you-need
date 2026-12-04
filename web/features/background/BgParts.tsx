@@ -3,7 +3,6 @@
 // transcript card (item "background": a log row view since Stage 8.6l, was a vanilla fold card with this inside as an
 // island) with the group's title line (Stage 4.3a, 4.6f, D217).
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { legacy } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
@@ -11,9 +10,10 @@ import { Icon } from "../../ui/controls.tsx";
 import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
 import { cardChoice } from "../transcript/folds.ts";
 import type { RowView } from "../transcript/rows.tsx";
-import { bg, closeBg, L, lib, openBg, panel, pillCount } from "./store.ts";
+import { bg, closeBg, lib, openBg, panel, pillCount } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
+import { page } from "../../core/page-ref.ts";
 
 const Body = lazy(() => chunk(withCss("background", import("./BgBody.tsx"))));
 
@@ -30,7 +30,7 @@ export function BgSheet() {
 /** "N in background" under the composer while the open session has running tasks; a tap opens the panel. */
 export function BgPill({ host }: { host: HTMLElement }) {
   const t = useT();
-  const n = useStore(bg, (d) => pillCount(d, L().currentSession?.() || ""));
+  const n = useStore(bg, (d) => pillCount(d, page.currentSession() || ""));
   const text = n ? t("bg.pill", { count: n }) : "";
   useLayoutEffect(() => {
     host.hidden = !n;
@@ -58,7 +58,7 @@ export function BgCard({ item }: { item: CardItem }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
-    const ok = await ((legacy().copyText as ((s: string) => Promise<boolean>) | undefined)?.(item.output || "") ?? Promise.resolve(false));
+    const ok = await (page.copyText(item.output || "") ?? Promise.resolve(false));
     setCopied(ok ? "code.copied" : "code.copyFailed");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(null), 1500);
@@ -73,7 +73,7 @@ export function BgCard({ item }: { item: CardItem }) {
       <div className="tool-body">
         <div className="bg-card-actions">
           {item.clipped ? <span className="bg-card-cut">{t("bg.cardEnd")}</span> : null}
-          <button className="bg-card-open" type="button" onClick={() => openBg("session", L().currentSession?.() || undefined, item.task)}><Icon name="terminal" /><span>{t("bg.showOutput")}</span></button>
+          <button className="bg-card-open" type="button" onClick={() => openBg("session", page.currentSession() || undefined, item.task)}><Icon name="terminal" /><span>{t("bg.showOutput")}</span></button>
           <button className="bg-card-copy" type="button" title={t("bg.copyOutput")} aria-label={t("bg.copyOutput")} onClick={() => void copy()}><Icon name="copy" /><span>{t(copied ?? "code.copy")}</span></button>
           <When at={item.at} />
         </div>

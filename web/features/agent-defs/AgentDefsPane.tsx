@@ -6,7 +6,8 @@
 // replace, the instructions, the file as it will be written) with its bar Delete / Cancel / Save. The two pickers are
 // the shared listbox (web/ui/listbox.tsx). Text only.
 import { useEffect, useRef, type ReactNode } from "react";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
@@ -69,7 +70,7 @@ function Card({ d, own, shadows, busy, t }: { d: any; own: boolean; shadows?: bo
 function List({ t }: { t: T }) {
   const s = useStore(agStore, (x) => x);
   const scope = s.scope || "global", data = s.data, busy = s.busy;
-  const projects = (legacy().projects?.() ?? []) as { id: string; path?: string }[];
+  const projects = (page.projects() ?? []) as { id: string; path?: string }[];
   const L = pageLib();
   const options: Opt[] = [{ value: "", label: t("agents.scope.global"), hint: t("agents.scope.globalHint"), icon: "globe" }];
   if (projects.length) options.push({ sep: true }, { caption: t("agents.scope.projects") });

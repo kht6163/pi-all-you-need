@@ -7,10 +7,8 @@
 // inert while another modal is still open under it (the viewer opened from the Changes view). D418's Sheet portals into
 // the body's end instead: for a modal whose place in the page order does not matter.
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { legacy } from "./globals.ts";
 import { useLayer } from "./layers.ts";
-
-type Lent = { focusBack?: (n: Element | null) => boolean; syncInert?: () => void };
+import { page } from "./page-ref.ts";
 
 /** The panel's focus stops in order (shown, enabled, in the Tab order). */
 export function tabStops(panel: Element | null): HTMLElement[] {
@@ -58,10 +56,9 @@ export function useHostModal(host: HTMLElement | null, o: HostModal): void {
     was.current = false;
     const other = [...document.querySelectorAll("body > .confirm:not([hidden])")].some((n) => n !== host);
     if (app) app.inert = other;
-    const lent = legacy() as Lent;
-    lent.syncInert?.();
+    page.syncInert();
     const opener = latest.current.opener;
-    if (lent.focusBack) lent.focusBack(opener);
+    if (page.has("focusBack")) page.focusBack(opener);
     else if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
   }, [host, o.open]);
   useEffect(() => {

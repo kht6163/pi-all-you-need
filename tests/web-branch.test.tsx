@@ -5,6 +5,7 @@
 // same things, run. Chrome: tests/e2e.test.ts's branch step.
 // Run: bun test tests/web-branch.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -29,21 +30,18 @@ document.body.append(app);
 const opener = document.createElement("button");
 opener.id = "opener";
 document.body.append(opener);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, fn),
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    command: (name: string, run: any) => page.commands.set(name, run),
-    backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-    sheetOpener: () => { for (const [, on, close] of page.overlays) if (on["open:overlay"]) close(); const a = document.activeElement; return a && a !== document.body ? a : null; },
-    focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; },
-    currentSession: () => page.current, currentProjectId: () => page.project, lastState: () => page.last,
-    branchPickable: () => page.pickable, openInWorktree: () => page.inWorktree, sessionBusy: () => page.busy,
-    branchSwitched: (sid: string, res: unknown) => page.switched.push([sid, res]),
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, fn),
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  command: (name: string, run: any) => page.commands.set(name, run),
+  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
+  sheetOpener: () => { for (const [, on, close] of page.overlays) if (on["open:overlay"]) close(); const a = document.activeElement; return a && a !== document.body ? a : null; },
+  focusBack: (n: HTMLElement | null) => { n?.focus(); return !!n; },
+  currentSession: () => page.current, currentProjectId: () => page.project, lastState: () => page.last,
+  branchPickable: () => page.pickable, openInWorktree: () => page.inWorktree, sessionBusy: () => page.busy,
+  branchSwitched: (sid: string, res: unknown) => page.switched.push([sid, res]),
+});
+afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/branch/index.ts"); });
 const S = { ...(await import("../web/features/branch/store.ts")), ...(await import("../web/features/branch/actions.ts")) };
 const { setApi } = await import("../web/core/api.ts");

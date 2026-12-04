@@ -6,11 +6,11 @@
 // refreshChangeCount.
 import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { ChangesButton, ChangesHost } from "./ChangesHost.tsx";
 import { changeLooks, changes, changesSessionClose, changesSessionForget, changesSessionOpen, closeChanges, openChanges, refreshChangeCount, syncChangesAfter } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 registerIsland("changes", ChangesHost);
 registerIsland("changesButton", ChangesButton);
@@ -28,14 +28,12 @@ if (typeof document !== "undefined") {
 
 type Menu = { item: (o: Record<string, unknown>) => void };
 type Launcher = { act: (label: string, icon: string, run: () => void, more: object) => void };
-type Lent = { on?: unknown; currentSession?: () => string; leaveSettings?: () => void };
-const lent = () => legacy() as Lent;
-if (lent().on) {
+if (page.has("on")) {
   onState(100, syncChangesAfter);
   onOpen(40, changesSessionOpen);
   onClose(160, changesSessionClose);
   onForget(41, changesSessionForget);
   entry("sessionMenu", 50, (menu: Menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s: { id: string }) => openChanges(s.id) }));
-  entry("launcher", 40, (L: Launcher) => { if (lent().currentSession?.()) L.act(t("changes.open"), "file-diff", () => { lent().leaveSettings?.(); openChanges(); }, { keywords: "diff git" }); });
+  entry("launcher", 40, (L: Launcher) => { if (page.currentSession()) L.act(t("changes.open"), "file-diff", () => { page.leaveSettings(); openChanges(); }, { keywords: "diff git" }); });
   overlay("changes", () => closeChanges(), { login: 70, hashchange: 30 });
 }

@@ -1,13 +1,14 @@
 // The bridge between the page (web/core/page, lib.js) and the React parts (Stage 8.1d, D415; design 8.0 §4.3). Since
 // Stage 8.8m (D429) web/core/boot.ts makes window.PiaynBridge with install() once every feature registered ({ islands,
-// provided, stores, mount, ... }; no ready: the boot is the bundle's own), and the page lends its names through
-// legacy() (web/core/page/lent.ts; a test's stand-in first).
+// provided, stores, mount, ... }; no ready: the boot is the bundle's own), and the page lends its names as imports of
+// web/core/page-ref.ts (Stage 8.8p; a test's stand-in page: setPage).
 //   page -> React: PiaynBridge.stores.me / .ui setState (applyMe, selectTab), PiaynBridge.mount(el, name, props), provided
-//   React -> page: legacy() (the page's api, backStack, App.on), hook / sse / overlay (the page head's registries)
+//   React -> page: web/core/page-ref.ts (the page's api, backStack, ...), hook / sse / overlay (the page head's registries)
 import { createElement, type ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { legacy, type BridgeShell } from "./globals.ts";
+import type { BridgeShell } from "./globals.ts";
+import { page } from "./page-ref.ts";
 import { headMade } from "./page-head.ts";
 import { stores, type Stores } from "./store.ts";
 
@@ -83,17 +84,17 @@ export function unmount(el: Element): void {
 
 /**
  * A React feature's handler on a page hub hook (App.on). (Stage 8.8e) The page's head (web/core/page-head.ts) when it
- * is made; else (a component test) the stand-in page's legacy().on.
+ * is made; else (a component test) the stand-in page's on (web/core/page-ref.ts setPage).
  */
 export function hook(name: string, order: number, fn: (...a: any[]) => unknown): void {
-  const on = headMade()?.App.on ?? legacy().on;
+  const on = headMade()?.App.on ?? (page.has("on") ? page.on : undefined);
   if (!on) throw new Error(`no vanilla hub for hook ${name}`);
   on(name, fn, order);
 }
 
 /** A React feature's handler on a vanilla SSE event (App.onSse; stream "both" | "session" | "list"), at its order. */
 export function sse(event: string, fn: (ev: { data: unknown }) => unknown, order: number, stream = "both"): void {
-  const on = headMade()?.App.onSse ?? legacy().onSse;
+  const on = headMade()?.App.onSse ?? (page.has("onSse") ? page.onSse : undefined);
   if (!on) throw new Error(`no vanilla hub for SSE ${event}`);
   on(event, fn, { stream, order });
 }
@@ -103,7 +104,7 @@ export function sse(event: string, fn: (ev: { data: unknown }) => unknown, order
  * overlays of an occasion in `closeOn` ("login", "hashchange", "open:overlay", ...), at that occasion's order.
  */
 export function overlay(name: string, close: () => void, closeOn: Record<string, number>): void {
-  const reg = (headMade()?.App.overlay ?? legacy().overlay) as ((n: string, o: { close: () => void; closeOn: Record<string, number> }) => void) | undefined; // (app.js App.overlay)
+  const reg = (headMade()?.App.overlay ?? (page.has("overlay") ? page.overlay : undefined)) as ((n: string, o: { close: () => void; closeOn: Record<string, number> }) => void) | undefined; // (the head's App.overlay)
   if (!reg) throw new Error(`no vanilla hub for overlay ${name}`);
   reg(name, { close, closeOn });
 }

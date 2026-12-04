@@ -2,14 +2,13 @@
 // is a drawer (the topbar's menu button, the scrim, Esc and Back close it), on a desktop it collapses. A closed drawer
 // (off-screen) and everything behind the settings dialog are inert (out of Tab order and screen readers): one writer
 // for both, so a resize while settings is open does not wake the sidebar. The drawer is the ui store's `drawer`, and a
-// back-stack layer "drawer" while open. app.js's setDrawer / syncInert are one-line adapters (app.d/bridge.js lends
-// them to the React parts as before: legacy().setDrawer, syncInert). The resize helpers: web/core/viewport.ts.
-import { legacy } from "../../core/globals.ts";
+// back-stack layer "drawer" while open. The page's setDrawer / syncInert are one-line adapters (lent
+// to the React parts as web/core/page-ref.ts setDrawer, syncInert). The resize helpers: web/core/viewport.ts.
 import { close as closeMenu } from "../../core/menus.ts";
 import { stores } from "../../core/store.ts";
+import { page } from "../../core/page-ref.ts";
 export { followOpener, onViewportResize } from "../../core/viewport.ts";
 
-const L = () => legacy() as Record<string, any>;
 const $ = (id: string) => document.getElementById(id);
 let mobile: MediaQueryList | null = null;
 const isMobile = () => !!mobile?.matches;
@@ -18,7 +17,7 @@ const isMobile = () => !!mobile?.matches;
 export function setDrawer(open: boolean): void {
   closeMenu(false);
   if (!open) $("sidebar")?.classList.remove("side-search"); // (Stage 7.3b, D382: web/features/sidebar puts it on)
-  const bs = L().backStack;
+  const bs = page.backStack;
   if (open) bs?.open("drawer", () => setDrawer(false)); else bs?.close("drawer");
   stores().ui.setState({ drawer: open });
   document.body.classList.toggle("drawer-open", open);

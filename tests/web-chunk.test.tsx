@@ -2,6 +2,7 @@
 // bundle pruned since) is not an error: the notice line says "a new version" with a Reload button, once; a part in a
 // lazy chunk (web/core/lazy-part.tsx) draws nothing until its chunk is there. Run: bun test tests/web-chunk.test.tsx
 import { describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -14,9 +15,9 @@ type Said = [string, string | undefined, string];
 /** Runs `f` with a page whose notice() is recorded. */
 async function withNotice(f: (said: Said[]) => Promise<void>): Promise<void> {
   const said: Said[] = [];
-  g.PiaynBridge = { legacy: { notice: (msg: () => string, kind?: string, action?: { label: () => string; run: () => void }) => { said.push([msg(), kind, action ? action.label() : ""]); } } };
+  setPage({ notice: (msg: () => string, kind?: string, action?: { label: () => string; run: () => void }) => { said.push([msg(), kind, action ? action.label() : ""]); } });
   C.resetStaleTab();
-  try { await f(said); } finally { delete g.PiaynBridge; C.resetStaleTab(); }
+  try { await f(said); } finally { setPage(null); C.resetStaleTab(); }
 }
 const ticks = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 

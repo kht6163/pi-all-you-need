@@ -9,6 +9,7 @@
 // Chrome: tests/e2e.d/fork-menu.ts, phone-keyboard.ts (7.1b).
 // Run: bun test tests/web-fork.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -55,8 +56,8 @@ const legacy: Record<string, unknown> = {
   uuid: () => "u1",
   openCtxDialog: (o: any) => { page.dialog = o; },
 };
-g.PiaynBridge = { ready: Promise.resolve(), resolve() {}, legacy };
-afterAll(() => { delete g.PiaynBridge; });
+setPage(legacy);
+afterAll(() => { setPage(null); });
 
 const { pageStores } = await import("../web/core/stores.ts");
 const modelKey = g.PiaynLib.modelKey as (p: string, id: string) => string;

@@ -11,7 +11,6 @@
 // sessionOpen 170 / sessionClose 130 (they follow the session store).
 import { mountComponentNow, overlay, provide } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
-import { legacy } from "../../core/globals.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
@@ -19,6 +18,7 @@ import { closeCtxDialog, CX_MAX, ctxKeys, cxFailed, openCtxDialog, renderCtxDial
 import { compactDialog, editInstructions, resetDialog, runCompact, runReset, stopCompaction, watchCompaction } from "./flows.ts";
 import { closeCtxPanel, ctxPanelState, openCtxPanel } from "./panel.ts";
 import { Meter } from "./Meter.tsx";
+import { page } from "../../core/page-ref.ts";
 
 provide("openCtxDialog", openCtxDialog);
 provide("closeCtxDialog", closeCtxDialog);
@@ -36,7 +36,7 @@ provide("openCtxPanel", openCtxPanel);
 type Menu = { item(o: object): void };
 const current = () => stores().session.getState().sid;
 
-if (typeof document !== "undefined" && legacy().on) {
+if (typeof document !== "undefined" && page.has("on")) {
   const box = document.getElementById("ctx-dialog");
   if (box) box.addEventListener("keydown", ctxKeys); // (its inside: ./Dialog.tsx, a lazy chunk drawn at the first opening)
   const meter = document.getElementById("meter");
@@ -61,7 +61,7 @@ if (typeof document !== "undefined" && legacy().on) {
   entry("sessionMenu", 80, (menu: Menu) => menu.item({ act: "instructions", icon: "file", label: "menu.instructions", run: (s: { id: string }) => { void editInstructions(s.id); } }));
   entry("sessionMenu", 120, (menu: Menu) => menu.item({ act: "compact", icon: "shrink", label: "menu.compact", run: (s: { id: string }) => compactDialog(s.id) }));
   entry("sessionMenu", 130, (menu: Menu) => menu.item({ act: "reset", icon: "rotate-ccw", label: "menu.reset", run: (s: { id: string }) => resetDialog(s.id) }));
-  entry("launcher", 60, (Lr: { act: (label: string, icon: string, run: () => void) => void }) => { const id = current(); if (id) Lr.act(t("menu.instructions"), "file", () => { (legacy() as any).leaveSettings?.(); void editInstructions(id); }); });
+  entry("launcher", 60, (Lr: { act: (label: string, icon: string, run: () => void) => void }) => { const id = current(); if (id) Lr.act(t("menu.instructions"), "file", () => { page.leaveSettings(); void editInstructions(id); }); });
   onState(160, watchCompaction);
   onState(191, ctxPanelState);
   onOpen(191, () => closeCtxPanel(false));

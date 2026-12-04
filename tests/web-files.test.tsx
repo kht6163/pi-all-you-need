@@ -7,6 +7,7 @@
 // tests/e2e.d/files.ts and the files tile steps of tests/e2e.test.ts.
 // Run: bun test tests/web-files.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -28,27 +29,24 @@ const opener = document.createElement("button");
 opener.id = "opener";
 app.append(opener);
 document.body.append(app);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
-    overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
-    backStack: {
-      open: (key: string, close: () => void) => { page.layers.push([key, close]); },
-      close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
-      has: (key: string) => page.layers.some(([k]) => k === key),
-    },
-    closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
-    currentSession: () => page.current,
-    currentProjectId: () => (page.current ? "p1" : ""),
-    projectById: (id: string) => (id === "p1" ? { id: "p1", path: "/home/u/proj" } : null),
-    pnlNote: (sid: string, k: string, v: number) => page.log.push(["pnlNote", sid, k, v]),
-    focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
-    leaveSettings: () => page.log.push(["leaveSettings"]),
-    pickerOpen: () => page.picker,
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
+  backStack: {
+    open: (key: string, close: () => void) => { page.layers.push([key, close]); },
+    close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
+    has: (key: string) => page.layers.some(([k]) => k === key),
   },
-};
-afterAll(() => { delete g.PiaynBridge; });
+  closeOverlays: (o: string) => page.log.push(["closeOverlays", o]),
+  currentSession: () => page.current,
+  currentProjectId: () => (page.current ? "p1" : ""),
+  projectById: (id: string) => (id === "p1" ? { id: "p1", path: "/home/u/proj" } : null),
+  pnlNote: (sid: string, k: string, v: number) => page.log.push(["pnlNote", sid, k, v]),
+  focusBack: (n: HTMLElement | null) => { page.log.push(["focusBack", n?.id]); if (n && n.isConnected) { n.focus(); return true; } return false; },
+  leaveSettings: () => page.log.push(["leaveSettings"]),
+  pickerOpen: () => page.picker,
+});
+afterAll(() => { setPage(null); });
 
 await act(async () => { await import("../web/features/files/index.ts"); });
 const { files, openFiles, closeFiles } = await import("../web/features/files/store.ts");

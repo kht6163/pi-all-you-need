@@ -14,7 +14,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, type KeyboardEvent as RKey, type MouseEvent as RMouse } from "react";
 import { api } from "../../core/api.ts";
 import { useDomIsland } from "../../core/dom-island.ts";
-import { legacy, loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
+import { loggedOut, pageLib, type ApiError } from "../../core/globals.ts";
 import { tabStops } from "../../core/host-modal.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
@@ -23,6 +23,7 @@ import { openChanges } from "../changes/store.ts";
 import { openViewer } from "../viewer/store.ts";
 import { filesPhone } from "./FilesHost.tsx";
 import { closeFiles, files } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
 const FT_FOUND_MAX = 50;
 const FT_LIST_RECHECK_MS = 5000;
@@ -255,8 +256,7 @@ export default function FilesPanel({ host }: { host: HTMLElement }) {
   }
   // deleted files, and changes left unmarked past the server's cap: a line that opens the Changes view (it lists them)
   const notes = on ? [] : (L.treeMarksNotes(ft.marks) as [string, Record<string, unknown>][]);
-  const lent = legacy() as { projectById?: (id: string) => unknown; currentProjectId?: () => string };
-  const project = lent.projectById?.(lent.currentProjectId?.() ?? "");
+  const project = page.projectById(page.currentProjectId() ?? "");
 
   // after a draw: a revealed folder takes the focus; a focused row that went: the kept one
   useLayoutEffect(() => {

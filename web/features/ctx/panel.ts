@@ -9,13 +9,13 @@ import { flushSync } from "react-dom";
 import { mountComponentNow } from "../../core/bridge.ts";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { legacy, pageLib, type ApiError } from "../../core/globals.ts";
+import { pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { compactDialog, editInstructions, resetDialog } from "./flows.ts";
 import { withCss } from "../../core/css.ts";
+import { page } from "../../core/page-ref.ts";
 
-const L = () => legacy() as Record<string, any>;
 const $ = (id: string) => document.getElementById(id);
 export const CXP_REFRESH_MS = 1200, CXP_JUMP_PAGES = 25;
 
@@ -52,10 +52,10 @@ export function openCtxPanel(sid: string | null | undefined): void {
   if (!sid) return;
   const was = cxp.getState().sid;
   if (was) { closeCtxPanel(true); if (was === sid) return; }
-  L().closeOverlays?.("open:overlay");
+  page.closeOverlays("open:overlay");
   readAt = undefined;
   now(() => cxp.setState((s) => ({ sid, data: null, error: "", loading: true, open: [], n: s.n + 1 })));
-  L().backStack?.open("cxp", () => closeCtxPanel(false));
+  page.backStack?.open("cxp", () => closeCtxPanel(false));
   addEventListener("pointerdown", outside, true);
   const n = cxp.getState().n;
   // (shown once drawn: Panel.tsx focuses its box at each opening)
@@ -71,7 +71,7 @@ export function closeCtxPanel(refocus = false): void {
   now(() => cxp.setState({ sid: null }));
   const w = $("cxp");
   if (w) w.hidden = true;
-  void L().backStack?.close("cxp");
+  void page.backStack?.close("cxp");
   removeEventListener("pointerdown", outside, true);
   const m = $("meter");
   if (refocus && m && !m.hidden) m.focus({ preventScroll: true });
@@ -137,7 +137,7 @@ export function panelJump(eid: number, call: string): void {
 
 /** The log card of tool call `call` (made by entry `eid`), or undefined while it is not in the log. */
 function cxpNode(eid: number, call: string): HTMLElement | undefined {
-  L().groupReveal?.(eid);
+  page.groupReveal(eid);
   const log = $("log");
   if (!log) return undefined;
   const cands = [...log.querySelectorAll<HTMLElement>(`[data-eid="${eid}"]`)].filter((n) => n.dataset.itype === "tool");
@@ -155,19 +155,19 @@ export async function cxpJump(sid: string, eid: number, call: string): Promise<v
     const more = s.earlier.items.length ? s.earlier.hasMore : !!(s.state && s.state.earlier);
     if (was === undefined || was <= eid || !more) break;
     if (s.earlier.loading) await new Promise((r) => setTimeout(r, 120));
-    else await L().loadEarlier?.();
+    else await page.loadEarlier();
     if (session().sid !== sid || mine !== jumpSeq) return; // (another session or a newer jump meanwhile)
     if (!session().earlier.loading && oldest() === was) break; // (the load failed)
     node = cxpNode(eid, call);
   }
   if (session().sid !== sid || mine !== jumpSeq) return;
-  if (!node) { L().notice?.(() => t("cxp.notShown"), "info"); return; }
+  if (!node) { page.notice(() => t("cxp.notShown"), "info"); return; }
   const el = node;
-  L().groupUnfold?.(el);
+  page.groupUnfold(el);
   if (el.tagName === "DETAILS" && !(el as HTMLDetailsElement).open) { (el as HTMLDetailsElement).open = true; el.dataset.user = "1"; } // (its card opened, as find does)
   const smooth = !(typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
   const land = () => el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }); // (on the items' real heights)
-  if (L().landLog) L().landLog(land); else land();
+  if (page.has("landLog")) page.landLog(land); else land();
   for (const n of $("log")?.querySelectorAll<HTMLElement>("[data-cxp-hit]") ?? []) delete n.dataset.cxpHit;
   el.dataset.cxpHit = "1";
   setTimeout(() => { delete el.dataset.cxpHit; }, 2400);

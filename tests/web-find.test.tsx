@@ -9,6 +9,7 @@
 // log-visibility.ts (5.7p find), fork-menu.ts (3.4a), phone-keyboard.ts.
 // Run: bun test tests/web-find.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -23,30 +24,27 @@ document.body.innerHTML = `<div id="app"><main class="main"><header class="topba
 const col = document.getElementById("col")!, host = document.getElementById("find")!;
 const page = { layers: [] as string[], occasions: [] as string[], log: [] as string[], api: [] as string[], answers: {} as Record<string, unknown> };
 const App = g.PiaynLib.hookRegistry(["launcher", "sessionMenu", "headMenu"]);
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
-    api: async (path: string) => { page.api.push(path); const a = page.answers[path] ?? page.answers["*"]; if (a instanceof Error) throw a; return typeof a === "function" ? (a as () => unknown)() : a; },
-    closeOverlays: (o: string) => { page.occasions.push(o); },
-    backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-    setDrawer: (open: boolean) => { page.log.push(`drawer ${open}`); document.body.classList.toggle("drawer-open", open); },
-    leaveSettings: () => page.log.push("leaveSettings"),
-    groupReveal: (eid: number) => page.log.push(`reveal ${eid}`),
-    groupUnfold: (n: Element) => page.log.push(`unfold ${(n as HTMLElement).dataset.eid}`),
-    setUserFold: (n: Element, open: boolean) => page.log.push(`userFold ${(n as HTMLElement).dataset.eid} ${open}`),
-    showFullOutput: async (b: Element) => { page.log.push("full"); b.closest("[data-eid]")!.querySelector(".tool-body")!.prepend("needle at the start "); },
-    landLog: (f: () => void) => { page.log.push("land"); f(); },
-    loadEarlier: async () => {
-      page.log.push("earlier");
-      const s = pageStores().session;
-      // the page brought entry 3 (the oldest now), no more before it
-      col.insertAdjacentHTML("afterbegin", `<div class="msg-assistant" data-eid="3" data-itype="assistant">old needle</div>`);
-      s.setState({ earlier: { ...s.getState().earlier, items: [{ entryId: 3, type: "assistant" }], hasMore: false } });
-    },
+setPage({
+  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
+  api: async (path: string) => { page.api.push(path); const a = page.answers[path] ?? page.answers["*"]; if (a instanceof Error) throw a; return typeof a === "function" ? (a as () => unknown)() : a; },
+  closeOverlays: (o: string) => { page.occasions.push(o); },
+  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
+  setDrawer: (open: boolean) => { page.log.push(`drawer ${open}`); document.body.classList.toggle("drawer-open", open); },
+  leaveSettings: () => page.log.push("leaveSettings"),
+  groupReveal: (eid: number) => page.log.push(`reveal ${eid}`),
+  groupUnfold: (n: Element) => page.log.push(`unfold ${(n as HTMLElement).dataset.eid}`),
+  setUserFold: (n: Element, open: boolean) => page.log.push(`userFold ${(n as HTMLElement).dataset.eid} ${open}`),
+  showFullOutput: async (b: Element) => { page.log.push("full"); b.closest("[data-eid]")!.querySelector(".tool-body")!.prepend("needle at the start "); },
+  landLog: (f: () => void) => { page.log.push("land"); f(); },
+  loadEarlier: async () => {
+    page.log.push("earlier");
+    const s = pageStores().session;
+    // the page brought entry 3 (the oldest now), no more before it
+    col.insertAdjacentHTML("afterbegin", `<div class="msg-assistant" data-eid="3" data-itype="assistant">old needle</div>`);
+    s.setState({ earlier: { ...s.getState().earlier, items: [{ entryId: 3, type: "assistant" }], hasMore: false } });
   },
-};
-afterAll(() => { delete g.PiaynBridge; delete g.Highlight; if (cssWas) Object.defineProperty(globalThis, "CSS", cssWas); });
+});
+afterAll(() => { setPage(null); delete g.Highlight; if (cssWas) Object.defineProperty(globalThis, "CSS", cssWas); });
 Element.prototype.scrollIntoView = function () { page.log.push(`scroll ${(this as HTMLElement).dataset.eid}`); };
 // the CSS Custom Highlight API (Chrome's): what was set
 const highlights = new Map<string, { ranges: Range[] }>();
@@ -59,7 +57,7 @@ const { pageStores } = await import("../web/core/stores.ts");
 App.on("sessionMenu", (menu: any) => menu.item({ act: "export", icon: "download", label: "menu.export", run: () => {} }), 40);
 await act(async () => { await import("../web/features/find/index.ts"); });
 const { find, view } = await import("../web/features/find/store.ts");
-const provided = g.PiaynBridge.provided ?? (await import("../web/core/bridge.ts")).install().provided;
+const provided = g.PiaynBridge?.provided ?? (await import("../web/core/bridge.ts")).install().provided;
 
 const $ = (id: string) => document.getElementById(id)! as HTMLInputElement;
 const open = () => act(() => { provided.find.open(); });

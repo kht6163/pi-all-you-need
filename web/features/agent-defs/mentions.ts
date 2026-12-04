@@ -2,7 +2,8 @@
 // definitions the open session may call (GET /api/sessions/<id>/agents), above the files (hook "mentionItems" 100,
 // web/features/composer/mentions.ts), only at the start of the text (the server starts "@<name> <work>" only there); a
 // pick writes "@<name> ". `event: agents` (a save or delete anywhere) asks again and reloads the tab's open view.
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import type { MentionItem } from "../../core/stores.ts";
 
@@ -28,7 +29,7 @@ function listFor(id: string): Cache {
   const fresh: Cache = { list: keep, at: now(), loading: true, memo: new Map() };
   c = fresh;
   cache.set(id, c);
-  const api = legacy().api as ((p: string) => Promise<any>) | undefined;
+  const api = (page.has("api") ? page.api : undefined) as ((p: string) => Promise<any>) | undefined;
   if (!api) { c.loading = false; c.list ??= []; return c; }
   api(`/api/sessions/${id}/agents`).then((r) => {
     fresh.list = Array.isArray(r && r.agents) ? r.agents.filter((a: any) => a && typeof a.name === "string" && typeof a.description === "string") : [];

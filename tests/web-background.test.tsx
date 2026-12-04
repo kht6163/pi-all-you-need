@@ -3,6 +3,7 @@
 // "app.d/background.js" registrations and text-only checks and tests/ui-stale-answers.test.ts's "background counts"
 // (new Function runs of the fragment). Chrome: tests/e2e.d/background.ts. Run: bun test tests/web-background.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -29,25 +30,22 @@ const page = {
   current: "5",
   copied: [] as string[],
 };
-g.PiaynBridge = {
-  ready: Promise.resolve(), resolve() {},
-  legacy: {
-    on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
-    onSse: (event: string, fn: any, o: { stream: string; order: number }) => { page.sse.push([event, o.stream, o.order]); page.sseFns.set(event, fn); },
-    overlay: (name: string, o: { closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn]),
-    backStack: { open: (k: string, c: () => void) => { page.layers.push([k, c]); }, close: async (k: string) => { page.layers = page.layers.filter(([x]) => x !== k); }, has: () => false },
-    sheetOpener: () => null, focusBack: () => true, syncInert: () => {},
-    currentSession: () => page.current,
-    renderSessions: () => page.log.push(["renderSessions"]),
-    openSession: (id: string) => page.log.push(["openSession", id]),
-    knownSessions: () => [{ id: "5", title: "five" }, { id: "6", title: "six" }],
-    copyText: async (s: string) => { page.copied.push(s); return true; },
-    leaveSettings: () => page.log.push(["leaveSettings"]),
-    handlers: () => [],
-    notice: (m: () => string) => page.log.push(["notice", m()]),
-  },
-};
-afterAll(() => { delete g.PiaynBridge; });
+setPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
+  onSse: (event: string, fn: any, o: { stream: string; order: number }) => { page.sse.push([event, o.stream, o.order]); page.sseFns.set(event, fn); },
+  overlay: (name: string, o: { closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn]),
+  backStack: { open: (k: string, c: () => void) => { page.layers.push([k, c]); }, close: async (k: string) => { page.layers = page.layers.filter(([x]) => x !== k); }, has: () => false },
+  sheetOpener: () => null, focusBack: () => true, syncInert: () => {},
+  currentSession: () => page.current,
+  renderSessions: () => page.log.push(["renderSessions"]),
+  openSession: (id: string) => page.log.push(["openSession", id]),
+  knownSessions: () => [{ id: "5", title: "five" }, { id: "6", title: "six" }],
+  copyText: async (s: string) => { page.copied.push(s); return true; },
+  leaveSettings: () => page.log.push(["leaveSettings"]),
+  handlers: () => [],
+  notice: (m: () => string) => page.log.push(["notice", m()]),
+});
+afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/background/index.ts"); });
 const S = await import("../web/features/background/store.ts");
 const B = await import("../web/core/bridge.ts");

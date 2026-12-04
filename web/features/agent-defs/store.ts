@@ -3,14 +3,16 @@
 // editor; GET / PUT / DELETE /api/agents (src/features/agent-defs.ts). `event: agents` calls reload() (./index.ts); a
 // save or a delete here clears the composer's @ lists (./mentions.ts).
 import { api } from "../../core/api.ts";
-import { legacy, pageLib } from "../../core/globals.ts";
+import { pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { agMentionsClear } from "./mentions.ts";
 import { agStore, agentsInitial, TAB, type AgentsState, type Draft } from "./state.ts";
+import { page } from "../../core/page-ref.ts";
 
 // (Stage 8.8g2, D432) the tab's lazy chunk: the store itself is ./state.ts's (first chunk)
 export { agStore, agentsInitial, TAB, type AgentsState, type Draft, type Edit } from "./state.ts";
+
 const SCOPE_KEY = "piayn.agents.scope";
 
 let seq = 0;
@@ -19,9 +21,7 @@ export function resetAgents(): void { seq = 0; agStore.setState(agentsInitial(),
 
 const set = (p: Partial<AgentsState>) => agStore.setState(p);
 const get = () => agStore.getState();
-type Host = { projects?: () => { id: string }[]; currentProjectId?: () => string; modelRows?: unknown[] | null; loadModels?: () => Promise<unknown>; confirmDanger?: (o: object) => Promise<boolean> };
-const host = () => legacy() as Host;
-const projects = () => host().projects?.() ?? [];
+const projects = () => page.projects() ?? [];
 const errFn = (err: any) => () => pageLib().requestErrorText(err?.code, err?.message, err?.params);
 
 /** The view the tab opens on: the last one chosen, else the open session's project, else global. */
@@ -31,7 +31,7 @@ export function pickScope(): string {
   if (scope && (scope === "global" || has(scope))) return scope;
   let saved = "";
   try { saved = localStorage.getItem(SCOPE_KEY) || ""; } catch {}
-  const cur = host().currentProjectId?.() || "";
+  const cur = page.currentProjectId() || "";
   const next = saved && (saved === "global" || has(saved)) ? saved : cur && has(cur) ? cur : "global";
   set({ scope: next });
   return next;
@@ -58,8 +58,7 @@ export async function agFetch(): Promise<void> {
     set({ allowed: [] });
     api("/api/settings/subagent-models").then((r: any) => set({ allowed: Array.isArray(r.subagentModels) ? r.subagentModels.filter((k: unknown) => typeof k === "string") : [] }), () => {});
   }
-  const h = host();
-  if (!h.modelRows && h.loadModels) h.loadModels().then(() => set({ models: get().models + 1 }), () => {});
+  if (!page.modelRows && page.has("loadModels")) page.loadModels()!.then(() => set({ models: get().models + 1 }), () => {});
 }
 
 /** The vanilla side (`event: agents`: a save or delete anywhere): the open view reloads, not under an open editor. */
@@ -104,7 +103,7 @@ export async function agSave(): Promise<void> {
 export async function agDelete(name: string): Promise<void> {
   if (get().busy || !name) return;
   const where = get().data ? get().data.where : "";
-  const yes = await host().confirmDanger?.({ title: () => t("agents.deleteTitle", { name }), body: () => [["", t("agents.deleteBody", { file: `${where}/${name}.md` })]], ok: () => t("agents.delete"), cancel: () => t("agents.cancel") });
+  const yes = await page.confirmDanger({ title: () => t("agents.deleteTitle", { name }), body: () => [["", t("agents.deleteBody", { file: `${where}/${name}.md` })]], ok: () => t("agents.delete"), cancel: () => t("agents.cancel") });
   if (!yes) return;
   set({ busy: true });
   try {
@@ -119,8 +118,8 @@ export async function agDelete(name: string): Promise<void> {
 
 /** "provider/id" -> {provider, modelId} (null: not a key). */
 export const agRef = (key: string) => { const i = String(key).indexOf("/"); return i > 0 ? { provider: key.slice(0, i), modelId: key.slice(i + 1) } : null; };
-const rows = (): any[] => (Array.isArray(host().modelRows) ? (host().modelRows as any[]) : []);
-export const agModelLabel = (key: string): string => { const r = agRef(key); return r ? pageLib().modelRefLabel(r, host().modelRows) : key; };
+const rows = (): any[] => { const r = page.modelRows; return Array.isArray(r) ? r : []; };
+export const agModelLabel = (key: string): string => { const r = agRef(key); return r ? pageLib().modelRefLabel(r, page.modelRows) : key; };
 /** The levels the editor offers: the chosen model's (when it is known and reasons), else every level; lowest first. */
 export function agLevels(d: Draft): string[] {
   const data = get().data;

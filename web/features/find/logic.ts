@@ -7,23 +7,13 @@
 // is marked with the CSS Custom Highlight API (no node of the log changes; repainted when the log does), where the
 // browser has it. The log is still app.js's (8.6 T1): its folds are opened through the bridge (groupReveal, groupUnfold,
 // setUserFold, showFullOutput, landLog, loadEarlier).
-import { legacy, pageLib, type ApiError } from "../../core/globals.ts";
+import { api } from "../../core/api.ts";
+import { pageLib, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { find, sync, view, now, type Match } from "./store.ts";
+import { page } from "../../core/page-ref.ts";
 
-type Lent = {
-  setDrawer?: (open: boolean) => void;
-  closeOverlays?: (o: string) => void;
-  groupReveal?: (eid: number) => void;
-  groupUnfold?: (node: Element) => void;
-  setUserFold?: (u: Element, open: boolean) => void;
-  showFullOutput?: (b: Element) => Promise<void>;
-  landLog?: (f: () => void) => void;
-  loadEarlier?: () => Promise<void>;
-  api?: (path: string) => Promise<any>;
-};
-const L = () => legacy() as Lent;
 const lib = () => pageLib() as {
   findNeedle: (q: unknown) => string; findRanges: (s: unknown, needle: string, max?: number) => [number, number][];
   findStep: (i: number, n: number, dir: number) => number; findTarget: (c: { type?: string; node: Element }[], m: Match | null) => Element | undefined;
@@ -49,8 +39,8 @@ let observer: MutationObserver | null = null, paintQueued = false;
 /** Opens the bar (again: its box focused and selected; a reopened bar with text searches again: new messages since). */
 export function openFind(): void {
   if (!current() || pageStores().ui.getState().page === "settings") return;
-  L().closeOverlays?.("open:menu");
-  if (document.body.classList.contains("drawer-open")) L().setDrawer?.(false); // (a phone: the menu is in the drawer, over the bar)
+  page.closeOverlays("open:menu");
+  if (document.body.classList.contains("drawer-open")) page.setDrawer(false); // (a phone: the menu is in the drawer, over the bar)
   const reopen = view.getState().open;
   now(() => view.setState((s) => ({ open: true, opened: s.opened + 1 })));
   const lg = log();
@@ -86,7 +76,7 @@ export async function runFind(load: boolean): Promise<void> {
   find.loading = true; find.error = "";
   sync();
   let r: { matches?: unknown; total?: unknown };
-  try { r = await L().api!(`/api/sessions/${sid}/search?q=${encodeURIComponent(q)}`); } catch (err) {
+  try { r = await api(`/api/sessions/${sid}/search?q=${encodeURIComponent(q)}`) as typeof r; } catch (err) {
     if (seq !== find.seq) return;
     const e = err as ApiError;
     Object.assign(find, { q, matches: [], total: 0, i: -1, loading: false, error: t("find.failed", { error: lib().requestErrorText(e.code, e.message, e.params) }) });
@@ -103,7 +93,7 @@ export async function runFind(load: boolean): Promise<void> {
 export function findNode(m: Match): Element | undefined {
   // a step a long group leaves out (Stage 3.8d, groupCut): the group shows whole first, and stays so
   const eid = Number(m.entryId);
-  L().groupReveal?.(eid);
+  page.groupReveal(eid);
   const lg = log();
   if (!lg) return undefined;
   const cands = [...lg.querySelectorAll<HTMLElement>(`[data-eid="${eid}"]`)].map((node) => ({ type: node.dataset.itype, node }));
@@ -124,7 +114,7 @@ export async function findGo(i: number, load: boolean): Promise<void> {
     const more = s.earlier.items.length ? s.earlier.hasMore : !!(s.state && s.state.earlier);
     if (was === undefined || was <= m.entryId || !more) break;
     if (s.earlier.loading) await new Promise((r) => setTimeout(r, 120));
-    else await L().loadEarlier?.();
+    else await page.loadEarlier();
     if (current() !== sid || find.seq !== seq || find.i !== i) return; // closed, searched again or moved on meanwhile
     if (!session().earlier.loading && oldest() === was) break; // (the load failed)
     node = findNode(m);
@@ -138,21 +128,21 @@ export async function findGo(i: number, load: boolean): Promise<void> {
   for (const n of lg.querySelectorAll<HTMLElement>("[data-find]")) if (n !== node) delete n.dataset.find;
   const el = node as HTMLElement;
   el.dataset.find = "1";
-  if (el.classList.contains("msg-user")) L().setUserFold?.(el, true); // a folded long message (Stage 2.5n)
+  if (el.classList.contains("msg-user")) page.setUserFold(el, true); // a folded long message (Stage 2.5n)
   // unfold what hides it: its tool-call group (kept open, as a click would), its own card, inner folds holding the hit
-  L().groupUnfold?.(el);
+  page.groupUnfold(el);
   if (el.tagName === "DETAILS" && !(el as HTMLDetailsElement).open) { (el as HTMLDetailsElement).open = true; el.dataset.user = "1"; }
   const needle = lib().findNeedle(find.q);
   // the server searched the whole output, the card shows its last 8000 characters: a hit in the clipped start loads it
   const full = el.querySelector(".tool-body > .tool-full");
   if (full && !lib().findRanges(el.textContent, needle, 1).length) {
-    await L().showFullOutput?.(full);
+    await page.showFullOutput(full);
     if (current() !== sid || find.seq !== seq || find.i !== i || !el.isConnected) return;
   }
   for (const d of el.querySelectorAll("details")) if (!d.open && lib().findRanges(d.textContent, needle, 1).length) d.open = true;
   const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const land = () => el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }); // (on the items' real heights)
-  if (L().landLog) L().landLog!(land); else land();
+  if (page.has("landLog")) page.landLog(land); else land();
   paintFind();
 }
 
