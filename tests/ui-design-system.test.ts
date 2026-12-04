@@ -1,24 +1,23 @@
 // The design canvas's System view (Stage 4.2d, D201): lib.d/design-system.js under no DOM, on a system loaded by the
 // server's own src/design/system.ts loadSystem (grouping by type, a token's value per mode — alias, "same as default", the
 // resolved value —, the contrast badge, the client's CSS value check against break-outs, the sheet text, the picker's
-// row); the fragment app.d/design-system.js and its wiring in app.d/design.js (the sheet sink only in dssSheet, written
-// only by dssPaint with designSystemSheet's text, token text only as textContent, the picker row, /design-open system,
-// the per-session memory); its CSS and its keys in every locale. The browser flow: tests/e2e.d/design-system.ts.
+// row); its CSS and its keys in every locale. The view itself (React since Stage 8.3k): tests/web-design-system.test.tsx. The browser flow: tests/e2e.d/design-system.ts.
 // Run: bun test tests/ui-design-system.test.ts
 import { beforeAll, describe, expect, test } from "bun:test";
 import { loadSystem, type DesignSystem } from "../src/design/system.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, loadLib, publicSource, uiSources, withLocale } from "./helpers/source.ts";
-import { fakeDoc } from "./helpers/fakedom.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { cssSource, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const app = appSource();
-const frag = publicSource("app.d/design-system.js");
+const VIEW = join(ROOT, "web", "features", "design-system");
+const frag = readdirSync(VIEW).map((f) => readFileSync(join(VIEW, f), "utf8")).join("\n");
 const lib = publicSource("lib.d/design-system.js");
-const dsn = publicSource("app.d/design.js");
 
 const FILES: Record<string, string> = {
   "tokens.json": JSON.stringify({
@@ -180,103 +179,7 @@ describe("lib.d/design-system.js", () => {
   });
 });
 
-describe("the fragment (app.d/design-system.js) and its wiring", () => {
-  test("the sheet sink: one adopted sheet made in dssSheet, written only by dssPaint with designSystemSheet's text", () => {
-    const sheet = fnBody(app, "dssSheet");
-    expect(sheet).toContain("document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];");
-    expect(sheet).toContain("return (text) => sheet.replaceSync(text);");
-    expect(sheet).toContain("return () => {};");
-    expect(sheet.split("replaceSync(").length).toBe(2);
-    expect(frag).toMatch(/^const dssWrite = dssSheet\(\);$/m);
-    expect(app.split("dssSheet(").length).toBe(3); // (its declaration and that one call)
-    // dssWrite: called once, in dssPaint, with designSystemSheet's text (in every served file)
-    const served = uiSources();
-    const writes = served.reduce((n, f) => n + f.src.split("dssWrite").length - 1, 0);
-    expect(writes).toBe(2);
-    const paint = fnBody(frag, "dssPaint");
-    expect(paint).toContain("const text = designSystemSheet(rows);");
-    expect(paint).toContain("try { dssWrite(text); } catch {}");
-    // no other style write in the fragments or the lib fragment
-    for (const src of [frag, lib, dsn]) expect(src).not.toMatch(/\.style\b|setAttribute\("style"|cssText|setProperty|innerHTML|outerHTML|insertAdjacentHTML|fillMarkdown|<style/);
-    expect(lib).not.toMatch(/adoptedStyleSheets|replaceSync|insertRule|CSSStyleSheet/);
-  });
-
-  test("token text only as textContent; the samples' rows only through paint; guidelines in a <pre> as text", () => {
-    const view = fnBody(frag, "dssView"), token = fnBody(frag, "dssToken"), values = fnBody(frag, "dssValues");
-    expect(view).toContain('const paint = (node, kind, css, id) => { node.classList.add("dss-p"); node.dataset.dssI = String(rows.length); rows.push({ i: rows.length, kind, css, id }); };');
-    expect(view).toContain('el("pre", "dss-guide", from.guidelines)');
-    expect(view).toContain("dssPaint(rows);");
-    // the token's strings go through el(tag, cls, text) (textContent) only
-    for (const s of ['el("code", "dss-var", tok.cssVar)', 'el("div", "dss-desc", tok.description)', 'paint(color, tok.type === "gradient" ? "gradient" : "swatch", v.resolved, id)', 'paint(bar, "bar", v.resolved, id)', 'paint(card, "shadow", v.resolved, id)'])
-      expect([s, token.includes(s)]).toEqual([s, true]);
-    for (const s of ['el("span", "dss-res", v.resolved)', 'el("span", "dss-v", v.alias ? t("design.sys.alias", { name: v.alias }) : v.css)', 'const b = el("span", "dss-badge", badge.text);'])
-      expect([s, values.includes(s)]).toEqual([s, true]);
-    expect(app).toMatch(/^function el\(tag, cls, text\) \{[^\n]*n\.textContent = text;/m);
-  });
-
-  test("(Stage 4.7t) Resync: the panel's text only through el(), the plan's shapes checked, the route, Add through the edit route and again", () => {
-    const panel = fnBody(frag, "dssResync"), run = fnBody(frag, "dssResyncRun"), add = fnBody(frag, "dssResyncAdd"), view = fnBody(frag, "dssView");
-    expect(panel).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/);
-    expect(panel).toContain('for (const x of items.slice(0, 40)) ul.append(el("li", "", x));');
-    expect(fnBody(frag, "dssPlanOf")).toContain('missing: arr(p.missing).filter((x) => typeof x === "string"),');
-    expect(run).toContain('api(`${designListUrl(sid)}/system/resync`, { method: "POST", body: "{}" })');
-    expect(add).toContain('api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: r.base, ops: r.plan.ops, edits: r.plan.edits }) })');
-    expect(add).toContain('if (err.code === "system_changed") { dssResyncRun(t("design.sys.err.changed")); return; }');
-    expect(add).toContain("if (dsn && dsn.sid === sid) dssResyncRun();");
-    // shown only while the view may edit and no edit is on
-    expect(view).toContain("if (ed || !dssCanEdit()) m.sysResync = null;");
-    expect(fnBody(frag, "dssClick")).toContain('if (act === "dss-resync") { if (dssCanEdit() && !ed) dssResyncRun(); return; }');
-  });
-
-  test("(Stage 5.0o) a resync that read nothing, or no token, says so in one line instead of listing every token as not in the code", () => {
-    // the panel run with a fake DOM: el / t / dsnBtn as the app's, PiaynLib the real lib
-    const run = (r: any) => {
-      const mk = (tag: string, cls?: string, text?: string) => { const n: any = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-      const code = `${fnBody(frag, "dssResync")}\n}\n${fnBody(frag, "dssResyncActs")}\n}\nreturn dssResync(r);`;
-      const env = { el: mk, t: (k: string) => k, dsnBtn: (cls: string, _i: string, text: string) => mk("button", cls, text), PiaynLib: UI };
-      const box = new Function("env", "r", `with (env) { ${code} }`)(env, r);
-      const all: any[] = [];
-      const walk = (n: any) => { for (const c of n.children ?? []) { all.push(c); walk(c); } };
-      walk(box);
-      return { lists: all.filter((n) => /dss-rs-list/.test(n.className)).length, none: all.filter((n) => n.className === "dss-rs-none").map((n) => n.textContent), sum: all.some((n) => n.className === "dss-rs-sum") };
-    };
-    const missing = Array.from({ length: 30 }, (_, i) => `--color-${i}`);
-    const plan = (scanned: number) => ({ scanned, added: [], differ: [], missing, notAdded: [], modes: [], ops: [], edits: [], more: 0 });
-    expect(run({ plan: plan(0), read: { files: 0, figs: [] } })).toEqual({ lists: 0, none: ["design.sys.resync.none"], sum: false });
-    expect(run({ plan: plan(0), read: { files: 3, figs: [] } })).toEqual({ lists: 0, none: ["design.sys.resync.noTokens"], sum: false });
-    expect(run({ plan: plan(4), read: { files: 3, figs: [] } })).toEqual({ lists: 1, none: [], sum: true });
-    // a Figma file read counts as read; one that failed does not
-    expect([UI.designResyncEmpty({ files: 0, figs: [{ path: "a.fig", line: "a.fig: 3 tokens" }] }, { scanned: 3 }), UI.designResyncEmpty({ files: 0, figs: [{ path: "a.fig", error: "x" }] }, { scanned: 0 }), UI.designResyncEmpty(null, null)])
-      .toEqual([null, "none", "none"]);
-    // the plan keeps the scan's count
-    expect(fnBody(frag, "dssPlanOf")).toContain("{ scanned: p.scanned }");
-  });
-
-  test("design.js: the picker's first row, the view in the board's place, the memory, /design-open system, the list read with the system", () => {
-    const render = fnBody(dsn, "dsnRender");
-    expect(render).toContain("const sysOn = !!(m.sys && dsn.system !== undefined);");
-    expect(render).toContain("const { d, v } = sysOn ? {} : dsnCurrent();");
-    expect(render).toContain("options: dssOptions(list), value: sysOn ? DESIGN_SYSTEM_ROW : d ? d.id : undefined");
-    expect(render).toContain("if (id === DESIGN_SYSTEM_ROW) m.sys = true; else { m.sys = false;");
-    expect(render).toContain("const view = dsn.system ? dssView(dsn.system, m) : dssBlank();");
-    expect(render).toContain("if (!sysOn) dssClear();");
-    expect(fnBody(frag, "dssOptions")).toContain("[designSystemOption(dsn.system), ...(rows.length ? [{ sep: true }] : []), ...rows]");
-    expect(fnBody(dsn, "dsnLoad")).toContain("dssLoad();");
-    expect(fnBody(dsn, "dsnClose")).toContain("dssClear();");
-    expect(dsn).toContain('sys: false, sysMode: "default" }; dsnMem.set(sid, m);');
-    const open = fnBody(dsn, "openDesign");
-    expect(open).toContain("if (w.system === true) m.sys = true;");
-    expect(dsn).toContain('await openDesign(sid, name === "system" ? { system: true, mark: true } : name ? { name, mark: true } : { mark: true });');
-    // the read: the route, the newest read wins, a folder without one leaves the view (and says so)
-    const load = fnBody(frag, "dssLoad");
-    expect(load).toContain("api(`${designListUrl(sid)}/system`)");
-    expect(load).toContain("if (!dsn || dsn.sid !== sid || dsn.sseq !== seq) return;");
-    expect(load).toContain("if (!dsn.system) m.sysEdit = null;");
-    expect(load).not.toContain("m.sys = false"); // (Stage 4.6c: a folder without one keeps the view, which shows the way to one)
-    // no registrations of its own
-    expect(frag).not.toMatch(/App\.(?:on|onSse|overlay|command|itemType)\(/);
-  });
-
+describe("the System view's CSS and keys (the view: React since Stage 8.3k, tests/web-design-system.test.tsx)", () => {
   test("CSS: the view replaces the panel and the version row; no horizontal overflow under 900 px", () => {
     const css = cssSource();
     for (const s of [".dsn[data-sys=on] .dsn-stage{ grid-template-columns:minmax(0, 1fr);", ".dsn[data-sys=on] .dsn-stage > .dsn-side, .dsn[data-sys=on] > .dsn-versions{ display:none; }", ".dss{ height:100%; overflow:auto;", ".dss-guide{", "white-space:pre-wrap; overflow-wrap:anywhere;", ".dss-bar{ width:0; max-width:100%;"])
@@ -294,7 +197,7 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
       const by = Object.fromEntries(I18N_LOCALES.map((l: string) => [l, withLocale(l, () => I18N.t(k, { count: 2, modes: 2, name: "n", ratio: "4.5", min: "3", level: "AA", why: "w" }))]));
       for (const l of ["ko", "ja", "zh-CN"]) expect([k, l, by[l] === by.en]).toEqual([k, l, false]);
     }
-    // every key the fragments use exists
+    // every key the view and the lib use exists
     for (const m of `${frag}\n${lib}`.matchAll(/t\("(design\.sys\.[\w.]+)"/g)) expect([m[1], m[1]! in L.ko]).toEqual([m[1], true]);
   });
 });

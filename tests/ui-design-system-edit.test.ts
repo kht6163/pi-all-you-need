@@ -1,19 +1,17 @@
 // The System view's Edit mode (Stage 4.5d, D211): lib.d/design-system.js's designEdit* under no DOM, on a system and
 // raw values read by the server's own readSystemState (a field's text and value per type and the file's form kept, the
 // CSS an edited value makes, the view's system with the edits — an alias, a mode without its own value, contrast
-// measured again as the server measures it —, the edits a save sends, Undo / revert / rebase), the fragment's wiring
-// (the PUT and its answers, fields as app controls, the live view repainted only through dssPaint, text only as
-// textContent) and its CSS. The browser flow: tests/e2e.d/design-system.ts. Run: bun test tests/ui-design-system-edit.test.ts
+// measured again as the server measures it —, the edits a save sends, Undo / revert / rebase) and its CSS. The view's
+// wiring (React since Stage 8.3k): tests/web-design-system.test.tsx. The browser flow: tests/e2e.d/design-system.ts. Run: bun test tests/ui-design-system-edit.test.ts
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readSystemState, memoryFs, type SystemState } from "../src/design/system-edit.ts";
 import { contrastRatio, parseColor, valueCss, type TokenType } from "../src/design/system.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, fnBody, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
-const frag = publicSource("app.d/design-system.js");
 
 const FILES = new Map(Object.entries({
   "tokens.json": JSON.stringify({
@@ -264,89 +262,14 @@ describe("lib.d/design-system.js: composites (Stage 4.6d, D215)", () => {
   });
 });
 
-describe("the fragment (app.d/design-system.js): Edit mode", () => {
-  test("the save: PUT …/design/system {base, edits}; 409 system_changed rebases, 422 system_invalid shows the problems; the saved state shown", () => {
-    const save = fnBody(frag, "dssSave");
-    expect(save).toContain('api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: ed.state.base, edits, ops }) })');
-    expect(save).toContain("const edits = designEditList(ed), ops = designEditOps(ed);");
-    expect(save).toContain('err.code === "system_token_in_use" && err.params && typeof err.params.token === "string" && Array.isArray(err.params.by)');
-    expect(save).toContain("const dropped = designEditRebase(ed, now);");
-    expect(save).toContain('err.code === "system_invalid" && err.params && Array.isArray(err.params.problems)');
-    expect(save).toContain('notice(() => t("design.sys.edit.saved", { count: edits.length + ops.length }) + (ops.some((o) => o.op !== "add") ? ` ${t("design.sys.edit.savedNames")}` : ""), "info");');
-    expect(save).toContain("if (!ed || ed.saving || ed.bad.size) return;");
-    // the edit starts from GET's base and raw values; the switch off: read-only
-    expect(fnBody(frag, "dssClick")).toContain("m.sysEdit = dssNewEdit(dsn.sysState);");
-    expect(frag).toContain('const dssNewEdit = (state) => ({ state, changes: [], open: null, text: new Map(), bad: new Set(), problems: [], saving: false, adding: null, renaming: null, note: "", next: 0 });');
-    expect(frag).toContain("const dssCanEdit = () => !!(dsn && dsn.sysState && dsn.sysState.base && (dsn.list ? dsn.list.on !== false : dsnOn !== false));");
-    // the view while editing: the system the edit started from with its changes
-    expect(fnBody(frag, "dssView")).toContain("const from = ed ? ed.state.system : sys, shown = ed ? designEditPreview(from, ed) : sys;");
-  });
-
-  test("fields: app controls (uiInput, mcpSelect for a weight, the native color input), text as textContent; the live view only through dssPaint", () => {
-    const field = fnBody(frag, "dssField");
-    expect(field).toContain('uiInput({ key: `dse:${key}`, value: text, oninput: (s) => dssInput(key, tok.type, s), mono: true, label, invalid: ed.bad.has(key), disabled: ed.saving || gone })');
-    expect(field).toContain("box.append(mcpSelect({ key: `dse:${key}`");
-    expect(field).toContain("onPick: (w) => { const n = Number(w); if (!Number.isInteger(n)) return; designEditPut(ed, key, tok.type, n);"); // (the listbox gives its value as text)
-    expect(field).toContain('pick.type = "color";');
-    expect(field).toContain('el("span", "dse-err", t("design.sys.edit.invalid", { type: tok.type }))');
-    const live = fnBody(frag, "dssLive");
-    expect(live).toContain("dssPaint(live.rows.map((r) => ({ i: r.i, kind: r.kind, css: byId.has(r.id) ? designResolve(sys, byId.get(r.id), live.mode) : \"\", id: r.id })));");
-    expect(fnBody(frag, "dssInput")).toContain("const v = designEditValue(type, s, designEditValueOf({ state: ed.state, changes: [] }, key).value);");
-    for (const src of [frag, publicSource("lib.d/design-system.js")]) expect(src).not.toMatch(/\.style\b|setAttribute\("style"|cssText|setProperty|innerHTML|outerHTML|insertAdjacentHTML|fillMarkdown/);
-    // the bar's status: a live region written only when its text changes
-    expect(fnBody(frag, "dssBarSync")).toContain("if (status.textContent !== text) status.textContent = text;");
-  });
-
-  test("(Stage 4.6c) no system: Ask Pi to scan puts the request in the composer (not sent); Add / rename / remove wiring; Enter and Escape in the form", () => {
-    const blank = fnBody(frag, "dssBlank"), scan = fnBody(frag, "dssScan");
-    expect(blank).toContain('if (dssOn()) card.append(dsnBtn("btn btn-primary dss-scan", "sparkle", t("design.sys.scan.ask"), "dss-scan")');
-    expect(blank).toContain('dsnBtn("btn btn-sm btn-outline", "puzzle", t("design.openSwitch"), "switch")'); // (the switch off: the way to turn it on)
-    expect(scan).toContain('putInComposer(dsn.sid, { text: t("design.sys.scan.prompt") });');
-    expect(scan).not.toMatch(/requestSubmit|api\(|method:/); // (never sent: the person sends it)
-    expect(fnBody(frag, "dssClick")).toContain('if (act === "dss-scan") { dssScan(); return; }');
-    // a remove: refused while another token refers to it (the bar says which); the add and rename checked as the server does
-    const remove = fnBody(frag, "dssRemove");
-    expect(remove.indexOf("designEditUsers(sys, tok.name)") < remove.indexOf('designEditOp(ed, "remove", id)')).toBe(true);
-    const add = fnBody(frag, "dssAddApply");
-    for (const s of ["designEditNameTaken(sys, path)", 'designEditValue(a.type, a.text[mode] || "", undefined)', "designEditAdd(ed, path, a.type, values)"]) expect([s, add.includes(s)]).toEqual([s, true]);
-    expect(fnBody(frag, "dssRenameApply")).toContain('designEditOp(ed, "rename", r.id, name);');
-    const key = fnBody(frag, "dssKey");
-    expect(key).toContain('if (e.key === "Enter") { e.preventDefault(); if (inAdd) dssAddApply(); else dssRenameApply(); }');
-    expect(key).toContain("e.stopPropagation();"); // (Escape closes the form, not the canvas)
-    // the row's tools by id; the form a <div> of app controls
-    expect(fnBody(frag, "dssTools")).toContain("rename.dataset.id = remove.dataset.id = id;");
-    const form = fnBody(frag, "dssAddForm");
-    expect(form).toContain('const form = el("div", "dse-add");');
-    expect(form).toContain('mcpSelect({ key: "dse:add:type", label: "", name: t("design.sys.edit.type"), options: DESIGN_EDIT_TYPES.map((x) => ({ value: x, label: x }))');
-    expect(form).toContain("uiCheck(`dse:add:also:${mode}`");
-  });
-
-  test("(Stage 4.6d) a composite's member fields: the value made again from all of them (one change while open), a gradient's stops, a stroke style from the list, the samples per type", () => {
-    const field = fnBody(frag, "dssField");
-    expect(field).toContain("const parts = ed.text.has(key) ? null : dssPartsNow(ed, key, tok.type, now.value);");
-    expect(field).toContain('options: DESIGN_EDIT_STROKES.map((x) => ({ value: x, label: x }))');
-    const apply = fnBody(frag, "dssPartsApply");
-    expect(apply).toContain("designEditJoin(type, Object.fromEntries(parts.map((p) => [p.part, p.text])), designEditValueOf({ state: ed.state, changes: [] }, key).value)");
-    expect(apply).toContain("if (r.value !== undefined) designEditPut(ed, key, type, r.value);");
-    expect(fnBody(frag, "dssPartInput")).toContain("ed.text.set(`${key}#${part}`, s);");
-    const stops = fnBody(frag, "dssStops");
-    expect(stops).toContain("if (add ? n >= 12 : n <= 2) return;");
-    const parts = fnBody(frag, "dssParts");
-    expect(parts).toContain("uiInput({ key: `dse:${k}`, value: p.text, oninput: (s) => dssPartInput(key, tok.type, p.part, s, input), mono: true");
-    expect(parts).toContain('el("span", "dse-part-label", label)');
-    const token = fnBody(frag, "dssToken");
-    for (const s of ['paint(sample, tok.type === "fontWeight" ? "weight" : tok.type === "typography" ? "font" : "family", v.resolved, id)', 'paint(box, tok.type === "border" ? "border" : "stroke", v.resolved, id)'])
-      expect([s, token.includes(s)]).toEqual([s, true]);
-    expect(fnBody(frag, "dssClick")).toContain('else if (act === "dse-stop-add" || act === "dse-stop-remove") dssStops(ed, b.dataset.key, act === "dse-stop-add");');
-    const css = cssSource();
-    for (const s of [".dss-list > .dss-wide{ grid-column:1 / -1; }", ".dse-parts{ flex:1 1 100%; display:grid;", ".dse-parts[data-type=gradient]{ grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); }", ".dss-stroke{ flex:none; width:64px; height:0;"])
-      expect([s, css.includes(s)]).toEqual([s, true]);
-  });
-
+describe("Edit mode's CSS and texts (the view: React since Stage 8.3k, tests/web-design-system.test.tsx)", () => {
   test("CSS: the bar stays in sight, a changed row is marked, the fields wrap at 390 px; 44 px targets on touch", () => {
     const css = cssSource();
     for (const s of [".dse-bar{ position:sticky; top:0;", ".dse-field{ flex:1 1 100%; display:flex; flex-wrap:wrap;", ".dss-tok:not(.dse-changed) .dse-revert{ display:none; }", ".dss-tok:not(.dse-bad) .dse-err{ display:none; }", ".dse-color{ width:44px; height:44px; }",
       ".dss-tok.dse-removed .dss-var, .dss-tok.dse-removed .dss-val{ text-decoration:line-through; }", ".dse-tools{ display:flex;", ".dse-add-row > .dse-add-field{ flex:1 1 160px; }", ".dse-rename, .dse-remove, .dss-scan, .dse-add .btn, .dse-renaming .btn{ min-width:44px; min-height:44px; }"])
+      expect([s, css.includes(s)]).toEqual([s, true]);
+    // (Stage 4.6d) the composites' frames
+    for (const s of [".dss-list > .dss-wide{ grid-column:1 / -1; }", ".dse-parts{ flex:1 1 100%; display:grid;", ".dse-parts[data-type=gradient]{ grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); }", ".dss-stroke{ flex:none; width:64px; height:0;"])
       expect([s, css.includes(s)]).toEqual([s, true]);
   });
 

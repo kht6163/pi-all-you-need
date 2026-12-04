@@ -146,7 +146,7 @@ describe("the fragment (app.d/design.js)", () => {
     expect(at("sessionOpen", "(id) => { if (dsn && dsn.sid !== id) dsnClose(false); dsnSyncPill(); }")).toBe(181);
     expect(at("sessionClose", "() => { dsnClose(false); dsnSyncPill(); }")).toBe(181);
     expect(hookFns(app, "sessionClose").at(-1)).toBe("syncListFeed"); // (the list's feed still opens last)
-    expect(at("sessionForget", "(id) => { dsnMem.delete(id); dsnSeen.delete(id); }")).toBe(61);
+    expect(at("sessionForget", "(id) => { dsnMem.delete(id); dsnSeen.delete(id); bridgeCall(\"dssForget\", id); }")).toBe(61);
     expect(hooks(app, "relocalize").find((h) => h.fn.includes("dsnRender()"))?.order).toBe(281);
     expect(at("toolCard", "dsnArchifyCard")).toBe(49);
     expect(at("fileViewer", "dsnViewerBtn")).toBe(11);

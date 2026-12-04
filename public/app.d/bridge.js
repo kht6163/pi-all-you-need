@@ -32,6 +32,8 @@ window.PiaynBridge = (() => {
     mcpSelect: (o) => mcpSelect(o), agMentionsClear: () => agMentionCache.clear(),
     // (Stage 8.3j) all designs: a row opens its session's canvas (app.d/design.js)
     openDesign: (sid, want) => openDesign(sid, want),
+    // (Stage 8.3k) the design canvas's System view: the canvas drawn again or closed, Ask Pi to scan's request
+    dsnRender: () => dsnRender(), dsnClose: (refocus) => dsnClose(refocus), putInComposer: (sid, o) => putInComposer(sid, o),
     // (Stage 8.2l) background tasks
     makeFoldCard: (item) => makeFoldCard(item), fillItem: (n, item) => fillItem(n, item), projectOfSession: (s) => projectOfSession(s),
     knownSessions: () => knownSessions(), openSession: (id) => openSession(id),

@@ -785,7 +785,7 @@ describe("the window's geometry (Stage 3.6b, D126; geo.ts)", () => {
     for (const { name, src } of uiSources()) expect([name, sink.test(name === "app.js" ? src.replace(/function dssSheet\([\s\S]*?\n\}\n/, "") : src)]).toEqual([name, false]);
     const dir = join(ROOT, "web", "features");
     const web = readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f));
-    expect(web.filter((f) => sink.test(readFileSync(join(dir, f), "utf8")))).toEqual([join("pip", "geo.ts")]);
+    expect(web.filter((f) => sink.test(readFileSync(join(dir, f), "utf8"))).sort()).toEqual([join("design-system", "store.ts"), join("pip", "geo.ts")]); // (Stage 8.3k: the System view's one sheet, tests/web-design-system.test.tsx)
     const geo = readFileSync(join(dir, "pip", "geo.ts"), "utf8");
     expect(geo).toContain("document.adoptedStyleSheets = [...document.adoptedStyleSheets, root, box];"); // (appended: another adopted sheet stays)
     expect(geo.split("replaceSync(").length).toBe(3);
