@@ -287,7 +287,7 @@ export default [
         const host = await tr(page, "mcp.card.host", { server: NAME });
         expect(host).toContain(NAME);
         expect(await page.eval(`(() => { const n = ${tc}, s = n.querySelector("summary"), kids = [...s.children];
-          return [n.querySelector(".smc-tc").textContent, n.querySelector(".verb").textContent, n.querySelector(".ti use").getAttribute("href"),
+          return [n.querySelector(".smc-tc").textContent, n.querySelector(".verb").textContent, n.querySelector(".ti use").getAttribute("href").replace(/^[^#]*/, ""),
             kids.indexOf(n.querySelector(".smc-tc")) === kids.indexOf(n.querySelector(".verb")) + 1, n.querySelector("pre.term").textContent.includes('tool="echo">\\ne2e\\n'),
             document.querySelectorAll("#log .smc-tc").length]; })()`)).toEqual([host, "echo", "#i-server", true, true, 1]);
         // (Stage 3.7r) the "· host" tail keeps its leading space on screen (a flex item's line-start space was collapsed:

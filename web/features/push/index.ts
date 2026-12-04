@@ -4,7 +4,7 @@
 // chunk, ./dialog.ts). The switch is "push" (Settings > Extensions, off by default): the menu entry and the launcher
 // follow it (SSE `extensions` 108, a GET when a stream opens 118, Settings > Extensions' own list through
 // bridgeCall("pushFromExtList")). Hooks at push.js's orders: sessionMenu 68, launcher 68, sessionOpen 178,
-// sessionClose 168, the overlay's occasions. The upload icon is in index.html's sprite.
+// sessionClose 168, the overlay's occasions. The upload icon is in the sprite (web/icons.svg).
 import { createElement } from "react";
 import { overlay, provide, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";

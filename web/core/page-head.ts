@@ -184,7 +184,7 @@ function makeHead(env: PageHeadEnv) {
   document.addEventListener("visibilitychange", () => hub.visibility()); // (the session's rest, the watches, the aux streams)
   addEventListener("online", () => hub.online());
   const api = pageApi(() => env.showLogin());
-  /** A Lucide icon from the inline sprite. */
+  /** A Lucide icon from the sprite file (web/icons.svg, Stage 8.8h: lib icon()). */
   const icon = (name: string, cls?: string) => L.icon(document, name, cls);
   /**
    * (Stage 5.5o, review F1) A sheet opens: what closes for one closes (occasion "open:overlay"), and the drawer; returns

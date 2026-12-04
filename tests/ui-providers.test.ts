@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -179,7 +179,7 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
     // tests/web-model-chip.test.tsx; Settings > Models and Projects: React, Stage 8.7h)
     for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx", "web/features/model-chip/ModelChip.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("L().groupModelRows(rows, ");
     expect(app).not.toContain("groupModelRows(rows)");
-    expect(html).toContain('<symbol id="i-star"');
+    expect(spriteSource()).toContain('<symbol id="i-star"');
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain("return [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list (React since Stage 8.6i)
     for (const f of I18N_LOCALES) {
       const src = publicSource(`i18n/${f}.js`);
@@ -193,7 +193,7 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
   const html = htmlSource();
   test("index.html: the chip and menu are in the composer (the providers page: React, tests/web-providers.test.tsx)", () => {
     for (const id of ["model-chip", "model-menu", "model-q", "model-list", "model-default", "pv-form", "prov-list", "sm-list"]) expect(html).not.toContain(`id="${id}"`); // (the chips and the menu: web/features/model-chip, Stage 8.7d)
-    for (const id of ["i-external", "i-chevron-down", "i-lock", "i-key", "i-log-in", "i-box"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
+    for (const id of ["i-external", "i-chevron-down", "i-lock", "i-key", "i-log-in", "i-box"]) expect((spriteSource().match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
     const composer = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>", html.indexOf('<form id="form"')));
     expect(composer).toContain('<span id="chip-host" class="host-part"></span>'); // (the chips: web/features/model-chip, Stage 8.7d)
     expect(html).toContain('<div id="model-menu-host" class="host-part"></div>');
@@ -249,7 +249,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     expect([...foot.matchAll(/<button id="([^"]+)"/g)].map((m) => m[1])).toEqual(["settings-btn", "logout"]);
     for (const gone of ["foot-model", "foot-meta"]) expect(html).not.toContain(gone);
     for (const gone of ["provider-btn", "theme-toggle", "lang-pick", "pv-close", "page-title", 'id="provider"', "view-provider"]) expect(html).not.toContain(gone);
-    expect((html.match(/id="i-settings"/g) ?? []).length).toBe(1);
+    expect((spriteSource().match(/id="i-settings"/g) ?? []).length).toBe(1);
     // (Stage 8.7g, D426) the dialog, its tablist and a section per tab are drawn by React (web/features/settings,
     // tests/web-settings.test.tsx); index.html keeps the empty host (no vanilla pane left since Stage 8.7h)
     expect(html).toContain('<div id="settings" class="settings" hidden></div>');
@@ -325,7 +325,7 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
     const html = htmlSource();
     const app = appSource();
     expect(readFileSync(join(ROOT, "web/features/models-tab/ModelsPane.tsx"), "utf8")).toContain('id="st-codemode"');
-    expect((html.match(/id="i-code"/g) ?? []).length).toBe(1);
+    expect((spriteSource().match(/id="i-code"/g) ?? []).length).toBe(1);
     expect(readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8")).toContain('api("/api/settings/codemode", { method: "POST"');
     const items = itemsSource(); // (Stage 8.6e: the script card is React, web/features/transcript/items.tsx)
     expect(items).toContain('if (item.name === "codemode") {');

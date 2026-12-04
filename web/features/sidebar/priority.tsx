@@ -17,6 +17,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { AskCards } from "../ask/Dock.tsx";
 import { askSent } from "../ask/store.ts";
+import { iconHref } from "../../core/icons.ts";
 
 const L = () => pageLib();
 const V = () => legacy() as any;
@@ -156,7 +157,7 @@ export function PrioMark({ args }: { args: unknown[] }): ReactNode {
   const failed = typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length);
   if (!failed && !L().priorityStalled(s)) return null;
   const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : failed ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : L().priorityStalledText(s);
-  return <svg className={failed ? "i s-failed" : "i s-failed s-stalled"} aria-hidden="true" role="img" aria-label={l}><use href="#i-triangle-alert" /></svg>;
+  return <svg className={failed ? "i s-failed" : "i s-failed s-stalled"} aria-hidden="true" role="img" aria-label={l}><use href={iconHref("triangle-alert")} /></svg>;
 }
 
 /** Test only. */

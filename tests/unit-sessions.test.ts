@@ -12,7 +12,7 @@ import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns, topbarSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, sseFns, topbarSource, spriteSource } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -155,7 +155,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
     expect(readFileSync(join(import.meta.dir, "..", "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('t(queued ? "stop.withQueue" : "stop")');
     expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)"); // (Stage 5.0d: held, not canceled)
     const html = htmlSource();
-    expect((html.match(/id="i-x"/g) ?? []).length).toBe(1);
+    expect((spriteSource().match(/id="i-x"/g) ?? []).length).toBe(1);
     // (the queue bar's mode buttons: web/features/queue since Stage 8.6g, tests/web-queue.test.tsx)
   });
 });
@@ -331,7 +331,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
     expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
     const html = htmlSource();
-    for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
+    for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((spriteSource().match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
     for (const id of ["side-view", "title-input"]) expect(html).toContain(`id="${id}"`);
     // (Stage 8.7j) the title button and the archived pill: web/features/topbar ("New session" until a session has a title;
     // behaviour: tests/web-topbar.test.tsx)

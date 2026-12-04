@@ -17,7 +17,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -270,7 +270,7 @@ describe("texts, index.html and CSS", () => {
     expect(settingsTabIcon("ssh")).toBe("remote"); // (Stage 8.7g, D426: the settings dialog draws the tab)
     expect(settingsTabs().indexOf("spend")).toBeLessThan(settingsTabs().indexOf("ssh"));
     expect(settingsTabs().indexOf("ssh")).toBeLessThan(settingsTabs().indexOf("webhooks"));
-            expect((html.match(/<symbol id="i-remote"/g) ?? []).length).toBe(1);
+            expect((spriteSource().match(/<symbol id="i-remote"/g) ?? []).length).toBe(1);
     expect(html).not.toContain('id="st-ssh"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws the rest, Stage 8.2f)
     for (const src of [frag, lib]) {
       expect(src).not.toMatch(/el\("select"|createElement\("select"|<select|innerHTML|outerHTML|insertAdjacentHTML|fillMarkdown|\.style\.|setAttribute\("style"|localStorage|sessionStorage|eval\(|new Function/);

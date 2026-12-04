@@ -11,6 +11,7 @@ import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
+import { iconHref } from "../../core/icons.ts";
 
 type Actions = typeof import("./actions.ts");
 /** The lazy actions once loaded (the panel shows only after: every handler of a shown panel may use it). */
@@ -153,7 +154,7 @@ export function iconNode(name: string, cls?: string): SVGSVGElement {
   const svg = document.createElementNS(NS, "svg"), use = document.createElementNS(NS, "use");
   svg.setAttribute("class", cls ? `i ${cls}` : "i");
   svg.setAttribute("aria-hidden", "true");
-  use.setAttribute("href", `#i-${name}`);
+  use.setAttribute("href", iconHref(name));
   svg.append(use);
   return svg;
 }

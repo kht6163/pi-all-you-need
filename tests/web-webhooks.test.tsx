@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -74,7 +74,7 @@ describe("Stage 8.2d: Settings > Webhooks (React)", () => {
     expect(settingsTabIcon("webhooks")).toBe("link"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
     expect(settingsTabs().indexOf("webhooks")).toBeLessThan(settingsTabs().indexOf("general"));
     expect(html).not.toContain('id="st-webhooks"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    expect((html.match(/id="i-link"/g) ?? []).length).toBe(1);
+    expect((spriteSource().match(/id="i-link"/g) ?? []).length).toBe(1);
     server(() => ({ enabled: false, limits: { ...limits, name: 40 }, hooks: [] }));
     await pane();
     expect(calls.map((c) => c.path)).toEqual(["/api/webhooks", "/api/sessions", "/api/projects"]);

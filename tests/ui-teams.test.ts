@@ -15,7 +15,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, hooks, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, hooks, loadLib, missingKeys, publicSource, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -113,16 +113,15 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
   const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
   const T = (k: string, p: any = {}) => (globalThis as any).PiaynI18n.t(k, p);
 
-  test("the users symbol is in index.html's sprite once (Lucide's users), the fragment adds none (Stage 5.3a); every team icon is users", () => {
-    const html = publicSource("index.html");
-    expect(html.match(/<symbol id="i-users" /g)?.length).toBe(1);
-    expect(html).toContain('<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>');
+  test("the users symbol is in the sprite (web/icons.svg) once (Lucide's users), the fragment adds none (Stage 5.3a); every team icon is users", () => {
+    expect(spriteSource().match(/<symbol id="i-users" /g)?.length).toBe(1);
+    expect(spriteSource()).toContain('<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>');
     expect(frag).not.toMatch(/createElementNS|svg\.sprite/);
     // the kind's icon (cards, pill, list, menus), a member's line under the header and the paused bar
     expect(sub).toContain('export const saIcon = (team: boolean): string => (team ? "users" : "sparkle");');
     expect(sub).toContain('<Icon name={team ? "users" : "corner-left-up"} />');
-    expect(frag).toContain('<svg className="i" aria-hidden="true"><use href="#i-users" /></svg>\n      <span className="tm-bar-text">');
-    expect(`${frag}\n${sub}`).not.toMatch(/icon\([^)]*"link"|#i-link"/);
+    expect(frag).toContain('<svg className="i" aria-hidden="true"><use href={iconHref("users")} /></svg>\n      <span className="tm-bar-text">');
+    expect(`${frag}\n${sub}`).not.toMatch(/icon\([^)]*"link"|#i-link"|iconHref\("link"\)/);
   });
 
   test("texts: there (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); ko in the -요 style", () => {

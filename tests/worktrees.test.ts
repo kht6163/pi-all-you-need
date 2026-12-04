@@ -17,7 +17,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -98,7 +98,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
   const css = cssSource();
 
   test("index.html: the branch icon, the hidden Remove worktree item, the header pill", () => {
-    expect(html).toContain('<symbol id="i-git-branch"');
+    expect(spriteSource()).toContain('<symbol id="i-git-branch"');
     // (the session menu's entry: an App.on("sessionMenu", ...) line, Stage 3.0o; app.js test below)
     expect(html).toContain('<span id="tb-pills" class="host-part"></span>'); // (the pill: web/features/topbar since Stage 8.7j)
     expect(topbarSource()).toMatch(/<span id="wt-pill" className=\{cls\} hidden=\{!p\}[^]*<span id="wt-branch" className="wt-branch">\{p \? p\.text : ""\}<\/span>/);

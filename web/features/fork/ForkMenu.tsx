@@ -14,6 +14,7 @@ import { useStore } from "../../core/store.ts";
 import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { closeForkMenu, expandModels, openNow, toggleWorktree } from "./menu.ts";
 import { forkMenu, type ForkMenuState } from "./store.ts";
+import { iconHref } from "../../core/icons.ts";
 
 type Model = { provider: string; id: string; name?: string };
 type Lent = {
@@ -40,14 +41,14 @@ function otherModels(): Model[] {
 }
 
 function Item({ act, icon, label, dataKey }: { act: string; icon: string; label: string; dataKey?: string }): ReactNode {
-  return <button type="button" role="menuitem" data-act={act} data-key={dataKey}><svg className="i" aria-hidden="true"><use href={`#i-${icon}`} /></svg><span>{label}</span></button>;
+  return <button type="button" role="menuitem" data-act={act} data-key={dataKey}><svg className="i" aria-hidden="true"><use href={iconHref(icon)} /></svg><span>{label}</span></button>;
 }
 
 function Entries({ m }: { m: ForkMenuState }): ReactNode {
   const t = useT();
   const wt = (
     <button type="button" className="wt-opt" role="menuitemcheckbox" aria-checked={m.worktree} data-act="worktree" title={t("fork.worktreeHint")}>
-      <span className="wt-box"><svg className="i" aria-hidden="true"><use href="#i-check" /></svg></span><span>{t("fork.worktree")}</span>
+      <span className="wt-box"><svg className="i" aria-hidden="true"><use href={iconHref("check")} /></svg></span><span>{t("fork.worktree")}</span>
     </button>
   );
   const sep = <div className="menu-sep" />;

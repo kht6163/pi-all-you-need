@@ -9,16 +9,16 @@ import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { loadStatic } from "../src/static.ts";
+import { loadStatic, SECURITY_HEADERS } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
-import { buildWeb, extraEntry, featureEntries, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
+import { buildWeb, extraEntry, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
 /**
- * The first screen's size budget, gzip (level 9) KB: every asset the page names (its scripts, stylesheet and the web
- * build's entry with its modulepreload chunks) and the page itself (KB = 1024 bytes). Measured at Stage 8.1b: 507.4 KB
+ * The first screen's size budget, gzip (level 9) KB: every asset the page names (its scripts, stylesheet, the web
+ * build's entry with its modulepreload chunks and, since Stage 8.8h, the icons' sprite it preloads) and the page itself (KB = 1024 bytes). Measured at Stage 8.1b: 507.4 KB
  * before the web build (app.js 241.5, lib.js 111.5, app.css 69.4, ko dictionary 64.7, page 17.3, i18n.js 2.6, theme.js
  * 0.3); the web build may add WEB_FIRST_KB (React with react-dom and zustand: 65.2 in this file's fixture). While the frontend moves to React the
  * total may not grow past this; the goal once it has moved (wave 8.8) is FIRST_SCREEN_GOAL_KB. Stage 8.3x (integrator):
@@ -52,6 +52,7 @@ export function show(el: HTMLElement) { createRoot(el).render(<b>{store.getState
   write(root, "web/features/.hidden/index.ts", `console.log("feat-hidden");\n`);
   mkdirSync(join(root, "web/features/empty"), { recursive: true });
   write(root, "web/lib/index.ts", `export const one = 1;\nexport function two(): number { return 2; }\n`);
+  write(root, "web/icons.svg", `<svg xmlns="http://www.w3.org/2000/svg"><symbol id="i-a" viewBox="0 0 24 24"><path d="M1 1h2"/></symbol></svg>\n`);
   return root;
 }
 
@@ -81,6 +82,14 @@ describe("buildWeb", () => {
     const ctx: any = {};
     runInNewContext(text(b.lib!.body), ctx);
     expect([b.lib!.name, ctx.PiaynLib.one, ctx.PiaynLib.two(), /^\s*import|export\s*\{/.test(text(b.lib!.body))]).toEqual(["lib.js", 1, 2, false]);
+  });
+  test("(Stage 8.8h) web/icons.svg: the sprite without its comments (the license's kept) and the space between tags, named icons.<its sha256, 12 hex>.svg; no file: none", async () => {
+    const body = new TextEncoder().encode(iconsMin(readFileSync(join(fx, "web/icons.svg"), "utf8")));
+    expect([b.icons!.name, text(b.icons!.body)]).toEqual([iconsName(body), text(body)]);
+    expect(iconsMin(`<svg>\n<!-- ISC License, Lucide -->\n  <symbol id="i-a"><path d="M1 1"/></symbol><!-- (Stage x) why -->\n  <!-- y -->\n</svg>\n`))
+      .toBe(`<svg><!-- ISC License, Lucide --><symbol id="i-a"><path d="M1 1"/></symbol></svg>\n`);
+    expect(b.icons!.name).toMatch(/^icons\.[0-9a-f]{12}\.svg$/);
+    expect(iconsFile(join(base, "nothing"))).toBeUndefined();
   });
   test("no eval or new Function in the output (React's production build with it); no web/lib: no lib.js", async () => {
     const own = await buildWeb(ROOT);
@@ -114,13 +123,13 @@ describe("webBundle: the cache", () => {
     expect([r1.ok, r1.from, lines.some((l) => l.startsWith(`web: built ${r1.bundle!.hash} in `))]).toEqual([true, "build", true]);
     await r1.compressed;
     const dir = join(cache, r1.bundle!.hash);
-    for (const f of [...r1.bundle!.files, r1.bundle!.lib!]) {
+    for (const f of [...r1.bundle!.files, r1.bundle!.lib!, r1.bundle!.icons!]) {
       expect(new Uint8Array(gunzipSync(readFileSync(join(dir, `${f.name}.gz`))))).toEqual(f.body);
       expect(existsSync(join(dir, `${f.name}.br`))).toBe(true);
     }
     expect(readFileSync(join(cache, "last"), "utf8")).toBe(r1.bundle!.hash);
     const r2 = await webBundle({ root: fx, cacheRoot: cache, build: () => { throw new Error("not built again"); } });
-    expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.lib!.br]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true]);
+    expect([r2.ok, r2.from, r2.bundle!.main, r2.bundle!.preload, !!r2.bundle!.files[0]!.gz, !!r2.bundle!.lib!.br, r2.bundle!.icons!.name, !!r2.bundle!.icons!.gz]).toEqual([true, "cache", r1.bundle!.main, r1.bundle!.preload, true, true, r1.bundle!.icons!.name, true]);
     expect(readdirSync(cache).filter((n) => n.startsWith(".") || n.endsWith(".lock"))).toEqual([]);
   });
   test("two at once: one builds under the lock, the other waits and reads its folder; a lock whose process is gone is taken over", async () => {
@@ -220,6 +229,26 @@ describe("src/static.ts with a web build", () => {
     expect(new Uint8Array(await serve(req(lib), lib)!.arrayBuffer())).toEqual(b.lib!.body);
     expect(serve(req("/assets/web/nope.js"), "/assets/web/nope.js")).toBeUndefined();
   });
+  test("(Stage 8.8h, D430) the icons' sprite: the bundle's, as /assets/icons.<hash>.svg (immutable SVG, its gzip the cache's), preloaded in the head as #icons and named by every <use href>; no inline sprite; without a build the checkout's web/icons.svg", async () => {
+    const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
+    await r.compressed;
+    const b = r.bundle!, url = `/assets/${b.icons!.name}`;
+    const serve = loadStatic(join(ROOT, "public"), { web: b });
+    const page = await serve(req("/"), "/")!.text();
+    const head = page.slice(0, page.indexOf("</head>"));
+    expect(head).toContain(`<link rel="preload" id="icons" href="${url}" as="image" type="image/svg+xml">`);
+    expect([/<symbol\b/.test(page), /<svg class="sprite"/.test(page), /href="#i-/.test(page)]).toEqual([false, false, false]);
+    const uses = [...page.matchAll(/<use href="([^"]*)"/g)].map((m) => m[1]!);
+    expect([uses.length > 5, uses.every((u) => u.startsWith(`${url}#i-`))]).toEqual([true, true]);
+    const s = serve(req(url, { "accept-encoding": "gzip" }), url)!;
+    expect([s.status, s.headers.get("cache-control"), s.headers.get("content-type"), s.headers.get("content-encoding"), s.headers.get("content-security-policy")]).toEqual([200, "public, max-age=31536000, immutable", "image/svg+xml", "gzip", SECURITY_HEADERS["content-security-policy"]]);
+    expect(new Uint8Array(await s.arrayBuffer())).toEqual(b.icons!.gz!);
+    const own = iconsFile(ROOT)!;
+    const plain = loadStatic(join(ROOT, "public"));
+    const ownUrl = `/assets/${own.name}`;
+    expect((await plain(req("/"), "/")!.text()).includes(`id="icons" href="${ownUrl}"`)).toBe(true);
+    expect(new Uint8Array(await plain(req(ownUrl), ownUrl)!.arrayBuffer())).toEqual(own.body);
+  });
   test("without a build: the line is gone, no module script; a template without the line refuses a build", async () => {
     const page = await loadStatic(join(ROOT, "public"))(req("/"), "/")!.text();
     expect([page.includes("{{"), page.includes('type="module"'), page.includes("modulepreload")]).toEqual([false, false, false]);
@@ -317,7 +346,8 @@ describe("the first screen's size budget (gzip)", () => {
     const serve = loadStatic(join(ROOT, "public"), { web: r.bundle });
     const page = await serve(new Request("http://x/"), "/")!.text();
     let total = gz(new TextEncoder().encode(page));
-    for (const [, url] of page.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) total += gz(new Uint8Array(await serve(new Request(`http://x${url}`), url!)!.arrayBuffer()));
+    // (Stage 8.8h) each file once: the icons' sprite is named by its preload and by every <use href="…#i-x">
+    for (const url of new Set([...page.matchAll(/(?:src|href)="(\/assets\/[^"#]+)/g)].map((m) => m[1]!))) total += gz(new Uint8Array(await serve(new Request(`http://x${url}`), url!)!.arrayBuffer()));
     const first = (b: WebBundle) => [b.main, ...b.preload].reduce((s, n) => s + gz(b.files.find((f) => f.name === n)!.body), 0);
     const fx = await buildWeb(fixture(join(base, "fx")));
     const kb = (n: number) => Math.round(n / 102.4) / 10;
@@ -338,22 +368,28 @@ describe("Stage 8.8d (D435): a tab opened before a restart", () => {
     await a.compressed;
     expect([...a.older!.keys()]).toEqual([]);
     write(fx, "web/lazy.tsx", readFileSync(join(fx, "web/lazy.tsx"), "utf8").replace("<i>", "<i className=\"z\">"));
+    write(fx, "web/icons.svg", readFileSync(join(fx, "web/icons.svg"), "utf8").replace("M1 1h2", "M1 1h3"));
     const b = await webBundle({ root: fx, cacheRoot: cache });
+    const oldIcons = a.bundle!.icons!.name;
+    expect([oldIcons === b.bundle!.icons!.name, b.older!.get(oldIcons)]).toEqual([false, join(cache, a.bundle!.hash)]);
     const old = a.bundle!.files.map((f) => f.name).filter((n) => !b.bundle!.files.some((f) => f.name === n));
     expect(old.length).toBeGreaterThan(0); // (the lazy chunk and the entry naming it)
-    expect([...b.older!.keys()].sort()).toEqual(old.sort());
+    expect([...b.older!.keys()].sort()).toEqual([...old, oldIcons].sort());
     expect([...b.older!.values()].every((d) => d === join(cache, a.bundle!.hash))).toBe(true);
     const serve = loadStatic(join(ROOT, "public"), { web: b.bundle, webOlder: b.older });
     const name = old[0]!;
     const r = serve(req(`/assets/web/${name}`, { "accept-encoding": "gzip" }), `/assets/web/${name}`)!;
     expect([r.status, r.headers.get("cache-control"), r.headers.get("content-type"), r.headers.get("content-encoding")]).toEqual([200, "public, max-age=31536000, immutable", "text/javascript; charset=utf-8", "gzip"]);
     expect(new Uint8Array(gunzipSync(new Uint8Array(await r.arrayBuffer())))).toEqual(a.bundle!.files.find((f) => f.name === name)!.body);
+    // (Stage 8.8h) the old page's icons' sprite too
+    const oi = serve(req(`/assets/${oldIcons}`), `/assets/${oldIcons}`)!;
+    expect([oi.status, oi.headers.get("cache-control"), oi.headers.get("content-type"), await oi.text()]).toEqual([200, "public, max-age=31536000, immutable", "image/svg+xml", text(a.bundle!.icons!.body)]);
     const page = await serve(req("/"), "/")!.text();
-    expect(page.includes(name)).toBe(false); // (the page names the new bundle only)
+    expect([page.includes(name), page.includes(oldIcons), page.includes(b.bundle!.icons!.name)]).toEqual([false, false, true]); // (the page names the new bundle only)
     const { rmSync } = await import("node:fs");
     rmSync(join(cache, a.bundle!.hash), { recursive: true });
     const again = loadStatic(join(ROOT, "public"), { web: b.bundle, webOlder: b.older });
-    expect([again(req(`/assets/web/${name}`), `/assets/web/${name}`), again(req("/assets/web/x-1.js"), "/assets/web/x-1.js")]).toEqual([undefined, undefined]);
+    expect([again(req(`/assets/web/${name}`), `/assets/web/${name}`), again(req("/assets/web/x-1.js"), "/assets/web/x-1.js"), again(req(`/assets/${oldIcons}`), `/assets/${oldIcons}`)]).toEqual([undefined, undefined, undefined]);
   });
 });
 

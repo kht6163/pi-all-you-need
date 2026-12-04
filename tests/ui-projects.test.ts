@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, headSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, spriteSource, topbarSource, uiCode, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -130,7 +130,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(html.indexOf('id="proj-chip-host"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
     // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
-    for (const sym of ["i-folder", "i-folder-plus", "i-home", "i-hard-drive", "i-corner-left-up", "i-link"]) expect((html.match(new RegExp(`id="${sym}"`, "g")) ?? []).length).toBe(1);
+    for (const sym of ["i-folder", "i-folder-plus", "i-home", "i-hard-drive", "i-corner-left-up", "i-link"]) expect((spriteSource().match(new RegExp(`id="${sym}"`, "g")) ?? []).length).toBe(1);
     // (the tab order of settings follows SETTINGS_TABS: the React dialog draws one tab per name since Stage 8.7g,
     // tests/web-settings.test.tsx)
     expect(html).not.toMatch(/\sstyle="/); // CSP style-src 'self': no inline style attributes

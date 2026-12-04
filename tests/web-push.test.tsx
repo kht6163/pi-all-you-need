@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, publicSource, spriteSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -124,7 +124,7 @@ describe("Stage 8.3g: push (React)", () => {
     expect([...page.commands.keys()]).toEqual(["push"]);
     // the frame is in the page, hidden; the upload icon in index.html's sprite
     expect([$("psh-dialog").hidden, $("psh-dialog").className, document.querySelector("#psh-dialog .cf-panel")!.className]).toEqual([true, "confirm psh-dialog", "cf-panel psh-panel"]);
-    expect(htmlSource()).toContain('<symbol id="i-upload" viewBox="0 0 24 24">');
+    expect(spriteSource()).toContain('<symbol id="i-upload" viewBox="0 0 24 24">');
     const src = readdirSync(join(ROOT, "web/features/push")).map((f) => readFileSync(join(ROOT, "web/features/push", f), "utf8")).join("\n");
     for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", "autofocus", ".style.", "<select", "<input", "confirmDanger"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
     // CSS: server strings bidi-isolated, phone-width buttons, colours by data-*

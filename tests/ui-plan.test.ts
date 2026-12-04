@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, loadLib, missingKeys } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, missingKeys, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -69,8 +69,8 @@ describe("plan mode texts and wiring", () => {
     expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('<form id="form"'));
     expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('id="esc-hint-host"'));
     expect(html.indexOf('<span id="plan-chip-host" class="plan-chip-host"></span>')).toBeGreaterThan(html.indexOf('id="model-chip"'));
-    expect(html).toContain('<symbol id="i-list-checks"');
-    expect(html).toContain('<symbol id="i-map"'); // (Stage 5.6i: the chip's and the bar's own icon)
+    expect(spriteSource()).toContain('<symbol id="i-list-checks"');
+    expect(spriteSource()).toContain('<symbol id="i-map"'); // (Stage 5.6i: the chip's and the bar's own icon)
     expect(app).toContain('\nApp.command("plan", async (arg, sid) => {\n');
     expect(app).toContain('planToggle(arg, bridgeCall("planOn", sid))');
     for (const rule of [".plan-goal{", ".plan-bar{", ".plan-chip.on{", ".plan-chip-host{ display:contents; }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);

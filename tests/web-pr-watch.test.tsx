@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, publicSource, spriteSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -92,7 +92,7 @@ describe("Stage 8.3g: PR watch (React)", () => {
     expect([...page.commands.keys()]).toEqual(["watch"]);
     expect([sched.previousElementSibling?.id, $("prw-chip").className, $("prw-chip").hidden, $("prw-chip").getAttribute("aria-haspopup")]).toEqual(["prw-chip", "pill prw-chip", true, "dialog"]);
     expect([$("prw-dialog").hidden, $("prw-dialog").className, document.querySelector("#prw-dialog .cf-panel")!.className]).toEqual([true, "confirm prw-dialog", "cf-panel prw-panel"]);
-    expect(htmlSource()).toContain('<symbol id="i-git-pull-request" viewBox="0 0 24 24">');
+    expect(spriteSource()).toContain('<symbol id="i-git-pull-request" viewBox="0 0 24 24">');
     expect(htmlSource()).not.toContain("prw-");
     const src = readdirSync(join(ROOT, "web/features/pr-watch")).map((f) => readFileSync(join(ROOT, "web/features/pr-watch", f), "utf8")).join("\n");
     for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", ".style.", "confirmDanger"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);

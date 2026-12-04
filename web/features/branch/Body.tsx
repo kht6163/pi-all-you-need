@@ -10,8 +10,9 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pickBranch, setActive, typed } from "./actions.ts";
 import { bp, closeBranchPicker, type Row } from "./store.ts";
+import { iconHref } from "../../core/icons.ts";
 
-const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={`#i-${n}`} /></svg>;
+const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;
 
 function Opt({ r, i, active, list }: { r: Row; i: number; active: boolean; list: any }) {
   const t = useT();

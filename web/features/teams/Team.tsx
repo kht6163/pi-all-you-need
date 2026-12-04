@@ -13,6 +13,7 @@ import { pageStores } from "../../core/stores.ts";
 import { fillMarkdown } from "../rich/markdown.ts";
 import { eidOf, MsgTime, useRow } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
+import { iconHref } from "../../core/icons.ts";
 
 type TeamItem = { from?: string; fromId?: string; to?: string; note?: string; clipped?: boolean; at?: number; text?: string };
 const lib = () => pageLib() as { teamRawText: (item: unknown) => string; teamPaused: (state: unknown) => { sent: number; max: number } | null; requestErrorText: (c?: string, m?: string, p?: unknown) => string };
@@ -47,7 +48,7 @@ export function TeamMessage({ item, sid }: { item: TeamItem; sid: string | null 
   return (
     <>
       <div className="tm-head">
-        <svg className="i" aria-hidden="true"><use href="#i-message" /></svg>
+        <svg className="i" aria-hidden="true"><use href={iconHref("message")} /></svg>
         {item.fromId ? <a className="tm-from" href={`#${item.fromId}`} title={t("team.openTitle")}>{who}</a> : <span className="tm-from">{who}</span>}
         {item.to ? <span className="tm-to">{t("team.to", { name: item.to === "lead" ? t("team.lead") : item.to })}</span> : null}
         {/* (Stage 5.0h, D266) the end of a member's run, told to its lead by itself; (5.0i) the stall watch's word */}
@@ -85,7 +86,7 @@ export function TeamBar({ host }: { host: HTMLElement }): ReactNode {
   if (!paused) return null;
   return (
     <>
-      <svg className="i" aria-hidden="true"><use href="#i-users" /></svg>
+      <svg className="i" aria-hidden="true"><use href={iconHref("users")} /></svg>
       <span className="tm-bar-text">{t("team.paused", { max: paused.max })}</span>
       <button type="button" className="btn btn-outline btn-sm tm-resume tm-resume-bar" title={t("team.resumeTitle")} onClick={(e) => { void teamResume(e.currentTarget); }}>{t("team.resume")}</button>
     </>

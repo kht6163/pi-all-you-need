@@ -7,7 +7,7 @@
 // clicks it in Chrome). Run: bun test tests/ui-subagent-models.test.ts
 import { describe, expect, test } from "bun:test";
 import { fakeDoc } from "./helpers/fakedom.ts";
-import { appSource, fnBody, htmlSource, loadLib, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { appSource, fnBody, htmlSource, loadLib, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -111,7 +111,7 @@ describe("index.html", () => {
     expect(tabs.slice(tabs.indexOf("models"), tabs.indexOf("models") + 2)).toEqual(["models", "agent-models"]);
     expect(settingsTabIcon("agent-models")).toBe("users"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
     expect(html).not.toContain('id="st-agent-models"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    expect(html.match(/<symbol id="i-users" /g)?.length).toBe(1);
+    expect(spriteSource().match(/<symbol id="i-users" /g)?.length).toBe(1);
   });
 
   // (the Models tab's fold and its link: web/features/models-tab since Stage 8.7h, tests/web-models-tab.test.tsx)

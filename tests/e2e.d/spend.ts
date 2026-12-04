@@ -55,7 +55,7 @@ export default [
       // Settings > Spend: its tab (the gauge icon drawn), the total, the stub's row with "—"
       await page.eval(`document.getElementById("settings-btn").click()`);
       await page.until(`!document.getElementById("settings").hidden`, "settings open");
-      expect(await page.eval(`(() => { const r = document.querySelector("#st-tab-spend svg").getBoundingClientRect(); return !!document.getElementById("i-gauge") && r.width > 0; })()`)).toBe(true);
+      expect(await page.eval(`(() => { const r = document.querySelector("#st-tab-spend svg").getBoundingClientRect(); return document.querySelector("#st-tab-spend svg use").getAttribute("href").endsWith("#i-gauge") && r.width > 0; })()`)).toBe(true);
       await page.eval(`document.getElementById("st-tab-spend").click()`);
       await page.until(`location.hash === "#settings/spend" && !document.getElementById("st-spend").hidden && !!document.querySelector("#ssp-body .ssp-big-n") && document.querySelector("#ssp-body .ssp-big-n").textContent !== "0" && !!document.querySelector('#ssp-body .ssp-row[data-key="piayn-stub/stub"]')`, "the tab, today's tokens, the stub's row");
       expect(await page.eval(`(() => { const c = document.querySelector('#ssp-body .ssp-row[data-key="piayn-stub/stub"] .ssp-cost'); return [c.textContent, c.dataset.kind, !!document.querySelector("#ssp-body .ssp-est")]; })()`)).toEqual(["—", "none", false]);

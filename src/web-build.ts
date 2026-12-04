@@ -6,6 +6,9 @@
 //       with a modulepreload for each chunk it imports statically.
 //   (2) web/lib/index.ts, when there is one: a classic IIFE that makes window.PiaynLib (the module's default export, or
 //       a plain object of its named exports). src/static.ts serves it as lib.js in place of public/lib.js + lib.d/.
+//   (3) (Stage 8.8h, D430) web/icons.svg, the icons' sprite: without its comments (the license's kept) and the white
+//       space between tags, named icons.<hash>.svg; src/static.ts serves it as
+//       /assets/icons.<hash>.svg and names it on the page (its preload, the markup's <use href>).
 //   The virtual module "virtual:features" imports every web/features/<name>/index.ts, names in byte order (as
 //   src/static.ts fragmentFiles orders fragments): a new feature adds its folder and edits no list.
 //   (Stage 8.8b, D431) `extra` (the server's PIAYN_WEB_EXTRA, read once when it starts; tests only: the e2e's fixture
@@ -28,7 +31,7 @@ import { errLine } from "./mask.ts";
 /** One built file: its name (hashed already: "main-h3zrq4e0.js"; "lib.js" for (2)), its bytes and compressed forms. */
 export type WebFile = { name: string; body: Uint8Array; gz?: Uint8Array; br?: Uint8Array };
 /** A bundle: the files, the entry, the chunks it imports statically (modulepreload), its stylesheets, (2) when built. */
-export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: string[]; lib?: WebFile };
+export type WebBundle = { hash: string; files: WebFile[]; main: string; preload: string[]; css: string[]; lib?: WebFile; icons?: WebFile };
 /** What the server serves: the bundle (absent when none could be built or read), whether this source built, why not. */
 export type WebBuild = { ok: boolean; error?: string; bundle?: WebBundle; from: "cache" | "build" | "last" | "none"; ms: number; compressed: Promise<void>; older?: Map<string, string> };
 
@@ -126,6 +129,18 @@ function earlyPart(root: string): string {
   return existsSync(f) ? `import * as early from ${JSON.stringify(f)};\nObject.assign(globalThis.PiaynLib, early);\n` : "";
 }
 
+/** The icons' sprite file name of `body` (Stage 8.8h): icons.<sha256, 12 hex>.svg. */
+export const iconsName = (body: Uint8Array) => `icons.${createHash("sha256").update(body).digest("hex").slice(0, 12)}.svg`;
+/** The sprite as served: its comments but the license's ("License" in it) and the white space between tags left out. */
+export const iconsMin = (svg: string) => svg.replace(/<!--[\s\S]*?-->/g, (c) => (c.includes("License") ? c : "")).replace(/>\s+</g, "><").trim() + "\n";
+/** Checkout `root`'s web/icons.svg as a built file (iconsMin; none: undefined). Also src/static.ts's when there is no bundle. */
+export function iconsFile(root: string): WebFile | undefined {
+  const p = join(root, "web", "icons.svg");
+  if (!existsSync(p)) return undefined;
+  const body = new TextEncoder().encode(iconsMin(readFileSync(p, "utf8")));
+  return { name: iconsName(body), body };
+}
+
 /** A failed build's error, masked whole and cut (its first three messages: Bun.build throws an AggregateError). */
 const errText = (e: any) => errLine(Array.isArray(e?.errors) && e.errors.length ? e.errors.slice(0, 3).map(String).join("; ") : e, 600);
 
@@ -173,10 +188,12 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
     if (!l.success) throw new Error(l.logs.map(String).join("; ") || "the lib build failed");
     lib = { name: "lib.js", body: new Uint8Array(await l.outputs[0]!.arrayBuffer()) };
   }
-  return { hash, files, main, preload: staticChunks(main, text), css, lib };
+  return { hash, files, main, preload: staticChunks(main, text), css, lib, icons: iconsFile(root) };
 }
 
-type Manifest = { v: 1; hash: string; main: string; preload: string[]; css: string[]; files: string[]; lib: boolean };
+type Manifest = { v: 1; hash: string; main: string; preload: string[]; css: string[]; files: string[]; lib: boolean; icons?: string };
+/** A sprite file name of a manifest (anything else: none). */
+const ICONS_NAME = /^icons\.[0-9a-f]{12}\.svg$/;
 
 /** Reads the cache folder `dir` (undefined when it is not a whole one). Its compressed forms as far as they are made. */
 function readCached(dir: string): WebBundle | undefined {
@@ -190,7 +207,8 @@ function readCached(dir: string): WebBundle | undefined {
     };
     const now = new Date();
     try { utimesSync(dir, now, now); } catch {} // (in use: pruned last)
-    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: m.css, lib: m.lib ? read("lib.js") : undefined };
+    const icons = typeof m.icons === "string" && ICONS_NAME.test(m.icons) ? read(m.icons) : undefined;
+    return { hash: m.hash, files: m.files.map(read), main: m.main, preload: m.preload, css: m.css, lib: m.lib ? read("lib.js") : undefined, icons };
   } catch {
     return undefined;
   }
@@ -201,14 +219,17 @@ function writeCached(cacheRoot: string, dir: string, b: WebBundle): void {
   const tmp = join(cacheRoot, `.tmp-${b.hash}-${process.pid}-${randomBytes(4).toString("hex")}`);
   try {
     mkdirSync(tmp, { recursive: true, mode: 0o700 });
-    for (const f of [...b.files, ...(b.lib ? [b.lib] : [])]) writeFileSync(join(tmp, f.name), f.body);
-    const m: Manifest = { v: 1, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib };
+    for (const f of extras(b)) writeFileSync(join(tmp, f.name), f.body);
+    const m: Manifest = { v: 1, hash: b.hash, main: b.main, preload: b.preload, css: b.css, files: b.files.map((f) => f.name), lib: !!b.lib, ...(b.icons ? { icons: b.icons.name } : {}) };
     writeFileSync(join(tmp, "manifest.json"), JSON.stringify(m));
     try { renameSync(tmp, dir); } catch { /* another process put it there first */ }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
+
+/** All of a bundle's files: the build's, lib.js, the sprite. */
+const extras = (b: WebBundle): WebFile[] => [...b.files, ...(b.lib ? [b.lib] : []), ...(b.icons ? [b.icons] : [])];
 
 /** The bundle's files without a compressed form get them (zlib's thread pool), each written next to its file. */
 async function compressMissing(dir: string, b: WebBundle): Promise<void> {
@@ -217,7 +238,7 @@ async function compressMissing(dir: string, b: WebBundle): Promise<void> {
     const tmp = join(dir, `.${name}.${process.pid}.tmp`);
     try { writeFileSync(tmp, bytes); renameSync(tmp, join(dir, name)); } catch { rmSync(tmp, { force: true }); }
   };
-  for (const f of [...b.files, ...(b.lib ? [b.lib] : [])]) {
+  for (const f of extras(b)) {
     if (!f.gz) { const g = await z((cb) => gzip(f.body, { level: 9 }, cb)); if (g && !f.gz) { f.gz = g; put(`${f.name}.gz`, g); } }
     if (!f.br) { const r = await z((cb) => brotliCompress(f.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }, cb)); if (r && !f.br) { f.br = r; put(`${f.name}.br`, r); } }
   }
@@ -325,7 +346,8 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
  * list -> the folder that has it. A tab opened before a restart (its page names the old hash's files) asks for a lazy
  * chunk of its own bundle later; src/static.ts serves it from here under /assets/web/ (the names carry their hash: no
  * two bundles share a name with other bytes). A folder pruned meanwhile: that request is a 404, the page's import
- * failure says "a new version" (web/core/chunk.ts).
+ * failure says "a new version" (web/core/chunk.ts). (Stage 8.8h) Their icons' sprites too (icons.<hash>.svg: the old
+ * page's markup and preload name it; src/static.ts serves it under /assets/).
  */
 export function olderWebFiles(cacheRoot: string, b: WebBundle): Map<string, string> {
   const out = new Map<string, string>();
@@ -338,6 +360,7 @@ export function olderWebFiles(cacheRoot: string, b: WebBundle): Map<string, stri
       const m = JSON.parse(readFileSync(join(cacheRoot, n, "manifest.json"), "utf8")) as Manifest;
       if (m.v !== 1 || !Array.isArray(m.files)) continue;
       for (const f of m.files) if (typeof f === "string" && /^[\w-]+-[0-9a-z]+\.(?:js|css)$/.test(f) && !own.has(f) && !out.has(f)) out.set(f, join(cacheRoot, n));
+      if (typeof m.icons === "string" && ICONS_NAME.test(m.icons) && m.icons !== b.icons?.name && !out.has(m.icons)) out.set(m.icons, join(cacheRoot, n));
     } catch {}
   }
   return out;

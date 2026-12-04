@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, overlayNames, overlayRegs, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, overlayNames, overlayRegs, publicSource, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -224,7 +224,7 @@ describe("Stage 2.5u: the page", () => {
     expect(html).not.toMatch(/enterkeyhint="go"><kbd/);
     expect(html).toContain('<button id="launch-btn" class="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher">');
     expect([html.includes('<div id="launcher"'), html.includes('<div id="keys"')]).toEqual([false, false]);
-    for (const id of ["i-command", "i-keyboard", "i-message"]) expect(html).toContain(`<symbol id="${id}"`);
+    for (const id of ["i-command", "i-keyboard", "i-message"]) expect(spriteSource()).toContain(`<symbol id="${id}"`);
     expect(missingFrom(overlayNames(app, "login"), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
   });
   test("the new texts in all four locales", () => {

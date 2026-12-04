@@ -15,6 +15,7 @@ import { close, isHidden, menuStore, openMenu, type MenuKind, type OpenMenu } fr
 import { useStore } from "../../core/store.ts";
 import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { ProjectMenu } from "./ProjectMenu.tsx";
+import { iconHref } from "../../core/icons.ts";
 
 type Lent = {
   followOpener?: (btn: Element | null, place: () => void, close: () => void) => void;
@@ -96,7 +97,7 @@ function Box({ kind, label, target }: { kind: MenuKind; label: string; target: E
         ? <div key={`sep${i}`} className="menu-sep" role="separator" />
         : (
           <button key={e.act} type="button" role="menuitem" data-act={e.act} className={e.cls} hidden={isHidden(m, e)}>
-            <svg className="i"><use href={`#i-${e.icon}`} /></svg>
+            <svg className="i"><use href={iconHref(e.icon)} /></svg>
             <span className={e.labelClass}>{e.label ? t(e.label) : e.text}</span>
           </button>
         ))) : null}

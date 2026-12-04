@@ -73,6 +73,8 @@ export const libSource = () => publicSource("lib.js");
 export const cssSource = () => publicSource("app.css");
 /** public/index.html as written (placeholders not filled). */
 export const htmlSource = () => publicSource("index.html");
+/** (Stage 8.8h, D430) The icons' sprite (web/icons.svg; the page names it as /assets/icons.<hash>.svg): its <symbol>s. */
+export const spriteSource = () => readFileSync(join(ROOT, "web/icons.svg"), "utf8");
 /** (Stage 8.6e) The log's basic item views (React, web/features/transcript/items.tsx). */
 export const itemsSource = () => readFileSync(join(ROOT, "web/features/transcript/items.tsx"), "utf8");
 /** (Stage 8.7j) The top bar: its data (web/core/topbar.ts) and its parts (web/features/topbar/Topbar.tsx), one text. */

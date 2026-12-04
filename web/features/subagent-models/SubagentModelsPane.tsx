@@ -10,11 +10,12 @@ import { usePaneShown } from "../../core/settings.tsx";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { smlLoad, smlStore, smlToggle, TAB } from "./store.ts";
+import { iconHref } from "../../core/icons.ts";
 
 
 /** A Lucide icon from the page's sprite (as lib icon()). */
 export function Icon({ name, cls }: { name: string; cls?: string }) {
-  return <svg className={cls ? `i ${cls}` : "i"} aria-hidden="true"><use href={`#i-${name}`} /></svg>;
+  return <svg className={cls ? `i ${cls}` : "i"} aria-hidden="true"><use href={iconHref(name)} /></svg>;
 }
 
 type Row = { key: string; name: string; sub: string; on: boolean; locked: boolean };

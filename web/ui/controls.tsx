@@ -4,10 +4,11 @@
 // is the caller's whole answer (a busy flag included).
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../core/i18n.ts";
+import { iconHref } from "../core/icons.ts";
 
-/** A Lucide icon from the inline sprite in index.html (<svg class="i"><use href="#i-name">). */
+/** A Lucide icon from the icons' sprite file (<svg class="i"><use href="/assets/icons.<hash>.svg#i-name">, Stage 8.8h). */
 export function Icon({ name, cls }: { name: string; cls?: string }) {
-  return <svg className={cls ? `i ${cls}` : "i"} aria-hidden="true"><use href={`#i-${name}`} /></svg>;
+  return <svg className={cls ? `i ${cls}` : "i"} aria-hidden="true"><use href={iconHref(name)} /></svg>;
 }
 
 export type UiInputProps = {

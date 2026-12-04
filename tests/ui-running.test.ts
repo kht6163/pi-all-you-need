@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -140,7 +140,7 @@ describe("web/features/running (texts, CSS)", () => {
     expect(used.filter((k) => !en.includes(k))).toEqual([]);
     // (Stage 5.6c, D291) the "No progress" pill says what the Priority view says (one text, lib.d/priority.js), no words of its own
     expect(frag).toContain('if (r.stalled || r.stalledAgents.length) pills.push(["stalled", t("rn.stalled"), L().priorityStalledText(r)]);');
-    expect((htmlSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);
+    expect((spriteSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);
     expect([en.includes("rn.stalledSince"), en.includes("rn.stalledAgents")]).toEqual([false, false]);
     const css = cssSource();
     for (const n of [0, 37, 100]) expect(css).toContain(`.rn-tl [data-x="${n}"]{ left:${n}%; }`);

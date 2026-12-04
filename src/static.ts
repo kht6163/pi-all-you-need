@@ -25,12 +25,15 @@
 // (Stage 8.8d, D435) A tab opened before a restart asks for its own bundle's lazy chunks later: the other bundles the
 // cache keeps (`webOlder`, src/web-build.ts olderWebFiles) are served under /assets/web/ too, read when first asked for
 // (with their .gz / .br when the cache made them), then kept; a folder gone meanwhile: a 404.
+// (Stage 8.8h, D430) The icons' sprite (web/icons.svg): the bundle's `icons`, else (no bundle) read from the checkout
+// (publicDir's ../web), served as /assets/icons.<hash>.svg (immutable, gzip / br) and named by {{ICONS_SVG}} (the
+// page's preload #icons and its markup's <use href>); an older kept bundle's sprite is served too (an old tab's page).
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import { errLine } from "./mask.ts";
-import type { WebBundle } from "./web-build.ts";
+import { iconsFile, type WebBundle, type WebFile } from "./web-build.ts";
 
 type Asset = Gzipped & { zip?: boolean; br?: Uint8Array; brMaking?: boolean; etag: string; type: string; cache: string };
 /**
@@ -196,6 +199,9 @@ export function assetBody(publicDir: string, name: string): Buffer {
 export const WEB_MODULES = "{{WEB_MODULES}}";
 /** The URL of a web build file. */
 export const webUrl = (name: string) => `/assets/web/${name}`;
+/** index.html's placeholder for the icons' sprite URL (Stage 8.8h). */
+export const ICONS_SVG = "{{ICONS_SVG}}";
+const SVG = "image/svg+xml";
 
 export function loadStatic(publicDir: string, o: { log?: (line: string) => void; web?: WebBundle; webOlder?: Map<string, string> } = {}) {
   const assets = new Map<string, Asset>();
@@ -208,6 +214,10 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
     // (the build's file is the asset: a compressed form the cache makes later is seen here, one made here is kept there)
     assets.set(webUrl(f.name), Object.assign(f, { zip: true, etag: `"${createHash("sha256").update(f.body).digest("hex").slice(0, 16)}"`, type, cache: IMMUTABLE }));
   }
+  // (Stage 8.8h) the icons' sprite: the bundle's, else the checkout's own; none (a test's public/ copy): a URL that is a 404
+  const icons: WebFile | undefined = web?.icons ?? iconsFile(join(publicDir, ".."));
+  const iconsUrl = `/assets/${icons?.name ?? "icons.svg"}`;
+  if (icons) assets.set(iconsUrl, Object.assign(icons, { zip: true, etag: `"${createHash("sha256").update(icons.body).digest("hex").slice(0, 16)}"`, type: SVG, cache: IMMUTABLE }));
   const webTags = web ? [...web.preload.map((n) => `<link rel="modulepreload" href="${webUrl(n)}">`), ...web.css.map((n) => `<link rel="stylesheet" href="${webUrl(n)}">`), `<script type="module" src="${webUrl(web.main)}"></script>`].join("\n") : "";
   // the UI's language dictionaries (public/i18n/<locale>.js, see public/i18n/ko.js) are served like the other scripts
   for (const name of STATIC_ASSETS) {
@@ -248,6 +258,7 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
     }
     // (Stage 5.7t2) every place: a dictionary is named by its script tag and on i18n.js's tag
     for (const [name, url] of Object.entries(hashed)) html = html.replaceAll(`{{${placeholder(name)}}}`, url);
+    html = html.replaceAll(ICONS_SVG, iconsUrl);
     const left = /\{\{[A-Z0-9_]+\}\}/.exec(html);
     if (left) throw new Error(`public/index.html: no asset for ${left[0]}`);
     const htmlBody = new TextEncoder().encode(html);
@@ -276,13 +287,13 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
 
   /** (D435) An older bundle's file (none: undefined), read once and kept. */
   const older = (pathname: string): Asset | undefined => {
-    const name = pathname.startsWith("/assets/web/") ? pathname.slice(12) : "";
+    const name = pathname.startsWith("/assets/web/") ? pathname.slice(12) : /^\/assets\/icons\.[0-9a-f]{12}\.svg$/.test(pathname) ? pathname.slice(8) : "";
     const dir = name ? o.webOlder?.get(name) : undefined;
     if (!dir) return undefined;
     try {
       const body = new Uint8Array(readFileSync(join(dir, name)));
       const z = (ext: string) => { try { return new Uint8Array(readFileSync(join(dir, `${name}.${ext}`))); } catch { return undefined; } };
-      const a: Asset = { body, gz: z("gz"), br: z("br"), zip: true, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`, type: name.endsWith(".css") ? "text/css; charset=utf-8" : JS, cache: IMMUTABLE };
+      const a: Asset = { body, gz: z("gz"), br: z("br"), zip: true, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`, type: name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".svg") ? SVG : JS, cache: IMMUTABLE };
       assets.set(pathname, a);
       return a;
     } catch {

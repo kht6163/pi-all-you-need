@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, itemsSource, libSource, loadLib, missingKeys } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, itemsSource, libSource, loadLib, missingKeys, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -50,7 +50,7 @@ describe("goals in the page", () => {
   // web/features/progress, tests/web-cards.test.tsx
   test("index.html: the work chip's wrapper, the icon; /until; a check note's output folded; the CSS", () => {
     expect(html).toContain('<span id="goal-chip" class="work-wrap" hidden></span>');
-    expect(html).toContain('<symbol id="i-target"');
+    expect(spriteSource()).toContain('<symbol id="i-target"');
     expect(libSource()).toContain("const c = goalChip(state);"); // (Stage 8.8f: progress.ts imports core's goalChip)
     expect(app).not.toContain("function syncGoal(");
     expect(app).toContain('\nApp.command("until", async (arg, sid) => {\n');

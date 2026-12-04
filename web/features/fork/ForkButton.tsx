@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { openForkMenu } from "./menu.ts";
+import { iconHref } from "../../core/icons.ts";
 
 type Answer = { forkable?: boolean; entryId?: number; live?: boolean };
 
@@ -13,7 +14,7 @@ export function ForkButton({ args }: { args: unknown[] }): ReactNode {
   if (!item || item.live || !item.forkable || typeof item.entryId !== "number") return null;
   return (
     <button type="button" className="ans-fork" aria-haspopup="menu" aria-expanded="false" title={t("fork.menu")} aria-label={t("fork.menu")} onClick={(e) => openForkMenu(e.currentTarget, item.entryId)}>
-      <svg className="i" aria-hidden="true"><use href="#i-git-fork" /></svg><span>{t("fork.action")}</span>
+      <svg className="i" aria-hidden="true"><use href={iconHref("git-fork")} /></svg><span>{t("fork.action")}</span>
     </button>
   );
 }

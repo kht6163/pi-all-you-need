@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, settingsTabIcon, settingsTabs, sseRegs, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -483,7 +483,7 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     expect(settingsTabs().indexOf("extensions")).toBeLessThan(settingsTabs().indexOf("mcp"));
     expect(settingsTabs().indexOf("mcp")).toBeLessThan(settingsTabs().indexOf("memory"));
     expect(html).not.toContain('id="st-mcp"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    expect((html.match(/<symbol id="i-server"/g) ?? []).length).toBe(1);
+    expect((spriteSource().match(/<symbol id="i-server"/g) ?? []).length).toBe(1);
     for (const f of ["features/mcp/McpPane.tsx", "features/mcp/Card.tsx", "features/mcp/AddCard.tsx", "ui/listbox.tsx", "features/mcp/parts.tsx", "features/mcp/actions.ts", "features/mcp/store.ts"]) {
       const src = readFileSync(join(ROOT, "web", f), "utf8");
       expect([f, /<select|innerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|style=\{/.test(src), /sessionStorage|localStorage\.setItem\("(?!piayn\.mcp\.scope")/.test(src)]).toEqual([f, false, false]);

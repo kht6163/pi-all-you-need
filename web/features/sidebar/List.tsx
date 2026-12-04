@@ -20,6 +20,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { ctxProps } from "./ctx.ts";
 import { prio, prioCount, priorityNodes } from "./priority.tsx";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
+import { iconHref } from "../../core/icons.ts";
 
 const L = () => pageLib();
 const V = () => legacy() as any;
@@ -142,7 +143,7 @@ function ProjectHead({ p, closed, known, busy }: { p: any; closed: boolean; know
   return <div className={down ? "proj-head unavailable" : "proj-head"} data-project={p.id}>
     <button className="proj-btn proj-fold" type="button" aria-expanded={!closed} aria-label={fl} title={fl} onClick={fold}><Icon name="chevron-down" /></button>
     <div className="proj-label" title={tip} onClick={fold}>
-      <svg className="i proj-folder" aria-hidden="true" data-color={L().projectColor(p)}><use href="#i-folder" /></svg>
+      <svg className="i proj-folder" aria-hidden="true" data-color={L().projectColor(p)}><use href={iconHref("folder")} /></svg>
       <span className="proj-name">{name}</span>
       {p.host ? <Icon name="remote" cls="proj-remote" /> : null}
       {down ? <Icon name="triangle-alert" cls="proj-warn" /> : null}

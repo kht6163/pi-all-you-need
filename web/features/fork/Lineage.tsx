@@ -9,6 +9,7 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { forks, setFork, type ForkOf } from "./store.ts";
+import { iconHref } from "../../core/icons.ts";
 
 type Row = { id: string; title?: unknown; forkedFrom?: ForkOf };
 const known = () => ((legacy().knownSessions as (() => Row[]) | undefined)?.() ?? []);
@@ -62,7 +63,7 @@ export function Lineage({ host }: { host: HTMLElement }): ReactNode {
   if (!l) return null;
   return (
     <div className="forked-line">
-      <svg className="i" aria-hidden="true"><use href="#i-git-fork" /></svg>
+      <svg className="i" aria-hidden="true"><use href={iconHref("git-fork")} /></svg>
       {l.gone ? <span>{t("fork.fromGone")}</span> : <a className="forked-link" href={`#${l.src}`}>{t("fork.from", { title: l.title })}</a>}
     </div>
   );

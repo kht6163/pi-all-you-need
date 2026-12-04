@@ -15,7 +15,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -293,7 +293,7 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
   const css = cssSource();
 
   test("index.html: the fork icon, the fork menu, the lineage line above the transcript", () => {
-    expect(html).toContain('<symbol id="i-git-fork"');
+    expect(spriteSource()).toContain('<symbol id="i-git-fork"');
     // (#fork-menu: drawn in #app by web/features/fork since Stage 8.6i, tests/web-fork.test.tsx; Stage 3.3o: outside the sidebar)
     expect(html).not.toContain('id="fork-menu"');
     expect(html.indexOf("<aside")).toBeLessThan(html.indexOf("</aside>"));

@@ -11,6 +11,7 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { qr, qrClear, qrGet, qrRemove, qrTake } from "./store.ts";
+import { iconHref } from "../../core/icons.ts";
 
 /** Quotes as strips (text only): o.text(q) its words (a string: itself), o.from(q) a .qr-from line over each run with the same one; its x: o.remove(q), off while `going`. */
 export function QuoteStrips<Q>({ list, going, text, from, remove }: { list: readonly Q[]; going: boolean; text?: (q: Q) => string; from?: (q: Q) => string; remove: (q: Q) => void }): ReactNode {
@@ -23,9 +24,9 @@ export function QuoteStrips<Q>({ list, going, text, from, remove }: { list: read
     last = f;
     out.push(
       <div key={`s${i}`} className="qr-strip" title={words}>
-        <svg className="i qr-icon" aria-hidden="true"><use href="#i-message" /></svg>
+        <svg className="i qr-icon" aria-hidden="true"><use href={iconHref("message")} /></svg>
         <span className="qr-text">{words}</span>
-        <button type="button" className="icon-btn qr-remove" disabled={going} title={t("quote.remove")} aria-label={t("quote.removeN", { n: i + 1 })} onClick={() => remove(q)}><svg className="i" aria-hidden="true"><use href="#i-x" /></svg></button>
+        <button type="button" className="icon-btn qr-remove" disabled={going} title={t("quote.remove")} aria-label={t("quote.removeN", { n: i + 1 })} onClick={() => remove(q)}><svg className="i" aria-hidden="true"><use href={iconHref("x")} /></svg></button>
       </div>,
     );
   });
@@ -55,7 +56,7 @@ export function QuoteBox(): ReactNode {
     <>
       <div className="qr-offers">
         <button type="button" className="qr-offer" hidden={!sel} title={t("quote.replyTitle")} onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={qrTake}>
-          <svg className="i" aria-hidden="true"><use href="#i-message" /></svg><span className="qr-offer-text">{t("quote.reply")}</span>
+          <svg className="i" aria-hidden="true"><use href={iconHref("message")} /></svg><span className="qr-offer-text">{t("quote.reply")}</span>
         </button>
         <HostSlot name="quoteOffer" args={[sel]} />
       </div>

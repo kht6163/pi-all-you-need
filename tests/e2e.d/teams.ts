@@ -37,7 +37,7 @@ export default [
       expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-mate", message: "hello mate" })))).toBe(202);
       await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status="idle"] .sa-open') && !document.getElementById("lp").hidden`, "the start card and the area");
       const member = await page.eval(`document.querySelector('#col .sa-card[data-kind="team"]').dataset.sid`) as string;
-      expect(await page.eval(`[document.querySelector('#col .sa-card[data-kind="team"] .sa-label').textContent, document.querySelector('#col .sa-card[data-kind="team"] .sa-head > svg use').getAttribute("href"), document.querySelector("#lp-title svg use").getAttribute("href")]`)).toEqual([await page.eval(`PiaynI18n.t("team.card", { name: "e2e-mate" })`), "#i-users", "#i-users"]);
+      expect(await page.eval(`[document.querySelector('#col .sa-card[data-kind="team"] .sa-label').textContent, document.querySelector('#col .sa-card[data-kind="team"] .sa-head > svg use').getAttribute("href").replace(/^[^#]*/, ""), document.querySelector("#lp-title svg use").getAttribute("href").replace(/^[^#]*/, "")]`)).toEqual([await page.eval(`PiaynI18n.t("team.card", { name: "e2e-mate" })`), "#i-users", "#i-users"]);
       // the area (Stage 5.8v; the list before): the team's group head with its relay count, the member's row; its link
       // previews the member, Go to session opens it
       await page.until(`document.querySelector("#sa-rows .tm-group .tm-relay-count") && document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link')`, "the area with the team's group");

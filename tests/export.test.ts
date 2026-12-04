@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, itemsSource, spriteSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -152,7 +152,7 @@ describe("UI wiring (source checks)", () => {
 
   test("index.html: the menu entry, the jump button in the composer area, the thinking setting", () => {
     // (Stage 8.5g: the menu entry and exportSession are web/features/menus', tests/web-menus.test.tsx)
-    for (const s of ['<symbol id="i-download"', '<symbol id="i-arrow-down"']) expect(html).toContain(s);
+    for (const s of ['<symbol id="i-download"', '<symbol id="i-arrow-down"']) expect(spriteSource()).toContain(s);
     const wrap = html.slice(html.indexOf('<div class="composer-wrap">'));
     expect(wrap.slice(0, 600)).toContain('<button id="jump-latest" class="jump-latest" type="button"');
     // (Settings > General: React since Stage 8.7g, tests/web-general.test.tsx)

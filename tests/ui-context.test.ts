@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
 import { readFileSync } from "node:fs";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -26,7 +26,7 @@ describe("the session's context in the UI", () => {
     const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
     expect(missingFrom(acts, ["-", "instructions", "compact", "reset", "-", "delete"])).toEqual([]);
     expect(menuEntry(app, "sessionMenu", "compact")).toContain('icon: "shrink", label: "menu.compact"');
-    expect(html).toContain('<symbol id="i-shrink"');
+    expect(spriteSource()).toContain('<symbol id="i-shrink"');
     // (Stage 8.7e: #meter and #ctx-dialog's inside are React's, web/features/ctx: tests/web-ctx.test.tsx, web-ctx.test.tsx)
     expect(html).toContain('<button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>');
     expect(html).toMatch(/<button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden>/);

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -104,7 +104,7 @@ describe("app.js seams (the page part: web/features/session-tags)", () => {
     const html = htmlSource();
     expect(html).toContain('<span id="tag-filter-slot" class="tag-filter-slot"></span>');
     expect(html).toContain('<div id="tag-filter" class="tag-filter" role="group" hidden></div>');
-    expect((html.match(/id="i-tag"/g) ?? []).length).toBe(1);
+    expect((spriteSource().match(/id="i-tag"/g) ?? []).length).toBe(1);
     expect(html.indexOf('id="tag-filter-slot"')).toBeLessThan(html.indexOf('id="launch-btn"'));
     expect(html.indexOf('id="tag-filter-slot"')).toBeGreaterThan(html.indexOf('id="search"'));
     const css = cssSource();

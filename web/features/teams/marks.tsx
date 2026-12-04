@@ -9,6 +9,7 @@ import { legacy, pageLib } from "../../core/globals.ts";
 import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
+import { iconHref } from "../../core/icons.ts";
 
 type Row = { id: string; title?: unknown; link?: { kind?: string; sessionId: string; name?: string } };
 const known = (): Row[] => ((legacy().knownSessions as (() => Row[]) | undefined)?.() ?? []);
@@ -55,7 +56,7 @@ export function TeamMark({ args }: { args: unknown[] }): ReactNode {
     if (a && text && !a.title.endsWith(` · ${text}`)) a.title += ` · ${text}`;
   });
   if (!text) return null;
-  return <svg ref={ref} className={link ? "i s-team" : "i s-team lead"} aria-hidden="true"><use href="#i-users" /></svg>;
+  return <svg ref={ref} className={link ? "i s-team" : "i s-team lead"} aria-hidden="true"><use href={iconHref("users")} /></svg>;
 }
 
 /** Whether `s` may lead a team: the open session's state says so, else a listed member links to it (no fetch otherwise). */

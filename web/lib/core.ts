@@ -803,13 +803,16 @@ export function diffDom(doc: any, hunks: any) {
 // It only ever creates elements and text nodes (no HTML string is ever parsed), and links are http(s) only. Display-masked text
 // such as "[REDACTED]" is plain text like any other: brackets form a link only as "[label](http(s)://…)".
 const SVG_NS = "http://www.w3.org/2000/svg";
-/** A Lucide icon from the inline sprite in index.html, built as DOM nodes (<svg class="i"><use href="#i-name">). */
+/**
+ * A Lucide icon from the icons' sprite file, built as DOM nodes (<svg class="i"><use href="/assets/icons.<hash>.svg#i-name">;
+ * Stage 8.8h, D430: the URL is the page's #icons preload link's, as web/core/icons.ts iconHref; no link: "#i-name").
+ */
 export function icon(doc: any, name: any, cls?: any) {
   const s = doc.createElementNS(SVG_NS, "svg");
   s.setAttribute("class", cls ? `i ${cls}` : "i");
   s.setAttribute("aria-hidden", "true");
   const u = doc.createElementNS(SVG_NS, "use");
-  u.setAttribute("href", `#i-${name}`);
+  u.setAttribute("href", `${doc.getElementById?.("icons")?.getAttribute("href") ?? ""}#i-${name}`);
   s.appendChild(u);
   return s;
 }

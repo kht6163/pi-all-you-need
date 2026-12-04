@@ -13,7 +13,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, htmlSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -213,7 +213,7 @@ describe("the page wiring (source checks)", () => {
     expect(readFileSync(join(ROOT, "web/features/rich/paths.ts"), "utf8")).toContain('closest?.<HTMLElement>("code[data-path], img[data-path]")');
     expect(css).toContain(".md img.md-img{ display:block; max-width:100%;");
     expect(css).toContain(".tool-images{");
-    expect(html).toContain('<symbol id="i-image" viewBox="0 0 24 24">');
+    expect(spriteSource()).toContain('<symbol id="i-image" viewBox="0 0 24 24">');
   });
 });
 

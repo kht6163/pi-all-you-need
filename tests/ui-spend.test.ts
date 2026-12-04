@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -189,7 +189,7 @@ describe("the page", () => {
     expect(settingsTabs().indexOf("memory")).toBeLessThan(settingsTabs().indexOf("spend"));
     expect(settingsTabs().indexOf("spend")).toBeLessThan(settingsTabs().indexOf("webhooks"));
     expect(html).not.toContain('id="st-spend"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws it since Stage 8.2h)
-    expect(html).toContain('<symbol id="i-gauge" ');
+    expect(spriteSource()).toContain('<symbol id="i-gauge" ');
     expect(`${frag}\n${libFrag}`).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
     expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw|cb-copy|cb-fold/);
     expect(frag).not.toMatch(/history\.(pushState|replaceState|back|go)/);

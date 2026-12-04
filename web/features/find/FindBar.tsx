@@ -11,6 +11,7 @@ import { useStore } from "../../core/store.ts";
 import { useT } from "../../core/i18n.ts";
 import { closeFind, findMove, queuePaint, typed } from "./logic.ts";
 import { find, view } from "./store.ts";
+import { iconHref } from "../../core/icons.ts";
 
 const lib = () => pageLib() as { findWho: (m: unknown) => string; findCount: (s: unknown) => string };
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
@@ -49,12 +50,12 @@ export function FindBar({ host }: { host: HTMLElement }): ReactNode {
   return (
     <>
       <div className="find-row" onKeyDown={key}>
-        <svg className="i" aria-hidden="true"><use href="#i-search" /></svg>
+        <svg className="i" aria-hidden="true"><use href={iconHref("search")} /></svg>
         <input id="find-q" ref={q} className="find-q" type="search" enterKeyHint="search" maxLength={200} autoComplete="off" spellCheck={false} aria-label={t("find.label")} placeholder={t("find.placeholder")} onInput={typed} />
         <span id="find-count" className="find-count" role="status" aria-live="polite" title={find.total > n ? t("find.newest", { count: n }) : ""}>{count}</span>
-        <button id="find-prev" className="icon-btn" type="button" aria-label={t("find.prev")} title={t("find.prev")} disabled={n === 0} onClick={() => { void findMove(1); }}><svg className="i"><use href="#i-arrow-up" /></svg></button>
-        <button id="find-next" className="icon-btn" type="button" aria-label={t("find.next")} title={t("find.next")} disabled={n === 0} onClick={() => { void findMove(-1); }}><svg className="i"><use href="#i-arrow-down" /></svg></button>
-        <button id="find-close" className="icon-btn" type="button" aria-label={t("find.close")} title={t("find.close")} onClick={() => closeFind(true)}><svg className="i"><use href="#i-x" /></svg></button>
+        <button id="find-prev" className="icon-btn" type="button" aria-label={t("find.prev")} title={t("find.prev")} disabled={n === 0} onClick={() => { void findMove(1); }}><svg className="i"><use href={iconHref("arrow-up")} /></svg></button>
+        <button id="find-next" className="icon-btn" type="button" aria-label={t("find.next")} title={t("find.next")} disabled={n === 0} onClick={() => { void findMove(-1); }}><svg className="i"><use href={iconHref("arrow-down")} /></svg></button>
+        <button id="find-close" className="icon-btn" type="button" aria-label={t("find.close")} title={t("find.close")} onClick={() => closeFind(true)}><svg className="i"><use href={iconHref("x")} /></svg></button>
       </div>
       <Snip />
     </>

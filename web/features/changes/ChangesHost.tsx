@@ -9,6 +9,7 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { backToChangeList, changes, closeChanges, openChanges } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { iconHref } from "../../core/icons.ts";
 
 const Panel = lazy(() => chunk(import("./ChangesPanel.tsx")));
 
@@ -43,7 +44,7 @@ export function ChangesButton({ host }: { host: HTMLButtonElement }) {
   }, [host]);
   return (
     <>
-      <svg className="i" aria-hidden="true"><use href="#i-file-diff" /></svg>{/* (no ui/controls here: this is the first chunk) */}
+      <svg className="i" aria-hidden="true"><use href={iconHref("file-diff")} /></svg>{/* (no ui/controls here: this is the first chunk) */}
       <span id="changes-count" className="changes-count" hidden={!n}>{n > 99 ? "99+" : n ? String(n) : ""}</span>
     </>
   );
