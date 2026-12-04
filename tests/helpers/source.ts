@@ -7,7 +7,7 @@
 // (Stage 8.1g) lib.js is the exception: the server serves web/lib built (src/web-build.ts), so its source text is web/lib's
 // TypeScript (libText: core.ts, then the other modules in index.ts's order; "lib.d/<x>.js" names web/lib/<x>.ts).
 // loadLib() loads the page's helpers (web/lib, Stage 8.1f) for the tests that call PiaynLib.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetBody, fragmentFiles, placeholder, STATIC_ASSETS } from "../../src/static.ts";
 import { webLibFiles } from "./web-lib.ts";
@@ -20,8 +20,13 @@ const cache = new Map<string, string>();
 /** A public/ file's text, as served ("app.js" with public/app.d/*.js, "i18n/ko.js", ...; a script before minifyScript); read once per test file. */
 export function publicSource(name: string): string {
   let s = cache.get(name);
-  if (s === undefined) cache.set(name, (s = name === "lib.js" ? libText() : /^lib\.d\/[^/]+\.js$/.test(name) ? readFileSync(join(ROOT, "web", "lib", `${name.slice(6, -3)}.ts`), "utf8") : assetBody(PUBLIC, name).toString("utf8")));
+  if (s === undefined) cache.set(name, (s = name === "lib.js" ? libText() : /^lib\.d\/[^/]+\.js$/.test(name) ? libModule(name.slice(6, -3)) : assetBody(PUBLIC, name).toString("utf8")));
   return s;
+}
+/** A web/lib module's source: X.ts, then its X-first.ts when it has one (Stage 8.8w2: what the first screen takes of X, apart). */
+function libModule(m: string): string {
+  const first = join(ROOT, "web", "lib", `${m}-first.ts`);
+  return readFileSync(join(ROOT, "web", "lib", `${m}.ts`), "utf8") + (existsSync(first) ? "\n" + readFileSync(first, "utf8") : "");
 }
 /** web/lib's source (Stage 8.1g, lib.js's place among the sources): its modules in install order, one after another. */
 export function libText(): string {

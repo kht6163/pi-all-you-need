@@ -19,8 +19,8 @@ import { t } from "../../core/i18n.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { peekOpen } from "../peek/store.ts";
 import { requestErrorText } from "../../lib/core.ts";
-import { runningTake, runningView } from "../../lib/running.ts";
-import { boardGrid, boardMove, boardNeeds, boardNeedsList, boardRows, boardView } from "../../lib/subagents-board.ts";
+import { runningTake, runningView } from "../../lib/running-first.ts";
+import { boardGrid, boardMove, boardNeeds, boardNeedsList, boardRows, boardView } from "../../lib/subagents-board-first.ts";
 
 const errText = (e: unknown) => { const x = e as ApiError; return requestErrorText(x.code || "", x.message, x.params); };
 

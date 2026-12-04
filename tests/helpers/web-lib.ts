@@ -42,6 +42,8 @@ export function runLibOn(root: any, coreTail = ""): any {
     if (deps.length !== imports.length) throw new Error(`${f}: imports not all of the form import { … } from "./m": ${imports.map((i) => i.path)}`);
     // (the printer puts a top-level statement at a line's start; none left afterwards)
     js = js.replace(/^export (?=(?:async )?function[ *]|const |let |var |class )/gm, "");
+    // (Stage 8.8w2) `export { a, b };`: X.ts handing on what it took from X-first.ts (already locals, from its import)
+    js = js.replace(/^export \{[^}]*\};$/gm, "");
     const left = tr.scan(js).exports;
     if (left.length) throw new Error(`${f}: exports left: ${left}`);
     if (coreTail && f.endsWith("/core.ts")) {

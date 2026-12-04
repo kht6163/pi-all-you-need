@@ -23,7 +23,7 @@ import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { page } from "../../core/page-ref.ts";
-import { DESIGN_NAME_RE, designArchifyName } from "../../lib/design.ts";
+import { DESIGN_NAME_RE, designArchifyName } from "../../lib/design-first.ts";
 
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
 const ArchifyCard = lazyPart(() => import("./Cards.tsx").then((m) => m.ArchifyCard));

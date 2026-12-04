@@ -4,7 +4,8 @@
 // hook's address, which holds it) reaches the page only in the answer to a create or a rotate. Stage 3.4y: a GitHub
 // hook's event filter (webhookEvents / webhookEventsText: the form's text and the server's list) and its ignored count.
 import type { LibRoot } from "./core";
-import { rawTitle, registerSettingsTab } from "./core";
+import { rawTitle } from "./core";
+
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
@@ -79,18 +80,8 @@ export function webhookMeta(h: any, when: any, session = true) {
   return parts.join(" · ");
 }
 
-let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
-export function register(): void {
-  if (registered) return;
-  registered = true;
-  registerSettingsTab("webhooks");
-}
-
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  register();
   Object.assign(api, { webhookView, webhookSecret, webhookAddress, webhookSessionName, webhookMeta, webhookEvents, webhookEventsText });
 }

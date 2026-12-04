@@ -6,7 +6,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { openDesign } from "../design/store.ts";
-import { allDesignsView, allDesignsWant } from "../../lib/all-designs.ts";
+import { allDesignsView, allDesignsWant } from "../../lib/all-designs-first.ts";
 import { requestErrorText } from "../../lib/core.ts";
 
 export type AdDesign = { id: string; source: string; name: string; title: string; type: string; version: number; at: number; versions: number; pruned: number; open: number };

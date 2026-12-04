@@ -14,7 +14,7 @@ import { FilesHost } from "./FilesHost.tsx";
 import { closeFiles, files, filesAfterRun, filesSessionClose, filesSessionForget, filesSessionOpen, openFiles } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { isTyping } from "../../lib/core.ts";
-import { filesShortcut } from "../../lib/files.ts";
+import { filesShortcut } from "../../lib/files-first.ts";
 
 registerIsland("files", FilesHost);
 provide("filesOpen", openFiles);

@@ -24,7 +24,12 @@ import cycles: `runLibOn` refuses one). Their `install(root)` holds `const api =
 per module copy): its install calls it, and the page, which no longer loads `index.ts` (every part imports the helpers
 it reads, so the bundle keeps only those), calls them all through `web/core/lib-setup.ts` in `index.ts`'s order, which
 also hands core the names it reads late (`lateLib`: mcp's badge, math) — so the registries fill in install order, as
-before (a top-level call would fill them in import order). `index.ts` is the tests' since. A module that reads `root` (its `t` /
+before (a top-level call would fill them in import order). `index.ts` is the tests' since. (Stage 8.8w2, D432) The
+bundle's chunks take a module whole: a first-screen module (lib-setup, an eager store) that imports one name of X.ts puts
+all of X.ts that any lazy chunk uses in the first chunk. So what the first screen takes of a module (its `register`, the
+names eager code reads, and what those reach) is in `X-first.ts` (an install of its own, in `index.ts`'s byte order;
+X.ts imports those names back and exports them, so lazy code imports from X.ts as before), and first-screen code
+imports from `X-first.ts` (`tests/web-build.test.ts` D432 fails when X.ts is in the first chunk). A module that reads `root` (its `t` /
 `I18N`) has core's `let root` and its install sets it. The registries take entries through `registerCommand`,
 `registerErrors`, `registerSettingsTab` and `registerShortcut`:
 

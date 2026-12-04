@@ -8,8 +8,8 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { loggedOut } from "../../core/globals.ts";
-import { designListUrl, designOptions } from "../../lib/design.ts";
-import { designSystemOption, designSystemSheet } from "../../lib/design-system.ts";
+import { designListUrl, designOptions } from "../../lib/design-first.ts";
+import { designSystemOption, designSystemSheet } from "../../lib/design-system-first.ts";
 
 export type SysState = { system: any; base: Record<string, unknown> | null; raw: Record<string, unknown> };
 export type Edit = {

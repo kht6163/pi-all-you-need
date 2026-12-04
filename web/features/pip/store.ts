@@ -13,7 +13,7 @@ import { stores } from "../../core/store.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
 import { iconHref } from "../../core/icons.ts";
 import { isTyping } from "../../lib/core.ts";
-import { PIP_OLD_QUOTE_KEY, pipGeoRead, pipGeoText, pipInfo, pipQuotesMigrate, pipShortcut, pipSwitch, pipUnread, readPipQuotes, writePipQuotes } from "../../lib/pip.ts";
+import { PIP_OLD_QUOTE_KEY, pipGeoRead, pipGeoText, pipInfo, pipQuotesMigrate, pipShortcut, pipSwitch, pipUnread, readPipQuotes, writePipQuotes } from "../../lib/pip-first.ts";
 
 type Actions = typeof import("./actions.ts");
 /** The lazy actions once loaded (the panel shows only after: every handler of a shown panel may use it). */

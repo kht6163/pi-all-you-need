@@ -14,7 +14,7 @@ import { t } from "../../core/i18n.ts";
 import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core.ts";
-import { DESIGN_SPLIT, designListUrl, designSplit } from "../../lib/design.ts";
+import { DESIGN_SPLIT, designListUrl, designSplit } from "../../lib/design-first.ts";
 
 export type Mem = { open: boolean; did: string | null; n: number | null; want: { design?: string; name?: string } | null; sheet: boolean; mode: string; tab: string; asked: number; sys: boolean };
 export type Seen = { count: number; rev: number };

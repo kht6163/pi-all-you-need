@@ -11,105 +11,139 @@
 // through web/core/lib-setup.ts (a module's register, which its install calls too, runs once), so the bundle keeps
 // only what the page uses (tests/web-lib-imports.test.ts).
 import { install as core } from "./core";
+import { install as agentDefsFirst } from "./agent-defs-first";
 import { install as agentDefs } from "./agent-defs";
+import { install as allDesignsFirst } from "./all-designs-first";
 import { install as allDesigns } from "./all-designs";
 import { install as ask } from "./ask";
 import { install as auxStreams } from "./aux-streams";
 import { install as background } from "./background";
 import { install as branch } from "./branch";
 import { install as contextPanel } from "./context-panel";
+import { install as designFirst } from "./design-first";
+import { install as designSystemFirst } from "./design-system-first";
 import { install as designSystem } from "./design-system";
 import { install as design } from "./design";
 import { install as deviceCache } from "./device-cache";
+import { install as endpointsFirst } from "./endpoints-first";
 import { install as endpoints } from "./endpoints";
 import { install as entries } from "./entries";
 import { install as extensions } from "./extensions";
+import { install as filesFirst } from "./files-first";
 import { install as files } from "./files";
 import { install as held } from "./held";
 import { install as incoming } from "./incoming";
 import { install as limits } from "./limits";
 import { install as lsp } from "./lsp";
 import { install as math } from "./math";
+import { install as mcpFirst } from "./mcp-first";
 import { install as mcp } from "./mcp";
+import { install as memoryFirst } from "./memory-first";
 import { install as memory } from "./memory";
 import { install as panels } from "./panels";
 import { install as peek } from "./peek";
+import { install as pipFirst } from "./pip-first";
 import { install as pip } from "./pip";
 import { install as prComment } from "./pr-comment";
 import { install as prWatch } from "./pr-watch";
 import { install as priority } from "./priority";
 import { install as progress } from "./progress";
+import { install as pushFirst } from "./push-first";
 import { install as push } from "./push";
 import { install as quoteReply } from "./quote-reply";
 import { install as reportView } from "./report-view";
+import { install as runningFirst } from "./running-first";
 import { install as running } from "./running";
+import { install as schedulesFirst } from "./schedules-first";
 import { install as schedules } from "./schedules";
 import { install as sendId } from "./send-id";
 import { install as sendOther } from "./send-other";
 import { install as sessionTags } from "./session-tags";
 import { install as sessionTree } from "./session-tree";
 import { install as shell } from "./shell";
+import { install as spendFirst } from "./spend-first";
 import { install as spend } from "./spend";
 import { install as sseHub } from "./sse-hub";
+import { install as sshFirst } from "./ssh-first";
 import { install as ssh } from "./ssh";
 import { install as streamWatch } from "./stream-watch";
 import { install as subagentModels } from "./subagent-models";
+import { install as subagentsBoardFirst } from "./subagents-board-first";
 import { install as subagentsBoard } from "./subagents-board";
 import { install as subagents } from "./subagents";
 import { install as teams } from "./teams";
 import { install as thinkChip } from "./think-chip";
+import { install as webhooksFirst } from "./webhooks-first";
 import { install as webhooks } from "./webhooks";
+import { install as workflowsFirst } from "./workflows-first";
 import { install as workflows } from "./workflows";
 
 const FEATURES: ((root: any) => void)[] = [
+  agentDefsFirst,
   agentDefs,
+  allDesignsFirst,
   allDesigns,
   ask,
   auxStreams,
   background,
   branch,
   contextPanel,
+  designFirst,
+  designSystemFirst,
   designSystem,
   design,
   deviceCache,
+  endpointsFirst,
   endpoints,
   entries,
   extensions,
+  filesFirst,
   files,
   held,
   incoming,
   limits,
   lsp,
   math,
+  mcpFirst,
   mcp,
+  memoryFirst,
   memory,
   panels,
   peek,
+  pipFirst,
   pip,
   prComment,
   prWatch,
   priority,
   progress,
+  pushFirst,
   push,
   quoteReply,
   reportView,
+  runningFirst,
   running,
+  schedulesFirst,
   schedules,
   sendId,
   sendOther,
   sessionTags,
   sessionTree,
   shell,
+  spendFirst,
   spend,
   sseHub,
+  sshFirst,
   ssh,
   streamWatch,
   subagentModels,
+  subagentsBoardFirst,
   subagentsBoard,
   subagents,
   teams,
   thinkChip,
+  webhooksFirst,
   webhooks,
+  workflowsFirst,
   workflows,
 ];
 

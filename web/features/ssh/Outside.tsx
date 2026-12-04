@@ -9,7 +9,7 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import type { PickerPlaces } from "../picker/Body.tsx";
 import { currentHost, ensure, hostById, openSshHost, S, sshUi, waiting } from "./model.ts";
-import { sshPickerHosts, sshStateLine } from "../../lib/ssh.ts";
+import { sshPickerHosts, sshStateLine } from "../../lib/ssh-first.ts";
 
 export function Chip({ el }: { el: HTMLButtonElement }) {
   const t = useT();

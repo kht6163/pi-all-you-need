@@ -4,8 +4,9 @@
 // places, kinds; the request error codes push_*, bad_push and PR watch's gh_* read their err.<code> texts, Stage 5.8l).
 // The dialog: public/app.d/push.js.
 import type { LibRoot } from "./core";
-import { registerCommand, requestErrorText } from "./core";
-import { registerExtensionGroup } from "./extensions";
+import { requestErrorText } from "./core";
+import { pushArg } from "./push-first";
+export { pushArg };
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const I18N = () => root.PiaynI18n;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
@@ -82,13 +83,6 @@ export function pushRetypeOk(p: any, typed: any) {
   if (!p || !v) return false;
   return p.stage === "target" ? v.toLowerCase() === p.repo.toLowerCase() : v === p.branch;
 }
-/** "/push" (nothing: the folder's origin, else upstream), "/push origin", "/push upstream": {remote?} or {usage: true}. */
-export function pushArg(arg: any) {
-  const a = String(arg ?? "").trim().toLowerCase();
-  if (!a) return {};
-  if (a === "origin" || a === "upstream") return { remote: a };
-  return { usage: true };
-}
 /** A refusal's text: its params made flat first (paths, places and kinds are lists; push_rejected's reason a word). */
 export function pushErrorText(code: any, message?: any, params?: any) {
   const p = params && typeof params === "object" && !Array.isArray(params) ? params : {};
@@ -104,19 +98,8 @@ export function pushErrorText(code: any, message?: any, params?: any) {
   return requestErrorText(code, message, flat);
 }
 
-let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
-export function register(): void {
-  if (registered) return;
-  registered = true;
-  registerCommand({ name: "push", args: "[origin|upstream]", session: true });
-  registerExtensionGroup("github", "push"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
-}
-
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  register();
   Object.assign(api, { pushPreview, pushResult, pushWarningGroups, pushRetypeOk, pushArg, pushErrorText, pushCompareUrl });
 }

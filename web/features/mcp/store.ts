@@ -10,7 +10,7 @@ import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
-import { mcpMerge, mcpStderrLines, mcpView } from "../../lib/mcp.ts";
+import { mcpMerge, mcpStderrLines, mcpView } from "../../lib/mcp-first.ts";
 
 export type Msg = { fn: () => string; kind: string } | null;
 export type LogBox = { stderr: string[]; install: string } | "loading" | "failed";

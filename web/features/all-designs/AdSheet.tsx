@@ -8,7 +8,7 @@ import { useStore } from "../../core/store.ts";
 import { ad, closeAllDesigns } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
-import { allDesignsStep } from "../../lib/all-designs.ts";
+import { allDesignsStep } from "../../lib/all-designs-first.ts";
 
 const Body = lazy(() => chunk(withCss("all-designs", import("./AdBody.tsx"))));
 export const SEARCH = '#all-designs [data-ui-key="ad-q"]';

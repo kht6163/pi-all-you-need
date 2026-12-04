@@ -5,7 +5,7 @@
 // session store comes (design 8.0 §3.4, wave 8.6).
 import { createStore } from "zustand/vanilla";
 import { linkedProgressOf } from "../../lib/subagents.ts";
-import { wfHead, workflowRuns } from "../../lib/workflows.ts";
+import { wfHead, workflowRuns } from "../../lib/workflows-first.ts";
 
 export type WfNode = {
   id: string; state: string; wave: number; dependsOn: string[]; attempt: number; sessionId?: string; queuedAt: number; startedAt: number;

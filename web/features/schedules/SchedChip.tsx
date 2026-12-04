@@ -7,7 +7,7 @@ import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { chip, serverNow } from "./store.ts";
-import { schedCountdown, schedSoonest } from "../../lib/schedules.ts";
+import { schedCountdown, schedSoonest } from "../../lib/schedules-first.ts";
 
 function Count({ soon }: { soon: number }) {
   useNow();

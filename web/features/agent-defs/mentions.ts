@@ -5,7 +5,7 @@
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import type { MentionItem } from "../../core/stores.ts";
-import { agentMatches } from "../../lib/agent-defs.ts";
+import { agentMatches } from "../../lib/agent-defs-first.ts";
 
 const AG_RECHECK_MS = 5000;
 type Agent = { name: string; description: string; scope?: string };

@@ -19,7 +19,7 @@ import { RnButton, RunningSheet } from "./Host.tsx";
 import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, rnStore, runningTab, sbStore, showTab, syncCount } from "./store.ts";
 import { isTyping } from "../../lib/core.ts";
 import { subagentList, subagentParent } from "../../lib/subagents.ts";
-import { boardShortcut } from "../../lib/subagents-board.ts";
+import { boardShortcut } from "../../lib/subagents-board-first.ts";
 
 
 sheetIsland("running", () => createElement(RunningSheet));

@@ -536,5 +536,11 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     expect(registering.length).toBeGreaterThan(40);
     for (const f of registering) expect([f, inFirst(f)]).toEqual([f, true]);
     for (const f of ["web/features/ssh/edits.ts", "web/features/ssh/AskDialog.tsx", "web/features/ssh/SshPane.tsx"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, false]);
+    // (Stage 8.8w2) a web/lib module X.ts with an X-first.ts (what the first screen takes of it: registrations, the eager
+    // stores' names) stays out of the first chunk: a chunk takes a module whole, so one name imported from X.ts by a
+    // first-screen module would bring all of X.ts back (import that name from X-first.ts, or move it there)
+    const lib = readdirSync(join(ROOT, "web", "lib")).filter((n) => n.endsWith("-first.ts")).map((n) => n.slice(0, -"-first.ts".length));
+    expect(lib.length).toBeGreaterThan(15);
+    for (const m of lib) expect([m, inFirst(join(ROOT, "web/lib", `${m}-first.ts`)), inFirst(join(ROOT, "web/lib", `${m}.ts`))]).toEqual([m, true, false]);
   });
 });

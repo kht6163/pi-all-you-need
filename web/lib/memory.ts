@@ -4,32 +4,12 @@
 // public/app.d/memory.js renders with. Stage 3.2f: changes the agent proposed to notes in force (a note's `proposal`)
 // wait with the proposals; memoryCallState says what a remember call's card shows (waiting, or what became of it).
 import type { LibRoot } from "./core";
-import { registerSettingsTab } from "./core";
+import { memoryNotes, memoryExpect, memoryChip } from "./memory-first";
+export { memoryNotes, memoryExpect, memoryChip };
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
 const MEMORY_DEFAULT_LIMITS: Record<string, any> = { text: 300, approved: 40, pending: 20 };
-/** One note from the server (a malformed one is null). */
-function memoryNote(n: any) {
-  if (!n || !Number.isSafeInteger(n.id) || n.id <= 0 || typeof n.text !== "string" || (n.status !== "pending" && n.status !== "approved")) return null;
-  return {
-    id: n.id, text: n.text, status: n.status, by: n.by === "user" ? "user" : "agent",
-    createdAt: Number(n.createdAt) || 0, updatedAt: Number(n.updatedAt) || 0,
-    session: typeof n.session === "string" && /^\d{1,15}$/.test(n.session) ? n.session : "",
-    // Stage 3.2f: the owner changed the agent's text before approving it; a change proposed to a note in force
-    ...(n.edited === true ? { edited: true } : {}),
-    ...(n.status === "approved" ? memoryProposal(n.proposal) : {}),
-  };
-}
-/** A note's proposed change ({proposal: {text} | {forget: true}}), or nothing. */
-function memoryProposal(p: any) {
-  if (!p || typeof p !== "object") return {};
-  if (p.forget === true && p.text === undefined) return { proposal: { forget: true } };
-  if (typeof p.text === "string" && p.text && p.forget !== true) return { proposal: { text: p.text } };
-  return {};
-}
-/** The notes of a GET / POST /api/memory/<project> answer (malformed ones out). */
-export const memoryNotes = (body: any) => (body && Array.isArray(body.notes) ? body.notes.map(memoryNote).filter(Boolean) : []);
 /**
  * A project's notes as the tab shows them: {projectId, enabled, limits, pending: [...], approved: [...]} (each oldest
  * first, as the server sends them). A body without notes gives empty lists. pending also has the notes in force with a
@@ -46,14 +26,6 @@ export function memoryView(body: any) {
     pending: notes.filter((n: any) => n.status === "pending" || n.proposal).map((n: any) => (n.proposal ? { ...n, change: n.proposal } : n)),
     approved: notes.filter((n: any) => n.status === "approved"),
   };
-}
-/**
- * What the owner sees waiting on note `n` (an approval or a rejection says it: the server refuses it when something
- * else waits by then, memory_changed): the proposed change of a note in force, else the note's text.
- */
-export function memoryExpect(n: any) {
-  if (n && n.status === "approved" && n.proposal) return n.proposal.forget ? { forget: true } : { text: n.proposal.text };
-  return { text: n ? n.text : "" };
 }
 /**
  * What a remember call's card shows (Stage 3.2f): `call` is the item's memory {id, kind: "add" | "update" | "remove",
@@ -79,12 +51,6 @@ export function memoryCallState(call: any, notes: any) {
   // (the note has this call's text: applied, even when a later change waits on it now)
   return { state: n.text === call.text ? "applied" : p ? "replaced" : "kept", note: n, text: n.text };
 }
-/** The session state's memory field ({projectId, pending, approved}) as the header pill needs it; null: no pill. */
-export function memoryChip(state: any) {
-  const m = state && state.memory;
-  if (!m || typeof m.projectId !== "string" || !(Number(m.pending) > 0)) return null;
-  return { projectId: m.projectId, pending: Number(m.pending) };
-}
 /** The project chooser's line: its name and, when proposals wait, how many. */
 export const memoryProjectText = (name: any, pending: any) => (pending > 0 ? t("mem.projectPending", { name, count: pending }) : name);
 /** Who wrote a note and when (`when`: the date as the page formats it). */
@@ -102,18 +68,8 @@ export function memoryPick(ids: any, { want, session, last, counts }: any = {}) 
   return waiting || ids[0] || "";
 }
 
-let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
-export function register(): void {
-  if (registered) return;
-  registered = true;
-  registerSettingsTab("memory");
-}
-
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  register();
   Object.assign(api, { memoryView, memoryChip, memoryProjectText, memoryNoteMeta, memoryPick, memoryNotes, memoryExpect, memoryCallState });
 }

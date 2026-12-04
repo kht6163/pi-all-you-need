@@ -14,7 +14,7 @@ import { chunk } from "../../core/chunk.ts";
 import { iconHref } from "../../core/icons.ts";
 import { withCss } from "../../core/css.ts";
 import { fmtTokens } from "../../lib/core.ts";
-import { spendCount } from "../../lib/spend.ts";
+import { spendCount } from "../../lib/spend-first.ts";
 
 const Body = lazy(() => chunk(withCss("spend", import("./UsageBody.tsx"))));
 const I = ({ n }: { n: string }) => <svg className="i" aria-hidden="true"><use href={iconHref(n)} /></svg>;

@@ -13,7 +13,7 @@ import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { requestErrorText } from "../../lib/core.ts";
-import { sshAnswerFits, sshAuthOf, sshJumpFix, sshMerge, sshProjectHost, sshTimeLeft, sshView } from "../../lib/ssh.ts";
+import { sshAnswerFits, sshAuthOf, sshJumpFix, sshMerge, sshProjectHost, sshTimeLeft, sshView } from "../../lib/ssh-first.ts";
 
 export type Host = {
   id: string; name: string; dest: string; user?: string | null; port?: number | null; state: string; reason?: string;

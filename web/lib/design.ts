@@ -3,10 +3,9 @@
 // an Archify card's diagram, the request error codes and /design-open. web/features/design draws the canvas; the
 // server is src/features/design.ts.
 import type { LibRoot } from "./core";
-import { registerCommand, registerErrors } from "./core";
+import { designSplit, DESIGN_SPLIT, designOptions, designNewest, t, designListUrl, designArchifyName, DESIGN_NAME_RE } from "./design-first";
+export { designSplit, DESIGN_SPLIT, designOptions, designNewest, designListUrl, designArchifyName, DESIGN_NAME_RE };
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 
 /** The device sizes (CSS px): the size seg's choices besides "fit" (the board's own size). */
 export const DESIGN_SIZES: any = Object.freeze({ phone: Object.freeze([390, 844]), tablet: Object.freeze([820, 1180]), desktop: Object.freeze([1280, 800]) });
@@ -15,13 +14,6 @@ export const designSizeKeys = (narrow: any) => (narrow ? ["phone", "tablet", "fi
 /** A stored size choice, or the default (fit under 900 px, phone above). */
 export function designSizeChoice(v: any, narrow: any) {
   return designSizeKeys(narrow).includes(v) ? v : narrow ? "fit" : "phone";
-}
-/** The chat column's share in % (the split; the CSS has one rule per whole percent). */
-export const DESIGN_SPLIT = Object.freeze({ min: 25, max: 75, def: 38, key: 2 });
-/** A stored or dragged split: an integer percent in [min, max]; anything else the default. */
-export function designSplit(v: any) {
-  const n = typeof v === "string" && /^\d{1,3}$/.test(v) ? Number(v) : v;
-  return Number.isInteger(n) ? Math.max(DESIGN_SPLIT.min, Math.min(DESIGN_SPLIT.max, n)) : DESIGN_SPLIT.def;
 }
 /** The split for a pointer at clientX over the main column [left, left + width). */
 export function designSplitAt(x: any, left: any, width: any) {
@@ -57,9 +49,6 @@ export function designFit(key: any, board: any) {
 }
 /** The page route of a version. */
 export const designPageUrl = (sid: any, did: any, n: any) => `/api/sessions/${encodeURIComponent(sid)}/design/${encodeURIComponent(did)}/v/${Number(n)}/page`;
-export const designListUrl = (sid: any) => `/api/sessions/${encodeURIComponent(sid)}/design`;
-/** A design name (src/design/limits.ts DESIGN_NAME). */
-export const DESIGN_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 /**
  * The design a request names in `list` (GET …/design's designs): {design: id} that id; {name} an HTML design of that
  * name, else an Archify one; nothing: the newest change (the list's first). undefined when the list has none.
@@ -70,14 +59,6 @@ export function designFind(list: any, want: any) {
   if (typeof w.design === "string") return ds.find((d) => d.id === w.design);
   if (typeof w.name === "string" && w.name) return ds.find((d) => d.id === `h-${w.name}`) || ds.find((d) => d.id === `a-${w.name}`);
   return ds[0];
-}
-/** The newest version's number of a design (0 without any). */
-export const designNewest = (d: any) => (d && Array.isArray(d.versions) && d.versions.length ? Number(d.versions[d.versions.length - 1].n) || 0 : 0);
-/** The diagram of an Archify card (item.archify.artifact ".../<name>/<name>.html"): its name, or "". */
-export function designArchifyName(artifact: any) {
-  if (typeof artifact !== "string") return "";
-  const m = /\/([a-z0-9][a-z0-9._-]{0,99})\/([a-z0-9][a-z0-9._-]{0,99})\.html$/.exec(artifact);
-  return m && m[1] === m[2] && !m[1].includes("..") ? m[1] : "";
 }
 /** A local clock time ("14:05"), with the date when it is not today. */
 export function designTime(at: any, now: any) {
@@ -100,15 +81,6 @@ export function designVersionLine(v: any, now: any) {
   const parts = [`v${Number(v.n) || 0}`, designTime(v.at, now), designOrigin(v)];
   if (Number.isInteger(v.from)) parts.push(t("design.fromVersion", { n: v.from }));
   return parts.join(" · ");
-}
-/** The picker's rows: [{value, label, hint, icon}] in the list's order (newest change first). */
-export function designOptions(list: any) {
-  return (Array.isArray(list) ? list : []).map((d) => ({
-    value: d.id,
-    label: typeof d.title === "string" && d.title ? d.title : d.name,
-    hint: `${t(d.source === "archify" ? "design.src.archify" : "design.src.html")} · v${designNewest(d)}`,
-    icon: d.source === "archify" ? "git-branch" : "code",
-  }));
 }
 
 // ---- the bridge (Stage 4.0c; spec §8): what the page's inspector sends, checked field by field into a new object
@@ -234,26 +206,9 @@ export function designLabels(c: any) {
 }
 export const designLabelDiff = (a: any, b: any) => designTextDiff(designLabels(a), designLabels(b));
 
-let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
-export function register(): void {
-  if (registered) return;
-  registered = true;
-  registerErrors({
-    design_off: "design.err.off", design_full: "design.err.full", no_such_design: "design.err.noSuch", bad_design: "design.err.bad",
-    bad_design_name: "design.err.badName", not_a_frame: "design.err.notFrame", secret_in_file: "design.err.secret",
-    bad_target: "design.err.badTarget", bad_comment: "design.err.badComment", no_such_comment: "design.err.noComment",
-    gate_failed: "design.err.gateFailed", restore_unavailable: "design.err.restoreUnavailable",
-    bad_edit: "design.err.badEdit", edit_conflict: "design.err.editConflict", edit_unavailable: "design.err.editUnavailable",
-  });
-  registerCommand({ name: "design-open", args: true, session: true }); // its runner: web/features/design/index.ts
-}
-
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  register();
   Object.assign(api, {
     DESIGN_SIZES, DESIGN_SPLIT, DESIGN_SCALE_MIN, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit,
     designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designOrigin, designCheck, designVersionLine, designOptions,

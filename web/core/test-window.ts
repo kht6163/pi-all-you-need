@@ -10,9 +10,9 @@
 // (tests/web-page-app.test.ts checks each is there). (Stage 8.8v) Only those names, imported from their modules: the
 // page no longer loads web/lib/index.ts (the object of every helper).
 import { COMMANDS, filterSessions, newSessionTarget, rankLauncher, requestErrorText, sessionWords } from "../lib/core.ts";
-import { ENDPOINT_LEVELS, endpointStatus } from "../lib/endpoints.ts";
+import { ENDPOINT_LEVELS, endpointStatus } from "../lib/endpoints-first.ts";
 import { panelsGet } from "../lib/panels.ts";
-import { runningZoneName } from "../lib/running.ts";
+import { runningZoneName } from "../lib/running-first.ts";
 import { SEND_IDS_KEY } from "../lib/send-id.ts";
 import { subagentGroupCounts, subagentGroupText } from "../lib/subagents.ts";
 

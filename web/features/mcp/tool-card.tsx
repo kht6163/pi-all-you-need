@@ -11,7 +11,7 @@
 import type { ReactNode } from "react";
 import { mountComponentNow } from "../../core/bridge.ts";
 import { icon } from "../../lib/core.ts";
-import { mcpToolBadge } from "../../lib/mcp.ts";
+import { mcpToolBadge } from "../../lib/mcp-first.ts";
 
 type Badge = { head: string; tail?: string; title: string; host: boolean; tool?: string };
 

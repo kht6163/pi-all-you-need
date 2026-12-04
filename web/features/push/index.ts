@@ -15,7 +15,7 @@ import { openMenu, setHidden } from "../../core/menus.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { PushSheet } from "./PushSheet.tsx";
 import { closePush, dlgLink, push, sw } from "./store.ts";
-import { pushArg } from "../../lib/push.ts";
+import { pushArg } from "../../lib/push-first.ts";
 
 const cur = () => page.currentSession() || "";
 

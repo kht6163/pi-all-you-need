@@ -11,7 +11,7 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { requestErrorText } from "../../lib/core.ts";
-import { memoryChip, memoryExpect, memoryNotes } from "../../lib/memory.ts";
+import { memoryChip, memoryExpect, memoryNotes } from "../../lib/memory-first.ts";
 
 /** The cards' cache (a mutable object, as the e2e reads it: window.__piayn.memCalls). */
 export const memCalls = { pid: "", notes: null as unknown[] | null, loading: false, failed: false, seq: 0, busy: 0, msg: null as null | { id: string; fn: () => string } };

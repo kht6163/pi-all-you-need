@@ -4,7 +4,7 @@
 // ended or its branch changed: the open tree is listed again in place). Kept small: this is the first chunk.
 import { createStore } from "zustand/vanilla";
 import { page } from "../../core/page-ref.ts";
-import { treeRunEnded, writeOpenFolders } from "../../lib/files.ts";
+import { treeRunEnded, writeOpenFolders } from "../../lib/files-first.ts";
 
 export type FilesState = {
   open: boolean;

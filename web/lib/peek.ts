@@ -4,7 +4,7 @@
 // one line per run of tool calls, notes, a working row), with the parent's brief and a team's messages as bubbles that
 // say who sent them, and a subagents' report batch as its own row; plainClick tells a link's plain click (the preview)
 // from one the browser keeps (a new tab or window: Ctrl, ⌘, Shift, Alt, another button).
-import { pipRows } from "./pip";
+import { pipRows } from "./pip-first";
 const ID = /^\d{1,15}$/;
 const str = (x: any) => (typeof x === "string" ? x : "");
 /** A click the page takes (the left button, no modifier); any other is the browser's (its link's href). */

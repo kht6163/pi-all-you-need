@@ -4,10 +4,9 @@
 // (localStorage piayn.files.open.<sid>); Alt+E opens and closes the tile (filesShortcut, judged by e.code like the
 // other Alt shortcuts in lib.js shortcutAction). Stage 3.2d: the change marks (GET /tree/status, readTreeMarks, once per
 // tree load) and a reload in place after a run (a folder asked for again keeps showing its old entries meanwhile).
-import { registerShortcut } from "./core";
-/** The most open folders remembered for one session (the oldest go first). */
-export const FILES_OPEN_MAX = 300;
-const openKey = (sid: any) => `piayn.files.open.${sid}`;
+
+import { writeOpenFolders, openKey, FILES_OPEN_MAX, treeRunEnded, filesShortcut } from "./files-first";
+export { writeOpenFolders, FILES_OPEN_MAX, treeRunEnded, filesShortcut };
 /** GET /tree for one folder of session `sid`: `path` relative to its folder ("" for the top); `all`: hidden ones too. */
 export function treeUrl(sid: any, path: any, all: any) {
   return `/api/sessions/${encodeURIComponent(sid)}/tree?path=${encodeURIComponent(path || "")}${all ? "&all=1" : ""}`;
@@ -54,14 +53,6 @@ export function readOpenFolders(store: any, sid: any) {
     return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string" && x && x.length <= 4096).slice(-FILES_OPEN_MAX) : []);
   } catch { return new Set(); }
 }
-/** Stores the open folders of `sid` (none: the key goes). Never throws. */
-export function writeOpenFolders(store: any, sid: any, open: any) {
-  try {
-    if (!store) return;
-    const list = [...(open || [])].slice(-FILES_OPEN_MAX);
-    if (list.length) store.setItem(openKey(sid), JSON.stringify(list)); else store.removeItem(openKey(sid));
-  } catch {}
-}
 /**
  * The rows the tree shows, top to bottom: the entries of `path` (default the top) and, under each open folder, its
  * own rows. `folders`: Map path -> { entries, truncated } once listed, { loading } while asked, { error } when it
@@ -91,48 +82,8 @@ export function treeWanted(folders: any, open: any) {
   for (const r of treeRows(folders, open)) if (r.kind === "entry" && r.open) shown.push(r.path);
   return shown.filter((p) => { const f = folders.get(p); return !f || (f.stale && !f.loading); });
 }
-/**
- * Has a run of session `sid` ended since the last state (Stage 3.2d), so its files may have changed? As app.js
- * syncChangesAfter reads the states: once idle again (no answer, no "!" command running: state.shell.running) after
- * a busy state, or with a tool or command ("shell") entry newer than the last idle state's (a quick run's states can
- * all arrive idle); also when its branch or worktree changed (a branch first known after a session opens is no
- * change). `track`: the caller's object, kept between states (reset when `sid` changes).
- */
-export function treeRunEnded(track: any, state: any, sid: any) {
-  if (!state || typeof state !== "object") return false;
-  if (track.sid !== sid) Object.assign(track, { sid, seen: null, busy: false, head: null, moved: false });
-  const head = { branch: typeof state.branch === "string" ? state.branch : null, worktree: JSON.stringify(state.worktree ?? null) }, was = track.head;
-  if (was && (head.worktree !== was.worktree || (was.branch !== null && head.branch !== null && head.branch !== was.branch))) track.moved = true;
-  if (!was || head.branch !== null || head.worktree !== was.worktree) track.head = head;
-  if (state.busy || (state.shell && state.shell.running)) { track.busy = true; return false; }
-  let top = 0;
-  for (const it of Array.isArray(state.items) ? state.items : []) if (it && (it.type === "tool" || it.type === "shell") && typeof it.entryId === "number") top = Math.max(top, it.entryId);
-  const ran = track.moved || (track.seen !== null ? top > track.seen : track.busy);
-  Object.assign(track, { seen: top, busy: false, moved: false });
-  return ran;
-}
-/**
- * Is this keydown Alt+E (the Files tile)? By e.code, so the layout and the Alt/Option character do not matter; not
- * with AltGr, Ctrl, ⌘ or Shift, not on auto-repeat or during IME composition, and on a Mac not while typing (Option+E
- * types an accent there). env: { mac, typing, altGraph } as for shortcutAction.
- */
-export function filesShortcut(e: any, env: any = {}) {
-  if (!e || e.repeat || e.isComposing || e.keyCode === 229) return false;
-  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || env.altGraph || (env.mac && env.typing)) return false;
-  return String(e.code || "") === "KeyE";
-}
-
-let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
-export function register(): void {
-  if (registered) return;
-  registered = true;
-  registerShortcut("keys.sessions", "Alt E", "keys.files");
-}
 
 export function install(root: any): void {
   const api = root.PiaynLib;
-  register();
   Object.assign(api, { FILES_OPEN_MAX, treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeJoin, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut });
 }
