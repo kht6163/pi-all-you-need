@@ -3,14 +3,18 @@
 // its ⋯, the session menu without a sidebar row; a group's counts and fold in its first card), the children's reports
 // (item "subagent-report": each under its own head, its answer as Markdown, Original shows the text the model got), the
 // parent's message in a child (item "subagent-message") and the child's line under the header (#sa-parent: whose
-// subagent or member it is, a link that goes up, its ⋯). Each is a vanilla node with an island (index.ts). The ⋯ is the
-// same node on every drawing: an open menu keeps its button, and the focus on it stays.
+// subagent or member it is, a link that goes up, its ⋯). The chat's three are log row views (Stage 8.6l: were vanilla
+// rows with an island each). The ⋯ is the same node on every drawing: an open menu keeps its button, and the focus on it
+// stays.
 import { useLayoutEffect, useState, type MouseEvent } from "react";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { Markdown, TimeNode } from "../../ui/pip-rows.tsx";
+import { cardChoice } from "../transcript/folds.ts";
+import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
+import type { RowView } from "../transcript/rows.tsx";
 import { saIcon, saOf, saStore, saTeam, saToggleRun, type Child, type SaRun } from "./store.ts";
 
 const V = () => legacy() as any;
@@ -72,22 +76,26 @@ function RunHead({ run }: { run: SaRun }) {
 }
 
 /**
- * A spawn's card: its name, its live status (a card whose session is not in this session's list — a fork of the parent
- * copies the cards, not the children — claims none), its model and read-only chips, Open (the preview), its ⋯. Small
- * (Stage 5.8v): the area's rows have the task, the error and the progress.
+ * A spawn's card (items "subagent" and "team-member"): its name, its live status (a card whose session is not in this
+ * session's list — a fork of the parent copies the cards, not the children — claims none), its model and read-only
+ * chips, Open (the preview), its ⋯. Small (Stage 5.8v): the area's rows have the task, the error and the progress. Its
+ * group's head and fold (5.2c) come from saSyncCards (store.ts `runs`, by the row's key).
  */
-export function SaCard({ host, sid, name, kind, agent, run }: { host: HTMLElement; sid: string; name: string; kind: string; agent: unknown; run: SaRun | null }) {
+export const SaCardRow: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
-  const team = kind === "team";
+  const g = useStore(saStore, (s) => s.runs[rowKey]);
+  const team = item.type === "team-member";
+  const sid = String(item.sessionId), name = String(item.name);
+  const kind = team ? "team" : "subagent";
+  const [, cb] = useRow<HTMLDivElement>(rowRef, { __agent: item.agent || null });
   const s: Child | null = saOf({ sid, kind }, children);
   const status = s ? s.status : "";
   const model = s && s.model && status !== "deleted" ? s.model : null;
   const ro = !!s && s.toolset === "read-only" && status !== "deleted";
-  useLayoutEffect(() => { if (status) host.dataset.status = status; else delete host.dataset.status; }, [host, status]);
   return (
-    <>
-      {run ? <RunHead run={run} /> : null}
+    <div ref={cb} className="sa-card" data-key={rowKey} data-sid={sid} data-name={name} data-kind={kind} data-status={status || undefined} data-fold={g?.fold ? "1" : undefined} {...eidOf(item)}>
+      {g?.run ? <RunHead run={g.run} /> : null}
       <div className="sa-head">
         <Icon name={saIcon(team)} />
         <span className="sa-label">{t(team ? "team.card" : "sa.card", { name })}</span>
@@ -98,10 +106,10 @@ export function SaCard({ host, sid, name, kind, agent, run }: { host: HTMLElemen
         {status !== "deleted" ? <a className="sa-open" href={`#${sid}`} data-peek={sid} data-peek-name={name} data-peek-kind={team ? "team" : "subagent"} title={t("peek.openTitle")}>{t("sa.open")}</a> : null}
         {s && status !== "deleted" ? <MoreButton cls="sa-more" title={name} row={() => ({ id: sid, title: name })} /> : null}
       </div>
-      <AgentLines a={agent} />
-    </>
+      <AgentLines a={item.agent} />
+    </div>
   );
-}
+};
 
 /** (Stage 5.8t) The Original toggle of a report: pressed, the text as the model got it. */
 function RawToggle({ pressed, toggle }: { pressed: boolean; toggle: () => void }) {
@@ -124,15 +132,23 @@ function ReportPart({ p }: { p: any }) {
     </section>
   );
 }
-/** The parent's reports (one message): who reported what in the summary; under it each report, or Original's text. */
-export function SaReport({ item }: { item: any }) {
+/**
+ * The parent's reports (item "subagent-report", one message): a fold card, folded unless the reader opened it (kept by
+ * its row's key); who reported what in the summary; under it each report, or Original's text.
+ */
+export const SaReportRow: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
+  useFolds();
+  const [, cb] = useRow<HTMLDetailsElement>(rowRef, {});
+  const choice = cardChoice(rowKey);
+  const open = choice ?? false;
+  const toggle = useFold(rowKey, open);
   const [raw, setRaw] = useState(false);
   const list: any[] = Array.isArray(item.reports) ? item.reports : [];
   const reps = L().reportParts(item.text || "", list, item.clipped === true);
   const showRaw = !reps || raw;
   return (
-    <>
+    <details ref={cb} className="tool sa-report" open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
       <summary>
         <Icon name="sparkle" cls="ti" />
         <span className="sa-report-title">{t("sa.report", { count: list.length || 1 })}</span>
@@ -145,15 +161,16 @@ export function SaReport({ item }: { item: any }) {
         {showRaw ? <pre className="term sa-report-text">{item.text || ""}</pre> : reps.map((p: any, i: number) => <ReportPart p={p} key={i} />)}
         {item.clipped ? <p className="sa-cut">{t("sa.reportCut")}</p> : null}
       </div>
-    </>
+    </details>
   );
-}
+};
 
-/** The parent agent's message in a child's own session (Stage 4.7n, D226): from the parent session (a link), its time, the message as Markdown. */
-export function SaMessage({ item }: { item: any }) {
+/** The parent agent's message in a child's own session (item "subagent-message", Stage 4.7n, D226): from the parent session (a link), its time, the message as Markdown. */
+export const SaMessageRow: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
+  const [, cb] = useRow<HTMLDivElement>(rowRef, {});
   return (
-    <>
+    <div ref={cb} className="tm-msg sa-msg" data-from="subagent" data-key={rowKey} {...eidOf(item)}>
       <div className="tm-head">
         <Icon name="sparkle" />
         {item.fromId ? <a className="tm-from" href={`#${item.fromId}`} title={t("sa.fromParentTitle")}>{t("sa.fromParent")}</a> : <span className="tm-from">{t("sa.fromParent")}</span>}
@@ -161,9 +178,9 @@ export function SaMessage({ item }: { item: any }) {
       </div>
       <Markdown cls="md tm-body" text={item.text || ""} folder={V().currentSession?.() || undefined} />
       {item.clipped ? <p className="tm-cut">{t("sa.msgCut")}</p> : null}
-    </>
+    </div>
   );
-}
+};
 
 /**
  * The parent line's link goes up, not forward (Stage 4.9f, D249): when the entry under this one is the parent's (the

@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, itemsSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -130,25 +130,20 @@ describe("i18n and app.js wiring", () => {
     expect(cm).toContain("c.setPastes(null, pastesOf(id)); c.setPastes(id, {});"); // (missing)
     expect(html).not.toContain('id="paste-hint"'); // (drawn by web/features/composer)
   });
-  test("a long user message: folded bubble + Show more (delegated click), find unfolds it, the text stays whole", () => {
-    const ub = fnBody(app, "userBubble");
-    expect(ub).toContain("if (!longMessage(value)) return [b];");
-    expect(ub).toContain('b.classList.toggle("folded", !open);');
-    expect(ub).toContain('el("button", "link-btn msg-more", t(open ? "chat.showLess" : "chat.showMore"))');
-    expect(app).toContain('kids.push(...userBubble(n, item.text || ""));');
-    expect(app).toContain('n.__text = cmd ? cmd.typed : item.text || "";');
-    expect(fnBody(app, "setUserFold")).toContain("u.__unfolded = open ? u.__text : null;");
-    expect(app).toContain('if (mo) { const u = mo.closest(".msg-user"); setUserFold(u, mo.getAttribute("aria-expanded") !== "true"); return; }');
+  // (Stage 8.6e / 8.6l) every user row is React (web/features/transcript/items.tsx UserBubble; its behaviour:
+  // tests/web-items.test.tsx "a long message folds with Show more")
+  test("a long user message: folded bubble + Show more, find unfolds it, the text stays whole", () => {
+    const items = itemsSource();
+    expect(items).toContain("const long = L().longMessage(text);");
+    expect(items).toContain('className={`bubble long${open ? "" : " folded"}${!open && fits ? " fits" : ""}`}');
+    expect(items).toContain("const check = () => { if (b.clientHeight) setFits(b.scrollHeight <= b.clientHeight + 2); };"); // hidden (0 high): not decided
+    expect(items).toContain('__text: cmd ? cmd.typed : item.text || ""');
+    expect(fnBody(app, "setUserFold")).toContain('bridgeCall("userFold", u.dataset.key, open ? u.__text : null);');
+    expect(app).not.toContain('closest(".msg-more")'); // (its button's own click)
     expect(readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8")).toContain('if (el.classList.contains("msg-user")) L().setUserFold?.(el, true);'); // (find: React since Stage 8.6i)
     const css = cssSource();
     expect(css).toContain(".bubble.long.folded{ max-height:");
     // a folded one that fits after all: no fade, no Show more (measured as its size changes)
     expect(css).toContain(".bubble.long.folded.fits{ -webkit-mask-image:none; mask-image:none; }");
-    expect(ub).toContain("if (foldWatch) foldWatch.observe(b);");
-    const ff = fnBody(app, "foldFits");
-    expect(ff).toContain("const fits = b.scrollHeight <= b.clientHeight + 2;");
-    expect(ff).toContain('b.classList.toggle("fits", fits);');
-    expect(ff).toContain("if (more) more.hidden = fits;");
-    expect(ff.indexOf("!b.clientHeight")).toBeLessThan(ff.indexOf("const fits")); // hidden (0 high): not decided
   });
 });

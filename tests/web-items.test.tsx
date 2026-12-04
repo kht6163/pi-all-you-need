@@ -41,13 +41,13 @@ function draw(items: [string, any][]) {
 const at = Date.UTC(2026, 0, 2, 3, 4);
 
 describe("messages, notes and answers", () => {
-  test("a stored user message: its bubble, Edit / Resend and its time; the node keeps __entryId / __text; a queued one is not a view", () => {
+  test("a stored user message: its bubble, Edit / Resend and its time; the node keeps __entryId / __text; a queued one is the same view", () => {
     act(() => { stores().session.setState({ sid: "1" }); });
     const d = draw([["u", { type: "user", text: "hi <b>", entryId: 3, at }]]);
     const u = d.col.firstElementChild as HTMLElement & Record<string, unknown>;
     expect([u.className, u.dataset.key, u.dataset.eid, u.dataset.itype, u.querySelector(".bubble")!.textContent, !!u.querySelector("b")]).toEqual(["msg-user", "u", "3", "user", "hi <b>", false]);
     expect([!!u.querySelector(".user-actions .msg-edit"), !!u.querySelector(".msg-resend[aria-haspopup=menu]"), !!u.querySelector(".user-actions time.msg-time"), u.__entryId, u.__text]).toEqual([true, true, true, 3, "hi <b>"]);
-    expect(itemView({ type: "user", queued: true })).toBeUndefined();
+    expect(itemView({ type: "user", queued: true })).toBe(itemView({ type: "user" })); // (a queued one too, Stage 8.6l: tests/web-queue.test.tsx)
     d.done();
   });
 

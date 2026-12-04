@@ -1,15 +1,11 @@
 // Stage 3.0n: the log's item types. lib.js itemTypeRegistry runs (lookup, fallback, duplicate and bad specs); app.js's
-// makeItem / fillItem only dispatch through App.itemTypeOf, and every type the log shows (working, user, tool, group,
-// assistant, thinking, note) is a one-line top-level App.itemType registration right after its fill function. Then
-// app.js's own makeItem / makeFoldCard / fillItem / fillNote run on a fake DOM: a type nobody registered is still the
-// plain note line it was before the registry (its text, title from its time), whatever note fields it carries.
-// Browser-less; the DOM of every type, old vs new, was compared in headless Chrome when the registry came in.
+// makeItem / fillItem only dispatch through App.itemTypeOf. Since Stage 8.6l app.js registers no type (every one it drew
+// is a React row view); app.d/shell.js's "shell" is the vanilla type left. Browser-less.
 import { describe, expect, test } from "bun:test";
 import { ITEM_TYPE_LINE, appSource, fnBody, itemTypeRegs, loadLib } from "./helpers/source.ts";
 
 const lib = loadLib();
 const app = appSource();
-const TYPES = ["user"];
 
 describe("itemTypeRegistry", () => {
   test("looks a type up; a type nobody registered (any value) gets the fallback's spec; none before the fallback is in", () => {
@@ -38,31 +34,20 @@ describe("itemTypeRegistry", () => {
 });
 
 describe("app.js registrations", () => {
-  const regs = itemTypeRegs(app);
-
-  test("every App.itemType( is a one-line top-level registration, after App gets the registry; no type twice", () => {
-    const all = app.split("\n").filter((l) => l.includes("App.itemType(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
-    expect(regs.length).toBe(all.length); // none the parser would miss (indented, split over lines, ...)
+  // (Stage 8.6e, 8.6l) every type app.js drew is a React row view now (web/features/transcript/items.tsx, more.tsx and
+  // the features' own: background, subagents; tests/web-items.test.tsx); the vanilla type left is app.d/shell.js's
+  // "shell" (8.7c moves it), drawn as a DOM island through makeItem / fillItem
+  test("the page registers only shell; App gets the registry once; a registration is one top-level line", () => {
+    const regs = itemTypeRegs(app); // (appSource: app.js and app.d/*.js)
+    expect(regs.map((r) => [r.type, r.make, r.fill])).toEqual([["shell", "makeFoldCard", "fillShell"]]);
+    expect(app.split("\n").filter((l) => l.includes("App.itemType(") && !/^\s*(\/\/|\/\*|\*)/.test(l)).length).toBe(regs.length); // none the parser would miss
     const made = app.indexOf('\nObject.assign(App, window.PiaynLib.itemTypeRegistry("note"));\n');
     expect(made).toBeGreaterThan(app.indexOf("const App = window.PiaynLib.hookRegistry("));
     expect(app.search(ITEM_TYPE_LINE)).toBeGreaterThan(made);
     expect(app.split("itemTypeRegistry(").length).toBe(2);
-    const types = regs.map((r) => r.type);
-    expect(types.filter((t, i) => types.indexOf(t) !== i)).toEqual([]);
   });
 
-  // (Stage 8.6e) user (stored), note, assistant, thinking, tool and group are React views (web/features/transcript/
-  // items.tsx, tests/web-items.test.tsx); a queued user message stays a vanilla type here (the working row: 8.6f, more.tsx)
-  test("the vanilla types the log still has are registered right after their fill function; folding cards share makeFoldCard", () => {
-    const by = Object.fromEntries(regs.map((r) => [r.type, r]));
-    expect(TYPES.filter((t) => !by[t])).toEqual([]);
-    const want: Record<string, [string, string]> = {
-      user: ["", "fillUser"],
-    };
-    for (const t of TYPES) {
-      expect([t, by[t]!.make, by[t]!.fill]).toEqual([t, ...want[t]!]);
-      expect([t, app.includes(`${fnBody(app, by[t]!.fill)}\n}\n${by[t]!.line}\n`)]).toEqual([t, true]);
-    }
+  test("a folding card keeps its reader's choice (makeFoldCard, shell's card)", () => {
     expect(fnBody(app, "makeFoldCard")).toContain('const n = el("details");');
     expect(fnBody(app, "makeFoldCard")).toContain('n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });');
   });

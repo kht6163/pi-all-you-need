@@ -80,10 +80,10 @@ describe("the page", () => {
   });
 
   test("item types: the start card is the subagents' card; the team message is the teams' own view", () => {
-    expect(sub).toContain('types("team-member", { fill: fillSubagentCard });'); // (React since Stage 8.4c)
+    expect(sub).toContain('registerTranscriptView("team-member", SaCardRow);'); // (a log row view since Stage 8.6l)
     expect(frag).toContain('registerItemView("team-message", TeamMessage, { row: (n) => { n.className = "tm-msg"; n.dataset.from = "team"; } });');
     expect(itemTypeRegs(app).find((r) => r.type === "team-message")).toBeUndefined();
-    expect(sub).toContain('n.dataset.kind = item.type === "team-member" ? "team" : "subagent";');
+    expect(readFileSync(join(ROOT, "web/features/subagents/Cards.tsx"), "utf8")).toContain('const team = item.type === "team-member";');
   });
 
   test("hooks: orders ending in 2 (track 3.3-teams); the subagents' list, pill and entries take the team (no new overlay)", () => {

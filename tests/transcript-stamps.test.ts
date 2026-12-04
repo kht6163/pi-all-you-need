@@ -103,7 +103,7 @@ describe("message times in the UI", () => {
     const css = cssSource();
     const tn = fnBody(app, "timeNode");
     for (const s of ['el("time", "msg-time", msgTime(at))', "n.dateTime = d.toISOString()", "n.title = fullTime(at)", "if (!Number.isFinite(d.getTime())) return null;"]) expect(tn).toContain(s);
-    expect(fnBody(app, "fillUser")).toContain("const when = item.queued ? null : timeNode(item.at);"); // a queued input has no time yet
+    expect(itemsSource()).toContain(": queued ? null : <MsgTime at={item.at} />}"); // a queued input has no time yet (React since Stage 8.6l)
     // (Stage 8.6e) stored messages, notes and answers are React (web/features/transcript/items.tsx, tests/web-items.test.tsx):
     // a note's time as its title, an answer's only once finished; a new day relabels through the rows' signatures and a
     // re-render just after local midnight

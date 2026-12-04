@@ -1,32 +1,34 @@
 // Subagents (Stage 3.2h; adapted from pi-pocket (MIT) web/ subagent views; React since Stage 8.4c): the parent's view
 // of its children and of its team (Agent Teams, Stage 3.3g, D97: a lead's members are linked sessions too). Registered
 // here: the chat's items (a spawn's card "subagent" / "team-member", the reports "subagent-report", the parent's message
-// in a child "subagent-message": vanilla log rows, each an island drawn before the row is read), the child's line
+// in a child "subagent-message": log row views since Stage 8.6l, Cards.tsx), the child's line
 // under the header (#sa-parent, after #forked), the area (#lp in #app, #lp-line before #queue-bar, the sheet #lp-sheet),
 // the hooks as before (state 189, sessionOpen 189, sessionClose 159, deleteConfirm 22, launcher 69, sessionMenu 69,
 // headMenu 19; relocalize 279 gone: useT), the sheet's overlay (orders ending in 9) and what window.__piayn reads.
 // Children are not in the session list (the server leaves them out), so the header takes a child's own title (its
 // name) from the state. app.d/teams.js draws the team's own parts (message cards, the relay bar).
 import { createElement } from "react";
-import { hook, mount, mountNow, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy, pageLib } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { Line, LpSheet, Panel } from "./Area.tsx";
-import { ParentLine, SaCard, SaMessage, SaReport } from "./Cards.tsx";
+import { registerTranscriptView } from "../transcript/views.ts";
+import { ParentLine, SaCardRow, SaMessageRow, SaReportRow } from "./Cards.tsx";
 import {
   hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saFolded, saGroupCards, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
-  saSyncParent, saTeam, saTitleKey, saUnfolded, setCardDrawer, setSaChildren, syncSubagents,
+  saSyncParent, saTeam, saTitleKey, saUnfolded, setSaChildren, syncSubagents,
 } from "./store.ts";
 
 const V = () => legacy() as any;
 const L = () => pageLib();
 
-registerIsland("saCard", SaCard);
-registerIsland("saReport", SaReport);
-registerIsland("saMessage", SaMessage);
+registerTranscriptView("subagent", SaCardRow);
+registerTranscriptView("team-member", SaCardRow);
+registerTranscriptView("subagent-report", SaReportRow);
+registerTranscriptView("subagent-message", SaMessageRow);
 registerIsland("saParent", ParentLine);
 registerIsland("saPanel", Panel);
 registerIsland("saLine", Line);
@@ -37,34 +39,7 @@ provide("subagents", {
   openSubagents, saFolded, lpRoomy, saGroupCards, saSyncCards, saSyncParent, saUnfolded,
 });
 
-type CardNode = HTMLElement & { __agent?: unknown; __saRun?: unknown };
-/** A card drawn (again): its island with its group's head. */
-setCardDrawer((n: CardNode) => mountNow(n, "saCard", { host: n, sid: n.dataset.sid, name: n.dataset.name, kind: n.dataset.kind, agent: n.__agent ?? null, run: n.__saRun ?? null }));
-/** A spawn's card (the item never changes; its status follows the open session's state). */
-function fillSubagentCard(n: CardNode, item: { type: string; sessionId: unknown; name: unknown; agent?: unknown }): void {
-  n.className = "sa-card";
-  n.dataset.sid = String(item.sessionId);
-  n.dataset.name = String(item.name);
-  n.dataset.kind = item.type === "team-member" ? "team" : "subagent";
-  n.__agent = item.agent || null; // (Stage 3.9l) the agent definition it came from
-  mountNow(n, "saCard", { host: n, sid: n.dataset.sid, name: n.dataset.name, kind: n.dataset.kind, agent: n.__agent, run: n.__saRun ?? null });
-}
-function fillSubagentReport(n: HTMLElement, item: unknown): void {
-  n.className = "tool sa-report";
-  mountNow(n, "saReport", { item });
-}
-function fillSubagentMessage(n: HTMLElement, item: unknown): void {
-  n.className = "tm-msg sa-msg";
-  n.dataset.from = "subagent";
-  mountNow(n, "saMessage", { item });
-}
-
 if (V().on) {
-  const types = V().itemType as (type: string, spec: { make?: (item: unknown) => HTMLElement; fill: (n: any, item: any) => void }) => void;
-  types("subagent", { fill: fillSubagentCard });
-  types("team-member", { fill: fillSubagentCard });
-  types("subagent-report", { make: (item) => V().makeFoldCard(item), fill: fillSubagentReport });
-  types("subagent-message", { fill: fillSubagentMessage });
   // a child's line under the header, after #forked (a sibling of #col: .forked:not([hidden]) ~ .col)
   const forked = document.getElementById("forked");
   if (forked) {

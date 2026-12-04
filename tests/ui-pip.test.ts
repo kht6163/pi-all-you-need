@@ -1,7 +1,7 @@
 // The PiP panel in the UI (Stage 3.3i, D99): lib.d/pip.js (pipRows folding PiP's state into the panel's rows, pipRefs,
 // pipUnread, pipInfo, pipSwitch, Alt+A, the shortcut / error / command entries; PiP's model, Stage 3.4o, D110:
 // pipModelLabel, pipModelOptions; PiP's context, Stage 3.4p: pipCompactCmd, pipCompactFailure, pipCompactNews), the pip.*
-// texts in every language, the userCard hook in fillUser (Stage 3.3i: its one emit), CSS. The log's rows and an answer's
+// texts in every language, the userCard hook on the log's user row (Stage 3.3i; React since 8.6e / 8.6l), CSS. The log's rows and an answer's
 // Copy (web/ui/pip-rows.tsx, React since Stage 8.4a: the session preview shares them): tests/web-peek.test.tsx.
 // The panel itself is React since Stage 8.3a (D419): tests/web-pip.test.tsx; the window's geometry:
 // tests/ui-pip-window.test.ts; tests/e2e.d/pip.ts drives the panel in Chrome.
@@ -11,7 +11,7 @@ import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -255,10 +255,11 @@ describe("the page", () => {
   });
 
 
-  test("the userCard hook: declared, emitted once at the end of fillUser with the row and its item", () => {
+  test("the userCard hook: declared, run after each draw of a user row (queued too) with the row and its item", () => {
     expect(app).toMatch(/hookRegistry\(\[[^\]]*"userCard"[^\]]*\]\)/);
-    expect(app.split('hostSlot("userCard"').length).toBe(2); // (Stage 8.6a: hostSlotDom, the hub's handlers and React's parts in one order)
-    expect(fnBody(app, "fillUser").trimEnd().endsWith('n.replaceChildren(...kids);\n  hostSlot("userCard", [n, item], n);')).toBe(true);
+    // (Stage 8.6e / 8.6l: the log's user row is React; hostSlotDom runs the hub's handlers and React's parts in one order)
+    expect(itemsSource()).toContain('useHostParts("userCard", item, () => [ref.current, item], () => ref.current);');
+    expect(app).not.toContain('hostSlot("userCard"');
   });
 
 

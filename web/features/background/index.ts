@@ -1,13 +1,13 @@
 // Background tasks (Stage 3.9v, D180; adapted from pi-pocket (MIT) 0.24.0–0.26.0; React since Stage 8.2l): the
 // commands the agent runs in the background with its `background` tool (src/background.ts). Registers: the pill under
 // the composer (#bg-pill), the panel (#bg-panel, its inside a lazy chunk) with its layer's occasions, the transcript
-// card (item "background"), a session row's mark (the sessionRow slot 23) and a folded project group's (the list's
+// card (item "background": a log row view, Stage 8.6l), a session row's mark (the sessionRow slot 23) and a folded project group's (the list's
 // MutationObserver), Settings > Extensions' limit on the background switch's card (hook extCard 13), the launcher's
 // entry (73), the streams' events (background 153, open 173, bg-output 163) and the open session's state (state 193,
 // sessionOpen 183, sessionClose 173). openBg for window.__piayn (bridge provided).
 import { createElement } from "react";
 import { api } from "../../core/api.ts";
-import { hook, mount, mountNow, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
 import { entry } from "../../core/entries.ts";
 import { legacy } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
@@ -15,14 +15,12 @@ import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { sheetIsland } from "../../core/sheet.tsx";
 import { contribute } from "../../core/slots.ts";
 import { stores } from "../../core/store.ts";
-import { BgCard, BgGroupHead, BgPill, BgRowMark, BgSheet } from "./BgParts.tsx";
+import { registerTranscriptView } from "../transcript/views.ts";
+import { BgPill, BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
 import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, L, lib, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
 
 type Lent = {
   on?: unknown;
-  itemType?: (type: string, spec: { make?: (item: any) => HTMLElement; fill: (n: HTMLElement, item: any) => void }) => void;
-  makeFoldCard?: (item: unknown) => HTMLElement;
-  fillItem?: (n: Element, item: unknown) => void;
   leaveSettings?: () => void;
   projectOfSession?: (s: unknown) => { id: string } | null;
 };
@@ -30,8 +28,7 @@ const lent = () => legacy() as Lent;
 
 sheetIsland("background", () => createElement(BgSheet));
 registerIsland("bgPill", BgPill);
-registerIsland("bgCard", BgCard);
-registerIsland("bgGroupHead", BgGroupHead);
+registerTranscriptView("background", BgRow);
 provide("openBg", openBg);
 
 // ---- the pill under the composer
@@ -46,36 +43,6 @@ if (form) {
   b.addEventListener("click", () => openBg("session"));
   form.after(b);
   mount(b, "bgPill", { host: b });
-}
-
-// ---- the transcript card: a fold card; the first card of tasks that ended together comes in a box with the group's line
-function makeBgCard(item: { group?: number; gi?: number }): HTMLElement {
-  const card = lent().makeFoldCard!(item);
-  if (!lib().bgGroupHead(item)) return card;
-  const box = document.createElement("div");
-  box.className = "bg-group";
-  const head = document.createElement("div");
-  head.className = "bg-group-head";
-  box.append(head, card);
-  mountNow(head, "bgGroupHead", { host: head, item });
-  return box;
-}
-function fillBgCard(n: HTMLElement & { open?: boolean; __item?: unknown }, item: { group?: number; gi?: number }): void {
-  if (n.classList.contains("bg-group")) { // (the box: its line, then its card; the card names the entry, as the others)
-    delete n.dataset.eid;
-    delete n.dataset.itype;
-    const head = n.firstElementChild as HTMLElement;
-    mountNow(head, "bgGroupHead", { host: head, item });
-    lent().fillItem?.(n.lastElementChild!, item);
-    return;
-  }
-  n.__item = item;
-  const badge = lib().bgBadge(item);
-  const g = item.group ?? 0, gi = item.gi ?? 0;
-  n.className = g > 1 ? `tool bg-card bg-grouped${gi ? "" : " bg-group-first"}${gi === g - 1 ? " bg-group-last" : ""}` : "tool bg-card";
-  n.dataset.status = badge.tone;
-  if (!n.dataset.user) n.open = true;
-  mountNow(n, "bgCard", { item });
 }
 
 // ---- a session row's mark, a folded project group's
@@ -172,7 +139,6 @@ function bgLimitCard(row: { id: string }, card: HTMLElement): void {
 contribute("sessionRow", { order: 23, Component: BgRowMark }); // (a row's running tasks: the list's row, Stage 8.5d)
 
 if (lent().on) {
-  lent().itemType?.("background", { make: makeBgCard, fill: fillBgCard });
   onState(193, bgFromState);
   onOpen(183, bgOpened);
   onClose(173, bgClosed);

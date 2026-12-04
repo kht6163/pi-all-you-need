@@ -22,8 +22,10 @@ export type SaState = {
   relay: { sent: number; max: number; paused?: boolean } | null;
   /** Counts the fold's changes (the fold itself is read from the storage and the screen's width). */
   fold: number;
+  /** The chat's cards' groups by their row's key (saSyncCards: a new object on each sync, so every card draws again). */
+  runs: Record<string, { run: SaRun | null; fold: boolean }>;
 };
-export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, fold: 0 }));
+export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, fold: 0, runs: {} }));
 const get = () => saStore.getState();
 /** A phone's sheet of the area. */
 export const sheetStore = createStore<SheetState>(() => sheetClosed());
@@ -102,7 +104,7 @@ export function syncSubagents(state: unknown): void {
 }
 /** A session opened or closed: none yet. */
 export function saClear(): void {
-  flushSync(() => saStore.setState({ children: [], progress: {}, relay: null }));
+  flushSync(() => saStore.setState({ children: [], progress: {}, relay: null, runs: {} }));
   saSyncArea();
   saSyncParent(null);
 }
@@ -129,7 +131,7 @@ export function saSyncParent(state: unknown): void {
   flushSync(() => saStore.setState({ parent: p }));
 }
 
-// ---- the chat's cards (items "subagent" and "team-member"): the vanilla log rows, each an island (index.ts)
+// ---- the chat's cards (items "subagent" and "team-member"): log row views (Cards.tsx SaCardRow, Stage 8.6l)
 type CardNode = HTMLElement & { __saRun?: SaRun | null };
 export type SaRun = { key: string; text: string; fold: number; open: boolean };
 /** The card's linked session, or null (kinds do not mix). */
@@ -158,16 +160,18 @@ export function saGroupCards(cards: CardNode[]): void {
     });
   }
 }
-/** Draws a card again (index.ts: its island with its group's head). */
-let drawCard: (n: CardNode) => void = () => {};
-export function setCardDrawer(f: (n: CardNode) => void): void { drawCard = f; }
-/** The chat's cards: grouped, each drawn again (its status follows the children). */
+/**
+ * The chat's cards: grouped by where they are in the log (saGroupCards on the row nodes), each drawn again before it
+ * returns (its status follows the children, also when a child changed in place; its group's head from `runs`).
+ */
 export function saSyncCards(): void {
   const col = document.getElementById("col");
   if (!col) return;
   const cards = [...col.querySelectorAll<CardNode>(".sa-card")];
   saGroupCards(cards);
-  for (const n of cards) drawCard(n);
+  const runs: SaState["runs"] = {};
+  for (const n of cards) if (n.dataset.key) runs[n.dataset.key] = { run: n.__saRun ?? null, fold: !!n.dataset.fold };
+  flushSync(() => saStore.setState({ runs }));
 }
 /** A group's fold opened or closed again. */
 export function saToggleRun(key: string): void {

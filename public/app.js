@@ -37,7 +37,7 @@ addEventListener("popstate", () => backStack.onPop());
 // - "toolCard" (n, item, body): fillTool, after it filled a (non-script) tool card: a feature adds what its tool's card
 //   shows beyond the call (memory: Approve / Edit / Reject under a remember call); it checks item.name itself
 // Stage 3.3i: a user message's own parts:
-// - "userCard" (n, item): fillUser, after it filled a user message's row: a feature adds a mark of its own (PiP: "via
+// - "userCard" (n, item): after the log's user row (web/features/transcript items.tsx, queued too) is drawn: a feature adds a mark of its own (PiP: "via
 //   PiP" over a message PiP sent); it checks the item itself
 // Stage 3.4b (D104): seams for features that add to a built-in page part (handlers come with the features):
 // - "settingsTab" (tab): selectTab, after the tab's own data load, before the URL names it; and catchUp (back to this
@@ -332,7 +332,7 @@ const COMPOSER = window.PiaynLib.pageComposer({
 });
 COMPOSER.loadMode();
 // Attachments (see public/app.d/attachments.js): per-session drafts in memory, the server's limits from /api/me.
-const { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
+const { formatBytes, uploadUrl, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
 let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, attKey = 0, uploadChain = Promise.resolve(), creating = null;
 const drafts = new Map(); // session id -> [{ key, sid, file, uploadName, display, size, status: reading|uploading|done|error, progress, name, image, code, detail, xhr }]
 const draft = () => (current && drafts.get(current)) || [];
@@ -355,7 +355,6 @@ const composerDraft = () => COMPOSER.draft();
 // bring the token back and it still expands; nothing is dropped before that, so a paste number is never reused for
 // another text meanwhile (nextPasteId). A command run or a forgotten session drops them with its draft.
 // (web/core/composer.ts keeps them: pastesOf, setPastes, keepPastes)
-const { longMessage } = window.PiaynLib;
 const pastesOf = (sid) => COMPOSER.pastesOf(sid);
 const setPastes = (sid, obj) => COMPOSER.setPastes(sid, obj);
 // a forgotten session's pastes; the open one's go with its text, which stays in the composer as the no-session draft
@@ -393,7 +392,7 @@ function loggedOut(err) { return err.message === "unauthorized" && !err.code; }
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
-const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
+const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
 const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
 
 // ---- form controls (user rule 2026-10-22: no native select, no native-looking checkbox, no plain input): a radio
@@ -1062,7 +1061,8 @@ App.on("sessionClose", () => setView(true), 170);
 
 // #log is drawn by web/features/transcript (Stage 8.6d): keyed rows, only items whose content changed are drawn again, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-// The item types below are its DOM islands until they move (makeItem / fillItem, lent to it).
+// The vanilla item type left (app.d/shell.js's "shell") and the registerItemView ones (workflow, team-message) are its
+// DOM islands until they move (makeItem / fillItem, lent to it; Stage 8.6l: these go once they are row views too).
 const { oldestEntryId, groupHides, toolOpen, thinkingShown, setFold, meterView, liveLine, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
@@ -1077,9 +1077,6 @@ function timeNode(at) {
 // (Stage 8.6a, D424) A log item type's React view (web/core/item-views.ts registerItemView): looked up before App.itemType's
 // (undefined: none, or no React bundle)
 const itemView = (type) => { const f = window.PiaynBridge.itemView; return typeof f === "function" ? f(type) : undefined; };
-// A host place's parts (web/core/host-slot.tsx hostSlotDom: the hub's handlers and React's contributions, in one order);
-// without the React bundle, the hub's handlers
-const hostSlot = (name, args, el) => { const f = window.PiaynBridge.hostSlotDom; if (typeof f === "function") f(name, args, el); else App.emit(name, ...args); };
 // A log row (reconcile's make): its React view's node, its type's make, or a plain <div> filled by its type's fill
 // (App.itemType, Stage 3.0n).
 function makeItem(item, key, parent) {
@@ -1099,56 +1096,8 @@ function makeFoldCard(item) {
   fillItem(n, item);
   return n;
 }
-/**
- * A typed template / skill command's bubble (Stage 2.5e): what was typed, then the text it became (what the model got)
- * folded under "Template /name" / "Skill name".
- */
-function commandBubble(cmd, expanded) {
-  const b = el("div", "bubble cmd-msg");
-  const d = el("details", "cmd-expanded");
-  d.append(el("summary", "", t(cmd.kind === "skill" ? "cmd.expandedSkill" : "cmd.expandedTemplate", { name: cmd.name })), el("div", "cmd-expanded-text", expanded || ""));
-  b.append(el("div", "cmd-typed", cmd.typed), d);
-  return b;
-}
-/**
- * A user message's bubble (Stage 2.5n): a long one (lib.js longMessage) shows folded to its first lines, with Show more /
- * Show less under it (adapted from pi-pocket (MIT) transcript.js Collapsible). The whole text stays in the DOM (find in
- * session, copy, ↑ read it); a refill keeps an opened one open while its text is the same (n.__unfolded). longMessage
- * only picks the candidates: a folded one that turns out to fit (a wide column: 601 characters may be 7 lines) shows
- * whole, without the fade or the button (foldFits, re-checked as its width changes).
- */
-function userBubble(n, value) {
-  const b = el("div", "bubble", value);
-  if (!longMessage(value)) return [b];
-  const open = n.__unfolded === value;
-  b.classList.add("long");
-  b.classList.toggle("folded", !open);
-  const more = el("button", "link-btn msg-more", t(open ? "chat.showLess" : "chat.showMore"));
-  more.type = "button";
-  more.setAttribute("aria-expanded", String(open));
-  if (foldWatch) foldWatch.observe(b);
-  return [b, more];
-}
-// a long bubble's size changes (put in the log, the window or the column resized): does the folded text fit after all?
-const foldWatch = typeof ResizeObserver === "function" ? new ResizeObserver((list) => { for (const x of list) foldFits(x.target); }) : null;
-/** A folded long bubble whose text fits its max-height: no fade (.fits) and no Show more. */
-function foldFits(b) {
-  if (!b.isConnected) { foldWatch.unobserve(b); return; } // left the log (refilled, another session)
-  if (!b.classList.contains("folded") || !b.clientHeight) return; // opened, or hidden (a folded group): nothing to measure
-  const fits = b.scrollHeight <= b.clientHeight + 2;
-  b.classList.toggle("fits", fits);
-  const more = b.parentElement && b.parentElement.querySelector(":scope > .msg-more");
-  if (more) more.hidden = fits;
-}
-function setUserFold(u, open) {
-  if (u.__view) { bridgeCall("userFold", u.dataset.key, open ? u.__text : null); return; } // (a stored one: React, Stage 8.6e)
-  const b = u.querySelector(":scope > .bubble.long"), more = u.querySelector(":scope > .msg-more");
-  if (!b || !more) return;
-  u.__unfolded = open ? u.__text : null;
-  b.classList.toggle("folded", !open);
-  more.textContent = t(open ? "chat.showLess" : "chat.showMore");
-  more.setAttribute("aria-expanded", String(open));
-}
+// (find opens a long message: React's user row, Stage 8.6e / 8.6l)
+function setUserFold(u, open) { bridgeCall("userFold", u.dataset.key, open ? u.__text : null); }
 function fillItem(n, item) {
   // the stored entry it shows (find in session, Stage 2.5i: a match is placed by its entryId and type)
   if (typeof item.entryId === "number" && !item.queued) { n.dataset.eid = String(item.entryId); n.dataset.itype = item.type; }
@@ -1156,46 +1105,6 @@ function fillItem(n, item) {
   const view = itemView(item.type);
   if (view) view.fill(n, item); else App.itemTypeOf(item.type).fill(n, item);
 }
-// A user message: its attachments, bubble (or the typed command), actions and time; queued: its mode and withdraw.
-function fillUser(n, item) {
-  n.className = item.queued ? "msg-user queued" : "msg-user";
-  // attachments (references only; thumbnails are fetched from the server) above the bubble; an attachment-only
-  // message has no bubble. An unchanged item keeps its node (reconcile), so its <img> is not fetched again.
-  const atts = Array.isArray(item.attachments) ? item.attachments : [];
-  const kids = [];
-  if (atts.length) kids.push(attachmentList(document, current, atts));
-  const cmd = commandOfItem(item);
-  // a scheduled message (Stage 2.5k): a quiet mark above it
-  if (item.scheduled) { const mk = el("div", "sched-mark"); mk.append(icon("clock"), el("span", "", t("sched.mark"))); kids.push(mk); }
-  if (cmd) kids.push(commandBubble(cmd, item.text));
-  else if (item.text || !atts.length) kids.push(...userBubble(n, item.text || ""));
-  const when = item.queued ? null : timeNode(item.at);
-  // a stored message (Stage 2.3f): Edit (edit and send again in a new session) and Resend (its menu: this model,
-  // another one) in a quiet row with the time; the new session forks just before this message
-  // (__text: what ↑ recalls and Edit starts from; a template / skill: what was typed, not its expansion)
-  n.__entryId = item.entryId; n.__text = cmd ? cmd.typed : item.text || "";
-  if (!item.queued && typeof item.entryId === "number") {
-    const bar = el("div", "user-actions");
-    const edit = el("button", "msg-edit"), again = el("button", "msg-resend");
-    edit.type = again.type = "button";
-    edit.title = t("resend.edit"); edit.setAttribute("aria-label", t("resend.edit"));
-    edit.append(icon("pencil"));
-    again.title = t("resend.menu"); again.setAttribute("aria-label", t("resend.menu"));
-    again.setAttribute("aria-haspopup", "menu"); again.setAttribute("aria-expanded", "false");
-    again.append(icon("rotate-ccw"), el("span", "", t("resend.action")));
-    bar.append(edit, again);
-    if (when) bar.append(when);
-    kids.push(bar);
-  } else if (when) kids.push(when);
-  // queued, not yet placed (Stage 8.6g: web/features/queue): its mode, its actions' "…" and an x that withdraws it
-  if (item.queued) { const q = bridgeCall("queuedPart", n, item); if (q) kids.push(q); }
-  // a refill (the next state: its mode moved) keeps the focus on the same control (once the new children are in)
-  const a = document.activeElement, keep = a && n.contains(a) && a.dataset && a.dataset.qkey;
-  if (keep) queueMicrotask(() => { const b = n.querySelector(`[data-qkey="${keep}"]`); if (b) b.focus(); });
-  n.replaceChildren(...kids);
-  hostSlot("userCard", [n, item], n);
-}
-App.itemType("user", { fill: fillUser });
 
 // An answer's Markdown (with its math and diagrams): web/features/rich (Stage 8.6k)
 
@@ -1223,8 +1132,6 @@ $("log").addEventListener("click", async (e) => {
   if (e.target.closest("[data-path]")) return; // a file path (Stage 2.4a): web/features/rich paths.ts opens the viewer
   const fk = e.target.closest(".ans-fork");
   if (fk) { bridgeCall("forkOpen", fk, fk.closest(".msg-assistant").__entryId); return; } // (web/features/fork, Stage 8.6i)
-  const mo = e.target.closest(".msg-more");
-  if (mo) { const u = mo.closest(".msg-user"); setUserFold(u, mo.getAttribute("aria-expanded") !== "true"); return; }
   const ed = e.target.closest(".msg-edit");
   if (ed) { const u = ed.closest(".msg-user"); bridgeCall("editResend", current, u.__entryId, u.__text); return; }
   const rs = e.target.closest(".msg-resend, .note-retry");

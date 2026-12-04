@@ -1,6 +1,6 @@
 // Background tasks' parts in the first chunk (Stage 3.9v, D180; React since Stage 8.2l): the panel's frame (#bg-panel,
 // D418; its inside the lazy BgBody), the pill under the composer (#bg-pill, its host made by index.ts), and the
-// transcript card's inside (item "background": the vanilla log row is a fold card; its summary and body are this
+// transcript card (item "background": a log row view since Stage 8.6l, was a vanilla fold card with this inside as an
 // island) with the group's title line (Stage 4.3a, 4.6f, D217).
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { legacy } from "../../core/globals.ts";
@@ -8,6 +8,9 @@ import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
+import { cardChoice } from "../transcript/folds.ts";
+import type { RowView } from "../transcript/rows.tsx";
 import { bg, closeBg, L, lib, openBg, panel, pillCount } from "./store.ts";
 
 const Body = lazy(() => import("./BgBody.tsx"));
@@ -79,18 +82,52 @@ export function BgCard({ item }: { item: CardItem }) {
 }
 
 /** The group's title line: "3 background tasks ended" and, when some did not exit with code 0, a badge with how many. */
-export function BgGroupHead({ host, item }: { host: HTMLElement; item: CardItem }) {
+function BgGroupHead({ h }: { h: { count: number; failed: number } }) {
   const t = useT();
-  const h = lib().bgGroupHead(item);
-  useLayoutEffect(() => { host.hidden = !h; }, [host, h]);
-  if (!h) return null;
   return (
-    <>
+    <div className="bg-group-head">
       <Icon name="terminal" cls="ti" /><span className="bg-group-title">{t("bg.groupHead", { count: h.count })}</span>
       {h.failed ? <span className="badge badge-danger">{t("bg.groupFailed", { count: h.failed })}</span> : null}
-    </>
+    </div>
   );
 }
+
+/** The card: a fold card like "!cmd"'s, open unless the reader folded it (kept by its row's key). */
+function BgFold({ item, rowKey, row }: { item: CardItem; rowKey: string; row?: (n: HTMLElement | null) => void }) {
+  useFolds();
+  const choice = cardChoice(rowKey);
+  const open = choice ?? true;
+  const toggle = useFold(rowKey, open);
+  const badge = lib().bgBadge(item);
+  const g = item.group ?? 0, gi = item.gi ?? 0;
+  const cls = g > 1 ? `tool bg-card bg-grouped${gi ? "" : " bg-group-first"}${gi === g - 1 ? " bg-group-last" : ""}` : "tool bg-card";
+  const ref = useRef<HTMLDetailsElement & { __item?: unknown }>(null);
+  const cb = useRef<((n: HTMLDetailsElement | null) => void) | null>(null);
+  cb.current ??= (n) => { ref.current = n; row?.(n); };
+  useLayoutEffect(() => { if (ref.current) ref.current.__item = item; });
+  return (
+    <details ref={cb.current} className={cls} data-status={badge.tone} open={open} onToggle={toggle}
+      data-user={choice === undefined ? undefined : "1"} data-key={row ? rowKey : undefined} {...eidOf(item)}>
+      <BgCard item={item} />
+    </details>
+  );
+}
+
+/**
+ * The log row of item "background" (Stage 8.6l): its card; the first card of tasks that ended together comes in a box
+ * with the group's line (the box is the row, the card in it names the entry).
+ */
+export const BgRow: RowView = ({ item, rowKey, rowRef }) => {
+  const h = lib().bgGroupHead(item);
+  const [, cb] = useRow<HTMLElement>(rowRef, {});
+  if (!h) return <BgFold item={item} rowKey={rowKey} row={cb} />;
+  return (
+    <div ref={cb} className="bg-group" data-key={rowKey}>
+      <BgGroupHead h={h} />
+      <BgFold item={item} rowKey={rowKey} />
+    </div>
+  );
+};
 
 /** A session row's running tasks (the list row's sessionRow slot, 23: its hook number until Stage 8.5d). */
 export function BgRowMark({ args }: { args: unknown[] }) {

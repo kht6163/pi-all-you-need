@@ -17,6 +17,7 @@ g.PiaynBridge = {
   legacy: {
     notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
     setBusyMode: (m: string) => rec.modes.push(m), putInComposer: (sid: string, o: unknown) => rec.put.push([sid, o]),
+    handlers: () => [],
   },
 };
 const { setApi } = await import("../web/core/api.ts");
@@ -25,6 +26,8 @@ const B = await import("../web/core/bridge.ts");
 await import("../web/features/queue/index.ts");
 const { QueueBar } = await import("../web/features/queue/QueueBar.tsx");
 const Q = await import("../web/features/queue/store.ts");
+const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
+const { itemView } = await import("../web/features/transcript/items.tsx");
 
 const calls: [string, string, any][] = [];
 let answer: (path: string) => unknown = () => ({});
@@ -119,21 +122,35 @@ describe("the held group", () => {
   });
 });
 
-describe("a queued message's part (bridgeCall queuedPart)", () => {
-  /** A queued bubble as fillUser makes it: the bubble, then the part. */
+// (Stage 8.6l) the log's queued user row (web/features/transcript items.tsx UserView) draws the part after its bubble
+describe("a queued message's row and part", () => {
+  const island = { make: () => document.createElement("div"), fill: () => {} };
+  /** A queued user row as the log draws it: its bubble, then the part; again(item): the next state's. */
   function bubble(item: Record<string, unknown>) {
-    const n = document.createElement("div");
-    n.className = "msg-user queued";
-    const bub = document.createElement("div");
-    bub.className = "bubble";
-    bub.textContent = String(item.text ?? "");
-    let part!: HTMLElement;
-    act(() => { part = (B as any).install().provided.queuedPart(n, item); });
-    n.append(bub, part);
-    document.body.append(n);
+    const col = document.createElement("div");
+    document.body.append(col);
+    const rows = (it: Record<string, unknown>) => [{ key: `q:${it.id ?? "x"}`, item: { type: "user", ...it }, sig: JSON.stringify(it) }];
+    const r = render(<KeyedRows container={col} rows={rows(item)} island={island} views={itemView} />, { container: document.createElement("div") });
+    const n = col.firstElementChild as HTMLElement;
+    const bub = n.querySelector<HTMLElement>(":scope > .bubble")!;
     const q = (sel: string) => n.querySelector<HTMLElement>(sel);
-    return { n, bub, q, act: (k: string) => q(`.q-act[data-qkey="${k}"]`)! };
+    return { n, bub, q, act: (k: string) => q(`.q-act[data-qkey="${k}"]`)!, again: (it: Record<string, unknown>) => act(() => { r.rerender(<KeyedRows container={col} rows={rows(it)} island={island} views={itemView} />); }) };
   }
+  test("the row: msg-user queued, its bubble, no time, Edit / Resend or entry marks; the part after the bubble; __text for ↑", () => {
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    const a = bubble({ id: "q1", mode: "followUp", queued: true, text: "m1", entryId: 4, at: 1 });
+    expect([a.n.className, a.n.dataset.key, a.n.dataset.eid, a.bub.textContent, a.q("time"), a.q(".user-actions"), (a.n as any).__text]).toEqual(["msg-user queued", "q:q1", undefined, "m1", null, null, "m1"]);
+    expect([...a.n.children].map((c) => c.className)).toEqual(["bubble", "q-meta"]);
+  });
+  test("a new state (its mode moved) keeps the same nodes: the focused control keeps the focus", async () => {
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    const a = bubble({ id: "q1", mode: "followUp", queued: true, text: "m1" });
+    await act(() => { fireEvent.click(a.q(".q-more")!); });
+    const mv = a.act("move");
+    mv.focus();
+    a.again({ id: "q1", mode: "steer", queued: true, text: "m1" });
+    expect([a.act("move") === mv, document.activeElement === mv, mv.textContent, a.q(".q-meta span")!.textContent]).toEqual([true, true, T("queue.toFollowUp"), T("queue.metaSteer")]);
+  });
   test("its mode; a movable one's … opens the row (one at a time), Esc closes it back to its …, a tap on the bubble too; × withdraws", async () => {
     act(() => { stores().session.setState({ sid: "s1" }); });
     const a = bubble({ id: "q1", mode: "followUp", queued: true, text: "m1" }), b = bubble({ id: "q2", mode: "steer", queued: true, text: "m2" });

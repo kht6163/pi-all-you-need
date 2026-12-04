@@ -1,5 +1,5 @@
 // Background tasks (Stage 3.9v, D180; React since Stage 8.2l): web/features/background in happy-dom with a fake api and
-// a fake vanilla page (its hub, SSE and item type registries, back stack, fold card). Replaces tests/ui-background.test.ts's
+// a fake vanilla page (its hub and SSE registries, back stack); the transcript card is a log row view (Stage 8.6l). Replaces tests/ui-background.test.ts's
 // "app.d/background.js" registrations and text-only checks and tests/ui-stale-answers.test.ts's "background counts"
 // (new Function runs of the fragment). Chrome: tests/e2e.d/background.ts. Run: bun test tests/web-background.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
@@ -24,7 +24,6 @@ const page = {
   sse: [] as [string, string, number][],
   sseFns: new Map<string, (ev: { data: unknown }) => void>(),
   overlays: [] as [string, Record<string, number>][],
-  types: new Map<string, any>(),
   layers: [] as [string, () => void][],
   log: [] as unknown[][],
   current: "5",
@@ -36,7 +35,6 @@ g.PiaynBridge = {
     on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.fns.set(name, fn); },
     onSse: (event: string, fn: any, o: { stream: string; order: number }) => { page.sse.push([event, o.stream, o.order]); page.sseFns.set(event, fn); },
     overlay: (name: string, o: { closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn]),
-    itemType: (type: string, spec: any) => page.types.set(type, spec),
     backStack: { open: (k: string, c: () => void) => { page.layers.push([k, c]); }, close: async (k: string) => { page.layers = page.layers.filter(([x]) => x !== k); }, has: () => false },
     sheetOpener: () => null, focusBack: () => true, syncInert: () => {},
     currentSession: () => page.current,
@@ -45,8 +43,7 @@ g.PiaynBridge = {
     knownSessions: () => [{ id: "5", title: "five" }, { id: "6", title: "six" }],
     copyText: async (s: string) => { page.copied.push(s); return true; },
     leaveSettings: () => page.log.push(["leaveSettings"]),
-    makeFoldCard: (item: unknown) => { const n = document.createElement("details"); page.types.get("background").fill(n, item); return n; },
-    fillItem: (n: HTMLElement, item: unknown) => page.types.get("background").fill(n, item),
+    handlers: () => [],
     notice: (m: () => string) => page.log.push(["notice", m()]),
   },
 };
@@ -56,6 +53,9 @@ const S = await import("../web/features/background/store.ts");
 const B = await import("../web/core/bridge.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
+const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
+const { transcriptView } = await import("../web/features/transcript/views.ts");
+const { createElement } = await import("react");
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -75,8 +75,8 @@ const close = () => act(() => S.closeBg(false));
 const task = (id: string, more: Record<string, unknown> = {}) => ({ id, sessionId: "5", command: `cmd ${id}`, status: "running", startedAt: Date.now() - 5000, pid: 42, ...more });
 
 describe("background tasks (React)", () => {
-  test("registered: the item type, hooks (state 193, sessionOpen 183, sessionClose 173, extCard 13, launcher 73), the row mark in the sessionRow slot (23), the streams' events, the overlay; openBg by name", () => {
-    expect(page.types.has("background")).toBe(true);
+  test("registered: the row view, hooks (state 193, sessionOpen 183, sessionClose 173, extCard 13, launcher 73), the row mark in the sessionRow slot (23), the streams' events, the overlay; openBg by name", () => {
+    expect(!!transcriptView("background")).toBe(true);
     expect(page.hooks).toEqual([["state", 193], ["sessionOpen", 183], ["sessionClose", 173], ["extCard", 13], ["launcher", 73]]);
     expect(page.sse).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
     expect(page.overlays).toEqual([["background", { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 }]]);
@@ -178,11 +178,16 @@ describe("background tasks (React)", () => {
     close();
   });
 
-  test("the transcript card: a fold card filled at once (how it ended, how long, the output as text, Output and Copy); tasks that ended together: a box with the title line", async () => {
-    const spec = page.types.get("background");
-    const one = spec.make({ command: "make <b>", status: "exited", exitCode: 2, ms: 1500, output: "<i>end</i>", task: "t1", at: Date.now() });
-    document.body.append(one);
-    expect([one.tagName, one.className, one.dataset.status, (one as HTMLDetailsElement).open]).toEqual(["DETAILS", "tool bg-card", "error", true]);
+  test("the transcript card (a row view): a fold card, open (how it ended, how long, the output as text, Output and Copy), folded by hand kept by key; tasks that ended together: a box with the title line, the card names the entry", async () => {
+    const col = document.createElement("div");
+    document.body.append(col);
+    const island = { make: () => document.createElement("div"), fill: () => {} };
+    const rows = (list: [string, any][]) => list.map(([key, item]) => ({ key, item: { type: "background", ...item }, sig: JSON.stringify(item) }));
+    const draw = (list: [string, any][]) => createElement(KeyedRows, { container: col, rows: rows(list), island, views: (it: any) => transcriptView(it.type) });
+    const first: [string, any][] = [["b1", { command: "make <b>", status: "exited", exitCode: 2, ms: 1500, output: "<i>end</i>", task: "t1", at: Date.now(), entryId: 7 }]];
+    const r = W.render(draw(first), { container: document.createElement("div") });
+    const one = col.firstElementChild as HTMLDetailsElement & { __item?: any };
+    expect([one.tagName, one.className, one.dataset.status, one.open, one.dataset.key, one.dataset.eid, one.dataset.itype, one.__item.task]).toEqual(["DETAILS", "tool bg-card", "error", true, "b1", "7", "background", "t1"]);
     expect([one.querySelector("summary .target")!.textContent, one.querySelector(".badge")!.className, one.querySelector(".term")!.textContent, one.querySelector("b, i")]).toEqual(["make <b>", "badge badge-danger", "<i>end</i>", null]);
     expect(one.querySelector("time.msg-time")).not.toBeNull();
     await act(async () => { (one.querySelector(".bg-card-copy") as HTMLElement).click(); });
@@ -191,12 +196,17 @@ describe("background tasks (React)", () => {
     await act(async () => { (one.querySelector(".bg-card-open") as HTMLElement).click(); });
     expect([S.panel.getState().open, S.panel.getState().selected]).toEqual([true, "t1"]);
     close();
-    const box = spec.make({ command: "a", status: "exited", exitCode: 0, group: 2, gi: 0, groupFailed: 1, output: "a" });
-    document.body.append(box);
-    expect([box.className, box.firstElementChild!.className, box.querySelector(".bg-group-title")!.textContent, box.querySelector(".bg-group-head .badge")!.textContent, box.lastElementChild!.className])
-      .toEqual(["bg-group", "bg-group-head", tt("bg.groupHead", { count: 2 }), tt("bg.groupFailed", { count: 1 }), "tool bg-card bg-grouped bg-group-first"]);
-    one.remove();
-    box.remove();
+    // folded by hand: kept through a new state (its row's key)
+    act(() => { stores().session.setState({ sid: "5" }); one.open = false; one.dispatchEvent(new Event("toggle")); });
+    act(() => { r.rerender(draw([["b1", { ...first[0]![1], ms: 1600 }]])); });
+    expect([col.firstElementChild === one, one.open, one.dataset.user]).toEqual([true, false, "1"]);
+    act(() => { r.rerender(draw([...first, ["b2", { command: "a", status: "exited", exitCode: 0, group: 2, gi: 0, groupFailed: 1, output: "a", entryId: 8 }], ["b3", { command: "b", status: "exited", exitCode: 1, group: 2, gi: 1, output: "b" }]])); });
+    const box = col.children[1] as HTMLElement, card = box.lastElementChild as HTMLElement;
+    expect([box.className, box.dataset.key, box.dataset.eid, box.firstElementChild!.className, box.querySelector(".bg-group-title")!.textContent, box.querySelector(".bg-group-head .badge")!.textContent, card.className, card.dataset.eid])
+      .toEqual(["bg-group", "b2", undefined, "bg-group-head", tt("bg.groupHead", { count: 2 }), tt("bg.groupFailed", { count: 1 }), "tool bg-card bg-grouped bg-group-first", "8"]);
+    expect([col.children[2]!.className, (col.children[2] as HTMLElement).dataset.key]).toEqual(["tool bg-card bg-grouped bg-group-last", "b3"]);
+    r.unmount();
+    col.remove();
   });
 
   test("Settings > Extensions: the background card's limit (extCard), a step saves and the card is drawn again; another switch's card: nothing", async () => {

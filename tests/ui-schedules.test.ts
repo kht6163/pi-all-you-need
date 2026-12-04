@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { readFileSync } from "node:fs";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, itemsSource, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -81,7 +81,7 @@ describe("scheduled messages in the page", () => {
 
   test("what stays in the vanilla page (Stage 8.2k: the chip's inside, the sheet and its ways in are React's, tests/web-schedules.test.tsx): the chip's button, the bubble's mark, the server's clock from the lists, the CSS", () => {
     expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden></button>');
-    expect(fnBody(app, "fillUser")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
+    expect(itemsSource()).toContain('{item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}'); // (the log's user row: React, Stage 8.6e / 8.6l)
     expect(fnBody(app, "refreshSessions")).toContain('bridgeCall("noteServerClock", listed && listed.now);');
     expect(fnBody(app, "onActivity")).toContain('bridgeCall("noteServerClock", ev && ev.now);');
     const own = readFileSync(join(ROOT, "public/css.d/schedules.css"), "utf8");

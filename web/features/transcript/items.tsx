@@ -3,8 +3,8 @@
 // data-eid / data-itype for the stored entry it shows: find places a match by them) with the same classes, ARIA and
 // texts as before, and keeps the node's expandos the vanilla page reads (__entryId, __text, __item: find, the context
 // panel, Edit / Resend / Fork, drafts' ↑). What lib builds as DOM (an answer's markdown, a diff, a code block, a message's
-// attachments, a tool's images) is a DOM island in its element. A queued user message stays the vanilla one (its queue
-// actions are the queue's, wave 8.6 T2). The parts features add (toolCard, userCard) run after each draw of the card
+// attachments, a tool's images) is a DOM island in its element. A queued user message is this view too (Stage 8.6l: its
+// mode and actions are the queue's part, web/features/queue Queued.tsx). The parts features add (toolCard, userCard) run after each draw of the card
 // (hostSlotDom: the hub's handlers and React's contribute() parts, in one order).
 import { memo, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
@@ -15,6 +15,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldActivity, foldStore, groupChoice, isWhole, setCardChoice, setGroupChoice, setUnfolded, setWhole, unfoldedText } from "./folds.ts";
 import { fillMarkdown } from "../rich/markdown.ts";
+import { QueuedPart } from "../queue/Queued.tsx";
 import { moreView } from "./more.tsx";
 import type { RowView } from "./rows.tsx";
 
@@ -27,12 +28,12 @@ type Expando = HTMLElement & Record<string, unknown>;
 
 const useSid = () => useStore(stores().session, (s) => s.sid);
 /** Re-render on a hand's fold change or Keep activity folded. */
-const useFolds = () => useStore(foldStore, (s) => s.rev);
+export const useFolds = () => useStore(foldStore, (s) => s.rev);
 /** The stored entry a row shows (not a queued one). */
-const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "number" && !item.queued ? { "data-eid": String(item.entryId), "data-itype": item.type } : {});
+export const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "number" && !item.queued ? { "data-eid": String(item.entryId), "data-itype": item.type } : {});
 
 /** The row's ref: the list's, and the expandos set on the node after each render. */
-function useRow<E extends HTMLElement>(rowRef: ViewProps["rowRef"], expandos: Record<string, unknown>) {
+export function useRow<E extends HTMLElement>(rowRef: ViewProps["rowRef"], expandos: Record<string, unknown>) {
   const ref = useRef<E | null>(null);
   const cb = useRef<((n: E | null) => void) | null>(null);
   cb.current ??= (n) => { ref.current = n; rowRef(n); };
@@ -71,7 +72,7 @@ function useHostParts(name: string, item: unknown, args: () => [HTMLElement | nu
 }
 
 /** A details element whose open state is `open` unless changed outside React (a hand, find): then it is kept by key. */
-function useFold(rowKey: string, open: boolean) {
+export function useFold(rowKey: string, open: boolean) {
   const shown = useRef(open);
   shown.current = open;
   return (e: SyntheticEvent<HTMLDetailsElement>) => {
@@ -127,10 +128,10 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
   useLocale();
   const atts: unknown[] = Array.isArray(item.attachments) ? item.attachments : [];
   const cmd = L().commandOfItem(item);
-  const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: cmd ? cmd.typed : item.text || "", __qitem: null });
+  const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: cmd ? cmd.typed : item.text || "" });
   useHostParts("userCard", item, () => [ref.current, item], () => ref.current);
-  const stored = typeof item.entryId === "number";
-  return <div ref={cb} className="msg-user" data-key={rowKey} {...eidOf(item)}>
+  const queued = !!item.queued, stored = !queued && typeof item.entryId === "number";
+  return <div ref={cb} className={queued ? "msg-user queued" : "msg-user"} data-key={rowKey} {...eidOf(item)}>
     {atts.length ? <Attachments sid={sid} atts={atts} /> : null}
     {item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}
     {cmd
@@ -142,7 +143,9 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
         <button type="button" className="msg-resend" title={t("resend.menu")} aria-label={t("resend.menu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.action")}</span></button>
         <MsgTime at={item.at} />
       </div>
-      : <MsgTime at={item.at} />}
+      : queued ? null : <MsgTime at={item.at} />}
+    {/* queued, not yet placed: its mode, its actions' "…" and an x that withdraws it */}
+    {queued ? <QueuedPart row={ref} item={item} /> : null}
   </div>;
 };
 
@@ -397,10 +400,10 @@ const GroupView: RowView = ({ item, rowKey, rowRef }) => {
 };
 const MemoMember = memo(Member, (a, b) => a.sig === b.sig && a.rowKey === b.rowKey);
 
-/** The row views of the basic types (a queued user message: none, the vanilla one). */
+/** The row views of the basic types. */
 export function itemView(item: any): RowView | undefined {
   switch (item?.type) {
-    case "user": return item.queued ? undefined : UserView;
+    case "user": return UserView;
     case "note": return NoteView;
     case "assistant": return AnswerView;
     case "thinking": return ThinkingView;

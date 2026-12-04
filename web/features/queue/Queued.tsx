@@ -3,9 +3,10 @@
 // row under it (or a tap on its bubble, not a text selection), and × (cancel sending it). The row: Edit (4.1g, D195),
 // Steer now / Move to queue, Interrupt (asks once more within 4 s). In flight its buttons are aria-disabled, not
 // disabled (the focus stays). Esc in the row closes it, the focus back on its "…" (before the composer's Esc-Esc stop,
-// which skips a handled Esc). No overlay: the row is part of the bubble. fillUser puts this part where it was (a host
-// it gets from bridgeCall("queuedPart")); a refill keeps the focus on the same control by its data-qkey (fillUser).
-import { useEffect, useRef, useState, type ReactNode } from "react";
+// which skips a handled Esc). No overlay: the row is part of the bubble. The log's user row draws it (web/features/
+// transcript items.tsx UserView, Stage 8.6l: was app.js fillUser + bridgeCall("queuedPart")) after the bubble; a new
+// state keeps the same nodes, so a focused control keeps the focus.
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
@@ -39,7 +40,8 @@ function Row({ item, onEsc }: { item: QueuedItem & { id: string }; onEsc: () => 
   );
 }
 
-export function QueuedPart({ n, item }: { n: HTMLElement; item: QueuedItem }): ReactNode {
+/** `row`: the message's row (a tap on its own bubble opens the row of actions). */
+export function QueuedPart({ row, item }: { row: RefObject<HTMLElement | null>; item: QueuedItem }): ReactNode {
   const t = useT();
   const can = movable(item);
   const open = useStore(queueUi, (s) => can && s.open === item.id);
@@ -47,7 +49,8 @@ export function QueuedPart({ n, item }: { n: HTMLElement; item: QueuedItem }): R
   const more = useRef<HTMLButtonElement>(null);
   // a tap on its bubble opens its row too (not a text selection)
   useEffect(() => {
-    if (!can) return;
+    const n = row.current;
+    if (!can || !n) return;
     const tap = (e: MouseEvent) => {
       const b = (e.target as Element | null)?.closest?.(".bubble");
       if (!b || b.parentElement !== n || String(getSelection() || "")) return;
@@ -55,7 +58,7 @@ export function QueuedPart({ n, item }: { n: HTMLElement; item: QueuedItem }): R
     };
     n.addEventListener("click", tap);
     return () => n.removeEventListener("click", tap);
-  }, [n, can, item.id]);
+  }, [row, can, item.id]);
   const meta = t(item.mode === "steer" ? "queue.metaSteer" : item.mode === "followUp" ? "queue.metaFollowUp" : "queue.metaOther");
   return (
     <>

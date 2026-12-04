@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { COMMAND_LINE, appSource, between, commandRegs, commandRunner, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { COMMAND_LINE, appSource, between, commandRegs, commandRunner, cssSource, fnBody, hookFns, htmlSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -178,11 +178,11 @@ describe("slash command wiring (source checks)", () => {
     // a list that arrives redraws the popup also when nothing matched before it ("/rev" before the templates came)
     expect(app).toContain("if (now && now.key === src.key && commandQuery(text.value) !== null) updateCommands();");
     // ↑ and Edit start from what was typed, not the expansion
-    expect(app).toContain('n.__text = cmd ? cmd.typed : item.text || "";');
+    expect(itemsSource()).toContain('__text: cmd ? cmd.typed : item.text || ""'); // (the log's user row, React since Stage 8.6e / 8.6l)
     expect(app).toContain('sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || ""),');
     expect(app).toContain('bridgeCall("editResend", current, u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
     expect(app).toContain("if (e.key === \"Enter\" && !e.shiftKey && !commandTyped(text.value, c))");
-    expect(app).toContain("if (cmd) kids.push(commandBubble(cmd, item.text));");
+    expect(itemsSource()).toContain('? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded">');
     expect(css).toContain(".cmd-expanded-text{");
     // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
     const submit = comp.slice(comp.indexOf("async submit() {"));
