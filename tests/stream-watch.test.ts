@@ -3,16 +3,16 @@
 // at once as it opens and every period after (before: a ": ping" comment every 15 s, which the page never saw), and
 // lib.d/stream-watch.js streamWatcher watches each stream the page opens: nothing at all within 10 s, nothing for 2.5
 // periods, or back from the background with 1.5 periods missed: its owner makes it again (the open session's with its
-// ?have= cursor, app.d/stream-watch.js; the list's feed; the aux streams, lib.d/aux-streams.js: tests/ui-aux-streams.test.ts).
-// Here: the server's pings, the watcher on a fake clock and source, and app.d/stream-watch.js on stand-ins (its own code
-// as served). The browser side (a server stopped with SIGSTOP): tests/e2e.d/stream-watch.ts. Run:
+// ?have= cursor and the list's feed: the SSE hub, web/core/sse.ts since Stage 8.5c, tests/web-sse.test.ts; the aux
+// streams, lib.d/aux-streams.js: tests/ui-aux-streams.test.ts). Here: the server's pings and the watcher on a fake clock
+// and source. The browser side (a server stopped with SIGSTOP): tests/e2e.d/stream-watch.ts. Run:
 //   bun test tests/stream-watch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseEvents } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, fnBody, hookFns, loadLib, publicSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 
 cleanEnv();
 const lib = loadLib();
@@ -196,104 +196,5 @@ describe("lib.d/stream-watch.js streamWatcher", () => {
     next();
     c.tick(400_000);
     expect(at.map((x, i) => x - (at[i - 1] ?? 0))).toEqual([10_000, 20_000, 30_000, 40_000, 50_000, 60_000, 60_000, 60_000]);
-  });
-});
-
-describe("app.d/stream-watch.js: the open session's stream and the list's feed", () => {
-  /** The fragment on stand-ins: its own code as served; openStream and syncListFeed record and make a source. */
-  function harness() {
-    const c = clock();
-    const listeners: [string, () => void][] = [];
-    const hooks: Record<string, ((...a: any[]) => void)[]> = {};
-    const env: any = {
-      document: { hidden: false, addEventListener: (type: string, f: () => void) => listeners.push([type, f]) },
-      addEventListener: (type: string, f: () => void) => listeners.push([`window:${type}`, f]),
-      App: { on: (name: string, fn: (...a: unknown[]) => void) => { (hooks[name] ??= []).push(fn); }, streamWatch: c.w.watch },
-      $: (id: string) => (id === "app" ? { hidden: env.appHidden } : null), appHidden: false,
-      opened: [] as string[], feeds: 0,
-    };
-    const make = new Function("env", `"use strict";
-      let current = null, events = null, listEvents = null;
-      const { document, App, $, addEventListener } = env;
-      const mk = (what) => { const s = env.source(); s.what = what; return s; };
-      const openStream = (id) => { env.opened.push(id); events = mk("session:" + id); for (const f of env.hooks.streamOpen ?? []) f(events, "session"); };
-      const syncListFeed = () => { env.feeds++; if (events) return; listEvents = mk("list"); for (const f of env.hooks.streamOpen ?? []) f(listEvents, "list"); };
-      ${publicSource("app.d/stream-watch.js")}
-      return { open(id) { current = id; openStream(id); }, feed() { syncListFeed(); }, set(c, e, l) { current = c; events = e; listEvents = l; }, get: () => ({ current, events, listEvents }) };`);
-    env.source = source;
-    env.hooks = hooks;
-    const app = make(env);
-    const vis = (hidden: boolean) => { env.document.hidden = hidden; for (const [t, f] of listeners) if (t === "visibilitychange") f(); };
-    const online = () => { for (const [t, f] of listeners) if (t === "window:online") f(); };
-    return { c, env, app, vis, online };
-  }
-
-  test("the session's stream gone quiet: closed, and the same session's stream opens again; the next one is watched too", () => {
-    const h = harness();
-    h.app.open("7");
-    const first = h.app.get().events;
-    first.fire("ping", ping(1000));
-    h.c.tick(2000);
-    first.fire("message"); // (a state, heard)
-    h.c.tick(2000);
-    expect(h.env.opened).toEqual(["7"]);
-    h.c.tick(1000);
-    expect([h.env.opened, first.readyState, h.app.get().events === first]).toEqual([["7", "7"], 2, false]);
-    h.c.tick(3000); // (the new one heard nothing yet, the period 1 s known: quiet again)
-    expect(h.env.opened).toEqual(["7", "7", "7"]);
-  });
-
-  test("the list's feed gone quiet: closed and opened again (syncListFeed)", () => {
-    const h = harness();
-    h.app.feed();
-    const feed = h.app.get().listEvents;
-    feed.fire("ping", ping(1000));
-    h.c.tick(3000);
-    expect([h.env.feeds, feed.readyState, h.app.get().listEvents === feed]).toEqual([2, 2, false]);
-  });
-
-  test("back from the background with 1.5 periods missed: made again at once", () => {
-    const h = harness();
-    h.app.open("7");
-    h.app.get().events.fire("ping", ping(10_000));
-    h.c.env.now = () => 12_000;
-    h.vis(true);
-    h.vis(false);
-    expect(h.env.opened).toEqual(["7"]);
-    h.c.env.now = () => 16_000;
-    h.vis(false);
-    expect(h.env.opened).toEqual(["7", "7"]);
-    // back online (the network came back): the same look
-    h.app.get().events.fire("ping", ping(10_000));
-    h.c.env.now = () => 32_000;
-    h.online();
-    expect(h.env.opened).toEqual(["7", "7", "7"]);
-  });
-
-  test("a stream no longer the page's (another session, logged out, closed by its owner) is left alone", () => {
-    for (const meanwhile of ["replaced", "login", "closed", "none"]) {
-      const h = harness();
-      h.app.open("7");
-      const s = h.app.get().events;
-      s.fire("ping", ping(1000));
-      if (meanwhile === "replaced") h.app.set("8", source(), null);
-      if (meanwhile === "login") h.env.appHidden = true;
-      if (meanwhile === "closed") s.close();
-      if (meanwhile === "none") h.app.set(null, s, null);
-      h.c.tick(5000);
-      expect([meanwhile, h.env.opened]).toEqual([meanwhile, ["7"]]);
-    }
-  });
-
-  test("registrations: the new hook streamOpen (openStream and syncListFeed emit it with their source), 14; the page's one watcher, shared with the aux streams", () => {
-    const app = appSource();
-    expect(hookFns(app, "streamOpen")).toEqual(["streamWatchOpen"]);
-    expect(app).toContain('App.on("streamOpen", streamWatchOpen, 14);');
-    // last, the stream's own handlers set (a throwing handler leaves none of them out)
-    expect(fnBody(app, "openStream").trimEnd()).toMatch(/\n {2}App\.emit\("streamOpen", events, "session"\);[^\n]*$/);
-    expect(fnBody(app, "syncListFeed").trimEnd()).toMatch(/\n {2}App\.emit\("streamOpen", listEvents, "list"\);[^\n]*$/);
-    expect(app).toContain("App.streamWatch = window.PiaynLib.streamWatcher(");
-    expect(app).toMatch(/auxStreamRegistry\(\{[\s\S]{0,400}watch: App\.streamWatch,/);
-    expect(publicSource("app.d/stream-watch.js")).not.toContain("openSession(");
   });
 });

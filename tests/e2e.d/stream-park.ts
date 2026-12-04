@@ -1,4 +1,5 @@
-// Stage 5.7f2 (D304; review R8 P11): the open session's stream rests while the tab is hidden (public/app.d/stream-park.js).
+// Stage 5.7f2 (D304; review R8 P11): the open session's stream rests while the tab is hidden (the SSE hub, web/core/sse.ts;
+// public/app.d/stream-park.js until Stage 8.5c).
 // The step makes the page hidden (document.hidden defined on the document, a visibilitychange sent) and ends the minute
 // itself (streamPark()): the session's stream is closed and the list's feed open. A message sent meanwhile by another
 // client (a POST from the test process) is answered with nothing drawn here. Shown again, the same session's stream opens

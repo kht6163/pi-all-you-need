@@ -2,7 +2,7 @@
 // (EventSource, timers, visibility, the GET /state probe): declaring kinds, opening (idempotent, the cap), routing (a
 // stream's states only to its kind's `state`; the main streams' broadcasts not listened to), the lifecycle (gone,
 // logout, a retrying error, a hard failure probed and backed off, parked while hidden, woken), closing; then app.js's
-// one block that makes the registry (and touches nothing of the main view). Browser-less; tests/e2e.d/aux-streams.ts
+// lines to the SSE hub's registry (Stage 8.5c, web/core/sse.ts; they touch nothing of the main view). Browser-less; tests/e2e.d/aux-streams.ts
 // streams a second session in Chrome.
 import { describe, expect, spyOn, test } from "bun:test";
 import { appSource, loadLib, overlayNames, overlayRegs } from "./helpers/source.ts";
@@ -435,25 +435,25 @@ describe("auxStreamRegistry: a stream gone quiet (Stage 6.0f)", () => {
   });
 });
 
-describe("app.js: the registry's one block", () => {
+describe("app.js: the hub's aux streams (Stage 8.5c: web/core/sse.ts makes the registry)", () => {
   const code = (s: string) => s.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).map((l) => l.replace(/ \/\/ .*$/, "")).join("\n");
-  const start = app.indexOf("\nObject.assign(App, window.PiaynLib.auxStreamRegistry({\n");
+  const start = app.indexOf("\nApp.auxStream = (kind, spec) => hub.aux.auxStream(kind, spec);\n");
   const end = app.indexOf("\nlet current = null,");
 
-  test("made once, after the other registries and before the main view's variables; the browser wired in", () => {
-    expect(app.split("auxStreamRegistry(").length).toBe(2);
-    expect(start).toBeGreaterThan(app.indexOf("\nObject.assign(App, window.PiaynLib.commandRegistry());\n"));
+  test("one line each to the hub's registry, after the hub and before the main view's variables; the browser wired in", () => {
+    expect(start).toBeGreaterThan(app.indexOf("\nconst hub = window.PiaynLib.sseHub({\n"));
     expect(end).toBeGreaterThan(start);
+    expect(app).toContain('  probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"),');
     const block = code(app.slice(start, end));
-    expect(block).toContain("open: (url) => new EventSource(url),");
-    expect(block).toContain('probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"),');
-    expect(block).toContain('document.addEventListener("visibilitychange", () => App.auxVisibility());');
-    expect(block).toContain('addEventListener("online", () => App.auxWake());');
-    // it never touches the main view: no drawing, no hooks, no SSE registry, no main stream or list feed
-    for (const no of ["render(", "App.emit(", "App.attachSse(", "events", "listEvents", "syncListFeed", "current", "lastState"]) expect([no, block.includes(no)]).toEqual([no, false]);
+    expect(block).toContain("App.openAux = (kind, id) => hub.aux.openAux(kind, id);");
+    expect(block).toContain("App.closeAux = (why, which) => hub.aux.closeAux(why, which);");
+    expect(block).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
+    expect(block).toContain('addEventListener("online", () => hub.online());');
+    // it never touches the main view: no drawing, no hooks, no main stream or list feed
+    for (const no of ["render(", "App.emit(", "events", "listEvents", "current", "lastState"]) expect([no, block.includes(no)]).toEqual([no, false]);
   });
 
-  test("the login form closes every aux stream (overlay aux-streams, login 67), inside the block; the block opens none", () => {
+  test("the login form closes every aux stream (overlay aux-streams, login 67), there; none opens there", () => {
     const reg = overlayRegs(app).find((r) => r.name === "aux-streams");
     expect(reg && [reg.close, reg.closeOn]).toEqual(['() => App.closeAux("login")', { login: 67 }]);
     expect(app.indexOf(reg!.line)).toBeGreaterThan(start);

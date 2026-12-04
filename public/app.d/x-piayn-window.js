@@ -16,12 +16,12 @@ window.__piayn = Object.freeze({
   get current() { return current; },
   get currentProjectId() { return currentProjectId; },
   get earlier() { return earlier; },
-  get events() { return events; },
+  get events() { return hub.session; }, // (Stage 8.5c: the SSE hub's streams)
   get find() { return find; },
   get knownSessions() { return knownSessions; },
   get lastMe() { return lastMe; }, set lastMe(v) { lastMe = v; },
   get lastState() { return lastState; },
-  get listEvents() { return listEvents; },
+  get listEvents() { return hub.list; },
   get listOrder() { return listOrder; },
   get loadProjects() { return loadProjects; },
   get logTouchedAt() { return logTouchedAt; }, set logTouchedAt(v) { logTouchedAt = v; },
@@ -143,9 +143,9 @@ window.__piayn = Object.freeze({
   // app.d/ssh-warm.js
   get sshWarmSession() { return sshWarmSession; },
   get sshWarmedAt() { return sshWarmedAt; },
-  // app.d/stream-park.js
-  get streamPark() { return streamPark; },
-  get streamParked() { return streamParked; },
+  // the SSE hub's rest of the session's stream (Stage 5.7f2; app.d/stream-park.js until 8.5c)
+  get streamPark() { return hub.park; },
+  get streamParked() { return hub.parked; },
   // web/features/subagent-models (React since Stage 8.2g): its store (PiaynBridge.provided); render: a no-op, React draws on a change
   get smlRender() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.subagentModels; return p && p.render; },
   get smlState() { const p = window.PiaynBridge.provided && window.PiaynBridge.provided.subagentModels; return p && p.store.getState().state; }, set smlState(v) { window.PiaynBridge.provided.subagentModels.store.setState({ state: v }); },

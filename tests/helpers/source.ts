@@ -209,14 +209,13 @@ export function sseRegs(src: string): { event: string; fn: string; stream: strin
   return [...src.matchAll(SSE_LINE)].map((m) => ({ event: m[1]!, fn: m[2]!, stream: m[3]!, order: Number(m[4]), line: m[0] }));
 }
 /**
- * What `stream` ("session" or "list") attaches, in order, as lib.js sseRegistry does it with app.js's registrations:
+ * What `stream` ("session" or "list") takes, in order, as the SSE hub (web/core/sse.ts, Stage 8.5c) does it with app.js's registrations:
  * [{ event, fn (source text) }]. `event` given: only that event's handlers' texts.
  */
 export function sseAttached(src: string, stream: "session" | "list"): { event: string; fn: string }[] {
-  const reg = loadLib().sseRegistry(), got: { event: string; fn: string }[] = [];
-  for (const r of sseRegs(src)) reg.onSse(r.event, Object.assign(() => {}, { src: r.fn }), { stream: r.stream, order: r.order });
-  reg.attachSse({ addEventListener: (event: string, fn: { src: string }) => got.push({ event, fn: fn.src }) }, stream);
-  return got;
+  const hub = loadLib().sseHub({});
+  for (const r of sseRegs(src)) hub.on(r.event, Object.assign(() => {}, { src: r.fn }), { stream: r.stream, order: r.order });
+  return hub.handlers(stream).map((h: { event: string; fn: { src: string } }) => ({ event: h.event, fn: h.fn.src }));
 }
 /** The source texts of `event`'s handlers on `stream`, in the order they are attached (and run). */
 export const sseFns = (src: string, stream: "session" | "list", event: string) => sseAttached(src, stream).filter((h) => h.event === event).map((h) => h.fn);

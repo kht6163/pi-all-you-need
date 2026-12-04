@@ -45,6 +45,7 @@ import { install as sessionTags } from "./session-tags";
 import { install as sessionTree } from "./session-tree";
 import { install as shell } from "./shell";
 import { install as spend } from "./spend";
+import { install as sseHub } from "./sse-hub";
 import { install as ssh } from "./ssh";
 import { install as streamWatch } from "./stream-watch";
 import { install as subagentModels } from "./subagent-models";
@@ -94,6 +95,7 @@ const FEATURES: ((root: any) => void)[] = [
   sessionTree,
   shell,
   spend,
+  sseHub,
   ssh,
   streamWatch,
   subagentModels,

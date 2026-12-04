@@ -3455,41 +3455,6 @@ export function install(root: any): any {
   Object.assign(api, { itemTypeRegistry });
 
   /**
-   * The server-sent events the app listens to (Stage 3.0r): a feature registers its handler for an `event: <name>` of
-   * the app's streams once, next to its own code, instead of an addEventListener line in each place a stream opens.
-   * Returns { onSse(event, fn, { stream, order }), attachSse(source, stream), sseHandlers(stream) }. `stream` is which
-   * stream the handler listens on: "session" (an open session's GET /api/sessions/<id>/events), "list" (the list's own
-   * feed, GET /api/sessions/events, open while no session is) or "both" (the default); `order` (default 50) places it
-   * among the handlers (ascending; equal ones in registration order), which is the order they are attached in, so the
-   * order handlers of one event run in. attachSse(source, stream) adds the stream's handlers to an EventSource (each its
-   * own addEventListener(event, fn): fn(ev), ev.data the event's data as text). A stream attaches what is registered
-   * when it opens: register at load (the top level of app.js or a fragment), not later.
-   */
-  const SSE_STREAMS = ["session", "list"];
-  function sseRegistry() {
-    const regs: any = []; // [{ event, fn, streams, order }] sorted by order
-    const handlers = (stream: any) => {
-      if (!SSE_STREAMS.includes(stream)) throw new TypeError(`sse: unknown stream ${stream}`);
-      return regs.filter((r: any) => r.streams.includes(stream));
-    };
-    return {
-      onSse(event: any, fn: any, { stream = "both", order = 50 } = {}) {
-        if (typeof event !== "string" || !event) throw new TypeError("sse: the event must be a non-empty string");
-        if (typeof fn !== "function") throw new TypeError(`sse ${event}: not a function`);
-        if (stream !== "both" && !SSE_STREAMS.includes(stream)) throw new TypeError(`sse ${event}: unknown stream ${stream}`);
-        if (!Number.isFinite(order)) throw new TypeError(`sse ${event}: order must be a number`);
-        let i = regs.length;
-        while (i > 0 && regs[i - 1].order > order) i--;
-        regs.splice(i, 0, { event, fn, streams: stream === "both" ? SSE_STREAMS : [stream], order });
-      },
-      attachSse(source: any, stream: any) { for (const r of handlers(stream)) source.addEventListener(r.event, r.fn); },
-      /** The handlers `stream` attaches, as { event, fn, order }, in the order it attaches them (tests). */
-      sseHandlers: (stream: any) => handlers(stream).map(({ event, fn, order }: any) => ({ event, fn, order })),
-    };
-  }
-  Object.assign(api, { sseRegistry });
-
-  /**
    * The overlays the app closes together (Stage 3.0s): a dialog, sheet, menu or bar registers once, next to its own
    * code, with the occasions that close it, instead of a close call in each place that closes "everything that must
    * not stay". Returns { overlay(name, { close, closeOn }), closeOverlays(occasion), overlays(occasion) }. `close` is

@@ -218,11 +218,9 @@ describe("row status helpers (lib.js)", () => {
     // leaving settings takes the mark the covered session missed
     expect(/function hideSettings\(\) \{[\s\S]*?syncRowStates\(\);[\s\S]*?\n\}/.test(app)).toBe(true);
     // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides
-    expect(app).toContain('listEvents = new EventSource("/api/sessions/events");');
-    expect(app).toContain('if (events || $("app").hidden) { if (listEvents) { listEvents.close(); listEvents = null; } return; }');
-    expect(app).toContain("if (!current) syncListFeed();");
-    expect(app).toMatch(/events = new EventSource\(`\/api\/sessions\/\$\{id\}\/events(\$\{have\})?`\);[\s\S]{0,300}syncListFeed\(\);/); // (Stage 4.5c: ?have=)
-    expect(app).toMatch(/\$\("app"\)\.hidden = true; syncListFeed\(\);/); // (after hiding: else it would reopen)
+    // (Stage 8.5c: the SSE hub's syncList, tests/web-sse.test.ts: opened with no session stream, closed when one opens)
+    expect(app).toContain("if (!current) hub.syncList();");
+    expect(app).toMatch(/\$\("app"\)\.hidden = true; hub\.syncList\(\);/); // (after hiding: else it would reopen)
     expect(html).toContain('<link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">');
     expect(css).toContain(".s-state.busy{");
     expect(css).toContain(".s-state.unread{");

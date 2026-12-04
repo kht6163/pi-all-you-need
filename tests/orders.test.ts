@@ -1,6 +1,6 @@
 // The order numbers command (Stage 5.1d, tests/helpers/orders.ts, scripts/orders.ts `bun run orders`): its tables say
 // what the registrations hold — the UI's run through lib.js's own registries (hookRegistry, overlayRegistry,
-// sseRegistry) give the same numbers in the same order, the server's tables parsed every register call there is and the
+// the SSE hub's table, web/core/sse.ts) give the same numbers in the same order, the server's tables parsed every register call there is and the
 // switches are the whole extension table — the free numbers end in the digit and skip used and retired ones, and the
 // command prints the report. Run: bun test tests/orders.test.ts
 import { describe, expect, test } from "bun:test";

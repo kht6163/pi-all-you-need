@@ -103,10 +103,8 @@ addEventListener("popstate", () => backStack.onPop());
 // - "quoteStrips" (row, sid, count): app.d/quote-reply.js qrShow, each time the strips are drawn: row the strips' row
 //   (Remove all's), sid the open session (null: none), count its waiting quotes; a feature puts its own button in the
 //   row once and shows it for them (web/features/pip: Send to PiP)
-// Stage 6.0f (D331): the page's own streams:
-// - "streamOpen" (source, stream): openStream and syncListFeed, last, once they made an EventSource and set its
-//   handlers: source the new EventSource, stream "session" (the open session's) or "list" (the list's feed). A
-//   feature watches it (app.d/stream-watch.js: one gone quiet is made again)
+// (Stage 6.0f's hook streamOpen, the page's streams as they opened, had one handler, app.d/stream-watch.js: the SSE hub
+// watches them since Stage 8.5c, D423)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -136,19 +134,31 @@ const App = window.PiaynLib.hookRegistry([
   "sessionStream",
   "notAPage",
   "quoteOffer",
-  "quoteStrips",
-  "streamOpen"
+  "quoteStrips"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
 // <div>. A type nobody registered shows as a note line (its text), as before the registry.
 Object.assign(App, window.PiaynLib.itemTypeRegistry("note"));
-// Server-sent events (Stage 3.0r; lib.js sseRegistry): the handlers of the session stream (openSession) and the list's
-// own feed (syncListFeed), registered next to the feature's code with App.onSse("<event>", fn, { stream, order }) at the
-// top level, on one line; each stream attaches its handlers (App.attachSse) when it opens. stream: "session", "list" or
-// "both"; order: ascending, the order the handlers are attached in (an event's handlers run in it).
-Object.assign(App, window.PiaynLib.sseRegistry());
+// The page's streams (Stage 8.5c, D423; web/core/sse.ts sseHub): the open session's (hub.openSession), the list's own
+// feed (hub.syncList: open while the app shows and no session stream is), the aux streams; each watched (Stage 6.0f: a
+// stream gone quiet made again), the session's resting while the tab is hidden a minute (Stage 5.7f2). Server-sent
+// events' handlers (Stage 3.0r) are registered next to the feature's code with App.onSse("<event>", fn, { stream,
+// order }) at the top level, on one line; a stream takes its handlers when it opens. stream: "session", "list" or
+// "both"; order: ascending, the order an event's handlers run in. `events` and `listEvents` read the hub's two streams.
+const hub = window.PiaynLib.sseHub({
+  open: (url) => new EventSource(url),
+  now: () => Date.now(), later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id), hidden: () => document.hidden,
+  appHidden: () => $("app").hidden, current: () => current,
+  resume: (id) => App.first("sessionStream", id), // (Stage 4.5c: what this tab kept, so the stream starts with only what is new)
+  state: (s) => render(s), down: () => setStatus("status.reconnecting", false),
+  authCheck: async () => { const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null); if (r && r.status === 401) showLogin(); },
+  probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"), // (all declared below; called only once a stream opened)
+});
+Object.defineProperty(window, "events", { get: () => hub.session });
+Object.defineProperty(window, "listEvents", { get: () => hub.list });
+App.onSse = (event, fn, opts) => hub.on(event, fn, opts);
 // Overlays (Stage 3.0s; lib.js overlayRegistry): a dialog, sheet, menu or the drawer registers once, next to its own
 // code, with App.overlay("<name>", { close, closeOn: { <occasion>: order, ... } }) at the top level, on one line; the
 // places that close several at once call App.closeOverlays("<occasion>"), which runs the closes of that occasion's
@@ -161,25 +171,19 @@ Object.assign(App, window.PiaynLib.overlayRegistry());
 // the command's entry (name, args, session; the popup's list) is lib's registerCommand. runCommand runs
 // App.commandRun(name). A name registered twice throws; tests/ui-commands.test.ts pairs the runners with COMMANDS.
 Object.assign(App, window.PiaynLib.commandRegistry());
-// Streams gone quiet (Stage 6.0f, D331; lib.d/stream-watch.js streamWatcher): the page's one watcher (it keeps the
-// server's ping period for the next stream), whose watch the aux streams below and the page's own (app.d/stream-watch.js,
-// hook "streamOpen") take: a stream that hears nothing for 2.5 ping periods (or in its first 10 s) is made again.
-App.streamWatch = window.PiaynLib.streamWatcher({ now: () => Date.now(), later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id) }).watch;
 // Auxiliary session streams (Stage 3.3d, D96; lib.d/aux-streams.js auxStreamRegistry): a panel (PiP; later a subagent's
 // preview) streams another session next to the open one's stream and the list's feed. A feature declares its kind once,
 // next to its own code, with App.auxStream("<kind>", { state, open, down, closed, on }) at the top level, on one line,
 // and opens / closes with App.openAux(kind, id) -> handle / handle.close(). Its states go only to its own `state`: the
 // main view's drawing, the "state" hook and the SSE registry never see them (no session / list / both handler runs on
 // an aux stream). At most 2 per tab (HTTP/1.1 shares 6 connections per host across tabs; a third throws "aux_full");
-// parked while the tab is hidden for a minute, reopened when it shows. docs/aux-streams.md.
-Object.assign(App, window.PiaynLib.auxStreamRegistry({
-  open: (url) => new EventSource(url),
-  probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"), // (both declared below; called only after a stream failed)
-  later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id), hidden: () => document.hidden,
-  watch: App.streamWatch, // (Stage 6.0f: a stream gone quiet made again)
-}));
-document.addEventListener("visibilitychange", () => App.auxVisibility());
-addEventListener("online", () => App.auxWake());
+// parked while the tab is hidden for a minute, reopened when it shows. docs/aux-streams.md. (Stage 8.5c: the hub's.)
+App.auxStream = (kind, spec) => hub.aux.auxStream(kind, spec);
+App.openAux = (kind, id) => hub.aux.openAux(kind, id);
+App.closeAux = (why, which) => hub.aux.closeAux(why, which);
+App.auxList = () => hub.aux.auxList();
+document.addEventListener("visibilitychange", () => hub.visibility()); // (the session's rest, the watches, the aux streams)
+addEventListener("online", () => hub.online());
 App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)
 // The page's one-second clock (Stage 5.5s, D290; review F2, fe-perf §8): every part that says a time each second (the
 // working row, a subagent's and a workflow's card times, a limit's and the scheduled messages' countdowns, a !cmd's clock,
@@ -203,7 +207,7 @@ App.tick = (fn) => {
   return () => { tickFns.delete(fn); if (!tickFns.size) tickArm(); };
 };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && tickFns.size) tickRun(); else tickArm(); });
-let current = null, events = null, busy = false, compacting = false, sending = false;
+let current = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // plan mode (see public/app.d/plan.js; here because syncHeader reads them and the fragment loads after app.js): the newest answer's time
@@ -712,7 +716,7 @@ App.on("relocalize", () => { if (loginErrorKey) setLoginError(loginErrorKey); },
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in). Each overlay
 // declares the "login" occasion next to its own code (App.overlay(..., { closeOn: { login: n } }), Stage 3.0s).
-function showLogin() { if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
+function showLogin() { if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList(); $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -1256,8 +1260,7 @@ async function refreshSessions() {
   // missing, or shown elsewhere ("notAPage": dropped as a missing one is, without a notice; its view opened it)
   if ((usable === "missing" || usable === "elsewhere") && current === checked) {
     if (usable === "missing") forgotten.push(checked); // (an older list that still has it: left out, as a deleted one)
-    if (events) events.close();
-    events = null; current = null;
+    hub.closeSession(); current = null;
     // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
     shownFor = null;
     if (draftFor === checked) { clearTimeout(draftTimer); draftFor = undefined; }
@@ -1274,7 +1277,7 @@ async function refreshSessions() {
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
   if (!current) { showNewDraft(); $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); syncForked(); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
-  if (!current) syncListFeed(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
+  if (!current) hub.syncList(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
 // Keep "N minutes ago" current: only the time texts change, so focus, selection and the search box are untouched. The list is
 // rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
@@ -1380,22 +1383,9 @@ function syncOwnRow(state) {
 App.on("state", syncOwnRow, 90); // the sidebar row, tab title and favicon (Stage 2.5c)
 document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });
 // With no session open, no session stream carries the `sessions` events: the list's own feed does (GET
-// /api/sessions/events). It is open exactly while the app shows and no session stream exists (syncListFeed after each change).
-let listEvents = null;
-function syncListFeed() {
-  if (events || $("app").hidden) { if (listEvents) { listEvents.close(); listEvents = null; } return; }
-  if (listEvents && listEvents.readyState !== EventSource.CLOSED) return;
-  if (listEvents) listEvents.close();
-  listEvents = new EventSource("/api/sessions/events");
-  App.attachSse(listEvents, "list");
-  listEvents.onerror = async () => {
-    const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-    if (r && r.status === 401) showLogin();
-  };
-  App.emit("streamOpen", listEvents, "list"); // (Stage 6.0f: watched, app.d/stream-watch.js)
-}
-App.onSse("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); }, { stream: "list", order: 40 }); // the server ended the feed: logged out or token rotated
-App.on("sessionClose", syncListFeed, 190); // its stream carried the list's events
+// /api/sessions/events). It is open exactly while the app shows and no session stream exists (hub.syncList after each change).
+App.onSse("logout", () => { hub.closeList(); showLogin(); }, { stream: "list", order: 40 }); // the server ended the feed: logged out or token rotated
+App.on("sessionClose", () => hub.syncList(), 190); // its stream carried the list's events
 // another tab of this browser looked at a session (or the storage was cleared)
 addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { seen = readSeen(store()); since = seenSince(store()) ?? since; marked = readUnread(store()); syncRowStates(); } });
 
@@ -1977,7 +1967,7 @@ function forgetSession(id, render = true) {
 }
 App.on("sessionForget", (id) => { sessionList = sessionList.filter((x) => x.id !== id); archivedList = archivedList.filter((x) => x.id !== id); patchProjLists(id); delete extraTitle[id]; }, 10);
 App.on("sessionForget", (id) => { forgotten.push(id); }, 11); // (Stage 4.8f) an older list that still has it leaves it out (unforgotten)
-App.on("sessionClose", () => { if (events) events.close(); events = null; current = null; lastState = null; shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
+App.on("sessionClose", () => { hub.closeSession(); current = null; lastState = null; shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
 App.on("sessionClose", () => { busy = false; compacting = false; queuedCount = 0; }, 30);
 
 function openSession(id, title) {
@@ -2007,38 +1997,20 @@ function openSession(id, title) {
   App.emit("sessionOpen", id);
   // desktop: the composer is ready to type in (a phone would pop its keyboard over the transcript)
   if (opened && desktop()) text.focus();
-  openStream(id);
+  // the session's stream (the hub's; EventSource reconnects on its own, so a restarted server reappears here: cookie
+  // auth, no token in the URL), with what this tab kept of it ("sessionStream", Stage 4.5c)
+  hub.openSession(id);
 }
-/**
- * The open session's stream (Stage 5.7r: out of openSession, which opens it once the page shows the session, so it can be
- * opened again by itself, with nothing else of an open: app.d/stream-park.js after a hidden tab's rest, Stage 5.7f2).
- */
-function openStream(id) {
-  // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
-  // "sessionStream" (Stage 4.5c): what this tab kept of the session, so the stream starts with only what is new
-  let via = null;
-  try { via = App.first("sessionStream", id) || null; } catch {}
-  const have = via && via.query ? `?${via.query}` : "";
-  events = new EventSource(`/api/sessions/${id}/events${have}`);
-  events.onmessage = (ev) => { const s = via ? via.take(JSON.parse(ev.data)) : JSON.parse(ev.data); if (s) render(s); };
-  App.attachSse(events, "session"); // (App.onSse: sessions, providers, title, logout, gone, ...)
-  syncListFeed(); // (closes the list's own feed: this stream carries its events)
-  events.onerror = async () => {
-    setStatus("status.reconnecting", false);
-    const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-    if (r && r.status === 401) showLogin();
-  };
-  App.emit("streamOpen", events, "session"); // (Stage 6.0f: watched, app.d/stream-watch.js)
-}
+App.on("sessionOpen", () => hub.sessionOpened(), 81); // (Stage 5.7f2) an open ends the stream's rest; opened while hidden, its minute starts
+App.on("sessionClose", () => hub.sessionClosed(), 11);
 App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session", order: 40 }); // server closed the stream: logged out or token rotated
 // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
 // Without this, EventSource would keep retrying against a 404.
 function sessionGone() {
   const id = current;
-  if (events) events.close();
-  events = null;
+  hub.closeSession();
   if (id) { forgetSession(id); if (id !== deleting) notice(() => t("session.deleted")); } // (not for this tab's own delete)
-  else syncListFeed();
+  else hub.syncList();
   refreshSessions().catch(() => {});
 }
 App.onSse("gone", sessionGone, { stream: "session", order: 50 });

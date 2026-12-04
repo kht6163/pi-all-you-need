@@ -82,9 +82,9 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
 - A handler for a server-sent event (`event: <name>` on the app's streams) is a registration too (Stage 3.0r), not an
   `addEventListener` line where a stream opens: `App.onSse("<event>", (ev) => ..., { stream: "both", order: 60 });`
   (one line at column 0 next to the feature's code, both options written out). `stream` is `"session"` (an open
-  session's stream, opened by `openSession`), `"list"` (the list's own feed, open while no session is: `syncListFeed`)
-  or `"both"`; `fn(ev)` gets the event (`ev.data` is its text). Each stream attaches the handlers registered when it
-  opens (`App.attachSse`), in order (ascending, a number not yet taken on that stream), so register at load. Today:
+  session's stream, opened by `openSession`), `"list"` (the list's own feed, open while no session is: `hub.syncList`)
+  or `"both"`; `fn(ev)` gets the event (`ev.data` is its text). Each stream takes the handlers registered when it
+  opens (the SSE hub, `web/core/sse.ts`, Stage 8.5c), in order (ascending, a number not yet taken on that stream), so register at load. Today:
   `sessions` 10, `providers` 20, `title` 30 (both), `logout` 40 (one per stream: each closes its own), `gone` 50
   (session). A new event needs only this line (in the feature's fragment) and the server's `notify(data, "<event>")`. Its
   test checks the line with `sseFns(appSource(), "session", "<event>")`; `tests/ui-sse.test.ts` pins today's handlers.

@@ -1,8 +1,9 @@
 // Auxiliary session streams (Stage 3.3d, D96): a second GET /api/sessions/<id>/events next to the open session's stream
-// and the list's feed, for a panel that shows another session (PiP; later a subagent's preview). app.js makes one
-// registry at load (App.auxStream / openAux / closeAux / auxVisibility / auxWake / auxList); a feature declares its kind
+// and the list's feed, for a panel that shows another session (PiP; later a subagent's preview). The page's SSE hub
+// (web/core/sse.ts, Stage 8.5c) makes one registry at load (app.js: App.auxStream / openAux / closeAux / auxList; the hub
+// calls auxVisibility / auxWake); a feature declares its kind
 // once and gets every full state of the streamed session in its own `state` callback. The layer is separate from the
-// SSE registry (sseRegistry): no "session" / "list" / "both" handler ever runs on an aux stream, and no aux callback on
+// SSE handlers' table (the hub's on): no "session" / "list" / "both" handler ever runs on an aux stream, and no aux callback on
 // the main ones. Notes: docs/aux-streams.md.
 export function install(root: any): void {
   const api = root.PiaynLib;

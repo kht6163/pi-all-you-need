@@ -145,8 +145,7 @@ describe("app.js registrations", () => {
     const o = fnBody(app, "openSession");
     expect(o.indexOf("shownFor = id;\n")).toBeLessThan(o.indexOf('App.emit("sessionOpen", id);'));
     expect(o.indexOf('App.emit("sessionOpen", id);')).toBeLessThan(o.indexOf("if (opened && desktop()) text.focus();"));
-    expect(o.indexOf("if (opened && desktop()) text.focus();")).toBeLessThan(o.indexOf("openStream(id);")); // (Stage 5.7r)
-    expect(fnBody(app, "openStream")).toContain("events = new EventSource(");
+    expect(o.indexOf("if (opened && desktop()) text.focus();")).toBeLessThan(o.indexOf("hub.openSession(id);")); // (Stage 5.7r; the SSE hub's since 8.5c)
     expect(missingFrom(hookFns(app, "sessionOpen"), [
       "closeMention",
       "closeCommands",
@@ -223,7 +222,7 @@ describe("app.js registrations", () => {
       "(id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }",
     ])).toEqual([]);
     expect(missingFrom(hookFns(app, "sessionClose"), [
-      "() => { if (events) events.close(); events = null; current = null; lastState = null; shownFor = null; }",
+      "() => { hub.closeSession(); current = null; lastState = null; shownFor = null; }",
       "syncHash",
       "() => { busy = false; compacting = false; queuedCount = 0; }",
       "hideEscHint",
@@ -239,11 +238,11 @@ describe("app.js registrations", () => {
       '() => { $("goal-chip").hidden = true; }',
       "() => setView(true)",
       "renderSessions",
-      "syncListFeed",
+      "() => hub.syncList()",
     ])).toEqual([]);
-    // current is cleared first (syncHash, renderSessions and syncListFeed read it); the list's feed opens last
+    // current is cleared first (syncHash, renderSessions and the hub's syncList read it); the list's feed opens last
     expect(hooks(app, "sessionClose")[0]!.fn).toContain("current = null;");
-    expect(hookFns(app, "sessionClose").at(-1)).toBe("syncListFeed");
+    expect(hookFns(app, "sessionClose").at(-1)).toBe("() => hub.syncList()");
   });
 
   test("a handler named by itself takes the hook's arguments as its own: only one whose parameters match them", () => {
@@ -275,7 +274,6 @@ describe("app.js registrations", () => {
       notAPage: ["", "id", "id, state"], // (Stage 4.7z)
       quoteOffer: ["", "row", "row, passage"], // (Stage 5.0u)
       quoteStrips: ["", "row", "row, sid", "row, sid, count"], // (Stage 5.6n)
-      streamOpen: ["", "source", "source, stream"], // (Stage 6.0f)
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());

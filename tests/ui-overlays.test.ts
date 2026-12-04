@@ -96,7 +96,7 @@ describe("app.js registrations", () => {
     const all = app.split("\n").filter((l) => l.includes("App.overlay(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
     expect(overlayRegs(app).length).toBe(all.length); // none the parser would miss (indented, split over lines, ...)
     const made = app.indexOf("\nObject.assign(App, window.PiaynLib.overlayRegistry());\n");
-    expect(made).toBeGreaterThan(app.indexOf("\nObject.assign(App, window.PiaynLib.sseRegistry());\n"));
+    expect(made).toBeGreaterThan(app.indexOf("\nconst hub = window.PiaynLib.sseHub({\n"));
     expect(app.search(OVERLAY_LINE)).toBeGreaterThan(made);
     expect(app.split("overlayRegistry(").length).toBe(2);
     const orders: Record<string, number[]> = {};
@@ -125,7 +125,7 @@ describe("app.js registrations", () => {
   test("each place calls its occasion where it closed them before (the rest of the place unchanged)", () => {
     const at: [string, string, string][] = [
       // [function, the text around the call, what], the call where the close calls stood
-      ["showLogin", 'if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; syncListFeed();', "login"],
+      ["showLogin", 'if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; hub.syncList();', "login"],
       ["showSettings", '    page = "settings";\n    App.closeOverlays("settings");\n    hideEscHint();', "settings"],
       ["openSettings", '{ backStack.whenIdle(() => openSettings(tab)); return; }\n  // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer\'s, the\n  // model menu\'s) becomes the settings entry instead of staying under it as a Back that shows nothing\n  App.closeOverlays("open:settings");\n  const st = history.state', "open:settings"],
       ["openProjectMenu", '  if (!m.hidden) { closeProjectMenu(true); return; }\n  App.closeOverlays("open:menu");\n  const target = newTarget()', "open:menu"],
