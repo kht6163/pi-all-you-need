@@ -1,11 +1,11 @@
 // "Done when" goals in the UI (Stage 2.5j): lib.js goalChip, /until in the command registry, the goal.* / note.goal_*
 // texts in every language, and source checks of index.html / app.js / app.css (#goal-chip, the session ⋯ menu entry, the
 // goal editor in #ctx-dialog, a check note's output folded). Browser-less. (Stage 5.6i, D292: the header's goal part is
-// the work chip's, app.d/progress.js: tests/ui-progress.test.ts; #goal-chip is its wrapper.)
+// the work chip's; Stage 8.6h: web/features/progress and plan, tests/web-cards.test.tsx; #goal-chip is its wrapper.)
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntries, menuEntry, missingKeys } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, libSource, loadLib, missingKeys } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -46,37 +46,15 @@ describe("goals in the page", () => {
   const app = appSource();
   const css = cssSource();
 
-  test("index.html: the header chip, the menu entry after plan mode, the icon", () => {
-    // (Stage 5.6i) the work chip's wrapper keeps the id; the goal's words are inside the chip
-    expect(html).toContain('<span id="goal-chip" class="work-wrap" hidden><button id="progress-chip"');
-    expect(html).toContain('id="goal-chip-text"');
-    expect(html.indexOf('id="goal-chip-text"')).toBeLessThan(html.indexOf('id="progress-pop"'));
-    // the session menu's entry, after plan mode's (Stage 3.0o: an App.on("sessionMenu", ...) line, built when the menu opens)
-    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
-    expect(acts.indexOf("goal")).toBeGreaterThan(acts.indexOf("plan"));
+  // (Stage 8.6h) the editor, its POST, the menu entry (100, after plan mode's 90) and the work chip: web/features/plan and
+  // web/features/progress, tests/web-cards.test.tsx
+  test("index.html: the work chip's wrapper, the icon; /until; a check note's output folded; the CSS", () => {
+    expect(html).toContain('<span id="goal-chip" class="work-wrap" hidden></span>');
     expect(html).toContain('<symbol id="i-target"');
-  });
-
-  test("app.js: the state drives the chip; the editor posts {command} or {clear}; /until, the chip and the menu open it", () => {
-    // (Stage 5.6i) the work chip draws the goal (app.d/progress.js progState; lib.d workChipOf reads it as goalChip does)
-    expect(hookFns(app, "state")).not.toContain("syncGoal");
-    expect(app).not.toContain("function syncGoal(");
     expect(libSource()).toContain("const c = api.goalChip(state);");
-    const post = fnBody(app, "postGoal");
-    expect(post).toContain("/api/sessions/${sid}/goal");
-    expect(post).toContain("progState(lastState);");
-    expect(post).toContain("rememberGoal(r.session && r.session.projectId, r.goal.command);");
-    expect(fnBody(app, "editGoal")).toContain("text.trim() ? { command: text } : { clear: true }");
-    // another session's goal is fetched first (its menu entry); the display-masked command sent back unchanged is not posted
-    expect(fnBody(app, "editGoal")).toContain("(await api(`/api/sessions/${id}/state`)).goal");
-    expect(fnBody(app, "editGoal")).toContain("if (g && text.trim() === g.command) return;");
-    expect(menuEntry(app, "sessionMenu", "goal")).toBe('(menu) => menu.item({ act: "goal", icon: "target", label: "menu.goal", run: (s) => editGoal(s.id) })');
+    expect(app).not.toContain("function syncGoal(");
     expect(app).toContain('\nApp.command("until", async (arg, sid) => {\n');
-    // (Stage 5.6i) a click opens the work chip's popover (its Change… the editor), not the editor itself
-    expect(app).not.toContain('$("goal-chip").onclick');
-    expect(fnBody(app, "workGoalEdit")).toContain("editGoal(sid);");
-    // switching sessions hides it until the new state arrives
-    expect(app.split('$("goal-chip").hidden = true;').length).toBe(3);
+    expect(app).toContain('if (!String(arg ?? "").trim()) { bridgeCall("editGoal", sid); return; }');
     // a check note's output is folded like a compaction's summary
     expect(app).toContain('if (item.type === "note" && typeof item.output === "string" && item.output) {');
     expect(app).toContain('el("div", "summary-text check-output", item.output)');

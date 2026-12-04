@@ -88,6 +88,6 @@ test("no part of the page keeps a one-second setInterval of its own (Stage 5.5s)
   expect(found).toEqual([]);
   // the parts that tick each second ask the page's clock
   const src = appSource();
-  for (const ask of ["liveTimer = App.tick(", "limTimer = App.tick(limPaint)", "shellClock = App.tick(tick)"])
-    expect([ask, src.includes(ask)]).toEqual([ask, true]); // (the SSH question's seconds: web/core/tick.ts useNow since Stage 8.2f; the subagents board's times: 8.4b; the subagents area's: 8.4c)
+  for (const ask of ["liveTimer = App.tick(", "shellClock = App.tick(tick)"])
+    expect([ask, src.includes(ask)]).toEqual([ask, true]); // (the SSH question's seconds: web/core/tick.ts useNow since Stage 8.2f; the subagents board's times: 8.4b; the subagents area's: 8.4c; a limit's waiting line: 8.6h)
 });

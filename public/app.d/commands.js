@@ -261,15 +261,16 @@ App.command("thinking", async (arg, sid) => {
 });
 App.command("stop", () => { if (!busy && !compacting && !queuedCount) return () => t("cmd.notWorking"); stop(); });
 App.command("changes", (arg, sid) => { bridgeCall("changesOpen", sid); }); // (web/features/changes, Stage 8.3e)
+// (plan mode and goals: web/features/plan since Stage 8.6h)
 App.command("plan", async (arg, sid) => {
-  const on = planToggle(arg, planOn(sid));
+  const on = planToggle(arg, bridgeCall("planOn", sid));
   if (on === null) return () => t("cmd.planArgs");
-  await setPlan(sid, on);
+  await bridgeCall("setPlan", sid, on);
 });
 // /until <command>: set the goal; /until alone opens the goal editor (its current command, or empty)
 App.command("until", async (arg, sid) => {
-  if (!String(arg ?? "").trim()) { editGoal(sid); return; }
-  await postGoal(sid, { command: arg });
+  if (!String(arg ?? "").trim()) { bridgeCall("editGoal", sid); return; }
+  await bridgeCall("postGoal", sid, { command: arg });
 });
 App.command("export", (arg, sid) => bridgeCall("exportSession", knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }));
 // the popup lists them all, with what they do (without a session too: those needing one are marked off)

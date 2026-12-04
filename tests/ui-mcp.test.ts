@@ -14,7 +14,6 @@ import { MCP_ERRORS, MCP_LIMIT_RANGES } from "../src/mcp/types.ts";
 import { NPM_EXACT, PEP440_EXACT } from "../src/mcp/config.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { FakeEl, ser } from "./helpers/fakedom.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
@@ -494,9 +493,9 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     }
   });
 
-  test("registrations: headMenu 27, SSE mcp 77 / extensions 87 / open 97 on both streams (forwarded to the React store), the listbox overlay, toolCard 57; no relocalize, no settingsPane", () => {
-    expect(hookFns(app, "toolCard")).toContain("mcpToolCard");
-    expect(app).toContain('App.on("toolCard", mcpToolCard, 57);');
+  test("registrations: headMenu 27, SSE mcp 77 / extensions 87 / open 97 on both streams (forwarded to the React store), the listbox overlay; no relocalize, no settingsPane", () => {
+    // (a session's MCP tool card, toolCard 57: web/features/mcp/tool-card.tsx since Stage 8.6h, tests/web-cards.test.tsx)
+    expect(app).not.toContain("mcpToolCard");
     expect(app).not.toContain("mcpRelocalized");
     expect(app).not.toContain('App.settingsPane("mcp"');
     expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p) => openMcp(p.id)');
@@ -542,70 +541,6 @@ describe("lib.d/mcp.js: what the tab's checks also asked of the lib (Stage 3.7k,
       const remote = UI.mcpApprovalBody({ transport: "http", scope: "global", projectId: null, install: { seq: 0 }, http: { origin: "http://10.0.0.5", net: "private" } }, {}, HASH);
       expect([l, host[1], remote[1]]).toEqual([l, ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNow")], ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNowRemote")]]);
       expect([l, /\{|mcp\.ap/.test(host[1][1] + remote[1][1])]).toEqual([l, false]);
-    });
-  });
-});
-
-// ---- app.d/mcp.js's session tool card (toolCard 57) on a fake DOM: the fragment's own text run with stubs
-function harness(): Record<string, any> {
-  const env: Record<string, unknown> = {
-    window: { PiaynLib: UI }, t: I18N.t, App: { on() {}, onSse() {} },
-    el: (tag: string, cls?: string, text?: string) => { const n: any = new FakeEl(tag.toUpperCase()); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; },
-    icon: (name: string) => { const n: any = new FakeEl("svg"); n.setAttribute("data-icon", name); return n; },
-  };
-  const keys = Object.keys(env);
-  return new Function(...keys, `${publicSource("app.d/mcp.js")}\nreturn { mcpToolCard };`)(...keys.map((k) => env[k]));
-}
-
-describe("app.d/mcp.js: a session's MCP tool card", () => {
-  test("a session's MCP tool card (toolCard 57): the server icon, the server's tool name, the badge after it, all text; nothing without item.mcp", () => {
-    const h = harness(() => list([]));
-    // a tool card's summary as fillTool builds it (app.js): status icon, tool icon, verb, target, chevron
-    const mk = (tag: string, cls: string, text?: string) => { const e: any = new FakeEl(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-    const card = (name: string) => {
-      const n: any = mk("DETAILS", "tool"), s: any = mk("SUMMARY", "");
-      s.append(mk("svg", "i st"), mk("svg", "i ti"), mk("SPAN", "verb", name), mk("CODE", "target", '{"text":"e2e"}'), mk("svg", "i chev"));
-      n.append(s);
-      const all = (x: any): any[] => [x, ...x.childNodes.flatMap(all)];
-      n.querySelector = (sel: string) => all(n).find((x) => (sel.startsWith(".") ? String(x.className).split(" ").includes(sel.slice(1)) : x.nodeName === sel.toUpperCase())) ?? null;
-      s.querySelector = n.querySelector;
-      for (const x of all(n)) {
-        x.replaceWith = (y: any) => { x.parentNode.insertBefore(y, x); x.remove(); };
-        x.after = (y: any) => x.parentNode.insertBefore(y, x.nextSibling);
-        x.prepend = (y: any) => x.insertBefore(y, x.firstChild);
-        x.classList = { add: (c: string) => { if (!String(x.className).split(" ").includes(c)) x.className = `${x.className} ${c}`.trim(); } };
-      }
-      return { n, s };
-    };
-    const evil = "<img src=x onerror=alert(1)>";
-    withLocale("ko", () => {
-      const { n, s } = card("mcp__e2e__echo");
-      h.mcpToolCard(n, { type: "tool", name: "mcp__e2e__echo", status: "done", mcp: { server: "e2e", transport: "stdio", scope: "global", tool: `echo${evil}` } });
-      const kids = s.childNodes.map((x: any) => x.className);
-      expect(kids).toEqual(["i st", "", "verb smc-tc-verb", "pill smc-tc", "target", "i chev"]);
-      expect(s.childNodes[1].getAttribute("data-icon")).toBe("server");
-      expect(s.childNodes[2].textContent).toBe(`echo${evil}`); // text, not markup
-      expect(ser(s)).not.toMatch(/<img/);
-      expect(s.childNodes[3].textContent).toBe(I18N.t("mcp.card.host", { server: "e2e" }));
-      expect(s.childNodes[3].childNodes.map((x: any) => [x.className, x.textContent])).toEqual([["smc-tc-a", I18N.t("mcp.card.name", { server: "e2e" })], ["smc-tc-b", I18N.t("mcp.card.host", { server: "e2e" }).slice(I18N.t("mcp.card.name", { server: "e2e" }).length)]]);
-      expect([s.childNodes[3].title, s.childNodes[3].dataset.host]).toEqual([I18N.t("mcp.card.hostTitle", { server: "e2e" }), "1"]);
-      // a second emit on the same summary (fillTool rebuilds it first; if not): no second badge
-      h.mcpToolCard(n, { type: "tool", name: "mcp__e2e__echo", mcp: { server: "e2e", transport: "stdio" } });
-      expect(s.childNodes.filter((x: any) => /smc-tc\b/.test(x.className) && x.className.includes("pill")).length).toBe(1);
-      // HTTP: no "host"; no tool name: the verb stays
-      const r = card("mcp__gh__search");
-      h.mcpToolCard(r.n, { type: "tool", name: "mcp__gh__search", mcp: { server: "gh", transport: "http" } });
-      expect([r.s.childNodes[2].textContent, r.s.childNodes[3].textContent, r.s.childNodes[3].dataset.host]).toEqual(["mcp__gh__search", "MCP · gh", "0"]);
-      // no item.mcp: no badge, icon or name change (a running call, a blocked or interrupted one); an mcp__ name's verb
-      // only gets the layout class that lets it give way on a phone; any other tool: untouched
-      const run = card("mcp__playwright__browser_take_screenshot");
-      h.mcpToolCard(run.n, { name: "mcp__playwright__browser_take_screenshot", status: "running" });
-      expect(run.s.childNodes.map((x: any) => x.className)).toEqual(["i st", "i ti", "verb smc-tc-verb", "target", "i chev"]);
-      expect(run.s.childNodes[2].textContent).toBe("mcp__playwright__browser_take_screenshot");
-      const rd = card("read");
-      const before = ser(rd.s);
-      h.mcpToolCard(rd.n, { name: "read", args: { path: "a" } });
-      expect(ser(rd.s)).toBe(before);
     });
   });
 });

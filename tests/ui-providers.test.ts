@@ -429,9 +429,9 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     expect(app).toContain('function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }');
     // pinned per caller, not by count (Stage 3.5y): another fragment may clear the notice too
     for (const f of ["runCommand", "runShell"]) expect(fnBody(app, f)).toContain("clearNotice();");
-    for (const h of ['$("form").onsubmit = async (e) => {', '$("plan-approve").onclick = async () => {']) {
-      expect(between(app, h, "\n};\n")).toContain("clearNotice();"); // a message's send, a plan approval
-    }
+    expect(between(app, '$("form").onsubmit = async (e) => {', "\n};\n")).toContain("clearNotice();"); // a message's send
+    // a plan approval (web/features/plan since Stage 8.6h: legacy clearNotice)
+    expect(readFileSync(join(ROOT, "web/features/plan/Plan.tsx"), "utf8")).toContain("V().clearNotice?.();");
     // the other plain notice("") callers: the link's click, the archive undo's timer (only its own notice, Stage 2.5q)
     expect(fnBody(app, "notice")).toContain('const run = noticeAction && noticeAction.run; notice(""); if (run) run();');
     expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (L().noticeAction?.() === action) L().notice("");'); // (Stage 8.5g)

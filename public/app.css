@@ -520,6 +520,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 /* (Stage 5.6i) the goal row once the plan is ready: its own line, the box then the command */
 .plan-goal{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); }
 .plan-goal .ui-input{ flex:1 1 14em; height:32px; }
+.plan-chip-host{ display:contents; } /* (Stage 8.6h) the chip's React host (web/features/plan): the chip is the row's own flex item */
 .plan-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; flex:none; }
 .plan-chip:hover{ background:var(--surface-2); color:var(--fg); }
 .plan-chip .i{ width:14px; height:14px; }

@@ -1,4 +1,4 @@
-/* Waiting out provider limits (Stage 3.9u, D179): the waiting line in the working row (public/app.d/limits.js), the
+/* Waiting out provider limits (Stage 3.9u, D179): the waiting line in the working row (web/features/limits since 8.6h), the
    list row's "limited" square, the Settings > Providers card and its "Limits seen lately" list (Stage 3.9u2). */
 .thinking:has(> .live-limit){ flex-wrap:wrap; }
 .live-limit{ flex:1 0 100%; display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2); color:var(--fg); font-size:13px; }

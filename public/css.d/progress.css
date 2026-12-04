@@ -1,4 +1,4 @@
-/* ---- plan progress (Stage 5.2d, D274; app.d/progress.js): the head chip, its popover, a list row's "3/7". (Stage 5.6i,
+/* ---- plan progress (Stage 5.2d, D274; web/features/progress since 8.6h): the head chip, its popover, a list row's "3/7". (Stage 5.6i,
    D292) the chip is the work chip: the progress part, then the goal's (◎ and its words; checking and met accent, given
    up danger) */
 .work-wrap{ position:relative; display:inline-flex; flex:none; min-width:0; max-width:36%; }
@@ -47,6 +47,7 @@
 .s-prog[data-state=blocked]{ color:var(--danger); }
 .rn-pill[data-kind="checklist"]{ font-variant-numeric:tabular-nums; }
 /* (Stage 5.2e) the progress tool's card line */
+.prog-call-host{ display:contents; } /* (Stage 8.6h) the line's React host, first in the card's body */
 .prog-call{ margin:0 0 var(--s-2); font-size:13px; color:var(--fg); font-variant-numeric:tabular-nums; }
 .prog-call[data-state=done]{ color:var(--accent); }
 .prog-call[data-state=blocked]{ color:var(--danger); }

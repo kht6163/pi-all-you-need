@@ -5,9 +5,10 @@
 // by requestId), the list row's `failed` until the next run, and that row again after a restart.
 // Run: bun test tests/run-failure.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTINUABLE, RUN_FAILURE_DETAIL, RUN_FAILURE_TEXT, reportLine, runFailureItem, summarize } from "../src/agent.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -59,9 +60,10 @@ describe("pure parts", () => {
     expect(frag).toContain("/continue`, { method: \"POST\"");
     expect(frag).not.toContain("innerHTML");
     expect(missingKeys(["err.not_continuable"])).toEqual([]); // (Continue's refusal: requestErrorText reads it, Stage 5.8l)
-    const lim = publicSource("app.d/limits.js");
-    expect(lim).toContain('el("button", "btn btn-outline live-retry live-stop")');
-    expect(lim).toContain("s.onclick = () => stop();");
+    // (the limit wait's Stop: web/features/limits since Stage 8.6h, tests/web-cards.test.tsx)
+    const lim = readFileSync(join(ROOT, "web", "features", "limits", "Line.tsx"), "utf8");
+    expect(lim).toContain('className="btn btn-outline live-retry live-stop"');
+    expect(lim).toContain("onClick={() => V().stop?.()}");
   });
 });
 

@@ -285,10 +285,6 @@ const dcDiagramKeep = (key, svg, sid) => DC.diagramKeep(key, svg, sid);
 let sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
-// plan mode (see public/app.d/plan.js; here because syncHeader reads them and the fragment loads after app.js): the newest answer's time
-// per session when "Keep planning" was chosen, and an approval in flight
-const planKept = new Map();
-let planApproving = false;
 // (stick: the log follows new output, off while the reader has scrolled up, syncJump; liveNow, liveSeen, liveActive, liveFor:
 // the working row's clock, when this tab first saw the row, whether the log shows progress above it, the state the clock
 // is of — store-backed, STORE_VARS, Stage 8.6a; web/core/session.ts take sets them) the working row's 1 s tick's stop
@@ -387,7 +383,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
-const { planToggle, planProposed, latestAnswerAt, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
+const { planToggle, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: web/features/schedules reads it from PiaynLib, Stage 5.0m)
 
 // ---- form controls (user rule 2026-10-22: no native select, no native-looking checkbox, no plain input): a radio
 // segment, a checkbox and a text input in the app's look, shared by the settings fragments (first Settings > MCP, Stage
@@ -905,7 +901,6 @@ function syncHeader(state) {
   $("archived-pill").hidden = !isArchived(entry);
   if (current && state) lastState = state;
   syncWorktreePill(entry, current ? lastState : null);
-  syncPlan();
   if (!current) syncTab(); // the tab's title: piayn with no session open, else the header's (below)
   if (!current) return;
   const t = headerTitle(entry, state || lastState, extraTitle[current]);

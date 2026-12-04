@@ -1,10 +1,10 @@
 // Plan mode in the UI (Stage 2.5f): lib.js planToggle / planProposed / latestAnswerAt, the plan.* texts in every
-// language, and source checks of index.html / app.js / app.css (#plan-bar, #plan-chip, the session ⋯ menu entry, /plan,
-// Approve plan / Keep planning). Browser-less.
+// language, and source checks of index.html / app.css (#plan-bar, #plan-chip's place, /plan). The chip, the bar and the
+// menu entry are web/features/plan since Stage 8.6h: tests/web-cards.test.tsx. Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, missingKeys } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -63,56 +63,19 @@ describe("plan mode texts and wiring", () => {
   const app = appSource();
   const css = cssSource();
 
-  test("index.html: the bar above the composer, the chip beside the model chip, the menu entry, the icon", () => {
-    expect(html).toContain('<div id="plan-bar" class="plan-bar" hidden>');
-    for (const id of ["plan-text", "plan-off", "plan-keep", "plan-approve"]) expect(html).toContain(`id="${id}"`);
+  // (Stage 8.6h) the chip, the bar, its goal row, the menu entry and their requests: web/features/plan, tests/web-cards.test.tsx
+  test("index.html: the bar above the composer, the chip's place beside the model chip, the icons; /plan; the CSS", () => {
+    expect(html).toContain('<div id="plan-bar" class="plan-bar" hidden></div>');
     expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('<form id="form"'));
-    expect(html.indexOf('id="plan-chip"')).toBeGreaterThan(html.indexOf('id="model-chip"'));
-    expect(menuEntry(app, "sessionMenu", "plan")).toContain('act: "plan", icon: "list-checks", text: t(planOn(s.id) ? "menu.planOff" : "menu.planOn")'); // (Stage 3.0o)
+    expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('id="esc-hint"'));
+    expect(html.indexOf('<span id="plan-chip-host" class="plan-chip-host"></span>')).toBeGreaterThan(html.indexOf('id="model-chip"'));
     expect(html).toContain('<symbol id="i-list-checks"');
-    // (Stage 5.6i) the chip and the bar have their own icon, not the progress chip's checklist
-    expect(html).toContain('<symbol id="i-map"');
-    const bar = html.slice(html.indexOf('<div id="plan-bar"'), html.indexOf('id="plan-text"'));
-    expect(bar).toContain('<use href="#i-map"/>');
-    expect(html.slice(html.indexOf('id="plan-chip"'), html.indexOf('data-i18n="plan.chip"'))).toContain('<use href="#i-map"/>');
-    // (Stage 5.6i, D292) the goal row in the bar
-    expect(html).toContain('<div id="plan-goal" class="plan-goal" hidden></div>');
-    expect(html.indexOf('id="plan-goal"')).toBeGreaterThan(html.indexOf('id="plan-approve"'));
-    expect(html.indexOf('id="plan-goal"')).toBeLessThan(html.indexOf('id="esc-hint"'));
-  });
-
-  test("app.js: the state drives the bar; approve posts {approve, requestId}; /plan, the chip and the menu toggle", () => {
-    expect(fnBody(app, "syncHeader")).toContain("syncPlan();");
-    const sync = fnBody(app, "syncPlan");
-    expect(sync).toContain("planProposed(st, planKept.get(current))");
-    expect(sync).toContain('$("plan-approve").hidden = !ready;');
-    expect(app).toContain("JSON.stringify({ approve: true, requestId: uuid(), ...(goal ? { goal } : {}) })");
-    // (Stage 5.6i, D292) once ready and without a goal, the row offers the last goal set in this project; checked and
-    // empty: said, nothing sent; the answer's goal is kept for the next plan
-    expect(sync).toContain("planGoalRow(st, ready);");
-    const row = fnBody(app, "planGoalRow");
-    expect(row).toContain("show = ready && !st.goal;");
-    expect(row).toContain("localStorage.getItem(goalLastKey(currentProjectId()))");
-    expect(row).toContain('last.includes("[REDACTED]") ? "" : last');
-    expect(row).toContain('uiCheck("plan-goal-on", t("plan.goalCheck"), t("plan.goalHint"), planGoal.on,');
-    expect(row).toContain('uiInput({ key: "plan-goal", value: planGoal.text,');
-    expect(app).toContain('if (goal === "") { notice(() => t("err.bad_goal")); return; }');
-    expect(app).toContain("if (r && r.goal) { rememberGoal(pid, r.goal.command);");
-    expect(fnBody(app, "rememberGoal")).toContain('command.includes("[REDACTED]")) return;');
-    expect(app).toContain("const goalLastKey = (pid) => `piayn.goalLast.${pid}`;");
-    expect(css).toContain(".plan-goal{");
-    expect(missingKeys(["plan.goalCheck", "plan.goalHint", "plan.goalLabel"])).toEqual([]);
-    expect(fnBody(app, "setPlan")).toContain("JSON.stringify({ on })");
-    expect(menuEntry(app, "sessionMenu", "plan")).toContain("run: (s) => setPlan(s.id, !planOn(s.id)).catch(() => {})");
+    expect(html).toContain('<symbol id="i-map"'); // (Stage 5.6i: the chip's and the bar's own icon)
     expect(app).toContain('\nApp.command("plan", async (arg, sid) => {\n');
-    expect(app).toContain("planKept.set(current, latestAnswerAt(lastState.items));");
-    // declared before anything that may call syncHeader
-    expect(app.indexOf("const planKept = new Map();")).toBeLessThan(app.indexOf("function syncHeader("));
-    expect(css).toContain(".plan-bar{");
-    expect(css).toContain(".plan-chip.on{");
+    expect(app).toContain('planToggle(arg, bridgeCall("planOn", sid))');
+    for (const rule of [".plan-goal{", ".plan-bar{", ".plan-chip.on{", ".plan-chip-host{ display:contents; }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     // a phone-width model chip leaves room for the plan chip only while that one is shown
     expect(css).toContain(".composer:has(#plan-chip:not([hidden])) .model-chip{ max-width:calc(100% - 7em); }");
-    // an approval that finds plan mode off already (an earlier one went through) says nothing
-    expect(app).toContain('if (err.code === "plan_off") return;');
+    expect(missingKeys(["plan.goalCheck", "plan.goalHint", "plan.goalLabel"])).toEqual([]);
   });
 });

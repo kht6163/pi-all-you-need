@@ -57,6 +57,8 @@ window.PiaynBridge = (() => {
     emit: (name, ...a) => App.emit(name, ...a), syncHash: () => syncHash(), setDrawer: (open) => setDrawer(open),
     unknownBusy: (id) => unknownBusy.add(id), get lastActivity() { return LIST.lastActivity; }, get listEvents() { return listOrder.events; },
     get busyMode() { return busyMode; }, setBusyMode: (m) => setBusyMode(m), // (Stage 8.6g: the queue bar, web/features/queue)
+    // (Stage 8.6h) plan mode, goals and limits (web/features/plan, limits): the goal editor's error, the notice cleared, Stop
+    cxFailed: (err) => cxFailed(err), clearNotice: () => clearNotice(), stop: () => stop(),
     get uploadMax() { return uploadMax; }, nextAttKey: () => ++attKey, retryable: (code) => RETRYABLE.has(code),
     enqueueUpload: (sid, a) => enqueueUpload(sid, a), attachmentChip: (a, o) => attachmentChip(a, o), attMeta: (a) => attMeta(a),
     openCtxDialog: (o) => openCtxDialog(o), get cxMax() { return CX_MAX; },

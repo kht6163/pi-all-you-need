@@ -7,81 +7,9 @@
 // /api/limits: Off, 1, 6, 12 or 24 hours) and, under it, "Limits seen lately" (Stage 3.9u2, D188: GET /api/limits/seen,
 // the last few failed responses the gate looked at and what it decided). The list row's "limited" mark is app.js's
 // (lib.js rowStatus).
-const { limitChoices, limitLine, limitNotice, limitSeenLine } = window.PiaynLib;
-let limNow = null, limTimer = 0, limBusy = false;
-/** The open session's state: its limit (with the offset of this browser's clock) kept, the line drawn, ticking. */
-function limState(state) {
-  const l = state && state.limit;
-  limNow = l && typeof l === "object" && Number.isFinite(l.until) ? { ...l, off: Number.isFinite(l.now) ? Date.now() - l.now : 0 } : null;
-  limPaint();
-  // the open session's own row follows its state at once (as syncOwnRow does for busy)
-  const on = !!limNow && !!(state && state.busy);
-  let moved = false;
-  for (const r of knownSessions()) if (r.id === current && !!r.limited !== on) { if (on) r.limited = true; else delete r.limited; moved = true; }
-  if (moved) syncRowStates();
-  if (limNow && !limTimer) limTimer = App.tick(limPaint);
-  else if (!limNow && limTimer) { limTimer(); limTimer = 0; }
-}
-App.on("state", limState, 62);
-App.on("sessionClose", () => limState(null), 112);
-/** The waiting line in the working row (made once per row; fillWorking leaves what it did not make alone). */
-function limPaint() {
-  const row = $("col").querySelector('[data-key="working"]');
-  let box = $("col").querySelector(".live-limit");
-  if (box && (!limNow || !row || box.parentNode !== row)) { box.remove(); box = null; }
-  if (!limNow || !row) return;
-  const v = limitLine(limNow, Date.now(), limNow.off);
-  if (!v) return;
-  if (!box) {
-    box = el("div", "live-limit");
-    const what = el("span", "live-limit-what"), next = el("span", "live-limit-next");
-    what.setAttribute("role", "status");
-    next.setAttribute("aria-hidden", "true");
-    const b = el("button", "btn btn-outline live-retry");
-    b.type = "button";
-    b.append(icon("rotate-ccw"), el("span", "", t("limits.retry")));
-    b.onclick = () => void limRetry();
-    const s = el("button", "btn btn-outline live-retry live-stop");
-    s.type = "button";
-    s.append(icon("square"), el("span", "", t("limits.stop")));
-    s.onclick = () => stop();
-    box.append(icon("clock"), what, next, b, s);
-    row.appendChild(box);
-  }
-  const [, what, next, b, s] = box.children;
-  if (what.textContent !== v.what) what.textContent = v.what;
-  if (next.textContent !== v.next) next.textContent = v.next;
-  const label = b.lastChild;
-  if (label.textContent !== t("limits.retry")) label.textContent = t("limits.retry");
-  if (s.lastChild.textContent !== t("limits.stop")) s.lastChild.textContent = t("limits.stop");
-  if (s.title !== t("limits.stopHint")) s.title = t("limits.stopHint");
-  b.disabled = limBusy || v.probing || v.retryIn > 0;
-  const title = v.retryIn > 0 ? t("limits.retryIn", { seconds: v.retryIn }) : t("limits.retryHint");
-  if (b.title !== title) b.title = title;
-}
-/** Retry now: the run's next look sends the request at once. */
-async function limRetry() {
-  const id = current;
-  if (!id || limBusy) return;
-  limBusy = true;
-  limPaint();
-  try {
-    const r = await api(`/api/sessions/${encodeURIComponent(id)}/limit`, { method: "POST", body: "{}" });
-    if (current === id && r && r.limit && limNow) limNow = { ...r.limit, off: Number.isFinite(r.limit.now) ? Date.now() - r.limit.now : limNow.off };
-  } catch (err) {
-    if (!loggedOut(err)) notice(() => window.PiaynLib.requestErrorText(err.code, err.message, err.params), "info");
-  } finally { limBusy = false; limPaint(); }
-}
-/** A long wait began somewhere (event: limit): one notice in this tab. */
-function onLimitEvent(ev) {
-  let d;
-  try { d = JSON.parse(ev.data); } catch { return; }
-  if (!d || typeof d.id !== "string") return;
-  const row = knownSessions().find((s) => s.id === d.id);
-  const title = row ? sessionTitle(row.title) : `#${d.id}`;
-  notice(() => limitNotice(d, title, Date.now()), "info");
-}
-App.onSse("limit", onLimitEvent, { stream: "both", order: 152 }); // a wait of 10 minutes or more (Stage 3.9u)
+const { limitChoices, limitSeenLine } = window.PiaynLib;
+// (Stage 8.6h) the chat's side (the waiting line in the working row, the row's mark, the long wait's notice: state 62,
+// sessionClose 112, SSE limit 152) is web/features/limits.
 
 // ---- Settings > Providers: "Wait for a limit"
 let limHours = null, limSaving = false, limMsg = null, limSeen = null;
@@ -163,4 +91,4 @@ async function limSave(hours) {
   } finally { limSaving = false; limDraw(); }
 }
 App.on("settingsTab", (tab) => { if (tab === "providers") void limLoad(); }, 12);
-App.on("relocalize", () => { if ($("lim-card")) limDraw(); limPaint(); }, 252);
+App.on("relocalize", () => { if ($("lim-card")) limDraw(); }, 252);

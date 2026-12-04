@@ -157,7 +157,6 @@ describe("app.js registrations", () => {
       "() => { stick = true; setView(true); }",
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',
-      '() => { $("goal-chip").hidden = true; }',
       "refreshSessionModel",
     ])).toEqual([]);
   });
@@ -218,7 +217,6 @@ describe("app.js registrations", () => {
       "() => { liveSeen = undefined; syncLiveTimer(); }",
       '() => { $("meter").hidden = true; }',
       '() => { $("instr-chip").hidden = true; }',
-      '() => { $("goal-chip").hidden = true; }',
       "() => setView(true)",
       "renderSessions",
       "() => hub.syncList()",
