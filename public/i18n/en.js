@@ -194,6 +194,7 @@
     "upload.err.fs": "Could not save the file on the server (see the server log)",
     "upload.failed": "Upload failed ({detail})",
     "error.unknown": "unknown error",
+    "err.bad_json": "Could not read the server's answer. Try again",
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit

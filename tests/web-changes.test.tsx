@@ -246,6 +246,16 @@ describe("the view", () => {
     expect($("ch-meta").textContent).toBe(tt("changes.countPi", { count: 0 }));
     await shut();
   });
+  test("(Stage 8.8s) an answer without files / piOnly counts 0 (lib changeCount), drawn without throwing", async () => {
+    W.fakeApi({ [URL7]: { git: false } });
+    await act(async () => { openChanges(); });
+    await waitFor(() => expect($("ch-meta").textContent).toBe(tt("changes.countPi", { count: 0 })));
+    await shut();
+    W.fakeApi({ [URL7]: { git: true } });
+    await act(async () => { openChanges(); });
+    await waitFor(() => expect($("ch-meta").textContent).toBe(tt("changes.count", { count: 0 })));
+    await shut();
+  });
 });
 
 describe("the count after a run", () => {

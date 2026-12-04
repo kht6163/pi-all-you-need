@@ -216,6 +216,7 @@
     "upload.err.fs": "서버에 파일을 저장하지 못했어요 (서버 로그 확인)",
     "upload.failed": "업로드 실패 ({detail})",
     "error.unknown": "알 수 없는 오류",
+    "err.bad_json": "서버 응답을 읽지 못했어요. 다시 시도하세요",
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit

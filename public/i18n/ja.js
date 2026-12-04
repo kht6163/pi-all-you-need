@@ -193,6 +193,7 @@
     "upload.err.fs": "サーバーにファイルを保存できませんでした (サーバーログを確認してください)",
     "upload.failed": "アップロード失敗 ({detail})",
     "error.unknown": "不明なエラー",
+    "err.bad_json": "サーバーの応答を読み取れませんでした。もう一度お試しください",
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit

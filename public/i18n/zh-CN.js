@@ -194,6 +194,7 @@
     "upload.err.fs": "无法在服务器上保存文件（请查看服务器日志）",
     "upload.failed": "上传失败（{detail}）",
     "error.unknown": "未知错误",
+    "err.bad_json": "无法读取服务器的响应，请重试",
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit

@@ -8,6 +8,7 @@
 // hub directly (headMade()). env: app.js's functions declared after the call, read only when called.
 import { pageStores } from "./stores.ts";
 import { pageCommands } from "./commands.ts";
+import { okBody } from "./api.ts";
 
 /** What app.js gives the head: its own functions, called only once the page runs (all declared after the call). */
 export type PageHeadEnv = {
@@ -81,15 +82,15 @@ export function focusBack(n: HTMLElement | null | undefined): boolean {
 /**
  * The page's api: a server call's JSON. A 401 shows the login form (env) and throws Error("unauthorized"); a failure
  * throws an Error with the server's `code` (+ `params`) for the UI's own language and its (English) text as the message.
- * A body that is not JSON is {} (Q1 makes it an error).
+ * (Stage 8.8s, D434) A 2xx body that is not JSON throws code "bad_json" (no longer a {}); an empty 204 is null (api.ts okBody).
  */
 export function pageApi(showLogin: () => void) {
   return async function api(path: string, opts: RequestInit = {}): Promise<any> {
     const res = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
     if (res.status === 401) { showLogin(); throw new Error("unauthorized"); }
-    const body: any = await res.json().catch(() => ({}));
-    if (!res.ok) { const e: any = new Error(body.error || res.statusText); e.code = body.code; e.params = body.params; throw e; }
-    return body;
+    if (res.ok) return okBody(res);
+    const body: any = (await res.json().catch(() => null)) || {};
+    const e: any = new Error(body.error || res.statusText); e.code = body.code; e.params = body.params; throw e;
   };
 }
 

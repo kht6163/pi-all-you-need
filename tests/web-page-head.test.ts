@@ -82,7 +82,7 @@ describe("pageHead", () => {
     } finally { g.PiaynBridge = was; }
   });
 
-  test("api: the JSON; a 401 shows the login and throws unauthorized; a failure carries the server's code; a body that is not JSON is {}", async () => {
+  test("api: the JSON; a 401 shows the login and throws unauthorized; a failure carries the server's code; a 2xx body that is not JSON throws code bad_json (Stage 8.8s; was {}, tests/web-api.test.ts)", async () => {
     const fetch0 = g.fetch;
     const answers: Record<string, Response> = {
       "/ok": new Response(JSON.stringify({ a: 1 }), { status: 200 }),
@@ -100,7 +100,8 @@ describe("pageHead", () => {
       expect([e401.message, head.loggedOut(e401), log]).toEqual(["unauthorized", true, [["login"]]]);
       const bad = await head.api("/bad").catch((e: any) => e);
       expect([bad.message, bad.code, bad.params, head.loggedOut(bad)]).toEqual(["nope", "x_y", { n: 2 }, false]);
-      expect(await head.api("/text")).toEqual({});
+      const text = await head.api("/text").catch((e: any) => e);
+      expect([text.code, head.loggedOut(text)]).toEqual(["bad_json", false]);
     } finally { g.fetch = fetch0; }
   });
 

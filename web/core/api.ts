@@ -11,18 +11,34 @@ let own: Api | null = null;
 /** A test's fake (null: back to the page's). */
 export function setApi(f: Api | null): void { own = f; }
 
+/**
+ * (Stage 8.8s, D434) A successful answer's body: its JSON; null for an empty 204 / 205 (no route gives one to api()
+ * today: src/features/files.ts's 204s are read with fetch). A 2xx whose body is not JSON (or is cut while it is read: a
+ * page reload, a proxy) throws Error + code "bad_json" (err.bad_json) instead of standing in a {}: a caller met it as an
+ * empty answer (Stage 8.6c's design list) or broke on it (Changes' c.piOnly.length).
+ */
+export async function okBody(res: Response): Promise<unknown> {
+  let text: string;
+  try { text = await res.text(); } catch { throw badJson(res.status); }
+  if ((res.status === 204 || res.status === 205) && !text) return null;
+  try { return JSON.parse(text); } catch { throw badJson(res.status); }
+}
+function badJson(status: number): Error {
+  return Object.assign(new Error(`the server's answer (${status}) was not JSON`), { code: "bad_json" });
+}
+
 async function plain(path: string, init?: RequestInit): Promise<unknown> {
   const r = await fetch(path, { credentials: "same-origin", ...init });
   if (r.status === 401) throw new Error("unauthorized");
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.json();
+  return okBody(r);
 }
 
 let base: Api = plain;
 /** Test only: what answers when neither a fake nor the page's api is there (null: fetch). */
 export function setApiBase(f: Api | null): void { base = f ?? plain; }
 
-/** GET (or init's method) path: the parsed JSON; throws on a failure ("unauthorized" on 401). */
+/** GET (or init's method) path: the parsed JSON (null: an empty 204); throws on a failure ("unauthorized" on 401, code "bad_json" for a 2xx that is not JSON). */
 export function api(path: string, init?: RequestInit): Promise<unknown> {
   const f = own ?? (page.has("api") ? page.api : undefined) ?? base;
   return f(path, init);

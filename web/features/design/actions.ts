@@ -30,7 +30,7 @@ export const focusNext: { sel: string | null } = { sel: null };
 const listUrl = (sid: string): string => lib().designListUrl(sid);
 const commentUrl = (sid: string, did: string, cid?: string) => `${listUrl(sid)}/${encodeURIComponent(did)}/comments${cid ? `/${encodeURIComponent(cid)}` : ""}`;
 
-/** A list answer of the right shape (Stage 8.6c: a reply cut while the page reloads comes back from app.js api() as {}). */
+/** A list answer of the right shape (Stage 8.6c: a reply cut while the page reloads came back from api() as {}; since 8.8s it throws code "bad_json", read the same way below). */
 const isList = (r: any): boolean => !!r && typeof r === "object" && Array.isArray(r.designs);
 /** A canvas's answers that were not a list, one after another (read again a few times, then said). */
 const BAD_TRIES = 3;
@@ -45,14 +45,14 @@ export async function load(): Promise<void> {
   const { dssLoad } = await import("../design-system/store.ts");
   void dssLoad(sid);
   let r: any, error = "";
-  try { r = await api(listUrl(sid)); } catch (err) { if (loggedOut(err)) return; error = errorText(err); }
+  try { r = await api(listUrl(sid)); } catch (err) { if (loggedOut(err)) return; if ((err as { code?: unknown }).code !== "bad_json") error = errorText(err); }
   if (!cv || cv !== c || c.seq !== seq) return;
   if (!error && !isList(r)) {
     if (c.list) return; // (the list before it stays)
     const n = (bad.get(c) ?? 0) + 1;
     bad.set(c, n);
     if (n < BAD_TRIES) { setTimeout(() => { if (cv === c && c.seq === seq) void load(); }, 200 * n); return; }
-    error = errorText(new Error("bad answer"));
+    error = errorText(Object.assign(new Error("bad answer"), { code: "bad_json" }));
   }
   bad.delete(c);
   c.loading = false;
