@@ -173,19 +173,12 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
     expect(UI.mergeFavorites(["x/1"], new Map())).toEqual(["x/1"]);
     expect(UI.mergeFavorites(null, done({ "p/a": [true, 1] }))).toEqual(["p/a"]);
   });
-  test("wiring: every model menu groups with the favorites; the chip menu's star; i18n and the star icon", () => {
+  test("wiring: every model menu groups with the favorites; i18n and the star icon", () => {
     const app = appSource(), html = htmlSource();
-    expect(app.split("groupModelRows(rows, favoritesState)").length).toBe(2); // the chip menu (Settings > Models and Projects: React, Stage 8.7h)
-    for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("L().groupModelRows(rows, ");
+    // (the chip menu, its star, its saves and their merge: web/core/models.ts and web/features/model-chip since Stage 8.7d,
+    // tests/web-model-chip.test.tsx; Settings > Models and Projects: React, Stage 8.7h)
+    for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx", "web/features/model-chip/ModelChip.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("L().groupModelRows(rows, ");
     expect(app).not.toContain("groupModelRows(rows)");
-    expect(app).toContain('if (Array.isArray(r.favorites) && !favPending) favoritesState = r.favorites;');
-    expect(app).toContain('api("/api/settings/favorites", { method: "POST", body: JSON.stringify({ model: key, on }) })');
-    expect(app).toContain('if (star) { toggleFavorite(star.dataset.key); return; }');
-    expect(app).toContain('star.setAttribute("aria-pressed", String(on));');
-    expect(app).toContain("const txt = modelRowText(m, g.favorites);"); // a Favorites row names its provider
-    expect(app).toContain('t(on ? "model.unstar" : "model.star", { model: txt.star })');
-    expect(app).toContain("if (favLast) favoritesState = mergeFavorites(favLast.list, favDone);");
-    expect(app).not.toContain("favPending === 1");
     expect(html).toContain('<symbol id="i-star"');
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain("return [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list (React since Stage 8.6i)
     for (const f of I18N_LOCALES) {
@@ -199,11 +192,11 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
   const app = appSource();
   const html = htmlSource();
   test("index.html: the chip and menu are in the composer (the providers page: React, tests/web-providers.test.tsx)", () => {
-    for (const id of ["model-chip", "model-menu", "model-q", "model-list", "model-default"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
-    for (const id of ["pv-form", "prov-list", "sm-list"]) expect(html).not.toContain(`id="${id}"`);
+    for (const id of ["model-chip", "model-menu", "model-q", "model-list", "model-default", "pv-form", "prov-list", "sm-list"]) expect(html).not.toContain(`id="${id}"`); // (the chips and the menu: web/features/model-chip, Stage 8.7d)
     for (const id of ["i-external", "i-chevron-down", "i-lock", "i-key", "i-log-in", "i-box"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
     const composer = html.slice(html.indexOf('<form id="form"'), html.indexOf("</form>", html.indexOf('<form id="form"')));
-    expect(composer).toContain('id="model-chip"');
+    expect(composer).toContain('<span id="chip-host" class="host-part"></span>'); // (the chips: web/features/model-chip, Stage 8.7d)
+    expect(html).toContain('<div id="model-menu-host" class="host-part"></div>');
   });
   test("Settings > Providers (web/features/providers): answers and the key are cleared once sent and never stored; a closed card / left page / closed tab cancels the sign-in", () => {
     const dir = join(ROOT, "web/features/providers");
@@ -231,9 +224,7 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
   test("app.js: focus and per-session state survive rebuilds (model menu, sign-in card, empty state, images)", () => {
     // an empty long-poll does not draw the card again (the sign-in card's focus: tests/web-providers.test.tsx)
     expect(readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8")).toContain("if (!same) bump();");
-    // the model menu keeps the keyboard across a rebuild and closes when Tab leaves it
-    expect(app).toContain("focusedLevel && [...$(\"model-list\").querySelectorAll(\".mm-level\")]");
-    expect(app).toMatch(/\$\("model-menu"\)\.addEventListener\("focusout", \(e\) => \{\n  const to = e\.relatedTarget;\n  if \(!to \|\| \$\("model-menu"\)\.contains\(to\) \|\| \$\("model-chip"\)\.contains\(to\)\) return;\n  closeModelMenu\(false\);/);
+    // (the model menu keeps the keyboard across a rebuild and closes when Tab leaves it: tests/web-model-chip.test.tsx, Stage 8.7d)
     // the empty state names the chip's model; images follow the open session's model
     expect((app.match(/providerReady \? readyModelText\(\) :/g) ?? []).length).toBe(2);
     expect(app).toContain('vision = current && sessionInfo && sessionInfo.sid === current && typeof sessionInfo.vision === "boolean" ? sessionInfo.vision : meVision;');

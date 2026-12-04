@@ -174,7 +174,7 @@ describe("app.js registrations", () => {
     // (the drawer's and the confirmation's: web/features/frame/index.ts since Stage 8.7i)
     // the menus' outside-click handlers are one-line functions right after their close (the session menu's: React's,
     // web/features/menus/MenuHost.tsx; its head menu opens with "open:overlay": web/core/menus.ts open)
-    expect(app).toContain(`closeModelMenu(false); }\n${line("model-menu")}`);
+    // (the model and thinking menus': web/features/model-chip since Stage 8.7d, their overlays in its index.ts)
     // (the fork menu's: web/features/fork/ForkMenu.tsx since Stage 8.6i, its overlay in web/features/fork/index.ts)
     const names = regs.map((r) => r.name);
     expect(Object.keys(CLOSES).filter((n) => !names.includes(n))).toEqual([]); // (a feature's new overlay is free: no exact list)

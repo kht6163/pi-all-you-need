@@ -235,7 +235,7 @@ describe("app.js registrations", () => {
       settingsTab: ["", "tab"], // (Stage 3.4b)
       sessionRow: ["", "s", "s, line", "s, line, row"], // (Stage 3.4b; line: the row's slot part since Stage 8.5d)
       deleteConfirm: ["", "s", "s, add"], // (Stage 3.4b)
-      modelChip: ["", "c", "c, m"], // (Stage 3.6i)
+      // (modelChip, Stage 3.6i: gone with app.d/think-chip.js — both chips are web/features/model-chip since Stage 8.7d)
       sessionFilter: [""], sessionCreated: ["", "id", "sid"], // (Stage 3.8h)
       mentionItems: ["", "{ sid, m }"], // (Stage 3.9l)
       extCard: ["", "row", "row, card"], // (Stage 3.9v)

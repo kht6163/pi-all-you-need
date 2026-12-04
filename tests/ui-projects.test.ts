@@ -311,7 +311,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(require("node:fs").readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8")).toContain("if (env.askedForProject(e)) { /* the folder picker asks for a project; the text stays for after it */ }");
     const atts = readFileSync(join(ROOT, "web", "core", "attachments.ts"), "utf8"); // (Stage 8.7b)
     expect(atts).toContain('if (!env.askedForProject(err)) env.notice(() => env.t("att.sessionFailed"');
-    expect(app).toContain('if (!askedForProject(err)) setModelMsg(() => t("model.change_failed"');
+    expect(readFileSync(join(import.meta.dir, "..", "web", "core", "models.ts"), "utf8")).toContain('if (!env.askedForProject(err)) setMsg(() => env.t("model.change_failed"'); // (the model menu: web/core/models.ts, Stage 8.7d)
     // the new-session buttons go through newSession (no direct POST without a project)
     expect(app).toContain('$("new").onclick = () => newSession();');
     expect(app).toContain('$("new-top").onclick = () => newSession();');
@@ -425,11 +425,10 @@ describe("per-project default model (Stage 2.4d)", () => {
   test("settings > projects: a model button per row, the shared radio rows, POST /api/projects/:id/model, the chip follows", () => {
     // (the row's model button, its list, the save: tests/web-projects.test.tsx, Stage 8.5k)
     // the chip and its menu: the project's default first, then the global one
-    expect(fnBody(app, "chipRef")).toContain('project: sessionInfo.follows === "project"');
+    // (chipRef and the menu's "Follow ..." row: web/core/models.ts and web/features/model-chip since Stage 8.7d,
+    // tests/web-model-chip.test.tsx; what app.js hands them is the project's default)
     expect(app).toContain('const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));');
-    expect(fnBody(app, "renderModelMenu")).toContain('t(pd ? "model.follow_project" : "model.follow_default", { model: def })');
-    // an open session that follows a default: the server's follows decides the "Follow ..." row, not the cached rows
-    expect(fnBody(app, "renderModelMenu")).toContain('const pd = known ? (sessionInfo.follows === "project" ? sessionInfo.model : null) : projectDefault();');
+    expect(app).toContain("projectDefault: () => projectDefault(),");
     // the send gate with no session open checks the default the chip shows: the target project's, else the global one
     const gate = fnBody(app, "blockState");
     expect(gate).toContain("const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());");

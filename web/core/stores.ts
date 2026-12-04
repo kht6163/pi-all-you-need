@@ -7,9 +7,28 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import type { MeInfo } from "../../src/shared/me.ts";
 import type { ListProject, ListRow, ProjectListEntry } from "../../src/shared/list.ts";
 
+export type ModelRef = { provider: string; modelId: string };
+/** What the next message uses (web/core/models.ts chipRef): its model, level, whether the session chose it (own), --model, a project's default. */
+export type ChipRef = { ref: ModelRef | null; level: string; own: boolean; pinned: boolean; project: boolean };
+
 export type MeState = {
   /** /api/me's last answer (null before the first). */
   me: MeInfo | null;
+  /** (Stage 8.7d, D428) GET /api/models' rows (null: not loaded) [modelRows], when [modelsAt], the request on its way
+   *  [modelsLoading], the starred models' keys [favoritesState] (web/core/models.ts). */
+  models: any[] | null;
+  modelsAt: number;
+  modelsLoading: Promise<any[]> | null;
+  favorites: string[];
+  /** The open session's next model, GET / POST /api/sessions/:id/model's answer with its sid [sessionInfo]; one more per
+   *  request (a stale answer is dropped) [sessionGen]. */
+  sessionModel: any | null;
+  sessionModelGen: number;
+  /** What the chip and the menu show, as app.js last knew it (models.ts sync, was renderChip): the ref, the send gate's
+   *  warning, /api/me's default, the default "Follow" names; rev: one more per sync. */
+  chip: { c: ChipRef; warn: boolean; def: (ModelRef & { thinkingLevel?: string }) | null; follow: ModelRef | null; rev: number };
+  /** The model menu's message line. */
+  modelMsg: { fn: () => string; kind: string } | null;
 };
 
 export type UiState = {
@@ -179,7 +198,10 @@ export type MentionPop = {
 
 export type Stores = { me: StoreApi<MeState>; ui: StoreApi<UiState>; list: StoreApi<ListState>; session: StoreApi<SessionState>; composer: StoreApi<ComposerState>; topbar: StoreApi<TopbarState> };
 
-export const meInitial = (): MeState => ({ me: null });
+export const meInitial = (): MeState => ({
+  me: null, models: null, modelsAt: 0, modelsLoading: null, favorites: [], sessionModel: null, sessionModelGen: 0,
+  chip: { c: { ref: null, level: "", own: false, pinned: false, project: false }, warn: false, def: null, follow: null, rev: 0 }, modelMsg: null,
+});
 export const uiInitial = (): UiState => ({
   page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false,
   themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false, occasion: { name: "", n: 0 },

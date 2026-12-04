@@ -296,7 +296,7 @@ describe("browser side", () => {
     for (const s of ['id="sm-titles"', "data-titles-opt={x}", 'id="sm-titles-msg"']) expect(pane).toContain(s);
     expect(store).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
     expect(store).toContain('if (r && typeof r.autoTitles === "boolean" && !s.titlesBusy) p.autoTitles = r.autoTitles;');
-    expect(app).toContain('bridgeCall("modelsTaken", r);');
+    expect(app).toContain('taken: (r) => bridgeCall("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d)
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
     expect(app).toContain("if (LIST.applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
     expect(app).toContain("LIST.setTitle(current, rawTitle(ev.title));");

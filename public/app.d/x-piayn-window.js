@@ -164,8 +164,8 @@ window.__piayn = Object.freeze({
   get saSyncCards() { return window.PiaynBridge.provided.subagents.saSyncCards; },
   get saSyncParent() { return window.PiaynBridge.provided.subagents.saSyncParent; },
   get saUnfolded() { return window.PiaynBridge.provided.subagents.saUnfolded; },
-  // app.d/think-chip.js
-  get tcClose() { return tcClose; },
+  // the thinking menu (web/features/model-chip since Stage 8.7d)
+  get tcClose() { return window.PiaynBridge.provided.thinkMenuClose; },
   // web/features/viewer (React since Stage 8.3d): what it provides
   get openFileViewer() { return window.PiaynBridge.provided.viewerOpen; },
   // web/features/memory (React since Stage 8.2e: what it provides)

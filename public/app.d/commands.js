@@ -212,14 +212,14 @@ $("cmd").addEventListener("click", (e) => {
 /** POST the open session's model choice (body as the model menu's) and keep its answer. */
 async function commandModel(sid, body) {
   const r = await api(`/api/sessions/${sid}/model`, { method: "POST", body: JSON.stringify(body) });
-  if (sid === current) { sessionGen++; sessionInfo = { sid, ...r }; }
+  if (sid === current) { sessionGen = sessionGen + 1; sessionInfo = { sid, ...r }; } // (store-backed, Stage 8.7d)
   syncReady();
   return r;
 }
 /** Opens the model menu (when closed) on the composer's model chip, with its search set to `q` when it shows one. */
 function commandModelMenu(q) {
   if ($("model-menu").hidden) openModelMenu();
-  if (q && !$("model-search").hidden) { $("model-q").value = q; renderModelMenu(); }
+  if (q && !$("model-search").hidden) bridgeCall("modelMenuQuery", q); // (the menu: web/features/model-chip, Stage 8.7d)
 }
 /** A request that failed (the error text function the context dialogs' requests return) as a thrown error. */
 async function orThrow(p) { const why = await p; if (why) throw Object.assign(new Error("failed"), { why }); }

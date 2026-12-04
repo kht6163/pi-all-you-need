@@ -210,16 +210,8 @@
       <div id="esc-hint-host" class="host-part"></div>
       <p id="setup-bar" class="setup-bar" hidden><svg class="i"><use href="#i-triangle-alert"/></svg><span id="setup-text"></span><button type="button" id="setup-link" class="link-btn"></button></p>
       <div id="notice-host" class="host-part"></div>
-      <!-- the composer's model menu (the chip below opens it): this session's model, "follow default", a thinking row under
-           the current model, "make default". Rows are built by app.js from GET /api/models. -->
-      <div id="model-menu" class="model-menu" role="dialog" data-i18n-aria-label="model.chip_title" hidden>
-        <div class="mm-head"><span class="mm-title" data-i18n="model.chip_title"></span><button type="button" id="model-manage" class="link-btn" data-i18n="model.manage"></button></div>
-        <p id="model-lock" class="mm-note" hidden></p>
-        <label id="model-search" class="search mm-search" hidden><svg class="i"><use href="#i-search"/></svg><input id="model-q" type="search" data-i18n-placeholder="model.search" data-i18n-aria-label="model.search" autocomplete="off" enterkeyhint="go"></label>
-        <div id="model-list" class="mm-list" role="listbox" data-i18n-aria-label="model.list_label"></div>
-        <p id="model-msg" class="mm-note" role="status" hidden></p>
-        <div class="mm-foot"><button type="button" id="model-default" class="btn btn-outline mm-default" hidden><svg class="i"><use href="#i-check"/></svg><span data-i18n="model.set_default"></span></button></div>
-      </div>
+      <!-- (Stage 8.7d, D428) the composer's model menu (#model-menu; the chip below opens it): web/features/model-chip -->
+      <div id="model-menu-host" class="host-part"></div>
       <!-- @ file mentions: the open session's files matching the @path at the caret (div#mention: web/features/composer, Stage 8.7b) -->
       <span id="mention-host" class="host-part"></span>
       <!-- slash commands: the app's commands matching the "/name" being typed (rows built by app.js from lib.js COMMANDS) -->
@@ -233,10 +225,8 @@
         <div class="composer-row">
           <button type="button" id="attach" class="icon-btn attach" data-i18n-aria-label="att.label" data-i18n-title="att.title"><svg class="i"><use href="#i-paperclip"/></svg></button>
           <input type="file" id="file-input" multiple hidden>
-          <!-- (Stage 8.7a) the model and thinking chips' place (8.7 C2 mounts there) -->
-          <span id="chip-host" class="host-part"><button type="button" id="model-chip" class="model-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu"><svg class="i"><use href="#i-box"/></svg><span id="model-chip-text" class="mc-text"></span><span id="model-chip-think" class="mc-think" hidden></span><svg class="i mc-chev"><use href="#i-chevron-down"/></svg></button>
-          <!-- the thinking level the next message runs with (Stage 3.6i, public/app.d/think-chip.js): a click lists the model's levels -->
-          <span class="think-wrap"><button type="button" id="think-chip" class="think-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="think-menu" hidden><svg class="i"><use href="#i-lightbulb"/></svg><span id="think-chip-text" class="tc-text"></span><span id="think-chip-bars" class="tc-bars" aria-hidden="true"></span></button><div id="think-menu" class="menu think-menu" role="menu" data-i18n-aria-label="tc.menu" hidden></div></span></span>
+          <!-- (Stage 8.7d, D428) the model chip (#model-chip) and the thinking chip (#think-chip, #think-menu): web/features/model-chip -->
+          <span id="chip-host" class="host-part"></span>
           <!-- plan mode on / off for the open session (Stage 2.5f) -->
           <span id="plan-chip-host" class="plan-chip-host"></span>
           <span class="hint hide-mobile" data-i18n="composer.hint"></span>

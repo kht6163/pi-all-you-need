@@ -8,10 +8,10 @@ import { useT } from "../core/i18n.ts";
 
 const L = () => pageLib();
 
-export function Tags({ m }: { m: any }) {
+export function Tags({ m, cls = "pv-tags" }: { m: any; cls?: string }) {
   const t = useT();
   return (
-    <span className="pv-tags">
+    <span className={cls}>
       {m.needsSignIn ? <span className="tag warn">{t("prov.needs_sign_in")}</span> : null}
       {m.contextWindow ? <span className="tag">{L().fmtContext(m.contextWindow)}</span> : null}
       {m.vision ? <span className="tag">{t("pv.tag.vision")}</span> : null}

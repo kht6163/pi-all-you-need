@@ -3,7 +3,8 @@
 // set of stores (app.js's STORE_VARS read and write them; the module bundle's web/core/store.ts gets the same objects);
 // pageList: the sidebar's data actions over the `list` store (app.js makes it with its api); pageSession (Stage 8.6a, D424):
 // the open session's actions over the `session` store (app.js makes it with its page effects). pageComposer (Stage 8.7a, D427): the composer's
-// actions over the `composer` store (app.js makes it with its page effects). Gone with lib.js in 8.8.
+// actions over the `composer` store (app.js makes it with its page effects). pageModels (Stage 8.7d, D428): the model list and the chip's model over the `me`
+// store. Gone with lib.js in 8.8.
 export { pageStores } from "./stores.ts";
 export { pageList } from "./list.ts";
 export { pageSession } from "./session.ts";
@@ -18,3 +19,4 @@ export { pageTopbar } from "./topbar.ts";
 export { prefsInit, setTheme, setShowThinking, setFoldActivity, setAppearance } from "./prefs.ts";
 // (Stage 8.7i) a menu and the page's size (legacy().onViewportResize, followOpener)
 export { followOpener, onViewportResize } from "./viewport.ts";
+export { pageModels } from "./models.ts";

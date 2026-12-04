@@ -53,8 +53,8 @@ addEventListener("popstate", () => backStack.onPop());
 //   asks). Without an add the confirmation opens at once, as before
 // (Stage 3.6a's hook sessionTree, the sidebar's order, and Stage 4.1e's sessionView, a feature's own view, had one
 // handler each: the session list draws its tree and the Priority view itself since Stage 8.5d, web/features/sidebar)
-// Stage 3.6i (D130): - "modelChip" (c, m): renderChip, at its end: c the chip's chipRef(), m the model's row (or
-//   undefined): a feature beside the model chip follows it (app.d/think-chip.js)
+// (Stage 3.6i's hook modelChip, the thinking chip beside the model chip, had one handler: both chips are
+// web/features/model-chip since Stage 8.7d)
 // Stage 3.8h (D151): the sidebar's filter and a new session:
 // - "sessionFilter" (): renderSessions, through App.first: a handler that returns a function keeps only the sessions it
 //   returns true for (session tags' filter), in every view and while searching; a Projects view group it leaves empty is
@@ -112,7 +112,6 @@ const App = window.PiaynLib.hookRegistry([
   "settingsTab",
   "sessionRow",
   "deleteConfirm",
-  "modelChip",
   "sessionFilter",
   "sessionCreated",
   "mentionItems",
@@ -206,6 +205,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ti
 // (Stage 8.5l) ownWorktree: "Own git worktree" for new sessions (web/features/new-session reads it from storage at load).
 // (Stage 8.7g) page, settingsTab: the settings dialog (web/features/settings); themePref, showThinking, foldActivity,
 // appearance: Settings > General's choices (web/features/general draws them; web/core/prefs.ts sets them, Stage 8.7i).
+// (Stage 8.7d, D428) modelRows, modelsAt, modelsLoading, favoritesState, sessionInfo, sessionGen: the model list and the
+// open session's next model (the `me` store; web/core/models.ts, MODELS below).
 const STORES = window.PiaynLib.pageStores();
 const STORE_VARS = {
   current: ["session", "sid"],
@@ -247,7 +248,13 @@ const STORE_VARS = {
   sending: ["composer", "sending"],
   sendHold: ["composer", "hold"],
   shownFor: ["composer", "shownFor"],
-  browsing: ["composer", "browsing"]
+  browsing: ["composer", "browsing"],
+  modelRows: ["me", "models"],
+  modelsAt: ["me", "modelsAt"],
+  modelsLoading: ["me", "modelsLoading"],
+  favoritesState: ["me", "favorites"],
+  sessionInfo: ["me", "sessionModel"],
+  sessionGen: ["me", "sessionModelGen"]
 };
 /** Makes window[name] read and write field `field` of store `st` (the same value again: no write, Stage 8.6a). */
 function storeVar(name, st, field) {
@@ -333,6 +340,17 @@ const COMPOSER = window.PiaynLib.pageComposer({
   escAllowed: () => !$("app").hidden && page !== "settings" && !pk && !document.body.classList.contains("drawer-open"),
 });
 COMPOSER.loadMode();
+// The model list and the composer's model chip (web/core/models.ts, Stage 8.7d, D428; drawn by web/features/model-chip):
+// what /api/me and the projects say is app.js's (functions and lets declared below, read only when called)
+const MODELS = window.PiaynLib.pageModels({
+  api: (path, init) => api(path, init), t: (k, p) => t(k, p),
+  meDefault: () => meDefault, mePinned: () => mePinned, projectDefault: () => projectDefault(), blockState: () => blockState(),
+  taken: (r) => bridgeCall("modelsTaken", r), // Settings > Models' code mode and session titles (web/features/models-tab, Stage 8.7h)
+  favorites: () => { if (page === "settings" && settingsTab === "models") bridgeCall("modelsTaken", null); }, // (its starred group)
+  syncReady: () => syncReady(), ensureSession: () => ensureSession(), askedForProject: (err) => askedForProject(err),
+  loggedOut: (err) => loggedOut(err), errText: (code, msg, params) => errText(code, msg, params), refreshMe: () => refreshMe(),
+  closeMenu: () => bridgeCall("modelMenuPicked"),
+});
 // Attachments (Stage 8.7b: web/core/attachments.ts over the composer store, its chips web/features/composer's): per-session
 // drafts in memory, the server's limits from /api/me. ATTS.install (the paperclip, drag and drop): the React part.
 const { formatBytes, uploadUrl, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
@@ -1265,32 +1283,16 @@ async function refreshMe() {
 // (Settings > Providers — the CLIProxyAPI card, the built-in providers and their sign-in card — and Settings > Models:
 // web/features/providers and models-tab since Stage 8.7h)
 const { errText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, stepIndex, blockReason, signInChange, signInNext, hasCodeTag } = window.PiaynLib;
-/** (Stage 5.5z, review F5) A model's tags in a <span class=`cls`> (the composer's menu, the settings' radios): needs sign-in, its context, images, reasoning, code mode. */
-function modelTags(m, cls) {
-  const tags = el("span", cls);
-  if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
-  if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
-  if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
-  if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
-  if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
-  return tags;
-}
+// (a model's tags, Stage 5.5z: web/features/model-chip ModelTags and web/ui/model-rows.tsx since Stage 8.7d / 8.7h)
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
 // /api/me answers applied so far (Stage 7.9a): PiP's chip reads its model again after each (web/features/pip
 // modelFollow, on the `me` store applyMe writes; legacy meSeq) — a read of it may have seen a newer default than meSig, which the next answer can show unchanged
 let meSeq = 0;
-// The open session's next model (GET /api/sessions/:id/model): its own (modelSet) or the default. sessionGen drops
-// answers that arrive after a newer request or a session switch.
-let sessionInfo = null, sessionGen = 0;
-let modelRows = null, modelsAt = 0, modelsLoading = null, modelMsg = null;
-// The starred models (Stage 2.5s): modelKey keys from GET /api/models favorites, first in every model menu (lib.js
-// groupModelRows). favPending: stars still being saved (a list load meanwhile would undo them on screen). favSeq numbers
-// the saves in send order; favLast {seq, list} is the newest successful answer and favDone the burst's saved keys
-// (key -> {on, seq}), merged once the burst has all answered (lib.js mergeFavorites).
-let favoritesState = [], favPending = 0, favSeq = 0, favLast = null;
-const favDone = new Map();
+// (sessionInfo, sessionGen: the open session's next model, GET /api/sessions/:id/model, and its request number;
+// modelRows, modelsAt, modelsLoading, favoritesState: GET /api/models and the starred models — store-backed, STORE_VARS,
+// Stage 8.7d: web/core/models.ts)
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -1325,16 +1327,7 @@ function syncReady() {
   syncComposer();
   renderChip();
 }
-async function refreshSessionModel() {
-  const sid = current, gen = ++sessionGen;
-  if (!sid) { sessionInfo = null; syncReady(); return; }
-  let info = null;
-  try { info = { sid, ...(await api(`/api/sessions/${sid}/model`)) }; } catch { info = null; }
-  if (gen !== sessionGen || sid !== current) return;
-  sessionInfo = info;
-  syncReady();
-  if (!$("model-menu").hidden) renderModelMenu();
-}
+function refreshSessionModel() { return MODELS.refreshSession(); }
 App.on("sessionOpen", refreshSessionModel, 200); // the chip: this session's own model or the default
 
 /**
@@ -1370,292 +1363,23 @@ function afterProviderChange() {
   refreshMe().catch(() => {});
   if (current) refreshSessionModel();
   loadProjects().catch(() => {}); // the projects' defaultModelState (chip, send gate, "Follow ..." row) may have changed
-  if (modelRows) loadModels(true).then(() => { renderChip(); if (!$("model-menu").hidden) renderModelMenu(); }).catch(() => {});
+  if (modelRows) loadModels(true).then(() => { renderChip(); }).catch(() => {});
 }
 
-// -- composer model chip and menu
+// -- composer model chip and menu: web/core/models.ts (the list, the stars, the chip's model; MODELS, made above) and
+// web/features/model-chip (the chips and the menu, Stage 8.7d, D428). The names here are one-line adapters for the code
+// that still calls them (app.js, app.d, PiP, Settings > Models / Projects, the fork menu: legacy).
 /**
  * The default the open session (or, with none open, the next new session) follows when its project has a default model
  * of its own (Stage 2.4d; projectModelRef), else null: the global default (meDefault).
  */
 const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));
-function chipRef() {
-  if (current && sessionInfo && sessionInfo.sid === current) return { ref: sessionInfo.model, level: sessionInfo.thinkingLevel, own: !!sessionInfo.modelSet, pinned: !!sessionInfo.pinned || mePinned, project: sessionInfo.follows === "project" };
-  // no session open: the default the next one starts with (its project's, else the global one)
-  const pd = projectDefault();
-  if (pd) return { ref: { provider: pd.provider, modelId: pd.modelId }, level: pd.thinkingLevel || "", own: false, pinned: false, project: true };
-  return { ref: meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null, level: meDefault ? meDefault.thinkingLevel : "", own: false, pinned: mePinned, project: false };
-}
-const findModel = (ref) => (ref && modelRows ? modelRows.find((m) => m.provider === ref.provider && m.id === ref.modelId) : undefined);
-function renderChip() {
-  const c = chipRef(), chip = $("model-chip");
-  const label = c.ref ? modelRefLabel(c.ref, modelRows) : t("model.unset");
-  $("model-chip-text").textContent = label;
-  const m = findModel(c.ref), think = $("model-chip-think");
-  think.hidden = !c.level || c.level === "off" || (m ? !m.reasoning : false);
-  think.textContent = think.hidden ? "" : thinkingLabel(c.level);
-  chip.classList.toggle("warn", blockState() !== "ok");
-  chip.classList.toggle("own", c.own);
-  const title = t("model.chip_label", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : label }) + (c.own ? "" : ` · ${t(c.project ? "model.following_project" : "model.following")}`);
-  chip.title = title;
-  chip.setAttribute("aria-label", title);
-  App.emit("modelChip", c, m); // (Stage 3.6i) the thinking chip beside it (app.d/think-chip.js)
-}
-function loadModels(force, via = api) { // (via: boot's own api, Stage 8.5a)
-  if (modelRows && !force && Date.now() - modelsAt < 30000) return Promise.resolve(modelRows);
-  modelsLoading ??= via("/api/models")
-    .then((r) => {
-      modelRows = Array.isArray(r.models) ? r.models : []; modelsAt = Date.now();
-      bridgeCall("modelsTaken", r); // Settings > Models' code mode and session titles (web/features/models-tab, Stage 8.7h)
-      if (Array.isArray(r.favorites) && !favPending) favoritesState = r.favorites;
-      return modelRows;
-    })
-    .finally(() => { modelsLoading = null; });
-  return modelsLoading;
-}
-function setModelMsg(fn, kind) {
-  modelMsg = fn ? { fn, kind } : null;
-  msgLine($("model-msg"), fn, kind, "mm-note");
-}
-function modelOption(label, sub, selected, locked) {
-  const o = el("button", selected ? "mm-opt selected" : "mm-opt");
-  o.type = "button";
-  o.setAttribute("role", "option");
-  o.setAttribute("aria-selected", String(selected));
-  if (locked) o.setAttribute("aria-disabled", "true");
-  const txt = el("span", "mm-text");
-  txt.append(el("span", "mm-name", label));
-  if (sub) txt.append(el("span", "mm-id", sub));
-  o.append(txt);
-  const mark = icon("check", "mm-check");
-  o.append(mark);
-  return o;
-}
-function renderModelMenu() {
-  const c = chipRef(), rows = modelRows || [], locked = c.pinned;
-  $("model-search").hidden = rows.length <= 8;
-  const lock = $("model-lock");
-  lock.hidden = !locked;
-  lock.textContent = locked ? t("model.pinned", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : "" }) : "";
-  const q = $("model-q").value, keep = filterModelRows(rows, q), curKey = c.ref ? modelKey(c.ref.provider, c.ref.modelId) : "";
-  const a = document.activeElement, menu = $("model-menu");
-  const hadFocus = !!a && menu.contains(a) && a !== document.body;
-  const focusedKey = a && a.closest && a.closest(".mm-opt") ? a.closest(".mm-opt").dataset.key : null;
-  const focusedLevel = a && a.closest && a.closest(".mm-level") ? a.closest(".mm-level").dataset.level : null;
-  const focusedStar = a && a.closest && a.closest(".mm-star") ? a.closest(".mm-star").dataset.key : null;
-  const fav = new Set(favoritesState), kids = [];
-  // "Follow default": the project's default model when the session's project has one (Stage 2.4d), else the global one.
-  // An open session that follows a default: the server's answer (sessionInfo.follows) decides which, not the cached rows.
-  const known = current && sessionInfo && sessionInfo.sid === current && sessionInfo.follows;
-  const pd = known ? (sessionInfo.follows === "project" ? sessionInfo.model : null) : projectDefault();
-  if (!q.trim() && (meDefault || pd || rows.length)) {
-    const def = pd ? modelRefLabel(pd, rows) : meDefault ? modelRefLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
-    const o = modelOption(t(pd ? "model.follow_project" : "model.follow_default", { model: def }), "", !c.own, locked);
-    o.dataset.follow = "1";
-    o.dataset.key = "@follow";
-    kids.push(o);
-  }
-  for (const g of groupModelRows(rows, favoritesState)) {
-    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
-    if (!ms.length) continue;
-    const box = el("div", g.favorites ? "mm-group fav" : "mm-group");
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", g.label);
-    box.append(el("div", "mm-group-h", g.label));
-    for (const m of ms) {
-      const k = modelKey(m.provider, m.id);
-      const txt = modelRowText(m, g.favorites);
-      const o = modelOption(txt.label, txt.sub, c.own && k === curKey, locked);
-      o.dataset.key = k;
-      const tags = modelTags(m, "mm-tags");
-      o.insertBefore(tags, o.lastChild);
-      // the star sits beside the option (a button cannot hold another); starring is allowed while pinned (display only)
-      const on = fav.has(k), star = el("button", on ? "mm-star on" : "mm-star");
-      star.type = "button";
-      star.dataset.key = k;
-      star.setAttribute("aria-pressed", String(on));
-      star.setAttribute("aria-label", t(on ? "model.unstar" : "model.star", { model: txt.star }));
-      star.title = star.getAttribute("aria-label");
-      star.append(icon("star"));
-      const line = el("div", "mm-row");
-      line.append(o, star);
-      box.append(line);
-      const levels = Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
-      if (k === curKey && m.reasoning && levels.length > 1) {
-        const row = el("div", "mm-think");
-        row.setAttribute("role", "group");
-        row.setAttribute("aria-label", t("model.thinking"));
-        row.append(el("span", "mm-think-h", t("model.thinking")));
-        for (const lv of levels) {
-          const b = el("button", "seg-btn mm-level", thinkingLabel(lv));
-          b.type = "button";
-          b.dataset.level = lv;
-          b.setAttribute("aria-pressed", String(lv === (c.level || "off")));
-          if (locked) b.disabled = true;
-          row.append(b);
-        }
-        box.append(row);
-      }
-    }
-    kids.push(box);
-  }
-  if (!rows.length && !modelsLoading) kids.push(el("p", "mm-empty", t("model.empty")));
-  else if (q.trim() && !keep.size) kids.push(el("p", "mm-empty", t("model.no_match", { query: q.trim() })));
-  $("model-list").replaceChildren(...kids);
-  const isDefault = meDefault && c.ref && meDefault.provider === c.ref.provider && meDefault.modelId === c.ref.modelId && (meDefault.thinkingLevel || "off") === (c.level || "off");
-  $("model-default").hidden = locked || !c.ref || !c.own || !!isDefault;
-  // the keyboard stays in the menu across a rebuild: the same level or option, else the selected option
-  if (hadFocus && !menu.hidden) {
-    const n = (focusedLevel && [...$("model-list").querySelectorAll(".mm-level")].find((b) => b.dataset.level === focusedLevel && !b.disabled))
-      || (focusedStar && [...$("model-list").querySelectorAll(".mm-star")].find((b) => b.dataset.key === focusedStar))
-      || (focusedKey && [...$("model-list").querySelectorAll(".mm-opt")].find((o) => o.dataset.key === focusedKey));
-    if (n) n.focus();
-    else if (!menu.contains(document.activeElement) || document.activeElement.hidden || document.activeElement.offsetParent === null) focusModelMenu();
-  }
-}
-const fmtContextShort = (n) => window.PiaynLib.fmtContext(n);
-function openModelMenu() {
-  const m = $("model-menu");
-  if (!m.hidden) { closeModelMenu(true); return; }
-  if (page === "settings") return; // behind the dialog (inert): never opened from there
-  m.hidden = false;
-  backStack.open("model-menu", () => closeModelMenu(false));
-  $("model-chip").setAttribute("aria-expanded", "true");
-  $("model-q").value = "";
-  setModelMsg(null);
-  renderModelMenu();
-  addEventListener("pointerdown", modelMenuOutside, true);
-  focusModelMenu();
-  if (current) refreshSessionModel();
-  loadModels(true).then(() => { renderChip(); if (!m.hidden) { renderModelMenu(); if (!m.contains(document.activeElement)) focusModelMenu(); } })
-    .catch((err) => { if (!m.hidden && !loggedOut(err)) setModelMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
-}
-function focusModelMenu() {
-  if (!$("model-search").hidden && !mobile.matches) { $("model-q").focus(); return; }
-  const list = $("model-list");
-  const n = list.querySelector('.mm-opt[aria-selected="true"]') || list.querySelector(".mm-opt");
-  if (n) n.focus();
-}
-function closeModelMenu(refocus) {
-  const m = $("model-menu");
-  if (m.hidden) return;
-  m.hidden = true;
-  backStack.close("model-menu");
-  $("model-chip").setAttribute("aria-expanded", "false");
-  removeEventListener("pointerdown", modelMenuOutside, true);
-  if (refocus) $("model-chip").focus();
-}
-function modelMenuOutside(e) { if (!$("model-menu").contains(e.target) && !$("model-chip").contains(e.target)) closeModelMenu(false); }
-App.overlay("model-menu", { close: () => closeModelMenu(false), closeOn: { login: 25, "open:overlay": 35, "open:launcher": 30, "open:picker": 30, "open:settings": 30, settings: 20 } });
-$("model-chip").onclick = openModelMenu;
-$("model-manage").onclick = () => { closeModelMenu(false); openSettings("providers"); };
-$("model-q").addEventListener("input", renderModelMenu);
-// Tab (or a click elsewhere that takes focus) out of the menu closes it, as the session menu does. A null relatedTarget
-// (a rebuild removing the focused node, the window losing focus) keeps it open.
-$("model-menu").addEventListener("focusout", (e) => {
-  const to = e.relatedTarget;
-  if (!to || $("model-menu").contains(to) || $("model-chip").contains(to)) return;
-  closeModelMenu(false);
-});
-$("model-menu").addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    e.preventDefault(); e.stopPropagation();
-    if (e.target === $("model-q") && $("model-q").value) { $("model-q").value = ""; renderModelMenu(); return; }
-    closeModelMenu(true);
-    return;
-  }
-  if (e.isComposing || e.keyCode === 229) return;
-  const opts = [...$("model-list").querySelectorAll(".mm-opt")];
-  const inSearch = e.target === $("model-q");
-  if (e.key === "ArrowDown" || e.key === "ArrowUp" || (!inSearch && (e.key === "Home" || e.key === "End"))) {
-    e.preventDefault();
-    const j = stepIndex(opts.length, opts.indexOf(document.activeElement), e.key);
-    if (j >= 0) { opts[j].focus(); opts[j].scrollIntoView({ block: "nearest" }); }
-  } else if (e.key === "Enter" && inSearch) {
-    e.preventDefault();
-    const first = opts.find((o) => !o.dataset.follow);
-    if (first) first.click();
-  }
-});
-/** POST the session's model (creating the session first when none is open, like a first attachment). */
-async function chooseModel(body, close) {
-  if (chipRef().pinned) return;
-  let sid;
-  try { sid = current || await ensureSession(); } catch (err) { if (!askedForProject(err)) setModelMsg(() => t("model.change_failed", { error: err.message }), "error"); return; }
-  try {
-    const r = await api(`/api/sessions/${sid}/model`, { method: "POST", body: JSON.stringify(body) });
-    if (sid === current) { sessionGen++; sessionInfo = { sid, ...r }; }
-    setModelMsg(null);
-    syncReady();
-    if (close) { closeModelMenu(false); if (!mobile.matches) text.focus(); } else renderModelMenu();
-  } catch (err) {
-    if (loggedOut(err)) return;
-    setModelMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
-    if (sid === current) refreshSessionModel();
-  }
-}
-/**
- * Stars / unstars a model (Stage 2.5s): shown at once in every model menu, then POST /api/settings/favorites {model,
- * on} (against the saved list: other tabs' stars stay). A failure puts that one star back and says so in the menu.
- */
-async function toggleFavorite(key) {
-  const on = !favoritesState.includes(key);
-  const flip = (v) => { favoritesState = v ? [...favoritesState.filter((k) => k !== key), key] : favoritesState.filter((k) => k !== key); };
-  const redraw = () => {
-    if (!$("model-menu").hidden) renderModelMenu();
-    if (page === "settings" && settingsTab === "models") bridgeCall("modelsTaken", null); // (Settings > Models' starred group, web/features/models-tab)
-  };
-  flip(on);
-  favPending++;
-  const seq = ++favSeq;
-  redraw();
-  try {
-    const r = await api("/api/settings/favorites", { method: "POST", body: JSON.stringify({ model: key, on }) });
-    // answers can come back out of order: keep the newest-sent one, applied when the burst is over
-    if (Array.isArray(r.favorites) && (!favLast || seq > favLast.seq)) favLast = { seq, list: r.favorites };
-    if (!favDone.has(key) || seq > favDone.get(key).seq) favDone.set(key, { on, seq });
-  } catch (err) {
-    flip(!on);
-    if (!loggedOut(err)) setModelMsg(() => t("model.favorite_failed", { error: errText(err.code, err.message, err.params) }), "error");
-  }
-  if (--favPending === 0) {
-    if (favLast) favoritesState = mergeFavorites(favLast.list, favDone);
-    favLast = null;
-    favDone.clear();
-  }
-  redraw();
-}
-$("model-list").addEventListener("click", (e) => {
-  const star = e.target.closest(".mm-star");
-  if (star) { toggleFavorite(star.dataset.key); return; }
-  const lv = e.target.closest(".mm-level");
-  if (lv) {
-    const c = chipRef();
-    if (c.ref && !lv.disabled) chooseModel({ provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: lv.dataset.level }, false);
-    return;
-  }
-  const o = e.target.closest(".mm-opt");
-  if (!o || o.getAttribute("aria-disabled") === "true") return;
-  if (o.dataset.follow) { chooseModel({ follow: true }, true); return; }
-  const m = (modelRows || []).find((x) => modelKey(x.provider, x.id) === o.dataset.key);
-  if (m) chooseModel({ provider: m.provider, modelId: m.id }, true);
-});
-$("model-default").onclick = async () => {
-  const c = chipRef();
-  if (!c.ref || c.pinned) return;
-  try {
-    const r = await api("/api/models/default", { method: "POST", body: JSON.stringify({ provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: c.level || undefined }) });
-    const d = r.default || { provider: c.ref.provider, modelId: c.ref.modelId };
-    setModelMsg(() => t("model.default_saved", { model: `${d.provider}/${d.modelId}` }), "ok");
-    await refreshMe().catch(() => {});
-    renderModelMenu();
-    // the button is hidden now (the session's model is the default): keep the keyboard in the menu
-    if (!$("model-menu").hidden && (document.activeElement === $("model-default") || !$("model-menu").contains(document.activeElement))) focusModelMenu();
-  } catch (err) {
-    if (loggedOut(err)) return;
-    setModelMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
-  }
-};
+function chipRef() { return MODELS.chipRef(); }
+const findModel = (ref) => MODELS.modelOf(ref);
+function renderChip() { MODELS.sync(); }
+function loadModels(force, via) { return MODELS.load(force, via); } // (via: boot's own api, Stage 8.5a)
+function openModelMenu() { bridgeCall("modelMenuOpen"); }
+function closeModelMenu(refocus) { bridgeCall("modelMenuClose", refocus); }
 // (Settings > General > Restart server: web/features/general since Stage 8.7g)
 
 // ---- scheduled messages: web/features/schedules (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet; React since Stage 8.2k)
@@ -1667,9 +1391,8 @@ function confirmDanger(o) { return bridgeCall("confirmDanger", o) || Promise.res
 /** A language switch: every text built here is rebuilt in place. */
 function relocalizeProviders() {
   syncReady();
-  if (!$("model-menu").hidden) { renderModelMenu(); if (modelMsg) setModelMsg(modelMsg.fn, modelMsg.kind); }
 }
-App.on("relocalize", relocalizeProviders, 130); // the send gate, model chip and menu (Settings > Providers and Models: React)
+App.on("relocalize", relocalizeProviders, 130); // the send gate (the model chip and menu: useT; Settings > Providers and Models: React)
 
 // Boot, queued as a microtask: it starts once this whole script has run. src/static.ts serves this file with the
 // public/app.d/*.js fragments appended, so their top-level code (declarations, registrations) always comes first

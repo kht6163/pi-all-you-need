@@ -80,22 +80,6 @@ describe("lib.d thinkBars", () => {
     expect(UI.thinkBars(null, "low")).toEqual({ total: 0, on: 0 });
   });
 });
-describe("think-chip wiring", () => {
-  const frag = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "../public/app.d/think-chip.js"), "utf8");
-  const html = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "../public/index.html"), "utf8");
-  test("renderChip emits modelChip (c, m) last; the fragment follows it and registers its menu as an overlay", () => {
-    const r = fnBody(app, "renderChip");
-    expect(r.trim().split("\n").at(-1)).toContain('App.emit("modelChip", c, m);');
-    expect(frag.split("\n")).toContain('App.on("modelChip", tcRender, 10);');
-    expect(frag).toContain('App.overlay("think-menu", { close: () => tcClose(false), closeOn: { login: 26');
-    expect(frag).not.toMatch(/\.style\b|setProperty|cssText/);
-  });
-  test("the chip sits right after the model chip, a real button with the menu it controls; hidden until a model with levels", () => {
-    const at = html.indexOf('id="model-chip"'), chip = html.indexOf('id="think-chip"'), plan = html.indexOf('id="plan-chip"');
-    expect(at).toBeGreaterThan(0);
-    expect(chip).toBeGreaterThan(at);
-    if (plan > 0) expect(chip).toBeLessThan(plan);
-    expect(html).toMatch(/<button type="button" id="think-chip" class="think-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="think-menu" hidden>/);
-    expect(html).toContain('<div id="think-menu" class="menu think-menu" role="menu" data-i18n-aria-label="tc.menu" hidden></div>');
-  });
-});
+// (the think-chip wiring: web/features/model-chip since Stage 8.7d, D428 — the chip after the model chip, its menu, its
+// overlay and layer: tests/web-model-chip.test.tsx)
+
