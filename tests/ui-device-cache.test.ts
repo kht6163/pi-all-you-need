@@ -222,8 +222,7 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     env.current = "1";
     api.dcSaw({ items: [{ type: "user", text: "hi" }, { type: "user", text: "q", queued: true }], busy: true });
     expect(api.dcMem.get("1").owner).toBe(O);
-    api.dcFlushAll(); // (as a hidden tab would, instead of waiting 2 s)
-    await tick();
+    await api.dcFlushAll(); // (as a hidden tab would, instead of waiting 2 s)
     const db = idb.dbs.get("piayn-sessions")!;
     expect(JSON.parse(db.stores.get("views")!.get("1"))).toEqual({ items: [{ type: "user", text: "hi" }, { type: "user", text: "q", queued: true }], busy: true });
     expect(db.stores.get("info")!.get("1")).toMatchObject({ id: "1", v: L.DEVICE_CACHE_V, owner: O, build: B });
@@ -244,8 +243,7 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     first.api.dcSaw({ items: [{ type: "user", text: "kept" }] });
     first.env.current = "2";
     first.api.dcSaw({ items: [{ type: "user", text: "two" }] });
-    first.api.dcFlushAll();
-    await tick();
+    await first.api.dcFlushAll();
     const { env, api } = runFragment(idb);
     env.current = "1";
     api.dcShow("1");
@@ -277,16 +275,14 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     const a = runFragment(idb);
     a.env.current = "1";
     a.api.dcSaw({ items: [{ type: "user", text: "x" }] });
-    a.api.dcFlushAll();
-    await tick();
+    await a.api.dcFlushAll();
     const b = runFragment(idb);
     b.env.lastMe = me({ build: "f".repeat(16) });
     b.api.dcCtx();
     await tick(60);
     expect(idb.dbs.get("piayn-sessions")!.stores.get("info")!.size).toBe(0);
     a.api.dcSaw({ items: [{ type: "user", text: "y" }] }); // (a stored again, then the server says off)
-    a.api.dcFlushAll();
-    await tick();
+    await a.api.dcFlushAll();
     const c = runFragment(idb);
     c.env.lastMe = me({ device: false });
     c.env.current = "1";
@@ -294,8 +290,7 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     await tick(60);
     expect(idb.dbs.has("piayn-sessions")).toBe(false);
     c.api.dcSaw({ items: [{ type: "user", text: "z" }] });
-    c.api.dcFlushAll();
-    await tick();
+    await c.api.dcFlushAll();
     expect(idb.dbs.has("piayn-sessions")).toBe(false);
     expect(c.api.dcMem.has("1")).toBe(true); // memory only
   });
@@ -304,12 +299,10 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     const { env, api } = runFragment(idb);
     env.current = "1";
     api.dcSaw({ items: [{ type: "user", text: "x" }] });
-    api.dcFlushAll();
-    await tick();
+    await api.dcFlushAll();
     env.current = "2";
     api.dcSaw({ items: [{ type: "user", text: "two" }] });
-    api.dcForget("2");
-    await tick();
+    await api.dcForget("2");
     expect([...idb.dbs.get("piayn-sessions")!.stores.get("info")!.keys()]).toEqual(["1"]);
     env.status = 0; // unreachable: the login form shows, the device's copy stays
     api.dcSignedOut();
@@ -373,15 +366,12 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     for (const id of ["1", "2", "3", "4"]) {
       env.current = id;
       api.dcSaw({ items: [{ type: "user", text: big }] });
-      api.dcFlushAll();
-      await tick(5);
+      await api.dcFlushAll(); // (with the eviction after it)
     }
-    await tick();
     expect([...idb.dbs.get("piayn-sessions")!.stores.get("info")!.keys()].sort()).toEqual(["2", "3", "4"]);
     env.current = "5";
     api.dcSaw({ items: [{ type: "user", text: "x".repeat(300) }] });
-    api.dcFlushAll();
-    await tick();
+    await api.dcFlushAll();
     expect(idb.dbs.get("piayn-sessions")!.stores.get("info")!.has("5")).toBe(false);
     expect(api.dcMem.has("5")).toBe(true);
   });
@@ -396,8 +386,7 @@ describe("web/core/device-cache.ts: drawn diagrams (Stage 5.7t4, D310)", () => {
     const v1 = runFragment(idb);
     v1.env.current = "1";
     v1.api.dcSaw({ items: [{ type: "user", text: "kept" }] });
-    v1.api.dcFlushAll();
-    await tick();
+    await v1.api.dcFlushAll();
     // as a version 1 database left it (the stores of 4.3d only)
     const d = idb.dbs.get("piayn-sessions")!;
     d.version = 1;
@@ -445,8 +434,7 @@ describe("web/core/device-cache.ts: drawn diagrams (Stage 5.7t4, D310)", () => {
     const a = runFragment(idb);
     await a.api.dcDiagramKeep(K1, SVG, "1");
     await a.api.dcDiagramKeep(K2, SVG, "2");
-    a.api.dcForget("2");
-    await until(() => !store(idb, "dinfo").has(K2));
+    await a.api.dcForget("2");
     expect([...store(idb, "dinfo").keys()]).toEqual([K1]);
     expect([...store(idb, "dviews").keys()]).toEqual([K1]);
     const b = runFragment(idb);
@@ -550,8 +538,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     const first = runFragment(idb, {}, storage);
     first.env.current = "1";
     first.api.dcSaw(kept);
-    first.api.dcFlushAll();
-    await tick();
+    await first.api.dcFlushAll();
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
     const { env, api } = runFragment(idb, {}, storage);
     env.current = "1";
@@ -580,8 +567,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     const first = runFragment(idb, {}, storage);
     first.env.current = "1";
     first.api.dcSaw(kept);
-    first.api.dcFlushAll();
-    await tick();
+    await first.api.dcFlushAll();
     // another tab stored a newer state meanwhile: the index names a cursor the device's state does not have
     storage.setItem("piayn.dcHave", JSON.stringify({ 1: CUR2 }));
     const { env, api } = runFragment(idb, {}, storage);
@@ -642,11 +628,9 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     env.current = "3";
     api.dcSaw({ items: [{ type: "user", text: "no cursor" }] });
     env.known.push({ id: "3" });
-    api.dcFlushAll();
-    await tick();
+    await api.dcFlushAll();
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR, 2: CUR2 });
-    api.dcForget("2");
-    await tick();
+    await api.dcForget("2");
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
     api.dcSignedOut();
     await tick();
