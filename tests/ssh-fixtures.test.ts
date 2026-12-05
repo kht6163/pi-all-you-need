@@ -290,11 +290,12 @@ describe("the fake ssh (tests/fixtures/fake-ssh)", () => {
     await poll("the remote stdin's end", () => existsSync(seen), { ms: 5000 });
     expect(pidsOf(`sleep 71\\.${TAG}`).length).toBe(1); // the client is gone, its command is not (no watchdog in a plain sh)
     // the master goes away while a channel runs
-    const seen2 = join(f.dir, `eof2-${TAG}`);
-    const c = Bun.spawn([f.bin, ...chanArgs(ctl), `cat >/dev/null; echo eof > ${seen2}`], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const seen2 = join(f.dir, `eof2-${TAG}`), up2 = join(f.dir, `up2-${TAG}`);
+    const c = Bun.spawn([f.bin, ...chanArgs(ctl), `echo up > ${up2}; cat >/dev/null; echo eof > ${seen2}`], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     procs.push(c);
     await poll("the channel", () => f.calls().filter((x) => x.mode === "channel" && x.command?.includes(seen2)).length === 1, { ms: 5000 });
-    await Bun.sleep(100);
+    // (Stage 9.3h) the channel runs once its command started on the remote side, not 100 ms after the client was logged
+    await poll("the channel's command", () => existsSync(up2), { ms: 5000 });
     m.p.kill("SIGKILL");
     expect(await c.exited).toBe(255);
     await poll("the remote stdin's end after the drop", () => existsSync(seen2), { ms: 5000 });

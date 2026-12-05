@@ -9,6 +9,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
+import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
@@ -388,7 +389,8 @@ describe("Stage 2.2 provider", () => {
       // a slow answer keeps streaming through a refresh (the swap does not touch a running request)
       const slowSent = await post(`/api/sessions/${id}/messages`, { text: "SLOW_REPLY please" });
       expect(slowSent.status).toBe(202);
-      await Bun.sleep(700);
+      // (Stage 9.3h) the refresh goes once the request reached B (its 3.2 s stream runs), not 700 ms after the send
+      await poll("the slow request at B", () => b.hits.some((h) => h.path === "/v1/chat/completions" && String(h.body).includes("SLOW_REPLY")));
       const again = await post("/api/provider/refresh", {});
       expect([again.status, again.j.added, again.j.removed]).toEqual([200, 0, 0]); // the same list (2.5v)
       let slow = "";

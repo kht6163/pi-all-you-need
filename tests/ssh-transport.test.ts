@@ -810,8 +810,13 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     const b = rig({}, { env: sshEnv(small) });
     const hid = await b.add(small.alias);
     await b.t.connect(hid);
-    const held = [await b.t.channels.open(hid, { command: "cat", kind: "short" }), await b.t.channels.open(hid, { command: "cat", kind: "short" })];
-    await Bun.sleep(200);
+    const held = [await b.t.channels.open(hid, { command: "echo up; cat", kind: "short" }), await b.t.channels.open(hid, { command: "echo up; cat", kind: "short" })];
+    // (Stage 9.3h) both sessions are open on sshd once their commands spoke, not 200 ms after the clients started
+    for (const h of held) {
+      const r = h.stdout.getReader();
+      expect(new TextDecoder().decode((await r.read()).value)).toBe("up\n");
+      r.releaseLock();
+    }
     const third = await b.t.channels.open(hid, { command: "echo third", kind: "short" });
     const [out, ex] = await Promise.all([text(third.stdout), third.exited]);
     expect([out, ex.code, b.logs.filter((l) => l.includes("channel refused, limit now 7"))]).toEqual(["", 255, [`[ssh ${small.alias}] channel refused, limit now 7`]]);

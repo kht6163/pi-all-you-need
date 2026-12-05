@@ -189,7 +189,8 @@ describe("a helper pool: a helper of its own spawn, the request line, the strict
     expect(bad.ok).toBe(false);
     expect(await fs.call("echo", [2])).toEqual({ ok: true, value: { a: [2], c: null } });
     expect((await fs.call("extra", [])).value).toBe(1); // the first answer is the call's; the second kills the helper
-    await Bun.sleep(100);
+    // (Stage 9.3h) the second line is the helper's own write: wait for the kill it makes, not a fixed 100 ms
+    await poll("the extra line's kill", () => logs.filter((l) => l === "fs helper killed: unexpected response id").length === 2);
     expect((await fs.call("shape", [])).error.message).toBe("file helper answered shape in a wrong shape");
     expect((await fs.call("long", [])).ok).toBe(false);
     expect((await fs.call("echo", [3])).ok).toBe(true);
