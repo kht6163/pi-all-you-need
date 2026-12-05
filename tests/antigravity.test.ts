@@ -162,7 +162,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     expect(await call({ action: "output", id: first })).toContain("Nothing new since the last read.");
     expect(await call({ action: "list" })).toContain(`${first}: exited with code 0`);
     expect(await call({ action: "output", id: "bgnope" })).toContain("There is no Antigravity run bgnope");
-    expect(await call({ action: "steer", id: first, message: "Faster." })).toContain("worker agent");
+    expect(await call({ action: "steer", id: first, message: "Faster." })).toContain(`run ${first} has ended`);
   }, 60_000);
 
   test("declined on its card; a message in the chat instead", async () => {

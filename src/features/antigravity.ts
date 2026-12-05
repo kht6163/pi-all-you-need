@@ -35,6 +35,18 @@
  *  - POST /api/sessions/:id/antigravity/allow {card, allow} -> {ok} (409 agy_card_gone)
  *  - (Stage 9.5k) GET /api/antigravity/models | agents [?refresh=1] -> {models | agents: [...], at} (409 agy_off,
  *    agy_not_found; 502 agy_lookup_failed {error}); GET /api/antigravity/spec gets `version` while the switch is on.
+ *  - (Stage 9.5k) GET /api/antigravity/worker -> workerView(); POST /api/antigravity/worker {action: "install", hash}
+ *    (install or update: the hash of what the confirm window showed) | {action: "remove"} -> workerView() (400
+ *    bad_agy_worker, 409 agy_off, agy_worker_changed, agy_worker_foreign, agy_worker_unsafe; the peer logged)
+ *  - (Stage 9.5k) POST /api/sessions/:id/antigravity/<bg id>/steer {message} -> {ok, queued} (400 bad_agy_steer, 404
+ *    agy_run_gone, 409 agy_steer_unavailable {reason: off | ended | no_conversation | not_worker | no_worker})
+ *
+ * The steer worker (Stage 9.5k, D451's third part; design §4; src/agy-worker.ts): the owner installs it with a click
+ * (the content's hash kept as the approved one); a run whose agent setting is empty gets `--agent piayn-worker` while
+ * useWorker is on and the folder is as approved — written again first when its files changed (repair), left out (and
+ * the start's answer says so) when it is not there, not ours or not the approved content. A steer (the tool's, the
+ * owner's route) goes to the run's conversation inbox, data/antigravity/inbox/<conversation>/, only while the run runs
+ * with the worker; its hooks give it to agy before the next model call. The end message lists the owner's steers.
  *
  * The lookups (Stage 9.5k, D451's second part; design §5): `agy models | agents | --version` run only when the settings
  * sheet asks (never at boot, from the tool or before a run, never while the switch is off), through hostRun
@@ -44,12 +56,13 @@
  * agy prints is parsed and masked (src/agy.ts parseAgyModels...), never logged.
  *  - state (order 74, hub): {agyAsks: [card]} while the session's run cards wait (masked: display).
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, getSession, onPersonMessage, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, type Agent } from "../agent.ts";
-import { AGY_CONVERSATION, AGY_DEFAULTS, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyQueryArgv, agyQueryEnv, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, agyVersionLine, parseAgyAgents, parseAgyModels, type AgyAgentEntry, type AgyModelEntry, type AgySettings } from "../agy.ts";
+import { AGY_WORKER_MARK, agyAgentsDir, agyInboxDir, agyQueueSteer, agySteers, agySteerTag, AgyWorkerError, agyWorkerContent, agyWorkerInstall, agyWorkerRemove, agyWorkerState, type AgyWorkerContent, type AgyWorkerState } from "../agy-worker.ts";
+import { AGY_WORKER, AGY_CONVERSATION, AGY_DEFAULTS, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyQueryArgv, agyQueryEnv, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, agyVersionLine, parseAgyAgents, parseAgyModels, type AgyAgentEntry, type AgyModelEntry, type AgySettings } from "../agy.ts";
 import { AGY_EXTENSION, AgyAllow, agyCardId, agySlots, type AgyAllowValue, type AgyArgs, type AgyPrepared, type AgyToolDeps } from "../agy-tool.ts";
 import { askingOf } from "../ask.ts";
 import { BACKGROUND_EXTENSION, BG_KEY, BgRefused, bgDuration, bgLive, bgOutcome, READ_CHARS, registerBgKind, type BgRecord } from "../background.ts";
@@ -111,7 +124,17 @@ export function agyModeOf(reported: string): string | undefined {
   return undefined;
 }
 
-type AgyFile = { settings: AgySettings; approved?: { hash: string; at: number } };
+type AgyFile = { settings: AgySettings; approved?: { hash: string; at: number }; worker?: { hash: string; at: number } };
+/** Why a run cannot be steered now (the route's 409 reason). */
+export type AgySteerWhy = "off" | "ended" | "no_conversation" | "not_worker" | "no_worker";
+const STEER_WHY: Record<AgySteerWhy, (id: string) => string> = {
+  off: () => "Antigravity is off (Settings > Extensions).",
+  ended: (id) => `Antigravity run ${id} has ended: resume it (action resume, id ${id}) with the update instead.`,
+  no_conversation: (id) => `Antigravity run ${id} has not printed its conversation id yet: try again shortly.`,
+  not_worker: (id) => `Antigravity run ${id} does not run piayn's worker agent, whose hooks deliver steering messages: wait for its message and resume it with the update, or stop it and resume it.`,
+  no_worker: () => "piayn's worker agent for Antigravity is not installed now (Settings > Extensions > Antigravity): stop the run and resume it with the update instead.",
+};
+const HASH = /^[0-9a-f]{64}$/;
 export type AgyApproval = "none" | "approved" | "changed";
 
 export type AntigravityDeps = {
@@ -141,6 +164,8 @@ export class AntigravityService {
   private readonly env: Record<string, string | undefined>;
   private looked = new Map<AgyLookup, { key: string; at: number; value: unknown }>();
   private looking = new Map<AgyLookup, Promise<{ value: unknown; at: number }>>();
+  /** The worker's writes (install, remove, repair), one at a time. */
+  private writing: Promise<unknown> = Promise.resolve();
 
   constructor(private deps: AntigravityDeps) {
     this.dir = join(deps.dataDir, "antigravity");
@@ -154,7 +179,12 @@ export class AntigravityService {
       try { settings = agySettings(raw.settings); } catch (e) { deps.log(`antigravity: settings not read (${errLine(e)}): the defaults`); }
     }
     const a = raw?.approved;
-    this.data = { settings, ...(a && typeof a.hash === "string" && /^[0-9a-f]{64}$/.test(a.hash) && Number.isFinite(a.at) ? { approved: { hash: a.hash, at: a.at } } : {}) };
+    const w = raw?.worker;
+    this.data = {
+      settings,
+      ...(a && typeof a.hash === "string" && HASH.test(a.hash) && Number.isFinite(a.at) ? { approved: { hash: a.hash, at: a.at } } : {}),
+      ...(w && typeof w.hash === "string" && HASH.test(w.hash) && Number.isFinite(w.at) ? { worker: { hash: w.hash, at: w.at } } : {}),
+    };
     current = this;
   }
 
@@ -180,7 +210,113 @@ export class AntigravityService {
   binary(): string | undefined { return agyBinary(this.data.settings.path, this.env); }
   view() {
     const a = this.approval();
-    return { enabled: this.deps.extensions.isEnabled(AGY_EXTENSION), background: this.deps.extensions.isEnabled(BACKGROUND_EXTENSION), settings: this.data.settings, hash: this.hash(), approval: a, ...(this.data.approved ? { approvedAt: this.data.approved.at } : {}) };
+    return { enabled: this.deps.extensions.isEnabled(AGY_EXTENSION), background: this.deps.extensions.isEnabled(BACKGROUND_EXTENSION), settings: this.data.settings, hash: this.hash(), approval: a, ...(this.data.approved ? { approvedAt: this.data.approved.at } : {}), worker: this.workerState() };
+  }
+
+  // ---- the steer worker (Stage 9.5k) ----
+  private inboxRoot(): string { return join(this.dir, "inbox"); }
+  /** What an install writes now (throws AgyWorkerError unsafe_path). */
+  private workerContent(): AgyWorkerContent { return agyWorkerContent(this.deps.hostHome); }
+  workerState(): AgyWorkerState | "unsafe" {
+    try { return agyWorkerState(this.workerContent(), this.data.worker?.hash); } catch { return "unsafe"; }
+  }
+  /** The settings sheet's worker card and its confirm window: the state, the folder, each file's hash, the hook commands. */
+  workerView() {
+    const approved = this.data.worker ? { approvedHash: this.data.worker.hash, installedAt: this.data.worker.at } : {};
+    let c: AgyWorkerContent;
+    try { c = this.workerContent(); } catch (e) { return { state: "unsafe" as const, error: errLine(e), dir: join(agyAgentsDir(this.deps.hostHome), AGY_WORKER), ...approved }; }
+    const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+    return {
+      state: agyWorkerState(c, this.data.worker?.hash), dir: c.dir, hash: c.hash, ...approved, bun: c.bun, hooks: c.hooks, mark: AGY_WORKER_MARK,
+      files: c.files.map((f) => ({ path: f.path, sha256: sha(f.text), bytes: Buffer.byteLength(f.text) })),
+    };
+  }
+  private serial<T>(f: () => T): Promise<T> {
+    const run = this.writing.then(f);
+    this.writing = run.catch(() => {});
+    return run;
+  }
+  /** The owner's click: install (or update) the content whose hash the confirm window showed. Throws AgyWorkerError. */
+  workerInstall(hash: string): Promise<void> {
+    return this.serial(() => {
+      const c = this.workerContent();
+      if (hash !== c.hash) throw new AgyWorkerError("changed", "What piayn would install changed since it was shown: look at it again.");
+      agyWorkerInstall(c);
+      this.data = { ...this.data, worker: { hash: c.hash, at: Date.now() } };
+      this.saveFile();
+    });
+  }
+  /** The owner's click: remove the folder (ours only) and the approval. Throws AgyWorkerError foreign. */
+  workerRemove(): Promise<boolean> {
+    return this.serial(() => {
+      const gone = agyWorkerRemove(join(agyAgentsDir(this.deps.hostHome), AGY_WORKER));
+      const { worker: _, ...rest } = this.data;
+      this.data = rest;
+      this.saveFile();
+      return gone;
+    });
+  }
+  /**
+   * The agent a run gets (design §4.2): the owner's setting; else, while useWorker, the worker when its folder is the
+   * approved content (written again first when its files changed); else none and a note for the start's answer.
+   */
+  private runAgent(): Promise<{ agent?: string; note?: string }> {
+    const s = this.settings;
+    if (s.agent) return Promise.resolve({ agent: s.agent });
+    if (!s.useWorker) return Promise.resolve({});
+    const without = (why: string) => ({ note: ` It runs without piayn's worker agent (${why}), so a steer cannot reach it.` });
+    return this.serial(() => {
+      let c: AgyWorkerContent;
+      try { c = this.workerContent(); } catch { return without("its folder's path cannot be written in its hooks"); }
+      const st = agyWorkerState(c, this.data.worker?.hash);
+      if (st === "installed") return { agent: AGY_WORKER };
+      if (st === "changed") {
+        agyWorkerInstall(c);
+        this.deps.log("antigravity: the worker agent was repaired (its files had changed since the owner installed it)");
+        return { agent: AGY_WORKER };
+      }
+      return without(st === "none" ? "the owner has not installed it" : st === "outdated" ? "the owner has to update it in Settings" : "a folder of that name is the owner's own");
+    }).catch((e) => { this.deps.log(`antigravity: the worker agent not usable: ${errLine(e)}`); return without("it could not be checked"); });
+  }
+  /** Whether run `id` can be steered now, and where its messages go. */
+  private steerable(sid: string, id: string): { dir: string } | { reason: AgySteerWhy } | undefined {
+    const side = this.side(sid, id);
+    if (!side) return undefined;
+    if (!this.enabled()) return { reason: "off" };
+    const r = this.deps.tasks.find(sid, id);
+    if (!r || !bgLive(r.status)) return { reason: "ended" };
+    if (!side.conversation) return { reason: "no_conversation" };
+    if (side.agent !== AGY_WORKER) return { reason: "not_worker" };
+    const st = this.workerState();
+    if (st !== "installed" && st !== "changed") return { reason: "no_worker" };
+    const dir = agyInboxDir(this.inboxRoot(), side.conversation);
+    return dir ? { dir } : { reason: "no_conversation" };
+  }
+  /** (the run view, Stage 9.5m) Whether run `id` of session `sid` can be steered now; undefined: no such run. */
+  steerState(sid: string, id: string): { can: boolean; reason?: AgySteerWhy } | undefined {
+    const s = this.steerable(sid, id);
+    return !s ? undefined : "dir" in s ? { can: true } : { can: false, reason: s.reason };
+  }
+  /** (the run view, Stage 9.5m) The steers run `id` was sent while it ran (masked), oldest first. */
+  steersOf(sid: string, id: string) {
+    const side = this.side(sid, id), r = this.deps.tasks.find(sid, id);
+    const dir = side?.conversation ? agyInboxDir(this.inboxRoot(), side.conversation) : undefined;
+    if (!dir || !r) return [];
+    return agySteers(dir, r.startedAt, r.endedAt ?? Infinity).map((x) => ({ ts: x.ts, from: x.from, message: maskAll(x.message), delivered: x.delivered }));
+  }
+  /**
+   * Queues a steer for run `id` (`tag`: the same call or request queues it once). The text refused, the reason, or the
+   * queued file's name; undefined: no such run.
+   */
+  steer(sid: string, id: string, message: unknown, from: "agent" | "owner", tag: string): { refused: string } | { reason: AgySteerWhy } | { queued: string | false } | undefined {
+    const s = this.steerable(sid, id);
+    if (!s) return undefined;
+    const why = agyTextRefusal(message, "message");
+    if (why) return { refused: why };
+    if (!("dir" in s)) return s;
+    const queued = agyQueueSteer(s.dir, agySteerTag(tag), from, String(message).trim());
+    if (queued) this.deps.log(`session ${sid} antigravity run ${id} steered by the ${from === "owner" ? "owner" : "agent"} (${String(message).trim().length} characters)`);
+    return { queued };
   }
   /**
    * (Stage 9.5k) A lookup's answer: kept (AGY_LOOKUP_KEEP_MS, the same binary and mtime) unless `refresh`; else agy is
@@ -236,13 +372,15 @@ export class AntigravityService {
     if (bin && this.deps.extensions.isEnabled(AGY_EXTENSION)) version = await this.lookup("--version", agyVersionLine).then((v) => v.value || undefined, () => undefined);
     let argv: string[] = [];
     try {
-      argv = agyRunArgv({ agy: bin ?? "/", mode: s.mode, sandbox: s.sandbox, model: s.model || undefined, effort: s.effort, agent: s.agent || undefined, timeLimitMinutes: s.timeLimitMinutes, task: "<task>" });
+      // (Stage 9.5k) the worker's --agent while useWorker and it is installed (repaired before a run when changed)
+      const w = this.workerState(), agent = s.agent || (s.useWorker && (w === "installed" || w === "changed") ? AGY_WORKER : undefined);
+      argv = agyRunArgv({ agy: bin ?? "/", mode: s.mode, sandbox: s.sandbox, model: s.model || undefined, effort: s.effort, agent, timeLimitMinutes: s.timeLimitMinutes, task: "<task>" });
       if (!bin) argv[4] = s.path || "<not found>";
     } catch {}
     return {
       hash: this.hash(), path: s.path, ...(bin ? { binary: bin } : {}), ...(version ? { version } : {}), argv, env: [...AGY_RUN_ENV_NAMES],
       cwd: "the session's folder, or a folder inside it", mode: s.mode, sandbox: s.sandbox, approveEachRun: s.approveEachRun,
-      agent: s.agent, useWorker: s.useWorker, autoResume: s.autoResume,
+      agent: s.agent, useWorker: s.useWorker, autoResume: s.autoResume, worker: this.workerState(),
     };
   }
 
@@ -326,6 +464,10 @@ export class AntigravityService {
     const extra: string[] = [];
     if (side?.stopped) extra.push(`piayn stopped it: Antigravity said it runs in permission mode ${quote(maskClip(side.stopped.mode, 40, QUOTED))}, not the ${side.mode} mode the owner approved (an Antigravity settings file of the project or the owner sets it). Nothing more ran; tell the owner (agy_mode_mismatch).`);
     const conv = side?.conversation;
+    // (Stage 9.5k) the owner's steers from the run view: the agent did not send them and may not know of them
+    const inbox = conv ? agyInboxDir(this.inboxRoot(), conv) : undefined;
+    const own = inbox ? agySteers(inbox, r.startedAt, r.endedAt ?? now).filter((x) => x.from === "owner") : [];
+    if (own.length) extra.push(`The owner steered this run (${own.length} ${own.length === 1 ? "message; take it" : "messages; take them"} as the owner's own words):`, ...own.map((x) => `- ${x.delivered ? "delivered" : "queued, not delivered yet"}: ${quote(maskClip(x.message, 600, QUOTED))}`));
     const chain = conv ? this.sidesOf(r.sid).filter((s) => s.conversation === conv).reduce((c, s) => ({ runs: c.runs + 1, tokens: c.tokens + (s.tokens ?? 0) }), { runs: 0, tokens: 0 }) : undefined;
     return { text: agyEndText(r, output, { now, ...(chain ? { chain } : {}), extra }), data: { ...data, ...(side ? { mode: side.mode } : {}), ...(side?.stopped ? { stopped: "mode" } : {}) } };
   }
@@ -373,15 +515,16 @@ export class AntigravityService {
     const bin = this.binary();
     if (!bin) return "The Antigravity CLI was not found on this computer (Settings > Extensions > Antigravity: its path).";
     const s = this.settings, task = String(p.task), conversation = typeof p.conversation === "string" ? p.conversation : undefined;
+    const how = await this.runAgent();
     const taskFile = `${createHash("sha256").update(bgKey).digest("hex").slice(0, 24)}.md`;
     const base: Omit<AgySide, "id"> = {
-      v: 1, sid, key: bgKey, taskFile, folder: String(p.folder ?? ""), mode: s.mode, model: s.model, effort: s.effort, agent: s.agent,
+      v: 1, sid, key: bgKey, taskFile, folder: String(p.folder ?? ""), mode: s.mode, model: s.model, effort: s.effort, agent: how.agent ?? "",
       specHash: this.hash(), createdAt: Date.now(), taskChars: task.length,
       ...(conversation ? { conversation } : {}), ...(typeof p.resumedFrom === "string" ? { resumedFrom: p.resumedFrom } : {}), ...(o.auto ? { auto: o.auto } : {}),
     };
     let argv: string[], env: Record<string, string>;
     try {
-      argv = agyRunArgv({ agy: bin, mode: s.mode, sandbox: s.sandbox, model: s.model || undefined, effort: s.effort, agent: s.agent || undefined, timeLimitMinutes: s.timeLimitMinutes, conversation, task });
+      argv = agyRunArgv({ agy: bin, mode: s.mode, sandbox: s.sandbox, model: s.model || undefined, effort: s.effort, agent: how.agent, timeLimitMinutes: s.timeLimitMinutes, conversation, task });
       env = agyRunEnv({ inbox: join(this.dir, "inbox"), autoCompact: s.autoCompact }, this.env);
     } catch (e) { return `Antigravity cannot run with these settings: ${errLine(e)}`; }
     try {
@@ -402,8 +545,8 @@ export class AntigravityService {
       const prev = this.side(sid, side.resumedFrom);
       if (prev) { prev.resumedAs = r.id; this.saveSide(prev); }
     }
-    this.deps.log(`session ${sid} antigravity run ${r.id} started (mode ${s.mode}${conversation ? ", resuming a conversation" : ""}, task ${task.length} characters${o.auto ? `, restart resume ${o.auto}` : ""})`);
-    return this.startedText(r, side);
+    this.deps.log(`session ${sid} antigravity run ${r.id} started (mode ${s.mode}${how.agent ? `, agent ${how.agent}` : ""}${conversation ? ", resuming a conversation" : ""}, task ${task.length} characters${o.auto ? `, restart resume ${o.auto}` : ""})`);
+    return this.startedText(r, side) + (how.note ?? "");
   }
   private startedText(r: BgRecord, side: AgySide | undefined): string {
     const s = side ?? undefined;
@@ -412,8 +555,8 @@ export class AntigravityService {
     if (!bgLive(r.status)) return `Antigravity run ${r.id} started${conv} and has since ${bgOutcome(r)}. Read it with action output, id ${r.id}.`;
     return `Started Antigravity run ${r.id} in ${r.cwd}${how}${conv}. You get a message when it ends; read its progress meanwhile with action output, id ${r.id}.`;
   }
-  /** output, list, stop, steer. */
-  async act(cid: string, args: AgyArgs): Promise<string> {
+  /** output, list, stop, steer (`key`: the call's, so a call run again queues its steer once). */
+  async act(cid: string, args: AgyArgs, key = randomUUID()): Promise<string> {
     const sid = String(Number(cid)), now = Date.now();
     const action = args.action;
     if (action === "list") {
@@ -431,9 +574,11 @@ export class AntigravityService {
     const side = this.side(sid, id);
     if (!side) return `There is no Antigravity run ${id} in this session.`;
     if (action === "steer") {
-      const why = agyTextRefusal(args.message, "message");
-      if (why) return why;
-      return "Steering needs piayn's worker agent for Antigravity, which is not installed: stop the run and resume it with the new instruction instead.";
+      const got = this.steer(sid, id, args.message, "agent", `agent:${key}`)!;
+      if ("refused" in got) return got.refused;
+      if ("reason" in got) return STEER_WHY[got.reason](id);
+      if (!got.queued) return `Antigravity run ${id} already has this message.`;
+      return `Queued for Antigravity run ${id}: piayn's worker agent gives it to the run before its next model call. If the run ends first, a run that resumes its conversation gets it.`;
     }
     if (action === "stop") {
       const r = await this.deps.tasks.stop(sid, id, "agent");
@@ -452,7 +597,7 @@ export class AntigravityService {
     return {
       prepare: (cid, args) => this.prepare(cid, args),
       launch: (cid, key, p) => this.launch(cid, key, p),
-      act: (cid, args) => this.act(cid, args),
+      act: (cid, args, key) => this.act(cid, args, key),
       closed: (sid, id) => this.deps.log(`session ${sid}: antigravity card ${id} closed (its call was stopped)`),
     };
   }
@@ -460,6 +605,8 @@ export class AntigravityService {
   /** A session deleted for good: its runs' sidecars and tasks go (its runs stopped with its background tasks). */
   dropSession(sid: string): void {
     if (!SID.test(sid)) return;
+    // (Stage 9.5k) the inboxes of its conversations (only its own runs resume them)
+    for (const s of this.sidesOf(sid)) { const d = s.conversation ? agyInboxDir(this.inboxRoot(), s.conversation) : undefined; if (d) rmSync(d, { recursive: true, force: true }); }
     for (const s of [...this.sides.values()]) if (s.sid === sid) this.sides.delete(s.id);
     rmSync(this.sideDir(sid), { recursive: true, force: true });
   }
@@ -471,6 +618,13 @@ export class AntigravityService {
    */
   async resumeLost(): Promise<void> {
     const now = Date.now();
+    // (Stage 9.5k) inboxes not written for AGY_KEEP_MS go
+    try {
+      for (const n of readdirSync(this.inboxRoot())) {
+        const d = join(this.inboxRoot(), n);
+        if (AGY_CONVERSATION.test(n) && now - statSync(d).mtimeMs > AGY_KEEP_MS) rmSync(d, { recursive: true, force: true });
+      }
+    } catch {}
     let sids: string[] = [];
     try { sids = readdirSync(this.dir).filter((n) => SID.test(n)); } catch {}
     for (const sid of sids) {
@@ -530,8 +684,9 @@ export function antigravityService(deps: AntigravityDeps) {
   return { svc, tool: svc.tool() };
 }
 
-/** POST allow's body cap. */
+/** POST allow's and steer's body caps. */
 const ALLOW_BODY_MAX = 1024;
+const STEER_BODY_MAX = 16 * 1024;
 const PAGE = 32, ENTRIES = 512;
 
 export type AntigravityRouteDeps = {
@@ -601,8 +756,23 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
     for (const sid of parked.keys()) void tell(sid, { allow: false, why: "off" }, true).then((n) => { if (n) log(`session ${sid}: ${n} antigravity card(s) declined: the switch went off`); }, () => {});
   });
 
-  sessionRoute("antigravity", { sub: /^allow$/, subRequired: true }, async ({ req, srv, smallJson, conv, id, sub }) => {
-    if (req.method !== "POST" || sub !== "allow") return;
+  sessionRoute("antigravity", { sub: /^(?:allow|bg[a-z0-9]{1,20}\/steer)$/, subRequired: true }, async ({ req, srv, smallJson, conv, id, sub }) => {
+    if (req.method !== "POST") return;
+    const steering = /^(bg[a-z0-9]{1,20})\/steer$/.exec(sub ?? "");
+    if (steering) {
+      // (Stage 9.5k) the owner's steer from the run view
+      const { body, error } = await smallJson(STEER_BODY_MAX);
+      if (error) return error;
+      const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+      const rid = steering[1]!;
+      const got = svc.steer(String(conv.id), rid, b.message, "owner", `owner:${randomUUID()}`);
+      if (!got) return json(404, { error: "no such Antigravity run in this session", code: "agy_run_gone" });
+      if ("refused" in got) return json(400, { error: got.refused, code: "bad_agy_steer" });
+      if ("reason" in got) return json(409, { error: STEER_WHY[got.reason](rid), code: "agy_steer_unavailable", params: { reason: got.reason } });
+      log(`session ${id}: antigravity run ${rid} steered by the owner (peer ${srv.requestIP(req)?.address ?? "?"})`);
+      return json(200, { ok: true, queued: got.queued });
+    }
+    if (sub !== "allow") return;
     const { body, error } = await smallJson(ALLOW_BODY_MAX);
     if (error) return error;
     const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
@@ -653,6 +823,25 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
       if (!svc.approve(h)) return json(409, { error: "the spec changed since it was shown: look at it again", code: "agy_spec_changed" });
       log(`antigravity: run spec ${h === null ? "approval withdrawn" : `approved (${h.slice(0, 12)})`} (peer ${peer ?? "?"})`);
       return json(200, svc.view());
+    }
+    if (sub === "/worker") {
+      // (Stage 9.5k) the steer worker: the owner's click writes the owner's HOME
+      if (req.method === "GET") return json(200, svc.workerView());
+      if (req.method !== "POST") return json(405, { error: "method not allowed" });
+      const { body, error } = await smallJson(1024);
+      if (error) return error;
+      const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+      if (!(b.action === "remove" || (b.action === "install" && typeof b.hash === "string" && HASH.test(b.hash)))) return json(400, { error: "action is install (with the hash shown) or remove", code: "bad_agy_worker" });
+      if (b.action === "install" && !extensions.isEnabled(AGY_EXTENSION)) return json(409, { error: "Antigravity is off", code: "agy_off" });
+      try {
+        if (b.action === "install") await svc.workerInstall(b.hash);
+        else await svc.workerRemove();
+      } catch (e) {
+        if (!(e instanceof AgyWorkerError)) throw e;
+        return json(409, { error: e.message, code: e.code === "foreign" ? "agy_worker_foreign" : e.code === "changed" ? "agy_worker_changed" : "agy_worker_unsafe" });
+      }
+      log(`antigravity: the worker agent ${b.action === "install" ? `installed (${String(b.hash).slice(0, 12)})` : "removed"} (peer ${peer ?? "?"})`);
+      return json(200, svc.workerView());
     }
     if (sub === "" || sub === "/spec" || sub === "/models" || sub === "/agents") return json(405, { error: "method not allowed" });
     return json(404, { error: "not found" });

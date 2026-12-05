@@ -79,8 +79,8 @@ export type AgyToolDeps = {
   prepare: (conversationId: string, args: AgyArgs) => Promise<AgyPrepared | string>;
   /** Starts what prepare gave (`key`: the call's, so a call run again finds its run): the tool's text. */
   launch: (conversationId: string, key: string, p: AgyPrepared) => Promise<string>;
-  /** output, list, stop, steer: the tool's text. */
-  act: (conversationId: string, args: AgyArgs) => Promise<string>;
+  /** output, list, stop, steer: the tool's text (`key`: the call's, Stage 9.5k: a call run again queues its steer once). */
+  act: (conversationId: string, args: AgyArgs, key?: string) => Promise<string>;
   /** A parked call ended by a Stop or its session's delete (its cancel). */
   closed?: (sessionId: string, cardId: string) => void;
 };
@@ -122,8 +122,8 @@ export function createAntigravityTool(deps: AgyToolDeps) {
       const cid = String(api.conversationId);
       const action = args?.action;
       try {
-        if (action !== "start" && action !== "resume") return keep(await deps.act(cid, args));
         const key = String(api.callId);
+        if (action !== "start" && action !== "resume") return keep(await deps.act(cid, args, `${api.taskId}:${key}`));
         let allowed = false;
         if (api.wake !== undefined) {
           const got: any = await api.readSignal(AgyAllow, key, context).catch(() => undefined);
