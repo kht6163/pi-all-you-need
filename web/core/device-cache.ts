@@ -181,29 +181,32 @@ export function createDeviceCache(env: DeviceCacheEnv) {
      * after its pagehide and runs no more JavaScript: a write's eviction read never got its answer there, so the write
      * never ended (it was lost, its locks held), and one that had to open the database first froze in its upgrade, which
      * held every later page of the origin out of the database. Not open yet: `leaving` stores nothing now (the timers
-     * stay: they store it if the page comes back or the tab only hid), else each as its timer does.
+     * stay: they store it if the page comes back or the tab only hid), else each as its timer does. (Stage 9.2g) It answers
+     * once what it stored is on the device and in the index, the eviction after it done (a test waits for that, not for a
+     * fixed time: the writes of a database not open yet end two of its answers later); the page's listeners do not wait.
      */
-    flushAll(leaving?: boolean): void {
+    flushAll(leaving?: boolean): Promise<void> {
       const d = db;
-      if (!d) { if (!leaving) for (const id of [...timers.keys()]) flush(id); return; }
+      if (!d) return Promise.all(leaving ? [] : [...timers.keys()].map((id) => flush(id))).then(() => {});
       const recs: { id: string; json: string; info: object; have: string }[] = [];
       for (const id of [...timers.keys()]) { const r = record(id); if (r) recs.push({ id, ...r }); }
-      if (!recs.length) return;
+      if (!recs.length) return Promise.resolve();
       try {
         const tx = d.transaction(["views", "info"], "readwrite");
         for (const r of recs) { tx.objectStore("views").put(r.json, r.id); tx.objectStore("info").put({ id: r.id, ...r.info, usedAt: Date.now() }, r.id); }
         if (typeof tx.commit === "function") tx.commit(); // (now: not once its requests' answers are seen, which a frozen page never does)
-      } catch { return; }
+      } catch { return Promise.resolve(); }
       indexEdit((m) => { for (const r of recs) if (r.have) m.set(r.id, r.have); else m.delete(r.id); });
-      setTimeout(() => { evict().catch(() => {}); }, 0); // (not before a frozen page wakes: what it stored may exceed the limit until then)
+      // (not before a frozen page wakes: what it stored may exceed the limit until then)
+      return new Promise<void>((resolve) => setTimeout(() => { evict().catch(() => {}).then(resolve); }, 0));
     },
-    /** A session deleted (here or elsewhere): what was kept of it goes. */
-    forget(id: string): void {
+    /** A session deleted (here or elsewhere): what was kept of it goes; answers once it went from the device and the index (Stage 9.2g). */
+    forget(id: string): Promise<void> {
       mem.delete(id);
       const w = timers.get(id);
       if (w) clearTimeout(w.timer);
       timers.delete(id);
-      if (idb()) drop([id]).catch(() => {});
+      return idb() ? drop([id]).catch(() => {}) : Promise.resolve();
     },
     /**
      * The login form shows (a sign-out, a token rotated, any 401): nothing kept shows or is stored under the answer
@@ -379,9 +382,10 @@ export function createDeviceCache(env: DeviceCacheEnv) {
     if (json.length > L().DEVICE_CACHE_RECORD_MAX) return null; // (kept in memory only)
     return { json, info: { v: L().DEVICE_CACHE_V, owner: m.owner, build: m.build, size: json.length }, have: L().deviceCacheHave(m.state) };
   }
-  function flush(id: string): void {
+  /** Store the session's waiting state now; answers once it is stored (or could not be). */
+  function flush(id: string): Promise<void> {
     const r = record(id);
-    if (r) write(id, r.json, r.info, gen, r.have).catch(() => {});
+    return r ? write(id, r.json, r.info, gen, r.have).catch(() => {}) : Promise.resolve();
   }
   /**
    * What takes the states of the stream opened with cursor `have` (`base`: the kept state, the promise of it, or null for

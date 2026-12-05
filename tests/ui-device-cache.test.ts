@@ -615,6 +615,26 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     await tick();
     expect(n.env.opened).toEqual([]);
   });
+  test("(Stage 9.2g) flushAll and forget answer once what they did is on the device and in the index (not open yet: two of its answers later)", async () => {
+    const idb = fakeIdb(), storage = fakeStorage();
+    const { env, api } = runFragment(idb, {}, storage);
+    for (const id of ["1", "2"]) { env.current = id; api.dcSaw({ ...kept, cursor: id === "1" ? CUR : CUR2 }); }
+    const flushed = api.dcFlushAll(); // (the database not open yet: each write opens it, then waits for its transaction)
+    expect(storage.m.has("piayn.dcHave")).toBe(false);
+    await flushed;
+    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR, 2: CUR2 });
+    expect([...idb.dbs.get("piayn-sessions")!.stores.get("views")!.keys()].sort()).toEqual(["1", "2"]);
+    await api.dcForget("2");
+    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
+    expect([...idb.dbs.get("piayn-sessions")!.stores.get("info")!.keys()]).toEqual(["1"]);
+    // open now: stored in this task, answered once the eviction after it read what is kept
+    env.current = "1";
+    api.dcSaw({ ...kept, cursor: CUR2 });
+    idb.asked.length = 0;
+    await api.dcFlushAll();
+    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR2 });
+    expect(idb.asked).toEqual(["tx", "put", "put", "commit", "tx", "getAll"]);
+  });
   test("the index follows the device: a deleted session's cursor goes, a sign-out's 401 clears it", async () => {
     const idb = fakeIdb(), storage = fakeStorage();
     const { env, api } = runFragment(idb, {}, storage);
