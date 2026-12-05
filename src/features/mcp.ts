@@ -38,9 +38,10 @@
  */
 import { errLine, maskDeep } from "../mask.ts";
 import {
-  applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused, McpStore,
+  applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused,
   NPM_EXACT, PEP440_EXACT, refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, type ValidateCtx,
 } from "../mcp/config.ts";
+import { McpStore } from "../mcp/store.ts";
 import { installFile, mcpPaths, readInstall, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
 import { carryRemoteImage, pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
@@ -409,7 +410,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       }
     }
     // (the http kind's module on demand: like the manager's first start, nothing of it loads at boot)
-    const { classifyTarget } = await import("../mcp/http.ts");
+    const { classifyTarget } = await import("../mcp/fetch.ts");
     try { return (await classifyTarget(b.http.url, lookup)).net; } catch (e) {
       if (e instanceof McpRefused) throw refuse(e.code, e.message, e.params, 400);
       throw e;

@@ -19,7 +19,8 @@ import { join } from "node:path";
 import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/portable";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
-import { buildServer, launchHash, McpStore } from "../src/mcp/config.ts";
+import { buildServer, launchHash } from "../src/mcp/config.ts";
+import { McpStore } from "../src/mcp/store.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createToolCache } from "../src/mcp/tool-cache.ts";
 import {

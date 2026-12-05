@@ -1,5 +1,5 @@
 /**
- * The address checks of the server's own egress (Stage 5.5g, D287): remote MCP servers (src/mcp/http.ts createMcpFetch
+ * The address checks of the server's own egress (Stage 5.5g, D287): remote MCP servers (src/mcp/fetch.ts createMcpFetch
  * and classifyTarget, D139, docs/sandbox-security.md §4e) and the OpenAI-compatible endpoints (src/endpoints.ts
  * endpointFetch and classifyEndpoint, D229) use these, one copy; each caller keeps its own refusals (codes ep_* /
  * mcp_*, statuses, messages: the `refuse` callbacks) and its own order of the other checks (origin, scheme, the

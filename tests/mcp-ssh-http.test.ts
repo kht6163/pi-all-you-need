@@ -1,4 +1,4 @@
-// An HTTP MCP server only an SSH host reaches (Stage 7.6e, D398, D399; Stage 7.6i, D405): src/mcp/http.ts's `via` route
+// An HTTP MCP server only an SSH host reaches (Stage 7.6e, D398, D399; Stage 7.6i, D405): src/mcp/fetch.ts's `via` route
 // (the connection through a unix socket here, the host's checks), src/mcp/ssh-http.ts (the "ssh-http" kind: the host's
 // resolve, the class and self target through it, the helper's reach, the master's forward, and the helper's relay when
 // the host's sshd refuses forwardings) and its glue (src/mcp/ssh-http-deps.ts, the routes' save classified by the host,
@@ -13,7 +13,8 @@ import { join } from "node:path";
 import { refreshOwnAddresses } from "../src/addresses.ts";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
 import { McpRefused } from "../src/mcp/config.ts";
-import { createHttpTransport, createMcpFetch, type McpFetchOptions, type McpVia, type SelfTargets } from "../src/mcp/http.ts";
+import { createMcpFetch, type McpFetchOptions, type McpVia, type SelfTargets } from "../src/mcp/fetch.ts";
+import { createHttpTransport } from "../src/mcp/http.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createSshHttpTransport, SshRoute, type SshHttpDeps } from "../src/mcp/ssh-http.ts";
 import { sshHttpDeps } from "../src/mcp/ssh-http-deps.ts";

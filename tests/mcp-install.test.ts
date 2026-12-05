@@ -11,7 +11,8 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { longestKnownSecret, maskAll, registerSecret } from "../src/mask.ts";
-import { applySecrets, buildServer, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
+import { applySecrets, buildServer, launchHash, McpRefused, type ValidateCtx } from "../src/mcp/config.ts";
+import { McpStore } from "../src/mcp/store.ts";
 import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, runHost, specHash } from "../src/mcp/install.ts";
 import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";

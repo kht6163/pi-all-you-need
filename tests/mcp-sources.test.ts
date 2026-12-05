@@ -30,17 +30,17 @@ const imports = (text: string) => [...text.replace(/\/\*[\s\S]*?\*\//g, "").repl
 describe("MCP sources", () => {
   const files = srcFiles();
   test("the walk sees the MCP modules", () => {
-    for (const p of ["src/mcp/config.ts", "src/mcp/import.ts", "src/mcp/launch.ts", "src/mcp/manager.ts", "src/mcp/transports.ts", "src/mcp/types.ts", "src/features/mcp.ts", "src/server.ts", "src/agent.ts"]) {
+    for (const p of ["src/mcp/config.ts", "src/mcp/store.ts", "src/mcp/import.ts", "src/mcp/launch.ts", "src/mcp/manager.ts", "src/mcp/transports.ts", "src/mcp/types.ts", "src/features/mcp.ts", "src/server.ts", "src/agent.ts"]) {
       expect([p, files.some((f) => f.path === p)]).toEqual([p, true]);
     }
   });
 
   test("only src/features/mcp.ts makes the store and writes through it; the agent side never imports the config, import or routes modules", () => {
-    const valueImport = files.filter((f) => imports(f.text).some((i) => /mcp\/config\.ts$/.test(i.from) && !i.what.startsWith("type ") && /(^|[{,]\s*)McpStore\b/.test(i.what)));
+    const valueImport = files.filter((f) => imports(f.text).some((i) => /mcp\/store\.ts$/.test(i.from) && !i.what.startsWith("type ") && /(^|[{,]\s*)McpStore\b/.test(i.what)));
     expect(valueImport.map((f) => f.path)).toEqual(["src/features/mcp.ts"]);
     expect(files.filter((f) => /new McpStore\(/.test(f.text)).map((f) => f.path)).toEqual(["src/features/mcp.ts"]);
     // the files that name the store at all: its module, the routes, and the manager (a type: it only reads)
-    expect(files.filter((f) => /\bMcpStore\b/.test(f.text)).map((f) => f.path)).toEqual(["src/features/mcp.ts", "src/mcp/config.ts", "src/mcp/manager.ts"]);
+    expect(files.filter((f) => /\bMcpStore\b/.test(f.text)).map((f) => f.path)).toEqual(["src/features/mcp.ts", "src/mcp/manager.ts", "src/mcp/store.ts"]);
     const writes = /\bstore\.(create|replace|remove|setApproval|setProjectOff|setRuntimes|removeProject|sweep|ack)\(/;
     // every file that is MCP code or imports it (other features have their own `store`s), but the routes
     const mcpSide = files.filter((f) => f.path !== "src/features/mcp.ts" && (f.path.startsWith("src/mcp/") || imports(f.text).some((i) => /(^|\/)mcp(\/|\.ts$)/.test(i.from))));
@@ -51,7 +51,7 @@ describe("MCP sources", () => {
     expect(writes.test(files.find((f) => f.path === "src/features/mcp.ts")!.text)).toBe(true);
     const agentSide = ["src/agent.ts", "src/pip.ts", "src/codemode.ts", "src/subagents.ts", "src/teams.ts", "src/features/pip.ts", "src/features/subagents.ts", "src/features/teams.ts", "src/mcp/tools.ts"];
     for (const f of files.filter((x) => agentSide.includes(x.path))) {
-      const bad = imports(f.text).filter((i) => /mcp\/(config|import|launch)\.ts$|features\/mcp\.ts$/.test(i.from));
+      const bad = imports(f.text).filter((i) => /mcp\/(config|import|launch|store)\.ts$|features\/mcp\.ts$/.test(i.from));
       expect([f.path, bad, /\bMcpStore\b/.test(f.text)]).toEqual([f.path, [], false]);
     }
   });

@@ -3,7 +3,7 @@
  * src/ssh/remote-relay.ts). An HTTP MCP server reached through an SSH host whose sshd refuses forwardings gets, instead
  * of the master's `-O forward` socket (Stage 7.6e), a unix socket this process listens on: every connection made to it
  * is one stream over ONE helper channel (one channel per MCP server instance, whatever its connections: the host's
- * channel budget), to the one target the helper's params named. src/mcp/http.ts connects to either socket the same way
+ * channel budget), to the one target the helper's params named. src/mcp/fetch.ts connects to either socket the same way
  * (fetch's `unix`), so the checks, caps and redirects of an HTTP MCP server stay its own.
  * - The socket: `sock` (the caller's path, in data/run/ssh/fwd/<hostId>/, 700), 600 once listening; at most
  *   RELAY_STREAMS connections at once (more are closed at once).

@@ -43,7 +43,7 @@
  *   leftover containers (install.ts reapContainers; a docker start waits for it). (Stage 7.7e, D407) A docker server of
  *   an SSH host is installed on its host the same way (src/mcp/remote-docker.ts installRemoteDocker, by the host's side
  *   a person's start gets: Attached.hosts.side); its image pin is install.json's `docker` (remote-env.ts remoteImageOf).
- * The store (src/mcp/config.ts McpStore) is attached by src/features/mcp.ts (the routes own every write); the manager
+ * The store (src/mcp/store.ts McpStore) is attached by src/features/mcp.ts (the routes own every write); the manager
  * only reads it. Nothing here imports src/server.ts or src/agent.ts.
  */
 import type { Client, Transport } from "@modelcontextprotocol/client";
@@ -55,7 +55,8 @@ import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
-import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
+import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
+import type { McpStore } from "./store.ts";
 import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
 import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
 import { reapRuns } from "./procs.ts";

@@ -1,4 +1,4 @@
-// Remote MCP over Streamable HTTP (Stage 3.7e, D139; docs/mcp-design.md §4, §7.3): src/mcp/http.ts. Nothing here
+// Remote MCP over Streamable HTTP (Stage 3.7e, D139; docs/mcp-design.md §4, §7.3): src/mcp/http.ts, src/mcp/fetch.ts. Nothing here
 // reaches the network: the servers are in-process loopback fakes (tests/helpers/mcp.ts fakeMcpHttp, small Bun.serve
 // ones for answers the fake does not give), public targets are an injected `lookup` and a spy `baseFetch` that answers
 // itself, and the server-level tests run with NO_MCP (PIAYN_MCP_NET set to loopback). checkMcpUrl / classifyTarget; the
@@ -14,14 +14,15 @@ import { Client } from "@modelcontextprotocol/client";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
-import { applySecrets, buildServer, launchHash, McpRefused, McpStore, refuse, type ValidateCtx } from "../src/mcp/config.ts";
+import { applySecrets, buildServer, launchHash, McpRefused, refuse, type ValidateCtx } from "../src/mcp/config.ts";
+import { McpStore } from "../src/mcp/store.ts";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createMcpTools, mcpExtensionName } from "../src/mcp/tools.ts";
 import {
-  checkMcpUrl, classifyTarget, createHttpTransport, createMcpFetch, HTTP_LIMITS, isSelfTarget, LOST_SESSION_TEXT, ownListenPorts, selfTargets,
-  type HttpTransportOptions, type McpFetchOptions, type SelfTargets,
-} from "../src/mcp/http.ts";
+  checkMcpUrl, classifyTarget, createMcpFetch, HTTP_LIMITS, isSelfTarget, ownListenPorts, selfTargets, type McpFetchOptions, type SelfTargets,
+} from "../src/mcp/fetch.ts";
+import { createHttpTransport, LOST_SESSION_TEXT, type HttpTransportOptions } from "../src/mcp/http.ts";
 import { registerSecret } from "../src/mask.ts";
 import { refreshOwnAddresses } from "../src/addresses.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";

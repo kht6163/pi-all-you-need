@@ -16,8 +16,9 @@ import { knownSecretCount } from "../src/mask.ts";
 import { maskAll } from "../src/mask.ts";
 import {
   applySecrets, approvalSpec, buildServer, canonicalJson, configStatus, derivedForms, effectiveServers, envMustBePlain, isApproved,
-  launchHash, McpRefused, McpStore, missingSecrets, passEnvDenied, provisionalNet, sha256hex, type StatusCtx, type ValidateCtx,
+  launchHash, McpRefused, missingSecrets, passEnvDenied, provisionalNet, sha256hex, type StatusCtx, type ValidateCtx,
 } from "../src/mcp/config.ts";
+import { McpStore } from "../src/mcp/store.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { MCP_CONFIG_STATES, type McpDoc, type McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";

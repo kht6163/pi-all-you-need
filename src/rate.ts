@@ -3,7 +3,7 @@
  * dropped the ones out of the window from the front and refused at `max` — the gh read runner's calls and its
  * Enterprise sign-in asks (src/github.ts), the write runner's (src/github-write.ts), pushes and previews (src/push.ts),
  * PR comments (src/pr-comment.ts), SSH config reads (src/features/ssh.ts), a remote MCP server's requests
- * (src/mcp/http.ts). Each window is where its list was (one per runner, per server, per process: D117's shared
+ * (src/mcp/fetch.ts). Each window is where its list was (one per runner, per server, per process: D117's shared
  * budgets stay as shared as they were). Not here: HourlyCap (src/pip.ts, whose list lives in a durable doc) and
  * src/webhooks.ts HookRate (a list per hook, filtered), which drop by another rule.
  * No imports.

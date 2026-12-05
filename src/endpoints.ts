@@ -21,7 +21,7 @@
  *   with 169.254.169.254, multicast, reserved, mapped, ...) is always refused; a non-public class is saved only after the
  *   owner confirmed it (allowLocal: 409 ep_confirm_local first);
  * - piayn's own listening ports, DevTools, docker's TCP port and Tailscale's / the clouds' service addresses are refused
- *   (src/mcp/http.ts serviceTargets: ep_self_target);
+ *   (src/mcp/fetch.ts serviceTargets: ep_self_target);
  * - the request goes to exactly the checked IP (Host header and TLS serverName keep the name: no DNS rebinding between the
  *   check and the connection), redirect "manual" (any 3xx is ep_redirect: never followed, so the key never goes to another
  *   address), proxy false, no cookies; an endpoint without a key sends no Authorization at all;
@@ -220,7 +220,7 @@ export type EndpointDeps = {
   lookup?: LookupFn;
   /** The fetch that connects (tests: a spy). */
   baseFetch?: (url: string, init: any) => Promise<Response>;
-  /** Refused targets (default: src/mcp/http.ts serviceTargets, every 2 s). */
+  /** Refused targets (default: src/mcp/fetch.ts serviceTargets, every 2 s). */
   self?: () => SelfTargets | Promise<SelfTargets>;
   /** PIAYN_ENDPOINT_NET ("loopback": tests reach loopback endpoints only); process.env by default. */
   env?: Record<string, string | undefined>;
@@ -229,7 +229,7 @@ export type EndpointDeps = {
 let defaultSelf: { at: number; t?: SelfTargets } = { at: 0 };
 async function serviceSelf(): Promise<SelfTargets> {
   if (defaultSelf.t && Date.now() - defaultSelf.at < 2000) return defaultSelf.t;
-  const { serviceTargets } = await import("./mcp/http.ts");
+  const { serviceTargets } = await import("./mcp/fetch.ts");
   const t = serviceTargets();
   defaultSelf = { at: Date.now(), t };
   return t;

@@ -6,7 +6,7 @@
 //   2001:10::/28, documentation 2001:db8::/32 and 3fff::/20, and this box's own addresses (isDeniedAddress).
 // - addressClass sorts what isDeniedAddress denies into loopback / tailnet / private / never (public is exactly what
 //   the proxy allows); resolveChecked resolves a name once and checks every address (`allow`: default the proxy's).
-// Users: the server's own egress (src/egress.ts: remote MCP, src/mcp/http.ts; the OpenAI-compatible endpoints,
+// Users: the server's own egress (src/egress.ts: remote MCP, src/mcp/fetch.ts; the OpenAI-compatible endpoints,
 // src/endpoints.ts) and the MCP settings (src/mcp/config.ts). Imports node's only.
 import { lookup } from "node:dns/promises";
 import net from "node:net";

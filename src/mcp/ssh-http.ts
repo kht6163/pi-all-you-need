@@ -1,7 +1,7 @@
 /**
  * The "ssh-http" transport kind (Stage 7.6e, D398, D399; Stage 7.6i, D405; the wave 7.6 design §5): an HTTP MCP server
  * that only one SSH host reaches (its own localhost, its LAN, its tailnet), a server of that host (McpServer.remote).
- * The protocol, the caps, the deadlines, the session and the redirects are the "http" kind's (src/mcp/http.ts, D139):
+ * The protocol, the caps, the deadlines, the session and the redirects are the "http" kind's (src/mcp/http.ts, src/mcp/fetch.ts, D139):
  * only where a connection goes changes (createMcpFetch's `via`).
  * - The class is the host's view (D399): the URL's name resolved by the host's helper once per instance start (S's
  *   mcpHost resolve), every address in the class the server was saved and approved with (pinVia: an IPv4 first, the
@@ -32,7 +32,8 @@ import { isOwnAddress, rangeClass, refreshOwnAddresses } from "../addresses.ts";
 import { classifyVia, isSelfTarget, isSelfTargetVia, pinVia, type SelfTargets } from "../egress.ts";
 import { McpRefused, refuse } from "./config.ts";
 import type { McpNet } from "./types.ts";
-import { checkMcpUrl, createHttpTransport, selfTargets, type HttpTransportOptions, type McpVia } from "./http.ts";
+import { checkMcpUrl, selfTargets, type McpVia } from "./fetch.ts";
+import { createHttpTransport, type HttpTransportOptions } from "./http.ts";
 import { registerTransport, type TransportContext } from "./manager.ts";
 
 export type { SshHttpDeps, SshHttpFeature, SshWay } from "./ssh-http-deps.ts";

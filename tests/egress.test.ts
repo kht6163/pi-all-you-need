@@ -1,5 +1,5 @@
 // The server's own egress checks (Stage 5.5g, D287, src/egress.ts): the OpenAI-compatible endpoints (src/endpoints.ts,
-// D229) and remote MCP (src/mcp/http.ts, D139) share one classifier, one per-request address pin, one self-target check
+// D229) and remote MCP (src/mcp/fetch.ts, D139) share one classifier, one per-request address pin, one self-target check
 // and one header / target builder. These tables record what both callers answer — code, status, message, params — and
 // what reaches the connecting fetch (the pinned IP, the headers, TLS serverName, redirect / proxy / credentials) for
 // every path: an IP literal of class never or of another class, a name that resolves to never / another class / mixed /
@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { refreshOwnAddresses } from "../src/addresses.ts";
 import { classifyVia, isSelfTargetVia, pinAddress, pinVia } from "../src/egress.ts";
 import { classifyEndpoint, ENDPOINT_LIMITS, endpointFetch } from "../src/endpoints.ts";
-import { classifyTarget, createMcpFetch } from "../src/mcp/http.ts";
+import { classifyTarget, createMcpFetch } from "../src/mcp/fetch.ts";
 
 const lk = (addrs: string[]) => (async () => addrs.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }))) as any;
 const nx = (async () => { throw new Error("ENOTFOUND"); }) as any;
