@@ -9,7 +9,8 @@ import { FileCredentialStore } from "../src/credentials.ts";
 import { LoginFlows, type FlowSnapshot } from "../src/login-flow.ts";
 import { registerSecret } from "../src/mask.ts";
 import { maskingModels, type ModelResult, observingModels } from "../src/models.ts";
-import { buildRegistry, createStubProviders, ProviderDirectory, renewalFailedFor } from "../src/registry.ts";
+import { buildRegistry, ProviderDirectory, renewalFailedFor } from "../src/registry.ts";
+import { createStubProviders } from "../src/stub-models.ts";
 import { cleanEnv } from "./helpers/env.ts";
 
 cleanEnv();

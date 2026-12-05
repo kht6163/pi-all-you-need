@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { MAX_FAVORITES, parseModelPin, ProviderStore, readFavorites } from "../src/provider.ts";
-import { createStubProviders } from "../src/registry.ts";
+import { createStubProviders } from "../src/stub-models.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J } from "./helpers/http.ts";
 import { piaynCli, startServer, TEST_PROJECT } from "./helpers/server.ts";

@@ -48,7 +48,7 @@ export function cleanEnv() {
 
 /**
  * (Stage 7.8a, D408) The stub model's speed in every test unless the test gives its own: 0 tokens a second, every chunk
- * on its own microtask (the faux provider's unpaced stream; src/models.ts createStubModels, whose own default is 400 for
+ * on its own microtask (the faux provider's unpaced stream; src/stub-models.ts createStubModels, whose own default is 400 for
  * a PIAYN_STUB=1 run by hand). A test that watches an answer stream names a speed (PIAYN_STUB_TPS) or holds the answer
  * open with a gate (tests/helpers/gate.ts g.hold). cleanEnv sets it in the test process; serverEnv gives it to every
  * test server.

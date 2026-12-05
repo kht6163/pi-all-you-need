@@ -31,7 +31,7 @@ import type { Page } from "../helpers/browser.ts";
 import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
 
 // the fragment server's courier waits 50 ms, not its default, for more reports before it brings a child's answer to an
-// idle parent (src/subagents.ts gatherMs). Stage 3.5w: the stub providers (src/registry.ts createStubProviders: stub-key,
+// idle parent (src/subagents.ts gatherMs). Stage 3.5w: the stub providers (src/stub-models.ts createStubProviders: stub-key,
 // stub-oauth, ...; no network) and a made-up stub-key key (a fixed string, no file), so a second model can be allowed;
 // the default model stays piayn-stub/stub. All modules share the fragment server: the model list has those rows too.
 // Stage 5.2c: the linked sessions' progress is pushed every 300 ms here (src/features/subagents.ts PROGRESS_MS 3 s).

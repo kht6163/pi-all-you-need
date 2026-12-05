@@ -10,7 +10,8 @@ import type { AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import { FileCredentialStore } from "../src/credentials.ts";
 import { containsKnownSecret } from "../src/mask.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import { buildRegistry, createStubProviders, isSignInRefusal, maskingAuthContext, preferredDefault, ProviderDirectory, registerRequestSecrets, resolveThinking, validateCredential, wrapProvider } from "../src/registry.ts";
+import { buildRegistry, isSignInRefusal, maskingAuthContext, preferredDefault, ProviderDirectory, registerRequestSecrets, resolveThinking, validateCredential, wrapProvider } from "../src/registry.ts";
+import { createStubProviders } from "../src/stub-models.ts";
 import { registerCredentialSecrets } from "../src/credentials.ts";
 import { cleanEnv } from "./helpers/env.ts";
 

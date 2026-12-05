@@ -14,12 +14,13 @@ import { createDesignTool, DESIGN_TOOL, type DesignToolDeps } from "./design/too
 import { CODEMODE_TOOL_NAME, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecretDeep, cutTail, errLine, lineCut, maskClip, maskAll, maskExec, maskExecDeep } from "./mask.ts";
-import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
+import { DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, timingModels } from "./models.ts";
+import { createStubModels, createStubProviders, stubThinkingOn } from "./stub-models.ts"; // the tests' stub model and providers (Stage 9.0f, D440)
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
-import { buildRegistry, createStubProviders, modelsGeneration, resolveThinking } from "./registry.ts";
+import { buildRegistry, modelsGeneration, resolveThinking } from "./registry.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
@@ -209,7 +210,7 @@ export type AgentOptions = {
   thinkingLevel?: ThinkingLevel;
   /** Built-in providers' credentials (data/credentials.json); default: in memory (tests). */
   credentials?: CredentialStore;
-  /** PIAYN_STUB_PROVIDERS=1: add registry.ts createStubProviders (stub-key, stub-oauth, ...; no network). */
+  /** PIAYN_STUB_PROVIDERS=1: add stub-models.ts createStubProviders (stub-key, stub-oauth, ...; no network). */
   stubProviders?: boolean;
   /**
    * The code mode setting (codemode.ts CODE_MODES). Default: the provider store's (data/provider.json, --code-mode),
