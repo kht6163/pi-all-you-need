@@ -38,7 +38,8 @@ async function query(what: string) {
   const q = control("query");
   if (q === "slow") await Bun.sleep(60_000);
   if (q === "fail") { process.stderr.write("Error: could not list them\nsecond line\nthird line\n"); process.exit(1); }
-  if (q === "huge") { process.stdout.write(`gemini-huge\t${"x".repeat(300 * 1024)}\n`); process.exit(0); }
+  // (the write's callback first: a pipe takes 64 KiB at once, and an exit before a slow reader drained the rest cut it there)
+  if (q === "huge") { await new Promise((r) => process.stdout.write(`gemini-huge\t${"x".repeat(300 * 1024)}\n`, r)); process.exit(0); }
   if (what === "--version") process.stdout.write("agy 0.0.0-fake\n");
   else if (what === "models") process.stdout.write("Available models\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-4-flash\tGemini 4 Flash\ngemini-pro-orchestrator\tOrchestrator (Pro)\n");
   else process.stdout.write("piayn-worker\tpiayn's steer worker\nreviewer\tReviews a change\n");
