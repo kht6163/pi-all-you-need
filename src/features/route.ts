@@ -50,6 +50,8 @@ export type RouteContext = {
   req: Request; url: URL; smallJson: SmallJson;
   /** The socket peer's address (logged by a route that changes what the server may reach: Stage 3.9c's SSH hosts). */
   peer?: string;
+  /** (Stage 9.7a) The server: a route that answers late (the restart's check and install) lifts its idle timeout. */
+  srv?: ReturnType<typeof Bun.serve>;
 };
 /** Answers every request its paths get (its own 404 / 405 included); errors it throws are 500 (fetch's error()). */
 export type RouteHandler = (c: RouteContext) => Promise<Response>;

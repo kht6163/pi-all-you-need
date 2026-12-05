@@ -1,0 +1,318 @@
+// (Stage 9.7a, D454) piayn's dependencies against its bun.lock (src/deps.ts): the check, the install (a fake program
+// only: PIAYN_DEPS_INSTALL with PIAYN_STUB=1 — never the real bun install or a registry), a start whose node_modules
+// differ (bin/piayn.ts, in a stand-in checkout: a copy of bin/piayn.ts, src linked, a one-package bun.lock), and
+// Settings > General > Restart server (POST /api/restart under --supervise), which restarts only once the new process
+// could come up and otherwise leaves the running server alone. Run:
+//   bun run t tests/deps.test.ts
+import { describe, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkDeps, DEPS_DETAIL_MAX, depsError, depsLine, detailOf, ensureDeps, INSTALL_ARGS, installCommand, installEnv, lockHash, lockKeyDir, prepareRestart } from "../src/deps.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
+import { spawnServe } from "./helpers/server.ts";
+
+cleanEnv();
+
+const ROOT = join(import.meta.dir, "..");
+const tmp = tmpHome("piayn-deps-");
+let n = 0;
+const fresh = (name: string) => { const d = join(tmp, `${name}-${++n}`); mkdirSync(d, { recursive: true }); return d; };
+
+/** A bun.lock (JSONC: trailing commas) and package.json for `deps` (name → version) with `packages` (key → [spec, meta]). */
+function writeLock(root: string, deps: Record<string, string>, packages: Record<string, [string, Record<string, unknown>?]>) {
+  const pk = Object.entries(packages).map(([k, [spec, meta]]) => `    ${JSON.stringify(k)}: [${JSON.stringify(spec)}, "", ${JSON.stringify(meta ?? {})}, "sha512-x"],\n`).join("\n");
+  const dl = Object.entries(deps).map(([k, v]) => `        ${JSON.stringify(k)}: ${JSON.stringify(v)},\n`).join("");
+  writeFileSync(join(root, "bun.lock"), `{\n  "lockfileVersion": 1,\n  "workspaces": {\n    "": {\n      "name": "x",\n      "dependencies": {\n${dl}      },\n    },\n  },\n  "packages": {\n${pk}  },\n}\n`);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", dependencies: deps }));
+}
+const installed = (root: string, key: string, version: string) => {
+  const d = lockKeyDir(root, key);
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "package.json"), JSON.stringify({ name: key.split("/").at(-1), version }));
+};
+/** One package, left-pad@want in the lock, left-pad@have (or none) installed. */
+const onePackage = (root: string, want: string, have?: string) => {
+  writeLock(root, { "left-pad": want }, { "left-pad": [`left-pad@${want}`] });
+  if (have) installed(root, "left-pad", have);
+};
+
+/**
+ * The fake install program (tests only): beside it `count` (one line per run), `argv`, `cwd`, `env`; `mode` says what
+ * it does (fail: output and exit 1, slow: 1 s first, hang: no end); else it installs left-pad@<want file> in its cwd.
+ */
+function fakeInstall(): { prog: string; dir: string; runs: () => number; set: (mode: string, want?: string) => void } {
+  const dir = fresh("fake");
+  const prog = join(dir, "fake-bun");
+  writeFileSync(prog, `#!/bin/sh
+d=$(dirname "$0")
+echo run >> "$d/count"
+printf '%s\\n' "$*" > "$d/argv"; pwd > "$d/cwd"; env | sort > "$d/env"
+mode=$(cat "$d/mode" 2>/dev/null)
+case "$mode" in *slow*) sleep 1;; esac
+case "$mode" in
+  fail*) echo "error: GET https://registry.npmjs.org/left-pad - 503"; echo "piayn-test: install failed" >&2; exit 1;;
+  hang) exec sleep 30;;
+esac
+mkdir -p node_modules/left-pad && printf '{"name":"left-pad","version":"%s"}\\n' "$(cat "$d/want")" > node_modules/left-pad/package.json
+echo "1 package installed"
+`);
+  chmodSync(prog, 0o755);
+  return {
+    prog, dir,
+    runs: () => (existsSync(join(dir, "count")) ? readFileSync(join(dir, "count"), "utf8").trim().split("\n").length : 0),
+    set: (mode, want) => { writeFileSync(join(dir, "mode"), mode); if (want) writeFileSync(join(dir, "want"), want); },
+  };
+}
+const quiet = () => { const lines: string[] = []; return { lines, log: (l: string) => void lines.push(l) }; };
+
+describe("checkDeps", () => {
+  test("every package of bun.lock against node_modules: the same, another version, missing, nested, another platform's, optional, a non-version source", () => {
+    const r = fresh("check");
+    writeLock(r, { a: "1.0.0", "@s/b": "2.0.0" }, {
+      a: ["a@1.0.0", { dependencies: { c: "^1" }, optionalDependencies: { opt: "1" } }],
+      "@s/b": ["@s/b@2.0.0"],
+      c: ["c@1.2.0"],
+      "a/c": ["c@2.0.0"],
+      "@s/b/@s/d": ["@s/d@3.0.0"],
+      fsevents: ["fsevents@2.3.3", { os: "darwin" }],
+      opt: ["opt@1.0.0"],
+      g: ["g@github:o/g#abc"],
+    });
+    for (const [k, v] of [["a", "1.0.0"], ["@s/b", "2.0.0"], ["c", "1.2.0"], ["a/c", "2.0.0"], ["@s/b/@s/d", "3.0.0"], ["g", "0.0.1"]]) installed(r, k!, v!);
+    expect(lockKeyDir(r, "@s/b/@s/d")).toBe(join(r, "node_modules/@s/b/node_modules/@s/d"));
+    expect(checkDeps(r)).toEqual({ ok: true, checked: 8 });
+    // another version, a nested one gone, a new transitive one never installed (pi-images in v2026.12.6)
+    installed(r, "c", "1.1.0");
+    rmSync(lockKeyDir(r, "a/c"), { recursive: true });
+    writeLock(r, { a: "1.0.0", "@s/b": "2.0.0" }, { a: ["a@1.0.0"], "@s/b": ["@s/b@2.0.0"], c: ["c@1.2.0"], "a/c": ["c@2.0.0"], "@s/b/@s/d": ["@s/d@3.0.0"], "@s/new": ["@s/new@0.1.1"] });
+    const c = checkDeps(r);
+    expect(c).toEqual({ ok: false, kind: "modules", checked: 6, problems: [{ name: "c", have: "1.1.0", want: "1.2.0" }, { name: "a/c", have: null, want: "2.0.0" }, { name: "@s/new", have: null, want: "0.1.1" }] });
+    expect(depsLine(c)).toBe("c 1.1.0 → 1.2.0, a/c (not installed) → 2.0.0, @s/new (not installed) → 0.1.1");
+    expect(depsLine(c, 1)).toBe("c 1.1.0 → 1.2.0, and 2 more");
+    expect(depsError(r, c)).toBe(`dependencies differ from bun.lock: c 1.1.0 → 1.2.0, a/c (not installed) → 2.0.0, @s/new (not installed) → 0.1.1 — run \`bun install --frozen-lockfile\` in ${r}`);
+  });
+
+  test("package.json against bun.lock's workspace; no bun.lock: not checked; the hash changes with either file", () => {
+    const r = fresh("manifest");
+    expect(checkDeps(r)).toEqual({ ok: true, checked: 0, skipped: "no bun.lock" });
+    onePackage(r, "1.0.0", "1.0.0");
+    const h = lockHash(r);
+    writeFileSync(join(r, "package.json"), JSON.stringify({ name: "x", dependencies: { "left-pad": "1.1.0", zz: "1" } }));
+    const c = checkDeps(r);
+    expect(c).toEqual({ ok: false, kind: "manifest", problems: ["left-pad (package.json 1.1.0, bun.lock 1.0.0)", "zz (package.json 1, bun.lock none)"] });
+    expect(depsError(r, c)).toContain("package.json and bun.lock disagree");
+    expect(lockHash(r)).not.toBe(h);
+  });
+
+  test("this checkout's node_modules is its bun.lock's", () => {
+    const c = checkDeps(ROOT);
+    expect([c.ok, depsLine(c)]).toEqual([true, ""]);
+    expect((c as { checked: number }).checked).toBeGreaterThan(100);
+  });
+});
+
+describe("the install", () => {
+  test("argv: the server's bun with fixed arguments; PIAYN_DEPS_INSTALL off, or a fake only for a stub server", () => {
+    expect(INSTALL_ARGS).toEqual(["install", "--frozen-lockfile", "--no-progress"]);
+    expect(installCommand({}, "/b/bun")).toEqual({ argv: ["/b/bun", "--no-env-file", "install", "--frozen-lockfile", "--no-progress"] });
+    expect(installCommand({ PIAYN_DEPS_INSTALL: "off" }, "/b/bun")).toEqual({ off: "PIAYN_DEPS_INSTALL=off" });
+    expect(installCommand({ PIAYN_DEPS_INSTALL: "/t/fake", PIAYN_STUB: "1" }, "/b/bun")).toEqual({ argv: ["/t/fake", "install", "--frozen-lockfile", "--no-progress"] });
+    expect("off" in installCommand({ PIAYN_DEPS_INSTALL: "/t/fake" }, "/b/bun")).toBe(true);
+    expect("off" in installCommand({ PIAYN_DEPS_INSTALL: "fake", PIAYN_STUB: "1" }, "/b/bun")).toBe(true);
+  });
+
+  test("its environment is made: the account, locale, caches, proxies and CAs; PATH's absolute entries; nothing else", () => {
+    const e = installEnv({ HOME: "/h", USER: "u", LANG: "C", HTTPS_PROXY: "http://p:1", no_proxy: "x", SSL_CERT_FILE: "/c", BUN_INSTALL_CACHE_DIR: "/cache", PATH: "./bin:/usr/bin::rel:/bin", BUN_OPTIONS: "--preload /x.ts", NODE_OPTIONS: "--require x", CLIPROXYAPI_API_KEY: "k", LD_PRELOAD: "/x.so", TMPDIR: "" });
+    expect(e).toEqual({ HOME: "/h", USER: "u", LANG: "C", HTTPS_PROXY: "http://p:1", no_proxy: "x", SSL_CERT_FILE: "/c", BUN_INSTALL_CACHE_DIR: "/cache", PATH: "/usr/bin:/bin", NO_COLOR: "1" });
+    expect(installEnv({}).PATH).toBe("/usr/bin:/bin");
+  });
+
+  test("detailOf: the end, masked", () => {
+    const long = `${"x".repeat(DEPS_DETAIL_MAX)}\nthe end ghp_${"a".repeat(36)}\n`;
+    const d = detailOf(long);
+    expect(d.length).toBeLessThanOrEqual(DEPS_DETAIL_MAX + 1);
+    expect(d.startsWith("…")).toBe(true);
+    expect(d).toContain("the end");
+    expect(d).not.toContain(`ghp_${"a".repeat(36)}`);
+  });
+
+  test("ensureDeps: nothing to do; off says why; a fake install in the checkout with the made environment; a failure, not tried again by a start for a while, by a person at once; a time limit; one at a time", async () => {
+    const f = fakeInstall();
+    const env = { PIAYN_STUB: "1", PIAYN_DEPS_INSTALL: f.prog, HOME: "/h", PATH: process.env.PATH, BUN_OPTIONS: "--smol" };
+    const r = fresh("ensure"), data = join(r, "data");
+    onePackage(r, "1.0.0", "1.0.0");
+    const o = (more: object = {}) => { const q = quiet(); return { q, opts: { dataDir: data, env, execPath: "/nonexistent/bun", log: q.log, ...more } }; };
+    let x = o();
+    expect(await ensureDeps(r, x.opts)).toEqual({ ok: true, installed: false, check: { ok: true, checked: 1 } });
+    expect([f.runs(), x.q.lines]).toEqual([0, []]);
+
+    onePackage(r, "1.1.0");
+    x = o({ env: { ...env, PIAYN_DEPS_INSTALL: "off" } });
+    expect(await ensureDeps(r, x.opts)).toEqual({ ok: false, installed: false, error: `dependencies differ from bun.lock: left-pad 1.0.0 → 1.1.0 — run \`bun install --frozen-lockfile\` in ${r}`, detail: "" });
+    expect([f.runs(), x.q.lines]).toEqual([0, [`dependencies differ from bun.lock: left-pad 1.0.0 → 1.1.0 — run \`bun install --frozen-lockfile\` in ${r} (no install: PIAYN_DEPS_INSTALL=off)`]]);
+
+    f.set("ok", "1.1.0");
+    x = o();
+    expect(await ensureDeps(r, x.opts)).toEqual({ ok: true, installed: true, check: { ok: true, checked: 1 } });
+    expect(f.runs()).toBe(1);
+    expect(readFileSync(join(f.dir, "argv"), "utf8")).toBe("install --frozen-lockfile --no-progress\n");
+    expect(readFileSync(join(f.dir, "cwd"), "utf8").trim()).toBe(r);
+    const seen = readFileSync(join(f.dir, "env"), "utf8");
+    expect([seen.includes("HOME=/h\n"), seen.includes("NO_COLOR=1\n"), seen.includes("BUN_OPTIONS"), seen.includes("PIAYN_")]).toEqual([true, true, false, false]);
+    expect(x.q.lines[0]).toBe(`dependencies differ from bun.lock (1: left-pad 1.0.0 → 1.1.0): running bun install --frozen-lockfile --no-progress in ${r}`);
+    expect(x.q.lines[1]).toMatch(/^bun install finished in \d+\.\d s \(exit 0\)$/);
+    expect(JSON.parse(readFileSync(join(data, "deps-install.json"), "utf8"))).toMatchObject({ lock: lockHash(r), ok: true });
+
+    // a failed install: the reason and the output's end; a start within DEPS_RETRY_MS does not run it again
+    onePackage(r, "1.2.0");
+    f.set("fail");
+    x = o();
+    const failed = await ensureDeps(r, x.opts);
+    expect(failed).toEqual({ ok: false, installed: true, error: `dependencies differ from bun.lock: left-pad 1.1.0 → 1.2.0 — run \`bun install --frozen-lockfile\` in ${r} (bun install exited 1)`, detail: expect.stringContaining("error: GET https://registry.npmjs.org/left-pad - 503") });
+    expect((failed as { detail: string }).detail).toContain("piayn-test: install failed");
+    expect(f.runs()).toBe(2);
+    x = o();
+    const again = await ensureDeps(r, x.opts);
+    expect([again.ok, f.runs(), (again as { error: string }).error]).toEqual([false, 2, expect.stringMatching(/\(an install for this bun\.lock failed at \S+; a start tries again after 10 minutes\)$/)]);
+    x = o({ now: () => Date.now() + 600_001 });
+    expect((await ensureDeps(r, x.opts)).ok).toBe(false);
+    expect(f.runs()).toBe(3);
+    x = o({ person: true });
+    f.set("ok", "1.2.0");
+    expect(await ensureDeps(r, x.opts)).toMatchObject({ ok: true, installed: true });
+    expect(f.runs()).toBe(4);
+
+    // the time limit
+    onePackage(r, "1.3.0");
+    f.set("hang");
+    x = o({ installMs: 300 });
+    const t0 = Date.now();
+    expect(await ensureDeps(r, x.opts)).toMatchObject({ ok: false, installed: true, error: expect.stringContaining("(bun install did not finish within 0.3 s)") });
+    expect(Date.now() - t0).toBeLessThan(10_000);
+
+    // one at a time: the second waits for the first and finds nothing to do
+    f.set("slow-ok", "1.3.0");
+    const runs = f.runs();
+    const [a, b] = await Promise.all([ensureDeps(r, o({ person: true }).opts), ensureDeps(r, o({ person: true }).opts)]);
+    expect([a.ok, a.installed, b.ok, b.installed, f.runs() - runs]).toEqual([true, true, true, false, 1]);
+  }, 30_000);
+
+  test("prepareRestart: the dependencies, then the code on disk (src/start-check.ts in a child bun): what failed and its output", async () => {
+    const f = fakeInstall();
+    const r = fresh("prepare");
+    mkdirSync(join(r, "src"));
+    const check = join(r, "src", "start-check.ts");
+    onePackage(r, "1.0.0", "1.0.0");
+    const opts = () => ({ dataDir: join(r, "data"), env: { ...process.env, PIAYN_STUB: "1", PIAYN_DEPS_INSTALL: f.prog }, execPath: process.execPath, log: quiet().log });
+    writeFileSync(check, `if (process.env.PIAYN_SUPERVISED !== "") process.exit(9);\nprocess.exit(0);\n`);
+    expect(await prepareRestart(r, opts())).toEqual({ ok: true, installed: false });
+    writeFileSync(check, `import "@earendil-works/pi-durable/images/pi-images/not-there";\n`);
+    const bad = await prepareRestart(r, opts());
+    expect(bad).toEqual({ ok: false, code: "restart_start", installed: false, error: "the server's code on disk does not load (exit 1); the running server goes on", detail: expect.stringContaining("pi-images/not-there") });
+    onePackage(r, "1.1.0");
+    f.set("fail");
+    expect(await prepareRestart(r, opts())).toMatchObject({ ok: false, code: "restart_deps", installed: true, detail: expect.stringContaining("503") });
+    f.set("ok", "1.1.0");
+    expect(await prepareRestart(r, opts())).toMatchObject({ ok: false, code: "restart_start", installed: true, error: expect.stringContaining("; the dependencies were installed;") });
+  }, 30_000);
+});
+
+// ---- bin/piayn.ts in a stand-in checkout ---------------------------------------------------------------------------
+/** A stand-in checkout: bin/piayn.ts copied (its import.meta.dir is the stand-in's), src linked, left-pad in its lock. */
+function standIn(want: string, have?: string): string {
+  const r = fresh("checkout");
+  mkdirSync(join(r, "bin"));
+  copyFileSync(join(ROOT, "bin", "piayn.ts"), join(r, "bin", "piayn.ts"));
+  symlinkSync(join(ROOT, "src"), join(r, "src"));
+  onePackage(r, want, have);
+  return r;
+}
+const listening = (out: string) => [...out.matchAll(/\[pid (\d+)\] piayn listening/g)].map((m) => Number(m[1]));
+const me = async (base: string) => { try { const r = await fetch(`${base}/api/me`); return r.ok ? await r.json() : null; } catch { return null; } };
+const restart = (base: string) => fetch(`${base}/api/restart`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: "{}" }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
+
+describe("a start whose node_modules differ from bun.lock", () => {
+  test("without an install: a clear reason, exit 1, before the server's modules; a failed install: its output, and the next start does not run it again; a good one: the server starts", async () => {
+    const f = fakeInstall();
+    const r = standIn("1.1.0", "1.0.0");
+    const home = join(r, "home");
+    const off = await spawnServe({ home, script: join(r, "bin", "piayn.ts") });
+    expect(await off.p.exited).toBe(1);
+    expect(off.out()).toContain(`piayn: dependencies differ from bun.lock: left-pad 1.0.0 → 1.1.0 — run \`bun install --frozen-lockfile\` in ${r}\n`);
+    expect(off.out()).not.toContain("piayn listening");
+
+    f.set("fail");
+    const env = { PIAYN_DEPS_INSTALL: f.prog };
+    const failed = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), env });
+    expect(await failed.p.exited).toBe(1);
+    expect(failed.out()).toContain(`running bun install --frozen-lockfile --no-progress in ${r}`);
+    expect(failed.out()).toContain("(bun install exited 1)\n");
+    expect(failed.out()).toContain("error: GET https://registry.npmjs.org/left-pad - 503");
+    const second = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), env });
+    expect(await second.p.exited).toBe(1);
+    expect(second.out()).toMatch(/an install for this bun\.lock failed at \S+; a start tries again after 10 minutes/);
+    expect(f.runs()).toBe(1);
+
+    f.set("ok", "1.1.0");
+    rmSync(join(home, "data", "deps-install.json"));
+    const good = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), env });
+    try {
+      expect(listening(good.out()).length).toBe(1);
+      expect(good.out()).toMatch(/bun install finished in \d+\.\d s \(exit 0\)/);
+      expect(f.runs()).toBe(2);
+    } finally { good.p.kill("SIGTERM"); await good.p.exited; }
+  }, 90_000);
+});
+
+describe("Settings > General > Restart server (POST /api/restart under --supervise)", () => {
+  test("a failed install or code that does not load: 409 with the reason, the server goes on; else the restart (bun install first when needed)", async () => {
+    const f = fakeInstall();
+    const r = standIn("1.0.0", "1.0.0");
+    // the code on disk does not load while `marker` is there (a preload of the server and of the check it runs)
+    const marker = join(r, "broken"), preload = join(r, "broken.ts");
+    writeFileSync(preload, `import { existsSync } from "node:fs";\nif (process.argv[1]?.endsWith("start-check.ts") && existsSync(${JSON.stringify(marker)})) throw new Error("piayn-test: the new code does not load");\n`);
+    const s = await spawnServe({ home: join(r, "home"), script: join(r, "bin", "piayn.ts"), args: ["--supervise"], env: { PIAYN_DEPS_INSTALL: f.prog, PIAYN_SUPERVISE_BACKOFF_MS: "50", BUN_OPTIONS: `--preload ${preload}` } });
+    try {
+      await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
+      const first = (await me(s.base))!;
+      expect(first.supervised).toBe(true);
+
+      // new dependencies whose install fails (slowly: a second POST meanwhile is busy)
+      onePackage(r, "1.1.0");
+      f.set("fail-slow");
+      const [a, b] = await Promise.all([restart(s.base), Bun.sleep(300).then(() => restart(s.base))]);
+      expect(b).toEqual({ status: 409, j: { error: "a restart is being prepared already", code: "restart_busy" } });
+      expect(a.status).toBe(409);
+      expect(a.j).toMatchObject({ code: "restart_deps", error: expect.stringContaining("left-pad 1.0.0 → 1.1.0"), params: { installed: true, detail: expect.stringContaining("registry.npmjs.org/left-pad - 503") } });
+      // (the log line goes out before the answer, but this process reads the server's output on its own time)
+      await poll("the log line", () => s.out().includes("restart requested from the web UI, not made: dependencies differ from bun.lock"), { ms: 10_000, every: 20 });
+
+      // installed, but the code does not load
+      writeFileSync(marker, "");
+      f.set("ok", "1.1.0");
+      const c = await restart(s.base);
+      expect(c).toMatchObject({ status: 409, j: { code: "restart_start", params: { installed: true, detail: expect.stringContaining("piayn-test: the new code does not load") } } });
+      expect(c.j.error).toBe("the server's code on disk does not load (exit 1); the dependencies were installed; the running server goes on");
+      await Bun.sleep(300);
+      expect([listening(s.out()).length, (await me(s.base))?.boot]).toEqual([1, first.boot]);
+
+      // fixed, and newer dependencies again: installed, then the restart
+      rmSync(marker);
+      onePackage(r, "1.2.0");
+      f.set("ok", "1.2.0");
+      const runs = f.runs();
+      expect(await restart(s.base)).toEqual({ status: 200, j: { ok: true, installed: true } });
+      expect(f.runs()).toBe(runs + 1);
+      await poll("the restart", () => listening(s.out()).length === 2, { ms: 30_000, every: 50 });
+      await poll("the new process to answer", async () => { const m = await me(s.base); return !!m && m.boot !== first.boot; }, { ms: 30_000, every: 50 });
+      expect(s.out()).toContain("restart requested from the web UI (dependencies installed)");
+      // nothing to install: the restart as before
+      expect(await restart(s.base)).toEqual({ status: 200, j: { ok: true } });
+      await poll("the second restart", () => listening(s.out()).length === 3, { ms: 30_000, every: 50 });
+      expect(f.runs()).toBe(runs + 1);
+      s.p.kill("SIGTERM");
+      expect(await s.p.exited).toBe(0);
+    } finally { s.p.kill("SIGKILL"); await s.p.exited; }
+  }, 120_000);
+});

@@ -18,6 +18,10 @@
 //         As the main process of a piayn systemd service (piayn service install), what a server leaves in the service's
 //         cgroup is stopped before it starts again (Stage 6.4o, src/service-cgroup.ts); never outside one. There a
 //         restart asked for is the whole unit's, by systemd (Stage 6.7e, D363; else the server only, as outside).
+//         (Stage 9.7a, D454) The web UI's restart first checks that the new process could come up (src/deps.ts
+//         prepareRestart: bun install when the dependencies differ, the code on disk loads); else the server goes on.
+//     Every serve (the supervised child too) first compares node_modules with bun.lock and runs bun install
+//         --frozen-lockfile in this checkout when they differ (src/deps.ts ensureDeps; PIAYN_DEPS_INSTALL=off: never).
 //     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
 //         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
 //         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
@@ -160,6 +164,16 @@ if (cmd === "init") {
   const { NO_ENV_FILE } = await import("../src/bun-env.ts");
   process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
 } else if (cmd === "serve") {
+  // (Stage 9.7a, D454) node_modules against bun.lock before the server's modules (which fail first with the wrong
+  // packages): bun install when they differ (src/deps.ts; a start after a failed install of the same lock waits
+  // DEPS_RETRY_MS), and a reason that says so when that does not fix them. The supervised child too: every start.
+  const repo = join(import.meta.dir, "..");
+  {
+    const { ensureDeps } = await import("../src/deps.ts");
+    const log = (l: string) => console.log(`[${new Date().toISOString()}] [pid ${process.pid}] ${l}`);
+    const deps = await ensureDeps(repo, { dataDir: paths.data, env: process.env, execPath: process.execPath, log });
+    if (!deps.ok) fail(`${deps.error}${deps.detail ? `\n${deps.detail}` : ""}`);
+  }
   const importAt = performance.now(); // (Stage 7.9g) the server's modules: the first step of its `startup:` log line
   const { serve } = await import("../src/server.ts");
   const importMs = performance.now() - importAt;
@@ -183,6 +197,7 @@ if (cmd === "init") {
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
       supervised: process.env.PIAYN_SUPERVISED === "1", // set by --supervise for its child (POST /api/restart)
       service: !!process.env.PIAYN_SUPERVISED_UNIT, // (Stage 6.7e) and as a systemd service's: a restart is the whole unit's
+      repo, // (Stage 9.7a) the checkout a restart checks and installs in
       importMs,
     });
   } catch (e: any) {

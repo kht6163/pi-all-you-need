@@ -45,7 +45,7 @@ export type ServerOptions = {
   home: string;
   /**
    * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
-   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY, NO_DEPS_INSTALL); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
   env?: Record<string, string | undefined>;
@@ -56,6 +56,8 @@ export type ServerOptions = {
   port?: number;
   /** The bun binary to run bin/piayn.ts with. */
   bin?: string;
+  /** (Stage 9.7a) spawnServe's bin/piayn.ts (default the checkout's): a copy in a stand-in checkout (tests/deps.test.ts). */
+  script?: string;
   /** (Stage 7.4f) spawnServe's working folder (default this process's: the checkout). */
   cwd?: string;
   /** Seed TEST_PROJECT in the home before the start (seedTestProject). */
@@ -204,6 +206,12 @@ export const NO_SSH = {
  * NO_SESSION, so even the real systemctl could not reach the user manager.)
  */
 export const NO_SYSTEMCTL = { PIAYN_SYSTEMCTL: "/nonexistent/piayn-test-systemctl", PIAYN_JOURNALCTL: "/nonexistent/piayn-test-journalctl", PIAYN_SERVICE_UNIT: undefined } as const;
+/**
+ * (Stage 9.7a, D454) Every test server's and CLI run's dependency install unless the test gives its own: none (a start
+ * or restart whose node_modules differ from bun.lock says so instead of running the real `bun install`). A test of the
+ * install gives a fake program's absolute path (taken with PIAYN_STUB=1 only: src/deps.ts installCommand).
+ */
+export const NO_DEPS_INSTALL = { PIAYN_DEPS_INSTALL: "off" } as const;
 
 /**
  * Every test server's login session unless the test gives its own (Stage 6.3b, wave 6.3 T0): none of the developer's
@@ -236,7 +244,7 @@ export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || 
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -307,7 +315,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e = serverEnv(o.home, o.env);
-    const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
+    const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, o.script ?? join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe", ...(o.cwd ? { cwd: o.cwd } : {}) });
     reapAfterExit(p, o.home);
     let out = "";
@@ -329,7 +337,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
   const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 }

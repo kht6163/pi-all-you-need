@@ -40,6 +40,7 @@ import { stallSettings } from "./stall.ts"; // when a linked session at work cou
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { announceStopping, RESTART_CODE } from "./supervise.ts";
+import { prepareRestart } from "./deps.ts";
 import { versionInfo } from "./version.ts";
 import { errLine, maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { createGhTokenReader } from "./github.ts"; // gh's stored token, read for the masking only (Stage 6.4u, D352)
@@ -152,6 +153,8 @@ export type ServeOptions = {
   service?: boolean;
   /** (Stage 7.9g) bin/piayn.ts's import of this module, ms: the first step of the `startup:` log line (src/startup-time.ts). */
   importMs?: number;
+  /** (Stage 9.7a, D454) The piayn checkout bin/piayn.ts runs from (default: this file's): what a restart checks and installs in. */
+  repo?: string;
 };
 
 /** HTTP status per sign-in / provider error code (LoginError from credentials.ts, registry.ts, login-flow.ts). */
@@ -903,7 +906,7 @@ export async function serve(opts: ServeOptions) {
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }) }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l) }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }) }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
@@ -1318,7 +1321,7 @@ export async function serve(opts: ServeOptions) {
       }
       // The global routes (routeTable, registered above Bun.serve: src/features/{about,debug,providers,projects,settings,...}.ts).
       const global = findRoute(url.pathname);
-      if (global) return global({ req, url, smallJson, peer: ip });
+      if (global) return global({ req, url, smallJson, peer: ip, srv });
       // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
       // sessions are never listed. Every row carries projectId (the legacy project for sessions of the old default project; "" when
       // a session belongs to no project). busy: true while a session works, endedAt: when its last run ended (this

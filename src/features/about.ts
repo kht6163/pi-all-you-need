@@ -5,6 +5,7 @@
  * src/server.ts route (global route table, src/features/route.ts). The deps are only read inside the handlers.
  */
 import type { Agent } from "../agent.ts";
+import type { PrepareResult } from "../deps.ts";
 import type { DeviceCacheInfo } from "../device-cache.ts";
 import { maskDeep } from "../mask.ts";
 import type { ProviderStore } from "../provider.ts";
@@ -29,13 +30,19 @@ export type AboutRouteDeps = {
   pinned: boolean;
   /** Shuts the server down with exit 75 (RESTART_CODE): a thunk, as src/server.ts shutdown is made after Bun.serve. */
   restart: () => void;
+  /**
+   * (Stage 9.7a, D454) Before a restart: the dependencies against bun.lock (bun install when they differ), then whether
+   * the code on disk loads (src/deps.ts prepareRestart). Not ok: no restart, the reason in the answer.
+   */
+  prepareRestart: () => Promise<PrepareResult>;
   /** /api/me's `cache` (Stage 4.3d, D206; src/device-cache.ts): the build, the owner, whether tabs may keep sessions on the device. */
   cache: () => DeviceCacheInfo;
   /** (Stage 8.1b, D414) /api/me's `webBuild`: whether this server's web build is its sources' (src/web-build.ts), why not. */
   webBuild: () => { ok: boolean; error?: string };
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, cache, webBuild }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild }: AboutRouteDeps): void {
+  let preparing = false; // (Stage 9.7a) one restart's check at a time
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -68,11 +75,27 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
   // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which
   // resumes what the shutdown leaves (as after a SIGTERM). Behind the Host, peer, Origin, 415 and auth checks.
-  route("/api/restart", {}, async ({ req }) => {
+  // (Stage 9.7a, D454) Only once the new process could come up: piayn's dependencies match bun.lock (installed when
+  // they did not) and its code on disk loads; else 409 restart_deps / restart_start with params.detail (the install's
+  // or the check's output, masked) and this server goes on. Another POST meanwhile: 409 restart_busy.
+  route("/api/restart", {}, async ({ req, srv }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     if (!supervised) return json(409, { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" });
-    log(`restart requested from the web UI${service ? " (systemd restarts the whole service)" : ""}`);
+    if (preparing) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
+    preparing = true;
+    let ready: PrepareResult;
+    try {
+      srv?.timeout(req, 0); // an install can take minutes
+      ready = await prepareRestart();
+    } catch (e: any) {
+      ready = { ok: false, code: "restart_start", installed: false, error: `the restart's check failed: ${e?.message ?? e}`, detail: "" };
+    } finally { preparing = false; }
+    if (!ready.ok) {
+      log(`restart requested from the web UI, not made: ${ready.error}`);
+      return json(409, maskDeep({ error: ready.error, code: ready.code, params: { detail: ready.detail, installed: ready.installed } }));
+    }
+    log(`restart requested from the web UI${ready.installed ? " (dependencies installed)" : ""}${service ? " (systemd restarts the whole service)" : ""}`);
     setTimeout(() => restart(), 100); // after the answer has gone out
-    return json(200, { ok: true });
+    return json(200, ready.installed ? { ok: true, installed: true } : { ok: true });
   });
 }

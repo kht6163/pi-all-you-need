@@ -1,0 +1,278 @@
+// (Stage 9.7a, D454) Whether piayn's own dependencies are the ones its bun.lock pins, and the one `bun install` the
+// server's side runs when they are not. After a release moved to new packages (v2026.12.6: Pi 1.8.0), a restart with
+// the old node_modules died at once with a module the old packages lack (`@earendil-works/pi-durable/images/pi-images/
+// node`), fourteen times in a row under systemd, until someone ran `bun install` by hand.
+// - checkDeps: every package of bun.lock (the transitive ones too) against node_modules/<its path>/package.json's
+//   version: about 6 ms for 257 packages. One limited to other platforms (os, cpu, libc) or only ever optional may be
+//   missing. package.json against bun.lock's workspace: a difference there is not something a frozen install fixes.
+// - ensureDeps: check, install when they differ (at most one at a time, a start does not try again for a while after a
+//   failed install of the same bun.lock: DEPS_RETRY_MS), check again; the reason, worded for a person, when they still differ.
+// - prepareRestart (Settings > General > Restart server): that, then whether the code on disk loads at all
+//   (src/start-check.ts in a child bun), so that a restart that could not come up is not made.
+// The install (D454, the owner's approved exception, 2026-12-06): fixed argv `<the server's bun> --no-env-file install
+// --frozen-lockfile --no-progress`, cwd the piayn checkout (never a project), a made environment (installEnv), no
+// stdin, DEPS_INSTALL_MS, output capped and masked. Tests: PIAYN_DEPS_INSTALL=off (every test server and CLI run), or a
+// fake program's absolute path, taken with PIAYN_STUB=1 only.
+// A leaf module: node: built-ins and leaf modules only (bin/piayn.ts runs it before the server's modules are imported:
+// with the wrong packages those are what fails).
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { noEnvFileArgs } from "./bun-env.ts";
+import { acquireLock, LockHeld } from "./lock.ts";
+import { maskAll } from "./mask.ts";
+import { absolutePathEntries, FALLBACK_PATH } from "./search-path.ts";
+
+/** How long one install may take. */
+export const DEPS_INSTALL_MS = 300_000;
+/** How long the start-up check of the code on disk may take. */
+export const START_CHECK_MS = 60_000;
+/** The most output kept of a child (its end). */
+export const DEPS_OUTPUT_MAX = 1 << 20;
+/** The most of it shown (the end) in an answer or an error. */
+export const DEPS_DETAIL_MAX = 4000;
+/** A start does not install again this long after an install of the same bun.lock failed. */
+export const DEPS_RETRY_MS = 600_000;
+/** The arguments after the program. */
+export const INSTALL_ARGS = ["install", "--frozen-lockfile", "--no-progress"] as const;
+/** The variables the install gets from the server's environment (PATH: its absolute entries). */
+export const INSTALL_ENV_PASS = [
+  "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "XDG_CACHE_HOME", "BUN_INSTALL", "BUN_INSTALL_CACHE_DIR",
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+] as const;
+const DEP_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
+
+export type DepsProblem = { name: string; have: string | null; want: string };
+export type DepsCheck =
+  | { ok: true; checked: number; skipped?: string }
+  | { ok: false; kind: "modules"; problems: DepsProblem[]; checked: number }
+  | { ok: false; kind: "manifest"; problems: string[] };
+
+type Env = Readonly<Record<string, string | undefined>>;
+type Log = (line: string) => void;
+
+function readLock(root: string): any | undefined {
+  const file = join(root, "bun.lock");
+  if (!existsSync(file)) return undefined;
+  const text = readFileSync(file, "utf8");
+  const J = (Bun as any).JSONC;
+  // bun.lock is JSON with trailing commas (JSONC)
+  return J?.parse ? J.parse(text) : JSON.parse(text.replace(/,(\s*[}\]])/g, "$1"));
+}
+function readJson(file: string): any | undefined {
+  try { return JSON.parse(readFileSync(file, "utf8")); } catch { return undefined; }
+}
+/** bun.lock's key of a package (`a`, `a/b` for b installed under a, `@s/a/@s/b`) as its folder under root. */
+export function lockKeyDir(root: string, key: string): string {
+  const segs = key.split("/");
+  const parts: string[] = [];
+  for (let i = 0; i < segs.length; i++) parts.push(segs[i]!.startsWith("@") && i + 1 < segs.length ? `${segs[i]}/${segs[++i]}` : segs[i]!);
+  return join(root, "node_modules", parts.join("/node_modules/"));
+}
+
+/** Whether node_modules under root holds what root's bun.lock pins (see the head of this file). Never throws. */
+export function checkDeps(root: string): DepsCheck {
+  let lock: any;
+  try { lock = readLock(root); } catch (e: any) { return { ok: true, checked: 0, skipped: `bun.lock could not be read (${e?.message ?? e})` }; }
+  if (!lock) return { ok: true, checked: 0, skipped: "no bun.lock" };
+  const packages = lock.packages;
+  if (!packages || typeof packages !== "object") return { ok: true, checked: 0, skipped: `bun.lock (lockfileVersion ${lock.lockfileVersion}) has no packages` };
+  // package.json against bun.lock's workspace: a frozen install refuses such a lock
+  const pkg = readJson(join(root, "package.json")) ?? {};
+  const ws = lock.workspaces?.[""] ?? {};
+  const manifest: string[] = [];
+  for (const f of DEP_FIELDS) {
+    const a = pkg[f] ?? {}, b = ws[f] ?? {};
+    for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (a[name] !== b[name]) manifest.push(`${name} (package.json ${a[name] ?? "none"}, bun.lock ${b[name] ?? "none"})`);
+    }
+  }
+  if (manifest.length) return { ok: false, kind: "manifest", problems: manifest };
+  const optional = new Set<string>();
+  for (const entry of Object.values<any>(packages)) for (const n of Object.keys(entry?.[2]?.optionalDependencies ?? {})) optional.add(n);
+  const problems: DepsProblem[] = [];
+  let checked = 0;
+  for (const [key, entry] of Object.entries<any>(packages)) {
+    if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
+    const spec: string = entry[0];
+    const at = spec.lastIndexOf("@");
+    if (at <= 0) continue;
+    const name = spec.slice(0, at), want = spec.slice(at + 1);
+    const meta = entry[2] && typeof entry[2] === "object" ? entry[2] : {};
+    const have = readJson(join(lockKeyDir(root, key), "package.json"));
+    checked++;
+    if (!have) {
+      // another platform's (fsevents: darwin), or only ever optional: may be missing
+      if (meta.os || meta.cpu || meta.libc || optional.has(name)) continue;
+      problems.push({ name: key, have: null, want });
+      continue;
+    }
+    // a version that is not one (a git, file or link source) is only looked for
+    if (!/^\d+\.\d+\.\d+/.test(want)) continue;
+    if (have.version !== want) problems.push({ name: key, have: typeof have.version === "string" ? have.version : null, want });
+  }
+  return problems.length ? { ok: false, kind: "modules", problems, checked } : { ok: true, checked };
+}
+
+/** A check's differences in one line: `a 1.7.0 → 1.8.0, b (not installed) → 0.1.1, … and N more`. */
+export function depsLine(c: DepsCheck, max = 8): string {
+  if (c.ok) return "";
+  const all = c.kind === "manifest" ? c.problems : c.problems.map((p) => `${p.name} ${p.have ?? "(not installed)"} → ${p.want}`);
+  return `${all.slice(0, max).join(", ")}${all.length > max ? `, and ${all.length - max} more` : ""}`;
+}
+
+/** The reason a person reads: what differs and what to run. */
+export function depsError(root: string, c: DepsCheck): string {
+  if (c.ok) return "";
+  if (c.kind === "manifest") return `package.json and bun.lock disagree in ${root}: ${depsLine(c)} — run \`bun install\` there to update bun.lock`;
+  return `dependencies differ from bun.lock: ${depsLine(c)} — run \`bun install --frozen-lockfile\` in ${root}`;
+}
+
+/** sha256 of bun.lock and package.json: which lock an install was for. */
+export function lockHash(root: string): string {
+  const h = createHash("sha256");
+  for (const f of ["bun.lock", "package.json"]) { try { h.update(readFileSync(join(root, f))); } catch { h.update("-"); } h.update("\0"); }
+  return h.digest("hex");
+}
+
+/** The install's environment: INSTALL_ENV_PASS from env, PATH's absolute entries, NO_COLOR. */
+export function installEnv(env: Env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of INSTALL_ENV_PASS) { const v = env[k]; if (v !== undefined && v !== "") out[k] = v; }
+  out.PATH = absolutePathEntries(env.PATH).join(":") || FALLBACK_PATH;
+  out.NO_COLOR = "1";
+  return out;
+}
+
+/** The install's argv, or why none runs (PIAYN_DEPS_INSTALL: off, or a test's fake program with PIAYN_STUB=1). */
+export function installCommand(env: Env, execPath: string): { argv: string[] } | { off: string } {
+  const v = env.PIAYN_DEPS_INSTALL;
+  if (v === "off") return { off: "PIAYN_DEPS_INSTALL=off" };
+  if (v) {
+    // (as D371: the unit's environment does not choose the program the server's side runs)
+    if (env.PIAYN_STUB === "1" && isAbsolute(v)) return { argv: [v, ...INSTALL_ARGS] };
+    return { off: "PIAYN_DEPS_INSTALL names a program, which only a test server (PIAYN_STUB=1) takes" };
+  }
+  return { argv: [execPath, ...noEnvFileArgs("bun", Bun.version, "posix"), ...INSTALL_ARGS] };
+}
+
+export type ChildResult = { code: number; out: string; ms: number; timedOut?: boolean };
+
+/** Runs argv to its end: stdout and stderr together, the last DEPS_OUTPUT_MAX bytes kept; SIGTERM at ms, SIGKILL 2 s later. */
+export async function runChild(argv: string[], o: { cwd: string; env: Record<string, string | undefined>; ms: number }): Promise<ChildResult> {
+  const t0 = Date.now();
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  } catch (e: any) { return { code: 127, out: String(e?.message ?? e), ms: Date.now() - t0 }; }
+  const chunks: string[] = [];
+  let size = 0;
+  const keep = (s: string) => {
+    chunks.push(s);
+    size += s.length;
+    while (size > DEPS_OUTPUT_MAX && chunks.length > 1) size -= chunks.shift()!.length;
+  };
+  const dec = () => new TextDecoder();
+  const pump = async (s: ReadableStream<Uint8Array>) => { const d = dec(); try { for await (const c of s) keep(d.decode(c, { stream: true })); } catch {} };
+  let timedOut = false;
+  let hard: ReturnType<typeof setTimeout> | undefined;
+  const soft = setTimeout(() => {
+    timedOut = true;
+    try { proc.kill("SIGTERM"); } catch {}
+    hard = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} }, 2000);
+  }, o.ms);
+  await Promise.all([pump(proc.stdout as ReadableStream<Uint8Array>), pump(proc.stderr as ReadableStream<Uint8Array>), proc.exited]);
+  clearTimeout(soft);
+  if (hard) clearTimeout(hard);
+  let out = chunks.join("");
+  if (out.length > DEPS_OUTPUT_MAX) out = out.slice(-DEPS_OUTPUT_MAX);
+  const code = proc.exitCode ?? 128;
+  return { code, out, ms: Date.now() - t0, ...(timedOut ? { timedOut } : {}) };
+}
+
+/** The end of a child's output for a person: masked, at most DEPS_DETAIL_MAX characters. */
+export function detailOf(out: string): string {
+  const t = maskAll(out).trim();
+  return t.length > DEPS_DETAIL_MAX ? `…${t.slice(-DEPS_DETAIL_MAX)}` : t;
+}
+
+type Stamp = { lock: string; at: number; ok: boolean };
+const stampFile = (dataDir: string) => join(dataDir, "deps-install.json");
+
+export type EnsureResult = { ok: true; installed: boolean; check: DepsCheck } | { ok: false; installed: boolean; error: string; detail: string };
+export type EnsureOptions = {
+  /** $PIAYN_HOME/data: the install's lock and its last result. */
+  dataDir: string;
+  env: Env; execPath: string; log: Log;
+  /** A person asked (the restart button): an install that failed a moment ago is tried again. */
+  person?: boolean;
+  /** Tests: DEPS_INSTALL_MS, DEPS_RETRY_MS, the clock. */
+  installMs?: number; retryMs?: number; now?: () => number;
+};
+
+let running: Promise<EnsureResult> | undefined;
+
+/** Check; install when they differ (see the head of this file); check again. One at a time in this process. */
+export function ensureDeps(root: string, o: EnsureOptions): Promise<EnsureResult> {
+  if (running) return running.then(() => ensureDeps(root, o));
+  const p = ensure(root, o).finally(() => { if (running === p) running = undefined; });
+  running = p;
+  return p;
+}
+
+async function ensure(root: string, o: EnsureOptions): Promise<EnsureResult> {
+  const first = checkDeps(root);
+  if (first.ok) { if (first.skipped) o.log(`dependencies not checked: ${first.skipped}`); return { ok: true, installed: false, check: first }; }
+  const why = depsError(root, first);
+  if (first.kind === "manifest") return { ok: false, installed: false, error: why, detail: "" };
+  const cmd = installCommand(o.env, o.execPath);
+  if ("off" in cmd) { o.log(`${why} (no install: ${cmd.off})`); return { ok: false, installed: false, error: why, detail: "" }; }
+  const now = o.now ?? Date.now;
+  const hash = lockHash(root);
+  const last = readJson(stampFile(o.dataDir)) as Stamp | undefined;
+  const retryMs = o.retryMs ?? DEPS_RETRY_MS;
+  if (!o.person && last && last.lock === hash && !last.ok && now() - last.at < retryMs) {
+    const err = `${why} (an install for this bun.lock failed at ${new Date(last.at).toISOString()}; a start tries again after ${Math.round(retryMs / 60_000)} minutes)`;
+    o.log(err);
+    return { ok: false, installed: false, error: err, detail: "" };
+  }
+  try { mkdirSync(o.dataDir, { recursive: true, mode: 0o700 }); } catch {}
+  let lock: { release: () => void };
+  try { lock = acquireLock(join(o.dataDir, "deps-install.lock")); } catch (e: any) {
+    if (!(e instanceof LockHeld)) return { ok: false, installed: false, error: `${why} (the install's lock: ${e?.message ?? e})`, detail: "" };
+    return { ok: false, installed: false, error: `${why} (another piayn process is installing them now)`, detail: "" };
+  }
+  try {
+    o.log(`dependencies differ from bun.lock (${first.problems.length}: ${depsLine(first, 5)}): running bun ${INSTALL_ARGS.join(" ")} in ${root}`);
+    const r = await runChild(cmd.argv, { cwd: root, env: installEnv(o.env), ms: o.installMs ?? DEPS_INSTALL_MS });
+    o.log(`bun install finished in ${(r.ms / 1000).toFixed(1)} s (${r.timedOut ? `stopped after ${((o.installMs ?? DEPS_INSTALL_MS) / 1000)} s` : `exit ${r.code}`})`);
+    const after = checkDeps(root);
+    const ok = r.code === 0 && !r.timedOut && after.ok;
+    try { writeFileSync(stampFile(o.dataDir), `${JSON.stringify({ lock: hash, at: now(), ok } satisfies Stamp)}\n`, { mode: 0o600 }); } catch {}
+    if (ok) return { ok: true, installed: true, check: after };
+    const detail = detailOf(r.out);
+    const how = r.timedOut ? `bun install did not finish within ${((o.installMs ?? DEPS_INSTALL_MS) / 1000)} s` : r.code !== 0 ? `bun install exited ${r.code}` : "bun install finished, but they still differ";
+    const error = after.ok ? `${how}` : `${depsError(root, after)} (${how})`;
+    o.log(error);
+    return { ok: false, installed: true, error, detail };
+  } finally { lock.release(); }
+}
+
+export type PrepareResult = { ok: true; installed: boolean } | { ok: false; code: "restart_deps" | "restart_start"; installed: boolean; error: string; detail: string };
+
+/**
+ * (Settings > General > Restart server) ensureDeps as a person's, then whether the code on disk loads: a child bun
+ * (--no-env-file, the server's environment but PIAYN_SUPERVISED, cwd root) imports src/start-check.ts, which imports the
+ * server's modules and exits 0. When that fails nothing is restarted: the server running now goes on.
+ */
+export async function prepareRestart(root: string, o: EnsureOptions & { checkMs?: number }): Promise<PrepareResult> {
+  const d = await ensureDeps(root, { ...o, person: true });
+  if (!d.ok) return { ok: false, code: "restart_deps", installed: d.installed, error: d.error, detail: d.detail };
+  const argv = [o.execPath, ...noEnvFileArgs("bun", Bun.version, "posix"), join(root, "src", "start-check.ts")];
+  const r = await runChild(argv, { cwd: root, env: { ...o.env, PIAYN_SUPERVISED: "", PIAYN_SUPERVISED_UNIT: "" }, ms: o.checkMs ?? START_CHECK_MS });
+  if (r.code === 0 && !r.timedOut) return { ok: true, installed: d.installed };
+  const how = r.timedOut ? `did not load within ${((o.checkMs ?? START_CHECK_MS) / 1000)} s` : `does not load (exit ${r.code})`;
+  const error = `the server's code on disk ${how}${d.installed ? "; the dependencies were installed" : ""}; the running server goes on`;
+  o.log(`restart not made: ${error}`);
+  return { ok: false, code: "restart_start", installed: d.installed, error, detail: detailOf(r.out) };
+}
