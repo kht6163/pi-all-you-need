@@ -3,30 +3,30 @@
 // chunk) with its layer's occasions, its ways in (the session ⋯ menu 110, the launcher 113, /schedule), the open
 // session's schedules from its state (hook state 150; sessionOpen 190 and sessionClose 150 hide the chip), and what the
 // vanilla page calls by name: openSchedules (app.d/incoming.js, window.__piayn), noteServerClock (app.js's lists).
-import { createElement } from "react";
-import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { command } from "../../core/commands.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { SchedChip } from "./SchedChip.tsx";
 import { SchedSheet } from "./SchedSheet.tsx";
 import { closeSchedules, hideChip, noteServerClock, openSchedules, postSchedule, syncSchedules } from "./store.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
 
-sheetIsland("schedules", () => createElement(SchedSheet));
-registerIsland("schedChip", SchedChip);
-provide("openSchedules", openSchedules);
-provide("noteServerClock", noteServerClock);
+// (Stage 8.9f, D438) the sheet in the layers, the chip in the frame's #sched-chip; openSchedules exposed (window.__piayn,
+// web/features/incoming), noteServerClock the page's port
+part("layers", SchedSheet, { order: 130 }); // (the layers' order: the sheets' old import order, 10 apart)
+part("sched-chip", SchedChip);
+expose("openSchedules", openSchedules);
+fill({ noteServerClock });
 const host = typeof document !== "undefined" ? document.getElementById("sched-chip") : null;
-if (host) {
-  mount(host, "schedChip", { host });
-  host.addEventListener("click", () => { const c = cur(); if (c) void openSchedules(c); });
-}
+host?.addEventListener("click", () => { const c = cur(); if (c) void openSchedules(c); });
 
 if (page.has("on")) {
   onState(150, syncSchedules);

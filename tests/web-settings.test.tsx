@@ -251,14 +251,13 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     vanilla();
     pageOwn()!.overlay = (n: string, o: { closeOn: Record<string, number> }) => regs.push([n, o.closeOn]);
     document.body.innerHTML = '<div id="settings" class="settings" hidden></div>';
-    const B = await import("../web/core/bridge.ts");
-    B.resetBridge();
-    try {
-      await act(async () => { await import("../web/features/settings/index.ts"); });
-      const p = B.install().provided as Record<string, unknown>;
-      expect(["openSettings", "showSettings", "selectTab", "hideSettings", "closeSettings", "leaveSettings", "syncHash", "catchUp"].map((n) => p[n])).toEqual([F.openSettings, F.showSettings, F.selectTab, F.hideSettings, F.closeSettings, F.leaveSettings, F.syncHash, F.catchUp]);
-      expect([B.install().islands(), regs, document.querySelector("#settings > .st-panel #st-tabs") !== null]).toEqual([["settings"], [["mcp-listbox", { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 }]], true]);
-    } finally { act(() => B.resetBridge()); }
+    // (Stage 8.9f, D438) the dialog is place "settings"'s part, the page's calls its ports
+    await act(async () => { await import("../web/features/settings/index.ts"); });
+    const { port } = await import("../web/core/ports.ts");
+    const { partsOf } = await import("../web/core/places.tsx");
+    expect(["openSettings", "showSettings", "selectTab", "hideSettings", "closeSettings", "leaveSettings", "syncHash", "catchUp"].map((n) => port(n))).toEqual([F.openSettings, F.showSettings, F.selectTab, F.hideSettings, F.closeSettings, F.leaveSettings, F.syncHash, F.catchUp]);
+    await W.partsIn("settings", document.getElementById("settings")!);
+    expect([partsOf("settings").length, regs, document.querySelector("#settings > .st-panel #st-tabs") !== null]).toEqual([1, [["mcp-listbox", { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 }]], true]);
     // app.js keeps one-line adapters for its callers (web/core/page/me.ts's since Stage 8.8i, taken by their names)
     const app = readFileSync(join(ROOT, "web", "core", "page", "app.ts"), "utf8"), me = readFileSync(join(ROOT, "web", "core", "page", "me.ts"), "utf8");
     for (const n of ["showSettings", "hideSettings", "syncHash", "openSettings", "closeSettings", "leaveSettings"]) expect([n, new RegExp(`^  const ${n} = \\([^)]*\\) => \\{ bridgeCall\\("${n}"`, "m").test(me), app.includes(` ${n},`) || app.includes(` ${n} }`)]).toEqual([n, true, true]);

@@ -7,7 +7,10 @@
 // index.html's. (Stage 8.7b) The @ popup (#mention-host; ./mentions.ts) and the attachments' paperclip and drag and
 // drop (web/core/attachments.ts install). Also the page's viewport rule (was public/app.d/viewport.js).
 import { pageAttachmentsOf } from "../../core/attachments.ts";
-import { hook, mountNow, provide, registerIsland } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { onOpen } from "../../core/lifecycle.ts";
 import { ComposerBox, EscHint, NoticeLine, SendStop } from "./Composer.tsx";
 import { pageCommands } from "../../core/commands.ts";
@@ -30,37 +33,26 @@ const CommandRows = lazyPart(() => popups.then((m) => m.CommandRows));
 const MentionPopup = () => createElement(MentionFrame, { Rows: MentionRows });
 const CommandPopup = () => createElement(CommandFrame, { Rows: CommandRows });
 
-registerIsland("composer:box", ComposerBox);
-registerIsland("composer:send", SendStop);
-registerIsland("composer:notice", NoticeLine);
-registerIsland("composer:esc", EscHint);
-registerIsland("composer:atts", AttChips);
-registerIsland("composer:mention", MentionPopup);
-registerIsland("composer:cmd", CommandPopup);
-
 if (page.has("on")) {
-  for (const [id, name] of [["composer-box", "composer:box"], ["composer-send", "composer:send"], ["notice-host", "composer:notice"], ["esc-hint-host", "composer:esc"]] as const) {
-    const el = document.getElementById(id);
-    if (el) mountNow(el, name);
-  }
-  const atts = document.getElementById("attachments"), pop = document.getElementById("mention-host"), form = document.getElementById("form");
-  if (atts) mountNow(atts, "composer:atts", { host: atts });
-  if (pop) mountNow(pop, "composer:mention");
-  const cmd = document.getElementById("cmd-host");
-  if (cmd) mountNow(cmd, "composer:cmd");
+  // (Stage 8.9f, D438) the frame's hosts; the notice line after the teams bar (web/features/teams, order 10)
+  const none = () => ({});
+  part("composer-box", ComposerBox, { props: none });
+  part("composer-send", SendStop, { props: none });
+  part("notice-host", NoticeLine, { order: 20, props: none });
+  part("esc-hint-host", EscHint, { props: none });
+  part("attachments", AttChips);
+  part("mention-host", MentionPopup, { props: none });
+  part("cmd-host", CommandPopup, { props: none });
+  const form = document.getElementById("form");
   if (form) install(form);
   pageAttachmentsOf()?.install();
-  provide("mentionClose", close);
-  provide("mentionUpdate", update);
-  provide("mentionKey", key);
+  // the page's calls are ports; mentionUpdate also exposed (web/features/agent-defs reads it by name until it imports it)
+  fill({ commandClearText: CMD.clearText, commandKey: CMD.key, commandsClose: CMD.close, commandsUpdate: CMD.update, mentionClose: close, mentionKey: key, mentionUpdate: update });
+  expose("mentionUpdate", update);
   onOpen(10, (id: string) => { opened(id); CMD.close(); }); // another session's files; the commands offered depend on one being open
   // (Stage 8.7c) the / popup: the composer's keys and focus out, the submit hook 100, /help's runner
-  provide("commandKey", CMD.key);
-  provide("commandsClose", CMD.close);
-  provide("commandsUpdate", CMD.update);
-  provide("commandClearText", CMD.clearText);
   hook("submit", 100, CMD.submitCommand);
   CMD.registerHelp();
-  provide("commandNames", () => pageCommands().commandNames()); // (the e2e's __piayn.commandNames)
+  expose("commandNames", () => pageCommands().commandNames()); // (the e2e's __piayn.commandNames)
   installViewport();
 }

@@ -7,6 +7,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
+import { keptParts } from "./helpers/web-kept.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
@@ -64,8 +65,10 @@ const { setApi } = await import("../web/core/api.ts");
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: (p) => fakeApi(p), storage: () => localStorage });
 await import("../web/features/picker/index.ts");
-// (Stage 8.5k) settings > projects told of an "add" (web/features/projects provides it on the page)
-(await import("../web/core/bridge.ts")).provide("projectAdded", (id: string, p: any) => page.log.push(["pickerAdded", id, p && p.id]));
+await keptParts("picker", host); // (Stage 8.9f, D438: the place's part in this page)
+// (Stage 8.5k) settings > projects told of an "add" (web/features/projects exposes it on the page: window.PiaynBridge.provided)
+(await import("../web/core/test-window.ts")).expose("projectAdded", (id: string, p: any) => page.log.push(["pickerAdded", id, p && p.id]));
+((globalThis as any).PiaynBridge ??= {}).provided = await W.exposed();
 const S = await import("../web/features/picker/store.ts");
 const slots = await import("../web/core/slots.ts");
 
@@ -111,10 +114,10 @@ describe("Stage 8.5j: the folder picker (React)", () => {
     expect(html).toContain('<div id="picker" class="picker" hidden></div>');
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
     expect(page.overlays.map(([n, o]) => [n, o])).toEqual([["picker", { login: 10, hashchange: 10 }]]);
-    const P = (await import("../web/core/bridge.ts")).install().provided;
-    expect(["openPicker", "closePicker", "pickerOpen"].every((n) => typeof P[n] === "function")).toBe(true);
+    const { port } = await import("../web/core/ports.ts");
+    expect(["openPicker", "closePicker", "pickerOpen"].every((n) => typeof port(n) === "function")).toBe(true);
     // a part of slot "pickerPlaces" gets { args: [{ Place, Group }] } and is drawn after the projects, before the recent folders
-    slots.contribute("pickerPlaces", { order: 19, id: "test-places", Component: ({ args: [P2] }: any) => <P2.Group title="Remote">{[<P2.Place key="r" label="devbox" path="~" icon="remote" host={{ id: "h1", name: "devbox" }} />]}</P2.Group> });
+    await act(async () => { slots.contribute("pickerPlaces", { order: 19, id: "test-places", Component: ({ args: [P2] }: any) => <P2.Group title="Remote">{[<P2.Place key="r" label="devbox" path="~" icon="remote" host={{ id: "h1", name: "devbox" }} />]}</P2.Group> }); });
     pageStores().list.setState({ projects: [{ id: "p1", path: `${HOME}/alpha`, name: "Alpha" } as never] });
     localStorage.setItem("piayn.pickerRecent", JSON.stringify(["/srv/www"]));
     await open();
@@ -124,8 +127,12 @@ describe("Stage 8.5j: the folder picker (React)", () => {
     fireEvent.click(qa(".pk-place").find((b) => b.textContent === "devbox")!);
     await waitFor(() => expect(crumb()).toBe("/home/r"));
     expect([calls.at(-1)!.path, q(".pk-crumb-host")!.textContent, q("#pk-sel-path")!.title]).toEqual(["/api/fs?host=h1&path=%7E", "devbox:", "devbox:/home/r"]);
-    slots.resetSlots();
-    await import("../web/features/picker/index.ts"); // (registered once: nothing more)
+    await act(async () => { slots.resetSlots(); });
+    // (registered once: the index again does nothing more; Stage 8.9f: the frame's part back for the next tests)
+    await import("../web/features/picker/index.ts");
+    const { part } = await import("../web/core/places.tsx");
+    const { PickerFrame } = await import("../web/features/picker/Frame.tsx");
+    await act(async () => { part("picker", PickerFrame, { props: (el) => ({ el }) }); });
   });
 
   test("open: the other overlays close, a layer, #app inert, `pk` true, the close button then the list has the focus; home's folders as text; close gives everything back", async () => {

@@ -8,6 +8,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
+import { keptParts } from "./helpers/web-kept.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores as sessionStores } from "../web/core/store.ts";
 
@@ -62,6 +63,7 @@ afterAll(() => { setPage(null); });
 W.keep(() => sessionStores().session.setState({ sid: page.sid }));
 
 await act(async () => { await import("../web/features/changes/index.ts"); });
+await keptParts("changes", host); await keptParts("changes-btn", btn); // (Stage 8.9f, D438: the places' parts in this page)
 const store = await import("../web/features/changes/store.ts");
 const { changes, changeLooks, closeChanges, openChanges, refreshChangeCount } = store;
 const { viewer } = await import("../web/features/viewer/store.ts");

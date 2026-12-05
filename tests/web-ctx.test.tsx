@@ -13,6 +13,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
+import { keptParts } from "./helpers/web-kept.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -57,12 +58,16 @@ const fake = async (path: string, init?: RequestInit) => {
 const { stores, setStores } = await import("../web/core/store.ts");
 const S0 = stores(); // (the page's stores the parts subscribed to; webEnv makes fresh ones after each test)
 await act(async () => { await import("../web/features/ctx/index.ts"); });
+// (Stage 8.9f, D438) the places' parts in this page: the meter, the dialog's inside, #cxp at #app's end
+await keptParts("meter", document.getElementById("meter")!); await keptParts("ctx-dialog", document.getElementById("ctx-dialog")!);
+await keptParts("app.end", document.getElementById("app")!);
 const D = await import("../web/features/ctx/dialog.ts");
 const F = await import("../web/features/ctx/flows.ts");
 const P = await import("../web/features/ctx/panel.ts");
 await act(async () => { await D.drawDialog(); await P.drawPanel(); }); // (the lazy chunks, as the first openings load them)
 const { collect } = await import("../web/core/entries.ts");
-const provided = (await import("../web/core/bridge.ts")).install().provided as Record<string, any>;
+const { port } = await import("../web/core/ports.ts");
+const provided = new Proxy({}, { get: (_t, k: string) => port(k) }) as Record<string, any>; // (the page's calls: ports)
 
 const $ = (id: string) => document.getElementById(id)! as HTMLElement & HTMLInputElement & HTMLTextAreaElement & HTMLButtonElement;
 /** `f` and what it starts (answers, their store writes) inside one act. */

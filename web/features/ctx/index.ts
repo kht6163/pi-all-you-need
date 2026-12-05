@@ -9,29 +9,28 @@
 // panel's reread), sessionOpen 191, sessionClose 186; the overlays "ctx-dialog" and "cxp" theirs. Gone: relocalize 200
 // and 291 (useT), the meter's state 120 / sessionOpen 160 / sessionClose 120 and the instructions chip's state 130 /
 // sessionOpen 170 / sessionClose 130 (they follow the session store).
-import { mountComponentNow, overlay, provide } from "../../core/bridge.ts";
+import { createElement, type ComponentType } from "react";
+import type { StoreApi } from "zustand/vanilla";
+import { overlay } from "../../core/layers.ts";
+import { hostPart, part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
 import { entry } from "../../core/entries.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { t } from "../../core/i18n.ts";
-import { stores } from "../../core/store.ts";
-import { closeCtxDialog, CX_MAX, ctxKeys, cxFailed, openCtxDialog, renderCtxDialog } from "./dialog.ts";
+import { stores, useStore } from "../../core/store.ts";
+import { closeCtxDialog, CX_MAX, ctxDialogDrawn, ctxKeys, cxFailed, openCtxDialog, renderCtxDialog } from "./dialog.ts";
 import { compactDialog, editInstructions, resetDialog, runCompact, runReset, stopCompaction, watchCompaction } from "./flows.ts";
-import { closeCtxPanel, ctxPanelState, openCtxPanel } from "./panel.ts";
+import { closeCtxPanel, ctxPanelDrawn, ctxPanelState, openCtxPanel } from "./panel.ts";
 import { Meter } from "./Meter.tsx";
 import { page } from "../../core/page-ref.ts";
 
-provide("openCtxDialog", openCtxDialog);
-provide("closeCtxDialog", closeCtxDialog);
-provide("renderCtxDialog", renderCtxDialog);
-provide("cxFailed", cxFailed);
-provide("cxMax", CX_MAX);
-provide("editInstructions", editInstructions);
-provide("compactDialog", compactDialog);
-provide("resetDialog", resetDialog);
-provide("runCompact", runCompact);
-provide("runReset", runReset);
-provide("stopCompaction", stopCompaction);
-provide("openCtxPanel", openCtxPanel);
+fill({ closeCtxDialog, compactDialog, cxFailed, cxMax: CX_MAX, editInstructions, openCtxDialog, openCtxPanel, renderCtxDialog, resetDialog, runCompact, runReset, stopCompaction });
+
+/** (Stage 8.9f, D438; design 8.9 S1 §2.5) A part that draws what its chunk gave once it came (nothing before the first opening). */
+const drawnPart = (s: StoreApi<{ C: ComponentType | null }>) => function Drawn() {
+  const C = useStore(s, (v) => v.C);
+  return C ? createElement(C) : null;
+};
 
 type Menu = { item(o: object): void };
 const current = () => stores().session.getState().sid;
@@ -39,16 +38,13 @@ const current = () => stores().session.getState().sid;
 if (typeof document !== "undefined" && page.has("on")) {
   const box = document.getElementById("ctx-dialog");
   if (box) box.addEventListener("keydown", ctxKeys); // (its inside: ./Dialog.tsx, a lazy chunk drawn at the first opening)
+  // (Stage 8.9f, D438) the frame's #meter and #ctx-dialog; #cxp at #app's end (its inside: ./Panel.tsx, a lazy chunk
+  // drawn at the first opening, as the dialog's)
+  part("meter", Meter, { props: () => ({}) });
+  part("ctx-dialog", drawnPart(ctxDialogDrawn), { props: () => ({}) });
+  hostPart("app.end", { tag: "div", id: "cxp", className: "cxp-wrap", hidden: true }, drawnPart(ctxPanelDrawn), { order: 10, props: () => ({}) });
   const meter = document.getElementById("meter");
-  if (meter) { mountComponentNow(meter, Meter); meter.onclick = () => { const id = current(); if (id) openCtxPanel(id); }; }
-  const app = document.getElementById("app");
-  if (app && !document.getElementById("cxp")) {
-    const w = document.createElement("div");
-    w.className = "cxp-wrap";
-    w.id = "cxp";
-    w.hidden = true;
-    app.append(w); // (its inside: ./Panel.tsx, a lazy chunk drawn at the first opening)
-  }
+  if (meter) meter.onclick = () => { const id = current(); if (id) openCtxPanel(id); };
   // the instructions chip (the session's own instructions are set): shown from the live state, opens the editor
   const chip = document.getElementById("instr-chip");
   if (chip) {

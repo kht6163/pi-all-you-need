@@ -3,7 +3,9 @@
 // app.js's setDrawer, syncInert, openSidebar, confirmDanger, showLogin and showApp are one-line adapters; app.d/bridge.js
 // lends setDrawer, syncInert and confirmDanger to the React parts as before (the resize helpers: web/core/viewport.ts). The overlays
 // keep their numbers (drawer: open:settings 10; confirm: login 20, open:ctx-dialog 10).
-import { mountComponentNow, overlay, provide } from "../../core/bridge.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
 import { closeConfirm, confirmDanger, renderConfirm } from "./confirm.ts";
 import { Confirm, confirmKeys } from "./Confirm.tsx";
 import { installDrawer, openSidebar, setDrawer, syncInert } from "./drawer.ts";
@@ -11,19 +13,12 @@ import { showApp, showLogin, signOut } from "./login.ts";
 import { LoginCard } from "./Login.tsx";
 import { page } from "../../core/page-ref.ts";
 
-provide("setDrawer", setDrawer);
-provide("syncInert", syncInert);
-provide("openSidebar", openSidebar);
-provide("confirmDanger", confirmDanger);
-provide("closeConfirm", closeConfirm);
-provide("renderConfirm", renderConfirm);
-provide("showLogin", showLogin);
-provide("showApp", showApp);
+fill({ closeConfirm, confirmDanger, openSidebar, renderConfirm, setDrawer, showApp, showLogin, syncInert });
+// (Stage 8.9f, D438) the frame's #confirm and #login
+part("confirm", Confirm, { props: () => ({}) });
+part("login", LoginCard, { props: () => ({}) });
 if (typeof document !== "undefined") {
-  const box = document.getElementById("confirm");
-  if (box) { mountComponentNow(box, Confirm); box.addEventListener("keydown", confirmKeys); }
-  const login = document.getElementById("login");
-  if (login) mountComponentNow(login, LoginCard);
+  document.getElementById("confirm")?.addEventListener("keydown", confirmKeys);
   const out = document.getElementById("logout");
   if (out) out.onclick = () => { void signOut(); };
   if (document.getElementById("sidebar")) installDrawer();

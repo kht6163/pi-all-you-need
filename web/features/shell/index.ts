@@ -7,7 +7,8 @@
 // while a command runs, a message waits too (submitShell, the composer's "submit" hook 60, after the quote strip's 49
 // and before the slash commands' 100). The box's hint while its text is a command: web/features/composer's ComposerBox.
 import { flushSync } from "react-dom";
-import { hook, mountNow, registerIsland } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { part } from "../../core/places.tsx";
 import { api } from "../../core/api.ts";
 import { loggedOut } from "../../core/globals.ts";
 import { uuid } from "../../core/page-head.ts";
@@ -70,11 +71,9 @@ export async function runShell(sh: { command: string; context: boolean }, typed:
 }
 
 registerTranscriptView("shell", ShellRow);
-registerIsland("shell:bar", ShellBar);
 if (page.has("on")) {
+  part("shell-bar-host", ShellBar, { props: () => ({}) }); // (Stage 8.9f, D438: the frame's #shell-bar-host)
   hook("submit", 60, submitShell);
-  const host = typeof document !== "undefined" ? document.getElementById("shell-bar-host") : null;
-  if (host) mountNow(host, "shell:bar");
   // ↑ / ↓ bring back a sent text without an input event: the box's hint (ComposerBox) shows at once, as the keys' next
   // read sees it (the composer's store changed in the key's handler)
   document.getElementById("form")?.addEventListener("keyup", (e) => { if ((e.target as Element | null)?.id === "text" && (e.key === "ArrowUp" || e.key === "ArrowDown")) flushSync(() => {}); });

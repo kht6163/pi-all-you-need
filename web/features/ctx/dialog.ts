@@ -8,8 +8,8 @@
 // openCtxDialog / renderCtxDialog / closeCtxDialog / cxFailed / CX_MAX are one-line adapters.
 // A write is drawn before it returns (flushSync). ./Dialog.tsx is its own chunk, loaded at the first opening (the dialog
 // is not on the first screen): the box shows once it is drawn, with the field focused (the page and the e2e read both).
+import type { ComponentType } from "react";
 import { flushSync } from "react-dom";
-import { mountComponentNow } from "../../core/bridge.ts";
 import { createStore } from "zustand/vanilla";
 import { type ApiError } from "../../core/globals.ts";
 import { withCss } from "../../core/css.ts";
@@ -63,13 +63,12 @@ export function now(f: () => void): void {
 /** The error of a request made from the dialog (a 401 already showed the login form: the dialog closed with it). */
 export const cxFailed = (err: ApiError) => (): string => requestErrorText(err.code, err.message, err.params);
 
+/** (Stage 8.9f, D438; design 8.9 S1 §2.5) #ctx-dialog's inside once its chunk came: the part (./index.ts) draws it. */
+export const ctxDialogDrawn = createStore<{ C: ComponentType | null }>(() => ({ C: null }));
 let drawn: Promise<void> | null = null;
 /** #ctx-dialog's inside, loaded and drawn once (its chunk at the first opening). */
 export function drawDialog(): Promise<void> {
-  return (drawn ??= withCss("ctx", import("./Dialog.tsx")).then((m) => {
-    const box = $("ctx-dialog");
-    if (box) mountComponentNow(box, m.CtxDialog);
-  }));
+  return (drawn ??= withCss("ctx", import("./Dialog.tsx")).then((m) => { now(() => ctxDialogDrawn.setState({ C: m.CtxDialog })); }));
 }
 
 /** Opens the dialog (one open closes first); the other overlays close ("open:ctx-dialog"); the field takes the focus. */

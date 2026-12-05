@@ -11,6 +11,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
+import { keptParts } from "./helpers/web-kept.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -63,7 +64,10 @@ const { pageStores } = await import("../web/core/stores.ts");
 const modelKey = g.PiaynLib.modelKey as (p: string, id: string) => string;
 legacy.favoritesState = [modelKey("q", "c")];
 await act(async () => { await import("../web/features/fork/index.ts"); });
-const provided = (await import("../web/core/bridge.ts")).install().provided as Record<string, (...a: any[]) => any>;
+// (Stage 8.9f, D438) the lineage in #forked and the menu's sheet in the layers; the page's calls are ports
+await keptParts("forked", forked); await keptParts("layers", document.createElement("div"));
+const { port } = await import("../web/core/ports.ts");
+const provided = new Proxy({}, { get: (_t, k: string) => port(k) }) as Record<string, (...a: any[]) => any>;
 const { list } = await import("../web/core/slots.ts");
 const { forks } = await import("../web/features/fork/store.ts");
 

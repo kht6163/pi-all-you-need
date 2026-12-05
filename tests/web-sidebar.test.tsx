@@ -75,8 +75,11 @@ const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Prom
 const now = Date.now();
 const set = (patch: Record<string, unknown>) => act(() => { L().setState(patch as any); draw(); });
 
-beforeEach(() => {
+beforeEach(async () => {
   setStores(pageStores());
+  // (Stage 8.9f, D438) the list and the view tabs: the places' parts, drawn into this page's hosts (rtl cleans up after
+  // each), after the page's stores are in (they read stores() when drawn)
+  await W.partsIn("sessions", nav); await W.partsIn("side-view", views);
   setApi(async (p: string) => { asked.push(p); if (p in answers) return answers[p]; throw new Error("HTTP 404"); });
   act(() => { L().setState({ ...listInitial(), projects: [{ id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true } as any] }); Sn().setState(sessionInitial()); search.value = ""; resetTree(); resetPrio(); });
   mem.clear(); localStorage.clear(); asked.length = 0; answers = {};
@@ -231,7 +234,8 @@ describe("a row's rename box, its right-click and long press, the menu's entries
   const A = { id: "1", title: "Old", updatedAt: now, endedAt: now - 5 };
   test("rename: the box in place of the link, its text selected; Enter saves a changed title, Esc does not; the focus back on the link", async () => {
     await set({ sessions: [A], loaded: true });
-    const provided = (await import("../web/core/bridge.ts")).install().provided as any;
+    const { port } = await import("../web/core/ports.ts");
+    const provided = { renameRow: port("renameRow") } as any;
     await act(() => { provided.renameRow("1"); });
     const box = row("1").querySelector("input.s-rename") as HTMLInputElement;
     expect([box.value, box.maxLength, document.activeElement === box, row("1").querySelector("a.session")]).toEqual(["Old", 80, true, null]);

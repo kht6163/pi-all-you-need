@@ -5,8 +5,8 @@
 // another overlay or session close it. The biggest tool outputs jump to their card in the log (earlier history loaded
 // when needed, its group opened, scrolled to, marked data-cxp-hit for a moment) — the log's folds through the bridge
 // (groupReveal, groupUnfold, landLog, loadEarlier), as find does.
+import type { ComponentType } from "react";
 import { flushSync } from "react-dom";
-import { mountComponentNow } from "../../core/bridge.ts";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { type ApiError } from "../../core/globals.ts";
@@ -40,13 +40,12 @@ function now(f: () => void): void {
   try { flushSync(f); } catch { f(); }
 }
 
+/** (Stage 8.9f, D438; design 8.9 S1 §2.5) #cxp's inside once its chunk came: the part (./index.ts) draws it. */
+export const ctxPanelDrawn = createStore<{ C: ComponentType | null }>(() => ({ C: null }));
 let drawn: Promise<void> | null = null;
 /** #cxp's inside (./Panel.tsx: its own chunk, loaded at the first opening — the panel is not on the first screen). */
 export function drawPanel(): Promise<void> {
-  return (drawn ??= withCss("ctx", import("./Panel.tsx")).then((m) => {
-    const w = $("cxp");
-    if (w) mountComponentNow(w, m.Panel);
-  }));
+  return (drawn ??= withCss("ctx", import("./Panel.tsx")).then((m) => { now(() => ctxPanelDrawn.setState({ C: m.Panel })); }));
 }
 
 /** Opens the panel for session `sid` (open for it: closes it, the focus back on the meter). */

@@ -7,6 +7,7 @@
 // Run: bun test tests/web-viewer.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { keptParts } from "./helpers/web-kept.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores } from "../web/core/store.ts";
 
@@ -65,6 +66,7 @@ g.katex = { render: (tex: string, out: Element) => { const s = document.createEl
 afterAll(() => { setPage(null); delete g.katex; g.fetch = realFetch; console.error = realError; });
 
 await act(async () => { await import("../web/features/viewer/index.ts"); });
+await keptParts("viewer", host); // (Stage 8.9f, D438: the place's part in this page)
 const store = await import("../web/features/viewer/store.ts");
 const { viewer, openViewer, closeViewer } = store;
 

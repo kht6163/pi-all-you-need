@@ -6,7 +6,10 @@
 // 16 (the tree's folded count) and 17 (the priority mark), sessionMenu 19 / 49 / 59, sessionOpen 66 / 167 / 197, SSE
 // sessions 157; relocalize 20 / 277 gone (useT).
 import { flushSync } from "react-dom";
-import { mountNow, provide, registerIsland, sse } from "../../core/bridge.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { sse } from "../../core/sse.ts";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { onOpen, onState } from "../../core/lifecycle.ts";
@@ -20,16 +23,10 @@ import { PrioMark, prioOnActivity, prioOpened } from "./priority.tsx";
 import { revealOpened } from "./tree.ts";
 
 
-registerIsland("sessionList", SessionList);
-registerIsland("sideView", SideView);
-provide("drawList", drawList);
-/** A row's rename box (the session menu's Rename on a row: app.js renameInRow). */
-provide("renameRow", (id: string) => flushSync(() => stores().list.setState({ renaming: id })));
-provide("sidebar", { rowDraws, setSideView });
-// (Stage 8.5f) the seen marks, the tab's title and favicon (marks.ts): app.js's seeOpen / syncRowStates / syncTab call these
-provide("seeOpen", seeOpen);
-provide("syncRowStates", syncRowStates);
-provide("syncTab", syncTab);
+// (Stage 8.9f, D438) the page's calls are ports: the list drawn at once, a row's rename box (the session menu's Rename
+// on a row: app.js renameInRow); (Stage 8.5f) the seen marks, the tab's title and favicon (marks.ts)
+fill({ drawList, renameRow: (id: string) => flushSync(() => stores().list.setState({ renaming: id })), seeOpen, syncRowStates, syncTab });
+expose("sidebar", { rowDraws, setSideView }); // (the e2e's phone-keyboard step)
 
 contribute("sessionRow", { order: 16, Component: TreeCount });
 contribute("sessionRow", { order: 17, Component: PrioMark });
@@ -50,9 +47,9 @@ if (page.has("on")) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });
   addEventListener("storage", onStorage);
 
-  const nav = document.getElementById("sessions"), views = document.getElementById("side-view");
-  if (nav) mountNow(nav, "sessionList");
-  if (views) mountNow(views, "sideView");
+  // (Stage 8.9f, D438) the frame's #sessions and #side-view
+  part("sessions", SessionList, { props: () => ({}) });
+  part("side-view", SideView, { props: () => ({}) });
 
   // The session search filters the list as typed. In the search box: Enter opens the first match, Esc clears it and
   // returns to the composer. (Stage 7.3b, D382) Its focus gives the drawer's list room on a low screen (.side-search,

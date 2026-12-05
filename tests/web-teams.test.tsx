@@ -18,7 +18,7 @@ const { act, fireEvent, render } = W;
 const g = globalThis as any;
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
-document.body.innerHTML = `<div id="app"><p id="notice" class="notice" hidden></p></div>`;
+document.body.innerHTML = `<div id="app"><div id="notice-host"></div></div>`;
 const page = { log: [] as string[], posts: [] as string[], answers: {} as Record<string, unknown>, rows: [] as any[] };
 const App = g.PiaynLib.hookRegistry(["state", "deleteConfirm", "sessionRow"]);
 setPage({
@@ -42,11 +42,17 @@ const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const { transcriptView } = await import("../web/features/transcript/views.ts");
 const { list: slotParts } = await import("../web/core/slots.ts");
 const M = await import("../web/features/teams/marks.tsx");
-const provided = (await import("../web/core/bridge.ts")).install().provided as Record<string, (...a: any[]) => any>;
-const bar = document.getElementById("tm-bar")!;
+const { port } = await import("../web/core/ports.ts");
+const provided = { teamResume: port("teamResume") } as Record<string, (...a: any[]) => any>;
+// (Stage 8.9f, D438) #notice-host's parts: the bar (order 10) and, as the composer's notice line, a stand-in #notice (20)
+const { part } = await import("../web/core/places.tsx");
+part("notice-host", () => <p id="notice" className="notice" hidden />, { order: 20 });
+let bar: HTMLElement;
 const LEAD_STATE = (paused: boolean) => ({ items: [], team: { role: "lead", members: [{ name: "rev", id: "5", status: "working" }, { name: "new", id: "9", status: "idle" }, { name: "gone", id: "10", status: "deleted" }], relay: { sent: 20, max: 20, paused } } });
 
 beforeEach(async () => {
+  await W.partsIn("notice-host", document.getElementById("notice-host")!); // (rtl cleans up after each)
+  bar = document.getElementById("tm-bar")!;
   page.log = []; page.posts = []; page.answers = {}; page.rows = [];
   M.resetMarks();
   await act(() => { pageStores().session.setState({ sid: "4", state: null }); pageStores().list.setState({ sessions: [], archived: [], projLists: {} }); });

@@ -4,7 +4,9 @@
 // log row view since Stage 8.8a), the paused bar (#tm-bar, made before #notice, drawn by TeamBar), Continue (teamResume, provided for the
 // subagents' list), the sidebar's marks (slot sessionRow 12) and a lead's delete confirmation (hook deleteConfirm 12,
 // ./marks.tsx). A member of the open session's team that no list holds brings the list again, once per id (state 192).
-import { hook, mountComponentNow, provide } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { hostPart } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
 import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
@@ -18,7 +20,7 @@ type Team = { members: { id: string; status: string }[]; lead?: { id: string; go
 
 registerTranscriptView("team-message", TeamMessageRow);
 contribute("sessionRow", { order: 12, Component: TeamMark, id: "team" });
-provide("teamResume", (b?: HTMLButtonElement | null) => teamResume(b));
+fill({ teamResume: (b?: HTMLButtonElement | null) => teamResume(b) });
 
 /**
  * Members are listed like any session, but a member that started and finished at once was never seen working (the
@@ -38,16 +40,8 @@ export function listMembers(state: unknown): void {
 }
 
 if (page.has("on")) {
-  const notice = typeof document !== "undefined" ? document.getElementById("notice") : null;
-  if (notice) {
-    const bar = document.createElement("div");
-    bar.className = "tm-bar";
-    bar.id = "tm-bar";
-    bar.hidden = true;
-    bar.setAttribute("role", "status");
-    notice.before(bar);
-    mountComponentNow(bar, TeamBar, { host: bar });
-  }
+  // (Stage 8.9f, D438) its own #tm-bar in the frame's #notice-host, before the composer's notice line (order 20)
+  hostPart("notice-host", { tag: "div", id: "tm-bar", className: "tm-bar", hidden: true, role: "status" }, TeamBar, { order: 10 });
   onState(192, listMembers);
   hook("deleteConfirm", 12, deleteConfirm);
 }

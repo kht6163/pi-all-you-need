@@ -3,17 +3,14 @@
 // (an Archify card, window.__piayn.openFileViewer; a path in the log: web/features/rich, the Files tile, the Changes view
 // import openViewer), viewerClose, viewerNow (web/features/design's Open in Design reads the open file). The login
 // form and a hash change close it (overlay "viewer", the orders app.js had).
-import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { page } from "../../core/page-ref.ts";
 import { closeViewer, openViewer, viewer, viewerNow } from "./store.ts";
 import { ViewerHost } from "./ViewerHost.tsx";
 
-registerIsland("viewer", ViewerHost);
-provide("viewerOpen", openViewer);
-provide("viewerClose", closeViewer);
-provide("viewerNow", viewerNow);
-provide("viewer", viewer);
-
-const host = typeof document !== "undefined" ? document.getElementById("viewer") : null;
-if (host) mount(host, "viewer", { host });
+// (Stage 8.9f, D438) the frame's #viewer; window.__piayn's openFileViewer exposed (the features import the store)
+part("viewer", ViewerHost);
+expose("viewerOpen", openViewer);
 if (page.has("on")) overlay("viewer", () => closeViewer(), { login: 60, hashchange: 20 });

@@ -4,7 +4,10 @@
 // launcher 40, the overlay "changes" (login 70, hashchange 30). What the vanilla page calls through bridgeCall:
 // changesOpen (the /changes command, the Files tile's deleted count) and, for window.__piayn, changeLooks and
 // refreshChangeCount.
-import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
@@ -12,19 +15,12 @@ import { ChangesButton, ChangesHost } from "./ChangesHost.tsx";
 import { changeLooks, changes, changesSessionClose, changesSessionForget, changesSessionOpen, closeChanges, openChanges, refreshChangeCount, syncChangesAfter } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 
-registerIsland("changes", ChangesHost);
-registerIsland("changesButton", ChangesButton);
-provide("changesOpen", openChanges);
-provide("changeLooks", changeLooks);
-provide("refreshChangeCount", refreshChangeCount);
-provide("changes", changes);
-
-if (typeof document !== "undefined") {
-  const host = document.getElementById("changes");
-  if (host) mount(host, "changes", { host });
-  const btn = document.getElementById("changes-btn");
-  if (btn) mount(btn, "changesButton", { host: btn });
-}
+// (Stage 8.9f, D438) the frame's #changes and #changes-btn; the page's calls are ports, window.__piayn's names exposed
+part("changes", ChangesHost);
+part("changes-btn", ChangesButton, { props: (host) => ({ host: host as HTMLButtonElement }) });
+fill({ changes, changesOpen: openChanges });
+expose("changeLooks", changeLooks);
+expose("refreshChangeCount", refreshChangeCount);
 
 type Menu = { item: (o: Record<string, unknown>) => void };
 type Launcher = { act: (label: string, icon: string, run: () => void, more: object) => void };

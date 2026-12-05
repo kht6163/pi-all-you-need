@@ -2,7 +2,9 @@
 // rows, the earlier part), the end it follows (scroll.ts), the earlier pages (earlier.ts). What the vanilla page calls:
 // transcriptDraw (app.js render: the state taken and the log drawn before it returns), syncJump, landLog (find, the
 // context panel), loadEarlier; the hub's state 70 (to the end while following) and 80 (the Jump to latest button).
-import { mountComponent, provide } from "../../core/bridge.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { page } from "../../core/page-ref.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { loadEarlier } from "./earlier.ts";
@@ -12,28 +14,31 @@ import { foldsChanged, groupChoiceByKey, groupWholeHas, setGroupChoiceByKey, set
 import { drawNow } from "./store.ts";
 import { TranscriptHost } from "./Transcript.tsx";
 
-provide("transcriptDraw", (take: () => unknown) => { drawNow(take); return true; });
-provide("syncJump", syncJump);
-provide("landLog", landLog);
-provide("loadEarlier", loadEarlier);
-provide("logTouched", logTouched);
+// (Stage 8.9f, D438) the page's calls are ports; window.__piayn's logTouchedAt exposed
+fill({
+  transcriptDraw: (take: () => unknown) => { drawNow(take); return true; },
+  syncJump,
+  landLog,
+  loadEarlier,
 // (Stage 8.6e) the reader's folds, for find, the context panel, Keep activity folded and PR comment: drawn before they return
-provide("groupChoiceGet", groupChoiceByKey);
-provide("groupChoiceSet", (k: string, open: boolean) => flushSync(() => setGroupChoiceByKey(k, open)));
-provide("groupWholeHas", groupWholeHas);
-provide("groupShowWhole", (key: string, focus: boolean) => {
-  flushSync(() => setWhole(key));
-  if (!focus) return;
-  const g = document.querySelector(`#log .tool-group[data-key="${CSS.escape(key)}"]`);
-  const first = g?.querySelector(".tool-group-body")?.firstElementChild, sm = first?.querySelector(":scope > summary") as HTMLElement | null;
-  (sm ?? (g?.firstElementChild as HTMLElement | null))?.focus({ preventScroll: true });
+  groupChoiceGet: groupChoiceByKey,
+  groupChoiceSet: (k: string, open: boolean) => flushSync(() => setGroupChoiceByKey(k, open)),
+  groupWholeHas,
+  groupShowWhole: (key: string, focus: boolean) => {
+    flushSync(() => setWhole(key));
+    if (!focus) return;
+    const g = document.querySelector(`#log .tool-group[data-key="${CSS.escape(key)}"]`);
+    const first = g?.querySelector(".tool-group-body")?.firstElementChild, sm = first?.querySelector(":scope > summary") as HTMLElement | null;
+    (sm ?? (g?.firstElementChild as HTMLElement | null))?.focus({ preventScroll: true });
+  },
+  foldsChanged: () => flushSync(foldsChanged),
+  userFold: (key: string, text: string | null) => flushSync(() => setUnfolded(key, text)),
 });
-provide("foldsChanged", () => flushSync(foldsChanged));
-provide("userFold", (key: string, text: string | null) => flushSync(() => setUnfolded(key, text)));
+expose("logTouched", logTouched);
 
 const col = typeof document !== "undefined" ? document.getElementById("col") : null;
 if (page.has("on") && col) {
-  mountComponent(col, TranscriptHost, { col });
+  part("col", TranscriptHost, { props: (host) => ({ col: host }) }); // (Stage 8.9f, D438: the frame's #col)
   const btn = document.getElementById("earlier-btn");
   if (btn) btn.onclick = () => { void loadEarlier(); };
   installScroll();
