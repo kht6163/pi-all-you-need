@@ -12,12 +12,16 @@
 // held (sessionStorage e2e.bootHold) while the hash changes. Another session's #id: that session opens and the address
 // stays; an #id that does not exist: the boot's session stays open, its address back; PiP's id (the page not knowing it
 // yet, GET /api/pip held too): no page, the address back to the boot's session, the panel once PiP's state is known.
+// Stage 9.2a (D441's addition): the person's last move wins. An #id changed, then another session's row clicked in that
+// window (the click writes its #id with no hashchange): the boot's keepAsked put the changed #id back and its
+// resolution opened it; now the click is newer than that resolution and the clicked session stays.
 import { expect } from "bun:test";
 import { freshSession, leave, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /**
  * Holds GET /api/projects of a document started while sessionStorage e2e.bootHold is "1" (window.__e2eBootHeld once
- * one is held) until window.__e2eBootGo; with e2e.bootPip "1" GET /api/pip too, until window.__e2eBootPipGo.
+ * one is held, window.__e2eBootPassed once its answer came) until window.__e2eBootGo; with e2e.bootPip "1" GET /api/pip
+ * too, until window.__e2eBootPipGo.
  */
 const hold = `(() => {
   if (sessionStorage.getItem("e2e.bootHold") !== "1") return;
@@ -25,7 +29,7 @@ const hold = `(() => {
   const wait = (go) => new Promise((res) => { const t = setInterval(() => { if (window[go]) { clearInterval(t); res(); } }, 10); });
   window.fetch = function (u, o) {
     const s = String((u && u.url) || u).split("?")[0], self = this, args = arguments;
-    if (/\\/api\\/projects$/.test(s) && sessionStorage.getItem("e2e.bootHold") === "1") { window.__e2eBootHeld = true; return wait("__e2eBootGo").then(() => was.apply(self, args)); }
+    if (/\\/api\\/projects$/.test(s) && sessionStorage.getItem("e2e.bootHold") === "1") { window.__e2eBootHeld = true; return wait("__e2eBootGo").then(() => was.apply(self, args)).then((r) => { window.__e2eBootPassed = true; return r; }); }
     if (/\\/api\\/pip$/.test(s) && sessionStorage.getItem("e2e.bootPip") === "1") return wait("__e2eBootPipGo").then(() => was.apply(self, args));
     return was.apply(self, args);
   };
@@ -33,9 +37,9 @@ const hold = `(() => {
 
 /**
  * A reload on #`boot` with the projects held: the boot stopped with the lists drawn (the row active, nothing opened),
- * then the hash goes to #`to` (its hashchange heard), then the projects go.
+ * then the hash goes to #`to` (its hashchange heard), then `after` (the boot still waiting), then the projects go.
  */
-async function bootThenHash(ctx: E2ECtx, boot: string, to: string, pip = false): Promise<void> {
+async function bootThenHash(ctx: E2ECtx, boot: string, to: string, pip = false, after?: () => Promise<void>): Promise<void> {
   const { page } = ctx;
   await page.eval(`sessionStorage.setItem("e2e.bootHold", "1"), ${pip ? `sessionStorage.setItem("e2e.bootPip", "1"), localStorage.removeItem("piayn.pip.id"), ` : ""}history.replaceState(history.state, "", "#${boot}"), window.__e2eBootStale = true`);
   await leave(page);
@@ -43,6 +47,7 @@ async function bootThenHash(ctx: E2ECtx, boot: string, to: string, pip = false):
   expect(await page.eval(`__piayn.lastState`)).toBeNull(); // (not opened yet: the boot waits for the projects)
   await page.eval(`addEventListener("hashchange", () => { window.__e2eBootHash = location.hash; }, { once: true }), location.hash = "#${to}"`);
   await page.until(`window.__e2eBootHash === "#${to}"`, "the hashchange heard");
+  if (after) await after();
   await page.eval(`sessionStorage.removeItem("e2e.bootHold"), window.__e2eBootGo = true`);
 }
 const release = `sessionStorage.removeItem("e2e.bootHold"), sessionStorage.removeItem("e2e.bootPip"), window.__e2eBootGo = true, window.__e2eBootPipGo = true`;
@@ -91,6 +96,29 @@ export default [
         // the route's /state check of that id answered 404 (asked for): the browser's network log entry, not the app's error
         const mine = page.errors.splice(0);
         expect(mine.filter((e) => !/^log \(network\): Failed to load resource: the server responded with a status of 404 \(Not Found\) \S+\/api\/sessions\/987654321\/state$/.test(e))).toEqual([]);
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: id }).catch(() => {});
+        await page.eval(release).catch(() => {});
+      }
+    },
+  },
+  {
+    name: "boot-preload (Stage 9.2a): an #id changed, then another session's row clicked while the boot waits for the projects: the clicked one stays open, its address too",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const a = await freshSession(ctx), b = await freshSession(ctx), c = await freshSession(ctx);
+      const id = ((await page.send("Page.addScriptToEvaluateOnNewDocument", { source: hold })) as { identifier: string }).identifier;
+      try {
+        await bootThenHash(ctx, c, a, false, async () => {
+          await page.eval(`document.querySelector('#sessions .s-row[data-id="${b}"] a.session').click()`);
+          await page.until(`__piayn.current === "${b}" && location.hash === "#${b}" && !window.__e2eBootPassed`, "the clicked row's session and address, the boot still waiting");
+        });
+        await page.until(`window.__e2eBootPassed && __piayn.lastState !== null && __piayn.current === "${b}" && ${shown} === "${b}"`, "the boot past the projects");
+        // (before: the boot's keepAsked put #a back and a's resolution opened it, some ms after the projects came)
+        await Bun.sleep(500);
+        expect(await page.eval<string>(`[__piayn.current, ${shown}, location.hash].join(" ")`)).toBe(`${b} ${b} #${b}`);
+        expect(page.errors).toEqual([]);
       } finally {
         await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: id }).catch(() => {});
         await page.eval(release).catch(() => {});

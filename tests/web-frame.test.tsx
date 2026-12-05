@@ -34,7 +34,8 @@ function vanilla(o: { mobile?: boolean; coarse?: boolean } = {}) {
     backStack: { open: (k: string, f: () => void) => { calls.push(`open:${k}`); layers.set(k, f); }, close: (k: string) => { calls.push(`close:${k}`); layers.delete(k); return Promise.resolve(); }, has: (k: string) => layers.has(k) },
     focusBack: (n: HTMLElement | null) => { calls.push(`focusBack:${n ? n.id || n.className : ""}`); n?.focus(); return !!n; },
     closeStream: () => calls.push("stream"), syncList: () => calls.push("feed"),
-    refreshSessions: async (pre: unknown) => { calls.push(`refresh:${pre ?? ""}`); }, openSession: (id: string) => calls.push(`openSession:${id}`), refreshMe: async () => { calls.push("me"); },
+    refreshSessions: async (pre: unknown) => { calls.push(`refresh:${pre ?? ""}`); }, openSession: (id: string) => calls.push(`openSession:${id}`),
+    keepAsked: (id?: string | null) => calls.push(`keepAsked:${id ?? ""}`), refreshMe: async () => { calls.push("me"); },
   });
   return { calls, back: (k: string) => layers.get(k)?.() };
 }
@@ -267,7 +268,7 @@ describe("Stage 8.7i: the login form (web/features/frame, #login)", () => {
     answer(200);
     ($("token") as HTMLInputElement).value = "t";
     await act(async () => { $("login-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-    expect([v.calls, $("login").hidden, $("app").hidden, document.activeElement!.id]).toEqual([["refresh:", "openSession:12", "me"], true, false, "st-tab-general"]);
+    expect([v.calls, $("login").hidden, $("app").hidden, document.activeElement!.id]).toEqual([["refresh:", "keepAsked:12", "me"], true, false, "st-tab-general"]); // (showApp's open: keepAsked's, Stage 9.2a)
     // showLogin: the stream ends, the login occasion closes its overlays, the app hides, the feed follows, the token field focused
     v.calls.length = 0;
     G.showLogin();
@@ -276,7 +277,7 @@ describe("Stage 8.7i: the login form (web/features/frame, #login)", () => {
     v.calls.length = 0;
     (pageOwn() as any).refreshSessions = async (pre: unknown) => { v.calls.push(`refresh:${pre}`); $("app").hidden = true; };
     await G.showApp("pre");
-    expect(v.calls).toEqual(["refresh:pre"]);
+    expect(v.calls).toEqual(["refresh:pre", "keepAsked:"]);
     stores().ui.setState({ page: "chat" });
     stores().session.setState({ sid: null });
   });

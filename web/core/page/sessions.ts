@@ -62,7 +62,8 @@ let sessionsLoading: Promise<unknown> | null = null;
 let deleting: string | null = null;
 /** stale piayn.draft.* keys (and the seen marks) are removed once per load (refreshSessions) */
 let draftsPruned = false, seenPruned = false;
-/** (Stage 9.1a, D441) the #id the newest hashchange is resolving (resolveHash on its way), else null: keepAsked */
+/** (Stage 9.1a, D441) the #id the newest hashchange is resolving (resolveHash on its way), else null: keepAsked. (Stage
+ * 9.2a) A person's open after it (openSession: a row, the launcher, a fork...) is newer: null again. */
 let resolving: string | null = null;
 
 /** The page's one (made by app.js while it loads; a second call keeps the first env): the names app.js takes. */
@@ -280,7 +281,7 @@ async function refreshSessions(pre?: { list?: any; projects?: Promise<unknown> }
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = list().sessions[0];
-  if (!current() && first) openSession(first.id, sessionTitle(first.title));
+  if (!current() && first) SESSION().open(first.id, sessionTitle(first.title)); // (not a person's: openSession)
   if (!current()) {
     COMPOSER().showNewDraft(); TOPBAR().none(); SESSION().closed(); resetEarlier(null);
     if (S().session.getState().liveSeen !== undefined) S().session.setState({ liveSeen: undefined });
@@ -330,7 +331,7 @@ function onHashChange(): void {
   const done = () => { if (resolving === h) resolving = null; };
   resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r: string) => {
     done();
-    if (r === "ok") openSession(h, "");
+    if (r === "ok") SESSION().open(h, "");
     else if (r === "login") setCurrent(h); // login form shown, hash kept: opened after signing in
     else if (r === "missing" && current()) callPort("syncHash"); // no such session (404): stay (#current, once our go(-n) has landed)
     else if (r === "elsewhere") callPort("syncHash"); // another view shows it (PiP's panel, "notAPage"): the address back to what is open
@@ -343,8 +344,11 @@ function onHashChange(): void {
  * while the hashchange's resolution still waits for its lists, which then found the address moved ("stale": nothing, the
  * move lost). The person's address back: the resolution reads it as its own and goes on as after the boot (opened; a
  * missing one or PiP's: the address back to the open session). Only the newest hashchange's, while it is on its way.
+ * (Stage 9.2a) `open`: showApp's open itself, done here first — the boot's, not a person's (openSession): the address
+ * on its way stays asked. A person's open meanwhile (a row clicked after the edit) is newer: nothing put back.
  */
-function keepAsked(): void {
+function keepAsked(open?: string | null): void {
+  if (open) SESSION().open(open, "");
   const run = () => { if (resolving && location.hash !== `#${resolving}`) history.replaceState(history.state, "", `#${resolving}`); };
   const stack = head().backStack as { whenIdle?: (f: () => void) => void } | undefined;
   if (stack?.whenIdle) stack.whenIdle(run); else run(); // (after syncHash's write, which waits for our go(-n) the same way)
@@ -396,8 +400,11 @@ function forgetSession(id: string, render = true): void {
  * ("notAPage": PiP's id as this page knows it) is never a page: no stream, none of a page's requests; what is open
  * stays, its address too. Then the title; the open one with its stream stays; else the composer moves, the parts reset
  * (App.on("sessionOpen", ...)), the session's stream (the hub's), with what this tab kept of it (the device cache).
+ * (Stage 9.2a) The page's lent name: a person's open (a row, the launcher, a fork, a first message), newer than an
+ * edited #id still resolving, which keepAsked then leaves. The page's own opens (refreshSessions' first, a resolved
+ * #id, showApp's through keepAsked, the device cache's reopen) take SESSION.open.
  */
-function openSession(id: string, title?: string): void { SESSION().open(id, title as any); }
+function openSession(id: string, title?: string): void { resolving = null; SESSION().open(id, title as any); }
 function openTitle(id: string, title?: string): void {
   if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? sessionTitle(s.title) : list().titles[id] || ""; }
   TOPBAR().opening(id, title!); // (the header: web/core/topbar.ts, Stage 8.7j)

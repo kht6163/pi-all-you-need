@@ -265,7 +265,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     // (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts) sessionUsable shows the login form on a 401 ("sessionUsable:
     // a 401 …"); a list refresh while signed out keeps the #id, a dropped #id goes through syncHash, the hashchange keeps a
     // signed-out #id as the open one ("the #hash route: signed out keeps the #id …", "refreshSessions: a #id that is gone …")
-    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('if (sid && !$("app")?.hidden) page.openSession(sid, "");'); // (showApp: Stage 8.7i)
+    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('page.keepAsked(sid && !$("app")?.hidden ? sid : null);'); // (showApp: Stage 8.7i; its open through keepAsked, Stage 9.2a; at run time: tests/web-frame.test.tsx)
   });
   // 3.7n: a list refresh keeps an open session's kept title and a session menu that is no sidebar row's (the browser
   // proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open).

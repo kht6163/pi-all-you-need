@@ -168,7 +168,7 @@ function makeApp(): PageApp {
     paint: (state: any) => { render(state, true); setView(false); $("log").dataset.cached = "1"; if (P.stick) $("log").scrollTop = $("log").scrollHeight; },
     unmark: () => { delete $("log").dataset.cached; },
     render: (state: any) => render(state),
-    reopen: (id: string) => { hub.session?.close(); openSession(id); },
+    reopen: (id: string) => { hub.session?.close(); SESSION.open(id); }, // (not a person's open: openSession, Stage 9.2a)
   } as any);
   App.on("sessionOpen", (id) => DC.show(id), 157); // (after 150's empty view)
   App.on("state", (state) => DC.saw(state), 197);

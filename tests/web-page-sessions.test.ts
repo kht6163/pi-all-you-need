@@ -395,39 +395,75 @@ describe("web/core/page/sessions.ts at run time (was source checks, Stage 8.9b)"
   });
 
   // (Stage 9.1a, D441) boot: the lists drawn, GET /api/projects on its way; the person edits the #id meanwhile. The
-  // hashchange's resolution waits for its own lists; boot's open (showApp: openSession, whose syncHash writes #<it>)
-  // comes first. keepAsked (showApp calls it after its open) puts the person's address back, so the resolution reads it
-  // as its own (before: "stale", nothing; the move lost).
+  // hashchange's resolution waits for its own lists; boot's open (showApp's, whose syncHash writes #<it>) comes first.
+  // keepAsked (showApp's, after its open) puts the person's address back, so the resolution reads it as its own (before:
+  // "stale", nothing; the move lost). (Stage 9.2a) Run through the real showApp (web/features/frame/login.ts) on this
+  // page's names, with a session part that writes the address as the page's does (sessionOpen's syncHash; nothing for
+  // the one open with its stream) and a syncHash that writes it.
+  const { showApp } = require("../web/features/frame/login.ts");
+  const { setPage } = require("../web/core/page-ref.ts");
+  const { setStores } = require("../web/core/store.ts");
   const held = () => { let go!: (v: unknown) => void; const p = new Promise((r) => { go = r; }); return { p, go }; };
-  /** boot's refresh with the projects held, a hashchange to `to` meanwhile (its list held), boot's open of "5" first */
-  async function bootRace(to: string, fetchFor: typeof fetch): Promise<void> {
+  /**
+   * boot on #5 (showApp, the projects held) with the person's `meanwhile` while it waits: "hash" an edited address #`to`
+   * (its hashchange; its own list held until boot is done), "click" session 7's row (web/features/sidebar: page.openSession)
+   */
+  async function bootWith(meanwhile: ("hash" | "click")[], fetchFor: typeof fetch, to = "6"): Promise<void> {
+    const rows = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }, { id: "7", title: "seven" }] };
     answers["/api/sessions?archived=1"] = { sessions: [] };
-    answers["/api/sessions"] = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] };
+    answers["/api/sessions"] = rows;
     const proj = held(), list2 = held();
     answers["/api/projects"] = proj.p;
     S.session.setState({ sid: "5" }); // (boot: P.current = the #id the page loaded on)
     history.replaceState(null, "", "#5");
-    await withFetch(fetchFor, async () => {
-      const boot = P.refreshSessions();
-      await flush();
-      answers["/api/sessions"] = list2.p; // (the resolution's own list: on its way while boot opens)
-      location.hash = `#${to}`;
-      P.onHashChange();
-      proj.go({ projects: [] });
-      await boot;
-      P.openSession("5", ""); history.replaceState(null, "", "#5"); // showApp's open: its syncHash writes #5
-      (P as any).keepAsked?.();
-      list2.go({ sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] });
-      await flush();
-    });
+    const real = g.__piaynPageSession, sync = provided.syncHash!;
+    let streaming: string | null = null;
+    const write = () => { const sid = S.session.getState().sid; history.replaceState(null, "", sid ? `#${sid}` : location.pathname); };
+    g.__piaynPageSession = { ...real, open: (id: string, title: string) => {
+      if (S.session.getState().sid === id && streaming === id) return false; // (already open with its stream: nothing)
+      did.push(["open", id, title]); S.session.setState({ sid: id }); streaming = id; write(); return true;
+    } };
+    provided.syncHash = () => { did.push(["syncHash"]); write(); };
+    setPage({ refreshSessions: P.refreshSessions, openSession: P.openSession, keepAsked: (P as any).keepAsked });
+    setStores(S); // (showApp reads the page's stores: tests/helpers/web.ts gives each test fresh ones)
+    try {
+      await withFetch(fetchFor, async () => {
+        const booted = showApp();
+        await flush();
+        answers["/api/sessions"] = list2.p; // (the resolution's own list: on its way while boot opens)
+        for (const m of meanwhile) {
+          if (m === "hash") { location.hash = `#${to}`; P.onHashChange(); }
+          else P.openSession("7", "seven");
+        }
+        proj.go({ projects: [] });
+        await booted;
+        list2.go(rows);
+        await flush();
+      });
+    } finally { g.__piaynPageSession = real; provided.syncHash = sync; setPage(null); }
   }
+  const opens = () => did.filter((d) => d[0] === "open");
   test("boot (D441): an #id the person went to while boot's lists loaded is opened, its address kept (not undone by boot's open)", async () => {
-    await bootRace("6", stateFetch(200, { items: [] }) as any);
-    expect([S.session.getState().sid, location.hash, did.filter((d) => d[0] === "open")]).toEqual(["6", "#6", [["open", "5", ""], ["open", "6", ""]]]);
+    await bootWith(["hash"], stateFetch(200, { items: [] }) as any);
+    expect([S.session.getState().sid, location.hash, opens()]).toEqual(["6", "#6", [["open", "5", ""], ["open", "6", ""]]]);
   });
   test("boot (D441): one that does not exist (404) leaves boot's session open, the address back to it (syncHash)", async () => {
-    await bootRace("77", stateFetch(404) as any);
-    expect([S.session.getState().sid, did.filter((d) => d[0] === "open"), did.at(-1)]).toEqual(["5", [["open", "5", ""]], ["syncHash"]]);
+    await bootWith(["hash"], stateFetch(404) as any, "77");
+    expect([S.session.getState().sid, location.hash, opens(), did.at(-1)]).toEqual(["5", "#5", [["open", "5", ""]], ["syncHash"]]);
+  });
+  // (Stage 9.2a) the person's last move wins: a row clicked after the edited address (the click writes #7 with no
+  // hashchange) is newer than that address's resolution, which boot's keepAsked then leaves; boot's own open is no move
+  test("boot (9.2a): an edited #id, then a row's click while boot waits: the clicked session stays, its address too; the edited one never opens", async () => {
+    await bootWith(["hash", "click"], stateFetch(200, { items: [] }) as any);
+    expect([S.session.getState().sid, location.hash, opens()]).toEqual(["7", "#7", [["open", "7", "seven"]]]);
+  });
+  test("boot (9.2a): a row's click, then an edited #id while boot waits: the edited one opens (the address was last)", async () => {
+    await bootWith(["click", "hash"], stateFetch(200, { items: [] }) as any);
+    expect([S.session.getState().sid, location.hash, opens()]).toEqual(["6", "#6", [["open", "7", "seven"], ["open", "6", ""]]]);
+  });
+  test("boot (9.2a): only a row's click while boot waits: the clicked session stays (boot's open of the #id it loaded on does not undo it)", async () => {
+    await bootWith(["click"], stateFetch(200, { items: [] }) as any);
+    expect([S.session.getState().sid, location.hash, opens()]).toEqual(["7", "#7", [["open", "7", "seven"]]]);
   });
   test("boot (D441): only the newest address — one back to the open #id (or settings) meanwhile leaves boot's open and its address", async () => {
     answers["/api/sessions"] = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] };

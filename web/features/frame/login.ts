@@ -32,7 +32,8 @@ export function showLogin(): void {
 /**
  * The app instead of the login form: the lists (`pre`: boot's requests on their way), then the session the page names.
  * (Stage 9.1a, D441) An #id the person went to while the lists loaded keeps its address after this open (keepAsked):
- * its own hashchange, still on its way, opens it then (or puts the address back to this one: missing, PiP's).
+ * its own hashchange, still on its way, opens it then (or puts the address back to this one: missing, PiP's). (Stage
+ * 9.2a) This open goes through keepAsked: the boot's, not a person's — a row clicked after that edit is newer and stays.
  */
 export async function showApp(pre?: unknown): Promise<void> {
   const box = $("login"), app = $("app");
@@ -40,8 +41,7 @@ export async function showApp(pre?: unknown): Promise<void> {
   if (app) app.hidden = false;
   await page.refreshSessions(pre);
   const sid = stores().session.getState().sid;
-  if (sid && !$("app")?.hidden) page.openSession(sid, ""); // still signed in (a 401 while refreshing shows the login)
-  page.keepAsked();
+  page.keepAsked(sid && !$("app")?.hidden ? sid : null); // (opened only still signed in: a 401 while refreshing shows the login)
 }
 
 /** The form's submit: the token once, the app on a yes (then /api/me, and settings' tab focused if a 401 left it open). */
