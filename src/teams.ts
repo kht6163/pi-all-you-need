@@ -30,7 +30,7 @@ import { realpathSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
-import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { answerText, BACKGROUND, followHeld, parkUntilEnded, pause, polling, settleSubmission, signalOf, sleepFor, submissionOf, terminal, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
@@ -93,7 +93,19 @@ export type TeamMember = {
   reported?: string[];
   /** (Stage 5.0i, D265) the stall the watch told the lead last (src/stall.ts stallStep): not told twice, a restart too. */
   stall?: StallMark;
+  /**
+   * (Stage 9.5e, D450) The lead's last stop: when, and why (masked, 200 characters; the model's words). The team reporter
+   * tells no "stopped" for a message the lead sent before it (the stop's answer said what it did).
+   */
+  stop?: { at: number; reason?: string };
 };
+/**
+ * (Stage 9.5e, D450) A lead's stop, in the member's transcript: display-only (no model message), data {by: "lead",
+ * leadId, reason?, at}; src/transcript.ts shows it as a note (team_stopped, team_stopped_why).
+ */
+export const STOP_ENTRY_KIND = "piayn.team-stop";
+/** The note's English text (src/transcript.ts; the browser's `note.team_stopped*`). */
+export const teamStopText = (why?: string) => `The team's lead stopped this session's work${why ? `: ${why}` : "."}`;
 /** The lead's team: its members by name, and the messages sent since a person last wrote (`at`: the last one). */
 export type TeamState = { members: Record<string, TeamMember>; relay: { sent: number; at?: number } };
 export const TeamDoc = defineDoc<TeamState>({
@@ -224,7 +236,7 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
 // alone, what a brief holds, its language and the model rule: one sentence points there instead of saying them again
 const TEAM_HEAD = "Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer";
 const TEAM_BACK = "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause).";
-const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail), stop (lead only: name, reason optional: aborts its run, withdraws its queue; no answer comes back). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 export const TEAM_GUIDE = `${TEAM_HEAD}. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. ${TEAM_BACK} A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. ${TEAM_ACTIONS}`;
 export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose report you want back, use a subagent. When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history. ${TEAM_BACK} ${TEAM_ACTIONS}`;
 /**
@@ -269,6 +281,11 @@ export type TeamDeps = {
   enabled: () => boolean;
   /** (Stage 9.5d, D450) The team-lead switch (TEAM_LEAD_EXTENSION): on, the team_lead section and the worker lines. Absent: off. */
   lead?: () => boolean;
+  /**
+   * (Stage 9.5e, D450) Stops session `id` as the subagent tool's stop does (agent.ts stopSession: the run recorded as
+   * stopped, then pi-durable's abort, which withdraws every queued message). Absent: the stop action is refused.
+   */
+  stop?: (id: string) => Promise<void>;
   /** Tools a member never gets (the subagent tool), read when one starts. */
   removeTools?: () => any[];
   /** A team changed (a member started, a message sent): the server pushes the state of the lead's team. */
@@ -304,7 +321,7 @@ const FIND_MS = 300;
  * toward MAX_RELAYED (a held or withdrawn message's notice: a person's doing, as the stall watch's notice). `sleep`
  * (Stage 6.1p, D343): a held message a reporter follows by notify; once told, it sleeps on this request id ("settle").
  */
-type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; free?: boolean; sleep?: string };
+type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; free?: boolean; sleep?: string; withdrawn?: true };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
@@ -328,7 +345,9 @@ export function createTeams(deps: TeamDeps) {
   // a reply instead. The report counts toward MAX_RELAYED (over it, it waits until a person writes or Continue); two
   // messages one run took report once (the same answer). Request id "team:answer:<member>:<key>" (team: the unattended
   // MCP gate's "team" origin), so a restart never tells it twice.
-  type ReporterInput = { name: string; memberId: string; requestId: string };
+  // (Stage 9.5e, D450) `at`: when the lead sent the message (none: a reporter made before 9.5e); a lead's stop after it
+  // silences its "stopped"
+  type ReporterInput = { name: string; memberId: string; requestId: string; at?: number };
   // (RELAY_HELD is the relay count's wait; "follow", Stage 5.3d, a message a person's Stop held)
   // (Stage 6.1p, D343) A reporter made from 6.1p on starts at "call": a wait (no invocation) for the tool call that sends
   // the message, which carries this reporter's notify keyed by its request id; "sent": its submission, then a sleep on
@@ -377,7 +396,7 @@ export function createTeams(deps: TeamDeps) {
     const key = f && Array.isArray(f.inputs) && f.inputs.map(Number).includes(sid) ? `r${Number(f.taskId)}` : `s${sid}`;
     if (!withdrawn && settled.reason === "aborted") return { note: "stopped", key, text: teamAnswerText({ name, sessionId: memberId, note: "stopped" }) };
     const why = withdrawn ? "it went idle without taking the message; send it again" : whyUnanswered(settled.reason, settled.detail);
-    return { note: "failed", key, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: why, modelFailed: !withdrawn && modelFailure(settled.reason, settled.detail) }) };
+    return { note: "failed", key, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: why, modelFailed: !withdrawn && modelFailure(settled.reason, settled.detail) }), ...(withdrawn ? { withdrawn: true as const } : {}) };
   };
   /** After the report: the follow of a held message (Stage 6.1p: by notify, a sleep on it), or the end. */
   const after = (report: TeamReport) => report.sleep ? settleOn(report.sleep) : report.follow ? { status: "running", checkpoint: { phase: "follow", ...report.follow } } : terminal;
@@ -460,6 +479,9 @@ export function createTeams(deps: TeamDeps) {
           const rec = own(state.members, name) as TeamMember | undefined;
           if (!rec || rec.deletedAt || rec.sessionId !== memberId) return terminal;
           if ((rec.reported ?? []).includes(report.key)) return after(report); // (two messages one run took: told once)
+          // (Stage 9.5e, D450) the lead stopped the member after it sent this message: its answer said so, no report (a
+          // person's Stop that held the message still tells: its follow goes on)
+          if ((report.note === "stopped" || report.withdrawn) && !report.follow && !report.sleep && rec.stop && (task.input.at ?? 0) <= rec.stop.at) return terminal;
           if (!report.free) {
             if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { status: "running", checkpoint: { phase: RELAY_HELD, report } };
             state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
@@ -513,7 +535,7 @@ export function createTeams(deps: TeamDeps) {
    * notify (Stage 6.1p: the message goes out with it), or undefined (no reporter: a bare createTeams). */
   const follow = async (tx: any, leadConv: any, name: string, memberId: string, requestId: string): Promise<Notify | undefined> => {
     if (!deps.harness) return undefined;
-    return { taskId: Number(await tx.createTask(TeamReporter, { name, memberId, requestId }, BACKGROUND(leadConv))), key: requestId };
+    return { taskId: Number(await tx.createTask(TeamReporter, { name, memberId, requestId, at: Date.now() }, BACKGROUND(leadConv))), key: requestId };
   };
 
   /** Sends one team message; a refusal as the tool's error text (undefined: sent). `notify`: its reporter (Stage 6.1p). */
@@ -535,11 +557,13 @@ export function createTeams(deps: TeamDeps) {
     name: TEAM_TOOL,
     description: TEAM_GUIDE,
     parameters: Type.Object({
-      action: Type.Union([Type.Literal("start"), Type.Literal("send"), Type.Literal("list")]),
+      action: Type.Union([Type.Literal("start"), Type.Literal("send"), Type.Literal("list"), Type.Literal("stop")]),
       name: Type.Optional(Type.String({ description: "start: the new member's short kebab-case name, for example reviewer." })),
       to: Type.Optional(Type.String({ description: `send: "${LEAD}" or a member's name.` })),
       message: Type.Optional(Type.String({ description: "start / send: the message, with everything the other session needs (it does not see this conversation)." })),
       steer: Type.Optional(Type.Boolean({ description: "send: deliver at the target's next pause instead of after its current work." })),
+      // (Stage 9.5e, D450)
+      reason: Type.Optional(Type.String({ description: "stop only: why, in a few words (the member's session shows it)." })),
       // (Stage 5.6f: a level its model lacks is the start answer's note, as a spawn's)
       thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level (default the lead's)." })),
       // (Stage 3.4t: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section;
@@ -589,7 +613,9 @@ export function createTeams(deps: TeamDeps) {
           const live = await isLive(rec);
           if (!live) { gone++; continue; }
           const held = await heldCount(api, rec.sessionId, context); // (Stage 5.0d: what a person's Stop holds there)
-          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${held ? `, held ${held}` : ""}${rec.sessionId === callerId ? " (you)" : ""}`);
+          // (Stage 9.5e, D450) the lead's last stop, to the lead only
+          const stopped = !link && rec.stop ? `, stopped by you at ${clock(rec.stop.at)}${rec.stop.reason ? ` (${rec.stop.reason})` : ""}` : "";
+          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${held ? `, held ${held}` : ""}${stopped}${rec.sessionId === callerId ? " (you)" : ""}`);
           if (!link && deps.background) lines.push(...await deps.background(rec.sessionId, want === name).catch(() => [] as string[]));
         }
         if (!lines.length && !gone) return reply("No team yet: start a member.");
@@ -597,7 +623,36 @@ export function createTeams(deps: TeamDeps) {
         lines.push(`Messages without the user: ${Math.min(doc.relay?.sent ?? 0, MAX_RELAYED)} of ${MAX_RELAYED}.`);
         return reply(lines.join("\n"));
       }
-      if (action !== "start" && action !== "send") return reply(`Unknown action ${action}: start, send or list.`, true);
+      // (Stage 9.5e, D450; after pi-pocket (MIT) 0.33 e04def74 #494) the lead stops a member: its current run and the
+      // messages waiting in its queue (the subagent tool's stop: agent.ts stopSession), the reason in both records, no
+      // report for what it stopped, nothing counted toward the relay
+      if (action === "stop") {
+        if (link) return reply(`Only the lead stops members: send to "${LEAD}" if one should stop.`, true);
+        const name = typeof args?.name === "string" ? args.name.trim() : "";
+        const rec = LINK_NAME.test(name) ? own(doc.members, name) as TeamMember | undefined : undefined;
+        if (!rec || !(await isLive(rec))) return reply(`No member named ${name.slice(0, 60) || "(none)"}${rec ? " (it was deleted)" : ""}: stop one the list action names.`, true);
+        if (!deps.stop) return reply(`Stopping a member does not work here.${DONT}`, true);
+        const reason = typeof args?.reason === "string" ? maskClip(args.reason.replace(/\s+/g, " ").trim(), 200, { exec: true }) : "";
+        const working = await busy(rec.sessionId);
+        const inbox: any = await api.snapshot(InboxDoc, Number(rec.sessionId), context).catch(() => undefined);
+        const queued = ((inbox?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
+        if (!working && !queued) return reply(`${name} is not at work and has nothing queued: nothing to stop.`, false, { action, name, sessionId: rec.sessionId });
+        const at = Date.now();
+        await api.commit(async (tx: any) => {
+          const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
+          const r = own(state.members, name) as TeamMember | undefined;
+          if (r && r.sessionId === rec.sessionId) r.stop = { at, ...(reason ? { reason } : {}) };
+        }, context);
+        await deps.stop(rec.sessionId);
+        // its transcript says who stopped it and why (display-only: the model reads the lead's next message)
+        const conv: any = await deps.harness?.()?.conversation(Number(rec.sessionId), context).catch(() => undefined);
+        await conv?.commit((tx: any) => tx.appendEntry(conv.id, { kind: STOP_ENTRY_KIND, data: { by: LEAD, leadId: callerId, ...(reason ? { reason } : {}), at } }), context).catch((e: any) => deps.log(`session ${rec.sessionId}: the lead's stop note not written: ${errLine(e)}`));
+        deps.log(`session ${callerId}: team member ${name} (session ${rec.sessionId}) stopped by the lead${working ? "" : " (not at work)"}; ${queued} queued message${queued === 1 ? "" : "s"} withdrawn`);
+        changed(callerId);
+        const did = `${working ? `Stopped ${name}: its current run is aborted` : `${name} was not at work`}${queued ? `; ${queued} message${queued === 1 ? "" : "s"} waiting in its queue ${queued === 1 ? "was" : "were"} withdrawn` : ""}`;
+        return reply(`${did}. No answer comes back for this stop; send to ${name} to give it more work.`, false, { action, name, sessionId: rec.sessionId });
+      }
+      if (action !== "start" && action !== "send") return reply(`Unknown action ${action}: start, send, list or stop.`, true);
       const message = typeof args?.message === "string" ? args.message : "";
       if (!message.trim()) return reply(`${action} needs a message.`, true);
       if (message.length > MAX_TEAM_MESSAGE) return reply(`The message is longer than ${MAX_TEAM_MESSAGE} characters; send less.`, true);

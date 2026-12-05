@@ -2219,6 +2219,33 @@
        "timestamp": 1760000093381
       }
      ]
+    },
+    {
+     "id": 410,
+     "kind": "piayn.team-stop",
+     "data": {
+      "by": "lead",
+      "leadId": "7",
+      "reason": "the plan changed",
+      "at": 1760000081000
+     }
+    },
+    {
+     "id": 411,
+     "kind": "piayn.team-stop",
+     "data": {
+      "by": "lead",
+      "leadId": "7",
+      "at": 1760000082000
+     }
+    },
+    {
+     "id": 412,
+     "kind": "piayn.team-stop",
+     "data": {
+      "by": "someone",
+      "reason": "x"
+     }
     }
    ],
    "docs": {
@@ -3592,6 +3619,24 @@
     "text": "About 2 days since the previous message.",
     "entryId": 381,
     "at": 1760000093381
+   },
+   {
+    "type": "note",
+    "code": "team_stopped_why",
+    "params": {
+     "why": "the plan changed"
+    },
+    "text": "The team's lead stopped this session's work: the plan changed",
+    "entryId": 410,
+    "at": 1760000081000
+   },
+   {
+    "type": "note",
+    "code": "team_stopped",
+    "params": {},
+    "text": "The team's lead stopped this session's work.",
+    "entryId": 411,
+    "at": 1760000082000
    },
    {
     "type": "thinking",

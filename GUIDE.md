@@ -1763,6 +1763,10 @@ the member's checks again or adding a review, audit or test run you did not ask 
 costs). Members get worker lines instead: the lead's newest message wins, a check runs once and again only after a
 change, and they send the lead only what changes its next decision before the final answer. Subagents, PiP, a session
 in plan mode and a read-only one get neither. With `team-lead` off, sessions work as before.
+The lead can stop a member with the `team` tool's `stop` (a reason is optional): the member's run is aborted and the
+messages waiting in its queue are withdrawn, as the `subagent` tool's stop does; the member's transcript notes that the
+lead stopped it (and why), the lead's `list` says when, and no answer comes back for what was stopped. Only the lead
+stops, and only its own members.
 The tool's `list` tells the agent what each subagent at work does, when its transcript last got something, whether the
 stall watch below marks it ("stalled: no progress since 14:05 UTC") and what waits in its queue; a message to one at work is answered "Queued for …",
 since it takes the message only at its next pause. `list` also says how far each one's run has come: "turn 4 (12

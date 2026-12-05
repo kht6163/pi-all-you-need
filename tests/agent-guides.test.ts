@@ -164,10 +164,11 @@ describe("agent guides (D148)", () => {
     // (Stage 5.2j, D277: the workflow pointer +75, two parentheses the reports and list say themselves -115)
     expect(SUBAGENT_GUIDE.length).toBeLessThan(2060);
     // (Stage 5.0h, D266: a member's answer that comes back by itself, +126; Stage 5.2a: how to verify it, when to stop +32)
-    expect(TEAM_GUIDE.length).toBeLessThan(1720);
+    // (Stage 9.5e, D450: the stop action +100: 1,768 and 1,499)
+    expect(TEAM_GUIDE.length).toBeLessThan(1780);
     // (Stage 5.6f: alone 1,609, with the subagent tool 1,340; Stage 6.0r, D338: list's background tasks +59 to 1,668 and
     // 1,399, the subagent guide's +29 to 1,958)
-    expect(TEAM_GUIDE_WITH_SUBAGENTS.length).toBeLessThan(1400);
+    expect(TEAM_GUIDE_WITH_SUBAGENTS.length).toBeLessThan(1510);
   });
 
   // (Stage 4.7n, D226; after pi-pocket (MIT) d01a97b3, 1a07e391, its #239): agents write to each other in the person's

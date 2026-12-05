@@ -3662,6 +3662,8 @@
     "ext.teams.desc": "The agent can start team members with the team tool: sessions of their own in the same project that you see in the list and can talk to; the lead and the members message each other. When a member's run that took the lead's message ends, its answer comes back to the lead by itself; 20 messages without you pause the team. Off: the tool is taken away (the team's sessions stay).",
     "ext.team-lead.title": "Team lead",
     "ext.team-lead.desc": "Works while Agent teams is on. A session you talk to leads: it answers you first, hands long work to team members (you can follow and steer them in their sessions), and reads their answers without running their checks again or adding reviews you did not ask for. Members follow the lead's newest message. Off: a session works as before, and members get no worker lines.",
+    "note.team_stopped": "The team's lead stopped this session's work.",
+    "note.team_stopped_why": "The team's lead stopped this session's work: {why}",
 
     // ---- think-chip
     // the composer's thinking chip and its menu (Stage 3.6i)

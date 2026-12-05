@@ -166,7 +166,7 @@ describe("the pure parts", () => {
     expect(await out({ action: "send", to: "x", message: "y".repeat(MAX_TEAM_MESSAGE + 1) })).toEqual([`The message is longer than ${MAX_TEAM_MESSAGE} characters; send less.`, true]);
     expect(await out({ action: "list" }, { createdAt: 1, parent: { sessionId: "2", kind: "subagent", name: "s" } })).toEqual(["You are a subagent: you cannot use the team tool. Do the work yourself.", true]);
     expect(await out({ action: "list" }, { createdAt: 1, deletedAt: 2 })).toEqual(["Agent teams work only in a piayn session.", true]);
-    expect(await out({ action: "nope", message: "m" })).toEqual(["Unknown action nope: start, send or list.", true]);
+    expect(await out({ action: "nope", message: "m" })).toEqual(["Unknown action nope: start, send, list or stop.", true]);
     // one call is one request id: the same call run again (the same task id) sends under the same id, which sendMessage
     // takes once (submittedRequest); another call gets its own
     const sent: string[] = [];

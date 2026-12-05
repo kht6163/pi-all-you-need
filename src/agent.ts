@@ -1020,6 +1020,8 @@ export async function openAgent(opts: AgentOptions) {
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto,
     enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
     lead: () => ext.isEnabled(TEAM_LEAD_EXTENSION), // (the team_lead section and a member's worker lines, Stage 9.5d, D450)
+    // (the lead's stop, Stage 9.5e, D450: as the subagent tool's)
+    stop: async (id) => { const c = await harnessRef?.conversation(Number(id) as any, context).catch(() => undefined); if (c) await stopSession(c); },
     removeTools: () => [...(opts.subagents ? [subagents.tool] : []), ...(askTool ? [askTool] : [])], // (a member never starts subagents, nor asks the person: 4.1d)
     models: linkedModelDeps, // (a start's model, Stage 3.4t)
     defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)

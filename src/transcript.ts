@@ -30,7 +30,7 @@ import { context } from "./session-base.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts";
 import { REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, type ReportStatus } from "./subagents.ts";
-import { MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, TEAM_NOTES, teamMessageParts } from "./teams.ts";
+import { MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, STOP_ENTRY_KIND, TEAM_NOTES, teamMessageParts, teamStopText } from "./teams.ts";
 import { ATTACH_ENTRY_KIND, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 import { WORKFLOW_ENTRY_KIND, workflowCall } from "./workflows.ts";
 
@@ -333,6 +333,17 @@ entryViews.register(MESSAGE_ENTRY_KIND, {
     // whole text as the target's model got it (display only)
     const { lead, body, tail } = teamMessageParts(textOf(message?.content));
     items.push({ type: "team-message", from: str(d.from), fromId: NUM_ID.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), ...note, text: body, ...(lead !== undefined ? { lead } : {}), ...(tail ? { tail } : {}), ...src });
+  },
+});
+// (Stage 9.5e, D450) a lead's stop, in the member's transcript (a note, display-only: its time is the data's own); why:
+// the lead model's words (masked when written)
+entryViews.register(STOP_ENTRY_KIND, {
+  notes: ["team_stopped", "team_stopped_why"],
+  view: (entry, { items }) => {
+    const d = entry.data;
+    if (!d || d.by !== "lead") return;
+    const why = typeof d.reason === "string" ? d.reason.slice(0, 200) : "";
+    items.push({ type: "note", code: why ? "team_stopped_why" : "team_stopped", params: why ? { why } : {}, text: teamStopText(why), ...stamp(entry, d) });
   },
 });
 // Spend's token limits (Stage 3.4i, src/features/spend.ts): a run that crossed a limit was stopped (a note, display-only:

@@ -6,17 +6,24 @@
 //   plan mode: none; plan mode off again: back.
 // - a member's team section ends with WORKER_TEXT (bytes pinned); the lead's team section is as before.
 // - "team-lead" off: no team_lead, a member's team section as before; "teams" off: no team_lead whatever team-lead says.
+// - (Stage 9.5e) team stop: the lead stops a member at work (held by a gate): its run aborted, the lead's message
+//   queued there withdrawn, the reason in its transcript (a note) and in the lead's list; no report comes for what was
+//   stopped, nothing counted; a message after it is answered as before. A member's stop, an unknown name and an idle
+//   member are refused or do nothing.
 // Run: bun run t tests/teams-lead.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { LEAD_TEXT, WORKER_TEXT } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, runTools, send, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-teams-lead-");
 let srv: Srv, c: Client;
+/** The project's folder (TEST_PROJECT): the gates' flags go there. */
+const WS = join(tmp, "home", "workspace");
 beforeAll(async () => {
   srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1000" } });
   c = client(srv.base);
@@ -103,4 +110,47 @@ describe("the team_lead section and the worker lines (Stage 9.5d, D450)", () => 
       await switchTo("teams", true);
     }
   });
+});
+
+describe("team stop (Stage 9.5e, D450)", () => {
+  const team = (lead: string, args: Record<string, unknown>) => runTools(c, lead, `STUB_TOOL:team ${JSON.stringify(args)}`).then((t) => t[0]);
+  /** The end-of-run reports the lead got from `name`. */
+  const reports = (st: any, name: string) => (st.items ?? []).filter((x: any) => x.type === "team-message" && x.from === name && x.note).map((x: any) => x.note);
+
+  test("the lead stops a member at work: its run aborted, its queued message withdrawn, the reason in both records, no report; a later message is answered", async () => {
+    const lead = await newSession(c);
+    const work = gate(WS, "stop-work");
+    try {
+      const t = await team(lead, { action: "start", name: "stop-w", message: `STUB_BASH:${work.cmd}` });
+      expect(t.status).toBe("done");
+      const m = sidOf(t);
+      await pollState(c, m, (s) => s.busy && (s.items ?? []).some((x: any) => x.type === "tool" && x.status === "running") && s, { ms: 15_000 });
+      // a second message waits in its queue
+      expect((await team(lead, { action: "send", to: "stop-w", message: "more" })).status).toBe("done");
+      await pollState(c, m, (s) => (s.items ?? []).some((x: any) => x.queued) && s, { ms: 10_000 });
+      const s = await team(lead, { action: "stop", name: "stop-w", reason: "the plan\nchanged" });
+      expect([s.status, s.output]).toEqual(["done", "Stopped stop-w: its current run is aborted; 1 message waiting in its queue was withdrawn. No answer comes back for this stop; send to stop-w to give it more work."]);
+      // the member: idle, nothing queued, the note; the lead: nothing counted, its list says it
+      const ms = await pollState(c, m, (x) => !x.busy && !(x.items ?? []).some((i: any) => i.queued) && (x.items ?? []).some((i: any) => i.type === "note" && i.code === "team_stopped_why") && x, { ms: 10_000 });
+      expect(ms.items.filter((i: any) => i.type === "note" && i.code?.startsWith("team_stopped")).map((i: any) => [i.params, i.text])).toEqual([[{ why: "the plan changed" }, "The team's lead stopped this session's work: the plan changed"]]);
+      expect((await stateOf(c, lead)).team.relay.sent).toBe(0); // (the person's message that asked for it reset the count; the stop counted nothing)
+      const l = await team(lead, { action: "list" });
+      expect(String(l.output)).toMatch(new RegExp(`^stop-w \\(session ${m}\\): idle, stopped by you at \\d\\d:\\d\\d UTC \\(the plan changed\\)$`, "m"));
+      // no report for the stopped run nor the withdrawn message (a report goes out within 50 ms here: half a second of none)
+      await Bun.sleep(500);
+      expect(reports(await stateOf(c, lead), "stop-w")).toEqual([]);
+      // a message after the stop is answered as before
+      expect((await team(lead, { action: "send", to: "stop-w", message: "hello again" })).status).toBe("done");
+      await pollState(c, lead, (x) => reports(x, "stop-w").length === 1 && x, { ms: 15_000 });
+      expect(reports(await stateOf(c, lead), "stop-w")).toEqual(["answer"]);
+      // nothing at work now: nothing to stop (nothing recorded)
+      await pollState(c, m, (x) => !x.busy && x, { ms: 10_000 });
+      expect((await team(lead, { action: "stop", name: "stop-w" })).output).toBe("stop-w is not at work and has nothing queued: nothing to stop.");
+      // a member cannot stop; an unknown name is refused
+      const [own] = await runTools(c, m, `STUB_TOOL:team ${JSON.stringify({ action: "stop", name: "stop-w" })}`);
+      expect([own.status, own.output]).toEqual(["error", 'Only the lead stops members: send to "lead" if one should stop.']);
+      const none = await team(lead, { action: "stop", name: "nobody" });
+      expect([none.status, none.output]).toEqual(["error", "No member named nobody: stop one the list action names."]);
+    } finally { work.open(); }
+  }, 60_000);
 });
