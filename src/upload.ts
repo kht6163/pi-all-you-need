@@ -149,7 +149,7 @@ export type UploadsOptions = {
    * took over the old default project's sessions (legacy.ts), whose uploads were stored there. Nothing is written there.
    */
   legacyPrefix?: string;
-  /** The shared image processor (lazily started Photon worker, openAgent). */
+  /** The shared image processor (lazily started worker, openAgent's serverImages: pi-images, Photon as its fallback). */
   images: () => Promise<ImageProcessor>;
   /**
    * The server's preparations and prepared images (Stage 4.6b, openAgent's agent.modelImages, shared by every Uploads).

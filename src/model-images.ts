@@ -1,7 +1,7 @@
 // Attached images made ready for the model as they upload (Stage 4.6b, D213; after pi-pocket (MIT) a02496d0 "send
 // attached images faster" and 2c24151a "two at a time, sends first, and a changed file read again",
-// src/server/model-images.ts). Preparing an image (decode, orient, resize, re-encode: pi-durable's Photon processor)
-// takes about a second for a large photo, so it starts once the upload is stored (src/upload.ts prepareAhead), while
+// src/server/model-images.ts). Preparing an image (decode, orient, resize, re-encode: the server's processor,
+// src/image-processor.ts) takes up to about a second for a large photo (Photon; pi-images about 0.2 s), so it starts once the upload is stored (src/upload.ts prepareAhead), while
 // the person still writes, and the message that sends it finds it ready (forMessage -> get). One ModelImages per server
 // (openAgent: agent.modelImages), shared by every project's Uploads and PiP's.
 // - At most PREP_AT_ONCE preparations run at a time, server-wide, each place on its own processor (its own worker
@@ -33,7 +33,7 @@ export type PrepSource = { bytes: Uint8Array; mime: string; stamp: string };
 /** Whose (the session whose uploads folder holds the file), which file (its absolute path) and for which limits. */
 export type PrepKey = { session: string; path: string; limits: ImageLimits };
 export type PrepOptions = {
-  /** A new processor for a place (the server: createNodePhotonImages, one worker thread each); made on first use. */
+  /** A new processor for a place (the server: ServerImages.processor(), one worker thread each); made on first use. */
   processor: () => Promise<ImageProcessor>;
   /** Tests lower these. */
   atOnce?: number; ahead?: number; keepBytes?: number; keep?: number;

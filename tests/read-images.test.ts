@@ -1,7 +1,8 @@
 // The read tool's images (Stage 4.9q, D261; src/read-images.ts): the header parser, the bounds of createReadImages
 // (an image whose header claims too many pixels is refused before the processor sees it, one that never finishes is
 // left after the time limit and the next one gets a new processor, one at a time, the base64 cap passed on), the tools
-// without Photon (a log line, read as before), and over HTTP with the stub server and the real Photon worker: a tall
+// without pi-images and Photon (a log line, read as before), and over HTTP with the stub server and the server's real
+// processor (pi-images since Stage 9.6e; both processors' policy: tests/image-processor.test.ts): a tall
 // screenshot read comes back 2000 high with the "Resized from" note (before: refused), a small BMP as a PNG, a small PNG
 // as it is. Run: bun test tests/read-images.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -10,6 +11,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import type { ImageLimits, ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { ServerImages } from "../src/image-processor.ts";
 import { createReadImages, imageHeaderSize, READ_IMAGE_MAX_PIXELS, readCodingTools } from "../src/read-images.ts";
 import { MODEL_IMAGE_MAX_B64 } from "../src/upload.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -95,19 +97,20 @@ describe("createReadImages", () => {
     expect([made, most]).toEqual([2, 1]);
     expect(logs.join("\n")).toContain("to prepare; left");
   });
-  test("without Photon: a log line and pi-durable's tools as they were; false: no processor; a given one is bounded too", async () => {
+  test("without pi-images and Photon: a log line and pi-durable's tools as they were; false: no processor; a given one is bounded too", async () => {
     const logs: string[] = [];
-    expect(readCodingTools({ log: (l) => logs.push(l), present: () => false })).toBe(CodingTools);
+    const none = new ServerImages({ log: () => {}, piImagesPresent: () => false, photonPresent: () => false });
+    expect(readCodingTools({ log: (l) => logs.push(l), server: none })).toBe(CodingTools);
     expect(logs).toEqual([expect.stringContaining("read cannot shrink or convert images")]);
     expect(readCodingTools({ images: false, log: () => {} })).toBe(CodingTools);
     const read = (e: any) => e.tools.find((t: any) => t.name === "read");
     // (the read tool says it takes bmp when it has a processor: 5 more characters in the prompt)
-    expect(read(readCodingTools({ log: () => {}, present: () => true })).description).toContain("jpg, png, gif, webp, bmp");
+    expect(read(readCodingTools({ log: () => {} })).description).toContain("jpg, png, gif, webp, bmp");
     expect(read(CodingTools).description).not.toContain("bmp");
   });
 });
 
-describe("over HTTP (stub server, the real Photon worker)", () => {
+describe("over HTTP (stub server, the real pi-images worker)", () => {
   let srv: Srv, c: Client, sid: string;
   const ws = () => join(tmp, "home", "workspace");
   beforeAll(async () => {

@@ -1,8 +1,9 @@
 // The read tool's images (Stage 4.9q, D261; after pi-pocket (MIT) #331 0adf63d3 "Shrink large images in read with
 // Photon"): pi-durable's read, given an image processor, resizes an image over the model's limits (2000 x 2000 by
 // default) and converts BMP to PNG, and tells the model the original size, the new one and the scale for coordinates.
-// Without one (before this Stage) such an image was refused (unsupported_image). The processor is pi-durable's Photon
-// one (createNodePhotonImages: WebAssembly in a worker thread, no system calls, gone after 30 s idle), on the piayn
+// Without one (before this Stage) such an image was refused (unsupported_image). The processor is the server's
+// (src/image-processor.ts ServerImages, Stage 9.6e: pi-images, Photon as its fallback; WebAssembly in a worker thread,
+// no system calls, gone after 30 s idle), on the piayn
 // server itself: the input is a file the agent chose (a cloned repository's decompression bomb), so the
 // risk is a denial of service, held by five bounds: the file helper's 10 MiB read cap (src/fs-ops.ts; the local and
 // the SSH helpers alike), the header's pixels (READ_IMAGE_MAX_PIXELS, checked before any decoding), one image
@@ -11,9 +12,8 @@
 // One processor for every read of the server: a session's, a subagent's, a team member's, a codemode script's
 // tools.read, a local project's; an SSH remote project's file is read through its helper and decoded here. PiP has
 // no read. No new host execution, no egress, no switch.
-import { createRequire } from "node:module";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { CodingTools, createCodingTools, type ImageLimits, type ImageProcessor, type PreparedImage } from "@earendil-works/pi-durable/tools";
+import { ServerImages } from "./image-processor.ts";
 import { MODEL_IMAGE_MAX_B64 } from "./upload.ts";
 
 /** Pixels (width x height, as the header says) an image may have to be decoded: 64 megapixels. */
@@ -68,7 +68,7 @@ export function imageHeaderSize(bytes: Uint8Array, mimeType: string): { width: n
 }
 
 export type ReadImagesOptions = {
-  /** A new processor (the server: createNodePhotonImages, a worker thread of its own); made on the first image and again after a timeout. */
+  /** A new processor (the server: ServerImages.processor(), a worker thread of its own); made on the first image and again after a timeout. */
   processor: () => Promise<ImageProcessor>;
   /** Tests lower these. */
   timeoutMs?: number;
@@ -114,26 +114,20 @@ export function createReadImages(o: ReadImagesOptions): ImageProcessor {
   };
 }
 
-/** Whether Photon's WebAssembly resolves where pi-durable loads it from (so a missing package shows at start, not on the first image). */
-export function photonPresent(): boolean {
-  try {
-    createRequire(import.meta.resolve("@earendil-works/pi-durable/images/node")).resolve("@silvia-odwyer/photon/photon_rs_bg.wasm");
-    return true;
-  } catch { return false; }
-}
-
 /**
  * pi-durable's coding tools (read, write, edit, bash) whose read prepares images: `images` a processor (tests: it is
- * still bounded by createReadImages), false for none; absent: Photon's, when present. Without Photon, a log line and
- * the tools as before (read sends only images that already fit).
+ * still bounded by createReadImages), false for none; absent: the server's (`server`, made here when not given).
+ * With neither pi-images nor Photon installed, a log line and the tools as before (read sends only images that
+ * already fit).
  */
-export function readCodingTools(o: { images?: ImageProcessor | false; log: (line: string) => void; present?: () => boolean }): typeof CodingTools {
+export function readCodingTools(o: { images?: ImageProcessor | false; log: (line: string) => void; server?: ServerImages }): typeof CodingTools {
   if (o.images === false) return CodingTools;
   const given = o.images;
   if (given) return createCodingTools({ images: createReadImages({ processor: async () => given, log: o.log }) });
-  if (!(o.present ?? photonPresent)()) {
-    o.log("read cannot shrink or convert images: Photon's WebAssembly (@silvia-odwyer/photon) is missing; images over the model's limits are refused");
+  const server = o.server ?? new ServerImages({ log: o.log });
+  if (server.kind === "none") {
+    o.log("read cannot shrink or convert images: neither pi-images' (@earendil-works/pi-images) nor Photon's (@silvia-odwyer/photon) WebAssembly is installed; images over the model's limits are refused");
     return CodingTools;
   }
-  return createCodingTools({ images: createReadImages({ processor: () => createNodePhotonImages(), log: o.log }) });
+  return createCodingTools({ images: createReadImages({ processor: () => server.processor(), log: o.log }) });
 }

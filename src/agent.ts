@@ -1,7 +1,6 @@
 import { createRegistry, defineExtension, GenerationTask, Harness, hook, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ImageProcessor } from "@earendil-works/pi-durable/tools";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
 import { AGY_EXTENSION, AGY_GUIDE, AGY_TOOL, createAntigravityTool, type AgyToolDeps } from "./agy-tool.ts"; // the antigravity tool (Stage 9.5j, D451)
@@ -53,6 +52,7 @@ import { createPrComment, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL } from "./pr-com
 import { createPrWatch, PR_WATCH_EXTENSION, PR_WATCH_TOOL, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
 import { createQueueHold } from "./queue-hold.ts";
+import { ServerImages } from "./image-processor.ts"; // pi-images, Photon as its fallback (Stage 9.6e, D452)
 import { readCodingTools } from "./read-images.ts"; // read's images resized and converted (Stage 4.9q, D261)
 import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
@@ -182,8 +182,8 @@ export type AgentOptions = {
   ready?: Promise<unknown>;
   dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
   /**
-   * The read tool's image processor (Stage 4.9q, D261, src/read-images.ts readCodingTools): absent, Photon's when it is
-   * installed; tests may give one (still bounded) or false (none: read refuses images over the model's limits and BMP).
+   * The read tool's image processor (Stage 4.9q, D261, src/read-images.ts readCodingTools): absent, the server's
+   * (serverImages: pi-images, Photon as its fallback, Stage 9.6e); tests may give one (still bounded) or false (none: read refuses images over the model's limits and BMP).
    */
   readImages?: ImageProcessor | false;
   /**
@@ -404,8 +404,11 @@ export async function openAgent(opts: AgentOptions) {
     return ref ? { model: ref, thinkingLevel: defaultThinking(ref), source: "global" } : {};
   };
   const registry = createRegistry();
-  // read, write, edit, bash; read prepares images (resize, BMP to PNG) with Photon (Stage 4.9q, D261, src/read-images.ts)
-  const codingTools = readCodingTools({ images: opts.readImages, log: (l) => opts.log(l) });
+  // read, write, edit, bash; read prepares images (resize, BMP to PNG) with the server's processor (Stage 4.9q, D261,
+  // src/read-images.ts): pi-images, Photon when pi-images is missing or fails on the first images (Stage 9.6e, D452,
+  // src/image-processor.ts). One per server: read's and the attached images' (below) choose and fall back together.
+  const serverImages = new ServerImages({ log: (l) => opts.log(l) });
+  const codingTools = readCodingTools({ images: opts.readImages, log: (l) => opts.log(l), server: serverImages });
   registry.install(codingTools);
   // Code mode (codemode.ts): one sandbox per process; its extension is installed last but NOT in the default selection
   // (settings.extensions below), so a session runs without it until a send applies "on" / "only" (selectionChange).
@@ -1322,15 +1325,16 @@ export async function openAgent(opts: AgentOptions) {
   const contextWindow = (provider: string, modelId: string): number | undefined => {
     try { return (models as any).getModel(provider, modelId)?.contextWindow; } catch { return undefined; }
   };
-  // Attached images are prepared (oriented, resized, re-encoded when needed) by pi-durable's Photon processor, in a
-  // worker thread started on the first image (it exits after 30 s idle). One promise, so concurrent sends share it.
+  // Attached images are prepared (oriented, resized, re-encoded when needed) by the server's processor (serverImages:
+  // pi-images, Photon as its fallback), in a worker thread started on the first image (it exits after 30 s idle). One
+  // promise, so concurrent sends share it.
   // (Since Stage 4.6b the server's Uploads prepare through modelImages below; this one is an Uploads' fallback.)
   let imagesP: Promise<ImageProcessor> | undefined;
-  const images = () => (imagesP ??= createNodePhotonImages().catch((e) => { imagesP = undefined; throw e; }));
+  const images = () => (imagesP ??= serverImages.processor().catch((e) => { imagesP = undefined; throw e; }));
   // (Stage 4.6b, D213) attached images made ready as they upload, at most two at a time server-wide, each place on its
   // own processor (a worker thread of its own, started on its first image, gone after 30 s idle); every Uploads of the
   // server shares it (src/model-images.ts); a deleted session's prepared images go
-  const modelImages = new ModelImages({ processor: () => createNodePhotonImages() });
+  const modelImages = new ModelImages({ processor: () => serverImages.processor() });
   onSessionDeleted(async (cid) => { modelImages.forget(String(cid)); });
   // (Stage 6.1g, D341) a deleted session's schedule tasks end now: its delete's commit took their schedules (and woke a
   // paused one), the rest would sleep until their time or tick. Only a session this Harness holds deleted (the hooks
@@ -1411,6 +1415,8 @@ export async function openAgent(opts: AgentOptions) {
     /** The next message's model, with a placeholder when none is configured (new sessions get the real one on send). */
     get model(): ModelRef { return modelRef() ?? { provider: PROVIDER_ID, modelId: DEFAULT_MODEL_ID }; },
     thinkingLevel, contextWindow, models, images, modelImages,
+    /** The server's image processor (Stage 9.6e): which one prepares images (`kind`), new ones for a place. */
+    serverImages,
     /** The compaction settings now (Stage 3.9x; {}: pi-durable's defaults): the top-bar meter's thresholds use them. */
     compaction: compactionNow,
     /** The unmasked live registry (provider directory, sign-in flows); requests go through `models`. */
