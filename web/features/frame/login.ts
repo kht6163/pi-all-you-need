@@ -29,7 +29,11 @@ export function showLogin(): void {
   $("token")?.focus();
 }
 
-/** The app instead of the login form: the lists (`pre`: boot's requests on their way), then the session the page names. */
+/**
+ * The app instead of the login form: the lists (`pre`: boot's requests on their way), then the session the page names.
+ * (Stage 9.1a, D441) An #id the person went to while the lists loaded keeps its address after this open (keepAsked):
+ * its own hashchange, still on its way, opens it then (or puts the address back to this one: missing, PiP's).
+ */
 export async function showApp(pre?: unknown): Promise<void> {
   const box = $("login"), app = $("app");
   if (box) box.hidden = true;
@@ -37,6 +41,7 @@ export async function showApp(pre?: unknown): Promise<void> {
   await page.refreshSessions(pre);
   const sid = stores().session.getState().sid;
   if (sid && !$("app")?.hidden) page.openSession(sid, ""); // still signed in (a 401 while refreshing shows the login)
+  page.keepAsked();
 }
 
 /** The form's submit: the token once, the app on a yes (then /api/me, and settings' tab focused if a 401 left it open). */

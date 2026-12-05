@@ -62,6 +62,8 @@ let sessionsLoading: Promise<unknown> | null = null;
 let deleting: string | null = null;
 /** stale piayn.draft.* keys (and the seen marks) are removed once per load (refreshSessions) */
 let draftsPruned = false, seenPruned = false;
+/** (Stage 9.1a, D441) the #id the newest hashchange is resolving (resolveHash on its way), else null: keepAsked */
+let resolving: string | null = null;
 
 /** The page's one (made by app.js while it loads; a second call keeps the first env): the names app.js takes. */
 export function pageSessions(e: PageSessionsEnv) {
@@ -70,7 +72,7 @@ export function pageSessions(e: PageSessionsEnv) {
     sessionProjects, sessionWorktrees, sessionPrepares, wtHeard, unknownBusy,
     knownSessions, projectById, projectOfSession, currentProjectId, loadProjects,
     ensureSession, renderSessions, syncHeader, fetchState, refreshSessions, loadingSessions,
-    onActivity, onTitleEvent, onHashChange,
+    onActivity, onTitleEvent, onHashChange, keepAsked,
     renameInRow, shownRow, editHeaderTitle, renameSession, setDeleting, deletingNow,
     forgetSession, openSession, openTitle, sessionGone, clipboardCopy: copyText, onLogClick,
     working, readyModelText, setView, sessionName, resetEarlier, drawState, syncBusy,
@@ -317,18 +319,35 @@ function onTitleEvent(data: string): void {
  */
 function onHashChange(): void {
   head().App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session
+  resolving = null; // (Stage 9.1a: a newer address; an earlier one's resolution is stale, keepAsked leaves it)
   const h = location.hash.slice(1), tab = settingsRoute(h);
   if (tab) { callPort("showSettings", tab); return; }
   if (S().ui.getState().page === "settings") callPort("hideSettings"); // Back from settings (or an edited URL) returns to the chat
   if (!/^\d+$/.test(h) || h === current()) return;
   // resolveHash returns "stale" if the hash changed again while the list or the id check was loading: then the newer
   // hashchange handles it, and this (earlier) one must not open its session.
+  resolving = h;
+  const done = () => { if (resolving === h) resolving = null; };
   resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r: string) => {
+    done();
     if (r === "ok") openSession(h, "");
     else if (r === "login") setCurrent(h); // login form shown, hash kept: opened after signing in
     else if (r === "missing" && current()) callPort("syncHash"); // no such session (404): stay (#current, once our go(-n) has landed)
     else if (r === "elsewhere") callPort("syncHash"); // another view shows it (PiP's panel, "notAPage"): the address back to what is open
-  }).catch(() => {});
+  }).catch(() => { done(); });
+}
+
+/**
+ * (Stage 9.1a, D441) showApp's open (the boot's: the #id the page loaded on, once the lists came) after the person went
+ * to another #id meanwhile: that open's syncHash (a replaceState: no hashchange) wrote its own #id over the person's,
+ * while the hashchange's resolution still waits for its lists, which then found the address moved ("stale": nothing, the
+ * move lost). The person's address back: the resolution reads it as its own and goes on as after the boot (opened; a
+ * missing one or PiP's: the address back to the open session). Only the newest hashchange's, while it is on its way.
+ */
+function keepAsked(): void {
+  const run = () => { if (resolving && location.hash !== `#${resolving}`) history.replaceState(history.state, "", `#${resolving}`); };
+  const stack = head().backStack as { whenIdle?: (f: () => void) => void } | undefined;
+  if (stack?.whenIdle) stack.whenIdle(run); else run(); // (after syncHash's write, which waits for our go(-n) the same way)
 }
 
 /** A row's rename box (web/features/sidebar: list.renaming, Stage 8.5d); `row` its .s-row (none: nothing). */

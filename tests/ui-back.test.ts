@@ -227,10 +227,12 @@ describe("the page's back stack wiring", () => {
     expect(names(pageFiles()).ids.has("pickerPopWait")).toBe(false);
   });
 
-  test("route writes: only the stack's (the page head), the load's (the boot) and settings' (syncHash, openSettings); one hashchange listener", () => {
+  test("route writes: only the stack's (the page head), the load's (the boot), the boot's kept address (keepAsked, Stage 9.1a) and settings' (syncHash, openSettings); one hashchange listener", () => {
     // one made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
     const writes = (files: string[]) => callCount(files, /^history\.(replaceState|pushState)$/);
-    expect([writes(pageFiles()), writes(["web/core/boot-run.ts"]), writes(["web/core/page-head.ts"]), writes(["web/features/settings/frame.ts"])]).toEqual([3, 1, 2, 3]);
+    expect([writes(pageFiles()), writes(["web/core/boot-run.ts"]), writes(["web/core/page-head.ts"]), writes(["web/core/page/sessions.ts"]), writes(["web/features/settings/frame.ts"])]).toEqual([4, 1, 2, 1, 3]);
+    // (D441) keepAsked's write waits for our go(-n) as syncHash's does
+    expect(readFileSync(join(ROOT, "web/core/page/sessions.ts"), "utf8")).toMatch(/if \(stack\?\.whenIdle\) stack\.whenIdle\(run\); else run\(\);/);
     expect(callWith(pageFiles(), "addEventListener", "hashchange")).toBe(1);
   });
 });

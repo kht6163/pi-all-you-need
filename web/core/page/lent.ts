@@ -23,7 +23,7 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     overlay: App.overlay,
     sheetOpener: () => p.sheetOpener(), focusBack: (n: unknown) => p.focusBack(n), syncInert: () => p.syncInert(), leaveSettings: p.leaveSettings,
     forgetSession: p.forgetSession, renderSessions: p.renderSessions,
-    refreshSessions: p.refreshSessions, projectById: p.projectById, setDeleting: p.setDeleting, deletingNow: p.deletingNow,
+    refreshSessions: p.refreshSessions, keepAsked: p.keepAsked, projectById: p.projectById, setDeleting: p.setDeleting, deletingNow: p.deletingNow,
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (p.projectsLoaded ? Promise.resolve() : p.loadProjects()),
     // (Stage 8.2b) a feature's own setting on its switch's card; the switches that read a GET's or save's answer

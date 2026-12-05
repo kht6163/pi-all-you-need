@@ -393,6 +393,57 @@ describe("web/core/page/sessions.ts at run time (was source checks, Stage 8.9b)"
     await withFetch(only42 as any, async () => { P.onHashChange(); await flush(); });
     expect([S.session.getState().sid, did.some((d) => d[0] === "open"), did.at(-1)]).toEqual(["40", false, ["syncHash"]]);
   });
+
+  // (Stage 9.1a, D441) boot: the lists drawn, GET /api/projects on its way; the person edits the #id meanwhile. The
+  // hashchange's resolution waits for its own lists; boot's open (showApp: openSession, whose syncHash writes #<it>)
+  // comes first. keepAsked (showApp calls it after its open) puts the person's address back, so the resolution reads it
+  // as its own (before: "stale", nothing; the move lost).
+  const held = () => { let go!: (v: unknown) => void; const p = new Promise((r) => { go = r; }); return { p, go }; };
+  /** boot's refresh with the projects held, a hashchange to `to` meanwhile (its list held), boot's open of "5" first */
+  async function bootRace(to: string, fetchFor: typeof fetch): Promise<void> {
+    answers["/api/sessions?archived=1"] = { sessions: [] };
+    answers["/api/sessions"] = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] };
+    const proj = held(), list2 = held();
+    answers["/api/projects"] = proj.p;
+    S.session.setState({ sid: "5" }); // (boot: P.current = the #id the page loaded on)
+    history.replaceState(null, "", "#5");
+    await withFetch(fetchFor, async () => {
+      const boot = P.refreshSessions();
+      await flush();
+      answers["/api/sessions"] = list2.p; // (the resolution's own list: on its way while boot opens)
+      location.hash = `#${to}`;
+      P.onHashChange();
+      proj.go({ projects: [] });
+      await boot;
+      P.openSession("5", ""); history.replaceState(null, "", "#5"); // showApp's open: its syncHash writes #5
+      (P as any).keepAsked?.();
+      list2.go({ sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] });
+      await flush();
+    });
+  }
+  test("boot (D441): an #id the person went to while boot's lists loaded is opened, its address kept (not undone by boot's open)", async () => {
+    await bootRace("6", stateFetch(200, { items: [] }) as any);
+    expect([S.session.getState().sid, location.hash, did.filter((d) => d[0] === "open")]).toEqual(["6", "#6", [["open", "5", ""], ["open", "6", ""]]]);
+  });
+  test("boot (D441): one that does not exist (404) leaves boot's session open, the address back to it (syncHash)", async () => {
+    await bootRace("77", stateFetch(404) as any);
+    expect([S.session.getState().sid, did.filter((d) => d[0] === "open"), did.at(-1)]).toEqual(["5", [["open", "5", ""]], ["syncHash"]]);
+  });
+  test("boot (D441): only the newest address — one back to the open #id (or settings) meanwhile leaves boot's open and its address", async () => {
+    answers["/api/sessions"] = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] };
+    answers["/api/projects"] = { projects: [] };
+    S.session.setState({ sid: "5" });
+    location.hash = "#6";
+    P.onHashChange(); // (its resolution on its way)
+    location.hash = "#5";
+    P.onHashChange(); // the newer one: the open #id, nothing to resolve
+    (P as any).keepAsked();
+    expect(location.hash).toBe("#5");
+    await flush();
+    expect([S.session.getState().sid, location.hash, did.filter((d) => d[0] === "open")]).toEqual(["5", "#5", []]);
+    (P as any).keepAsked(); // (none on its way: nothing)
+    expect(location.hash).toBe("#5");
+  });
 });
 
 describe("Stage 8.9c (was ui-find's source check of resetEarlier)", () => {

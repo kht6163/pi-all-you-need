@@ -4,8 +4,48 @@
 // requests for /api/me the reloaded document sends to the server (DevTools Network requestWillBeSent, by the new
 // document's loader; the old page's own, an ended stream's sign-in check, is not counted): one, the preload's. A fetch
 // that did not match it would be a second one (and Chrome would warn that the preload went unused).
+// Stage 9.1a (D441): an #id the person goes to while the page boots is where the boot ends. A reload's boot draws the
+// lists (the open session's row active), waits for GET /api/projects, then opens the #id the page loaded on (showApp's
+// openSession, whose syncHash writes #<it>). A hash change in that window was undone by that open: the hashchange's own
+// resolution (waiting for its lists) found the address moved ("stale") and did nothing, so the first session stayed
+// (9.0a found it: tests/e2e.d/pip.ts waits for the boot's open before its hash change). Forced here: GET /api/projects
+// held (sessionStorage e2e.bootHold) while the hash changes. Another session's #id: that session opens and the address
+// stays; an #id that does not exist: the boot's session stays open, its address back; PiP's id (the page not knowing it
+// yet, GET /api/pip held too): no page, the address back to the boot's session, the panel once PiP's state is known.
 import { expect } from "bun:test";
-import { freshSession, leave, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+
+/**
+ * Holds GET /api/projects of a document started while sessionStorage e2e.bootHold is "1" (window.__e2eBootHeld once
+ * one is held) until window.__e2eBootGo; with e2e.bootPip "1" GET /api/pip too, until window.__e2eBootPipGo.
+ */
+const hold = `(() => {
+  if (sessionStorage.getItem("e2e.bootHold") !== "1") return;
+  const was = window.fetch;
+  const wait = (go) => new Promise((res) => { const t = setInterval(() => { if (window[go]) { clearInterval(t); res(); } }, 10); });
+  window.fetch = function (u, o) {
+    const s = String((u && u.url) || u).split("?")[0], self = this, args = arguments;
+    if (/\\/api\\/projects$/.test(s) && sessionStorage.getItem("e2e.bootHold") === "1") { window.__e2eBootHeld = true; return wait("__e2eBootGo").then(() => was.apply(self, args)); }
+    if (/\\/api\\/pip$/.test(s) && sessionStorage.getItem("e2e.bootPip") === "1") return wait("__e2eBootPipGo").then(() => was.apply(self, args));
+    return was.apply(self, args);
+  };
+})()`;
+
+/**
+ * A reload on #`boot` with the projects held: the boot stopped with the lists drawn (the row active, nothing opened),
+ * then the hash goes to #`to` (its hashchange heard), then the projects go.
+ */
+async function bootThenHash(ctx: E2ECtx, boot: string, to: string, pip = false): Promise<void> {
+  const { page } = ctx;
+  await page.eval(`sessionStorage.setItem("e2e.bootHold", "1"), ${pip ? `sessionStorage.setItem("e2e.bootPip", "1"), localStorage.removeItem("piayn.pip.id"), ` : ""}history.replaceState(history.state, "", "#${boot}"), window.__e2eBootStale = true`);
+  await leave(page);
+  await page.until(`!window.__e2eBootStale && document.readyState === "complete" && window.__e2eBootHeld && ${shown} === "${boot}" && location.hash === "#${boot}"`, "the boot stopped at the projects, the row active");
+  expect(await page.eval(`__piayn.lastState`)).toBeNull(); // (not opened yet: the boot waits for the projects)
+  await page.eval(`addEventListener("hashchange", () => { window.__e2eBootHash = location.hash; }, { once: true }), location.hash = "#${to}"`);
+  await page.until(`window.__e2eBootHash === "#${to}"`, "the hashchange heard");
+  await page.eval(`sessionStorage.removeItem("e2e.bootHold"), window.__e2eBootGo = true`);
+}
+const release = `sessionStorage.removeItem("e2e.bootHold"), sessionStorage.removeItem("e2e.bootPip"), window.__e2eBootGo = true, window.__e2eBootPipGo = true`;
 
 export default [
   {
@@ -27,6 +67,60 @@ export default [
       expect(sent.filter((s) => s.loader === loader).map((s) => s.type)).toEqual(["Other"]); // (a link preload: "Other"; a fetch of its own: "Fetch")
       // what ended: the preload (a fetch of its own would be a second entry, "fetch")
       expect(await page.eval<string[]>(`performance.getEntriesByType("resource").filter((e) => new URL(e.name).pathname === "/api/me").map((e) => e.initiatorType)`)).toEqual(["link"]);
+    },
+  },
+  {
+    name: "boot-preload (Stage 9.1a, D441): an #id changed while the boot waits for the projects is opened, its address kept; one that does not exist leaves the boot's session, its address back",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const a = await freshSession(ctx), b = await freshSession(ctx);
+      const id = ((await page.send("Page.addScriptToEvaluateOnNewDocument", { source: hold })) as { identifier: string }).identifier;
+      try {
+        // another session: opened, #<it> stays (before: the boot's open wrote #b back, the route "stale", b open)
+        await bootThenHash(ctx, b, a);
+        await page.until(`__piayn.lastState !== null && __piayn.current === "${a}" && ${shown} === "${a}" && location.hash === "#${a}"`, "the session the address names open, its address kept");
+        await Bun.sleep(300); // (nothing on its way turns it back)
+        expect(await page.eval<string>(`[__piayn.current, ${shown}, location.hash].join(" ")`)).toBe(`${a} ${a} #${a}`);
+        // an #id that does not exist: the boot's session open, the address back to it (as after the boot)
+        expect(page.errors).toEqual([]);
+        await bootThenHash(ctx, b, "987654321");
+        await page.until(`__piayn.lastState !== null && __piayn.current === "${b}" && ${shown} === "${b}" && location.hash === "#${b}"`, "the boot's session open, its address back");
+        await Bun.sleep(300);
+        expect(await page.eval<string>(`[__piayn.current, ${shown}, location.hash].join(" ")`)).toBe(`${b} ${b} #${b}`);
+        // the route's /state check of that id answered 404 (asked for): the browser's network log entry, not the app's error
+        const mine = page.errors.splice(0);
+        expect(mine.filter((e) => !/^log \(network\): Failed to load resource: the server responded with a status of 404 \(Not Found\) \S+\/api\/sessions\/987654321\/state$/.test(e))).toEqual([]);
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: id }).catch(() => {});
+        await page.eval(release).catch(() => {});
+      }
+    },
+  },
+  {
+    name: "boot-preload (Stage 9.1a, D441): PiP's id while the boot waits for the projects (the page not knowing it yet): no page, the address back to the boot's session, the panel once PiP's state is known",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const b = await freshSession(ctx), base = ctx.fragSrv.base;
+      const r = await fetch(`${base}/api/pip/open`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: "{}" });
+      expect(r.status).toBe(200);
+      const pip = String(((await r.json()) as { id: unknown }).id);
+      const id = ((await page.send("Page.addScriptToEvaluateOnNewDocument", { source: hold })) as { identifier: string }).identifier;
+      try {
+        await bootThenHash(ctx, b, pip, true);
+        // (before: the boot's open wrote #b back and the route was "stale": no panel asked for)
+        await page.until(`__piayn.lastState !== null && sessionStorage.getItem("piayn.pip.open") === "1" && location.hash === "#${b}"`, "the address back, the panel asked for");
+        expect(await page.eval<string>(`[__piayn.current, ${shown}, __piayn.pipNow.id].join(" ")`)).toBe(`${b} ${b} `);
+        await page.eval(`window.__e2eBootPipGo = true`);
+        await page.until(`document.getElementById("pip") && !document.getElementById("pip").hidden && __piayn.pipNow.id === "${pip}" && location.hash === "#${b}" && ${shown} === "${b}"`, "the panel beside the session");
+        await page.eval(`document.getElementById("pip-close").click()`);
+        await page.until(`document.getElementById("pip").hidden`, "the panel closed");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: id }).catch(() => {});
+        await page.eval(`${release}, document.getElementById("pip") && !document.getElementById("pip").hidden && document.getElementById("pip-close").click(), sessionStorage.removeItem("piayn.pip.open")`).catch(() => {});
+      }
     },
   },
 ] satisfies E2EStep[];

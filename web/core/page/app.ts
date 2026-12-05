@@ -139,7 +139,7 @@ function makeApp(): PageApp {
   const {
     sessionProjects, sessionWorktrees, sessionPrepares, wtHeard, unknownBusy, knownSessions, projectById, projectOfSession, currentProjectId,
     loadProjects, ensureSession, renderSessions, syncHeader, fetchState, refreshSessions, loadingSessions,
-    onActivity, onTitleEvent, onHashChange, renameInRow, shownRow, editHeaderTitle, renameSession, setDeleting, deletingNow,
+    onActivity, onTitleEvent, onHashChange, keepAsked, renameInRow, shownRow, editHeaderTitle, renameSession, setDeleting, deletingNow,
     forgetSession, openSession, openTitle, sessionGone, onLogClick, working, readyModelText, setView, sessionName, resetEarlier, drawState, syncBusy,
     branchPickable, openInWorktree, branchSwitched, syncBranchPicker,
   } = S as any;
@@ -325,7 +325,7 @@ function makeApp(): PageApp {
   const names: Record<string, unknown> = {
     $, I18N, t: I18N.t, backStack, App, hub, api, loggedOut, el, icon, uuid, sheetOpener, focusBack, STORES, S, LIST, SESSION, DC, TOPBAR,
     sessionProjects, sessionWorktrees, sessionPrepares, wtHeard, unknownBusy, knownSessions, projectById, projectOfSession, currentProjectId,
-    loadProjects, ensureSession, renderSessions, syncHeader, fetchState, refreshSessions, loadingSessions, renameInRow, shownRow, editHeaderTitle,
+    loadProjects, ensureSession, renderSessions, syncHeader, fetchState, refreshSessions, loadingSessions, keepAsked, renameInRow, shownRow, editHeaderTitle,
     renameSession, setDeleting, deletingNow, forgetSession, openSession, openTitle, sessionGone, working, readyModelText, setView, sessionName,
     resetEarlier, drawState, syncBusy, branchPickable, openInWorktree, branchSwitched, syncBranchPicker,
     applyMe, refreshMe, blockText, syncReady, refreshSessionModel, chipRef, renderChip, loadModels, closeModelMenu, onSignInChange, afterProviderChange,

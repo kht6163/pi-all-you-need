@@ -71,6 +71,7 @@ export type PageApi = {
   groupReveal(eid: string | number): void;
   groupUnfold(node: Element): void;
   handlers(name: string): ((...a: any[]) => unknown)[] | undefined;
+  keepAsked(): void;
   knownSessions(): any[] | undefined;
   landLog(f?: unknown): void;
   lastActivity: any | undefined;
