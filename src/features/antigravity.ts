@@ -55,6 +55,10 @@
  * output at most), one at a time per lookup, kept AGY_LOOKUP_KEEP_MS in memory (per agy binary and its mtime). What
  * agy prints is parsed and masked (src/agy.ts parseAgyModels...), never logged.
  *  - state (order 74, hub): {agyAsks: [card]} while the session's run cards wait (masked: display).
+ *  - (Stage 9.5m, the run view; src/agy-steps.ts) GET /api/sessions/:id/antigravity -> {runs: [run]} (the newest first);
+ *    GET /api/sessions/:id/antigravity/<bg>/steps?since=<rev>&gen=<gen>&tail=<n> -> {gen, rev, fresh, more, gone, earlier?,
+ *    brief? (the task, when fresh), steps (changed since `since`), meta, summary, run, steer: {route, can, reason?}, steers}
+ *    (masked: display; 400 bad_agy_steps, 404 no_such_task). A run's Stop is POST /api/sessions/:id/background/stop.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
@@ -62,7 +66,8 @@ import { isAbsolute, join } from "node:path";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, getSession, onPersonMessage, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, type Agent } from "../agent.ts";
 import { AGY_WORKER_MARK, agyAgentsDir, agyInboxDir, agyQueueSteer, agySteers, agySteerTag, AgyWorkerError, agyWorkerContent, agyWorkerInstall, agyWorkerRemove, agyWorkerState, type AgyWorkerContent, type AgyWorkerState } from "../agy-worker.ts";
-import { AGY_WORKER, AGY_CONVERSATION, AGY_DEFAULTS, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyQueryArgv, agyQueryEnv, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, agyVersionLine, parseAgyAgents, parseAgyModels, type AgyAgentEntry, type AgyModelEntry, type AgySettings } from "../agy.ts";
+import { AGY_WORKER, AGY_CONVERSATION, AGY_DEFAULTS, AGY_MAX_TASK, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyQueryArgv, agyQueryEnv, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, agyVersionLine, parseAgyAgents, parseAgyModels, type AgyAgentEntry, type AgyModelEntry, type AgySettings } from "../agy.ts";
+import { createStepParser, foldSummary, type StepParser } from "../agy-steps.ts";
 import { AGY_EXTENSION, AgyAllow, agyCardId, agySlots, type AgyAllowValue, type AgyArgs, type AgyPrepared, type AgyToolDeps } from "../agy-tool.ts";
 import { askingOf } from "../ask.ts";
 import { BACKGROUND_EXTENSION, BG_KEY, BgRefused, bgDuration, bgLive, bgOutcome, READ_CHARS, registerBgKind, type BgRecord } from "../background.ts";
@@ -70,7 +75,7 @@ import { ONE_LINE, QUOTED, quote } from "../fence.ts";
 import { writeFileAtomic } from "../home.ts";
 import { hostRun } from "../host-launch.ts";
 import { hostToolEnv } from "../host-shell.ts";
-import { errLine, maskAll, maskClip } from "../mask.ts";
+import { errLine, maskAll, maskClip, maskDeep } from "../mask.ts";
 import type { BackgroundTasks } from "./background.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
@@ -135,6 +140,13 @@ const STEER_WHY: Record<AgySteerWhy, (id: string) => string> = {
   no_worker: () => "piayn's worker agent for Antigravity is not installed now (Settings > Extensions > Antigravity): stop the run and resume it with the update instead.",
 };
 const HASH = /^[0-9a-f]{64}$/;
+/** (Stage 9.5m) A viewed run's parser: where it read the log to, its generation, the bytes the log dropped before it read them. */
+type AgyView = { parser: StepParser; at: number; gen: string; gone: number; ended: boolean };
+/** Runs whose parsers are kept (the least recently viewed goes), and the most of a log one view call reads. */
+export const AGY_VIEWS = 12;
+export const AGY_VIEW_READ = 8 * 1024 * 1024;
+/** Steps a fresh view gets (the newest; the view asks for earlier ones). */
+export const AGY_VIEW_TAIL = 300;
 export type AgyApproval = "none" | "approved" | "changed";
 
 export type AntigravityDeps = {
@@ -602,11 +614,71 @@ export class AntigravityService {
     };
   }
 
+  // ---- the run view (Stage 9.5m, design §6.1) ----
+  private views = new Map<string, AgyView>();
+  /** A run as the view lists it (its background record's status, or "gone" once that went). */
+  runOf(sid: string, s: AgySide) {
+    const r = this.deps.tasks.find(sid, s.id);
+    return {
+      id: s.id, status: r?.status ?? "gone", ...(r ? { outcome: bgOutcome(r), startedAt: r.startedAt, ...(r.endedAt ? { endedAt: r.endedAt } : {}), code: r.code } : {}),
+      createdAt: s.createdAt, folder: s.folder, mode: s.mode, model: s.agyModel || s.model, agent: s.agent, taskChars: s.taskChars,
+      ...(s.conversation ? { conversation: s.conversation } : {}), ...(s.resumedFrom ? { resumedFrom: s.resumedFrom } : {}), ...(s.resumedAs ? { resumedAs: s.resumedAs } : {}),
+      ...(s.tokens ? { tokens: s.tokens } : {}), ...(s.stopped ? { stopped: "mode" } : {}),
+    };
+  }
+  /** The session's runs, the newest first. */
+  runs(sid: string) { return this.sidesOf(sid).reverse().map((s) => this.runOf(sid, s)); }
+  /** Whether the view may steer a run now (9.5k's steer route: POST …/<bg>/steer; reason: why not, AgySteerWhy). */
+  steerOf(sid: string, s: AgySide): { route: boolean; can: boolean; reason?: string } {
+    const st = this.steerState(sid, s.id);
+    return { route: true, can: !!st?.can, ...(st?.reason ? { reason: st.reason } : {}) };
+  }
+  /**
+   * A run's steps changed since revision `since` (a parser per viewed run, AGY_VIEWS kept, the log read on from where it
+   * stopped, AGY_VIEW_READ bytes a call). `gen` the caller has not this parser's: everything again (fresh, with the
+   * task as brief). With since 0 only the newest `tail` steps (earlier: how many before them). undefined: no such run.
+   */
+  steps(sid: string, id: string, q: { since: number; gen?: string; tail: number }) {
+    const s = this.side(sid, id), r = s ? this.deps.tasks.find(sid, id) : undefined;
+    if (!s) return undefined;
+    const k = `${sid}/${id}`;
+    let v = this.views.get(k);
+    if (v) this.views.delete(k);
+    v ??= { parser: createStepParser({ cwd: r?.cwd }), at: 0, gen: randomUUID().replace(/-/g, "").slice(0, 16), gone: 0, ended: false };
+    this.views.set(k, v);
+    while (this.views.size > AGY_VIEWS) this.views.delete(this.views.keys().next().value!);
+    let more = false;
+    if (r) {
+      for (let read = 0; ;) {
+        const got = this.deps.tasks.peekLines(sid, id, v.at, AGY_VIEW_READ - read);
+        if (!got) break;
+        if (got.skipped > 0) { if (v.at === 0) v.parser.lost(); v.gone += got.skipped; }
+        if (got.to === got.from) { v.at = got.to; break; }
+        for (const l of got.text.split("\n")) v.parser.line(l);
+        read += got.to - got.from;
+        v.at = got.to;
+        if (read >= AGY_VIEW_READ) { more = true; break; }
+      }
+      if (!more && !bgLive(r.status) && !v.ended) { v.ended = true; v.parser.ended(); }
+    }
+    const fresh = q.gen !== v.gen, since = fresh ? 0 : q.since;
+    const got = v.parser.since(since);
+    let steps = got.steps, earlier = 0;
+    if (since === 0 && q.tail > 0 && steps.length > q.tail) { earlier = steps.length - q.tail; steps = steps.slice(-q.tail); }
+    let brief: string | undefined;
+    if (fresh) { try { brief = maskClip(readFileSync(join(this.sideDir(sid), s.taskFile), "utf8"), AGY_MAX_TASK); } catch {} }
+    return maskDeep({
+      gen: v.gen, rev: got.rev, fresh, more, gone: v.gone, ...(earlier ? { earlier } : {}), ...(brief !== undefined ? { brief } : {}),
+      steps, meta: got.meta, summary: foldSummary(v.parser.all()), run: this.runOf(sid, s), steer: this.steerOf(sid, s), steers: this.steersOf(sid, id),
+    });
+  }
+
   /** A session deleted for good: its runs' sidecars and tasks go (its runs stopped with its background tasks). */
   dropSession(sid: string): void {
     if (!SID.test(sid)) return;
     // (Stage 9.5k) the inboxes of its conversations (only its own runs resume them)
     for (const s of this.sidesOf(sid)) { const d = s.conversation ? agyInboxDir(this.inboxRoot(), s.conversation) : undefined; if (d) rmSync(d, { recursive: true, force: true }); }
+    for (const k of [...this.views.keys()]) if (k.startsWith(`${sid}/`)) this.views.delete(k);
     for (const s of [...this.sides.values()]) if (s.sid === sid) this.sides.delete(s.id);
     rmSync(this.sideDir(sid), { recursive: true, force: true });
   }
@@ -756,7 +828,15 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
     for (const sid of parked.keys()) void tell(sid, { allow: false, why: "off" }, true).then((n) => { if (n) log(`session ${sid}: ${n} antigravity card(s) declined: the switch went off`); }, () => {});
   });
 
-  sessionRoute("antigravity", { sub: /^(?:allow|bg[a-z0-9]{1,20}\/steer)$/, subRequired: true }, async ({ req, srv, smallJson, conv, id, sub }) => {
+  sessionRoute("antigravity", { sub: /^(?:allow|bg[a-z0-9]{1,20}\/(?:steer|steps))$/ }, async ({ req, srv, url, smallJson, conv, id, sub }) => {
+    // (Stage 9.5m) the run view: the session's runs, a run's steps (its Stop is the background route's)
+    if (req.method === "GET" && sub === undefined) return json(200, { runs: svc.runs(String(conv.id)) });
+    if (req.method === "GET" && sub?.endsWith("/steps")) {
+      const q = url.searchParams, since = q.get("since") ?? "0", gen = q.get("gen"), tail = q.get("tail");
+      if (!/^\d{1,15}$/.test(since) || (gen !== null && !/^[a-z0-9]{1,40}$/.test(gen)) || (tail !== null && !/^\d{1,5}$/.test(tail))) return json(400, { error: "since is a revision, gen a view's generation, tail a count", code: "bad_agy_steps" });
+      const got = svc.steps(String(conv.id), sub.slice(0, -"/steps".length), { since: Number(since), ...(gen !== null ? { gen } : {}), tail: tail === null ? AGY_VIEW_TAIL : Number(tail) });
+      return got ? json(200, got) : json(404, { error: "no such Antigravity run in this session", code: "no_such_task" });
+    }
     if (req.method !== "POST") return;
     const steering = /^(bg[a-z0-9]{1,20})\/steer$/.exec(sub ?? "");
     if (steering) {

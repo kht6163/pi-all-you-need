@@ -165,6 +165,27 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     expect(await call({ action: "steer", id: first, message: "Faster." })).toContain(`run ${first} has ended`);
   }, 60_000);
 
+  test("(Stage 9.5m) the run view: the session's runs, a run's steps (fresh, then only what changed, the newest few), 404, 400", async () => {
+    const runs = (await c.get(`/api/sessions/${sid}/antigravity`)).j.runs;
+    expect(runs[0]).toMatchObject({ id: first, status: "exited", outcome: "exited with code 0", folder: "sub", mode: "plan", conversation, taskChars: 29 });
+    const v = (await c.get(`/api/sessions/${sid}/antigravity/${first}/steps`)).j;
+    expect(v).toMatchObject({ fresh: true, more: false, gone: 0, brief: "Look at the notes and report.", steer: { route: true, can: false, reason: "ended" }, steers: [], run: { id: first } });
+    expect(v.meta).toMatchObject({ conversationId: conversation, mode: "plan", model: "gemini-4-flash", result: { status: "SUCCESS", turns: 1 } });
+    expect(v.steps.map((x: any) => `${x.kind}:${x.state}`)).toEqual(["user:DONE", "text:DONE", "tool:DONE", "plan:DONE", "text:DONE"]);
+    expect(v.steps[0].opening).toBe(true);
+    expect(v.steps[2]).toMatchObject({ name: "run_command", detail: "ls", output: "a.txt\n" });
+    expect(v.steps[3].plan).toEqual([{ title: "Look", status: "done" }, { title: "Report", status: "in_progress" }]);
+    expect(v.steps[4].text).toBe("Done: Look at the notes and report.");
+    expect(v.summary).toBe("2 model calls, 1 commands");
+    const again = (await c.get(`/api/sessions/${sid}/antigravity/${first}/steps?since=${v.rev}&gen=${v.gen}`)).j;
+    expect([again.fresh, again.steps, again.brief, again.gen]).toEqual([false, [], undefined, v.gen]);
+    const tail = (await c.get(`/api/sessions/${sid}/antigravity/${first}/steps?since=0&gen=${v.gen}&tail=2`)).j;
+    expect([tail.earlier, tail.steps.map((x: any) => x.key)]).toEqual([3, ["s3", "s5"]]);
+    expect((await c.get(`/api/sessions/${sid}/antigravity/bgnope/steps`)).j.code).toBe("no_such_task");
+    expect((await c.get(`/api/sessions/${sid}/antigravity/${first}/steps?since=x`)).j.code).toBe("bad_agy_steps");
+    expect((await c.get(`/api/sessions/${sid}/antigravity/${first}/nope`)).status).toBe(404);
+  }, 30_000);
+
   test("declined on its card; a message in the chat instead", async () => {
     let st = await call({ action: "start", task: "Another look." }, { parks: true });
     expect((await c.post(`/api/sessions/${sid}/antigravity/allow`, { card: st.agyAsks[0].id, allow: false })).j).toEqual({ ok: true });
@@ -184,6 +205,10 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     expect(out).toContain(`going on with run ${first}'s conversation`);
     await until("agy started", () => fakeAgyRuns(hostHome).length, (n) => n === 2);
     expect(fakeAgyRuns(hostHome)[1]!.argv).toEqual(expect.arrayContaining(["--conversation", conversation]));
+    // (Stage 9.5m) a running run's view grows: what changed since the revision it had
+    const v1 = await until("a step", async () => (await c.get(`/api/sessions/${sid}/antigravity/${rid}/steps`)).j, (x: any) => x.steps?.length);
+    const v2 = await until("more steps", async () => (await c.get(`/api/sessions/${sid}/antigravity/${rid}/steps?since=${v1.rev}&gen=${v1.gen}`)).j, (x: any) => x.steps.some((y: any) => /tick/.test(y.text ?? "")));
+    expect([v2.fresh, v2.rev > v1.rev, v2.run.status]).toEqual([false, true, "running"]);
     expect(await call({ action: "resume", id: conversation, task: "Again." })).toContain("is still going");
     const stopped = await call({ action: "stop", id: rid });
     expect(stopped).toContain(`Stopped Antigravity run ${rid}`);

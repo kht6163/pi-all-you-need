@@ -452,6 +452,16 @@ export class BackgroundTasks {
     this.save();
     return { r, ...got };
   }
+  /**
+   * (Stage 9.5m) Whole lines from byte `from` on, at most `max` bytes (OutputLog readLines), the agent's cursor left where
+   * it is (a viewer that keeps its own offset: Antigravity's run view). start: the first byte the log still keeps.
+   */
+  peekLines(sid: string, id: string, from: number, max: number): { r: BgRecord; text: string; skipped: number; from: number; to: number; start: number } | undefined {
+    const r = this.find(sid, id);
+    if (!r) return undefined;
+    const log = this.logOf(id);
+    return { r, ...log.readLines(from, max, !bgLive(r.status)), start: log.start };
+  }
   /** What it printed since the agent last read (its end, READ_CHARS); moves the cursor. */
   read(sid: string, id: string): { r: BgRecord; text: string; skipped: number } | undefined {
     const r = this.find(sid, id);
