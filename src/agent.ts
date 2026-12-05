@@ -35,23 +35,20 @@ import type { EntryViewContext } from "./features/entry-views.ts";
 import { toolGuardTable } from "./features/tool-guards.ts"; // beforeTool's guard table (Stage 3.4u)
 import type { CommandSources } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
-import { SessionActivity, type RowStatus } from "./activity.ts";
+import { SessionActivity } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
-import { MessageGone } from "./durable-wait.ts"; // (Stage 6.1m, D343) a deleted session's held messages: their followers told
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
-import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
-import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
+import { blockedInPlanMode, blockedReadOnly, PLANNING, READ_ONLY, registerReadOnlyCheck } from "./plan.ts";
+import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, ProgressDoc, progressRow, shownList, type ProgressRow, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
 import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, mcpExtensionName, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
-import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEndField, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
-import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduleKind, schedulesField, ScheduleLate, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
-import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.0l)
-import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
-import { clearSchedules, endScheduleTasks, sendWakes, wakeScheduleTasks } from "./schedules.ts"; // a paused task woken by the change, a deleted session's tasks (Stage 6.1g, D341)
+import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEntryText, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState } from "./goals.ts";
+import { createScheduleTask, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, scheduleKind, ScheduleLate, type ScheduleItem, type SendOutcome } from "./schedules.ts";
+import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
+import { endScheduleTasks } from "./schedules.ts"; // a paused task woken by the change, a deleted session's tasks (Stage 6.1g, D341)
 import { createPip, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
 import { blockedWrite } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type StallNews } from "./subagents.ts";
-import { hiddenLink } from "./links.ts";
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
 import { createTeams, TEAM_TOOL, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
@@ -60,7 +57,6 @@ import { createPrComment, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL } from "./pr-com
 import { createPrWatch, PR_WATCH_EXTENSION, PR_WATCH_TOOL, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
 import { createQueueHold } from "./queue-hold.ts";
-import { HeldDoc } from "./held.ts";
 import { readCodingTools } from "./read-images.ts"; // read's images resized and converted (Stage 4.9q, D261)
 import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
@@ -75,7 +71,7 @@ import { applyNextChoice, compactionRunning, keepFrom } from "./context-ops.ts";
 import { TIME_GAP_EXTENSION } from "./time-gap.ts"; // the time-gap note (Stage 6.0t, D337)
 export { branchSession, forkedFromInfo, forkPoint, ForkRefused, forkSession, forkTitle, isForkAncestor, resendFork, resendPoint, RESENDS_KEEP, resendText } from "./fork.ts"; // fork and resend (Stage 5.7s6, review R8 S9)
 export type { BranchOptions, ResendCommand, ResendPoint } from "./fork.ts";
-import { checkSendable, context, forkedField, getSession, InputRejected, linkField, normalizeTitle, ownOf, projectOf, readModelChoice, redactions, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField, type OwnModel, type SessionWorktree } from "./session-base.ts"; // a session's base (Stage 5.7s5, review R8 S9)
+import { context, getSession, InputRejected, normalizeTitle, ownOf, projectOf, readModelChoice, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, type OwnModel, type SessionWorktree } from "./session-base.ts"; // a session's base (Stage 5.7s5, review R8 S9)
 export { checkSendable, context, forkedField, getSession, InputRejected, isLegacySession, linkField, normalizeTitle, projectOf, SessionGone, SessionMeta, TITLE_MAX, TitleInvalid, withSessionLock, worktreeField } from "./session-base.ts";
 export type { ForkedFrom, OwnModel, SessionWorktree } from "./session-base.ts";
 import { BRANCH_ENTRY_KIND, HISTORY_PAGE, isUserEntry, REVERT_ENTRY_KIND, runFailureWhy, summarize, textOf, userItem, WORKTREE_ENTRY_KIND, type McpCardLookup } from "./transcript.ts"; // the transcript's view (Stage 5.7s2-5.7s4, review R8 S9)
@@ -84,6 +80,11 @@ export type { McpCardLookup, SummarizeOptions } from "./transcript.ts";
 import { MAX_QUEUED, mcpPersonNoted, type NextChoice, onPersonMessage, queuedEdit, QueueFull, sendMessage, SendRefused, sendWaiting, sessionOccupied, type WhenBusy } from "./session-send.ts"; // a session's sends: send gates, the queue, continue (Stage 9.0c, D440)
 export { ContinueRefused, InterruptNotSent, MAX_QUEUED, QueueChanging, QueueFull, SendRefused, continueSession, editQueued, imageInput, notePersonMessage, onPersonMessage, queuedEdit, registerSendGate, sendHeld, sendMessage, sendRefusal, sendWaiting, sessionOccupied, sessionWorking, withdrawQueued } from "./session-send.ts";
 export type { ChooseNext, EditedQueued, MessageAttachments, NextChoice, SendOptions, WhenBusy } from "./session-send.ts";
+import { scanned } from "./progress.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
+export { scannedProgress, sessionProgress } from "./progress.ts";
+export { addSchedule, cancelSchedule, pauseSchedule, sessionSchedules, updateSchedule } from "./schedules.ts";
+import { onSessionDeleted, sessionProject } from "./session-meta.ts"; // a session's row, the session list, its meta, delete (Stage 9.0d, D440)
+export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, submittedRequest } from "./session-meta.ts";
 
 /**
  * An SSH remote project's prompt side (AgentOptions.projectRemote; src/ssh/remote.ts prompt): its host, the ssh_host
@@ -1514,188 +1515,6 @@ export function onModelChanged(hook: (conversationId: string) => Promise<void> |
 async function noteModelChanged(conversationId: string): Promise<void> {
   await Promise.allSettled([...modelHooks].map((hook) => Promise.resolve().then(() => hook(String(conversationId)))));
 }
-/**
- * Session-deleted hooks (Stage 3.1c): run by deleteSessionLocked once the tombstone is committed (new requests already
- * 404), before the session is aborted, so work of its own (a "!" command) ends before the server removes its worktree
- * folder. Every delete path goes through deleteSessionLocked (the session route, a project's delete, a new session
- * whose worktree failed). A hook's failure is ignored. Returns the unregister function.
- * `after` (Stage 3.2h): run by deleteSession once the session's lock is released (the session already aborted), before
- * it returns: for work that takes OTHER sessions' locks (a parent's delete deletes its subagents), which must never be
- * taken while this one's is held (a lock-order cycle with a caller holding several, src/features/branches.ts). A caller
- * of deleteSessionLocked itself runs none of them (a session made moments ago, whose worktree failed, has no such work).
- */
-const deleteHooks = new Set<(conversationId: string) => Promise<void>>();
-const afterDeleteHooks = new Set<(conversationId: string) => Promise<void>>();
-export function onSessionDeleted(hook: (conversationId: string) => Promise<void>, opts: { after?: boolean } = {}): () => void {
-  const set = opts.after ? afterDeleteHooks : deleteHooks;
-  set.add(hook);
-  return () => { set.delete(hook); };
-}
-
-// One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
-// after the title was stored is masked too, so nothing leaves the server unmasked.
-// `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
-// `status` adds busy / endedAt (Stage 2.5c, Agent.activity): only while it works, once a run ended in this process.
-type ProjectOfFn = (m: any) => string;
-// `status` also adds the row's tags while the switch is on (Stage 3.8h, Agent.rowTags: it reads the meta).
-type StatusFn = (id: string, m?: any) => RowStatus & { tags?: string[] };
-/** (Stage 5.2d, D274) A list row's plan progress: the numbers SessionMeta.progress holds (written with the lists). */
-const progressField = (m: any): { progress?: ProgressRow } => {
-  const p = m?.progress, n = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
-  return p && n(p.done) && n(p.total) && p.total > 0 && p.done <= p.total ? { progress: { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}) } } : {};
-};
-const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...linkField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...progressField(m), ...status?.(id, m) });
-const statusOf = (agent?: Partial<Pick<Agent, "activity" | "rowTags">>): StatusFn | undefined => {
-  const a = agent?.activity, tg = agent?.rowTags;
-  return a || tg ? (id, m) => ({ ...a?.field(id), ...tg?.(m) }) : undefined;
-};
-/** The session's list row (as GET /api/sessions shows it). */
-export async function sessionRow(agent: Agent, conv: any) {
-  return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context), statusOf(agent));
-}
-// The list holds the 200 most recent matching sessions. Conversations are scanned newest first in pages of 200 until
-// 200 rows match, the scan ends, or 5000 conversations were looked at: archived and deleted sessions (and subagent
-// conversations) no longer take the active list's slots, and the cap bounds the cost (one snapshot per conversation;
-// measured with a warm cache at Stage 5.3h: 5000 in about 5-11 ms, ?archived=1 of a 6000-conversation home — 0.6-1 s
-// before Stage 5.3e, when every snapshot made the compaction settings again; qa.sh checks /api/sessions stays under
-// 0.5 s). A per-project list
-// (?project=, the sidebar's Projects view when the global list stopped short) scans without the cap: otherwise a project
-// whose sessions are older than the cap would look empty. `more` (Stage 5.0b): the list stopped short (200 rows, or the
-// cap) — the page must not take it for every session (it counted rows before: 300 sessions with 5 subagents each gave
-// 166 rows at the old cap of 1000, so the older sessions' drafts were pruned and their projects never loaded).
-const LIST_MAX = 200, SCAN_MAX = 5000;
-/** `all`: also subagents (meta.parent, Stage 3.2h; links.ts hiddenLink: every link but a team member's), which the list
- * leaves out by default (their parent shows them). {rows, more}: see above (GET /api/sessions). */
-export async function listSessionPage(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean; scanMax?: number } = {}): Promise<{ rows: ReturnType<typeof rowOf>[]; more: boolean }> {
-  const out: ReturnType<typeof rowOf>[] = [];
-  let cursor: any, scanned = 0, more = false;
-  const status = statusOf(agent);
-  const cap = opts.projectId !== undefined ? Infinity : opts.scanMax ?? SCAN_MAX; // (scanMax: tests)
-  scan: for (;;) {
-    if (out.length >= LIST_MAX || scanned >= cap) { more = true; break; }
-    const c0 = cursor;
-    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
-    for (const c of page.items as any[]) {
-      if (scanned >= cap || out.length >= LIST_MAX) { more = true; break scan; }
-      scanned++;
-      if (c.owner) continue; // subagent conversations are not top-level sessions
-      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
-      // not created through piayn (getSession 404s these), deleted, or in the other list
-      if (!meta?.createdAt || meta.deletedAt || !!meta.archivedAt !== !!opts.archived) continue;
-      if (hiddenLink(meta.parent) && !opts.all) continue;
-      if (meta.pip) continue; // PiP's own conversation (Stage 3.3h): never a row, also not with `all`
-      if (opts.projectId !== undefined && agent.projectOf(meta) !== opts.projectId) continue;
-      out.push(rowOf(agent.projectOf, String(c.id), meta, status));
-    }
-    if (!page.next) break;
-    cursor = page.next;
-  }
-  return { rows: out.sort((a, b) => b.updatedAt - a.updatedAt || Number(b.id) - Number(a.id)), more };
-}
-/** listSessionPage's rows alone (PiP's sessions tool, Priority, tests). */
-export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean } = {}) {
-  return (await listSessionPage(agent, opts)).rows;
-}
-
-/**
- * Sessions per project for the settings tab and remove: {active, archived} of every non-deleted session, keyed by
- * project id. One scan of every conversation, with no cap: deletes are tombstones, so a capped scan would leave every
- * remove refused forever once a home had more conversations than the cap (the scan is one snapshot per conversation;
- * remove is rare). `complete` stays in the shape (always true) for the countsComplete field.
- */
-export async function countByProject(agent: Agent): Promise<{ counts: Map<string, { active: number; archived: number }>; complete: boolean }> {
-  const counts = new Map<string, { active: number; archived: number }>();
-  let cursor: any;
-  for (;;) {
-    const c0 = cursor;
-    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
-    for (const c of page.items as any[]) {
-      if (c.owner) continue;
-      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
-      if (!meta?.createdAt || meta.deletedAt) continue;
-      const k = agent.projectOf(meta);
-      const n = counts.get(k) ?? { active: 0, archived: 0 };
-      if (meta.archivedAt) n.archived++; else n.active++;
-      counts.set(k, n);
-    }
-    if (!page.next) return { counts, complete: true };
-    cursor = page.next;
-  }
-}
-
-/**
- * Every non-deleted session of a project, active and archived (project delete: the ids, and whether each is archived
- * for the expected-counts check). One scan with no cap, like countByProject: a capped scan would leave older sessions
- * behind.
- */
-export async function projectSessions(agent: Agent, projectId: string): Promise<{ id: string; archived: boolean }[]> {
-  const ids: { id: string; archived: boolean }[] = [];
-  let cursor: any;
-  for (;;) {
-    const c0 = cursor;
-    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
-    for (const c of page.items as any[]) {
-      if (c.owner) continue;
-      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
-      if (meta?.createdAt && !meta.deletedAt && agent.projectOf(meta) === projectId) ids.push({ id: String(c.id), archived: !!meta.archivedAt });
-    }
-    if (!page.next) return ids;
-    cursor = page.next;
-  }
-}
-
-/**
- * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. A
- * plain path (tests of a bare agent) stores no projectId: the shape of a session of the old default project. It starts
- * with the default it follows (defaultFor: --model > the project's default > the global one); every send picks again.
- * `o.worktreePending` (Stage 6.8j, D365): its worktree is about to be made (meta.worktreePending, in the same commit);
- * `o.worktreeClaim` (Stage 6.9a, D368): that make's claim (meta.worktreeClaim, src/worktrees.ts claimPath).
- */
-export async function createSession(agent: Agent, project: string | { id: string; path: string }, o: { worktreePending?: boolean; worktreeClaim?: string } = {}) {
-  const p = typeof project === "string" ? { id: "", path: project } : project;
-  const d = agent.defaultFor(p.id || undefined);
-  const model = d.model ?? agent.model;
-  // the project's MCP extension (Stage 3.7f) selected from the start, whether it has tools now or later
-  const mcp = agent.mcpSelection(p.id || undefined);
-  if (mcp.length) agent.mcp?.installed(p.id);
-  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: (d.thinkingLevel ?? agent.defaultThinking(model)) as any, cwd: p.path, ...(mcp.length ? { extensions: { add: mcp } } : {}) } }, context);
-  const now = Date.now();
-  const own = p.id ? { projectId: p.id } : {};
-  await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now, ...own, ...(o.worktreePending ? { worktreePending: now } : {}), ...(o.worktreeClaim ? { worktreeClaim: o.worktreeClaim } : {}) }); }, context);
-  return conv;
-}
-/**
- * (Stage 6.8j, D365) The sessions whose worktree was being made (meta.worktreePending), not deleted, among the newest
- * `cap` conversations: at a server's start, the ones its previous run stopped making (it held their lock, so nothing
- * ran in them). Made just before the run stopped, they are among the newest: every conversation made after one was
- * made in that run's last minutes (a worktree takes at most a few).
- * (Stage 6.9a, D368) Also the sessions, deleted or not, whose make's claim is still set (meta.worktreeClaim: what it
- * left not dropped yet): `pending` for the first kind, `claim`, the project and the conversation (a deleted one's too).
- */
-export async function pendingWorktreeSessions(agent: Agent, cap = 500): Promise<{ conv: any; id: string; pending: boolean; claim?: string; projectId: string }[]> {
-  const out: { conv: any; id: string; pending: boolean; claim?: string; projectId: string }[] = [];
-  let cursor: any, scanned = 0;
-  for (;;) {
-    const c0 = cursor;
-    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
-    for (const c of page.items as any[]) {
-      if (scanned++ >= cap) return out;
-      if (c.owner) continue;
-      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
-      const pending = !!(meta?.createdAt && !meta.deletedAt && meta.worktreePending);
-      const claim = meta?.createdAt && typeof meta.worktreeClaim === "string" ? meta.worktreeClaim : undefined;
-      if (!pending && !claim) continue;
-      const conv = await agent.harness.conversation(c.id, context).catch(() => undefined);
-      if (conv) out.push({ conv, id: String(c.id), pending, ...(claim ? { claim } : {}), projectId: agent.projectOf(meta) });
-    }
-    if (!page.next) return out;
-    cursor = page.next;
-  }
-}
-/** The session's project id (agent.projectOf: "" when it belongs to none). */
-export async function sessionProject(agent: Agent, conv: any): Promise<string> {
-  return agent.projectOf(await agent.harness.snapshot(SessionMeta, conv.id, context));
-}
 
 // The read tool cuts a line longer than its byte limit (50KB) mid-line: a base64url run ending at that cut may be the
 // start of a token whose rest was cut off (no hash can recognize a prefix), so the run's last (up to) 42 characters are
@@ -1868,337 +1687,6 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
   });
   await noteModelChanged(String(conv.id));
   return sessionModelInfo(agent, conv, checks);
-}
-
-// Meta change of one live session under its lock; SessionGone if it was deleted meanwhile. Returns the row after it.
-// The meta document is not part of the conversation view (pi-durable mounts only its own documents, view.js), so
-// these changes fire no SSE update: the UI updates its own list, other tabs on their next list refresh.
-async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn = (m) => projectOf(m), status?: StatusFn, locked = false) {
-  const run = () => conv.commit(async (tx: any) => {
-    const m = await tx.doc(SessionMeta, conv.id);
-    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    change(m);
-    return rowOf(of, String(conv.id), m, status); // plain values read from the draft after the change
-  }, context);
-  // `locked`: the caller holds the session lock already (it is not reentrant)
-  return locked ? run() : withSessionLock(String(conv.id), run);
-}
-
-/**
- * Rename: the title is checked first (TitleInvalid, before any write), stored display-masked (mask, then cut, as in
- * summarize: a cut must never split a secret so that it no longer matches) and marked user-set. updatedAt is not
- * touched: renaming must not reorder the list.
- */
-export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity" | "rowTags">>) {
-  const t = normalizeTitle(raw);
-  return changeMeta(conv, (m) => { m.title = maskClip(t, TITLE_MAX); m.titleSet = true; }, agent?.projectOf, statusOf(agent));
-}
-
-/**
- * Set the session's tags (Stage 3.8h, D151): `tags` already normalized (src/session-tags.ts normalizeTags); [] removes
- * them. Replaces the whole list in one commit under the session's lock; updatedAt is not touched (the list keeps its
- * order). PiP's own conversation has none (TagsRefused). Returns the row after it.
- */
-export async function setSessionTags(conv: any, tags: readonly string[], agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity" | "rowTags">>) {
-  return changeMeta(conv, (m) => {
-    if (m.pip) throw new TagsRefused("PiP's conversation has no tags");
-    if (tags.length) m.tags = [...tags]; else delete m.tags;
-  }, agent?.projectOf, statusOf(agent));
-}
-/**
- * Design mode opened in the session (Stage 4.0a, D189: meta.design, see SessionMeta): set once, kept; PiP's own
- * conversation never gets it. Answers whether the session has it now. updatedAt is not touched.
- */
-export async function markDesignOpened(conv: any): Promise<boolean> {
-  let on = false;
-  await changeMeta(conv, (m) => { if (!m.pip && m.design !== true) m.design = true; on = m.design === true; });
-  return on;
-}
-/** setSessionTags on a session that cannot have tags (PiP's): 409 tags_not_here. */
-export class TagsRefused extends Error { readonly code = "tags_not_here"; }
-
-/**
- * The id of the submission admitted with `requestId` in this session, or undefined (an approval sent again with the
- * same requestId after the first one went through: POST /plan answers as it did then).
- */
-export async function submittedRequest(conv: any, requestId: string): Promise<string | undefined> {
-  const sub = await conv.commit((tx: any) => tx.submissionByRequest(conv.id, requestId), context); // reads only (as sendMessage's check)
-  return sub ? String(sub.id) : undefined;
-}
-
-/** The session's plan mode for the browser (/state, the SSE state): {plan: {on, at}} while on, nothing while off. */
-export async function sessionPlan(agent: Pick<Agent, "harness">, conv: any): Promise<{ plan?: PlanState }> {
-  return planField((await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) as any)?.plan);
-}
-
-/** (Stage 5.2d) The checklists found in sessions that never stored one, by session: its newest entry then, and the list. */
-const scanned = new Map<string, { newest: number; list?: StepList }>();
-const SCANNED_KEEP = 200;
-/**
- * The checklist of the newest agent message among a session's PROGRESS_SCAN newest entries, for a session whose
- * ProgressDoc was never written (one from before Stage 5.2d): read only, never stored; kept while its newest entry is
- * the same.
- */
-export async function scannedProgress(conv: any): Promise<StepList | undefined> {
-  const id = String(conv.id);
-  let page: any = await conv.entries({}, 50, undefined, context).catch(() => undefined);
-  const newest = Number(page?.items?.[0]?.id ?? 0);
-  const was = scanned.get(id);
-  if (was && was.newest === newest) return was.list;
-  let list: StepList | undefined, seen = 0;
-  outer: while (page) {
-    for (const e of page.items ?? []) {
-      if (++seen > PROGRESS_SCAN) break outer;
-      if (e?.kind !== "pi.assistant") continue;
-      const found = parseChecklist(messageText(e.model?.[0]?.content));
-      if (found) { list = { ...found, at: Number(e.model?.[0]?.timestamp) || 0, entry: Number(e.id) }; break outer; }
-    }
-    if (!page.next) break;
-    page = await conv.entries({}, 50, page.next, context).catch(() => undefined);
-  }
-  scanned.delete(id);
-  scanned.set(id, { newest, ...(list ? { list } : {}) });
-  while (scanned.size > SCANNED_KEEP) scanned.delete(scanned.keys().next().value!);
-  return list;
-}
-/** (Stage 5.2d, D274) The session state's `progress` (src/features/progress.ts): the tool's list or the answer's. */
-export async function sessionProgress(agent: Pick<Agent, "harness">, conv: any): Promise<{ progress?: ProgressState }> {
-  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
-  if (!meta?.createdAt || meta.deletedAt || meta.pip) return {};
-  const doc: any = await agent.harness.snapshot(ProgressDoc, conv.id, context).catch(() => undefined);
-  if (doc) return progressState(shownList(doc));
-  if (meta.forkedFrom) return {}; // (a fork's own answers count from its first one: not its source's)
-  const list = await scannedProgress(conv).catch(() => undefined);
-  return list ? progressState({ ...list, source: "answer" }) : {};
-}
-
-/**
- * Turn plan mode on or off (Stage 2.5f, plan.ts). {changed, row, plan}: changed false when it already was so (nothing
- * written; `at` stays when it went on). Turning it on stamps `at`: an answer after it is the plan to approve (the UI's
- * planProposed). `at`: put back an earlier state's time instead (an approval whose send failed restores the plan mode
- * it turned off, so the answer before it is still the plan to approve). Under the session lock like every meta change.
- */
-export async function setPlanMode(conv: any, on: boolean, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>, at?: number): Promise<{ changed: boolean; row: any; plan?: PlanState }> {
-  let changed = false, plan: { plan?: PlanState } = {};
-  const row = await changeMeta(conv, (m) => {
-    if ((m.plan?.on === true) !== on) {
-      changed = true;
-      if (on) m.plan = { on: true, at: at ?? Date.now() }; else delete m.plan;
-    }
-    plan = planField(m.plan);
-  }, agent?.projectOf, statusOf(agent));
-  return { changed, row, ...plan };
-}
-
-/**
- * The session's goal for the browser (/state, the SSE state): {goal: {command (display-masked), tries, max, at,
- * checking?}} or nothing, and (Stage 5.6h, D292) {goalEnd: {event, at, tries, max}} while how the last one ended is kept.
- */
-export async function sessionGoal(agent: Pick<Agent, "harness">, conv: any): Promise<{ goal?: GoalView; goalEnd?: GoalEnd }> {
-  const m: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
-  return { ...goalField(m?.goal, maskAll), ...goalEndField(m?.goalEnd) };
-}
-/** The session's scheduled messages for the browser (/state, the SSE state): {schedules: [...]} (soonest first) or nothing. */
-export async function sessionSchedules(agent: Pick<Agent, "harness">, conv: any): Promise<{ schedules?: ScheduleView[] }> {
-  return schedulesField(await agent.harness.snapshot(ScheduleDoc, conv.id, context).catch(() => undefined));
-}
-/**
- * Set up a scheduled message (Stage 2.5k; `req` checked by schedules.ts scheduleRequest): its task is created in the
- * same commit. The text is stored execution-masked, as a sent message is. Refused: InputRejected (not fully scannable),
- * ScheduleRefused too_many_schedules (409, MAX_SCHEDULES), SessionGone. Under the session lock (a delete runs before or
- * after it).
- */
-export async function addSchedule(agent: Pick<Agent, "scheduleTask" | "now">, conv: any, req: ScheduleRequest): Promise<ScheduleView> {
-  checkSendable(req.text);
-  return withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
-    const m = await tx.doc(SessionMeta, conv.id);
-    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    const doc = await tx.doc(ScheduleDoc, conv.id);
-    if (Object.keys(doc.items).length >= MAX_SCHEDULES) throw new ScheduleRefused(`a session can have ${MAX_SCHEDULES} scheduled messages at most`, "too_many_schedules", 409, { max: MAX_SCHEDULES });
-    const id = String(Number(doc.nextId) || 1);
-    const taskId = await tx.createTask(agent.scheduleTask, { scheduleId: id }, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id });
-    // (Stage 6.0p, D335) compactBefore: a repeat's only (a one-time message has no run before it)
-    const item: ScheduleItem = { id, text: maskExec(req.text), next: req.next, ...(req.every ? { every: req.every } : {}), zone: req.zone, createdAt: agent.now(), runs: 0, taskId: Number(taskId), ...(req.every && req.compactBefore === true ? { compactBefore: true as const } : {}) };
-    doc.nextId = Number(id) + 1;
-    doc.items[id] = item;
-    return schedulesField({ items: { [id]: item } }).schedules![0];
-  }, context));
-}
-/**
- * Cancel a scheduled message: it is removed and its task aborted. false when the session has no such schedule.
- * (Stage 5.0l, D268; after pi-pocket (MIT) 3ba2feaa) Read and removed in one commit, so an edit that hands it to a new
- * task in between cannot leave that task behind: the task aborted is the one it had when it was removed (and any task,
- * finding it gone, sends nothing more). (Stage 6.1g, D341) A paused one's task is woken in that commit
- * (wakeScheduleTasks: it sleeps with no time). `keepOld`: tests only, a crash between the commit and the abort.
- */
-export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, id: string, opts: { keepOld?: boolean } = {}): Promise<boolean> {
-  const taskId: number | undefined = await conv.commit(async (tx: any) => {
-    const doc = await tx.doc(ScheduleDoc, conv.id);
-    const item = ownItem(doc.items, id);
-    if (item === undefined) return undefined;
-    await wakeScheduleTasks(tx, [item.taskId], "cancelled");
-    delete doc.items[id];
-    return Number(item.taskId);
-  }, context);
-  if (taskId === undefined) return false;
-  if (!opts.keepOld) await agent.harness.abortTask(taskId as any, context).catch(() => undefined);
-  return true;
-}
-/** A schedule as the browser sees it, from a commit's item (a deep copy: the draft is gone after the commit). */
-const scheduleView = (item: ScheduleItem): ScheduleView => schedulesField({ items: { [item.id]: JSON.parse(JSON.stringify(item)) } }).schedules![0];
-/**
- * (Stage 5.0l, D268; after pi-pocket (MIT) 297bfa2a, 38e83028) Edit a scheduled message in place (`edit` checked by
- * schedules.ts scheduleEdit): its text (execution-masked, as stored), and/or its time (in `edit.zone`, default its own;
- * the zone changes only with the time). runs, skipped and a pause stay; revision counts the edit. One commit hands it to
- * a new task (schedules.ts handOff), the old task is aborted after it (`keepOld`: tests only, a crash between the two).
- * Refused: ScheduleRefused no_such_schedule (404; 409 for a one-time message sent just now), schedule_changed (409: the
- * edit was made from another revision), a time's 400, InputRejected, SessionGone. Under the session lock.
- */
-export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, edit: ScheduleEdit, opts: { keepOld?: boolean } = {}): Promise<ScheduleView> {
-  if (edit.text !== undefined) checkSendable(edit.text);
-  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
-    const m = await tx.doc(SessionMeta, conv.id);
-    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
-    if (item === undefined) throw noSuchSchedule();
-    if (edit.revision !== undefined && edit.revision !== (Number(item.revision) || 0)) throw new ScheduleRefused("this scheduled message was changed meanwhile", "schedule_changed", 409, { revision: Number(item.revision) || 0 });
-    const now = agent.now();
-    const zone = edit.zone ?? item.zone;
-    const time = edit.time ? editTime(edit.time, now, zone) : undefined;
-    const old = await handOff(tx, conv.id, item, agent.scheduleTask, now);
-    item.revision = (Number(item.revision) || 0) + 1;
-    if (edit.text !== undefined) item.text = maskExec(edit.text);
-    if (time) {
-      item.next = time.next;
-      if (time.every) item.every = time.every; else delete item.every;
-      item.zone = zone;
-    }
-    // (Stage 6.0p, D335) compactBefore: kept for a repeat only
-    if (edit.compactBefore !== undefined) { if (edit.compactBefore) item.compactBefore = true; else delete item.compactBefore; }
-    if (item.every === undefined) delete item.compactBefore;
-    return { old, view: scheduleView(item) };
-  }, context));
-  if (!opts.keepOld) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
-  return r.view;
-}
-/**
- * (Stage 5.0l, D268; after pi-pocket (MIT) 2cca5517, 7546264c) Pause a scheduled message, or resume it. Paused, it sends
- * nothing and keeps its place (paused = when). Resumed, a repeat goes on from its next run still to come; a one-time
- * one whose time passed while paused goes out now. A change hands it to a new task (as an edit), so a sending under
- * way when it was paused is the last. `changed`: whether this call changed it (decided in the commit). Refused as
- * updateSchedule (no_such_schedule, SessionGone). Under the session lock. `keepOld`: tests only (as updateSchedule's).
- */
-export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, paused: boolean, opts: { keepOld?: boolean } = {}): Promise<{ schedule: ScheduleView; changed: boolean }> {
-  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
-    const m = await tx.doc(SessionMeta, conv.id);
-    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
-    if (item === undefined) throw noSuchSchedule();
-    if ((item.paused !== undefined) === paused) return { old: undefined as number | undefined, view: scheduleView(item) };
-    const now = agent.now();
-    const old = await handOff(tx, conv.id, item, agent.scheduleTask, now);
-    if (paused) item.paused = now;
-    else {
-      delete item.paused;
-      if (item.every !== undefined && item.next <= now) item.next = nextRepeat(item.every, now, item.zone);
-    }
-    return { old, view: scheduleView(item) };
-  }, context));
-  if (r.old !== undefined && !opts.keepOld) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
-  return { schedule: r.view, changed: r.old !== undefined };
-}
-/** A goal set / dropped note (display-only: the goal section tells the model). */
-async function goalNote(conv: any, event: GoalEvent, g: GoalState): Promise<void> {
-  await conv.submit({ type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event, command: maskExec(g.command), tries: g.tries, max: g.max, at: Date.now() } } }, context);
-}
-/**
- * Set the session's goal (Stage 2.5j; `command` checked by goals.ts goalCommand): replaces any goal, its checks start at
- * 0. The check runs after the agent's next final answer (not now). A transcript note says so. Under the session lock.
- * The display-masked command sent back unchanged keeps the stored one; an edit keeping [REDACTED] parts: goal_masked.
- * `replaced` (Stage 5.6h, for the server only: never sent out): the stored command of the goal it replaced.
- */
-export async function setGoal(conv: any, command: string, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>): Promise<{ row: any; goal?: GoalView; replaced?: string }> {
-  const g: GoalState = { command, tries: 0, max: MAX_CHECKS, at: Date.now() };
-  let replaced = "";
-  const row = await changeMeta(conv, (m) => {
-    // The editor gets the command display-masked (sessionGoal), as the instructions: that text sent back unchanged keeps
-    // the stored command; an edit that keeps a display-masked part (more [REDACTED] than stored) is refused
-    // (goal_masked): the literal would run in place of the real value.
-    const before = typeof m.goal?.command === "string" ? m.goal.command : "";
-    const shown = maskAll(before);
-    if (before && command === shown) g.command = before;
-    else if (shown !== before && redactions(command) > redactions(before)) throw new GoalRefused("the command keeps hidden ([REDACTED]) parts", "goal_masked", 400);
-    replaced = before;
-    m.goal = g;
-    delete m.goalEnd; // (Stage 5.6h: a new goal, no old end shown)
-  }, agent?.projectOf, statusOf(agent));
-  await goalNote(conv, "set", g).catch(() => {});
-  return { row, ...goalField(g, maskAll), ...(replaced ? { replaced } : {}) };
-}
-/**
- * Drop the session's goal and how the last one ended (Stage 5.6h): {changed} false when it had neither; {dropped}: it
- * had a goal, which a transcript note says was dropped. Under the session lock (`locked`: the caller holds it, Stage
- * 3.8b: an Interrupt's Stop inside sendMessage). `only` (Stage 5.6h, a plan approval's send that failed): only the goal
- * set at that time (its `at`), else nothing.
- */
-export async function clearGoal(conv: any, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>, locked = false, only?: number): Promise<{ changed: boolean; dropped: boolean; row: any }> {
-  let old: GoalState | undefined, end = false;
-  const row = await changeMeta(conv, (m) => {
-    if (only !== undefined && m.goal?.at !== only) return;
-    old = m.goal ? { ...m.goal } : undefined;
-    end = !!m.goalEnd;
-    delete m.goal;
-    delete m.goalEnd;
-  }, agent?.projectOf, statusOf(agent), locked);
-  if (old?.command) await goalNote(conv, "dropped", old).catch(() => {});
-  return { changed: !!old?.command || end, dropped: !!old?.command, row };
-}
-
-/**
- * Archive / unarchive: only organizes the list (updatedAt untouched). A running session is NOT stopped: it keeps going
- * and stays visible via #id.
- */
-export async function archiveSession(conv: any, archived: boolean, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>) {
-  return changeMeta(conv, (m) => { if (archived) m.archivedAt = Date.now(); else delete m.archivedAt; }, agent?.projectOf, statusOf(agent));
-}
-
-/**
- * Delete. pi-durable 1.3.0 has no hard delete for a conversation or its entries (Tx in types.d.ts has no removal for
- * them; the sqlite storage only INSERTs conversations and entries, storage.js), and removing rows with SQL would break
- * invariants it relies on (id order, fork ancestry, task ownership). So delete is a tombstone: deletedAt in the meta,
- * and the transcript stays in data/piayn.sqlite. retireDoc(SessionMeta) is not used: the conversation would still be
- * listed, and the next tx.doc() would silently recreate an empty meta.
- * Flag first, then abort, both under the lock: new requests 404 at once and no concurrent send can slip in; abort
- * withdraws steered/queued inputs and resolves once idle. Should abort throw, the session is already hidden and a run
- * still going ends harmlessly in a session nobody can open. The title stays (a possible future "restore").
- */
-export async function deleteSession(conv: any): Promise<void> {
-  await withSessionLock(String(conv.id), () => deleteSessionLocked(conv));
-  // (outside the lock: onSessionDeleted's `after` hooks take other sessions' locks)
-  for (const hook of afterDeleteHooks) await hook(String(conv.id)).catch(() => {});
-}
-/** deleteSession's work, for a caller that already holds the session's lock (a new session whose worktree failed). */
-export async function deleteSessionLocked(conv: any): Promise<void> {
-  await conv.commit(async (tx: any) => {
-    const m = await tx.doc(SessionMeta, conv.id);
-    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    m.deletedAt = Date.now();
-    delete m.archivedAt;
-    // its schedules end (Stage 2.5k): (Stage 6.1g, D341) a paused one's task is woken here (it sleeps with no time), the
-    // others are aborted by openAgent's delete hook (schedules.ts endScheduleTasks), or after a crash at their next look.
-    // Their tasks are read now, their signals started below with the held messages' (a signal is a table write: every
-    // read of this commit first, then all its deliveries at once)
-    const wakes = await clearSchedules(tx, conv.id);
-    // what a Stop held goes with it (Stage 5.0d): a reporter following one hears it withdrawn (Stage 6.1m, D343: one
-    // following by notify is told it is gone, before this commit's first table write)
-    const held = await tx.doc(HeldDoc, conv.id);
-    await Promise.all([sendWakes(tx, wakes, "deleted"), ...held.items.filter((it: any) => it.notify).map((it: any) => tx.signal(it.notify.taskId, MessageGone, it.notify.key, { why: "gone" }))]);
-    if (held.items.length) held.items = [];
-  }, context);
-  for (const hook of deleteHooks) await hook(String(conv.id)).catch(() => {});
-  // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
-  // old default project): those are the user's files in the project (the agent may have used them elsewhere); GUIDE.md says so.
-  await conv.abort(context);
 }
 
 /** The session's worktree (meta.worktree), if it has one. */

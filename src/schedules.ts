@@ -70,6 +70,8 @@ import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { HeldDoc } from "./held.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
 import { terminal as finished } from "./durable-wait.ts";
+import { checkSendable, context, SessionGone, SessionMeta, withSessionLock } from "./session-base.ts"; // a session's schedules (Stage 9.0d, D440: moved from src/agent.ts)
+import type { Agent } from "./agent.ts"; // a session's schedules (Stage 9.0d, D440: moved from src/agent.ts)
 
 /** How a scheduled message starts, so the agent (and the transcript) know it was set up earlier. */
 export const SCHEDULED_PREFIX = "[scheduled] ";
@@ -611,3 +613,113 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
   });
 }
 export type ScheduleTask = ReturnType<typeof createScheduleTask>;
+
+/** The session's scheduled messages for the browser (/state, the SSE state): {schedules: [...]} (soonest first) or nothing. */
+export async function sessionSchedules(agent: Pick<Agent, "harness">, conv: any): Promise<{ schedules?: ScheduleView[] }> {
+  return schedulesField(await agent.harness.snapshot(ScheduleDoc, conv.id, context).catch(() => undefined));
+}
+/**
+ * Set up a scheduled message (Stage 2.5k; `req` checked by schedules.ts scheduleRequest): its task is created in the
+ * same commit. The text is stored execution-masked, as a sent message is. Refused: InputRejected (not fully scannable),
+ * ScheduleRefused too_many_schedules (409, MAX_SCHEDULES), SessionGone. Under the session lock (a delete runs before or
+ * after it).
+ */
+export async function addSchedule(agent: Pick<Agent, "scheduleTask" | "now">, conv: any, req: ScheduleRequest): Promise<ScheduleView> {
+  checkSendable(req.text);
+  return withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const doc = await tx.doc(ScheduleDoc, conv.id);
+    if (Object.keys(doc.items).length >= MAX_SCHEDULES) throw new ScheduleRefused(`a session can have ${MAX_SCHEDULES} scheduled messages at most`, "too_many_schedules", 409, { max: MAX_SCHEDULES });
+    const id = String(Number(doc.nextId) || 1);
+    const taskId = await tx.createTask(agent.scheduleTask, { scheduleId: id }, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id });
+    // (Stage 6.0p, D335) compactBefore: a repeat's only (a one-time message has no run before it)
+    const item: ScheduleItem = { id, text: maskExec(req.text), next: req.next, ...(req.every ? { every: req.every } : {}), zone: req.zone, createdAt: agent.now(), runs: 0, taskId: Number(taskId), ...(req.every && req.compactBefore === true ? { compactBefore: true as const } : {}) };
+    doc.nextId = Number(id) + 1;
+    doc.items[id] = item;
+    return schedulesField({ items: { [id]: item } }).schedules![0];
+  }, context));
+}
+/**
+ * Cancel a scheduled message: it is removed and its task aborted. false when the session has no such schedule.
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 3ba2feaa) Read and removed in one commit, so an edit that hands it to a new
+ * task in between cannot leave that task behind: the task aborted is the one it had when it was removed (and any task,
+ * finding it gone, sends nothing more). (Stage 6.1g, D341) A paused one's task is woken in that commit
+ * (wakeScheduleTasks: it sleeps with no time). `keepOld`: tests only, a crash between the commit and the abort.
+ */
+export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, id: string, opts: { keepOld?: boolean } = {}): Promise<boolean> {
+  const taskId: number | undefined = await conv.commit(async (tx: any) => {
+    const doc = await tx.doc(ScheduleDoc, conv.id);
+    const item = ownItem(doc.items, id);
+    if (item === undefined) return undefined;
+    await wakeScheduleTasks(tx, [item.taskId], "cancelled");
+    delete doc.items[id];
+    return Number(item.taskId);
+  }, context);
+  if (taskId === undefined) return false;
+  if (!opts.keepOld) await agent.harness.abortTask(taskId as any, context).catch(() => undefined);
+  return true;
+}
+/** A schedule as the browser sees it, from a commit's item (a deep copy: the draft is gone after the commit). */
+const scheduleView = (item: ScheduleItem): ScheduleView => schedulesField({ items: { [item.id]: JSON.parse(JSON.stringify(item)) } }).schedules![0];
+/**
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 297bfa2a, 38e83028) Edit a scheduled message in place (`edit` checked by
+ * schedules.ts scheduleEdit): its text (execution-masked, as stored), and/or its time (in `edit.zone`, default its own;
+ * the zone changes only with the time). runs, skipped and a pause stay; revision counts the edit. One commit hands it to
+ * a new task (schedules.ts handOff), the old task is aborted after it (`keepOld`: tests only, a crash between the two).
+ * Refused: ScheduleRefused no_such_schedule (404; 409 for a one-time message sent just now), schedule_changed (409: the
+ * edit was made from another revision), a time's 400, InputRejected, SessionGone. Under the session lock.
+ */
+export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, edit: ScheduleEdit, opts: { keepOld?: boolean } = {}): Promise<ScheduleView> {
+  if (edit.text !== undefined) checkSendable(edit.text);
+  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
+    if (item === undefined) throw noSuchSchedule();
+    if (edit.revision !== undefined && edit.revision !== (Number(item.revision) || 0)) throw new ScheduleRefused("this scheduled message was changed meanwhile", "schedule_changed", 409, { revision: Number(item.revision) || 0 });
+    const now = agent.now();
+    const zone = edit.zone ?? item.zone;
+    const time = edit.time ? editTime(edit.time, now, zone) : undefined;
+    const old = await handOff(tx, conv.id, item, agent.scheduleTask, now);
+    item.revision = (Number(item.revision) || 0) + 1;
+    if (edit.text !== undefined) item.text = maskExec(edit.text);
+    if (time) {
+      item.next = time.next;
+      if (time.every) item.every = time.every; else delete item.every;
+      item.zone = zone;
+    }
+    // (Stage 6.0p, D335) compactBefore: kept for a repeat only
+    if (edit.compactBefore !== undefined) { if (edit.compactBefore) item.compactBefore = true; else delete item.compactBefore; }
+    if (item.every === undefined) delete item.compactBefore;
+    return { old, view: scheduleView(item) };
+  }, context));
+  if (!opts.keepOld) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
+  return r.view;
+}
+/**
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 2cca5517, 7546264c) Pause a scheduled message, or resume it. Paused, it sends
+ * nothing and keeps its place (paused = when). Resumed, a repeat goes on from its next run still to come; a one-time
+ * one whose time passed while paused goes out now. A change hands it to a new task (as an edit), so a sending under
+ * way when it was paused is the last. `changed`: whether this call changed it (decided in the commit). Refused as
+ * updateSchedule (no_such_schedule, SessionGone). Under the session lock. `keepOld`: tests only (as updateSchedule's).
+ */
+export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, paused: boolean, opts: { keepOld?: boolean } = {}): Promise<{ schedule: ScheduleView; changed: boolean }> {
+  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
+    if (item === undefined) throw noSuchSchedule();
+    if ((item.paused !== undefined) === paused) return { old: undefined as number | undefined, view: scheduleView(item) };
+    const now = agent.now();
+    const old = await handOff(tx, conv.id, item, agent.scheduleTask, now);
+    if (paused) item.paused = now;
+    else {
+      delete item.paused;
+      if (item.every !== undefined && item.next <= now) item.next = nextRepeat(item.every, now, item.zone);
+    }
+    return { old, view: scheduleView(item) };
+  }, context));
+  if (r.old !== undefined && !opts.keepOld) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
+  return { schedule: r.view, changed: r.old !== undefined };
+}

@@ -34,6 +34,8 @@ import { registerExtension } from "./features/extensions.ts";
 import { maskClip } from "./mask.ts";
 import { registerReadOnlyCheck } from "./plan.ts";
 import { Type } from "./schema.ts";
+import { context, SessionMeta } from "./session-base.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
+import type { Agent } from "./agent.ts"; // a session's progress (Stage 9.0d, D440: moved from src/agent.ts)
 
 /** How much of a message is read: its first characters and lines. */
 export const PARSE_CHARS = 64 * 1024;
@@ -258,4 +260,45 @@ export function progressCall(details: any): ProgressCall | undefined {
   if (!p || !n(p.done) || !n(p.total) || !(p.total > 0) || p.done > p.total) return undefined;
   const now = typeof p.now === "string" && p.now ? stepText(p.now, NOW_SHOWN) : "";
   return { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}), ...(now ? { now, ...(p.nowBlocked === true ? { nowBlocked: true as const } : {}) } : {}) };
+}
+
+/** (Stage 5.2d) The checklists found in sessions that never stored one, by session: its newest entry then, and the list. */
+export const scanned = new Map<string, { newest: number; list?: StepList }>();
+const SCANNED_KEEP = 200;
+/**
+ * The checklist of the newest agent message among a session's PROGRESS_SCAN newest entries, for a session whose
+ * ProgressDoc was never written (one from before Stage 5.2d): read only, never stored; kept while its newest entry is
+ * the same.
+ */
+export async function scannedProgress(conv: any): Promise<StepList | undefined> {
+  const id = String(conv.id);
+  let page: any = await conv.entries({}, 50, undefined, context).catch(() => undefined);
+  const newest = Number(page?.items?.[0]?.id ?? 0);
+  const was = scanned.get(id);
+  if (was && was.newest === newest) return was.list;
+  let list: StepList | undefined, seen = 0;
+  outer: while (page) {
+    for (const e of page.items ?? []) {
+      if (++seen > PROGRESS_SCAN) break outer;
+      if (e?.kind !== "pi.assistant") continue;
+      const found = parseChecklist(messageText(e.model?.[0]?.content));
+      if (found) { list = { ...found, at: Number(e.model?.[0]?.timestamp) || 0, entry: Number(e.id) }; break outer; }
+    }
+    if (!page.next) break;
+    page = await conv.entries({}, 50, page.next, context).catch(() => undefined);
+  }
+  scanned.delete(id);
+  scanned.set(id, { newest, ...(list ? { list } : {}) });
+  while (scanned.size > SCANNED_KEEP) scanned.delete(scanned.keys().next().value!);
+  return list;
+}
+/** (Stage 5.2d, D274) The session state's `progress` (src/features/progress.ts): the tool's list or the answer's. */
+export async function sessionProgress(agent: Pick<Agent, "harness">, conv: any): Promise<{ progress?: ProgressState }> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  if (!meta?.createdAt || meta.deletedAt || meta.pip) return {};
+  const doc: any = await agent.harness.snapshot(ProgressDoc, conv.id, context).catch(() => undefined);
+  if (doc) return progressState(shownList(doc));
+  if (meta.forkedFrom) return {}; // (a fork's own answers count from its first one: not its source's)
+  const list = await scannedProgress(conv).catch(() => undefined);
+  return list ? progressState({ ...list, source: "answer" }) : {};
 }

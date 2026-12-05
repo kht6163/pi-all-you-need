@@ -133,6 +133,11 @@ const MOVED_FROM_AGENT: [string, string[], string[]][] = [
   ["session-send.ts", ["continueSession", "ContinueRefused", "editQueued", "imageInput", "InterruptNotSent", "MAX_QUEUED", "notePersonMessage", "onPersonMessage",
     "QueueChanging", "queuedEdit", "QueueFull", "registerSendGate", "sendHeld", "sendMessage", "SendRefused", "sendRefusal", "sendWaiting", "sessionOccupied",
     "sessionWorking", "withdrawQueued"], ["mcpPersonNoted"]], // 9.0c (D440): sends, send gates, the queue, continue
+  ["session-meta.ts", ["archiveSession", "clearGoal", "countByProject", "createSession", "deleteSession", "deleteSessionLocked", "listSessionPage", "listSessions",
+    "markDesignOpened", "onSessionDeleted", "pendingWorktreeSessions", "projectSessions", "renameSession", "sessionGoal", "sessionPlan", "sessionProject",
+    "sessionRow", "setGoal", "setPlanMode", "setSessionTags", "submittedRequest", "TagsRefused"], []], // 9.0d (D440): a session's row, the list, its meta, delete
+  ["schedules.ts", ["addSchedule", "cancelSchedule", "pauseSchedule", "sessionSchedules", "updateSchedule"], []], // 9.0d: next to ScheduleDoc
+  ["progress.ts", ["scannedProgress", "sessionProgress"], ["scanned"]], // 9.0d: next to ProgressDoc
 ];
 /** What moved out of src/server.ts, as MOVED_FROM_AGENT. */
 const MOVED_FROM_SERVER: [string, string[], string[]][] = [
