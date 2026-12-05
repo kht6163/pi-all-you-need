@@ -6,7 +6,7 @@
 //   -> the page (web/core/page-start.ts: pageApp, one copy of the page modules' state)
 //   -> every feature (virtual:features, web/features/*/index.ts by name; their top level registers: parts, entries,
 //      hooks, SSE handlers, overlays, commands, ports, exposed names)
-//   -> drawParts (one commit: every place's parts) -> window.PiaynBridge ({ provided }: the exposed names) and
+//   -> drawParts (one commit: every place's parts) -> the highlighting grammars' import starts (web/core/highlight.ts) -> window.PiaynBridge ({ provided }: the exposed names) and
 //      window.__piayn (web/core/test-window.ts)
 //   -> the boot run (web/core/boot-run.ts): only once everything registered (the SSE hub takes a stream's handlers
 //      when it opens, Stage 8.5c).
@@ -18,7 +18,9 @@ import "virtual:features";
 import { installTestWindow } from "./test-window.ts";
 import { bootRun } from "./boot-run.ts";
 import { drawParts } from "./app-root.tsx";
+import { loadHighlight } from "./highlight.ts";
 
 drawParts();
+void loadHighlight(); // (Stage 9.1h, D442) the highlighting grammars: code is drawn plain until they are here
 installTestWindow();
 void bootRun((globalThis as any).__piaynPage);

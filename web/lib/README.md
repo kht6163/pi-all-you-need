@@ -19,7 +19,9 @@ what only panes use): the first screen's in `core-tools` (tool cards, groups), `
 `REQUEST_ERRORS`, `registerErrors`), `core-models` (model rows, settings routes), `core-composer` (mentions, `COMMANDS`,
 plan / goal / schedule, drafts, pastes), `core-ui` (find, `layerStack`, hook registries, shortcuts); what only panes and
 lazy chunks use in `core-pane.ts` and `core-pane-providers.ts` (`tests/web-build.test.ts` D432 fails when one is in the
-first chunk: a chunk takes a module whole). Import a helper from the module that has it; no module
+first chunk: a chunk takes a module whole). (Stage 9.1h, D442) `core-highlight-langs.ts` (the grammars: language tables
+and the lexer) is a lazy chunk too: `web/core/highlight.ts` imports it right after the first draw; until then
+`core-highlight.ts` draws code plain and marks it (`data-hl-wait`), and the grammars' arrival paints it in place. Import a helper from the module that has it; no module
 re-exports another's. Each core-*.ts has an install like a feature's (below). The registries' own entries
 (`registerCommand` for plan / until / schedule, `registerErrors`) stay at the top level of their registry's module
 (`core-composer`, `core-errors`), so they fill in the order they did.

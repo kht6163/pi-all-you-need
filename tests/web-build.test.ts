@@ -605,6 +605,16 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     const panes = readdirSync(join(ROOT, "web", "lib")).filter((n) => /^core-pane(-[\w-]+)?\.ts$/.test(n));
     expect(panes.length).toBeGreaterThan(1);
     for (const n of panes) expect([n, inFirst(join(ROOT, "web/lib", n))]).toEqual([n, false]);
+    // (Stage 9.1h, D442) the highlighting grammars (core-highlight-langs.ts: the language tables and the lexer) are
+    // out of the first chunk: the page draws code plain and paints it when they come (web/core/highlight.ts). What the
+    // build put in the first chunk holds none of a grammar's keywords; a later chunk does
+    const texts = await Promise.all(built.outputs.map(async (a: any) => [a.path.slice(a.path.lastIndexOf("/") + 1), await a.text()] as [string, string]));
+    const firstNames = new Set([...first].map((o) => o.slice(o.lastIndexOf("/") + 1)));
+    const grammar = "precedencegroup"; // (swift's keywords, core-highlight-langs.ts)
+    expect(texts.filter(([n]) => firstNames.has(n)).length).toBe(first.size);
+    expect(texts.filter(([n, s]) => firstNames.has(n) && s.includes(grammar)).map(([n]) => n)).toEqual([]);
+    expect(texts.some(([n, s]) => !firstNames.has(n) && s.includes(grammar))).toBe(true);
+    expect([inFirst(join(ROOT, "web/lib/core-highlight.ts")), inFirst(join(ROOT, "web/lib/core-highlight-langs.ts"))]).toEqual([true, false]);
     expect(inFirst(join(ROOT, "web/lib/core-ui.ts"))).toBe(true);
   });
 });

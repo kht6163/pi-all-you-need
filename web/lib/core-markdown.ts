@@ -2,7 +2,7 @@
 // holds the lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts its names on
 // PiaynLib (web/lib/index.ts, tests only).
 import { api, t } from "./core";
-import { hlLang, diffDom, highlight, appendSegs } from "./core-highlight";
+import { hlLang, diffDom, highlight, appendSegs, hlPending, hlWait } from "./core-highlight";
 import { looksLikePath, markPath } from "./core-paths";
 import { parseUnifiedDiff } from "./core-tools";
 // ---- markdown ------------------------------------------------------------------------------------------------------
@@ -377,6 +377,8 @@ export function codeBlock(doc: any, lang: any, code: any, streaming: any) {
     const pre = doc.createElement("pre"); const c = doc.createElement("code");
     const segs = highlight(lang, code);
     if (segs) appendSegs(doc, c, segs); else c.textContent = code;
+    // (Stage 9.1h) the grammars not here yet: plain now, painted in place when they come (the same <code>)
+    if (!segs && hlPending(lang)) hlWait(c, lang, () => { const s = highlight(lang, code); if (s) { c.textContent = ""; appendSegs(doc, c, s); } });
     pre.appendChild(c);
     wrap.appendChild(head); wrap.appendChild(pre);
   }

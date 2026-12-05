@@ -22,6 +22,7 @@ import { install as branch } from "./branch";
 import { install as contextPanel } from "./context-panel";
 import { install as coreComposer } from "./core-composer";
 import { install as coreErrors } from "./core-errors";
+import { install as coreHighlightLangs } from "./core-highlight-langs";
 import { install as coreHighlight } from "./core-highlight";
 import { install as coreMarkdown } from "./core-markdown";
 import { install as coreModels } from "./core-models";
@@ -101,6 +102,7 @@ const FEATURES: ((root: any) => void)[] = [
   contextPanel,
   coreComposer,
   coreErrors,
+  coreHighlightLangs,
   coreHighlight,
   coreMarkdown,
   coreModels,

@@ -180,9 +180,10 @@ describe("Stage 8.1d: the page and the features (Stage 8.9i, D438: web/core/brid
     // (Stage 8.9e: the run is web/core/boot-run.ts bootRun, run with a stand-in page: tests/web-boot.test.ts)
     const boot = readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");
     expect(boot).not.toContain("PiaynBridge.ready");
-    // the page first, the features, then the parts, window.__piayn (and window.PiaynBridge) and the boot
+    // the page first, the features, then the parts, the highlighting grammars' import (Stage 9.1h, D442),
+    // window.__piayn (and window.PiaynBridge) and the boot
     const at = (s: string) => boot.indexOf(s);
-    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\ninstallTestWindow();\nvoid bootRun(")]).toEqual([true, true]);
+    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\nvoid loadHighlight();"), at("drawParts();\nvoid loadHighlight();") < at("\ninstallTestWindow();\nvoid bootRun(")]).toEqual([true, true, true]);
     // (Stage 8.8i, D429: applyMe is web/core/page/me.ts's; its write to the bundle's me store once made, run:
     // tests/web-page-me.test.ts "applyMe: …" - Stage 8.9c)
     expect(mentions(pageFiles(), "bridgeTab")).toBe(false);

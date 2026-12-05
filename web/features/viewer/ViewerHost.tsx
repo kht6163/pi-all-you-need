@@ -7,8 +7,9 @@ import { useHostModal } from "../../core/host-modal.ts";
 import { useStore } from "../../core/store.ts";
 import { closeViewer, viewer } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withHighlight } from "../../core/highlight.ts";
 
-const Panel = lazy(() => chunk(import("./ViewerPanel.tsx")));
+const Panel = lazy(() => chunk(import("./ViewerPanel.tsx")).then(withHighlight)); // (Stage 9.1h) drawn once the grammars are here
 
 export function ViewerHost({ host }: { host: HTMLElement }) {
   const open = useStore(viewer, (s) => s.open);

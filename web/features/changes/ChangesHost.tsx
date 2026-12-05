@@ -9,9 +9,10 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { backToChangeList, changes, closeChanges, openChanges } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withHighlight } from "../../core/highlight.ts";
 import { iconHref } from "../../core/icons.ts";
 
-const Panel = lazy(() => chunk(import("./ChangesPanel.tsx")));
+const Panel = lazy(() => chunk(import("./ChangesPanel.tsx")).then(withHighlight)); // (Stage 9.1h) drawn once the grammars are here
 
 export function ChangesHost({ host }: { host: HTMLElement }) {
   const open = useStore(changes, (s) => s.open);
