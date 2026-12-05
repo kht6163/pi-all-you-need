@@ -24,7 +24,7 @@ import { SshStdioTransport } from "../src/mcp/ssh-stdio.ts";
 import { MCP_REMOTE_STDIO_OS, type LaunchSpec, type McpServer } from "../src/mcp/types.ts";
 import { winBatchFile, winProgramName } from "../src/search-path.ts";
 import { pathOf } from "../src/ssh/remote-run.ts";
-import type { McpSpawnInput } from "../src/ssh/helper-client.ts";
+import type { McpSpawnInput } from "../src/ssh/helper-mcp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();

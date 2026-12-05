@@ -26,9 +26,11 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFile
 import { join } from "node:path";
 import { encodeFrame, jsonFrame, syncLine } from "../src/ssh/frames.ts";
 import {
-  buildRemoteHelper, ensureHelper, helperCommand, HelperError, mcpCall, mcpPin, mcpPrep, mcpResolve, mcpSpawn, mcpSpawnParams, mcpStart, mcpWhich, newNonce,
-  plainIp, reapRemote, type HelperBundle, type HelperHost, type HelperOpen, type McpEnd, type McpProc,
+  buildRemoteHelper, ensureHelper, helperCommand, HelperError, newNonce, reapRemote, type HelperBundle, type HelperHost, type HelperOpen,
 } from "../src/ssh/helper-client.ts";
+import {
+  mcpCall, mcpPin, mcpPrep, mcpResolve, mcpSpawn, mcpSpawnParams, mcpStart, mcpWhich, plainIp, type McpEnd, type McpProc,
+} from "../src/ssh/helper-mcp.ts";
 import { checkMcpSpawn, mcpPinFiles, runMcp, winWhichFile } from "../src/ssh/remote-mcp.ts";
 import { hostFlavor } from "../src/ssh/remote-fs.ts";
 import type { WinJobOpen } from "../src/ssh/remote-winjob.ts";

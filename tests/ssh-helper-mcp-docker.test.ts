@@ -26,9 +26,8 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { containerName } from "../src/docker-names.ts";
 import { jsonFrame, syncLine } from "../src/ssh/frames.ts";
-import {
-  buildRemoteHelper, ensureHelper, HelperError, mcpCall, mcpContainers, mcpPrep, mcpSpawnParams, mcpStart, newNonce, type HelperBundle, type HelperHost, type McpProc,
-} from "../src/ssh/helper-client.ts";
+import { buildRemoteHelper, ensureHelper, HelperError, newNonce, type HelperBundle, type HelperHost } from "../src/ssh/helper-client.ts";
+import { mcpCall, mcpContainers, mcpPrep, mcpSpawnParams, mcpStart, type McpProc } from "../src/ssh/helper-mcp.ts";
 import { checkMcpSpawn, McpOpError, mcpOp, mcpPinFiles, mcpScope, runMcp } from "../src/ssh/remote-mcp.ts";
 import { LINUX, type OsAdapter } from "../src/ssh/remote-os.ts";
 import type { RunIo } from "../src/ssh/remote-run.ts";

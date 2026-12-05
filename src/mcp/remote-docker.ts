@@ -18,7 +18,7 @@
  * Nothing here imports the SSH side (types only).
  */
 import type { McpHost } from "../ssh/remote.ts";
-import type { McpPinned, McpProc } from "../ssh/helper-client.ts";
+import type { McpPinned, McpProc } from "../ssh/helper-mcp.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskClip } from "../mask.ts";
 import { dockerTrouble } from "../docker-names.ts";

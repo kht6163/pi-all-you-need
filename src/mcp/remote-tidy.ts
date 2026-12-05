@@ -28,7 +28,7 @@
  * Nothing here imports the SSH side (types only).
  */
 import { errLine } from "../mask.ts";
-import type { McpContainersParams, McpTidyParams, McpTidyResult } from "../ssh/helper-client.ts";
+import type { McpContainersParams, McpTidyParams, McpTidyResult } from "../ssh/helper-mcp.ts";
 import type { McpServer } from "./types.ts";
 
 /** (Stage 7.7e) A docker CLI's pin on the host (what the helper checks before it runs it). */

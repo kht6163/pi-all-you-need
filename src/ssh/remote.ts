@@ -33,11 +33,14 @@ import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-fi
 import type { CommandSet } from "../prompts.ts";
 import { reasonError, SshError } from "./errors.ts";
 import {
-  authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, mcpContainers, mcpPin, mcpPrep, mcpResolve,
-  mcpStart, mcpTidy, mcpWhich, newNonce, parseFamily, parseProbe, platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool,
-  remoteHelperBundle, runKind, runParams, runRemote, runStream, windowsShellArgv, type HelperBundle, type HelperHost, type McpContainersParams,
-  type McpContainersResult, type McpPinned, type McpPrep, type McpProc, type McpSpawnInput, type McpSpawnOptions, type McpTidyParams, type McpTidyResult,
+  authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily, parseProbe,
+  platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote, runStream,
+  windowsShellArgv, type HelperBundle, type HelperHost,
 } from "./helper-client.ts";
+import {
+  mcpContainers, mcpPin, mcpPrep, mcpResolve, mcpStart, mcpTidy, mcpWhich, type McpContainersParams, type McpContainersResult, type McpPinned, type McpPrep,
+  type McpProc, type McpSpawnInput, type McpSpawnOptions, type McpTidyParams, type McpTidyResult,
+} from "./helper-mcp.ts";
 import type { SshHosts } from "./hosts.ts";
 import { mcpReach } from "./reach-client.ts";
 import { mcpRelay, type LocalRelay } from "./relay-client.ts";
@@ -80,7 +83,7 @@ export type RemoteBackend = ProjectBackend & { kind: "ssh"; remote: { hostId: st
  * (Stage 7.6c, D394) A host's MCP side (the helper's mcp mode): what the SSH-host MCP transports use — the stdio one
  * (7.6d) all of it, the HTTP one (7.6e) resolve. Every call first makes the host ready (interactive: a person waits, a
  * login question goes to the UI); a host that cannot be reached throws its SshError (ssh_<reason>, ssh_busy, ssh_off,
- * no_such_host), a helper's refusal a HelperError with its code (src/ssh/helper-client.ts mcpSpawn / mcpCall).
+ * no_such_host), a helper's refusal a HelperError with its code (src/ssh/helper-mcp.ts mcpSpawn / mcpCall).
  */
 export type McpHost = {
   /** what the host's probe found: its login environment (the server's environment is built on it), platform, home */

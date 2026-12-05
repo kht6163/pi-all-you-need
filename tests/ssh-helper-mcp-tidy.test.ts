@@ -14,7 +14,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync, wri
 import { join } from "node:path";
 import { createRemoteTidy, tidyParams } from "../src/mcp/remote-tidy.ts";
 import type { McpServer } from "../src/mcp/types.ts";
-import { mcpSpawnParams, type McpTidyResult } from "../src/ssh/helper-client.ts";
+import { mcpSpawnParams, type McpTidyResult } from "../src/ssh/helper-mcp.ts";
 import { checkMcpSpawn, McpOpError, mcpOp, mcpTidy, removeTree } from "../src/ssh/remote-mcp.ts";
 import { LINUX } from "../src/ssh/remote-os.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";

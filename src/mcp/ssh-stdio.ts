@@ -33,7 +33,7 @@
  */
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { containsKnownSecret, maskClip } from "../mask.ts";
-import type { McpEnd, McpProc } from "../ssh/helper-client.ts";
+import type { McpEnd, McpProc } from "../ssh/helper-mcp.ts";
 import type { McpHost } from "../ssh/remote.ts";
 import { launchTokens, McpRefused, refuse, type SecretRow } from "./config.ts";
 import { installFile, readInstall } from "./host.ts";
