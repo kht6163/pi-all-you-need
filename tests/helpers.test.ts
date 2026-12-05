@@ -926,6 +926,22 @@ describe("browser (Stage 3.0g)", () => {
     expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter,Enter,submit"]);
     expect(page.errors).toEqual([]);
   }, E2E_STEP_MS);
+  test.skipIf(!chrome)("page.eval (Stage 9.2d): a .then() promise that settles while a microtask ahead of the wait allocates is still its value (Runtime.evaluate's awaitPromise held it weakly: \"Promise was collected\", 10 of 10 here, teams 3.6a once); objects by value, a rejection and a throw name the expression", async () => {
+    const { page } = await shared();
+    // (the fulfilled promise is held by nothing between its settling and the inspector's reaction job; the queued
+    // microtask's allocation brings a major GC into that gap, as an app's work under load did)
+    const late = `new Promise((r) => setTimeout(r, 5)).then(() => { queueMicrotask(() => { let keep = []; for (let i = 0; i < 40; i++) { keep.push(new Array(250000).fill(i)); if (keep.length > 4) keep.shift(); } }); return 7; })`;
+    const got: unknown[] = [];
+    for (let i = 0; i < 10; i++) got.push(await page.eval(late).catch((e: Error) => e.message.slice(0, 60)));
+    expect(got).toEqual(Array(10).fill(7));
+    expect(await page.eval(`[1, { a: [2] }, "s", null]`)).toEqual([1, { a: [2] }, "s", null]);
+    expect(await page.eval(`Promise.resolve({ b: 1 })`)).toEqual({ b: 1 });
+    expect([await page.eval(`undefined`), await page.eval(`1 + 1`), await page.eval(`window.__e2eX = 3; __e2eX * 2`)]).toEqual([undefined, 2, 6]);
+    expect(await page.eval(`Promise.reject(new Error("boom"))`).catch((e: Error) => e.message)).toStartWith(`eval Promise.reject(new Error("boom")): Error: boom`);
+    expect(await page.eval(`(() => { throw new TypeError("t"); })()`).catch((e: Error) => e.message)).toStartWith(`eval (() => { throw new TypeError("t"); })(): TypeError: t`);
+    await page.until(`globalThis.__e2eHeld.size === 0`, "the held promises let go");
+    expect(page.errors).toEqual([]); // (the rejection handled: no "Uncaught (in promise)")
+  }, E2E_STEP_MS);
   test.skipIf(!chrome)("page.events (Stage 4.8b): a crashed renderer is recorded with its time, and a navigation brings the page back (what runStep's report and clean-up rely on)", async () => {
     const { page } = await shared();
     const before = page.events.length;

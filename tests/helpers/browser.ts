@@ -186,6 +186,35 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
   }
 }
 
+/** Whether `expr` parses as one expression (cached: page.until sends the same one over and over). */
+const parsesAsExpression = new Map<string, boolean>();
+
+/**
+ * (Stage 9.2d) `expr` with its promise, when it gives one, held by the page until the inspector has answered for it.
+ * Runtime.evaluate's awaitPromise in Chrome 143 (V8 14.3, src/inspector/injected-script.cc ProtocolPromiseHandler)
+ * holds the promise it waits for by a weak handle only, and its answer comes from its own reaction job: a promise that
+ * settles inside a microtask (a .then()'s, e.g. fetch(...).then((r) => r.status)) is held by nothing between its
+ * settling and that job, which waits behind the microtasks queued before it; a major GC in that gap answers
+ * "Runtime.evaluate: Promise was collected" for a promise that was fulfilled (teams 3.6a once, 614 ms into the step,
+ * load 6.6: postFromPage or its post, the step's only promises; forced: a microtask that allocates, queued in the
+ * .then before it returns, 29 of 30 evals; the only other way to that answer is an awaited promise that never settles
+ * and is unreachable). Held here in a page-wide set from the start, let go in a task after it settles (after the
+ * inspector's job in the same microtask checkpoint). Its handlers are added during the evaluation, as awaitPromise's
+ * are: a rejection is no "Uncaught (in promise)" (a remote object awaited by Runtime.awaitPromise a round trip later
+ * would be one). Statements (not one expression: `a = 1; b`) are sent as they are; none gives a promise.
+ */
+export function heldUntilAnswered(expr: string): string {
+  let one = parsesAsExpression.get(expr);
+  if (one === undefined) {
+    try { new Function(`return (${expr}\n);`); one = true; } catch { one = false; }
+    if (parsesAsExpression.size >= 5000) parsesAsExpression.clear();
+    parsesAsExpression.set(expr, one);
+  }
+  if (!one) return expr;
+  // (the expression is the argument: evaluated in the script's own scope, as before)
+  return `((v) => { if (v instanceof Promise) { const h = globalThis.__e2eHeld || (globalThis.__e2eHeld = new Set()); h.add(v); const done = () => { setTimeout(() => h.delete(v)); }; v.then(done, done); } return v; })((${expr}\n))`;
+}
+
 function connect(ws: WebSocket): Page {
   let id = 0;
   const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void; method: string }>();
@@ -216,10 +245,8 @@ function connect(ws: WebSocket): Page {
     ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   const evaluate = async (expr: string) => {
-    // (Stage 9.1c) a protocol error names the expression too (its async stack ends here: teams 3.6a once failed with
-    // only "Runtime.evaluate: Promise was collected" — V8's answer when the awaited promise was garbage-collected
-    // unsettled; a navigation gives "Inspected target navigated or closed" instead, a reload a rejected fetch)
-    const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }).catch((e: Error) => {
+    // (Stage 9.1c) a protocol error names the expression too (its async stack ends here)
+    const r = await send("Runtime.evaluate", { expression: heldUntilAnswered(expr), awaitPromise: true, returnByValue: true }).catch((e: Error) => {
       throw new Error(`${e.message} (eval ${expr.slice(0, 160)})`);
     });
     if (r.exceptionDetails) throw new Error(`eval ${expr.slice(0, 80)}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
