@@ -17,7 +17,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ABOUT_MAX, aboutContext, ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
+import { ABOUT_MAX, aboutContext, ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_PREAMBLE, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_HEAD } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, sseEvents, stateOf, stubTools, type Client } from "./helpers/http.ts";
@@ -76,6 +76,11 @@ async function busyRead(n: number | string = 3000, cl: Client = c, id = pip) {
 }
 
 describe("the pure parts", () => {
+  test("(9.5c, pi-pocket 7166ce37) the preamble: before its tools, one short sentence of what it does now; an answer it knows comes at once", () => {
+    const rules = PIP_PREAMBLE.split("\n").filter((l) => l.startsWith("- "));
+    expect(rules[1]).toBe("- Say first what you do: when a request needs your tools, start with one short sentence of what you will do now, then call the tools in the same turn. The owner must never wait in silence while you work. When you can answer at once from what you know, just answer. After the tools, say what actually happened.");
+    expect(rules[0]).toStartWith("- Be brief:");
+  });
   test("(4.3c) pipInstructions: none without a file; the text until the file changes; cut at a character; a directory logs once", () => {
     const dir = join(tmp, "instr"), file = join(dir, "pip.md"), logs: string[] = [];
     mkdirSync(dir, { recursive: true });
