@@ -73,7 +73,9 @@ export default [
         await page.until(`!${input("ep-meta:fake-large:p:input")}`, "Free hides the price");
         expect(await page.eval<string>(`${META("fake-large")}.querySelector(".ep-meta-line").textContent`)).toBe([await tr(page, "ep.meta.sumImages"), await tr(page, "ep.meta.sumThinking", { count: 5 }), "33K / 4K", await tr(page, "ep.meta.sumFree")].join(" · "));
         await page.eval(`${CARD}.querySelector(".ep-save").click()`);
-        await page.until(`!${CARD}.querySelector(".ep-form") && ${CARD}.querySelector(".ep-msg").textContent.includes(PiaynI18n.t("ep.meta.lowMaxTokens", { max: 4096, min: 8192 }))`, "saved, the answer limit warned");
+        // (Stage 9.3c) and Remove enabled: the save shows its message and closes the form, then loads the list again
+        // while still busy (the card's buttons disabled until that GET answers)
+        await page.until(`!${CARD}.querySelector(".ep-form") && ${CARD}.querySelector(".ep-msg").textContent.includes(PiaynI18n.t("ep.meta.lowMaxTokens", { max: 4096, min: 8192 })) && !${CARD}.querySelector('[data-ui-key="ep-remove:ep-e2e-fake"]').disabled`, "saved, the answer limit warned");
         const saved = await page.eval<any>(`fetch("/api/endpoints").then((r) => r.json()).then((j) => j.endpoints[0].models.find((m) => m.id === "fake-large"))`);
         expect(saved).toEqual({ id: "fake-large", contextWindow: 32768, maxTokens: 4096, images: true, thinking: ["off", "minimal", "low", "medium", "high"].map((l) => ({ level: l, value: l === "off" ? "" : l })), price: "free" });
         // Remove, confirmed

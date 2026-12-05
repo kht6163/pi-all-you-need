@@ -33,7 +33,9 @@ export default [
       expect((await notes()).find((n) => n.id === id).status).toBe("approved");
       // a proposed removal of that note: Reject under the call keeps it
       expect(await say({ action: "remove", id })).toBe(202);
-      await page.until(`${state(1)} === "waiting"`, "the removal waits");
+      // (Stage 9.3c) and its Reject enabled: card 0's "approved" can come from a stream-made reload before the Approve
+      // POST's answer, and the buttons of that note's calls stay disabled until then
+      await page.until(`${state(1)} === "waiting" && !!${card(1)}.querySelector('.mem-call [data-mem-call-act="reject"]') && !${card(1)}.querySelector('.mem-call [data-mem-call-act="reject"]').disabled`, "the removal waits");
       expect(await page.eval(`[...${card(1)}.querySelectorAll(".mem-call [data-mem-call-act]")].map((b) => b.dataset.memCallAct)`)).toEqual(["approve", "reject"]);
       await page.eval(`${card(1)}.querySelector('.mem-call [data-mem-call-act="reject"]').click()`);
       await page.until(`${state(1)} === "kept"`, "rejected: the note stays");

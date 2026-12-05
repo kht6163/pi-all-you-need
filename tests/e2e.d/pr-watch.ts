@@ -67,7 +67,9 @@ export default [
       await page.until(`document.getElementById("prw-chip").hidden && !!document.getElementById("prw-pr") && !document.getElementById("prw-msg").hidden`, "stopped; the field");
       // the field: "7" and Watch
       await page.eval(`(() => { ${setValue("#prw-pr", "7")}; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
-      await page.until(`${visible("prw-chip")} && !!document.querySelector("#prw-body .prw-link")`, "watching again");
+      // (Stage 9.3c) and Watch enabled again: the row and the pill can come over the stream before the POST's answer, and
+      // Watch stays disabled until then (a click on it does nothing)
+      await page.until(`${visible("prw-chip")} && !!document.querySelector("#prw-body .prw-link") && !document.querySelector('#prw-body [data-prw-act="start"]').disabled`, "watching again");
       // Stage 3.4k: another PR from the same field: two rows, the pill "PR #7 +1", the field empty again
       await page.eval(`(() => { ${setValue("#prw-pr", "8")}; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
       await page.until(`document.querySelectorAll("#prw-body .prw-row").length === 2 && document.getElementById("prw-chip").textContent.includes("PR #7 +1") && document.getElementById("prw-pr").value === ""`, "two watches");

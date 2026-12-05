@@ -218,11 +218,12 @@ export default [
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       // /pip <text> from the session's composer: the window opens and PiP gets the text
       await submit(page, "/pip hello command");
-      await page.until(`${pipOpen} && [...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello command")) && document.getElementById("text").value === ""`, "/pip opened the window and sent its text");
+      await page.until(`${pipOpen} && [...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello command")) && document.getElementById("text").value === "" && !__piayn.pipSending`, "/pip opened the window and sent its text");
       // an answer's long code block: its fold and copy buttons work in the window (not only in the main log)
       const fence = ["code:", "```js", ...Array.from({ length: 60 }, (_, i) => `line ${i}`), "```"].join("\n");
       await page.eval(`(() => { ${setValue("#pip-text", fence)}; document.getElementById("pip-form").requestSubmit(); })()`);
-      await page.until(`document.querySelector("#pip-log .pip-answer .codeblock[data-fold=closed] .cb-fold") && document.getElementById("pip-stop").hidden`, "a folded code block in PiP's answer");
+      // (Stage 9.3c) and PiP's send answered: PiP takes no other message while its POST is on its way (the Stop send below)
+      await page.until(`document.querySelector("#pip-log .pip-answer .codeblock[data-fold=closed] .cb-fold") && document.getElementById("pip-stop").hidden && !__piayn.pipSending`, "a folded code block in PiP's answer");
       await page.eval(`document.querySelector("#pip-log .codeblock .cb-fold").click()`);
       await page.until(`document.querySelector("#pip-log .codeblock").dataset.fold === "open"`, "unfolded by its button");
       await page.eval(`document.querySelector("#pip-log .codeblock .cb-copy").click()`);
@@ -773,7 +774,7 @@ export default [
       await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.querySelector("#pip-log .pip-welcome, #pip-log .pip-msg")`, "the window");
       // PiP answers once: its meter shows how full its context is (stub window 200k: a small percentage)
       await page.eval(`(() => { ${setValue("#pip-text", "hello meter")}; document.getElementById("pip-send").click(); })()`);
-      await page.until(`[...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello meter")) && !document.getElementById("pip-meter").hidden`, "PiP's answer and its meter");
+      await page.until(`[...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello meter")) && !document.getElementById("pip-meter").hidden && !__piayn.pipSending`, "PiP's answer and its meter");
       expect(await page.eval(`/^(<1|\\d+)%$/.test(document.querySelector("#pip-meter .pip-meter-pct").textContent)`)).toBe(true);
       const meterAt = await page.eval<number[]>(`(() => { const m = document.getElementById("pip-meter").getBoundingClientRect(), c = document.getElementById("pip-model").getBoundingClientRect(), p = document.getElementById("pip").getBoundingClientRect(), f = document.getElementById("pip-form").getBoundingClientRect(); return [m.left >= c.right, m.right <= p.right, m.top >= f.bottom, m.bottom <= p.bottom].map(Number); })()`);
       expect(meterAt).toEqual([1, 1, 1, 1]); // (the foot's right end, after the model chip)

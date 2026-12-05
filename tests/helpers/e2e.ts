@@ -74,8 +74,17 @@ export function setValueAt(el: string, value: string, o: SetValueOpts = {}): str
 }
 /** setValueAt for the first element matching the CSS selector `sel`. */
 export const setValue = (sel: string, value: string, o: SetValueOpts = {}) => setValueAt(`document.querySelector(${JSON.stringify(sel)})`, value, o);
-/** The composer: set the text, fire input, submit the form. */
-export const submit = (p: Page, v: string) => p.eval(`(() => { ${setValue("#text", v)}; document.getElementById("form").requestSubmit(); })()`);
+/**
+ * The composer: set the text, fire input, submit the form. (Stage 9.3c) Once the page's last send has its answer: while
+ * a POST /messages is on its way the composer takes no other message ("still sending", Stage 4.9r), and the run it
+ * started can show its answer over the stream before that POST's 202 reaches the page, so a step that waited for the
+ * answer alone could submit into the refusal (forced: those answers held 1.5 s in the page, 11 steps of 6 modules timed
+ * out). A step that means to submit while one is on its way uses requestSubmit itself (queue-modes).
+ */
+export async function submit(p: Page, v: string): Promise<void> {
+  await p.until(`!__piayn.sending`, "the composer free: its last send answered");
+  await p.eval(`(() => { ${setValue("#text", v)}; document.getElementById("form").requestSubmit(); })()`);
+}
 /** PiaynI18n.t in the page (the page's language). */
 export const tr = (p: Page, key: string, params?: object) => p.eval<string>(`PiaynI18n.t(${JSON.stringify(key)}${params ? `, ${JSON.stringify(params)}` : ""})`);
 /**
