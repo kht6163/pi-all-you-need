@@ -5,18 +5,44 @@ import { t } from "./core";
 // ---- file paths (Stage 2.4a; looksLikePath adapted from pi-pocket (MIT) web/ui.js) --------------------------------
 /** File types common enough that `name.ext` alone is surely a file, not code like `store.state`. */
 const FILE_TYPES = new Set("ts tsx js jsx mjs cjs json jsonc md mdx txt css scss html htm py rs go java kt rb php cs c h cc cpp hpp swift sh bash zsh fish yml yaml toml ini cfg conf env lock sql xml svg png jpg jpeg gif webp pdf vue svelte astro lua zig dart ex exs erl hs ml nix gradle csv log diff patch".split(" "));
+// (Stage 9.5b; pi-pocket #485 2e798c2c, a4df0357, c57b5884, cf1d1bc7) A name's characters: letters and digits of any
+// script (a Korean name; the owner's choice, wider than pi-pocket's \w), `_@.+-`, and brackets of a route
+// folder (`src/(group)/page.tsx`). A spaced name also takes `&` and `,`, and single spaces between its words.
+const CH = "\\p{L}\\p{M}\\p{N}_";
+const LINE = "(?::\\d+(?:-\\d+)?)?";
+const NAME = `[${CH}@.+()-]+`;
+const SPACED = `[${CH}@.+&(),-]+(?: [${CH}@.+&(),-]+)*`;
+/** [anchored at the top or here, a folder by its ending `/` after another, a file] for names without and with spaces. */
+const PATH_RES = [NAME, SPACED].map((name, spaced) => [
+  new RegExp(`^(?:\\.{1,2}|)\\/${name}(?:\\/${name})*(?:\\/|${LINE})$`, "u"),
+  new RegExp(`^${name}(?:\\/${name})+\\/$`, "u"),
+  new RegExp(`^((?:${name}\\/)*)(${spaced ? `[${CH}@+&(),-](?:[${CH}@.+&(),-]| (?! ))*` : `[${CH}@+-][${CH}@.+()-]*`}\\.([A-Za-z0-9]{1,10}))${LINE}$`, "u"),
+]);
 /**
- * Whether inline code names a file: `src/app.ts`, `./run.sh`, `/etc/hosts`, `app.ts:42`, `package.json`. A path with
- * folders needs an extension of some kind; a bare name needs a common one. Never a URL (no ":" but a trailing line
- * number), a command (no spaces), "~/..." (the project's HOME is a scratch folder the viewer cannot open) or "/".
+ * Whether inline code names a file: `src/app.ts`, `./run.sh`, `/etc/hosts`, `app.ts:42`, `package.json`, `docs/café.md`.
+ * A path with folders needs an extension of some kind or a folder's ending `/` (`reports/2026/`); a bare name needs a
+ * common extension. A name can hold single spaces (`Q2 review/Site visit.md`); then the path needs a `/`, so a phrase
+ * in code (`npm run build`) or a slash command (`/compact keep the plan`) stays code. In inline code (not `linked`, a
+ * link's target) a command with a path after it stays code too: no word is a flag (`node --check web/app.js`), the
+ * first name holds no space unless the path starts with `./` or `../` (`git diff src/app.ts`), the path ends with its
+ * file's extension or a folder's `/` and a name with an extension ends it (`./run.sh prod`, `/etc/hosts (read-only)`),
+ * and a spaced path at the top (`/`) needs two names. Never a URL (no ":" but a trailing line number), "~/..." (the
+ * viewer opens the project's files) or "/".
  */
-export function looksLikePath(text: any) {
+export function looksLikePath(text: any, linked = false) {
   const s = String(text ?? "");
   if (s.length > 300) return false;
-  if (/^(?:\.{1,2}|)\/[\w@.+-]+(?:\/[\w@.+-]+)*\/?(?::\d+(?:-\d+)?)?$/.test(s) && !/^\/+$/.test(s)) return true;
+  const spaced = s.includes(" ");
+  if (spaced && !linked) {
+    const first = /^\.{1,2}\//.test(s) ? "" : s.replace(/^\//, "").split("/")[0];
+    if (first.includes(" ") || /(?:^| )--?\w/.test(s) || /\.[A-Za-z][A-Za-z0-9]*[,;]? /.test(s) || !/(?:\/|\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)$/.test(s)) return false;
+  }
+  const [top, folder, file] = PATH_RES[spaced ? 1 : 0];
+  if (top.test(s) && (!spaced || !s.startsWith("/") || s.replace(/\/$/, "").split("/").length > 2)) return true;
   if (/^(?:Makefile|Dockerfile|LICENSE|README|\.gitignore|\.env(?:\.\w+)?)$/.test(s)) return true;
-  const m = /^((?:[\w@.+-]+\/)*)([\w@+-][\w@.+-]*\.([A-Za-z0-9]{1,10}))(?::\d+(?:-\d+)?)?$/.exec(s);
-  return m !== null && (m[1] !== "" || FILE_TYPES.has(m[3].toLowerCase()));
+  if (folder.test(s)) return true;
+  const m = file.exec(s);
+  return m !== null && (m[1] !== "" || (!spaced && FILE_TYPES.has(m[3].toLowerCase())));
 }
 /** A path node: data-path (what the viewer opens), a button for keys and screen readers. */
 export function markPath(node: any, path: any) {

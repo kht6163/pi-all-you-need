@@ -214,7 +214,7 @@ export function localImagePath(src: any) {
  */
 function localLinkPath(src: any) {
   const v = localImagePath(src);
-  return v && (/^(\/|\.\.?\/)/.test(v) || looksLikePath(v) || /^[^/]+(\/[^/]+)+\.[A-Za-z0-9]{1,10}$/.test(v)) ? v : undefined;
+  return v && (/^(\/|\.\.?\/)/.test(v) || looksLikePath(v, true) || /^[^/]+(\/[^/]+)+\.[A-Za-z0-9]{1,10}$/.test(v)) ? v : undefined;
 }
 let mdImageUrl: any; // renderMarkdown's opts.image while it renders (synchronous)
 /** One ![alt](src): <img data-path> (a click opens the viewer), a path chip if it cannot load, else a link / text. */

@@ -312,6 +312,8 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
     expect(withLocale("en", () => UI.toolSummary({ ...item, calls: [] })).chip).toBe("");
     expect(UI.scriptHead("x".repeat(200)).length).toBe(120);
     expect([UI.fmtDuration(350), UI.fmtDuration(1234), UI.fmtDuration(undefined), UI.fmtDuration(-1)]).toEqual(["350ms", "1.2s", "", ""]);
+    // (Stage 9.5b, pi-pocket f5713c98) past a minute as the working line counts: a 75-minute call is not "4500.0s"
+    expect([UI.fmtDuration(59_949), UI.fmtDuration(60_000), UI.fmtDuration(125_400), UI.fmtDuration(4_500_000), UI.fmtDuration(4_559_999)]).toEqual(["59.9s", "1m 00s", "2m 05s", "1h 15m", "1h 15m"]);
   });
 
   test("modelTags: a code tag for CLIProxyAPI's tool_mode; CODE_MODES", () => {

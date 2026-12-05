@@ -26,6 +26,40 @@ describe("file paths and the viewer (lib.js)", () => {
     for (const s of no) expect([s, UI.looksLikePath(s)]).toEqual([s, false]);
     expect(UI.looksLikePath(undefined)).toBe(false);
   });
+  test("looksLikePath (Stage 9.5b, pi-pocket #485): spaced and bracketed names, relative folders, any script's letters; sentences, URLs and command lines stay code", () => {
+    const yes = [
+      // spaces (a path with a /, ending in an extension or a folder's /)
+      "./Q2 review/Site visit.md", "./Q2 review/plan/", "reports/Q2 review/plan/", "/home/u/My Docs/a.md", "./a b/c.md", "reports/v1.0 review/plan.md", "docs/Q&A (draft), v2.md", "notes/a b.md:12",
+      // a relative folder; brackets of a route folder
+      "reports/2026/", "src/(group)/page.tsx", "app/(auth)/login/page.tsx",
+      // Korean and other scripts' letters and digits
+      "docs/회의록.md", "회의록.md", "notes/메모 1.md", "문서/한글 폴더/", "./자료/보고서.pdf", "/home/u/문서/a.md", "docs/café.md", "src/日本語/ファイル.ts:3", "docs/２０２６/a.md",
+    ];
+    const no = [
+      // sentences, in any script
+      "see the notes", "this is a test.", "파일을 확인하세요.", "한글 문장입니다", "참고: docs/a.md", "see docs/a.md now", "파일.txt를", "입력/출력", "예/아니오.", "버전 2.0", "3.14", "and/or",
+      // URLs
+      "https://x.com/a b.md", "http://a/문서.md", "file:///etc/a b.md", "mailto:a@b.md",
+      // command lines (pi-pocket a4df0357, c57b5884)
+      "npm run build", "/compact keep the plan", "node --check web/app.js", "git diff src/app.ts", "/model openai/gpt-5", "./scripts/run.sh prod", "/usr/bin/env node", "src/a.ts and src/b.ts", "/etc/hosts (read-only)", "cat docs/회의록.md", "rm -rf 자료/",
+      // home stays out (the viewer opens the project's files); a lone name with spaces; code with brackets
+      "~/Site visit.md", "~/문서.md", "Site visit.md", "한글 이름.md", "foo()", "fn(src/a.ts)", "(src/a.ts)", "a.ts,b.ts", "src/", "자료/",
+    ];
+    for (const s of yes) expect([s, UI.looksLikePath(s)]).toEqual([s, true]);
+    for (const s of no) expect([s, UI.looksLikePath(s)]).toEqual([s, false]);
+    // a link's target is a path already: a spaced first name, a command-like target
+    for (const s of ["Q2 review/Site visit.md", "My Docs/a b.md", "a b/c d/", "./run.sh prod/x.md"]) expect([s, UI.looksLikePath(s), UI.looksLikePath(s, true)]).toEqual([s, false, true]);
+    // 300 characters of spaced names: decided at once
+    const t0 = performance.now();
+    for (const s of [`${"a ".repeat(149)}b`, `x/${"a ".repeat(148)}`, `${"가/".repeat(150)}`]) UI.looksLikePath(s, true), UI.looksLikePath(s);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+  test("renderMarkdown (Stage 9.5b): spaced and Korean paths in inline code and links get data-path; a command line does not", () => {
+    const blocks = UI.renderMarkdown(doc, "Notes: `./Q2 review/Site visit.md`, `docs/회의록.md`, `npm run build`, `git diff src/app.ts`; [n](<문서/한글 폴더/>)");
+    const marked = blocks.flatMap(codes).map((c: FakeEl) => [c.textContent, c.attrs["data-path"] ?? null]);
+    // the link's chip shows its label (n) and opens its target, a spaced Korean folder
+    expect(marked).toEqual([["./Q2 review/Site visit.md", "./Q2 review/Site visit.md"], ["docs/회의록.md", "docs/회의록.md"], ["npm run build", null], ["git diff src/app.ts", null], ["n", "문서/한글 폴더/"]]);
+  });
   test("splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl", () => {
     expect(UI.splitLine("src/a.ts:42")).toEqual({ path: "src/a.ts", line: 42 });
     expect(UI.splitLine("src/a.ts:4-9")).toEqual({ path: "src/a.ts", line: 4 });

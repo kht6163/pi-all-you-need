@@ -187,11 +187,11 @@ export function scriptHead(code: any) {
   }
   return "";
 }
-/** "1.2s" / "350ms" for a call's duration; "" when unknown. */
+/** "350ms" / "1.2s" / (Stage 9.5b) past a minute as fmtElapsed, "2m 05s" / "1h 15m", for a call's duration; "" when unknown. */
 export function fmtDuration(ms: any) {
   const v = Number(ms);
   if (ms === undefined || ms === null || !Number.isFinite(v) || v < 0) return "";
-  return v < 1000 ? `${Math.round(v)}ms` : `${(v / 1000).toFixed(1)}s`;
+  return v < 1000 ? `${Math.round(v)}ms` : v < 60_000 ? `${(v / 1000).toFixed(1)}s` : fmtElapsed(v);
 }
 
 /** The working line's elapsed time: "7s", "2m 05s", "1h 02m" (whole seconds; "" for no time). */
