@@ -85,6 +85,13 @@ export const PROBE_TIMEOUT_MS = 30_000;
 const PAGE_PRINTED = /<html[\s\S]*<\/html>/;
 /** How much of a hung probe's stderr (its end) its log line keeps. */
 const PROBE_STDERR_CHARS = 300;
+/**
+ * What Chrome prints when its own sandbox cannot start (Stage 9.4a, D446; seen on this host, Chrome 143: a copy of the
+ * binary outside AppArmor's profile — "FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:128] No usable
+ * sandbox! ...", and with a chrome-sandbox not setuid root "FATAL:sandbox/linux/suid/client/setuid_sandbox_host.cc:166]
+ * The SUID sandbox helper binary was found, but is not configured correctly"; exit 134 within 0.2 s either way).
+ */
+const SANDBOX_REFUSED = /No usable sandbox|FATAL:sandbox\/linux\/|Failed to move to new namespace/;
 
 /**
  * One headless run of `wrapper` on about:blank (--dump-dom, `extra` flags first) in a folder of its own, `timeoutMs` at
@@ -94,22 +101,27 @@ const PROBE_STDERR_CHARS = 300;
  * its renderer ran with these flags; a Chrome whose sandbox does not start dies before any renderer, printing nothing.
  * stderr: what it printed there (raw: mask it).
  */
-async function dumpBlank(wrapper: string, pgids: string, extra: readonly string[], timeoutMs: number): Promise<{ ok: boolean; code: number | null; timedOut: boolean; stderr: string; cut: boolean }> {
+type Dump = { ok: boolean; code: number | null; timedOut: boolean; stderr: string; cut: boolean; stuck?: string[] };
+async function dumpBlank(wrapper: string, pgids: string, extra: readonly string[], timeoutMs: number): Promise<Dump> {
   const dir = chromeTmp("chrome");
   try {
     const r = await hostRun({
       argv: [wrapper, ...extra, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", "about:blank"],
       env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, LANG: "C.UTF-8" }, cwd: dir, pgids, tag: "chrome", timeoutMs, maxBytes: 64 * 1024, requirePdeath: true,
-      until: (out) => PAGE_PRINTED.test(out),
+      until: (out) => PAGE_PRINTED.test(out), snapshot: true,
     });
-    return { ok: (r.code === 0 || r.answered === true) && r.stdout.includes("<html"), code: r.code, timedOut: r.timedOut, stderr: r.stderr, cut: r.truncated };
+    return { ok: (r.code === 0 || r.answered === true) && r.stdout.includes("<html"), code: r.code, timedOut: r.timedOut, stderr: r.stderr, cut: r.truncated, ...(r.stuck ? { stuck: r.stuck } : {}) };
   } finally { dropChromeTmp(dir); }
 }
 
-/** A hung probe's stderr for its log line: its end, masked, on one line (Stage 9.3o). */
-const stderrEnd = (r: { stderr: string; cut: boolean }): string => {
+/**
+ * A probe run's stderr for its log line: its end, masked, on one line (Stage 9.3o); after a time limit, first what was
+ * in its group then (Stage 9.4a: a Chrome that hangs printing nothing, its zygote stopped say, prints nothing there).
+ */
+const stderrEnd = (r: { stderr: string; cut: boolean; stuck?: string[] }): string => {
   const tail = maskClip(r.stderr, PROBE_STDERR_CHARS, { end: true, tidy: lineTidy, more: "…", ...(r.cut ? { cut: "end" as const } : {}) });
-  return tail ? `; its stderr ended: ${tail}` : "; its stderr was empty";
+  const stuck = r.stuck ? `; its processes then: ${r.stuck.length ? r.stuck.join(", ") : "none"}` : "";
+  return `${stuck}${tail ? `; its stderr ended: ${tail}` : "; its stderr was empty"}`;
 };
 
 /** How long a probe that gave no answer stands before a check asks again (each check would wait for a new one). */
@@ -118,8 +130,9 @@ const probes = new Map<string, Promise<boolean | undefined>>();
 /**
  * Whether Chrome starts with its own sandbox here: `wrapper` run headless on about:blank (dumpBlank) without
  * --no-sandbox. Once per wrapper (its path and text: the Chrome it runs) per server run, logged. false only when that
- * failed and the same run with --no-sandbox prints the page (Chrome works, its sandbox does not: --no-sandbox is
- * kept for the run); undefined, not known (a time limit, nothing to run, a Chrome that fails either way, an error):
+ * failed saying its sandbox could not start (SANDBOX_REFUSED; Stage 9.4a, D446) and the same run with --no-sandbox
+ * prints the page (Chrome works, its sandbox does not: --no-sandbox is kept for the run); undefined, not known (a time
+ * limit, nothing to run, a Chrome that fails either way, a failure that is not its sandbox's, an error):
  * kept for `retryMs` (default PROBE_RETRY_MS), then asked again; meanwhile the checks run no browser (hostChrome),
  * never one without its sandbox that nobody found to need it.
  */
@@ -129,7 +142,7 @@ export function chromeSandbox(wrapper: string, o: { pgids: string; log?: (line: 
   const key = `${wrapper}\0${text}`;
   let p = probes.get(key);
   if (!p) {
-    const unknown = (why: string, hung?: { stderr: string; cut: boolean }) => { o.log?.(`chrome: its sandbox probe gave no answer (${why}): the server's checks run no browser for now${hung ? stderrEnd(hung) : ""}`); return undefined; };
+    const unknown = (why: string, hung?: Dump) => { o.log?.(`chrome: its sandbox probe gave no answer (${why}): the server's checks run no browser for now${hung ? stderrEnd(hung) : ""}`); return undefined; };
     const limit = o.timeoutMs ?? PROBE_TIMEOUT_MS;
     const asked = (async (): Promise<boolean | undefined> => {
       try {
@@ -137,6 +150,10 @@ export function chromeSandbox(wrapper: string, o: { pgids: string; log?: (line: 
         if (a.ok) { o.log?.("chrome: its own sandbox starts here (the server's checks use it)"); return true; }
         // (no program to run: setpriv's 126 / 127)
         if (a.timedOut || a.code === null || a.code === 126 || a.code === 127) return unknown(a.timedOut ? "timed out" : `exit ${a.code}`, a.timedOut ? a : undefined);
+        // (Stage 9.4a, D446: a Chrome that failed for another reason — a crash, a profile it could not take — is not one
+        // whose sandbox does not start; running the checks without it for the whole server run on that would turn one
+        // failed start into no sandbox. What it said goes in the line.)
+        if (!SANDBOX_REFUSED.test(a.stderr)) return unknown(`exit ${a.code}, not its sandbox`, a);
         const b = await dumpBlank(wrapper, o.pgids, ["--no-sandbox"], limit);
         if (!b.ok) return unknown(`exit ${a.code}, and ${b.timedOut ? "timed out" : `exit ${b.code}`} without its sandbox`, b.timedOut ? b : undefined);
         o.log?.(`chrome: its own sandbox does not start here (exit ${a.code}; without it Chrome starts): the server's checks run it with --no-sandbox, still without network`);

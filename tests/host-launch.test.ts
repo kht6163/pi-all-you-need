@@ -133,7 +133,7 @@ describe("Chrome for the checks (Stage 6.3g, src/host-chrome.ts)", () => {
   test("the sandbox probe: yes when Chrome starts without --no-sandbox; no only when it fails so and starts with it; not known (no browser, asked again later) when it fails either way or is not there; asked once per wrapper", async () => {
     const good = fake("good", html);
     const bad = fake("bad", `case "$*" in *--no-sandbox*) ${html};; *) echo "No usable sandbox!" >&2; exit 1;; esac`);
-    const broken = fake("broken", 'echo "crashed" >&2; exit 1');
+    const broken = fake("broken", 'echo "No usable sandbox!" >&2; echo "crashed" >&2; exit 1');
     const logs: string[] = [];
     const log = (l: string) => logs.push(l);
     const [a, b, c] = await Promise.all([chromeSandbox(good, { pgids, log }), chromeSandbox(bad, { pgids, log }), chromeSandbox(broken, { pgids, log, retryMs: 100 })]);
@@ -183,19 +183,39 @@ describe("Chrome for the checks (Stage 6.3g, src/host-chrome.ts)", () => {
     expect(pids.filter((p) => existsSync(join(pgids, `chrome-${p}`)))).toEqual([]);
   }, 30_000);
 
-  // (Stage 9.3o: a probe that prints nothing and hangs cannot be answered; what its Chrome said on stderr goes in the
-  // log line, masked and cut to its end — before, the line said "timed out" only)
-  test("a probe that hangs before the page: not known, and the log line ends with its Chrome's stderr, masked, its end kept", async () => {
-    const token = `ghp_${"a1B2".repeat(9)}`;
-    const stalls = fake("stalls", `echo "${"x".repeat(400)} [zygote] waiting for the renderer, ${token}" >&2; sleep 30`);
-    const quiet = fake("quiet", "sleep 30");
+  // (Stage 9.4a, D446: the old probe tried --no-sandbox after any failed first run, so one start that failed for another
+  // reason — a crash, a profile it could not take (exit 21) — ran every check of that server run without Chrome's
+  // sandbox, and the line kept nothing of what it said; these were false, run twice, with no stderr in the line)
+  test("a first run that fails without saying its sandbox did not start: not known, --no-sandbox never tried, what it said in the line", async () => {
+    const crashes = fake("crashes", `case "$*" in *--no-sandbox*) ${html};; *) echo "[1:1:FATAL:chrome/browser/x.cc:9] Check failed: started, ${`ghp_${"c3D4".repeat(9)}`}" >&2; exit 133;; esac`);
+    const singleton = fake("singleton", `case "$*" in *--no-sandbox*) ${html};; *) echo "Failed to create a ProcessSingleton for your profile directory. Aborting now" >&2; exit 21;; esac`);
     const logs: string[] = [];
     const log = (l: string) => logs.push(l);
-    expect([await chromeSandbox(stalls, { pgids, log, timeoutMs: 300 }), await chromeSandbox(quiet, { pgids, log, timeoutMs: 300 })]).toEqual([undefined, undefined]);
+    expect(await Promise.all([chromeSandbox(crashes, { pgids, log }), chromeSandbox(singleton, { pgids, log })])).toEqual([undefined, undefined]);
+    const runs = (f: string) => readFileSync(`${f}.log`, "utf8").trim().split("\n");
+    expect([runs(crashes).length, runs(singleton).length, [...runs(crashes), ...runs(singleton)].some((l) => l.includes("--no-sandbox"))]).toEqual([1, 1, false]);
+    expect(logs.sort()).toEqual([
+      "chrome: its sandbox probe gave no answer (exit 133, not its sandbox): the server's checks run no browser for now; its stderr ended: [1:1:FATAL:chrome/browser/x.cc:9] Check failed: started, [REDACTED]",
+      "chrome: its sandbox probe gave no answer (exit 21, not its sandbox): the server's checks run no browser for now; its stderr ended: Failed to create a ProcessSingleton for your profile directory. Aborting now",
+    ]);
+  });
+
+  // (Stage 9.3o: a probe that prints nothing and hangs cannot be answered; what its Chrome said on stderr goes in the
+  // log line, masked and cut to its end — before, the line said "timed out" only. Stage 9.4a: and what was in its group
+  // at the time limit, each process's --type (or name), state and kernel wait — a Chrome whose zygote is stopped hangs
+  // so, printing nothing (seen with a real Chrome: 40 s, no page); before, nothing in the line said which)
+  test("a probe that hangs before the page: not known, and the log line names its processes then and ends with its Chrome's stderr, masked, its end kept", async () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    const stalls = fake("stalls", `echo "${"x".repeat(400)} [zygote] waiting for the renderer, ${token}" >&2; sleep 30`);
+    const quiet = fake("quiet", `sh -c 'kill -STOP $$' zygote --type=zygote --user-data-dir=/secret/path &\nsleep 30`);
+    const logs: string[] = [];
+    const log = (l: string) => logs.push(l);
+    expect([await chromeSandbox(stalls, { pgids, log, timeoutMs: 300 }), await chromeSandbox(quiet, { pgids, log, timeoutMs: 1000 })]).toEqual([undefined, undefined]);
     const [s, q] = logs;
-    expect(s!.startsWith("chrome: its sandbox probe gave no answer (timed out): the server's checks run no browser for now; its stderr ended: ")).toBe(true);
+    expect(s!).toMatch(/^chrome: its sandbox probe gave no answer \(timed out\): the server's checks run no browser for now; its processes then: stalls S\/\w+, sleep S\/\w+; its stderr ended: /);
     expect([s!.includes("[zygote] waiting for the renderer, [REDACTED"), s!.includes(token), s!.includes("x".repeat(400)), s!.includes("\n")]).toEqual([true, false, false, false]);
-    expect(q).toBe("chrome: its sandbox probe gave no answer (timed out): the server's checks run no browser for now; its stderr was empty");
+    expect(q).toMatch(/^chrome: its sandbox probe gave no answer \(timed out\): the server's checks run no browser for now; its processes then: quiet S\/\w+, zygote T\/\w+, sleep S\/\w+; its stderr was empty$/);
+    expect(q!.includes("secret")).toBe(false);
   }, 30_000);
 
   test("a run's TMPDIR is removed, and again when something writes in it after (a Chrome ending after its runner)", async () => {
