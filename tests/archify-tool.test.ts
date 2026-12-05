@@ -117,7 +117,8 @@ describe("the archify tool over HTTP", () => {
     // (on the server with the host's Chrome, in the user's /skill:archify message there)
     const args = { type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") };
     const [t] = await runTools(cc, csid, `/skill:archify STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000);
-    expect(t.status).toBe("done");
+    // (Stage 9.3n) a failure shows the tool's output and the server's chrome lines (its sandbox probe's answer)
+    expect({ status: t.status, ...(t.status === "done" ? {} : { output: t.output, chrome: sc!.log().split("\n").filter((l) => l.includes("chrome:")) }) }).toEqual({ status: "done" });
     const dir = join(tmp, "home-chrome", "data", "archify", csid, "workflow-demo-20261025-120000"), artifact = join(dir, "workflow-demo-20261025-120000.html");
     expect(t.archify).toEqual({ status: "pass", type: "workflow", artifact, gates: { validate: "pass", deliver: "pass", check: "pass", "browser-check": CHROME ? "pass" : "skipped" }, diagnostics: 0 });
     expect(t.output).toStartWith(`finalize workflow: pass (validate pass, deliver pass, check pass, browser-check ${CHROME ? "pass" : "skipped"}). Candidate: ${join(dir, "candidate.json")}. Artifact: ${artifact}.`);
