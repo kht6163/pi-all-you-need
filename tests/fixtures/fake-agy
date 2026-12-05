@@ -1,0 +1,91 @@
+#!/usr/local/bin/bun
+// A fake `agy` (the Antigravity CLI) for piayn's tests (Stage 9.5i, D451; design .wt/notes/9.5/design-agy.md §8): it
+// never reaches Google and reads no credential. The server runs it as its agy (PIAYN_AGY=<this file>; tests/helpers/
+// agy.ts). Its events have the shapes pi-pocket's (MIT) test/agy-stream-fixture.ts gives agy's `--output-format
+// stream-json` (init, step_update, result).
+//   --version                 "agy 0.0.0-fake"
+//   models                    four tab-separated rows (a baked effort, an orchestrator); agents: two rows
+//   run: --output-format stream-json and -p <task> are required (else exit 2, a usage line on stderr)
+// A run prints init {conversation_id: --conversation's or a new UUID, model, agent, permission_mode: --mode's value or
+// "skip_permissions"}, a few step_updates (a text, a tool, a plan), then result {status SUCCESS, response, usage,
+// duration_seconds, num_turns}; exit 0. Markers in the task change it:
+//   [fake:slow]        a step every 200 ms until a signal: SIGINT -> result {finished_reason "interrupted"}, exit 130
+//   [fake:auth]        "Error: authentication required" on stderr, exit 1
+//   [fake:fail]        result {status ERROR, error}, exit 1
+//   [fake:exit N]      exit N after the result
+//   [fake:big N]       N KiB of text deltas (a log past its cap)
+//   [fake:mode X]      init's permission_mode is X
+//   [fake:longline]    one line of 2 MiB before the result
+//   [fake:cat FILE]    FILE (relative to its cwd) is the response (what it read: masking)
+//   [fake:noresult]    no result event (it ends without one)
+// The environment it gets is built by the server (env -i), so its control files live under its HOME (the test's
+// test-host-home), only when <HOME>/.fake-agy exists:
+//   <HOME>/.fake-agy/log.jsonl   one JSON line per call: {argv, cwd, env: the environment's NAMES (never values), home}
+//   <HOME>/.fake-agy/query       slow | fail | huge: the lookups (models, agents, --version) hang, fail or print 300 KiB
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const argv = process.argv.slice(2);
+const home = process.env.HOME ?? "";
+const ctl = home ? join(home, ".fake-agy") : "";
+if (ctl && existsSync(ctl)) {
+  try { appendFileSync(join(ctl, "log.jsonl"), JSON.stringify({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort(), home }) + "\n"); } catch {}
+}
+const control = (name: string) => { try { return ctl ? readFileSync(join(ctl, name), "utf8").trim() : ""; } catch { return ""; } };
+const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
+
+async function query(what: string) {
+  const q = control("query");
+  if (q === "slow") await Bun.sleep(60_000);
+  if (q === "fail") { process.stderr.write("Error: could not list them\nsecond line\nthird line\n"); process.exit(1); }
+  if (q === "huge") { process.stdout.write(`gemini-huge\t${"x".repeat(300 * 1024)}\n`); process.exit(0); }
+  if (what === "--version") process.stdout.write("agy 0.0.0-fake\n");
+  else if (what === "models") process.stdout.write("Available models\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-4-flash\tGemini 4 Flash\ngemini-pro-orchestrator\tOrchestrator (Pro)\n");
+  else process.stdout.write("piayn-worker\tpiayn's steer worker\nreviewer\tReviews a change\n");
+  process.exit(0);
+}
+
+if (argv[0] === "--version" || argv[0] === "models" || argv[0] === "agents") await query(argv[0]);
+
+const flag = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
+const p = argv.indexOf("-p");
+if (flag("--output-format") !== "stream-json" || p < 0 || p !== argv.length - 2) {
+  process.stderr.write("usage: agy [flags] -p <prompt> (this fake needs --output-format stream-json and -p last)\n");
+  process.exit(2);
+}
+const task = argv[p + 1]!;
+const mark = (name: string) => new RegExp(`\\[fake:${name}(?: ([^\\]]*))?\\]`).exec(task);
+const conversation = flag("--conversation") ?? crypto.randomUUID();
+const agent = flag("--agent") ?? "default";
+const model = flag("--model") ?? "gemini-4-neon-high";
+const mode = mark("mode")?.[1] ?? (argv.includes("--dangerously-skip-permissions") ? "skip_permissions" : flag("--mode") ?? "auto");
+const step = (fields: Record<string, unknown>) => out({ event: "step_update", step_update: { conversation_id: conversation, ...fields } });
+const usage = { input_tokens: 1200, output_tokens: 300, thinking_tokens: 40, cache_read_tokens: 5000, total_tokens: 1500 };
+const result = (fields: Record<string, unknown>) => out({ event: "result", result: { conversation_id: conversation, duration_seconds: 1.5, num_turns: 1, usage, ...fields } });
+
+if (mark("auth")) { process.stderr.write("Error: authentication required. Run agy to sign in.\n"); process.exit(1); }
+out({ event: "init", conversation_id: conversation, init: { cwd: process.cwd(), model, agent, permission_mode: mode } });
+step({ step_index: 0, state: "DONE", step_type: "user_input" });
+step({ step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: "I will look at the files. " });
+step({ step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "ls" } } });
+step({ step_index: 2, state: "DONE", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "ls" }, output: "a.txt\n" } });
+step({ step_index: 3, state: "DONE", step_type: "tool", tool_name: "update_steps", tool_info: { name: "update_steps", parameters: { steps: [{ title: "Look", status: "done" }, { title: "Report", status: "in_progress" }] } } });
+
+if (mark("slow")) {
+  let n = 4, stop: string | undefined;
+  for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { stop = s; });
+  while (!stop) { step({ step_index: n++, state: "ACTIVE", step_type: "agent_response", text_delta: `tick ${n} ` }); await Bun.sleep(200); }
+  result({ status: "ERROR", response: "", error: `${stop === "SIGINT" ? "interrupted" : "terminated"} by a signal`, finished_reason: "interrupted" });
+  process.exit(130);
+}
+const big = mark("big");
+if (big) { const chunk = "y".repeat(1023); for (let i = 0; i < Number(big[1] ?? 64); i++) step({ step_index: 4, state: "ACTIVE", step_type: "agent_response", text_delta: chunk }); }
+if (mark("longline")) process.stdout.write(`${"z".repeat(2 * 1024 * 1024)}\n`);
+if (mark("noresult")) process.exit(0);
+const cat = mark("cat");
+const response = cat ? readFileSync(join(process.cwd(), cat[1] ?? ""), "utf8") : `Done: ${task.slice(0, 200)}`;
+step({ step_index: 5, state: "DONE", step_type: "agent_response", text_delta: response });
+if (mark("fail")) { result({ status: "ERROR", response: "", error: "the fake failed as asked" }); process.exit(1); }
+result({ status: "SUCCESS", response });
+const exit = mark("exit");
+process.exit(exit ? Number(exit[1]) : 0);

@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { reapHostSessions } from "../../src/reap.ts";
+import { NO_AGY } from "./agy.ts";
 import { ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
@@ -44,7 +45,7 @@ export type ServerOptions = {
   home: string;
   /**
    * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
-   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
   env?: Record<string, string | undefined>;
@@ -235,7 +236,7 @@ export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || 
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
