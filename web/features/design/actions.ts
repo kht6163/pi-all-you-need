@@ -41,7 +41,10 @@ const bad = new WeakMap<object, number>();
 
 /** Reads the session's designs (and the folder's design system with them: design-system's dssLoad). An answer that is
  *  not a list keeps the list before it, or (none yet) is read again a little later. */
-export async function load(): Promise<void> {
+export function load(): Promise<void> { return (loading = read()); }
+/** (Stage 9.4c) The last load()'s end, its reads again included (a test waits for it, not for their timers). */
+export let loading: Promise<void> = Promise.resolve();
+async function read(): Promise<void> {
   const c = cv;
   if (!c) return;
   const sid = c.sid, seq = ++c.seq;
@@ -54,7 +57,7 @@ export async function load(): Promise<void> {
     if (c.list) return; // (the list before it stays)
     const n = (bad.get(c) ?? 0) + 1;
     bad.set(c, n);
-    if (n < BAD_TRIES) { setTimeout(() => { if (cv === c && c.seq === seq) void load(); }, 200 * n); return; }
+    if (n < BAD_TRIES) return new Promise((r) => setTimeout(r, 200 * n)).then(() => { if (cv === c && c.seq === seq) return read(); });
     error = errorText(Object.assign(new Error("bad answer"), { code: "bad_json" }));
   }
   bad.delete(c);

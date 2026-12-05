@@ -25,8 +25,14 @@ export function staleTab(): void {
  * promise that never settles.
  */
 export function chunk<T>(p: Promise<T>): Promise<T> {
-  return Promise.all([p, dictRest()]).then(([m]) => m, () => { staleTab(); return new Promise<T>(() => {}); });
+  const w = Promise.all([p, dictRest()]);
+  chunksIn = Promise.allSettled([chunksIn, w]);
+  return w.then(([m]) => m, () => { staleTab(); return new Promise<T>(() => {}); });
 }
+
+/** (Stage 9.4c, D447) Settles once every chunk asked for so far came or failed (a new one: a new promise). A test waits
+ *  for it before it gives what they draw a time limit (tests/helpers/web.ts waitFor). */
+export let chunksIn: Promise<unknown> = Promise.resolve();
 
 /** Whether `reason` is a browser's failed dynamic import (Chrome, Firefox, Safari). */
 export const importFailed = (reason: unknown): boolean =>

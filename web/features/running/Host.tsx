@@ -10,6 +10,7 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeRunning, openRunning, rnStore } from "./store.ts";
 import { withCss } from "../../core/css.ts";
+import { chunk } from "../../core/chunk.ts";
 
 /** The sidebar's way in, beside its close button. */
 export function RnButton() {
@@ -25,7 +26,7 @@ export function RnButton() {
 }
 
 let Body: ComponentType | null = null;
-const load = (): Promise<void> => withCss("running", import("./Body.tsx")).then((m) => { Body = m.default; });
+const load = (): Promise<void> => chunk(withCss("running", import("./Body.tsx"))).then((m) => { Body = m.default; });
 // Tab stays in the panel: the shown tab's stops (the tab not chosen is out of the Tab order: the arrows reach it)
 const STOPS = ':is(button:not([disabled]), a[href], input:not([disabled])):not([tabindex="-1"])';
 
