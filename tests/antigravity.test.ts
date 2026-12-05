@@ -15,7 +15,7 @@ import { agySpecHash, AGY_DEFAULTS } from "../src/agy.ts";
 import { parksCall } from "../src/codemode.ts";
 import { agyModeOf } from "../src/features/antigravity.ts";
 import { registerSecret } from "../src/mask.ts";
-import { agyEnv, fakeAgyCalls, fakeAgyDir } from "./helpers/agy.ts";
+import { agyEnv, fakeAgyDir, fakeAgyRuns } from "./helpers/agy.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, stateOf, stubTools, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -100,7 +100,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
 
   test("no approval: refused; the settings; a wrong hash: 409; the spec; approved; a change leaves it changed", async () => {
     expect(await call({ action: "start", task: "Look at the notes." })).toContain("has not approved");
-    expect(fakeAgyCalls(hostHome)).toEqual([]);
+    expect(fakeAgyRuns(hostHome)).toEqual([]);
     const bad = await c.post("/api/antigravity/settings", { mode: "yolo" });
     expect([bad.status, bad.j.code, bad.j.params]).toEqual([400, "bad_agy_setting", { setting: "mode" }]);
     expect((await c.post("/api/antigravity/approve", { hash: "0".repeat(64) })).j.code).toBe("agy_spec_changed");
@@ -123,7 +123,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     expect(await call({ action: "start", task: "Deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789." })).toContain("a GitHub token");
     expect(await call({ action: "start", task: "Look.", folder: "/etc" })).toContain("folder is a folder inside");
     expect((await state()).agyAsks).toBeUndefined();
-    expect(fakeAgyCalls(hostHome)).toEqual([]);
+    expect(fakeAgyRuns(hostHome)).toEqual([]);
   }, 40_000);
 
   let first = "", conversation = "";
@@ -132,7 +132,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     const card = st.agyAsks[0];
     expect(card).toMatchObject({ action: "start", task: "Look at the notes and report.", folder: "sub", mode: "plan", sandbox: true, model: "gemini-4-flash" });
     await until("the row asks", async () => (await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === sid)?.asking, (a) => a === true);
-    expect(fakeAgyCalls(hostHome)).toEqual([]);
+    expect(fakeAgyRuns(hostHome)).toEqual([]);
     expect((await c.post(`/api/sessions/${sid}/antigravity/allow`, { card: "1:nope", allow: true })).j.code).toBe("agy_card_gone");
     expect((await c.post(`/api/sessions/${sid}/antigravity/allow`, { card: card.id, allow: true })).j).toEqual({ ok: true });
     await waitLog(s, "antigravity run allowed on its card (peer ");
@@ -146,7 +146,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     expect(msg.text).toContain(`[background] Antigravity run ${first} exited with code 0 after `);
     expect(msg.text).toContain("Tokens: 1,200 in, 300 out, 40 thinking, 5,000 read from cache");
     expect(msg.text).toContain("<antigravity-response>\nDone: Look at the notes and report.\n</antigravity-response>");
-    const calls = fakeAgyCalls(hostHome);
+    const calls = fakeAgyRuns(hostHome);
     expect(calls.length).toBe(1);
     expect(calls[0]!.argv).toEqual(["--output-format", "stream-json", "--disable-slash-commands", "--mode", "plan", "--sandbox", "--model", "gemini-4-flash", "--print-timeout", "30m", "-p", "Look at the notes and report."]);
     expect(calls[0]!.cwd).toBe(join(P, "sub"));
@@ -173,7 +173,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     await call({ action: "start", task: "Yet another look." }, { parks: true });
     expect((await c.post(`/api/sessions/${sid}/messages`, { text: "never mind" })).status).toBe(202);
     st = await until("left for the chat", () => state(), (x: any) => !x.busy && toolItems(x).some((t: any) => String(t.output).includes("wrote a message in the chat")));
-    expect(fakeAgyCalls(hostHome).length).toBe(1);
+    expect(fakeAgyRuns(hostHome).length).toBe(1);
   }, 60_000);
 
   test("resume: the same conversation (--conversation); stop: SIGINT, then it ends interrupted", async () => {
@@ -182,8 +182,8 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     const out = await call({ action: "resume", id: first, task: "Now write the summary. [fake:slow]" });
     const rid = runId(out);
     expect(out).toContain(`going on with run ${first}'s conversation`);
-    await until("agy started", () => fakeAgyCalls(hostHome).length, (n) => n === 2);
-    expect(fakeAgyCalls(hostHome)[1]!.argv).toEqual(expect.arrayContaining(["--conversation", conversation]));
+    await until("agy started", () => fakeAgyRuns(hostHome).length, (n) => n === 2);
+    expect(fakeAgyRuns(hostHome)[1]!.argv).toEqual(expect.arrayContaining(["--conversation", conversation]));
     expect(await call({ action: "resume", id: conversation, task: "Again." })).toContain("is still going");
     const stopped = await call({ action: "stop", id: rid });
     expect(stopped).toContain(`Stopped Antigravity run ${rid}`);
@@ -208,11 +208,11 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     const rid = runId(out);
     await until("its conversation", () => existsSync(join(home, "data", "antigravity", sid, `${rid}.json`)) && sideOf(rid).conversation, (v) => !!v);
     const conv = sideOf(rid).conversation;
-    const n = fakeAgyCalls(hostHome).length;
+    const n = fakeAgyRuns(hostHome).length;
     await s.stop();
     await start();
-    await until("the run went on", () => fakeAgyCalls(hostHome).length, (k) => k === n + 1);
-    const next = fakeAgyCalls(hostHome)[n]!.argv;
+    await until("the run went on", () => fakeAgyRuns(hostHome).length, (k) => k === n + 1);
+    const next = fakeAgyRuns(hostHome)[n]!.argv;
     expect(next).toEqual(expect.arrayContaining(["--conversation", conv]));
     expect(next.at(-1)).toContain("The host restarted and cut off your previous turn.");
     const side = await until("the old run marked", () => sideOf(rid), (x: any) => x.lost?.told);
@@ -228,7 +228,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     const out = await call({ action: "start", task: "Another long job. [fake:slow]" });
     const rid = runId(out);
     await until("its conversation", () => existsSync(join(home, "data", "antigravity", sid, `${rid}.json`)) && sideOf(rid).conversation, (v) => !!v);
-    const n = fakeAgyCalls(hostHome).length;
+    const n = fakeAgyRuns(hostHome).length;
     await s.stop();
     const f = join(home, "data", "antigravity", sid, `${rid}.json`);
     writeFileSync(f, JSON.stringify({ ...sideOf(rid), auto: 3 }));
@@ -236,7 +236,7 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     await until("the message", () => state(), (x: any) => (x.items ?? []).some((i: any) => String(i.text ?? "").includes(`Antigravity run ${rid} was cut off by a server restart; continue it with the antigravity tool: action resume, id ${rid}.`)));
     expect(sideOf(rid).lost).toMatchObject({ told: true });
     expect(sideOf(rid).lost.as).toBeUndefined();
-    expect(fakeAgyCalls(hostHome).length).toBe(n);
+    expect(fakeAgyRuns(hostHome).length).toBe(n);
   }, 90_000);
 
   test("a session deleted for good: its runs' sidecars go", async () => {

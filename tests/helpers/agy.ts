@@ -20,6 +20,8 @@ export function fakeAgyDir(hostHome: string): string {
 export function fakeAgyCalls(hostHome: string): { argv: string[]; cwd: string; env: string[]; home: string }[] {
   try { return readFileSync(join(hostHome, ".fake-agy", "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
 }
+/** (Stage 9.5k) The fake's runs so far (not its lookups: models, agents, --version). */
+export const fakeAgyRuns = (hostHome: string) => fakeAgyCalls(hostHome).filter((x) => x.argv.includes("-p"));
 /** How the lookups behave: "slow", "fail", "huge", or "" (as they should). */
 export function fakeAgyQuery(hostHome: string, how: "" | "slow" | "fail" | "huge"): void {
   writeFileSync(join(fakeAgyDir(hostHome), "query"), how);

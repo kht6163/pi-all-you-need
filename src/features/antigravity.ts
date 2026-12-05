@@ -33,19 +33,30 @@
  *  - POST /api/antigravity/settings {<setting>: value, ...} -> the view (400 bad_agy_setting {setting})
  *  - POST /api/antigravity/approve {hash} -> the view (409 agy_spec_changed: not the spec's hash now); {hash: null}: withdrawn
  *  - POST /api/sessions/:id/antigravity/allow {card, allow} -> {ok} (409 agy_card_gone)
+ *  - (Stage 9.5k) GET /api/antigravity/models | agents [?refresh=1] -> {models | agents: [...], at} (409 agy_off,
+ *    agy_not_found; 502 agy_lookup_failed {error}); GET /api/antigravity/spec gets `version` while the switch is on.
+ *
+ * The lookups (Stage 9.5k, D451's second part; design §5): `agy models | agents | --version` run only when the settings
+ * sheet asks (never at boot, from the tool or before a run, never while the switch is off), through hostRun
+ * (src/host-launch.ts: the project environment (hostToolEnv of the commands' HOME) and agyQueryEnv only, an empty
+ * neutral cwd data/run/antigravity-cwd, setpriv pdeathsig, its own group killed at AGY_LOOKUP_MS, AGY_LOOKUP_BYTES of
+ * output at most), one at a time per lookup, kept AGY_LOOKUP_KEEP_MS in memory (per agy binary and its mtime). What
+ * agy prints is parsed and masked (src/agy.ts parseAgyModels...), never logged.
  *  - state (order 74, hub): {agyAsks: [card]} while the session's run cards wait (masked: display).
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, getSession, onPersonMessage, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, type Agent } from "../agent.ts";
-import { AGY_CONVERSATION, AGY_DEFAULTS, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, type AgySettings } from "../agy.ts";
+import { AGY_CONVERSATION, AGY_DEFAULTS, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyQueryArgv, agyQueryEnv, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, agyVersionLine, parseAgyAgents, parseAgyModels, type AgyAgentEntry, type AgyModelEntry, type AgySettings } from "../agy.ts";
 import { AGY_EXTENSION, AgyAllow, agyCardId, agySlots, type AgyAllowValue, type AgyArgs, type AgyPrepared, type AgyToolDeps } from "../agy-tool.ts";
 import { askingOf } from "../ask.ts";
 import { BACKGROUND_EXTENSION, BG_KEY, BgRefused, bgDuration, bgLive, bgOutcome, READ_CHARS, registerBgKind, type BgRecord } from "../background.ts";
 import { ONE_LINE, QUOTED, quote } from "../fence.ts";
 import { writeFileAtomic } from "../home.ts";
+import { hostRun } from "../host-launch.ts";
+import { hostToolEnv } from "../host-shell.ts";
 import { errLine, maskAll, maskClip } from "../mask.ts";
 import type { BackgroundTasks } from "./background.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -63,6 +74,15 @@ export const AGY_AUTO_RESUMES = 3;
 export const AGY_KEEP_MS = 30 * 24 * 3600_000;
 /** What a restart's resume tells agy (fixed: it goes to Google). */
 export const AGY_RESUME_TASK = "The host restarted and cut off your previous turn. Continue the same task from where you stopped. Check the current state of the files before redoing any step.";
+/** A lookup's time limit, output cap (stdout and stderr each) and how long its answer is kept. */
+export const AGY_LOOKUP_MS = 15_000;
+export const AGY_LOOKUP_BYTES = 256 * 1024;
+export const AGY_LOOKUP_KEEP_MS = 5 * 60_000;
+export type AgyLookup = "models" | "agents" | "--version";
+/** A lookup that gave nothing: `code` not_found (no agy) or failed (its exit, its time limit, too much output). */
+export class AgyLookupError extends Error {
+  constructor(readonly code: "not_found" | "failed", message: string) { super(message); }
+}
 const TASK_ID = /^bg[a-z0-9]{1,20}$/;
 const SID = /^\d{1,15}$/;
 
@@ -98,6 +118,8 @@ export type AntigravityDeps = {
   tasks: BackgroundTasks; extensions: Pick<ExtensionSettings, "isEnabled">; log: Log; dataDir: string; agent: () => Agent;
   /** The server's environment (agy's binary, the variables a run gets). */
   env?: Record<string, string | undefined>;
+  /** (Stage 9.5k) The HOME of the projects' commands (the lookups' HOME), data/run and its pgids (hostRun). */
+  hostHome: string; runDir: string; pgids: string;
 };
 
 let current: AntigravityService | undefined;
@@ -117,6 +139,8 @@ export class AntigravityService {
   /** Runs being started: the sidecar a run's observer makes before startArgv answers (by the task's key). */
   private pending = new Map<string, Omit<AgySide, "id">>();
   private readonly env: Record<string, string | undefined>;
+  private looked = new Map<AgyLookup, { key: string; at: number; value: unknown }>();
+  private looking = new Map<AgyLookup, Promise<{ value: unknown; at: number }>>();
 
   constructor(private deps: AntigravityDeps) {
     this.dir = join(deps.dataDir, "antigravity");
@@ -158,16 +182,65 @@ export class AntigravityService {
     const a = this.approval();
     return { enabled: this.deps.extensions.isEnabled(AGY_EXTENSION), background: this.deps.extensions.isEnabled(BACKGROUND_EXTENSION), settings: this.data.settings, hash: this.hash(), approval: a, ...(this.data.approved ? { approvedAt: this.data.approved.at } : {}) };
   }
+  /**
+   * (Stage 9.5k) A lookup's answer: kept (AGY_LOOKUP_KEEP_MS, the same binary and mtime) unless `refresh`; else agy is
+   * run (one run per lookup at a time: a second asker waits for the first's). Throws AgyLookupError.
+   */
+  async lookup<T>(what: AgyLookup, parse: (stdout: string) => T, refresh = false): Promise<{ value: T; at: number }> {
+    const bin = this.binary();
+    if (!bin) throw new AgyLookupError("not_found", "The Antigravity CLI was not found on this computer.");
+    let key = bin;
+    try { const real = realpathSync(bin); key = `${real}\0${statSync(real).mtimeMs}`; } catch {}
+    const had = this.looked.get(what);
+    if (!refresh && had && had.key === key && Date.now() - had.at < AGY_LOOKUP_KEEP_MS) return { value: had.value as T, at: had.at };
+    const flying = this.looking.get(what);
+    if (flying) return flying as Promise<{ value: T; at: number }>;
+    const run = this.queryOnce(bin, what).then((out) => {
+      const value = parse(out), at = Date.now();
+      this.looked.set(what, { key, at, value });
+      if (what !== "--version") this.deps.log(`antigravity: agy ${what} looked up (${Array.isArray(value) ? value.length : 0} entries)`);
+      return { value, at };
+    }, (e) => {
+      this.deps.log(`antigravity: agy ${what} lookup failed${e instanceof AgyLookupError ? "" : `: ${errLine(e)}`}`);
+      throw e;
+    }).finally(() => this.looking.delete(what));
+    this.looking.set(what, run);
+    return run as Promise<{ value: T; at: number }>;
+  }
+  models(refresh = false) { return this.lookup<AgyModelEntry[]>("models", parseAgyModels, refresh); }
+  agents(refresh = false) { return this.lookup<AgyAgentEntry[]>("agents", parseAgyAgents, refresh); }
+  /** A lookup's stdout (raw: parsed and masked by the caller), or AgyLookupError. */
+  private async queryOnce(bin: string, what: AgyLookup): Promise<string> {
+    const cwd = join(this.deps.runDir, "antigravity-cwd");
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    const st = lstatSync(cwd);
+    if (!st.isDirectory() || st.isSymbolicLink()) throw new AgyLookupError("failed", "The lookups' folder is not a folder.");
+    const ms = Number(this.env.PIAYN_AGY_LOOKUP_MS);
+    const timeoutMs = Number.isSafeInteger(ms) && ms >= 100 && ms <= AGY_LOOKUP_MS ? ms : AGY_LOOKUP_MS;
+    const r = await hostRun({ argv: agyQueryArgv(bin, what), env: { ...hostToolEnv(this.deps.hostHome, this.env), ...agyQueryEnv(this.env) }, cwd, pgids: this.deps.pgids, tag: "antigravity", timeoutMs, maxBytes: AGY_LOOKUP_BYTES });
+    const name = `agy ${what}`;
+    if (r.timedOut) throw new AgyLookupError("failed", `${name} did not answer in ${Math.round(timeoutMs / 1000)} s.`);
+    if (r.truncated) throw new AgyLookupError("failed", `${name} printed more than ${AGY_LOOKUP_BYTES / 1024} KiB.`);
+    if (r.code !== 0) {
+      const tail = (r.stderr.trim() || r.stdout.trim()).split("\n").slice(-3).join(" / ");
+      throw new AgyLookupError("failed", `${name} failed (exit ${r.code ?? "killed"})${tail ? `: ${maskClip(tail, 300, ONE_LINE)}` : "."}`);
+    }
+    return r.stdout;
+  }
+
   /** What the owner approves (the confirm window): the spec, its hash, the argv with the task's place shown. */
-  spec() {
+  async spec() {
     const s = this.data.settings, bin = this.binary();
+    // (Stage 9.5k) agy's version line while the switch is on (the sheet is open: a lookup, kept as the others)
+    let version: string | undefined;
+    if (bin && this.deps.extensions.isEnabled(AGY_EXTENSION)) version = await this.lookup("--version", agyVersionLine).then((v) => v.value || undefined, () => undefined);
     let argv: string[] = [];
     try {
       argv = agyRunArgv({ agy: bin ?? "/", mode: s.mode, sandbox: s.sandbox, model: s.model || undefined, effort: s.effort, agent: s.agent || undefined, timeLimitMinutes: s.timeLimitMinutes, task: "<task>" });
       if (!bin) argv[4] = s.path || "<not found>";
     } catch {}
     return {
-      hash: this.hash(), path: s.path, ...(bin ? { binary: bin } : {}), argv, env: [...AGY_RUN_ENV_NAMES],
+      hash: this.hash(), path: s.path, ...(bin ? { binary: bin } : {}), ...(version ? { version } : {}), argv, env: [...AGY_RUN_ENV_NAMES],
       cwd: "the session's folder, or a folder inside it", mode: s.mode, sandbox: s.sandbox, approveEachRun: s.approveEachRun,
       agent: s.agent, useWorker: s.useWorker, autoResume: s.autoResume,
     };
@@ -547,7 +620,20 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
   route("/api/antigravity", { tree: true }, async ({ req, url, smallJson, peer }) => {
     const sub = url.pathname.slice("/api/antigravity".length);
     if (sub === "" && req.method === "GET") return json(200, svc.view());
-    if (sub === "/spec" && req.method === "GET") return json(200, svc.spec());
+    if (sub === "/spec" && req.method === "GET") return json(200, await svc.spec());
+    if ((sub === "/models" || sub === "/agents") && req.method === "GET") {
+      // (Stage 9.5k) the settings sheet's lookups: only while the switch is on
+      if (!extensions.isEnabled(AGY_EXTENSION)) return json(409, { error: "Antigravity is off", code: "agy_off" });
+      const refresh = url.searchParams.get("refresh") === "1";
+      try {
+        if (sub === "/models") { const r = await svc.models(refresh); return json(200, { models: r.value, at: r.at }); }
+        const r = await svc.agents(refresh);
+        return json(200, { agents: r.value, at: r.at });
+      } catch (e) {
+        if (!(e instanceof AgyLookupError)) throw e;
+        return e.code === "not_found" ? json(409, { error: e.message, code: "agy_not_found" }) : json(502, { error: e.message, code: "agy_lookup_failed" });
+      }
+    }
     if (sub === "/settings" || sub === "/approve") {
       if (req.method !== "POST") return json(405, { error: "method not allowed" });
       const { body, error } = await smallJson(8 * 1024);
@@ -568,7 +654,7 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
       log(`antigravity: run spec ${h === null ? "approval withdrawn" : `approved (${h.slice(0, 12)})`} (peer ${peer ?? "?"})`);
       return json(200, svc.view());
     }
-    if (sub === "" || sub === "/spec") return json(405, { error: "method not allowed" });
+    if (sub === "" || sub === "/spec" || sub === "/models" || sub === "/agents") return json(405, { error: "method not allowed" });
     return json(404, { error: "not found" });
   });
   // the runs a restart cut off go on (the agent is up: this runs after openAgent)

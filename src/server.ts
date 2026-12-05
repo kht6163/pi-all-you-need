@@ -404,7 +404,7 @@ export async function serve(opts: ServeOptions) {
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' folders
   const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent });
   // Antigravity (Stage 9.5j, D451, src/features/antigravity.ts): the owner's agy as background tasks of its own kind
-  const antigravity = antigravityService({ tasks: background.tasks, extensions, log, dataDir: paths.data, agent: () => agent });
+  const antigravity = antigravityService({ tasks: background.tasks, extensions, log, dataDir: paths.data, agent: () => agent, hostHome, runDir: paths.run, pgids: paths.pgids });
   // When a linked session at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions;
   // the stall watch's time (Stage 5.6a, D291: the board and list show its marks)
   const stall = stallSettings(paths.data);
