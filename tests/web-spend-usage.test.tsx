@@ -4,7 +4,7 @@
 // lines, the registrations, the /spend runner, the switch harness over extSwitchSource, a row on a fake DOM) and
 // spend's rows of tests/ui-sheets.test.ts: the same things, run. Chrome: tests/e2e.d/spend.ts.
 // Run: bun test tests/web-spend-usage.test.tsx
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -230,16 +230,19 @@ describe("Stage 8.7f: the Usage dialog, the chip, /spend and the switch (React)"
   test("new usage loads the dialog again once a second; a new limit loads it at once", async () => {
     await open();
     await state({ usage: { input: 1, output: 1 } });
-    await state({ usage: { input: 5, output: 1 } });
-    await state({ usage: { input: 9, output: 1 } }); // (one load for both)
+    // (Stage 9.4d) the app's 1 s timer on a fake clock (a real 1050 ms wait raced it; the load's chunk came after)
     const n = calls.length;
-    await act(async () => { await new Promise((r) => setTimeout(r, 1050)); });
-    await settle();
-    expect(calls.slice(n).map((c) => c.path)).toEqual(["/api/sessions/7/spend"]);
+    jest.useFakeTimers();
+    try {
+      for (const input of [5, 9]) await act(async () => { page.hooks.get("state 195")!({ usage: { input, output: 1 } }); }); // (one load for both)
+      await act(async () => { jest.advanceTimersByTime(999); });
+      expect(calls.length).toBe(n);
+      await act(async () => { jest.advanceTimersByTime(1); });
+    } finally { jest.useRealTimers(); }
+    await waitFor(() => expect(calls.slice(n).map((c) => c.path)).toEqual(["/api/sessions/7/spend"]));
     await state({ usage: { input: 9, output: 1 }, spend: { used: 1, limit: 10 } });
     await state({ usage: { input: 9, output: 1 }, spend: { used: 2, limit: 10 } });
-    await settle();
-    expect(calls.slice(n + 1).map((c) => c.path)).toEqual(["/api/sessions/7/spend"]);
+    await waitFor(() => expect(calls.slice(n + 1).map((c) => c.path)).toEqual(["/api/sessions/7/spend"])); // (its load's chunk)
   });
 
   test("/spend: no argument opens the dialog, \"off\" removes, a number sets (a notice), anything else says how", async () => {

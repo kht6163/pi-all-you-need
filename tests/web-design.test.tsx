@@ -296,6 +296,7 @@ describe("design mode (web/features/design)", () => {
       let cut = 2;
       answers[base] = (b) => { cut--; if (cut === 1) throw Object.assign(new Error("not JSON"), { code: "bad_json" }); return cut === 0 ? {} : good(b); };
       await shown();
+      await act(async () => { await actions.loading; }); // (Stage 9.4d: the reads again come 200 and 400 ms later — their end, not RTL's 1 s)
       await waitFor(() => { if (!frames().length) throw new Error("not drawn"); });
       expect([actions.current().d?.id, reqs.filter((r) => r.path === base).length, errs]).toEqual(["h-landing", 3, []]);
       // a list there, a later read cut (a state's rev grew while the page reloaded): the list before it stays

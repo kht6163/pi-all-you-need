@@ -6,12 +6,12 @@
 // export.test.ts (thinking), supervise.test.ts and ui-archive.test.ts (restart) and ui-i18n-load.test.ts's settings
 // picker, which read app.js; e2e: lang-load, activity-fold, about-card, tests/e2e.test.ts's language switch.
 // Run: bun test tests/web-general.test.tsx
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { setPage, pageOwn } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
-const { act, render, waitFor } = W;
+const { act, render } = W;
 const { default: GeneralPane } = await import("../web/features/general/GeneralPane.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
@@ -122,11 +122,15 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     let reloads = 0, mes = 0;
     location.reload = () => { reloads++; };
     g.fetch = async (p: string) => { mes++; return new Response(JSON.stringify({ ok: true, boot: mes < 2 ? "b1" : "b2" }), { status: 200, headers: { "content-type": "application/json" } }); };
+    // (Stage 9.4d) its asks come 500 ms apart: a fake clock moves them (not RTL's waitFor over real ones)
+    jest.useFakeTimers();
     try {
       await act(async () => { document.getElementById("sg-restart")!.click(); });
       expect([line.textContent, (document.getElementById("sg-restart") as HTMLButtonElement).disabled]).toEqual([W.I18N.t("settings.restart.waiting"), true]);
-      await waitFor(() => expect(reloads).toBe(1), { timeout: 3000 });
-      expect(mes).toBe(2);
-    } finally { location.reload = reload; g.fetch = fetch0; }
+      await act(async () => { jest.advanceTimersByTime(500); });
+      expect([mes, reloads]).toEqual([1, 0]);
+      await act(async () => { jest.advanceTimersByTime(500); });
+      expect([mes, reloads]).toEqual([2, 1]);
+    } finally { jest.useRealTimers(); location.reload = reload; g.fetch = fetch0; }
   });
 });

@@ -105,8 +105,31 @@ export async function webEnv() {
     console.error = consoleError;
     if (actWarnings > allowed) throw new Error(`${file}: ${actWarnings} React act(...) warning(s), at most ${allowed} allowed (tests/helpers/web.ts ACT_WARNINGS_KNOWN)`);
   });
+  // (Stage 9.4d) RTL's waitFor gives the page 1 s to show what the test waits for; a lazy chunk on its way (its import:
+  // the module read and compiled — more than 1 s on a loaded machine) is not in that second: its end comes first
+  // (web/core/chunk.ts chunksIn), then RTL's waitFor (the lazy parts' Suspense redraws in it). A chunk asked for while RTL
+  // waited (an answer drew a lazy part): its end, then RTL's waitFor again (at most 10 rounds). So the second covers the
+  // page's own work only (the fake api's answers, React's redraw); an app timer is the test's to drive (a fake clock, the
+  // app's promise). All of it in RTL's async wrapper (not act: what comes meanwhile draws as in RTL's waitFor). The web
+  // tests take waitFor from here (W.waitFor), never from @testing-library itself (tests/lint-web-waitfor.test.ts).
+  const chunks = await import("../../web/core/chunk.ts");
+  let chunksCame = chunks.chunksIn; // the chunks.chunksIn that settled last (a chunk asked for since: another)
+  const chunksHere = async () => {
+    while (chunksCame !== chunks.chunksIn) {
+      const all = chunks.chunksIn;
+      await all;
+      chunksCame = all;
+    }
+  };
+  const waitFor: typeof rtl.waitFor = (cb, opts) => rtl.getConfig().asyncWrapper(async () => {
+    for (let n = 0; ; n++) {
+      await chunksHere();
+      try { return await rtl.waitFor(cb, opts); } catch (e) { if (n >= 9 || chunksCame === chunks.chunksIn) throw e; }
+    }
+  });
   return {
     ...rtl,
+    waitFor,
     I18N: (globalThis as any).PiaynI18n,
     /** Paths the fake api was asked for, in order (emptied after each test). */
     calls,
