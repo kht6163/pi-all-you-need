@@ -172,6 +172,127 @@
     "agy.run.result": "結果: {status}、{turns} ターン",
     "agy.run.gone": "なし", // SHORT
     "agy.run.goneStart": "この実行のログの先頭がなくなりました（長くなりすぎ）。最初のステップは表示されません。",
+    // the settings sheet and the run card (Stage 9.5l): Settings > Extensions' Antigravity settings, a run's card
+    "agy.set.open": "Antigravity の設定…", // SHORT
+    "agy.set.title": "Antigravity の設定",
+    "agy.set.close": "閉じる", // SHORT
+    "agy.set.warnShare": "piayn を開ける人は誰でも、この設定を変えて承認し、あなたの Antigravity アカウントでの実行を許可できます（承認と応答ごとに送信元を記録）。ほかの人がこのサーバーに届くなら、スイッチをオフにしてください。",
+    "agy.set.warnGoogle": "実行に送るもの（タスクと agy が読むプロジェクトのファイル）は Google に送られ、Google が確認することがあります。agy へのサインインはこのコンピューターのターミナルで行ってください。",
+    "agy.set.loading": "読み込み中…",
+    "agy.set.offNote": "Antigravity のスイッチはオフです。実行は始まらず、agy のモデルとエージェントも調べません。",
+    "agy.set.bgNote": "バックグラウンドタスクがオフです。Antigravity の実行にはこれもオンにする必要があります。",
+    "agy.set.agyHead": "agy",
+    "agy.set.path": "agy のパス",
+    "agy.set.pathHint": "絶対パス。空なら、サーバーの PATH で最初に見つかる agy。",
+    "agy.set.found": "実行するもの: {path}（{version}）",
+    "agy.set.notFound": "agy が見つかりません。",
+    "agy.set.save": "保存", // SHORT
+    "agy.set.saved": "保存しました。",
+    "agy.set.runHead": "実行のしかた",
+    "agy.set.mode": "権限モード",
+    "agy.set.modeName.plan": "計画（plan）",
+    "agy.set.modeName.accept-edits": "編集を許可（accept-edits）",
+    "agy.set.modeName.auto": "自動（auto）",
+    "agy.set.modeName.skip-permissions": "権限をスキップ（skip-permissions）",
+    "agy.set.modeHint.plan": "agy は計画して読むだけで、何かを変える前に確認します。初期設定です。",
+    "agy.set.modeHint.accept-edits": "agy は確認せずにファイルを編集し、ほかの操作は先に確認します。",
+    "agy.set.modeHint.auto": "何を確認するかは agy が決めます。",
+    "agy.set.modeHint.skip-permissions": "agy はすべてのコマンドと編集を確認せずに実行します。失ってもよいフォルダーでのみ使ってください。",
+    "agy.set.skipBadge": "確認なし", // SHORT
+    "agy.set.isolate": "agy 自身の分離（{flag}）",
+    "agy.set.isolateHint": "agy は自分の制限の中でコマンドを実行します（初期設定はオン）。",
+    "agy.set.each": "実行ごとに確認",
+    "agy.set.eachHint": "実行ごとに、セッションのカードで許可するまで待ちます（初期設定はオン）。",
+    "agy.set.resume": "再起動後に続ける",
+    "agy.set.resumeHint": "サーバーの再起動で途切れた実行を、次の起動時に同じ会話で続けます（連続 3 回まで）。",
+    "agy.set.useWorker": "piayn のワーカーエージェントを使う",
+    "agy.set.useWorkerHint": "エージェントを指定しないと、実行は piayn-worker（下でインストールしたとき）を使い、実行中にあなたとエージェントがメッセージを送れます。",
+    "agy.set.agent": "エージェント",
+    "agy.set.agentHint": "agy のエージェントの一つ（一覧から、または入力）。空なら、なし。",
+    "agy.set.modelHead": "モデル",
+    "agy.set.refresh": "再読み込み", // SHORT
+    "agy.set.looking": "agy に問い合わせ中…",
+    "agy.set.lookupFailed": "agy が応答しませんでした: {error}",
+    "agy.set.model": "モデル",
+    "agy.set.modelDefault": "agy の初期設定",
+    "agy.set.modelTyped": "モデル ID",
+    "agy.set.modelTypedHint": "または agy が知っている ID を入力。空なら agy の初期設定。",
+    "agy.set.effort": "思考の度合い",
+    "agy.set.effortDefault": "agy の初期設定",
+    "agy.set.effortBaked": "このモデルは名前で思考の度合いが決まります。",
+    "agy.set.minutes": "時間の上限（分）",
+    "agy.set.minutesHint": "実行はこの時間が過ぎると終わります。0 なら上限なし。",
+    "agy.set.compact": "自動圧縮",
+    "agy.set.compactHint": "agy が会話を圧縮するタイミング: 100K 以上のトークン数（250K）または 20% 以上の割合（40%）。空なら agy の初期設定。",
+    "agy.set.specHead": "実行の仕様",
+    "agy.set.specHint": "ここで承認した内容のときだけ実行が始まります。パス、モード、分離、実行ごとの確認、エージェント、ワーカー、再起動後に続けるを変えると、もう一度承認が必要です。",
+    "agy.set.approval.none": "未承認", // SHORT
+    "agy.set.approval.approved": "承認済み", // SHORT
+    "agy.set.approval.changed": "承認後に変更", // SHORT
+    "agy.set.argv": "コマンド",
+    "agy.set.env": "環境変数の名前",
+    "agy.set.cwd": "フォルダー",
+    "agy.set.cwdRule": "セッションのフォルダー、またはその中のフォルダー",
+    "agy.set.hash": "ハッシュ",
+    "agy.set.approve": "承認", // SHORT
+    "agy.set.withdraw": "承認を取り消す", // SHORT
+    "agy.set.approvedNow": "承認しました。",
+    "agy.set.withdrawn": "承認を取り消しました。実行は始まりません。",
+    "agy.set.workerHead": "ワーカーエージェント（piayn-worker）",
+    "agy.set.worker.none": "未インストール", // SHORT
+    "agy.set.worker.installed": "インストール済み", // SHORT
+    "agy.set.worker.changed": "変更あり", // SHORT
+    "agy.set.worker.outdated": "更新あり", // SHORT
+    "agy.set.worker.foreign": "piayn のものではない", // SHORT
+    "agy.set.worker.unsafe": "書き込めない", // SHORT
+    "agy.set.workerWhy.none": "インストールすると、実行中の run にメッセージ（あなたとエージェントの）を送れます。hook が次のモデル呼び出しの前に agy に渡します。あなたの agy エージェントフォルダーに書き込みます。",
+    "agy.set.workerWhy.installed": "エージェントを指定しない実行がこれを使います。",
+    "agy.set.workerWhy.changed": "piayn の外でファイルが変更されました。次の実行の前に書き直します。",
+    "agy.set.workerWhy.outdated": "この piayn に新しい版があります。使うには更新してください。",
+    "agy.set.workerWhy.foreign": "piayn が書いていない同じ名前のエージェントがあります。piayn は触れません。",
+    "agy.set.workerWhy.unsafe": "フォルダーに安全に書き込めません。",
+    "agy.set.install": "インストール…", // SHORT
+    "agy.set.update": "更新…", // SHORT
+    "agy.set.remove": "削除", // SHORT
+    "agy.set.cancel": "キャンセル", // SHORT
+    "agy.set.confirmHead": "ワーカーエージェントを書き込みますか？",
+    "agy.set.confirmHint": "これらのファイルをこのフォルダーに書きます。このエージェントを使う実行のたびに agy が hook コマンドを実行します。",
+    "agy.set.folder": "フォルダー",
+    "agy.set.files": "ファイル",
+    "agy.set.bytes": "{count} バイト",
+    "agy.set.hooks": "hook コマンド",
+    "agy.set.workerInstalled": "ワーカーエージェントをインストールしました。",
+    "agy.set.workerRemoved": "ワーカーエージェントを削除しました。",
+    "agy.card.title": "Antigravity の実行を始めようとしています",
+    "agy.card.titleResume": "Antigravity が会話を続けようとしています",
+    "agy.card.folder": "フォルダー",
+    "agy.card.folderSession": "セッションのフォルダー",
+    "agy.card.mode": "モード",
+    "agy.card.isolated": "分離（{flag}）",
+    "agy.card.notIsolated": "分離なし（{flag} なし）",
+    "agy.card.model": "モデル",
+    "agy.card.conversation": "会話",
+    "agy.card.task": "タスク",
+    "agy.card.taskMore": "さらに {count} 文字（表示しない）",
+    "agy.card.allow": "許可", // SHORT
+    "agy.card.decline": "拒否", // SHORT
+    "agy.card.allowing": "許可しています…",
+    "agy.card.declining": "拒否しています…",
+    "agy.err.badSetting": "その値は正しくありません（{setting}）",
+    "agy.err.badApprove": "実行の仕様のハッシュではありません",
+    "agy.err.specChanged": "表示した後に実行の仕様が変わりました。もう一度見てください",
+    "agy.err.badAllow": "実行カードへの応答ではありません",
+    "agy.err.cardGone": "この実行はもう待っていません",
+    "agy.err.off": "Antigravity はオフです（設定 > 拡張機能）",
+    "agy.err.notFound": "agy が見つかりません",
+    "agy.err.lookupFailed": "agy が応答しませんでした",
+    "agy.err.workerChanged": "表示した後にワーカーエージェントの内容が変わりました。もう一度見てください",
+    "agy.err.workerForeign": "piayn が書いていない同じ名前のエージェントがあります",
+    "agy.err.workerUnsafe": "ワーカーエージェントのフォルダーに安全に書き込めません",
+    "agy.err.badWorker": "ワーカーエージェントの操作ではありません",
+    "agy.err.badSteer": "メッセージが空か長すぎます",
+    "agy.err.runGone": "このセッションにその Antigravity の実行はありません",
+    "agy.err.steerUnavailable": "この実行は今メッセージを受け取れません",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "表示",

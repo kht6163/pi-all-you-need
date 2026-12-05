@@ -173,6 +173,127 @@
     "agy.run.result": "结果：{status}，{turns} 轮",
     "agy.run.gone": "已消失", // SHORT
     "agy.run.goneStart": "此运行日志的开头已消失（太长）：最前面的步骤不显示。",
+    // the settings sheet and the run card (Stage 9.5l): Settings > Extensions' Antigravity settings, a run's card
+    "agy.set.open": "Antigravity 设置…", // SHORT
+    "agy.set.title": "Antigravity 设置",
+    "agy.set.close": "关闭", // SHORT
+    "agy.set.warnShare": "任何能打开 piayn 的人都可以更改并批准这些设置，并允许用你的 Antigravity 账户运行（每次批准和应答都会记录来源地址）。如果其他人能访问此服务器，请关闭此开关。",
+    "agy.set.warnGoogle": "运行发送的内容（任务以及 agy 读取的项目文件）会发送给 Google，Google 可能会审查。请在这台计算机的终端中登录 agy。",
+    "agy.set.loading": "正在加载…",
+    "agy.set.offNote": "Antigravity 开关已关闭：不会开始运行，也不会查询 agy 的模型和代理。",
+    "agy.set.bgNote": "后台任务已关闭：Antigravity 运行也需要开启它。",
+    "agy.set.agyHead": "agy",
+    "agy.set.path": "agy 的路径",
+    "agy.set.pathHint": "绝对路径；留空则使用服务器 PATH 中的第一个 agy。",
+    "agy.set.found": "运行：{path}（{version}）",
+    "agy.set.notFound": "未找到 agy。",
+    "agy.set.save": "保存", // SHORT
+    "agy.set.saved": "已保存。",
+    "agy.set.runHead": "运行方式",
+    "agy.set.mode": "权限模式",
+    "agy.set.modeName.plan": "计划（plan）",
+    "agy.set.modeName.accept-edits": "接受编辑（accept-edits）",
+    "agy.set.modeName.auto": "自动（auto）",
+    "agy.set.modeName.skip-permissions": "跳过权限（skip-permissions）",
+    "agy.set.modeHint.plan": "agy 只做计划和读取，修改任何内容前都会询问。默认值。",
+    "agy.set.modeHint.accept-edits": "agy 会不经询问地编辑文件；其他操作前会询问。",
+    "agy.set.modeHint.auto": "由 agy 决定询问什么。",
+    "agy.set.modeHint.skip-permissions": "agy 不经询问地执行所有命令和编辑。仅用于可以丢失的文件夹。",
+    "agy.set.skipBadge": "不询问", // SHORT
+    "agy.set.isolate": "agy 自带的隔离（{flag}）",
+    "agy.set.isolateHint": "agy 在自身的限制内运行命令（默认开启）。",
+    "agy.set.each": "每次运行都确认",
+    "agy.set.eachHint": "每次运行都等待你在会话中的卡片上允许（默认开启）。",
+    "agy.set.resume": "重启后继续",
+    "agy.set.resumeHint": "被服务器重启中断的运行会在下次启动时于同一对话中继续（最多连续 3 次）。",
+    "agy.set.useWorker": "使用 piayn 的工作代理",
+    "agy.set.useWorkerHint": "未设置代理时，运行会使用 piayn-worker（在下方安装后），这样你和代理可以在运行时给它发消息。",
+    "agy.set.agent": "代理",
+    "agy.set.agentHint": "agy 的代理之一（从列表中选择或输入）；留空则不使用。",
+    "agy.set.modelHead": "模型",
+    "agy.set.refresh": "刷新", // SHORT
+    "agy.set.looking": "正在询问 agy…",
+    "agy.set.lookupFailed": "agy 没有响应：{error}",
+    "agy.set.model": "模型",
+    "agy.set.modelDefault": "agy 的默认值",
+    "agy.set.modelTyped": "模型 ID",
+    "agy.set.modelTypedHint": "或输入 agy 认识的 ID；留空则使用 agy 的默认值。",
+    "agy.set.effort": "思考程度",
+    "agy.set.effortDefault": "agy 的默认值",
+    "agy.set.effortBaked": "此模型的名称已决定其思考程度。",
+    "agy.set.minutes": "时间上限（分钟）",
+    "agy.set.minutesHint": "运行超过此时间即结束；0 表示不限。",
+    "agy.set.compact": "自动压缩",
+    "agy.set.compactHint": "agy 压缩对话的时机：100K 及以上的 token 数（250K）或 20% 及以上的比例（40%）；留空则使用 agy 的默认值。",
+    "agy.set.specHead": "运行规格",
+    "agy.set.specHint": "只有与此处批准的内容一致时才会开始运行。更改路径、模式、隔离、每次运行都确认、代理、工作代理或重启后继续，都需要重新批准。",
+    "agy.set.approval.none": "未批准", // SHORT
+    "agy.set.approval.approved": "已批准", // SHORT
+    "agy.set.approval.changed": "批准后已更改", // SHORT
+    "agy.set.argv": "命令",
+    "agy.set.env": "环境变量名",
+    "agy.set.cwd": "文件夹",
+    "agy.set.cwdRule": "会话的文件夹，或其中的文件夹",
+    "agy.set.hash": "哈希",
+    "agy.set.approve": "批准", // SHORT
+    "agy.set.withdraw": "撤销批准", // SHORT
+    "agy.set.approvedNow": "已批准。",
+    "agy.set.withdrawn": "已撤销批准：不会开始运行。",
+    "agy.set.workerHead": "工作代理（piayn-worker）",
+    "agy.set.worker.none": "未安装", // SHORT
+    "agy.set.worker.installed": "已安装", // SHORT
+    "agy.set.worker.changed": "已更改", // SHORT
+    "agy.set.worker.outdated": "有更新", // SHORT
+    "agy.set.worker.foreign": "不是 piayn 的", // SHORT
+    "agy.set.worker.unsafe": "无法写入", // SHORT
+    "agy.set.workerWhy.none": "安装后可以给正在运行的任务发送消息（你和代理的）：它的 hook 会在下一次模型调用前交给 agy。它写在你的 agy 代理文件夹中。",
+    "agy.set.workerWhy.installed": "未设置代理的运行会使用它。",
+    "agy.set.workerWhy.changed": "其文件在 piayn 之外被更改：下次运行前会重新写入。",
+    "agy.set.workerWhy.outdated": "此 piayn 有更新的版本：更新后才能使用。",
+    "agy.set.workerWhy.foreign": "存在一个同名但不是 piayn 写入的代理：piayn 不会改动它。",
+    "agy.set.workerWhy.unsafe": "无法安全地写入其文件夹。",
+    "agy.set.install": "安装…", // SHORT
+    "agy.set.update": "更新…", // SHORT
+    "agy.set.remove": "移除", // SHORT
+    "agy.set.cancel": "取消", // SHORT
+    "agy.set.confirmHead": "写入工作代理吗？",
+    "agy.set.confirmHint": "这些文件将写入此文件夹；每次使用此代理的运行中，agy 都会执行这些 hook 命令。",
+    "agy.set.folder": "文件夹",
+    "agy.set.files": "文件",
+    "agy.set.bytes": "{count} 字节",
+    "agy.set.hooks": "hook 命令",
+    "agy.set.workerInstalled": "已安装工作代理。",
+    "agy.set.workerRemoved": "已移除工作代理。",
+    "agy.card.title": "Antigravity 想要开始运行",
+    "agy.card.titleResume": "Antigravity 想要继续一个对话",
+    "agy.card.folder": "文件夹",
+    "agy.card.folderSession": "会话的文件夹",
+    "agy.card.mode": "模式",
+    "agy.card.isolated": "隔离（{flag}）",
+    "agy.card.notIsolated": "不隔离（无 {flag}）",
+    "agy.card.model": "模型",
+    "agy.card.conversation": "对话",
+    "agy.card.task": "任务",
+    "agy.card.taskMore": "还有 {count} 个字符未显示",
+    "agy.card.allow": "允许", // SHORT
+    "agy.card.decline": "拒绝", // SHORT
+    "agy.card.allowing": "正在允许…",
+    "agy.card.declining": "正在拒绝…",
+    "agy.err.badSetting": "该值无效（{setting}）",
+    "agy.err.badApprove": "不是运行规格的哈希",
+    "agy.err.specChanged": "运行规格在显示后已更改：请重新查看",
+    "agy.err.badAllow": "不是运行卡片的应答",
+    "agy.err.cardGone": "此运行已不再等待",
+    "agy.err.off": "Antigravity 已关闭（设置 > 扩展）",
+    "agy.err.notFound": "未找到 agy",
+    "agy.err.lookupFailed": "agy 没有响应",
+    "agy.err.workerChanged": "工作代理要写入的内容在显示后已更改：请重新查看",
+    "agy.err.workerForeign": "存在一个同名但不是 piayn 写入的代理",
+    "agy.err.workerUnsafe": "无法安全地写入工作代理的文件夹",
+    "agy.err.badWorker": "不是工作代理操作",
+    "agy.err.badSteer": "消息为空或太长",
+    "agy.err.runGone": "此会话中没有该 Antigravity 运行",
+    "agy.err.steerUnavailable": "此运行现在无法接收消息",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "外观",

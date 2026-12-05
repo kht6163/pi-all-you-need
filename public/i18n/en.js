@@ -172,6 +172,127 @@
     "agy.run.result": "Result: {status}, {turns, plural, one {# turn} other {# turns}}",
     "agy.run.gone": "Gone", // SHORT
     "agy.run.goneStart": "The start of this run's log is gone (it grew too long): its first steps are not shown.",
+    // the settings sheet and the run card (Stage 9.5l): Settings > Extensions' Antigravity settings, a run's card
+    "agy.set.open": "Antigravity settings…", // SHORT
+    "agy.set.title": "Antigravity settings",
+    "agy.set.close": "Close", // SHORT
+    "agy.set.warnShare": "Anyone who can open piayn can change these settings, approve them and allow runs on your Antigravity account (each approval and answer logs who sent it). If others can reach this server, keep the switch off.",
+    "agy.set.warnGoogle": "What a run is sent — the task and the project files agy reads — goes to Google, which may review it. Sign in to agy in a terminal on this computer.",
+    "agy.set.loading": "Loading…",
+    "agy.set.offNote": "The Antigravity switch is off: no run starts, and agy's models and agents are not looked up.",
+    "agy.set.bgNote": "Background tasks are off: Antigravity runs need them on too.",
+    "agy.set.agyHead": "agy",
+    "agy.set.path": "Path to agy",
+    "agy.set.pathHint": "An absolute path; empty: the first agy on the server's PATH.",
+    "agy.set.found": "Runs {path} ({version})",
+    "agy.set.notFound": "agy was not found.",
+    "agy.set.save": "Save", // SHORT
+    "agy.set.saved": "Saved.",
+    "agy.set.runHead": "How a run runs",
+    "agy.set.mode": "Permission mode",
+    "agy.set.modeName.plan": "Plan",
+    "agy.set.modeName.accept-edits": "Accept edits",
+    "agy.set.modeName.auto": "Auto",
+    "agy.set.modeName.skip-permissions": "Skip permissions",
+    "agy.set.modeHint.plan": "agy plans and reads; it asks before it changes anything. The default.",
+    "agy.set.modeHint.accept-edits": "agy edits files without asking; it asks before other actions.",
+    "agy.set.modeHint.auto": "agy decides what to ask about.",
+    "agy.set.modeHint.skip-permissions": "agy runs every command and edit without asking. Only for a folder you can lose.",
+    "agy.set.skipBadge": "No questions", // SHORT
+    "agy.set.isolate": "agy's own isolation ({flag})",
+    "agy.set.isolateHint": "agy runs its commands with its own limits (on by default).",
+    "agy.set.each": "A card for each run",
+    "agy.set.eachHint": "Each run waits for you to allow it on a card in the session (on by default).",
+    "agy.set.resume": "Go on after a restart",
+    "agy.set.resumeHint": "A run the server's restart cut off goes on in the same conversation at the next start (three times in a row at most).",
+    "agy.set.useWorker": "Use piayn's worker agent",
+    "agy.set.useWorkerHint": "With no agent set, a run uses piayn-worker (when installed below), which lets you and the agent send it messages while it runs.",
+    "agy.set.agent": "Agent",
+    "agy.set.agentHint": "One of agy's agents (its list, or typed); empty: none.",
+    "agy.set.modelHead": "Model",
+    "agy.set.refresh": "Refresh", // SHORT
+    "agy.set.looking": "Asking agy…",
+    "agy.set.lookupFailed": "agy did not answer: {error}",
+    "agy.set.model": "Model",
+    "agy.set.modelDefault": "agy's default",
+    "agy.set.modelTyped": "Model id",
+    "agy.set.modelTypedHint": "Or type one agy knows; empty: agy's default.",
+    "agy.set.effort": "Effort",
+    "agy.set.effortDefault": "agy's default",
+    "agy.set.effortBaked": "This model's name sets its effort.",
+    "agy.set.minutes": "Time limit (minutes)",
+    "agy.set.minutesHint": "A run ends after this long; 0: no limit.",
+    "agy.set.compact": "Auto-compact",
+    "agy.set.compactHint": "When agy compacts its conversation: a token count of 100K or more (250K) or a share of 20% or more (40%); empty: agy's default.",
+    "agy.set.specHead": "Run spec",
+    "agy.set.specHint": "A run starts only with what you approved here. Changing the path, the mode, the isolation, a card for each run, the agent, the worker or going on after a restart needs a new approval.",
+    "agy.set.approval.none": "Not approved", // SHORT
+    "agy.set.approval.approved": "Approved", // SHORT
+    "agy.set.approval.changed": "Changed since approved", // SHORT
+    "agy.set.argv": "Command",
+    "agy.set.env": "Environment names",
+    "agy.set.cwd": "Folder",
+    "agy.set.cwdRule": "The session's folder, or a folder inside it",
+    "agy.set.hash": "Hash",
+    "agy.set.approve": "Approve", // SHORT
+    "agy.set.withdraw": "Withdraw approval", // SHORT
+    "agy.set.approvedNow": "Approved.",
+    "agy.set.withdrawn": "Approval withdrawn: no run starts.",
+    "agy.set.workerHead": "Worker agent (piayn-worker)",
+    "agy.set.worker.none": "Not installed", // SHORT
+    "agy.set.worker.installed": "Installed", // SHORT
+    "agy.set.worker.changed": "Changed", // SHORT
+    "agy.set.worker.outdated": "Update available", // SHORT
+    "agy.set.worker.foreign": "Not piayn's", // SHORT
+    "agy.set.worker.unsafe": "Cannot be written", // SHORT
+    "agy.set.workerWhy.none": "Install it to send a running run messages (yours and the agent's): its hooks hand them to agy before its next model call. It is written in your agy agents folder.",
+    "agy.set.workerWhy.installed": "Runs with no agent set use it.",
+    "agy.set.workerWhy.changed": "Its files were changed outside piayn: they are written again before the next run.",
+    "agy.set.workerWhy.outdated": "This piayn has a newer version: update it to use it.",
+    "agy.set.workerWhy.foreign": "An agent of that name that piayn did not write is there: piayn leaves it alone.",
+    "agy.set.workerWhy.unsafe": "Its folder cannot be written safely.",
+    "agy.set.install": "Install…", // SHORT
+    "agy.set.update": "Update…", // SHORT
+    "agy.set.remove": "Remove", // SHORT
+    "agy.set.cancel": "Cancel", // SHORT
+    "agy.set.confirmHead": "Write the worker agent?",
+    "agy.set.confirmHint": "These files go in this folder; agy runs the hook commands in each of its runs that use the agent.",
+    "agy.set.folder": "Folder",
+    "agy.set.files": "Files",
+    "agy.set.bytes": "{count, plural, one {# byte} other {# bytes}}",
+    "agy.set.hooks": "Hook commands",
+    "agy.set.workerInstalled": "The worker agent is installed.",
+    "agy.set.workerRemoved": "The worker agent is removed.",
+    "agy.card.title": "Antigravity wants to start a run",
+    "agy.card.titleResume": "Antigravity wants to go on in a conversation",
+    "agy.card.folder": "Folder",
+    "agy.card.folderSession": "The session's folder",
+    "agy.card.mode": "Mode",
+    "agy.card.isolated": "isolated ({flag})",
+    "agy.card.notIsolated": "not isolated (no {flag})",
+    "agy.card.model": "Model",
+    "agy.card.conversation": "Conversation",
+    "agy.card.task": "The task",
+    "agy.card.taskMore": "{count, plural, one {# more character} other {# more characters}} not shown",
+    "agy.card.allow": "Allow", // SHORT
+    "agy.card.decline": "Decline", // SHORT
+    "agy.card.allowing": "Allowing…",
+    "agy.card.declining": "Declining…",
+    "agy.err.badSetting": "That value is not valid ({setting})",
+    "agy.err.badApprove": "Not a run spec's hash",
+    "agy.err.specChanged": "The run spec changed since it was shown: look at it again",
+    "agy.err.badAllow": "Not a run card's answer",
+    "agy.err.cardGone": "This run no longer waits",
+    "agy.err.off": "Antigravity is off (Settings > Extensions)",
+    "agy.err.notFound": "agy was not found",
+    "agy.err.lookupFailed": "agy did not answer",
+    "agy.err.workerChanged": "What the worker agent writes changed since it was shown: look at it again",
+    "agy.err.workerForeign": "An agent of that name that piayn did not write is there",
+    "agy.err.workerUnsafe": "The worker agent's folder cannot be written safely",
+    "agy.err.badWorker": "Not a worker agent action",
+    "agy.err.badSteer": "The message is empty or too long",
+    "agy.err.runGone": "No such Antigravity run in this session",
+    "agy.err.steerUnavailable": "This run cannot take a message now",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "Appearance",

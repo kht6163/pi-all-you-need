@@ -12,6 +12,7 @@ import { page } from "../../core/page-ref.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { bg } from "../background/store.ts";
+import "./errors.ts"; // (Stage 9.5l) the agy_* request error codes' texts
 
 export type Usage = { input: number; output: number; thinking: number; cacheRead: number; total: number };
 export type Step = {

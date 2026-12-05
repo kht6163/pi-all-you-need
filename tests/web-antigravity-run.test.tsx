@@ -67,11 +67,12 @@ const first = (more: Record<string, unknown> = {}) => ({ gen: "g1", rev: 6, fres
 
 describe("Antigravity's run view (React)", () => {
   test("registered: the layers part (14), bg-output 154 and open 164 on the session's stream, sessionClose 174, the overlay agy-run; openAgyRun by name; no chunk (no sheet drawn) before a run opens", () => {
-    expect(page.hooks).toEqual([["sessionClose", 174]]);
+    // (Stage 9.5l's registrations in the same index.ts: tests/web-antigravity-settings.test.tsx)
+    expect(page.hooks.filter(([n]) => n === "sessionClose")).toEqual([["sessionClose", 174]]);
     expect(page.sse).toEqual([["bg-output", "session", 154], ["open", "session", 164]]);
-    expect(page.overlays).toEqual([["agy-run", { login: 84, hashchange: 54, "open:overlay": 54, "open:launcher": 64, "open:settings": 54, settings: 64 }]]);
+    expect(page.overlays.filter(([n]) => n === "agy-run")).toEqual([["agy-run", { login: 84, hashchange: 54, "open:overlay": 54, "open:launcher": 64, "open:settings": 54, settings: 64 }]]);
     expect(typeof TW.exposed().openAgyRun).toBe("function");
-    expect([OPEN.runMod(), OPEN.gate.getState().on, $("agy-run"), partsOf("layers").length]).toEqual([null, false, null, 1]);
+    expect([OPEN.runMod(), OPEN.gate.getState().on, $("agy-run"), partsOf("layers").length]).toEqual([null, false, null, 2]);
   });
 
   test("opened: the head, the task, the steps, a tool call with its output and exit code; no steer field while it cannot take a message (why not)", async () => {

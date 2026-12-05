@@ -12,9 +12,17 @@
 // Stage 5.6k (D294): the GitHub card (pr-watch, push, pr-comment as three blocks of one card, each its own switch): push
 // On by a click saves push alone (pr-comment stays off) and keeps the focus on push's chosen option, openExtension lands
 // on pr-comment's block, nothing overflows at 390 px; the switch goes back to its default (also when the step fails).
+// Stage 9.5l (D451): Antigravity's card has Settings… (the settings sheet #agy-set, a lazy chunk): agy found (the fake,
+// tests/fixtures/fake-agy) with its models, a mode picked saved at once, Approve, the worker's Install showing its hook
+// commands first, Remove; then a run's card on the antigravity call's tool card (a card for each run, on by default):
+// Allow starts it. Everything goes back to its default (also when the step fails).
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { agyEnv } from "../helpers/agy.ts";
+import { freshSession, layers, postFromPage, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+
+/** (Stage 9.5l) The fragment server's agy is the fake (as tests/e2e.d/background.ts's). */
+export const serverEnv = agyEnv();
 
 const FORGET = `__piayn.pushOn = null; __piayn.spendOn = null; __piayn.tagsOn = null; __piayn.dsnOn = null;`;
 const KNOWN = `[__piayn.pushOn, __piayn.spendOn, __piayn.tagsOn, __piayn.dsnOn]`;
@@ -108,6 +116,64 @@ export default [
       await page.until(`innerWidth > 899 && document.getElementById("st-tabs").getAttribute("aria-orientation") === "vertical"`, "the desktop width again");
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
+    },
+  },
+  {
+    name: "ext switches (Stage 9.5l): Antigravity's settings sheet (models, a mode, Approve, the worker's Install and Remove); a run's card, Allow",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const view = () => page.eval<any>(`fetch("/api/antigravity").then((r) => r.json())`);
+      const sheet = `document.getElementById("agy-set")`;
+      expect(await postFromPage(page, "/api/extensions", { id: "antigravity", on: true })).toBe(200);
+      try {
+        await page.eval(`__piayn.openSettings("extensions")`);
+        await page.until(`!!document.getElementById("agy-set-open")`, "the card's Settings…");
+        expect(await page.eval<string>(`document.getElementById("agy-set-open").textContent`)).toBe(await tr(page, "agy.set.open"));
+        await page.eval(`document.getElementById("agy-set-open").click()`);
+        await page.until(`${sheet} && !${sheet}.hidden && document.querySelectorAll("#agy-set-model option").length === 5`, "the sheet with agy's models", 20_000);
+        expect(await page.eval<string>(`document.querySelector("#agy-set .agy-set-found").textContent`)).toContain("fake-agy");
+        expect(await page.eval<string>(`document.querySelector("#agy-set .agy-set-approval").textContent`)).toBe(await tr(page, "agy.set.approval.none"));
+        // a mode: saved at once
+        await page.eval(setValue("#agy-set-mode", "accept-edits", { events: ["change"] }));
+        await page.until(`document.querySelector("#agy-set .agy-set-argv").textContent.includes("accept-edits")`, "the spec read again");
+        expect((await view()).settings.mode).toBe("accept-edits");
+        // Approve: the spec shown
+        await page.eval(`document.querySelector("#agy-set .agy-set-approve").click()`);
+        await page.until(`document.querySelector("#agy-set .agy-set-spec").dataset.approval === "approved"`, "approved");
+        expect((await view()).approval).toBe("approved");
+        // the worker: Install shows what it writes first; then Remove
+        await page.eval(`document.querySelector("#agy-set .agy-set-install").click()`);
+        await page.until(`document.querySelectorAll("#agy-set .agy-set-confirm .agy-set-hooks li").length === 3`, "the confirm window with its hook commands");
+        await page.eval(`document.querySelector("#agy-set .agy-set-install-ok").click()`);
+        await page.until(`document.querySelector("#agy-set .agy-set-worker").dataset.state === "installed"`, "installed");
+        await page.eval(`document.querySelector("#agy-set .agy-set-remove").click()`);
+        await page.until(`document.querySelector("#agy-set .agy-set-worker").dataset.state === "none"`, "removed");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${sheet}.hidden`, "the sheet closed");
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
+        // a run's card on the call's tool card: what would run; Allow starts it
+        await submit(page, `STUB_TOOL:antigravity ${JSON.stringify({ action: "start", task: "Look around." })}`);
+        await page.until(`!!document.querySelector(".agy-card .agy-card-allow")`, "the run's card", 20_000);
+        expect(await page.eval<string>(`document.querySelector(".agy-card .agy-card-mode").textContent`)).toBe(await tr(page, "agy.set.modeName.accept-edits"));
+        expect(await page.eval<string>(`document.querySelector(".agy-card .agy-card-pre").textContent`)).toBe("Look around.");
+        await page.eval(`document.querySelector(".agy-card .agy-card-allow").click()`);
+        await page.until(`!document.querySelector(".agy-card")`, "the card gone once allowed", 20_000);
+        // (the fake's run ends by itself: nothing runs on)
+        const runs = `fetch("/api/sessions/${sid}/antigravity").then((r) => r.json()).then((d) => d.runs.map((x) => x.status))`;
+        for (let i = 0, s: string[] = []; ; i++, await Bun.sleep(100)) {
+          s = await page.eval<string[]>(runs);
+          if (s.length === 1 && s[0] !== "running" && s[0] !== "starting") break;
+          if (i > 200) throw new Error(`the allowed run did not end: ${JSON.stringify(s)}`);
+        }
+      } finally {
+        await postFromPage(page, "/api/antigravity/approve", { hash: null });
+        await postFromPage(page, "/api/antigravity/settings", { mode: "plan" });
+        await postFromPage(page, "/api/extensions", { id: "antigravity", on: null });
+      }
+      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

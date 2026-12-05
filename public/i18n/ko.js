@@ -194,6 +194,127 @@
     "agy.run.result": "결과: {status}, 턴 {turns}개",
     "agy.run.gone": "없어짐", // SHORT
     "agy.run.goneStart": "이 실행 로그의 앞부분이 없어져(너무 길어짐) 처음 단계는 보이지 않습니다.",
+    // the settings sheet and the run card (Stage 9.5l): Settings > Extensions' Antigravity settings, a run's card
+    "agy.set.open": "Antigravity 설정…", // SHORT
+    "agy.set.title": "Antigravity 설정",
+    "agy.set.close": "닫기", // SHORT
+    "agy.set.warnShare": "piayn을 열 수 있는 사람은 누구나 이 설정을 바꾸고 승인하고, 내 Antigravity 계정으로 실행을 허용할 수 있습니다(승인·응답마다 보낸 주소를 기록). 다른 사람이 이 서버에 닿을 수 있으면 스위치를 끄세요.",
+    "agy.set.warnGoogle": "실행에 보내는 것(task와 agy가 읽는 프로젝트 파일)은 Google로 가며 Google이 검토할 수 있습니다. agy 로그인은 이 컴퓨터의 터미널에서 하세요.",
+    "agy.set.loading": "불러오는 중…",
+    "agy.set.offNote": "Antigravity 스위치가 꺼져 있습니다. 실행이 시작되지 않고 agy의 모델·에이전트 목록도 조회하지 않습니다.",
+    "agy.set.bgNote": "백그라운드 작업이 꺼져 있습니다. Antigravity 실행에는 이것도 켜져 있어야 합니다.",
+    "agy.set.agyHead": "agy",
+    "agy.set.path": "agy 경로",
+    "agy.set.pathHint": "절대 경로. 비우면 서버 PATH의 첫 agy.",
+    "agy.set.found": "실행 파일: {path} ({version})",
+    "agy.set.notFound": "agy를 찾지 못했습니다.",
+    "agy.set.save": "저장", // SHORT
+    "agy.set.saved": "저장했습니다.",
+    "agy.set.runHead": "실행 방식",
+    "agy.set.mode": "권한 모드",
+    "agy.set.modeName.plan": "계획(plan)",
+    "agy.set.modeName.accept-edits": "편집 허용(accept-edits)",
+    "agy.set.modeName.auto": "자동(auto)",
+    "agy.set.modeName.skip-permissions": "권한 건너뛰기(skip-permissions)",
+    "agy.set.modeHint.plan": "agy가 계획하고 읽기만 하며, 무엇을 바꾸기 전에 묻습니다. 기본값.",
+    "agy.set.modeHint.accept-edits": "agy가 묻지 않고 파일을 고칩니다. 다른 동작은 먼저 묻습니다.",
+    "agy.set.modeHint.auto": "무엇을 물을지 agy가 정합니다.",
+    "agy.set.modeHint.skip-permissions": "agy가 모든 명령과 편집을 묻지 않고 실행합니다. 잃어도 되는 폴더에서만 쓰세요.",
+    "agy.set.skipBadge": "묻지 않음", // SHORT
+    "agy.set.isolate": "agy 자체 격리({flag})",
+    "agy.set.isolateHint": "agy가 자기 제한 안에서 명령을 실행합니다(기본 켬).",
+    "agy.set.each": "실행마다 확인",
+    "agy.set.eachHint": "실행마다 세션의 카드에서 허용해야 시작합니다(기본 켬).",
+    "agy.set.resume": "재시작 뒤 이어 가기",
+    "agy.set.resumeHint": "서버 재시작으로 끊긴 실행을 다음 시작 때 같은 대화로 이어 갑니다(연속 3번까지).",
+    "agy.set.useWorker": "piayn 작업자 에이전트 쓰기",
+    "agy.set.useWorkerHint": "에이전트를 정하지 않으면 실행이 piayn-worker(아래에서 설치했을 때)를 써서, 도는 동안 나와 에이전트가 메시지를 보낼 수 있습니다.",
+    "agy.set.agent": "에이전트",
+    "agy.set.agentHint": "agy 에이전트 하나(목록에서 또는 직접 입력). 비우면 없음.",
+    "agy.set.modelHead": "모델",
+    "agy.set.refresh": "새로 고침", // SHORT
+    "agy.set.looking": "agy에 묻는 중…",
+    "agy.set.lookupFailed": "agy가 답하지 않았습니다: {error}",
+    "agy.set.model": "모델",
+    "agy.set.modelDefault": "agy 기본값",
+    "agy.set.modelTyped": "모델 id",
+    "agy.set.modelTypedHint": "또는 agy가 아는 id를 입력. 비우면 agy 기본값.",
+    "agy.set.effort": "생각 정도",
+    "agy.set.effortDefault": "agy 기본값",
+    "agy.set.effortBaked": "이 모델은 이름에 생각 정도가 들어 있습니다.",
+    "agy.set.minutes": "시간 상한(분)",
+    "agy.set.minutesHint": "실행은 이 시간이 지나면 끝납니다. 0이면 상한 없음.",
+    "agy.set.compact": "자동 압축",
+    "agy.set.compactHint": "agy가 대화를 압축하는 시점: 100K 이상 토큰 수(250K) 또는 20% 이상 비율(40%). 비우면 agy 기본값.",
+    "agy.set.specHead": "실행 명세",
+    "agy.set.specHint": "여기서 승인한 그대로일 때만 실행이 시작됩니다. 경로·모드·격리·실행마다 확인·에이전트·작업자·재시작 뒤 이어 가기를 바꾸면 다시 승인해야 합니다.",
+    "agy.set.approval.none": "승인 안 됨", // SHORT
+    "agy.set.approval.approved": "승인됨", // SHORT
+    "agy.set.approval.changed": "승인 뒤 바뀜", // SHORT
+    "agy.set.argv": "명령",
+    "agy.set.env": "환경 변수 이름",
+    "agy.set.cwd": "폴더",
+    "agy.set.cwdRule": "세션 폴더 또는 그 안의 폴더",
+    "agy.set.hash": "해시",
+    "agy.set.approve": "승인", // SHORT
+    "agy.set.withdraw": "승인 취소", // SHORT
+    "agy.set.approvedNow": "승인했습니다.",
+    "agy.set.withdrawn": "승인을 취소했습니다. 실행이 시작되지 않습니다.",
+    "agy.set.workerHead": "작업자 에이전트(piayn-worker)",
+    "agy.set.worker.none": "설치 안 됨", // SHORT
+    "agy.set.worker.installed": "설치됨", // SHORT
+    "agy.set.worker.changed": "바뀜", // SHORT
+    "agy.set.worker.outdated": "업데이트 있음", // SHORT
+    "agy.set.worker.foreign": "piayn 것이 아님", // SHORT
+    "agy.set.worker.unsafe": "쓸 수 없음", // SHORT
+    "agy.set.workerWhy.none": "설치하면 도는 실행에 메시지(나와 에이전트의)를 보낼 수 있습니다. hook이 다음 모델 호출 전에 agy에 건넵니다. 내 agy 에이전트 폴더에 씁니다.",
+    "agy.set.workerWhy.installed": "에이전트를 정하지 않은 실행이 이것을 씁니다.",
+    "agy.set.workerWhy.changed": "piayn 밖에서 파일이 바뀌었습니다. 다음 실행 전에 다시 씁니다.",
+    "agy.set.workerWhy.outdated": "이 piayn에 더 새 버전이 있습니다. 쓰려면 업데이트하세요.",
+    "agy.set.workerWhy.foreign": "piayn이 쓰지 않은 같은 이름의 에이전트가 있습니다. piayn은 건드리지 않습니다.",
+    "agy.set.workerWhy.unsafe": "폴더를 안전하게 쓸 수 없습니다.",
+    "agy.set.install": "설치…", // SHORT
+    "agy.set.update": "업데이트…", // SHORT
+    "agy.set.remove": "제거", // SHORT
+    "agy.set.cancel": "취소", // SHORT
+    "agy.set.confirmHead": "작업자 에이전트를 쓸까요?",
+    "agy.set.confirmHint": "이 파일들을 이 폴더에 씁니다. 이 에이전트를 쓰는 실행마다 agy가 hook 명령을 실행합니다.",
+    "agy.set.folder": "폴더",
+    "agy.set.files": "파일",
+    "agy.set.bytes": "{count}바이트",
+    "agy.set.hooks": "hook 명령",
+    "agy.set.workerInstalled": "작업자 에이전트를 설치했습니다.",
+    "agy.set.workerRemoved": "작업자 에이전트를 제거했습니다.",
+    "agy.card.title": "Antigravity 실행을 시작하려 합니다",
+    "agy.card.titleResume": "Antigravity가 대화를 이어 가려 합니다",
+    "agy.card.folder": "폴더",
+    "agy.card.folderSession": "세션 폴더",
+    "agy.card.mode": "모드",
+    "agy.card.isolated": "격리({flag})",
+    "agy.card.notIsolated": "격리 없음({flag} 없음)",
+    "agy.card.model": "모델",
+    "agy.card.conversation": "대화",
+    "agy.card.task": "task",
+    "agy.card.taskMore": "{count}자 더 있음(표시 안 함)",
+    "agy.card.allow": "허용", // SHORT
+    "agy.card.decline": "거절", // SHORT
+    "agy.card.allowing": "허용하는 중…",
+    "agy.card.declining": "거절하는 중…",
+    "agy.err.badSetting": "올바른 값이 아닙니다({setting})",
+    "agy.err.badApprove": "실행 명세의 해시가 아닙니다",
+    "agy.err.specChanged": "보인 뒤 실행 명세가 바뀌었습니다. 다시 보세요",
+    "agy.err.badAllow": "실행 카드의 응답이 아닙니다",
+    "agy.err.cardGone": "이 실행은 더 기다리지 않습니다",
+    "agy.err.off": "Antigravity가 꺼져 있습니다(설정 > 확장)",
+    "agy.err.notFound": "agy를 찾지 못했습니다",
+    "agy.err.lookupFailed": "agy가 답하지 않았습니다",
+    "agy.err.workerChanged": "보인 뒤 작업자 에이전트의 내용이 바뀌었습니다. 다시 보세요",
+    "agy.err.workerForeign": "piayn이 쓰지 않은 같은 이름의 에이전트가 있습니다",
+    "agy.err.workerUnsafe": "작업자 에이전트 폴더를 안전하게 쓸 수 없습니다",
+    "agy.err.badWorker": "작업자 에이전트 동작이 아닙니다",
+    "agy.err.badSteer": "메시지가 비었거나 너무 깁니다",
+    "agy.err.runGone": "이 세션에 그런 Antigravity 실행이 없습니다",
+    "agy.err.steerUnavailable": "이 실행은 지금 메시지를 받을 수 없습니다",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "화면",

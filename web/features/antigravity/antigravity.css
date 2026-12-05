@@ -42,3 +42,48 @@
 #agy-run .agy-steers-item{ white-space:pre-wrap; word-break:break-word; }
 #agy-run .agy-steer-off{ flex:none; margin:var(--s-2) var(--s-4) 0; font-size:12px; color:var(--fg-muted); }
 #agy-run .agy-run-msg{ flex:none; margin:var(--s-2) var(--s-4); font-size:12px; color:var(--fg-muted); min-height:1em; }
+
+/* ---- Antigravity's settings sheet and run card (Stage 9.5l, D451; web/features/antigravity/SettingsSheet.tsx and
+   Card.tsx, lazy chunks' rules): the sheet (#agy-set: .confirm, .cf-backdrop, .cf-panel) with its warning, sections,
+   fields, the spec's facts and the worker's confirm window; the card at the top of an antigravity call's tool card. */
+#agy-set.agy-set-box{ place-items:center; }
+#agy-set .agy-set-pnl{ width:min(720px, 100%); max-height:min(90vh, 900px); overflow-y:auto; overscroll-behavior:contain; border-top-color:var(--accent); display:flex; flex-direction:column; gap:var(--s-3); }
+#agy-set .agy-set-pnl:focus{ outline:none; }
+#agy-set .agy-set-top{ display:flex; align-items:center; gap:var(--s-2); }
+#agy-set .agy-set-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:16px; }
+#agy-set .agy-set-warn{ border:1px solid var(--warning); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); font-size:13px; }
+#agy-set .agy-set-warn p{ margin:2px 0; }
+#agy-set .agy-set-note{ margin:0; font-size:13px; color:var(--warning); }
+#agy-set .agy-set-sec{ display:flex; flex-direction:column; gap:var(--s-2); border-top:1px solid var(--border); padding-top:var(--s-3); min-width:0; }
+#agy-set .agy-set-head{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; }
+#agy-set .agy-set-h{ margin:0; font-size:14px; font-weight:600; flex:1; min-width:0; }
+#agy-set .agy-set-h4{ margin:0; font-size:13px; font-weight:600; }
+#agy-set .agy-set-field{ display:flex; flex-direction:column; gap:4px; min-width:0; }
+#agy-set .agy-set-label{ font-size:13px; font-weight:500; }
+#agy-set .agy-set-row{ display:flex; align-items:center; gap:var(--s-2); min-width:0; flex-wrap:wrap; }
+#agy-set .agy-set-input, #agy-set .agy-set-select{ flex:1; min-width:0; max-width:100%; }
+#agy-set .field-hint{ margin:0; }
+#agy-set .agy-set-found, #agy-set .agy-set-lookup-msg{ margin:0; font-size:12px; color:var(--fg-muted); word-break:break-all; }
+#agy-set .agy-set-facts{ margin:0; display:grid; gap:4px; font-size:12px; min-width:0; }
+#agy-set .agy-set-facts > div{ display:grid; grid-template-columns:minmax(80px, 140px) minmax(0, 1fr); gap:var(--s-2); }
+#agy-set .agy-set-facts dt{ color:var(--fg-muted); }
+#agy-set .agy-set-facts dd{ margin:0; min-width:0; word-break:break-all; }
+#agy-set .agy-set-facts code, #agy-set .agy-set-dir{ font:12px/1.4 var(--font-mono); word-break:break-all; }
+#agy-set .agy-set-files, #agy-set .agy-set-hooks{ list-style:none; margin:0; padding:0; display:grid; gap:2px; }
+#agy-set .agy-set-sha{ font:11px/1 var(--font-mono); color:var(--fg-muted); }
+#agy-set .agy-set-acts{ display:flex; gap:var(--s-2); flex-wrap:wrap; }
+#agy-set .agy-set-confirm{ border:1px solid var(--accent); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); display:flex; flex-direction:column; gap:var(--s-2); }
+#agy-set .agy-set-err{ margin:0; color:var(--danger); font-size:12px; }
+#agy-set .badge-ok{ color:var(--success); background:var(--surface-2); }
+#agy-set .agy-set-msg{ margin:0; font-size:12px; color:var(--fg-muted); min-height:1em; }
+#agy-set .agy-set-msg-err{ color:var(--danger); }
+.agy-card{ margin:0 0 var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--accent); border-radius:var(--r-md); display:flex; flex-direction:column; gap:var(--s-2); font-size:13px; min-width:0; }
+.agy-card-title{ margin:0; font-weight:600; }
+.agy-card-facts{ margin:0; display:grid; gap:2px; font-size:12px; }
+.agy-card-facts > div{ display:grid; grid-template-columns:minmax(64px, 110px) minmax(0, 1fr); gap:var(--s-2); }
+.agy-card-facts dt{ color:var(--fg-muted); }
+.agy-card-facts dd{ margin:0; min-width:0; word-break:break-all; }
+.agy-card-task-sum{ cursor:pointer; color:var(--fg-muted); font-size:12px; }
+.agy-card-pre{ margin:4px 0; padding:var(--s-2); max-height:240px; overflow:auto; white-space:pre-wrap; word-break:break-word; font:12px/1.45 var(--font-mono); background:var(--surface); border-radius:var(--r-sm); }
+.agy-card-acts{ display:flex; gap:var(--s-2); flex-wrap:wrap; }
+.agy-card-msg{ margin:0; font-size:12px; color:var(--fg-muted); min-height:1em; }
