@@ -111,13 +111,16 @@ const pipTrace = (pip: string) => `(() => {
 /**
  * (Stage 4.7z) A page script that holds every GET /api/pip of a document started while sessionStorage e2e.pipHold is
  * "1", until the step sets window.__e2ePipGo: the page does not know PiP's id (pipNow.id null) for as long as the step
- * wants, the race that opened #<PiP's id> as a page when it met a route (D236).
+ * wants, the race that opened #<PiP's id> as a page when it met a route (D236). (Stage 9.0a) While sessionStorage
+ * e2e.projHold is "1" it holds GET /api/projects too, until window.__e2eProjGo: the boot stops between drawing the
+ * lists (the open session's row active) and opening that session (showApp's openSession, whose syncHash writes #<it>).
  */
 const pipHold = `(() => {
   if (sessionStorage.getItem("e2e.pipHold") !== "1") return;
   const was = window.fetch;
   window.fetch = function (u, o) {
     const s = String((u && u.url) || u).split("?")[0], self = this, args = arguments;
+    if (/\\/api\\/projects$/.test(s) && sessionStorage.getItem("e2e.projHold") === "1") return new Promise((res) => { const t = setInterval(() => { if (window.__e2eProjGo) { clearInterval(t); res(); } }, 10); }).then(() => was.apply(self, args));
     if (!/\\/api\\/pip$/.test(s)) return was.apply(self, args);
     return new Promise((res) => { const t = setInterval(() => { if (window.__e2ePipGo) { clearInterval(t); res(); } }, 10); }).then(() => was.apply(self, args));
   };
@@ -339,9 +342,16 @@ export default [
         await page.eval(`document.getElementById("pip-close").click()`);
         await page.until(pipClosed, "closed");
         // (2) a hash change to #<PiP's id> before GET /api/pip has answered (pipRoute does not know the id yet)
-        await page.eval(`window.__e2ePipStale = true`);
+        // (Stage 9.0a) the session's row shows active before the boot has opened it (the lists drawn, GET /api/projects
+        // still on its way: held here, as a loaded machine delays it); a hash change then is undone by the boot's own
+        // open (its syncHash writes #<sid> again, so the route's check finds the hash moved: "stale", no panel asked
+        // for). So the step changes the hash once the boot has opened the session: its stream's first state.
+        await page.eval(`window.__e2ePipStale = true, sessionStorage.setItem("e2e.projHold", "1")`);
         await leave(page);
-        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && ${shown} === "${sid}" && __piayn.pipNow.id === null`, "the session again, PiP's id unknown");
+        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && ${shown} === "${sid}" && __piayn.pipNow.id === null`, "the session's row again, PiP's id unknown");
+        expect(await page.eval(`__piayn.lastState`)).toBeNull(); // (not opened yet: the boot waits for the projects)
+        await page.eval(`sessionStorage.removeItem("e2e.projHold"), window.__e2eProjGo = true`);
+        await page.until(`__piayn.lastState !== null && location.hash === "#${sid}" && ${shown} === "${sid}" && __piayn.pipNow.id === null`, "the session open again (its stream's state), PiP's id unknown");
         await page.eval(`location.hash = "#${pip}"`);
         await page.until(`location.hash === "#${sid}" && sessionStorage.getItem("piayn.pip.open") === "1"`, "the address back, the panel asked for");
         expect(await page.eval<string>(`[${shown}, __piayn.current, ${hits}].join(" ")`)).toBe(`${sid} ${sid} []`);
@@ -357,7 +367,7 @@ export default [
       } finally {
         for (const identifier of ids) await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
         // (a failure leaves no hold, no panel and no reopen-on-load for the next steps)
-        await page.eval(`sessionStorage.removeItem("e2e.pipHold"), window.__e2ePipGo = true, document.getElementById("pip") && !document.getElementById("pip").hidden && document.getElementById("pip-close").click(), sessionStorage.removeItem("piayn.pip.open")`).catch(() => {});
+        await page.eval(`sessionStorage.removeItem("e2e.pipHold"), sessionStorage.removeItem("e2e.projHold"), window.__e2ePipGo = true, window.__e2eProjGo = true, document.getElementById("pip") && !document.getElementById("pip").hidden && document.getElementById("pip-close").click(), sessionStorage.removeItem("piayn.pip.open")`).catch(() => {});
       }
     },
   },
