@@ -5,7 +5,7 @@
  * host's signed-in gh through the ONE write argv (src/github-write.ts: `gh api --method POST repos/<o>/<n>/issues/<N>/comments
  * --input -`, the body on stdin). Nothing is posted without the owner. docs/pr-comment.md.
  *
- * - Which PR: PR watch's rule (D100.1, src/pr-watch.ts createPrLookup, one copy): the session folder's github.com
+ * - Which PR: PR watch's rule (D100.1, src/pr-lookup.ts createPrLookup, one copy): the session folder's github.com
  *   `upstream` / `origin` remotes (read with the project's git by the route side, attach), an open PR there, gh's account
  *   can push to its base or opened it from a head it can push to. The tool asks find -> access -> open (C5: a PR it may
  *   not act on reads as "no PR", never "closed"); none and no access are one code for the model (prc_no_pr).
@@ -35,7 +35,7 @@ import { ghArgs, GhError, isPrNumber, isRepo, LOGIN, sameRepo, type Gh } from ".
 import { checkCommentBody, ghWriteArgs, GhWriteError, GH_WRITES_PER_HOUR, PRC_MAX_CHARS, PRC_MAX_LINES, type GhWrite } from "./github-write.ts";
 import { maskAll } from "./mask.ts";
 import { flat } from "./memory.ts";
-import { createPrLookup, PrWatchRefused, safeLine, type SessionRemotes } from "./pr-watch.ts";
+import { createPrLookup, PrWatchRefused, safeLine, type SessionRemotes } from "./pr-lookup.ts";
 import { Refusal } from "./refusal.ts";
 import { RollingWindow } from "./rate.ts";
 
@@ -71,7 +71,7 @@ export type PrCommentProposal = {
   /** The base repository as GitHub spells it, its id and visibility (`api repos/R`). */
   repo: string; repoId: number; private: boolean;
   number: number; url: string;
-  /** The PR's title, one line, masked, no character nobody sees (src/memory.ts flat: bidi, zero-width; src/pr-watch.ts safeLine). */
+  /** The PR's title, one line, masked, no character nobody sees (src/memory.ts flat: bidi, zero-width; src/pr-lookup.ts safeLine). */
   title: string;
   /** The body as it is posted (checkCommentBody's), and the hash the owner's post must send back. */
   body: string; hash: string;

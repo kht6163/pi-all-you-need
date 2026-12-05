@@ -19,7 +19,7 @@ import { GoalRefused } from "../src/goals.ts";
 import { McpRefused } from "../src/mcp/config.ts";
 import { MemoryRefused } from "../src/memory.ts";
 import { PrCommentRefused } from "../src/pr-comment.ts";
-import { PrWatchRefused } from "../src/pr-watch.ts";
+import { PrWatchRefused } from "../src/pr-lookup.ts";
 import { PriceError } from "../src/prices.ts";
 import { ProviderError } from "../src/provider.ts";
 import { badRequestId, isJsonObject, looseRequestId, objectRequired, Refusal, refusalBody } from "../src/refusal.ts";

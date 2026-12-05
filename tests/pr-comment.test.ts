@@ -24,7 +24,7 @@ import { allowedGhWriteArgs, GhWriteError, type GhWrite } from "../src/github-wr
 import { registerSecret } from "../src/mask.ts";
 import { personRequest, type McpToolSource } from "../src/mcp/tools.ts";
 import { BOOT, createPrComment, PR_COMMENT_EXTENSION, PrCommentDoc, prCommentHash, PrCommentRefused, prCommentNote, prCommentNoteMessage, statusOf } from "../src/pr-comment.ts";
-import type { SessionRemotes } from "../src/pr-watch.ts";
+import type { SessionRemotes } from "../src/pr-lookup.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { stubTools } from "./helpers/http.ts";

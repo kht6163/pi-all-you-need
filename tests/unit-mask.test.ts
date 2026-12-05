@@ -893,7 +893,8 @@ describe("Stage 5.9m: fence cuts of masked text are maskClip's (ONE_LINE, CLIPPE
   });
 
   test("PR watch's safeLine: a URL password across its old 5 max raw cut is not shown in part when masking shrank the start", () => {
-    const { safeLine, headSafe } = require("../src/pr-watch.ts");
+    const { headSafe } = require("../src/pr-watch.ts");
+    const { safeLine } = require("../src/pr-lookup.ts");
     const keys = Array.from({ length: 14 }, (_, i) => `sk-proj-${"Ab3x9Qz7".repeat(8).slice(i % 8, i % 8 + 60)} `).join("");
     const x = `${keys}https://user:pw.secret.value.xyz.longer.part.more@example.com/x`;
     expect(x.indexOf("pw.secret") < 1000 && x.indexOf("@example") > 1000).toBe(true); // across the old cut (max(1000, 5 x 200))
@@ -908,7 +909,7 @@ describe("Stage 5.9m: fence cuts of masked text are maskClip's (ONE_LINE, CLIPPE
   test("property: each option set gives the old chain's characters but for a marker or a pair at the cut", () => {
     const { unfence } = F;
     const P = require("../src/pip.ts");
-    const { safeLine } = require("../src/pr-watch.ts");
+    const { safeLine } = require("../src/pr-lookup.ts");
     const { rnd, text } = secretTexts(59_13, [S, "pass phrase 5.9m two-words"]);
     registerSecret("pass phrase 5.9m two-words");
     const clean = (t: string) => t.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");

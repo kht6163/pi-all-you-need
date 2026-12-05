@@ -43,7 +43,8 @@ import { createGhChecks, createGhRunner, ghPath, isBranch, parseRemote, refName 
 import { createGhWriteRunner, type GhWrite } from "../github-write.ts";
 import { errLine } from "../mask.ts";
 import { git } from "../project-runner.ts";
-import { MAX_PER_SESSION, MAX_SENT, PR_WATCH_EXTENSION, PrWatchRefused, refusalOf, shortTiming, type PrWatchTiming, type SessionRemotes } from "../pr-watch.ts";
+import { PrWatchRefused, refusalOf, type SessionRemotes } from "../pr-lookup.ts";
+import { MAX_PER_SESSION, MAX_SENT, PR_WATCH_EXTENSION, shortTiming, type PrWatchTiming } from "../pr-watch.ts";
 import type { BranchFolder } from "./branches.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";

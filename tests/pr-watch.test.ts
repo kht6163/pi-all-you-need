@@ -36,8 +36,9 @@ import { maskAll, registerSecret } from "../src/mask.ts";
 import { viewState } from "../src/durable-views.ts";
 import {
   checkOf, cleanLog, composeReport, createPrWatch, describeWatch, describeWatches, ENDED_KEPT, FOREIGN_LOG, headSafe, logText, MAX_PER_SESSION, MAX_SENT, MAX_WATCHES, mentionsAgent, migratePrWatchDoc, PR_WATCH_EXTENSION, PR_WATCH_GUIDE, PR_WATCH_PREFIX, PR_WATCH_TASK,
-  PrWatchDoc, prWatchesField, PrWatchRefused, prunePrWatchDoc, PR_WATCH_TIMING, refusalOf, safeLine, shortTiming, tailSafe, watchKey, type Look, type PrWatch, type SessionRemotes,
+  PrWatchDoc, prWatchesField, prunePrWatchDoc, PR_WATCH_TIMING, shortTiming, tailSafe, watchKey, type Look, type PrWatch,
 } from "../src/pr-watch.ts";
+import { PrWatchRefused, refusalOf, safeLine, type SessionRemotes } from "../src/pr-lookup.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 

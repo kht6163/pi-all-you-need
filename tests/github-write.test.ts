@@ -22,7 +22,7 @@ import { allowedGhWriteArgs, checkCommentBody, createGhWriteRunner, GH_WRITE_IN_
 import { registerSecret } from "../src/mask.ts";
 import { githubRunners, prWatchOptions } from "../src/features/pr-watch.ts";
 import { flat } from "../src/memory.ts";
-import { createPrLookup, PrWatchRefused } from "../src/pr-watch.ts";
+import { createPrLookup, PrWatchRefused } from "../src/pr-lookup.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
