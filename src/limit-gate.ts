@@ -43,7 +43,7 @@ import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 // restart hands it to the generation's own retry); a shared gate's canary that meets it frees the gate for the next
 // waiter without opening it. The wording (LimitWhat) tells a restart, server errors, a timeout and a conflict apart from
 // load; a 5xx's body is read from a copy (errorHint: at most HINT_BYTES and HINT_MS) for its hint.
-import { classify, type Classified, type ErrorHint, resetHeaderAt, limitLike, messageStatus, responseFacts, type ResponseFacts, type Scope, serverErrorHint, type Source } from "./limits.ts";
+import { classify, type Classified, type ErrorHint, isGatewayLimit, resetHeaderAt, limitLike, messageStatus, responseFacts, type ResponseFacts, type Scope, serverErrorHint, type Source } from "./limits.ts";
 import { NUM_ID } from "./ids.ts";
 
 /** The handle id prefix of a limit wait (a pi-ai DeferredHandle's `id`): every other deferred handle is a provider's. */
@@ -331,12 +331,12 @@ export const providerName = (provider: string): string => NAMES[provider] ?? pro
  * errors, a timeout, a conflict, the rate; from the status the response had (or the text starts with) and what its body
  * or text says (`hint`), never from the provider's other words.
  */
-function whatOf(scope: GateScope, message: string, facts: ResponseFacts | undefined): LimitWhat {
+function whatOf(scope: GateScope, message: string, facts: ResponseFacts | undefined, usage = false): LimitWhat {
   if (scope === "request") return "request";
   const status = facts !== undefined && facts.status >= 400 ? facts.status : messageStatus(message);
   const hint = facts?.hint ?? serverErrorHint(status, message);
   if (hint === "restart") return "restart";
-  if (scope === "account") return "usage";
+  if (scope === "account" || usage) return "usage";
   if (status === 529 || hint === "overload") return "overload";
   if (status !== undefined && status >= 500) return "server";
   if (status === 408) return "timeout";
@@ -721,7 +721,7 @@ export class LimitGate {
         this.#observe(model, attempt, { decision: "wait", until: own.until, why: waitWhy(own, own), what: "request", scope: "request" });
         continue; // the next turn meets its own time and parks
       }
-      const what = whatOf(verdict.scope, text, attempt.facts);
+      const what = whatOf(verdict.scope, text, attempt.facts, verdict.usage === true);
       const limited = this.#limited(model, verdict, w, canary, what);
       if (limited.state === "refusing") this.#observe(model, attempt, { decision: "fail", why: limited.refusal ?? refusalText(limited, "it did not clear"), verdict, what });
       else this.#observe(model, attempt, { decision: "wait", until: limited.until, why: waitWhy(limited, verdict), verdict, what });
@@ -1014,9 +1014,11 @@ export class LimitGate {
     return gate.since + (gate.kind === "reset" || gate.subscription ? max : Math.min(this.#tuning.maxBackoffMs, max));
   }
 
-  /** The closed gate a request for this model meets: its account's first, then its model's. */
+  /** The closed gate a request for this model meets: its account's first (none for a gateway's model, D448), then its model's. */
   #closed(model: any): Gate | undefined {
-    for (const key of [this.#accountKey(String(model?.provider ?? "")), this.#modelKey(String(model?.provider ?? ""), String(model?.id ?? ""))]) {
+    const provider = String(model?.provider ?? ""), modelId = String(model?.id ?? "");
+    const keys = isGatewayLimit(provider, modelId) ? [this.#modelKey(provider, modelId)] : [this.#accountKey(provider), this.#modelKey(provider, modelId)];
+    for (const key of keys) {
       const gate = this.#gates.get(key);
       if (!gate) continue;
       // A gate nobody waits at, past its deadline (stopped waits, or one kept from before a restart): the limit may have
@@ -1181,7 +1183,7 @@ export class LimitGate {
     // (a waiter at its own backoff, Stage 6.0b, has no key: not kept, a restart hands it to the generation's retry)
     const waiters = [...this.#waiters.values()].filter((w) => w.key !== undefined).map((w) => { w.savedSeen = w.seenAt; return { id: w.id, key: w.key, conv: w.conv, since: w.since, tries: w.tries, told: w.told, seenAt: w.seenAt, reasoning: w.reasoning }; });
     try {
-      writeFileSync(`${file}.tmp`, JSON.stringify({ version: 2, hours: this.#hours, gates, waiters, seen: this.#observed }), { mode: 0o600 });
+      writeFileSync(`${file}.tmp`, JSON.stringify({ version: 3, hours: this.#hours, gates, waiters, seen: this.#observed }), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     } catch (e) { this.#deps.log("limits not saved:", String((e as any)?.message ?? e)); }
   }
@@ -1190,13 +1192,15 @@ export class LimitGate {
    * The hours, gates and waiters of the last run. A missing, unreadable or odd file means no limit is known. Version 1
    * (before Stage 6.0a, D328) may hold a Claude Fable limit as the whole sign-in's: its Anthropic gates of the sign-in are
    * dropped, once (the next save is version 2); one canary finds out again, and their waiters send at their next look.
+   * Versions 1 and 2 (before Stage 9.5a, D448) may hold a gateway's usage limit (CLIProxyAPI, OpenRouter) as the whole
+   * sign-in's: those gates are dropped the same way (the next save is version 3).
    */
   #load(): void {
     const file = this.#deps.file;
     if (!file) return;
     let saved: any;
     try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { return; }
-    if (!saved || (saved.version !== 1 && saved.version !== 2)) return;
+    if (!saved || (saved.version !== 1 && saved.version !== 2 && saved.version !== 3)) return;
     if ((LIMIT_HOURS as readonly number[]).includes(saved.hours)) this.#hours = saved.hours;
     const now = this.#now();
     const text = (v: unknown, max = 300) => (typeof v === "string" && v.length <= max ? v : undefined);
@@ -1209,6 +1213,7 @@ export class LimitGate {
       const modelId = text(each.modelId, 200);
       if (key !== (each.scope === "account" ? provider : `${provider}/${modelId ?? ""}`)) continue;
       if (saved.version === 1 && provider === "anthropic" && each.scope === "account") continue;
+      if (saved.version < 3 && each.scope === "account" && isGatewayLimit(provider, modelId)) continue;
       const refusing = each.state === "refusing";
       if (refusing && until <= now) continue;
       const what: LimitWhat = LIMIT_WHATS.includes(each.what) && each.what !== "request" ? each.what : "rate";

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
-import { classify, durationMs, limitLike, messageStatus, resetHeaderAt, responseFacts, serverErrorHint } from "../src/limits.ts";
+import { classify, durationMs, isGatewayLimit, limitLike, messageStatus, resetHeaderAt, responseFacts, serverErrorHint } from "../src/limits.ts";
 import { errorHint, HINT_BYTES, HINT_MS, isLimitResend, LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, parseSimulate, refusalText, SEEN_MAX, SIM_KINDS, simulatedResponse, span } from "../src/limit-gate.ts";
 import { createLimits, limitTuning } from "../src/features/limits.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -453,7 +453,8 @@ describe("real shapes (Anthropic, OpenAI, Codex)", () => {
   });
 
   test("each simulated limit reads as the real one would", () => {
-    const kinds = Object.fromEntries(SIM_KINDS.map((k) => { const r = simulatedResponse(k, 30, now0); return [k, real(r.text, r.status, r.headers, "cliproxyapi")]; }));
+    // (Stage 9.5a, D448) a sign-in's own provider: through a gateway (cliproxyapi) each is the model's, below
+    const kinds = Object.fromEntries(SIM_KINDS.map((k) => { const r = simulatedResponse(k, 30, now0); return [k, real(r.text, r.status, r.headers, k === "codex" ? "openai-codex" : "anthropic")]; }));
     expect(kinds.rate).toMatchObject({ type: "limit", scope: "model", resetAt: now0 + 30_000, source: "header" });
     expect(kinds["5h"]).toMatchObject({ type: "limit", scope: "account", resetAt: now0 + 30_000, source: "header" });
     expect(kinds["5h"].long).toBeUndefined();
@@ -623,12 +624,70 @@ describe("Claude Fable limits (Stage 6.0a, D328)", () => {
     expect(h.inner.calls.length).toBe(1);
     expect(h.inner.calls[0].context).toBe(rebuilt);
     const saved = JSON.parse(readFileSync(file, "utf8"));
-    expect(saved.version).toBe(2);
+    expect(saved.version).toBe(3);
     expect(saved.gates.map((x: any) => x.key)).toEqual(["openai"]);
     expect(saved.waiters.map((x: any) => x.key)).toEqual(["openai"]);
     // version 2 keeps an Anthropic gate of the sign-in (a five_hour claim): dropped once only
     writeFileSync(file, v1.replace('"version":1', '"version":2'));
     expect(setup([], { file }).gate.gates().map((x) => x.provider).sort()).toEqual(["anthropic", "openai"]);
+  });
+});
+
+// ---- Stage 9.5a (D448): a gateway's usage limit holds one model (pi-pocket #405 4e4035c3, 4bdfb8de) ----------------
+
+describe("gateway limits are the model's (Stage 9.5a, D448)", () => {
+  const tmp95 = tmpHome("piayn-limits-95a-");
+  const USAGE_429 = `429 {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_in_seconds":3600}}`;
+  const at = (provider: string, modelId: string, message: string, headers: Record<string, string> = {}) =>
+    classify({ provider, modelId, message, now: now0, facts: responseFacts(429, new Headers(headers)) }) as any;
+
+  test("classify: a usage limit through cliproxyapi, openrouter, a vendor/model id is the model's; a sign-in's own provider keeps the account", () => {
+    for (const [provider, id] of [["cliproxyapi", "gpt-6.2-sol"], ["cliproxyapi", "claude-opus-4-6"], ["openrouter", "anthropic/claude-sonnet"], ["vercel-ai-gateway", "x"], ["cloudflare-ai-gateway", "x"], ["ep-my-gateway", "meta/llama-4"], ["anthropic", "vendor/m"]] as const) {
+      expect([provider, id, at(provider, id, USAGE_429)]).toEqual([provider, id, expect.objectContaining({ type: "limit", scope: "model", resetAt: now0 + 3_600_000 })]);
+      expect([provider, id, at(provider, id, "429 You have reached your usage limit").scope]).toEqual([provider, id, "model"]);
+    }
+    // a header that names the whole sign-in: through a gateway still the route's
+    expect(at("cliproxyapi", "gpt-6.2-sol", "429 usage_limit_reached", { "x-codex-primary-used-percent": "100", "x-codex-primary-reset-after-seconds": "60" }).scope).toBe("model");
+    // an endpoint without a vendor/ id, the sign-ins: the account, as before
+    for (const [provider, id] of [["ep-my-gateway", "llama-4"], ["openai-codex", "gpt-6.2-sol"], ["anthropic", "claude-opus-5-5"]] as const) {
+      expect([provider, id, at(provider, id, USAGE_429).scope]).toEqual([provider, id, "account"]);
+    }
+    expect([isGatewayLimit("cliproxyapi"), isGatewayLimit("ep-x", "a/b"), isGatewayLimit("ep-x", "ab"), isGatewayLimit("anthropic")]).toEqual([true, true, false, false]);
+  });
+
+  test("the gate: a Codex limit through cliproxyapi does not hold a Claude model there; the same model waits", async () => {
+    const g = setup([{ error: USAGE_429, status: 429 }, { text: "claude answer" }]);
+    const ask = (id: string) => g.models.streamSimple({ provider: "cliproxyapi", id, api: "faux" }, CTX, { sessionId: "s1" }).result();
+    expect((await ask("gpt-6.2-sol")).stopReason).toBe("deferred");
+    expect(g.gate.gates().map((x) => x.key)).toEqual(["cliproxyapi/gpt-6.2-sol"]);
+    expect(g.gate.waitFor("7")).toMatchObject({ scope: "model", what: "usage", modelId: "gpt-6.2-sol" });
+    const claude = await ask("claude-opus-4-6");
+    expect([claude.stopReason, claude.content[0].text]).toEqual(["stop", "claude answer"]);
+    expect((await ask("gpt-6.2-sol")).stopReason).toBe("deferred");
+    expect(g.inner.calls.length).toBe(2);
+  });
+
+  test("limits.json version 3: a gateway's gate of the sign-in kept by version 1 or 2 is dropped once, its waiter goes at its next look; hours, seen and other gates stay", async () => {
+    const file = join(tmp95, "limits.json");
+    const kept = (provider: string) => ({ key: provider, scope: "account", provider, kind: "reset", what: "usage", since: now0, until: now0 + 3_600_000, subscription: true, tries: 1, state: "waiting" });
+    const wid = `${LIMIT_HANDLE}gw-1`;
+    const waiters = [{ id: wid, key: "cliproxyapi", conv: "7", since: now0, tries: 1, seenAt: now0 }, { id: `${LIMIT_HANDLE}gw-2`, key: "openai-codex", conv: "8", since: now0, tries: 1, seenAt: now0 }];
+    const seen = [{ at: now0, provider: "cliproxyapi", modelId: "gpt-6.2-sol", api: "faux", headers: [], resets: [], decision: "wait", why: "usage", scope: "account" }];
+    const v2 = JSON.stringify({ version: 2, hours: 12, gates: [kept("cliproxyapi"), kept("openrouter"), kept("openai-codex")], waiters, seen });
+    for (const version of [1, 2]) {
+      writeFileSync(file, v2.replace('"version":2', `"version":${version}`));
+      const h = setup([{ text: "claude answer" }], { file, rebuild: async () => ({ context: CTX, sessionId: "s1" }) });
+      expect([h.gate.hours(), h.gate.gates().map((x) => x.key), h.gate.seen().length]).toEqual([12, ["openai-codex"], 1]);
+      expect(h.gate.waitFor("7")).toBeUndefined();
+      expect(h.gate.waitFor("8")).toMatchObject({ provider: "openai-codex", scope: "account" });
+      const back = await h.models.fetchDeferred({ provider: "cliproxyapi", id: "claude-opus-4-6", api: "faux" }, { provider: "cliproxyapi", modelId: "claude-opus-4-6", api: "faux", id: wid, pollAfterMs: 1000 }, {});
+      expect(back.stopReason).toBe("stop");
+      const saved = JSON.parse(readFileSync(file, "utf8"));
+      expect([saved.version, saved.gates.map((x: any) => x.key), saved.waiters.map((x: any) => x.key)]).toEqual([3, ["openai-codex"], ["openai-codex"]]);
+    }
+    // version 3 is read as it is (a gateway never saves one of the sign-in again; an odd one stays as written)
+    writeFileSync(file, v2.replace('"version":2', '"version":3'));
+    expect(setup([], { file }).gate.gates().map((x) => x.key).sort()).toEqual(["cliproxyapi", "openai-codex", "openrouter"]);
   });
 });
 

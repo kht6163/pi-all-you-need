@@ -66,6 +66,8 @@ export type Classified =
           subscription?: true;
           /** A window of days (Claude's 7-day, a Codex window over 300 minutes): not waited for, failed with its reset. */
           long?: true;
+          /** (Stage 9.5a) A plan's usage limit that is one gateway model's (scope "model"): still told as usage. */
+          usage?: true;
           reason: string;
       };
 
@@ -113,6 +115,18 @@ const TRANSIENT =
     /overloaded|server[ _-]busy|servers are currently busy|high demand|at capacity|rate[ _.-]?limit|too many requests|\b(?:429|500|502|503|504|520|524|529)\b|service[ _-]?(?:is[ _-])?(?:temporarily[ _-])?unavailable|server[ _-]?error|internal[ _-]?error|retry delay|resource[ _-]?exhausted|throttl|slow_down|exhausted your capacity/i;
 
 const TRANSIENT_STATUS = new Set([429, 500, 502, 503, 504, 520, 524, 529]);
+
+/**
+ * (Stage 9.5a, D448; pi-pocket #405) Gateways that send each model to its own upstream sign-in: a usage limit through
+ * one model is that route's, not every model of the provider. CLIProxyAPI's ids have no `/` (`gpt-6.2-sol`,
+ * `claude-opus-4-6`), so it is named here; a `vendor/model` id (OpenRouter's namespace, an `ep-*` endpoint) is one too.
+ */
+const GATEWAY_PROVIDERS = new Set(["openrouter", "vercel-ai-gateway", "cloudflare-ai-gateway", "cliproxyapi"]);
+
+/** Whether a usage limit belongs to one model of a gateway rather than the whole provider sign-in. */
+export function isGatewayLimit(provider: string, modelId?: string): boolean {
+    return GATEWAY_PROVIDERS.has(provider) || modelId?.includes("/") === true;
+}
 
 // (Stage 6.0b, D329; pi-pocket 8da38fdd) Known shapes of "this conversation cannot go on" and of a restart, not any
 // mention of a conversation in a provider's text.
@@ -614,8 +628,10 @@ export function classify(input: LimitInput): Classified {
     const source: Source | undefined = fromHeader.resetAt !== undefined ? "header" : undefined;
     const text = source === undefined ? fromText(message, now) : undefined;
     const found = fromHeader.resetAt ?? text;
-    const scope: Scope = usage && !fromHeader.model ? "account" : "model";
+    const gateway = usage && !fromHeader.model && isGatewayLimit(input.provider, input.modelId);
+    const scope: Scope = usage && !fromHeader.model && !gateway ? "account" : "model";
     const reason = cut(message);
+    const told = gateway ? { usage: true as const } : {};
     const long = fromHeader.long || LONG_WINDOW.test(message);
 
     if (found !== undefined) {
@@ -626,6 +642,7 @@ export function classify(input: LimitInput): Classified {
             source: source ?? (/"?resets_(?:at|in_seconds)"?/i.test(message) ? "body" : "text"),
             backoff: false,
             ...(long ? { long: true as const } : {}),
+            ...told,
             reason,
         };
     }
@@ -635,7 +652,7 @@ export function classify(input: LimitInput): Classified {
     }
 
     if (usage) {
-        return { type: "limit", scope, backoff: true, subscription: true, reason };
+        return { type: "limit", scope, backoff: true, subscription: true, ...told, reason };
     }
 
     return { type: "limit", scope, backoff: true, reason };
