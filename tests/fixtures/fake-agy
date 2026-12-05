@@ -31,19 +31,31 @@ const ctl = home ? join(home, ".fake-agy") : "";
 if (ctl && existsSync(ctl)) {
   try { appendFileSync(join(ctl, "log.jsonl"), JSON.stringify({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort(), home }) + "\n"); } catch {}
 }
+// (Stage 9.5j) exits once what it wrote has gone out: process.exit right after a large write to a pipe drops its end
+// (a 300 KiB lookup read back as 214 KiB under load); Bun's writableNeedDrain does not say so, write()'s false does
+const full = new Set<NodeJS.WriteStream>();
+for (const w of [process.stdout, process.stderr]) {
+  const write = w.write.bind(w) as (...a: any[]) => boolean;
+  (w as any).write = (...a: any[]) => { const ok = write(...a); if (!ok) full.add(w); return ok; };
+  w.on("drain", () => { full.delete(w); });
+}
+const quit = async (code: number): Promise<never> => {
+  for (const w of [...full]) await new Promise((r) => w.once("drain", r));
+  process.exit(code);
+};
 const control = (name: string) => { try { return ctl ? readFileSync(join(ctl, name), "utf8").trim() : ""; } catch { return ""; } };
 const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 
 async function query(what: string) {
   const q = control("query");
   if (q === "slow") await Bun.sleep(60_000);
-  if (q === "fail") { process.stderr.write("Error: could not list them\nsecond line\nthird line\n"); process.exit(1); }
+  if (q === "fail") { process.stderr.write("Error: could not list them\nsecond line\nthird line\n"); await quit(1); }
   // (the write's callback first: a pipe takes 64 KiB at once, and an exit before a slow reader drained the rest cut it there)
-  if (q === "huge") { await new Promise((r) => process.stdout.write(`gemini-huge\t${"x".repeat(300 * 1024)}\n`, r)); process.exit(0); }
+  if (q === "huge") { await new Promise((r) => process.stdout.write(`gemini-huge\t${"x".repeat(300 * 1024)}\n`, r)); await quit(0); }
   if (what === "--version") process.stdout.write("agy 0.0.0-fake\n");
   else if (what === "models") process.stdout.write("Available models\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-4-flash\tGemini 4 Flash\ngemini-pro-orchestrator\tOrchestrator (Pro)\n");
   else process.stdout.write("piayn-worker\tpiayn's steer worker\nreviewer\tReviews a change\n");
-  process.exit(0);
+  await quit(0);
 }
 
 if (argv[0] === "--version" || argv[0] === "models" || argv[0] === "agents") await query(argv[0]);
@@ -52,7 +64,7 @@ const flag = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? a
 const p = argv.indexOf("-p");
 if (flag("--output-format") !== "stream-json" || p < 0 || p !== argv.length - 2) {
   process.stderr.write("usage: agy [flags] -p <prompt> (this fake needs --output-format stream-json and -p last)\n");
-  process.exit(2);
+  await quit(2);
 }
 const task = argv[p + 1]!;
 const mark = (name: string) => new RegExp(`\\[fake:${name}(?: ([^\\]]*))?\\]`).exec(task);
@@ -64,7 +76,7 @@ const step = (fields: Record<string, unknown>) => out({ event: "step_update", st
 const usage = { input_tokens: 1200, output_tokens: 300, thinking_tokens: 40, cache_read_tokens: 5000, total_tokens: 1500 };
 const result = (fields: Record<string, unknown>) => out({ event: "result", result: { conversation_id: conversation, duration_seconds: 1.5, num_turns: 1, usage, ...fields } });
 
-if (mark("auth")) { process.stderr.write("Error: authentication required. Run agy to sign in.\n"); process.exit(1); }
+if (mark("auth")) { process.stderr.write("Error: authentication required. Run agy to sign in.\n"); await quit(1); }
 out({ event: "init", conversation_id: conversation, init: { cwd: process.cwd(), model, agent, permission_mode: mode } });
 step({ step_index: 0, state: "DONE", step_type: "user_input" });
 step({ step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: "I will look at the files. " });
@@ -77,16 +89,16 @@ if (mark("slow")) {
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { stop = s; });
   while (!stop) { step({ step_index: n++, state: "ACTIVE", step_type: "agent_response", text_delta: `tick ${n} ` }); await Bun.sleep(200); }
   result({ status: "ERROR", response: "", error: `${stop === "SIGINT" ? "interrupted" : "terminated"} by a signal`, finished_reason: "interrupted" });
-  process.exit(130);
+  await quit(130);
 }
 const big = mark("big");
 if (big) { const chunk = "y".repeat(1023); for (let i = 0; i < Number(big[1] ?? 64); i++) step({ step_index: 4, state: "ACTIVE", step_type: "agent_response", text_delta: chunk }); }
 if (mark("longline")) process.stdout.write(`${"z".repeat(2 * 1024 * 1024)}\n`);
-if (mark("noresult")) process.exit(0);
+if (mark("noresult")) await quit(0);
 const cat = mark("cat");
 const response = cat ? readFileSync(join(process.cwd(), cat[1] ?? ""), "utf8") : `Done: ${task.slice(0, 200)}`;
 step({ step_index: 5, state: "DONE", step_type: "agent_response", text_delta: response });
-if (mark("fail")) { result({ status: "ERROR", response: "", error: "the fake failed as asked" }); process.exit(1); }
+if (mark("fail")) { result({ status: "ERROR", response: "", error: "the fake failed as asked" }); await quit(1); }
 result({ status: "SUCCESS", response });
 const exit = mark("exit");
-process.exit(exit ? Number(exit[1]) : 0);
+await quit(exit ? Number(exit[1]) : 0);
