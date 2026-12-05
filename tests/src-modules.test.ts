@@ -130,6 +130,9 @@ const MOVED_FROM_AGENT: [string, string[], string[]][] = [
   ["context-ops.ts", ["compactOutcome", "compactSession", "ContextRefused", "contextText", "MAX_HANDOFF", "MAX_INSTRUCTIONS", "resetSession",
     "sessionInstructions", "setSessionInstructions"], []], // 5.7s7
   ["serve-settings.ts", ["THINKING_LEVELS"], []], // 5.9h: what bin/piayn.ts checks before anything loads
+  ["session-send.ts", ["continueSession", "ContinueRefused", "editQueued", "imageInput", "InterruptNotSent", "MAX_QUEUED", "notePersonMessage", "onPersonMessage",
+    "QueueChanging", "queuedEdit", "QueueFull", "registerSendGate", "sendHeld", "sendMessage", "SendRefused", "sendRefusal", "sendWaiting", "sessionOccupied",
+    "sessionWorking", "withdrawQueued"], ["mcpPersonNoted"]], // 9.0c (D440): sends, send gates, the queue, continue
 ];
 /** What moved out of src/server.ts, as MOVED_FROM_AGENT. */
 const MOVED_FROM_SERVER: [string, string[], string[]][] = [
