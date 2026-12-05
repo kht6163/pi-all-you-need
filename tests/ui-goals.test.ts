@@ -54,7 +54,7 @@ describe("goals in the page", () => {
     expect(libSource()).toContain("const c = goalChip(state);"); // (Stage 8.8f: progress.ts imports core's goalChip)
     expect(names(pageFiles()).ids.has("syncGoal")).toBe(false); // (Stage 8.9c: the page's names, parsed)
     expect(pageSource()).toContain('\n  command("until", async (arg, sid) => {\n'); // (web/core/page/commands.ts since Stage 8.8i)
-    expect(pageSource()).toContain('if (!String(arg ?? "").trim()) { bridgeCall("editGoal", sid); return; }');
+    expect(pageSource()).toContain('if (!String(arg ?? "").trim()) { callPort("editGoal", sid); return; }');
     // a check note's output is folded like a compaction's summary
     expect(itemsSource()).toContain('else if (note && typeof item.output === "string" && item.output) body = <><div>{shown}</div><Folded label={t("note.goal_output")} text={item.output} cls="summary-text check-output" /></>;'); // (Stage 8.6e: React)
     expect(css).toContain(".goal-chip-text{");

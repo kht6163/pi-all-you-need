@@ -143,7 +143,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
     // cannot have one)
     // (Stage 8.5l: postSession and its body are web/features/new-session's, tests/web-new-session.test.ts)
-    expect((sessionsSource().match(/await call\("postSession", pid\)/g) ?? []).length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
+    expect((sessionsSource().match(/await callPort\("postSession", pid\)/g) ?? []).length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
     // (the page POSTs no session itself: tests/web-page-sessions.test.ts "the POST is the bridge's only")
     expect(callsOf(page, "postSession")).toEqual([]);
     // (the picker's Esc, #app inert, a stale browse answer dropped: tests/web-picker.test.tsx, Stage 8.5j)

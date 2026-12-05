@@ -16,7 +16,6 @@ const { act, render, waitFor } = W;
 const { AboutCard } = await import("../web/features/about/AboutCard.tsx");
 const { aboutRows } = await import("../web/features/about/rows.ts");
 const { stores } = await import("../web/core/store.ts");
-const { resetBridge } = await import("../web/core/bridge.ts");
 
 const V = { version: "2026.12.3", commit: "abc1234", bun: "1.4.3" };
 /** selectTab(tab) as app.js's bridgeTab writes it. */

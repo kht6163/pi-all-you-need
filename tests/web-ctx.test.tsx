@@ -13,7 +13,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
-import { keptParts } from "./helpers/web-kept.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -59,8 +58,8 @@ const { stores, setStores } = await import("../web/core/store.ts");
 const S0 = stores(); // (the page's stores the parts subscribed to; webEnv makes fresh ones after each test)
 await act(async () => { await import("../web/features/ctx/index.ts"); });
 // (Stage 8.9f, D438) the places' parts in this page: the meter, the dialog's inside, #cxp at #app's end
-await keptParts("meter", document.getElementById("meter")!); await keptParts("ctx-dialog", document.getElementById("ctx-dialog")!);
-await keptParts("app.end", document.getElementById("app")!);
+await W.partsKept("meter", document.getElementById("meter")!); await W.partsKept("ctx-dialog", document.getElementById("ctx-dialog")!);
+await W.partsKept("app.end", document.getElementById("app")!);
 const D = await import("../web/features/ctx/dialog.ts");
 const F = await import("../web/features/ctx/flows.ts");
 const P = await import("../web/features/ctx/panel.ts");
@@ -102,14 +101,14 @@ beforeEach(async () => {
 });
 
 describe("web/features/ctx", () => {
-  test("registered at app.d's numbers; the overlays and what the page calls", () => {
+  test("registered at app.d's numbers; the overlays and what the page calls", async () => {
     expect([App.orders("sessionMenu"), App.orders("launcher"), App.orders("state"), App.orders("sessionOpen"), App.orders("sessionClose")]).toEqual([[80, 120, 130], [60], [160, 191], [191], [186]]);
     expect(Object.fromEntries(page.overlays)).toEqual({
       "ctx-dialog": { login: 30 },
       cxp: { login: 81, hashchange: 41, settings: 51, "open:menu": 21, "open:overlay": 41, "open:ctx-dialog": 41, "open:launcher": 41, "open:picker": 41, "open:settings": 61 },
     });
     for (const n of ["openCtxDialog", "closeCtxDialog", "renderCtxDialog", "cxFailed", "editInstructions", "compactDialog", "resetDialog", "runCompact", "runReset", "stopCompaction", "openCtxPanel"]) expect([n, typeof provided[n]]).toEqual([n, "function"]);
-    expect(provided.cxMax).toEqual({ instructions: 8000, compact: 8000, reset: 20000 });
+    expect([provided.cxMax, (await import("../web/features/ctx/dialog.ts")).CX_MAX]).toEqual([undefined, { instructions: 8000, compact: 8000, reset: 20000 }]); // (Stage 8.9i: web/features/pip imports CX_MAX)
     expect(collect("sessionMenu", { id: "1" }).map((e: any) => [e.act, e.icon, e.label])).toEqual([["instructions", "file", "menu.instructions"], ["compact", "shrink", "menu.compact"], ["reset", "rotate-ccw", "menu.reset"]]); // (Stage 8.9c: the icons were ui-context's source check)
   });
 

@@ -307,8 +307,8 @@ describe("resend in the web UI (source checks of index.html / app.js / app.css; 
     for (const x of ["user-actions", "msg-resend", "msg-edit"]) expect(itemsSource()).toContain(x);
     for (const x of ["item.retryable", "note-retry"]) expect(itemsSource()).toContain(x);
     // (the menu, the editor, the POST: web/features/fork since Stage 8.6i, tests/web-fork.test.tsx)
-    expect(sessionsSource()).toContain('call("editResend", current(), u.__entryId, u.__text)'); // (#log's click: web/core/page/sessions.ts, Stage 8.8j)
-    expect(sessionsSource()).toContain('call("resendOpen", rs, (rs.closest(".msg-user, .note") as any).__entryId, rs.classList.contains("note-retry"))');
+    expect(sessionsSource()).toContain('callPort("editResend", current(), u.__entryId, u.__text)'); // (#log's click: web/core/page/sessions.ts, Stage 8.8j)
+    expect(sessionsSource()).toContain('callPort("resendOpen", rs, (rs.closest(".msg-user, .note") as any).__entryId, rs.classList.contains("note-retry"))');
     // (#ctx-dialog's option, shown only when the opener gives one, its state to submit: web/features/ctx since Stage 8.7e, tests/web-ctx.test.tsx)
     expect(css).toContain(".cx-opt[hidden]{ display:none; }");
     expect(css).toContain(".user-actions{");

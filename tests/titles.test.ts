@@ -295,7 +295,7 @@ describe("browser side", () => {
     for (const s of ['id="sm-titles"', "data-titles-opt={x}", 'id="sm-titles-msg"']) expect(pane).toContain(s);
     expect(store).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
     expect(store).toContain('if (r && typeof r.autoTitles === "boolean" && !s.titlesBusy) p.autoTitles = r.autoTitles;');
-    expect(pageSource()).toContain('taken: (r) => bridgeCall("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d; its env: web/core/page/me.ts, Stage 8.8i)
+    expect(pageSource()).toContain('taken: (r) => callPort("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d; its env: web/core/page/me.ts, Stage 8.8i)
     // (Stage 8.9b, D439) the title event on both streams: tests/web-sse.test.ts "the page's handlers: … title (both) …";
     // onTitleEvent's run: tests/web-page-sessions.test.ts "a `title` event: …"
     expect(sessionsSource()).toContain("if (LIST().applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)

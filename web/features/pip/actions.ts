@@ -7,6 +7,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
+import { CX_MAX } from "../ctx/dialog.ts"; // (Stage 8.9i: imported, was the page's lent cxMax)
 import { qrGet, qrGoing, qrLetGo, qrSet } from "../quote-reply/store.ts";
 import * as geo from "./geo.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
@@ -391,7 +392,7 @@ export function compactDialog(): void {
     label: () => t("ctx.compactLabel"),
     placeholder: () => t("ctx.compactPlaceholder"),
     ok: () => t("ctx.compactOk"),
-    max: page.cxMax.compact, text: "",
+    max: CX_MAX.compact, text: "",
     submit: async (text: string) => { const err = await compact(text); return err ? () => errText(err) : undefined; },
   });
 }

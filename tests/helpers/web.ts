@@ -84,14 +84,13 @@ export async function webEnv() {
     actSeen = actWarnings;
   });
   afterAll(async () => {
-    // (Stage 8.2j) the islands a feature mounted itself (a sheet's frame in the body) end before the page goes
-    const { resetBridge } = await import("../../web/core/bridge.ts");
     // (Stage 8.9e, D438) the app's root (W.shell), the places' parts, the ports, the exposed names, the small roots
     const { unmountApp } = await import("../../web/core/app-root.tsx");
     const { resetSlots } = await import("../../web/core/slots.ts");
     const { resetPorts } = await import("../../web/core/ports.ts");
     const { domUnmountAll } = await import("../../web/core/dom-root.ts");
-    await rtl.act(async () => { for (const r of fileRoots.splice(0)) r.unmount(); unmountApp(); domUnmountAll(); resetBridge(); resetSlots(); resetPorts(); });
+    const { resetExposed } = await import("../../web/core/test-window.ts");
+    await rtl.act(async () => { for (const r of fileRoots.splice(0)) r.unmount(); unmountApp(); domUnmountAll(); resetSlots(); resetPorts(); resetExposed(); });
     // (Stage 8.8p) the file's stand-in page (web/core/page-ref.ts setPage) and the no-network api base go with it
     const { setPage } = await import("../../web/core/page-ref.ts");
     setPage(null);
@@ -163,13 +162,14 @@ export async function webEnv() {
     },
     /** (Stage 8.9e) What the features exposed (window.PiaynBridge.provided: web/core/test-window.ts expose). */
     async exposed() { return (await import("../../web/core/test-window.ts")).exposed(); },
-    /** (Stage 8.7g) A settings tab's registered pane drawn in the page's #st-<tab>, as the settings dialog draws it. */
+    /** (Stage 8.7g) A settings tab's registered pane drawn in the page's #st-<tab>, as the settings dialog draws it (a
+     *  root of its own until the file ends: web/core/dom-root.ts, Stage 8.9i). */
     async mountPane(tab: string) {
       const { paneHost } = await import("../../web/core/settings.tsx");
-      const { mountComponent } = await import("../../web/core/bridge.ts");
+      const { domRender } = await import("../../web/core/dom-root.ts");
       const el = document.getElementById(`st-${tab}`);
       if (!el) throw new Error(`no #st-${tab} in the test's page`);
-      await rtl.act(async () => { mountComponent(el, paneHost(tab)); });
+      await rtl.act(async () => { domRender(el, paneHost(tab)); });
     },
     /** The api answers by path; a path not given: Error("HTTP 404"). An answer may be a function (called each time). */
     fakeApi(answers: Record<string, Answer>) {

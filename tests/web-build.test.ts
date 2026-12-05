@@ -37,7 +37,8 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * core-pane.ts / core-pane-providers.ts out of the first chunk: core's raw in the first JS 91.2 -> 83.8 KB (the first
  * screen uses most of it: the transcript's Markdown, highlighting and tool cards, the sidebar, the composer), the first
  * screen 334.2 -> 331.7,
- * the first JS 264.5 -> 262.2; both budgets ceil + 5 again.
+ * the first JS 264.5 -> 262.2; both budgets ceil + 5 again. Stage 8.9i (D438, one React root; web/core/bridge.ts gone):
+ * 331.4 (ceil + 5 = 337, the same).
  */
 export const FIRST_SCREEN_KB = 337;
 /**
@@ -45,9 +46,9 @@ export const FIRST_SCREEN_KB = 337;
  * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry
  * (177.9 -> 309.7) while the first screen went down (385.2 -> 384.1); wave 8.8's L2b (web/lib by named import, tree
  * shaken) brings it down. Stage 8.8x (wave 8.8's end): 264.5 measured, so ceil + 5; Stage 8.9a: 262.2, ceil + 5 again;
- * the goal 200 is WEB_FIRST_GOAL_KB (not reached: the road in FIRST_SCREEN_KB's note).
+ * Stage 8.9i (D438): 261.9, ceil + 5 = 267; the goal 200 is WEB_FIRST_GOAL_KB (not reached: the road in FIRST_SCREEN_KB's note).
  */
-export const WEB_FIRST_KB = 268;
+export const WEB_FIRST_KB = 267;
 /** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 40, page) the first screen's goal, gzip KB. */
 export const FIRST_SCREEN_GOAL_KB = 280;
 /** (wave 8.8) the goal of the web build's own first JS, gzip KB: a goal, not asserted (the test prints how far). */
@@ -537,10 +538,10 @@ describe("Stage 8.8d (D435): a tab opened before a restart", () => {
 
 /**
  * Registration calls (D432: an index.ts's, or a module it imports statically): a feature registers before boot, from the
- * first chunk. Not provide(): a name lent to the test window (wave 8.8 decision 6) may come with its pane's chunk
+ * first chunk. Not expose(): a name lent to the test window (wave 8.8 decision 6) may come with its pane's chunk
  * (webhooks/model.ts's, read once the tab is open).
  */
-const REGISTERS = new Set(["entry", "hook", "sse", "overlay", "command", "onState", "onOpen", "onClose", "onForget", "registerIsland", "contribute", "settingsPane", "settingsPaneNow", "sheetIsland", "registerTranscriptView"]);
+const REGISTERS = new Set(["entry", "hook", "sse", "overlay", "command", "onState", "onOpen", "onClose", "onForget", "part", "contribute", "settingsPane", "settingsPaneNow", "registerTranscriptView"]);
 /** The registration calls in a web/ source (TypeScript's AST): `name(` with an imported name of REGISTERS. */
 export function registersIn(file: string, src: string): string[] {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);

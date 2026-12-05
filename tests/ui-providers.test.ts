@@ -278,7 +278,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     expect(frame).toContain("const entry = { piaynSettings: 1, piaynLayers: n };");
     expect(frame).toContain('else history.pushState(entry, "", `#settings/${tab}`);');
     // (a tab switch replaces, once the back stack is idle: tests/web-settings.test.tsx selectTab, tests/ui-back.test.ts)
-    expect(sessionsSource()).toContain("if (tab) { call(\"showSettings\", tab); return; }"); // (the #hash route: web/core/page/sessions.ts, Stage 8.8j)
+    expect(sessionsSource()).toContain("if (tab) { callPort(\"showSettings\", tab); return; }"); // (the #hash route: web/core/page/sessions.ts, Stage 8.8j)
     expect(frame).toContain('if (history.state && history.state.piaynSettings) { history.back(); return; }');
     expect(frame).toMatch(/if \(e\.key !== "Escape" \|\| ui\(\)\.getState\(\)\.page !== "settings" \|\| e\.defaultPrevented/);
     expect(frame).toContain("opener = a && a !== document.body ? a : null;");
@@ -391,6 +391,6 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     expect(readFileSync(join(ROOT, "web/features/composer/Composer.tsx"), "utf8")).toContain('onClick={() => { const run = act.run; actions()?.notice(""); run(); }}');
     expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (page.noticeAction() === action) page.notice("");'); // (Stage 8.5g)
     // (a language switch keeps the link: web/features/composer NoticeLine draws the text function and the action again)
-    expect(me).toContain('if (!bridgeCall("flowActive")) afterProviderChange();');
+    expect(me).toContain('if (!callPort("flowActive")) afterProviderChange();');
   });
 });

@@ -7,7 +7,7 @@
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
-import { provide } from "../../core/bridge.ts";
+import { expose } from "../../core/test-window.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
@@ -206,4 +206,4 @@ export function pickSession(sessions: Session[], keep: string, fallback: string,
 export { want };
 
 // what the e2e reads as window.__piayn.loadWebhooks / renderWebhooks / whDraft (app.d/x-piayn-window.js)
-provide("webhooks", { load, render, get draft() { return get().draft; } });
+expose("webhooks", { load, render, get draft() { return get().draft; } });

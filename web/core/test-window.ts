@@ -5,7 +5,7 @@
 // read at that moment, never copied) and, for the few a step assigns (a stub list, a test double of render), a setter
 // that assigns the page's own binding. Always in the bundle, production too (wave 8.8 decision 5, D416): nothing secret,
 // only what the page already holds. P(): the page (web/core/page/app.ts, made by web/core/page-start.ts); pv(): what the React features
-// provide (web/core/bridge.ts provide, PiaynBridge.provided — read here only, wave 8.8 decision 6).
+// expose (expose below, window.PiaynBridge.provided — read here only, wave 8.8 decision 6).
 // (Stage 8.8o, D433) window.PiaynLib, which lib.js made before, so the steps' E2E_LIB names stay where they read them
 // (tests/web-page-app.test.ts checks each is there). (Stage 8.8v) Only those names, imported from their modules: the
 // page no longer loads web/lib/index.ts (the object of every helper).
@@ -27,7 +27,7 @@ const g = () => globalThis as unknown as Record<string, any>;
 const P = (): any => g().__piaynPage;
 
 // (Stage 8.9e, D438) What the features expose to the e2e (window.PiaynBridge.provided keeps its name and shape:
-// tests/e2e.test.ts, tests/e2e.d/ext-switches.ts read it). web/core/bridge.ts provide writes here too while it lives.
+// tests/e2e.test.ts, tests/e2e.d/ext-switches.ts read it); since Stage 8.9i window.PiaynBridge is only { provided }.
 const reg: Record<string, unknown> = {};
 /** A feature's value under `name` for window.__piayn and the e2e (a name once: a second throws). */
 export function expose(name: string, value: unknown): void {
@@ -39,12 +39,12 @@ export const exposed = (): Record<string, unknown> => reg;
 /** Test only: forget every exposed name. */
 export function resetExposed(): void { for (const k of Object.keys(reg)) delete reg[k]; }
 
-const pv = (): any => g().PiaynBridge?.provided ?? reg;
+const pv = (): any => reg;
 
 /** Puts window.__piayn on the page (web/core/boot.ts, once the features are in). */
 export function installTestWindow(): void {
   if (g().__piayn) return;
-  (g().PiaynBridge ??= {}).provided ??= reg; // (Stage 8.9e: web/core/bridge.ts install sets the same object)
+  g().PiaynBridge = Object.freeze({ provided: reg }); // (Stage 8.9i, D438: the e2e's window into the exposed names, nothing else)
   g().PiaynLib ??= PiaynLib; // (a test's own stays)
   g().__piayn = Object.freeze(testWindow);
 }

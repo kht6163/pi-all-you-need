@@ -31,8 +31,7 @@ const { setApi } = await import("../web/core/api.ts");
 const { pageStores, stores } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: async () => ({}), storage: () => null } as any);
-const B = await import("../web/core/bridge.ts");
-const { domUnmountAll } = await import("../web/core/dom-root.ts");
+const { domRoot, domUnmountAll } = await import("../web/core/dom-root.ts");
 const slots = await import("../web/core/slots.ts");
 await import("../web/features/limits/index.ts");
 await import("../web/features/mcp/index.ts");
@@ -50,7 +49,7 @@ let answer: (path: string, body: any) => unknown = () => ({});
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const tick = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
 beforeEach(() => {
-  act(() => { B.unmountAll(); domUnmountAll(); progUi.setState({ open: false }); planUi.setState({ kept: {}, approving: false }); limUi.setState({ lim: null, busy: false }); });
+  act(() => { domUnmountAll(); progUi.setState({ open: false }); planUi.setState({ kept: {}, approving: false }); limUi.setState({ lim: null, busy: false }); });
   document.body.replaceChildren();
   calls.length = 0; rec.notices.length = 0; rec.ctx.length = 0; rec.drawn = rec.synced = rec.stopped = 0;
   answer = () => ({});
@@ -63,7 +62,7 @@ function host(id: string, C: any, tag = "span") {
   el.id = id;
   el.hidden = true;
   document.body.append(el);
-  act(() => { B.mountComponentNow(el, C, { host: el }); });
+  act(() => { domRoot(el, C, { host: el }); });
   return el;
 }
 const q = (sel: string) => document.querySelector<HTMLElement>(sel)!;
@@ -153,7 +152,7 @@ describe("the work chip", () => {
     const mark = slots.list("sessionRow").find((c) => c.order === 32)!;
     const el = document.createElement("div");
     document.body.append(el);
-    const row = (r: unknown) => { act(() => { B.mountComponentNow(el, mark.Component as any, { args: [r] }); }); return el.querySelector<HTMLElement>(".s-prog"); };
+    const row = (r: unknown) => { act(() => { domRoot(el, mark.Component as any, { args: [r] }); }); return el.querySelector<HTMLElement>(".s-prog"); };
     expect(row({ id: "1" })).toBe(null);
     expect([row({ id: "1", progress: { done: 3, total: 7 } })!.textContent, el.querySelector<HTMLElement>(".s-prog")!.title, el.querySelector<HTMLElement>(".s-prog")!.dataset.state]).toEqual(["3/7", T("progress.row", { done: 3, total: 7 }), undefined]);
     expect([row({ id: "1", progress: { done: 7, total: 7 } })!.dataset.state, row({ id: "1", progress: { done: 1, total: 7, blocked: 1 } })!.dataset.state]).toEqual(["done", "blocked"]);
@@ -209,7 +208,7 @@ describe("plan mode", () => {
     act(() => { stores().session.setState({ sid: "s1", state: { items: [] } }); });
     const chipHost = document.createElement("span");
     document.body.append(chipHost);
-    act(() => { B.mountComponentNow(chipHost, PlanChip, {}); });
+    act(() => { domRoot(chipHost, PlanChip, {}); });
     expect([q("#plan-chip").hidden, q("#plan-chip").getAttribute("aria-pressed"), q("#plan-chip").title]).toEqual([false, "false", T("plan.chipTitle")]);
     answer = () => ({ plan: { on: true, at: 5 } });
     await act(async () => { fireEvent.click(q("#plan-chip")); });

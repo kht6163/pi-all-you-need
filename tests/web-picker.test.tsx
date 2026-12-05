@@ -7,7 +7,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
-import { keptParts } from "./helpers/web-kept.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
@@ -20,6 +19,8 @@ const page = {
   log: [] as unknown[][],
   current: "",
 };
+// (Stage 8.9i) what "add" tells web/features/projects (imported there; was PiaynBridge.provided.projectAdded)
+(await import("../web/features/picker/actions.ts")).pickerTells.added = (id: string, p: any) => { page.log.push(["pickerAdded", id, p && p.id]); };
 const app = document.createElement("main");
 app.id = "app";
 const opener = document.createElement("button");
@@ -65,9 +66,8 @@ const { setApi } = await import("../web/core/api.ts");
 const { pageList } = await import("../web/core/list.ts");
 pageList({ api: (p) => fakeApi(p), storage: () => localStorage });
 await import("../web/features/picker/index.ts");
-await keptParts("picker", host); // (Stage 8.9f, D438: the place's part in this page)
+await W.partsKept("picker", host); // (Stage 8.9f, D438: the place's part in this page)
 // (Stage 8.5k) settings > projects told of an "add" (web/features/projects exposes it on the page: window.PiaynBridge.provided)
-(await import("../web/core/test-window.ts")).expose("projectAdded", (id: string, p: any) => page.log.push(["pickerAdded", id, p && p.id]));
 ((globalThis as any).PiaynBridge ??= {}).provided = await W.exposed();
 const S = await import("../web/features/picker/store.ts");
 const slots = await import("../web/core/slots.ts");

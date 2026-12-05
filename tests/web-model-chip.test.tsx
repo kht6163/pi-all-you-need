@@ -66,7 +66,8 @@ afterAll(() => M.setPageModels(undefined));
 await act(async () => { await import("../web/features/model-chip/index.ts"); });
 // (Stage 8.9e, D438) the page's calls are web/core/ports.ts ports; thinkMenuClose the e2e's (exposed)
 const { port } = await import("../web/core/ports.ts");
-const provided = new Proxy({}, { get: (_t, k: string) => port(k) }) as Record<string, (...a: any[]) => any>;
+const { exposed } = await import("../web/core/test-window.ts");
+const provided = new Proxy({}, { get: (_t, k: string) => port(k) ?? exposed()[k] }) as Record<string, (...a: any[]) => any>; // (the ports; thinkMenuClose is exposed)
 
 const $ = (id: string) => document.getElementById(id)!;
 /** `f` and what it starts (answers, their store writes) inside one act. */

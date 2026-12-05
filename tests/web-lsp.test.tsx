@@ -17,7 +17,10 @@ const { act, render, waitFor } = W;
 const { default: LspPane, lspAge, lspFacts } = await import("../web/features/lsp/LspPane.tsx");
 const { paneHost } = await import("../web/core/settings.tsx");
 const { stores } = await import("../web/core/store.ts");
-const { resetBridge } = await import("../web/core/bridge.ts");
+const { domUnmountAll } = await import("../web/core/dom-root.ts");
+const { resetExposed } = await import("../web/core/test-window.ts");
+/** (Stage 8.9i: was web/core/bridge.ts resetBridge) the small roots and the exposed names, forgotten. */
+const resetBridge = () => { domUnmountAll(); resetExposed(); };
 
 /** selectTab(tab) as app.js's bridgeTab writes it (also catchUp's, the same tab again). */
 const showTab = (tab: string) => act(() => { stores().ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 })); });

@@ -9,7 +9,7 @@ import { webEnv } from "./helpers/web.ts";
 
 await webEnv();
 const H = await import("../web/core/page-head.ts");
-const B = await import("../web/core/bridge.ts");
+const B = { ...(await import("../web/core/hub.ts")), ...(await import("../web/core/sse.ts")), ...(await import("../web/core/layers.ts")) }; // (Stage 8.9i: was web/core/bridge.ts)
 const { pageCommands } = await import("../web/core/commands.ts");
 const { pageStores } = await import("../web/core/stores.ts");
 const { declaredHooks } = await import("./helpers/orders.ts");
@@ -65,7 +65,7 @@ describe("pageHead", () => {
     expect(["auxStream", "openAux", "closeAux"].every((k) => typeof head.App[k] === "function")).toBe(true);
   });
 
-  test("the bridge's hook / sse / overlay register on the head (no stand-in legacy needed)", () => {
+  test("hook / sse / overlay (web/core/hub.ts, sse.ts, layers.ts) register on the head (no stand-in legacy needed)", () => {
     const was = g.PiaynBridge;
     g.PiaynBridge = undefined;
     try {

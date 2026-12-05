@@ -9,7 +9,8 @@ import { matchModels, planToggle, reasoningModels, thinkingFor, thinkingOptions 
 import { modelRefLabel, thinkingLabel } from "../../lib/core-models.ts";
 import { rawTitleFromState } from "../../lib/core-sessions.ts";
 import { headMade } from "../page-head.ts";
-import { $, bridgeCall, meMade, t } from "./me.ts";
+import { $, meMade, t } from "./me.ts";
+import { callPort } from "../ports.ts";
 import { composerMade } from "./composer.ts";
 
 export type PageCommandsEnv = {
@@ -63,7 +64,7 @@ async function commandModel(env: PageCommandsEnv, sid: string, body: unknown) {
 /** Opens the model menu (when closed) on the composer's model chip, with its search set to `q` when it shows one. */
 function commandModelMenu(q: string) {
   if ($("model-menu").hidden) me().openModelMenu();
-  if (q && !$("model-search").hidden) bridgeCall("modelMenuQuery", q); // (the menu: web/features/model-chip, Stage 8.7d)
+  if (q && !$("model-search").hidden) callPort("modelMenuQuery", q); // (the menu: web/features/model-chip, Stage 8.7d)
 }
 /** A request that failed (the error text function the context dialogs' requests return) as a thrown error. */
 async function orThrow(p: unknown) { const why = await p; if (why) throw Object.assign(new Error("failed"), { why }); }
@@ -78,9 +79,9 @@ const notice = (msg: () => string, kind?: string) => composerMade()!.notice(msg,
 function register(env: PageCommandsEnv) {
   const command = (name: string, fn: (arg: string, sid: string) => unknown) => headMade()!.App.command(name, fn);
   const session = () => pageStores().session.getState() as any;
-  command("compact", (arg, sid) => orThrow(bridgeCall("runCompact", sid, arg)));
-  command("reset", (arg, sid) => orThrow(bridgeCall("runReset", sid, arg)));
-  command("instructions", (arg, sid) => bridgeCall("editInstructions", sid));
+  command("compact", (arg, sid) => orThrow(callPort("runCompact", sid, arg)));
+  command("reset", (arg, sid) => orThrow(callPort("runReset", sid, arg)));
+  command("instructions", (arg, sid) => callPort("editInstructions", sid));
   command("model", async (arg, sid) => {
     if (!arg) { commandModelMenu(""); return; }
     if (me().chipRef().pinned) return () => t("cmd.modelPinned");
@@ -109,17 +110,17 @@ function register(env: PageCommandsEnv) {
     notice(() => t("cmd.thinkingSet", { level: thinkingLabel(level) }), "info");
   });
   command("stop", () => { const st = session(); if (!st.busy && !st.compacting && !st.queuedCount) return () => t("cmd.notWorking"); composerMade()!.stop(); });
-  command("changes", (arg, sid) => { bridgeCall("changesOpen", sid); }); // (web/features/changes, Stage 8.3e)
+  command("changes", (arg, sid) => { callPort("changesOpen", sid); }); // (web/features/changes, Stage 8.3e)
   // (plan mode and goals: web/features/plan since Stage 8.6h)
   command("plan", async (arg, sid) => {
-    const on = planToggle(arg, bridgeCall("planOn", sid));
+    const on = planToggle(arg, callPort("planOn", sid));
     if (on === null) return () => t("cmd.planArgs");
-    await bridgeCall("setPlan", sid, on);
+    await callPort("setPlan", sid, on);
   });
   // /until <command>: set the goal; /until alone opens the goal editor (its current command, or empty)
   command("until", async (arg, sid) => {
-    if (!String(arg ?? "").trim()) { bridgeCall("editGoal", sid); return; }
-    await bridgeCall("postGoal", sid, { command: arg });
+    if (!String(arg ?? "").trim()) { callPort("editGoal", sid); return; }
+    await callPort("postGoal", sid, { command: arg });
   });
-  command("export", (arg, sid) => bridgeCall("exportSession", env.knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(session().state) || "" }));
+  command("export", (arg, sid) => callPort("exportSession", env.knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(session().state) || "" }));
 }

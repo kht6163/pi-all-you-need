@@ -5,14 +5,14 @@
 //      features find its nodes by id)
 //   -> the page (web/core/page-start.ts: pageApp, one copy of the page modules' state)
 //   -> every feature (virtual:features, web/features/*/index.ts by name; their top level registers: parts, entries,
-//      hooks, SSE handlers, overlays, commands, ports, exposed names — and, until S1b, islands they mount)
-//   -> drawParts (one commit: every place's parts) -> window.PiaynBridge and window.__piayn (web/core/test-window.ts)
+//      hooks, SSE handlers, overlays, commands, ports, exposed names)
+//   -> drawParts (one commit: every place's parts) -> window.PiaynBridge ({ provided }: the exposed names) and
+//      window.__piayn (web/core/test-window.ts)
 //   -> the boot run (web/core/boot-run.ts): only once everything registered (the SSE hub takes a stream's handlers
 //      when it opens, Stage 8.5c).
 import "./i18n-page.ts";
 import "./app-start.ts"; // (drawApp: the frame, drawn before the page and the features look for it)
 import "./page-start.ts";
-import { install } from "./bridge.ts";
 import "./chunk.ts"; // (Stage 8.8d, D435) a failed chunk import: "a new version" (its listener before any feature)
 import "virtual:features";
 import { installTestWindow } from "./test-window.ts";
@@ -20,6 +20,5 @@ import { bootRun } from "./boot-run.ts";
 import { drawParts } from "./app-root.tsx";
 
 drawParts();
-install();
 installTestWindow();
 void bootRun((globalThis as any).__piaynPage);

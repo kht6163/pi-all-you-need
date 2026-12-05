@@ -38,8 +38,6 @@ export type PageSessionsEnv = {
 };
 
 const g = () => globalThis as unknown as Record<string, any>;
-/** A React feature's port (web/core/ports.ts callPort, Stage 8.9e), by name; none: undefined. */
-const call = (name: string, ...a: unknown[]): any => callPort(name, ...a);
 
 // What the page keeps here: module state, one per page (only lib.js bundles this module; the ESM bundle reaches it
 // through app.js's names and the bridge's legacy, never by import, so there is one copy).
@@ -178,20 +176,20 @@ function ensureSession(title?: string, ask?: unknown): Promise<string> {
   let creating = env().creating();
   if (!creating) {
     creating = (async () => {
-      const wait = call("targetReady") ?? null; // the lists may still be loading (as newSession; web/features/new-session)
+      const wait = callPort("targetReady") ?? null; // the lists may still be loading (as newSession; web/features/new-session)
       if (wait) {
         await wait;
         if ($("app").hidden) throw new Error("unauthorized"); // a 401 meanwhile: the login shows (as api() throws it), no picker
         const now = current();
         if (now) return now; // a session opened meanwhile
       }
-      const pid: string | null = call("newTarget") ?? null;
-      if (!pid) { call("askForProject", ask === undefined ? {} : ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
+      const pid: string | null = callPort("newTarget") ?? null;
+      if (!pid) { callPort("askForProject", ask === undefined ? {} : ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
       // (Stage 6.8g) one at a time per project, as newSession: a session on its way there (a click) is the one
-      return call("newOnce", pid, async () => {
-        const r = await call("postSession", pid), id = r.id;
+      return callPort("newOnce", pid, async () => {
+        const r = await callPort("postSession", pid), id = r.id;
         // (Stage 6.8k) its worktree not made after all (heard first): the notice said why
-        if (!call("tookSession", r, pid)) throw Object.assign(new Error("worktree_failed"), { code: "worktree_failed", askedForProject: true });
+        if (!callPort("tookSession", r, pid)) throw Object.assign(new Error("worktree_failed"), { code: "worktree_failed", askedForProject: true });
         head().App.emit("sessionCreated", String(id)); // (Stage 3.8h) e.g. the tag filter's tags
         openSession(id, title || t("session.new"));
         refreshSessions().catch(() => {});
@@ -209,10 +207,10 @@ function ensureSession(title?: string, ask?: unknown): Promise<string> {
  * row menu kept on its row (S2's closeRowMenu / keepRowMenu) and the header.
  */
 function renderSessions(): void {
-  call("seeOpen"); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
-  const menuKept = call("menuCloseRow") || ""; // a row menu stays on its row's ⋯ (keepRowMenu)
-  call("drawList");
-  if (menuKept) call("menuKeepRow", menuKept); // (Stage 4.1k) the row menu moves to its new row's ⋯ (none: it closes)
+  callPort("seeOpen"); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
+  const menuKept = callPort("menuCloseRow") || ""; // a row menu stays on its row's ⋯ (keepRowMenu)
+  callPort("drawList");
+  if (menuKept) callPort("menuKeepRow", menuKept); // (Stage 4.1k) the row menu moves to its new row's ⋯ (none: it closes)
   syncHeader();
 }
 /**
@@ -228,7 +226,7 @@ function syncHeader(state?: unknown): void { TOPBAR().sync(state as any); }
  */
 export async function sessionUsable(id: string): Promise<string> {
   const r = await checkSession(id, knownSessions(), fetchState); // a known archived session needs no request
-  if (r.status === "login") { call("showLogin"); return "login"; }
+  if (r.status === "login") { callPort("showLogin"); return "login"; }
   if (r.status === "missing") return "missing";
   // (Stage 4.7z, D236) a session another view shows (PiP: the panel), by the server's word: never opened as a page
   if (r.state && head().App.first("notAPage", id, r.state)) return "elsewhere";
@@ -253,7 +251,7 @@ async function refreshSessions(pre?: { list?: any; projects?: Promise<unknown> }
   const lp = pre && pre.list ? start.answer.catch(() => head().api("/api/sessions")) : start.answer;
   if (!list().loaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
-  call("noteServerClock", listed && listed.now); // (Stage 5.0n: the server's clock, web/features/schedules)
+  callPort("noteServerClock", listed && listed.now); // (Stage 5.0n: the server's clock, web/features/schedules)
   LIST().takeActive(ask, listed); // (not when a newer refresh's list was taken already: it stays)
   await pl;
   // The archived list is loaded while it is shown, and also when the open session is in neither list (e.g. a reload on
@@ -273,7 +271,7 @@ async function refreshSessions(pre?: { list?: any; projects?: Promise<unknown> }
     head().hub.closeSession(); setCurrent(null);
     // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
     COMPOSER().missing(checked!); // (its stored draft goes; its pastes go with the text, Stage 2.5n)
-    call("syncHash"); // (written once the back stack's own go(-n) has landed, if one is under way)
+    callPort("syncHash"); // (written once the back stack's own go(-n) has landed, if one is under way)
   }
   LIST().catchUp(ask); // (D240, D243: a sessions, title or tags event newer than the ask)
   renderSessions(); // (the fork's lineage line follows the lists: web/features/fork, Stage 8.6i)
@@ -291,12 +289,12 @@ async function refreshSessions(pre?: { list?: any; projects?: Promise<unknown> }
 
 /** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
 function onActivity(ev: any): void {
-  call("noteServerClock", ev && ev.now); // (Stage 5.0n)
+  callPort("noteServerClock", ev && ev.now); // (Stage 5.0n)
   const r = LIST().applyActivity(ev); // (kept for the lists on their way, D240; since from the server's clock)
   const fresh = r.unknown.filter((id: string) => !unknownBusy.has(id));
   for (const id of fresh) unknownBusy.add(id);
   if (fresh.length && !unknownTimer) unknownTimer = setTimeout(() => { unknownTimer = 0; refreshSessions().catch(() => {}); }, 300);
-  call("syncRowStates");
+  callPort("syncRowStates");
 }
 /**
  * `event: title` {id, title} (Stage 2.5r): the model wrote a session's title; its rows (either list, a project's list)
@@ -320,21 +318,21 @@ function onTitleEvent(data: string): void {
 function onHashChange(): void {
   head().App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session
   const h = location.hash.slice(1), tab = settingsRoute(h);
-  if (tab) { call("showSettings", tab); return; }
-  if (S().ui.getState().page === "settings") call("hideSettings"); // Back from settings (or an edited URL) returns to the chat
+  if (tab) { callPort("showSettings", tab); return; }
+  if (S().ui.getState().page === "settings") callPort("hideSettings"); // Back from settings (or an edited URL) returns to the chat
   if (!/^\d+$/.test(h) || h === current()) return;
   // resolveHash returns "stale" if the hash changed again while the list or the id check was loading: then the newer
   // hashchange handles it, and this (earlier) one must not open its session.
   resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r: string) => {
     if (r === "ok") openSession(h, "");
     else if (r === "login") setCurrent(h); // login form shown, hash kept: opened after signing in
-    else if (r === "missing" && current()) call("syncHash"); // no such session (404): stay (#current, once our go(-n) has landed)
-    else if (r === "elsewhere") call("syncHash"); // another view shows it (PiP's panel, "notAPage"): the address back to what is open
+    else if (r === "missing" && current()) callPort("syncHash"); // no such session (404): stay (#current, once our go(-n) has landed)
+    else if (r === "elsewhere") callPort("syncHash"); // another view shows it (PiP's panel, "notAPage"): the address back to what is open
   }).catch(() => {});
 }
 
 /** A row's rename box (web/features/sidebar: list.renaming, Stage 8.5d); `row` its .s-row (none: nothing). */
-function renameInRow(s: { id: string }, row: unknown): void { if (row) call("renameRow", s.id); }
+function renameInRow(s: { id: string }, row: unknown): void { if (row) callPort("renameRow", s.id); }
 /** A session's sidebar row while it can be used (not in the closed phone drawer). */
 const shownRow = (id: string): HTMLElement | null => { const r = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(id)}"]`); return r && !r.closest("[inert]") && r.getClientRects().length ? r : null; };
 /** The header's title edited in place (its button, the session menu's Rename on a card): #title-input over the button
@@ -393,11 +391,11 @@ async function onLogClick(e: MouseEvent): Promise<void> {
   const tg = e.target as HTMLElement;
   if (tg.closest("[data-path]")) return; // a file path (Stage 2.4a): web/features/rich paths.ts opens the viewer
   const fk = tg.closest(".ans-fork") as any;
-  if (fk) { call("forkOpen", fk, fk.closest(".msg-assistant").__entryId); return; } // (web/features/fork, Stage 8.6i)
+  if (fk) { callPort("forkOpen", fk, fk.closest(".msg-assistant").__entryId); return; } // (web/features/fork, Stage 8.6i)
   const ed = tg.closest(".msg-edit");
-  if (ed) { const u = ed.closest(".msg-user") as any; call("editResend", current(), u.__entryId, u.__text); return; }
+  if (ed) { const u = ed.closest(".msg-user") as any; callPort("editResend", current(), u.__entryId, u.__text); return; }
   const rs = tg.closest(".msg-resend, .note-retry");
-  if (rs) { call("resendOpen", rs, (rs.closest(".msg-user, .note") as any).__entryId, rs.classList.contains("note-retry")); return; }
+  if (rs) { callPort("resendOpen", rs, (rs.closest(".msg-user, .note") as any).__entryId, rs.classList.contains("note-retry")); return; }
   const f = tg.closest(".cb-fold");
   if (f) {
     const w = f.closest(".codeblock") as HTMLElement, open = w.dataset.fold !== "open";
@@ -427,14 +425,14 @@ function readyModelText(): string {
 /** The log's view: the empty state (empty) or the chat; the empty state's line under it. */
 function setView(empty: boolean): void {
   document.documentElement.dataset.view = empty ? "empty" : "chat";
-  call("syncJump");
+  callPort("syncJump");
   $("empty-sub").textContent = env().providerReady() ? readyModelText() : env().anyConfigured() ? env().blockText() : t("empty.noModel");
 }
 /** A session's title as the dialogs, the schedules sheet and incoming name it (its row's, else #id). */
 const sessionName = (id: string | number): string => { const s = knownSessions().find((x) => x.id === String(id)); return s ? sessionTitle(s.title) : `#${id}`; };
 /** The earlier messages start again for session `sid` (null: none open); another session's find matches go. */
 function resetEarlier(sid: string | null): void {
-  if (sid !== S().session.getState().earlier.sid) call("findClose", false); // another session (or none): its matches are not this one's (web/features/find, Stage 8.6i)
+  if (sid !== S().session.getState().earlier.sid) callPort("findClose", false); // another session (or none): its matches are not this one's (web/features/find, Stage 8.6i)
   SESSION().resetEarlier(sid); // (#hist and its button follow: web/features/transcript)
 }
 /**
@@ -444,7 +442,7 @@ function resetEarlier(sid: string | null): void {
  */
 function drawState(state: any, cached?: boolean): void {
   const take = () => SESSION().take(state, !!cached);
-  if (!call("transcriptDraw", take)) take();
+  if (!callPort("transcriptDraw", take)) take();
   if (cached) return;
   // the rest of the page follows the state: each feature registers its part next to its own code (App.on("state", ...))
   head().App.emit("state", state);
@@ -521,5 +519,5 @@ function branchSwitched(sid: string, res: any): void {
 function syncBranchPicker(state: any): void {
   const cur = current(), wts = sessionWorktrees, wt = cur && wts[cur];
   if (cur && wt && state && !state.branchPending && !state.detached && typeof state.branch === "string" && state.branch && wt.branch !== state.branch) wts[cur] = { ...wt, branch: state.branch };
-  call("branchState", state, !!S().session.getState().busy);
+  callPort("branchState", state, !!S().session.getState().busy);
 }

@@ -23,7 +23,10 @@ const S = await import("../web/features/extensions/store.ts");
 const { NoProgressCard, npSpan } = await import("../web/features/extensions/NoProgressCard.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
-const { resetBridge } = await import("../web/core/bridge.ts");
+const { domUnmountAll } = await import("../web/core/dom-root.ts");
+const { resetExposed } = await import("../web/core/test-window.ts");
+/** (Stage 8.9i: was web/core/bridge.ts resetBridge) the small roots and the exposed names, forgotten. */
+const resetBridge = () => { domUnmountAll(); resetExposed(); };
 const L = (globalThis as any).PiaynLib;
 
 const showTab = (tab: string) => act(() => { stores().ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 })); });
@@ -303,8 +306,8 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     for (const gone of ["se-msg", "extBusy", "extensionGroups", "extCards", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]); // (Stage 8.9c: the page's names, parsed)
     // (Stage 8.7f) no vanilla adapters left (spend.js went; mcp.js asks bridgeCall itself): the React features borrow the provided ones through legacy
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
-    for (const s of ['extEventBody: (ev: unknown) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => bridgeCall("openExtension", id),',
-      'extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),', 'bridgeCall("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
+    for (const s of ['extEventBody: (ev: unknown) => callPort("extEventBody", ev) ?? null, extSwitches: () => callPort("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => callPort("openExtension", id),',
+      'extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),', 'callPort("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
     // (Stage 8.8j: app.d/mcp.js is gone; web/features/mcp/index.ts parses the event once through shared.ts)
     expect(existsSync(join(ROOT, "public", "app.d", "mcp.js"))).toBe(false);
     expect(readFileSync(join(ROOT, "web", "features", "mcp", "index.ts"), "utf8")).toContain("const body = extEventBody(ev);");

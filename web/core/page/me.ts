@@ -49,10 +49,6 @@ export function meMade(): PageMe | undefined { return g()[KEY]; }
 /** Test only: forget the page's one (and the models it made). */
 export function resetPageMe(): void { delete g()[KEY]; delete g().__piaynPageModels; }
 
-/** A React feature's port by name (web/core/ports.ts callPort, Stage 8.9e; S1b renames the calls to ports.<name>); missing: undefined. */
-export function bridgeCall(name: string, ...args: unknown[]): any {
-  return callPort(name, ...args);
-}
 /** The element with id `id` (the page's static parts), and the UI's text (web/core/i18n.ts's PiaynI18n): web/core/page's. */
 export const $ = (id: string) => document.getElementById(id) as any;
 export const t = (k: string, p?: Record<string, unknown>): string => g().PiaynI18n.t(k, p);
@@ -83,22 +79,22 @@ function makeMe(env: PageMeEnv) {
   const MODELS: Models = pageModels({
     api: env.api, t,
     meDefault: () => s.meDefault, mePinned: () => s.mePinned, projectDefault, blockState,
-    taken: (r) => bridgeCall("modelsTaken", r), // Settings > Models' code mode and session titles (web/features/models-tab, Stage 8.7h)
-    favorites: () => { if (ui().page === "settings" && ui().settingsTab === "models") bridgeCall("modelsTaken", null); }, // (its starred group)
+    taken: (r) => callPort("modelsTaken", r), // Settings > Models' code mode and session titles (web/features/models-tab, Stage 8.7h)
+    favorites: () => { if (ui().page === "settings" && ui().settingsTab === "models") callPort("modelsTaken", null); }, // (its starred group)
     syncReady, ensureSession: env.ensureSession, askedForProject: env.askedForProject, loggedOut: env.loggedOut, errText, refreshMe,
-    closeMenu: () => bridgeCall("modelMenuPicked"),
+    closeMenu: () => callPort("modelMenuPicked"),
   });
   // (the models' functions as they are: none reads `this`; loadModels' via: boot's own api, Stage 8.5a)
   const { chipRef, modelOf: findModel, sync: renderChip, load: loadModels, refreshSession: refreshSessionModel } = MODELS;
-  const openModelMenu = () => { bridgeCall("modelMenuOpen"); };
-  const closeModelMenu = (refocus?: boolean) => { bridgeCall("modelMenuClose", refocus); };
+  const openModelMenu = () => { callPort("modelMenuOpen"); };
+  const closeModelMenu = (refocus?: boolean) => { callPort("modelMenuClose", refocus); };
 
   /** /api/me: the next message's model, whether a provider is configured, image support, the upload cap. */
   function applyMe(me: any) {
     me = me || {};
     if (me !== s.lastMe) s.meSeq++; // (a new answer, not relocalize's lastMe again)
     s.lastMe = me;
-    { const st = g().PiaynBridge && g().PiaynBridge.stores; if (st && st.me) st.me.setState({ me }); } // (Stage 8.1d) the React parts' me store
+    pageStores().me.setState({ me }); // (Stage 8.1d) the React parts' me store (Stage 8.9i: imported, was PiaynBridge.stores)
     // configured: any provider (CLIProxyAPI or built-in); modelState: whether the default model can be sent with
     // (old servers without the field: configured means ready). The open session may use its own model (sessionInfo).
     s.anyConfigured = me.provider ? me.provider.configured !== false : true;
@@ -187,12 +183,12 @@ function makeMe(env: PageMeEnv) {
       signInNoticeFor = next ? next.id : null;
       if (env.noticeAction() === signInAction) { if (next) showSignIn(next); else env.notice(""); }
     }
-    if (!bridgeCall("flowActive")) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
+    if (!callPort("flowActive")) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
   }
   /** After a sign-in, logout or CLIProxyAPI change: the list, /api/me, the models and the open session's chip. */
   function afterProviderChange() {
     stores.me.setState({ modelsAt: 0 } as any);
-    bridgeCall("loadProviders"); // (Settings > Providers' list, web/features/providers)
+    callPort("loadProviders"); // (Settings > Providers' list, web/features/providers)
     refreshMe().catch(() => {});
     if (current()) refreshSessionModel();
     env.loadProjects().catch(() => {}); // the projects' defaultModelState (chip, send gate, "Follow ..." row) may have changed
@@ -202,13 +198,13 @@ function makeMe(env: PageMeEnv) {
   // ---- settings (#settings/<tab>): one dialog over the app, a tab per page part — web/features/settings since Stage 8.7g
   // (D426): the dialog, its tabs, the history entry it pushes (Back closes it), the hash, Esc, catching up. These names stay
   // for the page's callers. (Settings > Providers and Models: web/features/providers and models-tab since Stage 8.7h)
-  const showSettings = (tab: string) => { bridgeCall("showSettings", tab); };
-  const hideSettings = () => { bridgeCall("hideSettings"); };
-  const syncHash = () => { bridgeCall("syncHash"); };
-  const openSettings = (tab: string) => { bridgeCall("openSettings", tab); };
-  const closeSettings = () => { bridgeCall("closeSettings"); };
+  const showSettings = (tab: string) => { callPort("showSettings", tab); };
+  const hideSettings = () => { callPort("hideSettings"); };
+  const syncHash = () => { callPort("syncHash"); };
+  const openSettings = (tab: string) => { callPort("openSettings", tab); };
+  const closeSettings = () => { callPort("closeSettings"); };
   /** Opening a session (list click, new session, search Enter) leaves settings without growing the history. */
-  const leaveSettings = () => { bridgeCall("leaveSettings"); };
+  const leaveSettings = () => { callPort("leaveSettings"); };
   // the gear: the providers tab while something needs attention there (its dot), else the tab used last
   $("settings-btn").onclick = () => openSettings(!s.anyConfigured || s.meNeedsSignIn > 0 ? "providers" : ui().settingsTab);
   $("setup-cta").onclick = () => openSettings("providers");

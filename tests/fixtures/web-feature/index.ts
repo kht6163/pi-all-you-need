@@ -1,11 +1,13 @@
 // (Stage 8.8b, D431) The browser e2e's test feature: one more web/features folder that only the e2e's fragment servers
 // build in (their PIAYN_WEB_EXTRA, src/web-build.ts; tests/helpers/e2e-suite.ts E2E_FEATURE), never a production
 // bundle (tests/web-build.test.ts). It registers through the page API a feature uses, in the names that stay while
-// their insides move (design 8.8 §2.3 E1): entries.ts entry, lifecycle.ts onForget / onClose, bridge.ts hook / sse /
+// their insides move (design 8.8 §2.3 E1): entries.ts entry, lifecycle.ts onForget / onClose, hub.ts hook, sse.ts sse, layers.ts
 // overlay, commands.ts command (and lib's registerCommand for the entry). The steps of tests/e2e.test.ts read what it
 // records in window.e2eFragment (the modules too: a composer text that starts with "!" is taken by its submit
 // handler); it was the fragments app.d/zz-e2e.js and css.d/zz-e2e.css until then (Stage 3.0o-3.2b).
-import { hook, overlay, sse } from "../../../web/core/bridge.ts";
+import { hook } from "../../../web/core/hub.ts";
+import { overlay } from "../../../web/core/layers.ts";
+import { sse } from "../../../web/core/sse.ts";
 import { command } from "../../../web/core/commands.ts";
 import { entry } from "../../../web/core/entries.ts";
 import { registerCommand } from "../../../web/lib/core-composer.ts";

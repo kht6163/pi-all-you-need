@@ -29,7 +29,8 @@ const api = async (path: string, init?: RequestInit) => {
   if (path.endsWith("/model")) return { model: { provider: "a", modelId: "r" }, state: "ok", thinkingLevel: init?.body && JSON.parse(String(init.body)).thinkingLevel };
   throw new Error(`no fake for ${path}`);
 };
-g.PiaynBridge = { provided: { flowActive: () => flow, loadProviders: () => log.push(["loadProviders"]), modelMenuOpen: () => log.push(["menu"]), openSettings: (t: string) => log.push(["settings", t]) } };
+const { standInPorts, resetPorts } = await import("./helpers/ports.ts");
+standInPorts({ flowActive: () => flow, loadProviders: () => log.push(["loadProviders"]), modelMenuOpen: () => log.push(["menu"]), openSettings: (t: string) => log.push(["settings", t]) });
 
 H.resetPageHead(); M.resetPageMe(); C.resetPageComposer();
 const head = H.pageHead({ current: () => null, resume: () => null, render: () => {}, setStatus: () => {}, showLogin: () => log.push(["login"]), probe: async () => "ok", setDrawer: () => {} });
@@ -45,7 +46,7 @@ const cp = C.pageComposerPart({
 });
 const { thinkingArgs } = K.pageModelCommands({ api, knownSessions: () => [{ id: "s1", title: "One" }] });
 const noticeText = () => { const n: any = pageStores().composer.getState().notice; return n && (typeof n.msg === "function" ? n.msg() : n.msg); };
-afterAll(() => { H.resetPageHead(); M.resetPageMe(); C.resetPageComposer(); delete g.PiaynBridge; for (const k of [...M.ME_VARS, "text"]) delete g[k]; });
+afterAll(() => { H.resetPageHead(); M.resetPageMe(); C.resetPageComposer(); resetPorts(); for (const k of [...M.ME_VARS, "text"]) delete g[k]; });
 
 describe("pageMe", () => {
   test("one per page; /api/me's values are window accessors (read and written by name: __piayn's lastMe)", () => {
@@ -68,11 +69,9 @@ describe("pageMe", () => {
     // an old server without the fields: configured means ready
     me.applyMe({});
     expect([g.anyConfigured, me.s.meState, g.providerReady, g.uploadMax]).toEqual([true, "ok", true, 123]);
-    // the React parts' me store: written once the bundle made the stores (before that: nothing, no throw)
-    g.PiaynBridge.stores = { me: pageStores().me };
+    // the React parts' me store (Stage 8.9i: the page's stores, imported; was window.PiaynBridge.stores)
     me.applyMe({ model: "m" });
     expect((pageStores().me.getState() as any).me).toEqual({ model: "m" });
-    delete g.PiaynBridge.stores;
   });
 
   test("the send gate: the open session's own model, else its project's default (unless pinned), else the global one", () => {

@@ -95,12 +95,13 @@ describe("web/core/page/app.ts and window.__piayn (Stage 8.8m)", () => {
   });
 });
 
+const { standInPorts, resetPorts } = await import("./helpers/ports.ts");
 describe("the page's glue (Stage 8.9d, D439: was tests/ui-* source checks of app.js)", () => {
-  /** Runs `f` with the features' provides as recorders (web/core/page/me.ts bridgeCall reads PiaynBridge.provided). */
+  /** Runs `f` with the features' ports as recorders (web/core/ports.ts callPort; tests/helpers/ports.ts, Stage 8.9i). */
   const bridged = (names: string[], f: (seen: unknown[][]) => void): unknown[][] => {
-    const seen: unknown[][] = [], was = g.PiaynBridge;
-    g.PiaynBridge = { provided: Object.fromEntries(names.map((n) => [n, (...a: unknown[]) => { seen.push([n, ...a]); }])) };
-    try { f(seen); } finally { g.PiaynBridge = was; }
+    const seen: unknown[][] = [];
+    standInPorts(Object.fromEntries(names.map((n) => [n, (...a: unknown[]) => { seen.push([n, ...a]); }])));
+    try { f(seen); } finally { resetPorts(); }
     return seen;
   };
   const handler = (hook: string, order: number) => P.App.handlers(hook).find((h: { order: number }) => h.order === order).fn;

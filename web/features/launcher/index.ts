@@ -26,7 +26,6 @@ const list = () => pageStores().list.getState();
 const projects = () => list().projects as Project[];
 
 part("layers", LauncherHost, { order: 70 }); // (Stage 8.9g, D438)
-expose("openKeys", openKeys); // (bridge period: web/features/general reads it from PiaynBridge.provided until it imports ./store.ts, S1e)
 // (window.__piayn: openLauncher, closeLauncher, launcherItems, ln)
 expose("launcher", { open: openLauncher, close: (refocus?: boolean) => closeLauncher(!!refocus), items: () => (collectEntries as (e: unknown, n: string) => unknown[])(page.emit, "launcher"), get ln() { return lnView(); } });
 

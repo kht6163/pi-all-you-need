@@ -4,6 +4,7 @@
 // (Stage 6.5i, D354) A folder inside $PIAYN_HOME is refused (400, its error shows); a folder holding it (~, /) is warned
 // about first (409 project_holds_piayn_home) and a second Open of that same folder adds it (holdsHome: true).
 import { api } from "../../core/api.ts";
+import { chunk } from "../../core/chunk.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
@@ -11,6 +12,11 @@ import { pageList } from "../../core/list.ts";
 import { closePicker, pk, type PkDir, type PkListing } from "./store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { pushRecent } from "../../lib/core-pane.ts";
+
+/** (Stage 8.9i, D438: imported, was PiaynBridge.provided.projectAdded) What "add" tells: web/features/projects' lazy store (a test puts a stand-in). */
+export const pickerTells = {
+  added: (id: string, added: Parameters<typeof import("../projects/store.ts").projectAdded>[1]): void => { void chunk(import("../projects/store.ts")).then((m) => m.projectAdded(id, added)); },
+};
 
 export const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
 const ls = (): Storage | null => { try { return localStorage; } catch { return null; } };
@@ -140,7 +146,7 @@ export async function pickerOpenTarget(): Promise<void> {
   const added = list.projectById(id) || row, mode = s.mode, pending = s.pending;
   list.setClosed(id, false);
   await closePicker();
-  if (mode === "add") { const f = (globalThis as any).PiaynBridge?.provided?.projectAdded; if (typeof f === "function") f(id, added); } // (web/features/projects)
+  if (mode === "add") pickerTells.added(id, added); // (Settings > Projects' line and lists)
   else {
     const sid = await page.newSession(id);
     if (sid && pending && page.currentSession() === sid) page.addFiles(pending.files, pending.pasted); // dropped / pasted before there was a project

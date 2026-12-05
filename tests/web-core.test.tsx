@@ -1,5 +1,5 @@
 // The React side's core (Stage 8.1d, D415; design 8.0 §3.4-§3.7, §4.3): stores, slots, pipelines, the bridge both
-// ways (web/core/bridge.ts and public/app.d/bridge.js), useT, useLayer, the hash route and the shared tick.
+// ways (web/core/ports.ts, page-ref.ts, test-window.ts; web/core/bridge.ts until Stage 8.9i), useT, useLayer, the hash route and the shared tick.
 // Run: bun test tests/web-core.test.tsx
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -13,7 +13,6 @@ const { act, render } = W;
 const S = await import("../web/core/store.ts");
 const slots = await import("../web/core/slots.ts");
 const { pipeline, pipelineNames, resetPipelines } = await import("../web/core/pipelines.ts");
-const B = await import("../web/core/bridge.ts");
 const { useT, t } = await import("../web/core/i18n.ts");
 const { useLayer } = await import("../web/core/layers.ts");
 const { parseHash, useHash } = await import("../web/core/router.ts");
@@ -94,70 +93,48 @@ describe("Stage 8.1d: slots and pipelines", () => {
   });
 });
 
-describe("Stage 8.1d: the bridge", () => {
-  test("install makes window.PiaynBridge (a test's stand-in is filled in place, its own keys kept; Stage 8.8m: no ready)", async () => {
-    const own = { api: async () => ({}) };
-    const shell = { own };
-    await withShell(shell, () => {
-      const b = B.install();
-      expect(b).toBe(shell as any);
-      expect(b.own).toBe(own);
-      expect(b.stores).toBe(S.stores());
-      expect([typeof b.mount, typeof b.unmount, typeof b.hook, typeof b.islands, typeof b.provided]).toEqual(["function", "function", "function", "function", "object"]);
-    });
-    // no shell (the page since Stage 8.8m: app.d/bridge.js is gone): a fresh one, no ready
-    const b = B.install();
+describe("Stage 8.1d: the page and the features (Stage 8.9i, D438: web/core/bridge.ts is gone)", () => {
+  test("window.PiaynBridge is the test window's { provided } only: the exposed names, a name once", async () => {
+    const TW = await import("../web/core/test-window.ts");
+    const was = g.__piayn;
+    delete g.__piayn; delete g.PiaynBridge;
+    const f = (a: number) => a + 1;
     try {
-      expect(g.PiaynBridge).toBe(b);
-      expect(["ready" in b, "resolve" in b, "legacy" in b]).toEqual([false, false, false]);
-    } finally { delete g.PiaynBridge; }
-  });
-
-  test("mount by name renders into the element, again with new props, unmount empties it; unknown or twice: Errors", () => {
-    B.resetBridge();
-    B.registerIsland("hello", ({ who }: { who: string }) => <p className="hi">{`hello ${who}`}</p>);
-    expect(() => B.registerIsland("hello", () => null)).toThrow("twice");
-    const el = document.createElement("div");
-    document.body.append(el);
-    act(() => B.mount(el, "hello", { who: "a" }));
-    expect(el.innerHTML).toBe('<p class="hi">hello a</p>');
-    const p = el.firstChild;
-    act(() => B.mount(el, "hello", { who: "b" }));
-    expect([el.textContent, el.firstChild === p]).toEqual(["hello b", true]); // the same root: the node stays
-    act(() => B.unmount(el));
-    expect(el.innerHTML).toBe("");
-    B.unmount(el); // again: nothing
-    expect(() => B.mount(el, "nope")).toThrow("unknown island: nope");
-    expect(B.mountById("no-such-id", "hello")).toBe(false);
-    el.remove();
-    B.resetBridge();
+      TW.expose("e2e:inc", f);
+      expect(() => TW.expose("e2e:inc", f)).toThrow("provided twice");
+      TW.installTestWindow();
+      expect([Object.keys(g.PiaynBridge), g.PiaynBridge.provided === TW.exposed(), g.PiaynBridge.provided["e2e:inc"], Object.isFrozen(g.PiaynBridge)]).toEqual([["provided"], true, f, true]);
+    } finally { TW.resetExposed(); delete g.PiaynBridge; if (was) g.__piayn = was; else delete g.__piayn; }
+    expect(TW.exposed()).toEqual({});
   });
 
   test("hook goes to the vanilla App.on; without a hub it says so", async () => {
+    const { hook } = await import("../web/core/hub.ts");
     const got: unknown[] = [];
     const fn = () => {};
-    await withPage({ on: (...a: unknown[]) => got.push(a) }, () => B.hook("sessionMenu", 128, fn));
+    await withPage({ on: (...a: unknown[]) => got.push(a) }, () => hook("sessionMenu", 128, fn));
     expect(got).toEqual([["sessionMenu", fn, 128]]);
-    expect(() => B.hook("sessionMenu", 128, fn)).toThrow("no vanilla hub");
+    expect(() => hook("sessionMenu", 128, fn)).toThrow("no vanilla hub");
   });
 
-  test("(Stage 8.2d) sse goes to the vanilla App.onSse at its order (both streams by default); provide lends a value once, bridgeCall calls it", async () => {
+  test("(Stage 8.2d) sse goes to the vanilla App.onSse at its order (both streams by default); a port is filled once, callPort calls it (none: undefined, no fallback)", async () => {
+    const { sse } = await import("../web/core/sse.ts");
+    const Pt = await import("../web/core/ports.ts");
+    const { expose, resetExposed } = await import("../web/core/test-window.ts");
     const got: unknown[] = [];
     const fn = () => {};
-    await withPage({ onSse: (...a: unknown[]) => got.push(a) }, () => { B.sse("ssh", fn, 159); B.sse("x", fn, 9, "session"); });
+    await withPage({ onSse: (...a: unknown[]) => got.push(a) }, () => { sse("ssh", fn, 159); sse("x", fn, 9, "session"); });
     expect(got).toEqual([["ssh", fn, { stream: "both", order: 159 }], ["x", fn, { stream: "session", order: 9 }]]);
-    expect(() => B.sse("ssh", fn, 159)).toThrow("no vanilla hub");
-    const f = (a: number) => a + 1;
-    B.provide("e2e:inc", f);
-    expect(() => B.provide("e2e:inc", f)).toThrow("provided twice");
-    const shell = B.install();
-    expect((shell.provided as any)["e2e:inc"]).toBe(f);
-    const { bridgeCall } = await import("../web/core/page/me.ts"); // (Stage 8.8m: was app.d/bridge.js's)
-    g.PiaynBridge = shell;
-    expect([bridgeCall("e2e:inc", 1), bridgeCall("none", 1)]).toEqual([2, undefined]);
-    delete g.PiaynBridge;
-    B.resetBridge();
-    expect(B.install().provided).toEqual({});
+    expect(() => sse("ssh", fn, 159)).toThrow("no vanilla hub");
+    const syncTab = () => 2;
+    Pt.fill({ syncTab });
+    expect(() => Pt.fill({ syncTab })).toThrow("port syncTab filled twice");
+    expose("syncJump", () => 3); // (an exposed name is not a port: Stage 8.9i)
+    g.PiaynBridge = { provided: { seeOpen: () => 4 } }; // (nor a stand-in window's)
+    try {
+      expect([Pt.callPort("syncTab"), Pt.callPort("syncJump"), Pt.callPort("seeOpen"), Pt.port("drawList")]).toEqual([2, undefined, undefined, undefined]);
+    } finally { delete g.PiaynBridge; Pt.resetPorts(); resetExposed(); }
+    expect(Pt.portsFilled()).toEqual([]);
   });
 
   test("api: a test's fake, else the page's api, else fetch (401: unauthorized); a component test's base throws (Stage 8.8p)", async () => {
@@ -190,7 +167,7 @@ describe("Stage 8.1d: the bridge", () => {
     g.__piaynPage = { lent };
     try {
       const stand = { api: async () => 1 };
-      // (Stage 8.8r) a bridge shell's `legacy` key is not read any more
+      // (Stage 8.8r) a window.PiaynBridge's `legacy` key is not read any more
       expect(await withShell({ legacy: { shellOnly: () => 1 } }, () => P.has("shellOnly"))).toBe(false);
       // (Stage 8.8p) the names through page-ref: the page's, or a stand-in page (whole: a name it lacks is missing)
       expect([P.projects(), P.currentSession(), P.backStack, P.has("on")]).toEqual([page.projects, "", backStack, true]);
@@ -203,9 +180,9 @@ describe("Stage 8.1d: the bridge", () => {
     // (Stage 8.9e: the run is web/core/boot-run.ts bootRun, run with a stand-in page: tests/web-boot.test.ts)
     const boot = readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");
     expect(boot).not.toContain("PiaynBridge.ready");
-    // the page first, the features, then the parts, the bridge, window.__piayn and the boot
+    // the page first, the features, then the parts, window.__piayn (and window.PiaynBridge) and the boot
     const at = (s: string) => boot.indexOf(s);
-    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\ninstall();\ninstallTestWindow();\nvoid bootRun(")]).toEqual([true, true]);
+    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\ninstallTestWindow();\nvoid bootRun(")]).toEqual([true, true]);
     // (Stage 8.8i, D429: applyMe is web/core/page/me.ts's; its write to the bundle's me store once made, run:
     // tests/web-page-me.test.ts "applyMe: …" - Stage 8.9c)
     expect(mentions(pageFiles(), "bridgeTab")).toBe(false);

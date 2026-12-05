@@ -18,13 +18,13 @@ import { entry } from "../../core/entries.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { t } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { closeCtxDialog, CX_MAX, ctxDialogDrawn, ctxKeys, cxFailed, openCtxDialog, renderCtxDialog } from "./dialog.ts";
+import { closeCtxDialog, ctxDialogDrawn, ctxKeys, cxFailed, openCtxDialog, renderCtxDialog } from "./dialog.ts";
 import { compactDialog, editInstructions, resetDialog, runCompact, runReset, stopCompaction, watchCompaction } from "./flows.ts";
 import { closeCtxPanel, ctxPanelDrawn, ctxPanelState, openCtxPanel } from "./panel.ts";
 import { Meter } from "./Meter.tsx";
 import { page } from "../../core/page-ref.ts";
 
-fill({ closeCtxDialog, compactDialog, cxFailed, cxMax: CX_MAX, editInstructions, openCtxDialog, openCtxPanel, renderCtxDialog, resetDialog, runCompact, runReset, stopCompaction });
+fill({ closeCtxDialog, compactDialog, cxFailed, editInstructions, openCtxDialog, openCtxPanel, renderCtxDialog, resetDialog, runCompact, runReset, stopCompaction });
 
 /** (Stage 8.9f, D438; design 8.9 S1 §2.5) A part that draws what its chunk gave once it came (nothing before the first opening). */
 const drawnPart = (s: StoreApi<{ C: ComponentType | null }>) => function Drawn() {

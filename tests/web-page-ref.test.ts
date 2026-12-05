@@ -23,7 +23,7 @@ describe("Stage 8.8q: page-ref", () => {
     expect(await page.refreshSessions()).toBe("r" as never);
     expect([page.has("notice"), page.has("on"), page.has("modelRows")]).toEqual([true, false, false]);
   });
-  test("a stand-in first (the hub's hook / sse / overlay in web/core/bridge.ts read it too); null: back to the page's", () => {
+  test("a stand-in first (web/core/hub.ts hook, sse.ts sse and layers.ts overlay read it too); null: back to the page's", () => {
     g.__piaynPage = { lent: { currentSession: () => "page" } };
     const stand = { currentSession: () => "test", on: () => {} };
     setPage(stand);

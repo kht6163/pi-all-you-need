@@ -121,7 +121,7 @@ describe("the plan's pieces (moved from web/lib/cleanup.ts)", () => {
   });
 });
 
-describe("a delete's lines (hook deleteConfirm 6) and a project's (settings-projects.js through bridgeCall)", () => {
+describe("a delete's lines (hook deleteConfirm 6) and a project's (web/features/projects imports them)", () => {
   /** What removeSession does with the handler: the added values, each raced with 1.5 s, then each a line or none. */
   async function confirm(s: unknown) {
     const more: Promise<any>[] = [];
@@ -166,8 +166,9 @@ describe("a delete's lines (hook deleteConfirm 6) and a project's (settings-proj
   test("a project's look: GET /api/cleanup/worktrees?project=, its lines drawn again when it answers; given to the vanilla page by name", async () => {
     let done!: (v: unknown) => void;
     W.fakeApi({ "/api/cleanup/worktrees?project=p1": () => new Promise((r) => { done = r; }) });
-    const P = (await import("../web/core/test-window.ts")).exposed() as any; // (Stage 8.9g: what web/features/projects reads until it imports ./lines.ts)
-    expect(["cleanupProjectAsk", "cleanupSoon", "cleanupProjectLines"].map((n) => typeof P[n])).toEqual(["function", "function", "function"]);
+    const P = await import("../web/features/cleanup/lines.ts") as any; // (Stage 8.9i: web/features/projects imports ./lines.ts; nothing exposed)
+    const ex = (await import("../web/core/test-window.ts")).exposed();
+    expect(["cleanupProjectAsk", "cleanupSoon", "cleanupProjectLines"].map((n) => [n in ex, typeof P[n]])).toEqual([[false, "function"], [false, "function"], [false, "function"]]);
     const me = P.cleanupProjectAsk("p1");
     expect([W.calls, P.cleanupProjectLines(me)]).toEqual([["/api/cleanup/worktrees?project=p1"], [["cf-note", tt("cleanup.totalChecking")]]]);
     const before = redraws();

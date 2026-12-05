@@ -13,6 +13,7 @@ import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { AboutCard } from "../about/AboutCard.tsx";
+import { openKeys } from "../launcher/store.ts";
 import { restartedServer } from "../../lib/core-composer.ts";
 import { errText, stepIndex } from "../../lib/core-models.ts";
 
@@ -149,7 +150,7 @@ export default function GeneralPane() {
         {ap("font", [["s", "appearance.fontS"], ["m", "appearance.fontM"], ["l", "appearance.fontL"]])}
         {ap("width", [["normal", "appearance.widthNormal"], ["wide", "appearance.widthWide"], ["full", "appearance.widthFull"]])}
         {ap("density", [["comfortable", "appearance.densityComfortable"], ["compact", "appearance.densityCompact"]])}
-        <div><button id="sg-keys" className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => (window as any).PiaynBridge?.provided?.openKeys?.()}><Icon name="keyboard" /><span>{t("keys.title")}</span></button></div>
+        <div><button id="sg-keys" className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => openKeys()}><Icon name="keyboard" /><span>{t("keys.title")}</span></button></div>
       </section>
       <section className="card st-card" aria-labelledby="sg-think-h">
         <h3 id="sg-think-h" className="card-title">{t("settings.thinking")}</h3>

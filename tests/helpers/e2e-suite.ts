@@ -35,7 +35,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   endpoints: 600, "ext-switches": 1100, files: 2100, "find-empty": 300, "fork-menu": 800, "group-fold": 200,
   header: 500, held: 500, "home-menu": 300, "html-preview": 2100, icons: 300, incoming: 1100, "lang-load": 600,
   limits: 800, "log-visibility": 4600, mcp: 6100, "mcp-remote": 3200, "memory-call": 1800, "new-busy": 1500,
-  "no-progress": 500, "page-scroll": 2400, peek: 3600, "phone-keyboard": 14100, pip: 14500, "pr-comment": 700,
+  "no-progress": 500, "one-root": 400, "page-scroll": 2400, peek: 3600, "phone-keyboard": 14100, pip: 14500, "pr-comment": 700,
   "pr-watch": 500, priority: 1200, progress: 2000, push: 900, "queue-modes": 2800, "queue-phone": 1000,
   "quote-reply": 2900, render: 1200, "run-failure": 4500, "running-now": 1200, schedules: 2300, "session-ctx": 1600,
   "session-gone": 900, "session-tags": 600, "sidebar-tree": 300, spend: 3800, ssh: 2100, "ssh-warm": 400,

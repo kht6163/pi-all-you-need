@@ -2,8 +2,7 @@
 // 8.1d, D415): web/core/page-ref.ts `page.x` reads this object of the page (web/core/page/app.ts makes it:
 // pageMade().lent) unless a test set its own (setPage); globals.ts legacy() went in Stage 8.8r. Functions and getters read the
 // page when called (its store-backed names, the render binding the e2e replaces, window.copyText).
-import { bridgeCall } from "./me.ts";
-import { port } from "../ports.ts";
+import { callPort } from "../ports.ts";
 import { projectLabel, rawTitle } from "../../lib/core-sessions.ts";
 import { groupHides } from "../../lib/core-tools.ts";
 
@@ -21,18 +20,18 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     loadModels: (force?: boolean) => p.loadModels(force), get modelRows() { return p.modelRows; }, get modelsLoading() { return p.modelsLoading; },
     // (Stage 8.2j, D418) the sheets
     overlay: App.overlay,
-    renderConfirm: () => bridgeCall("renderConfirm"), sheetOpener: () => p.sheetOpener(), focusBack: (n: unknown) => p.focusBack(n), syncInert: () => p.syncInert(), leaveSettings: p.leaveSettings,
+    renderConfirm: () => callPort("renderConfirm"), sheetOpener: () => p.sheetOpener(), focusBack: (n: unknown) => p.focusBack(n), syncInert: () => p.syncInert(), leaveSettings: p.leaveSettings,
     forgetSession: p.forgetSession, renderSessions: p.renderSessions,
     refreshSessions: p.refreshSessions, projectById: p.projectById, setDeleting: p.setDeleting, deletingNow: p.deletingNow,
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (p.projectsLoaded ? Promise.resolve() : p.loadProjects()),
-    extEventBody: (ev: unknown) => bridgeCall("extEventBody", ev) ?? null, extSwitches: () => bridgeCall("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => bridgeCall("openExtension", id),
+    extEventBody: (ev: unknown) => callPort("extEventBody", ev) ?? null, extSwitches: () => callPort("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => callPort("openExtension", id),
     // (Stage 8.2b) a feature's own setting on its switch's card; the switches that read a GET's or save's answer
     extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),
     extListTaken: (body: unknown) => {
-      bridgeCall("spendFromExtList", body); // the "spend" switch (web/features/spend)
-      bridgeCall("pushFromExtList", body); // the "push" switch (web/features/push)
-      bridgeCall("tagsFromExtList", body); // the "session-tags" switch (web/features/session-tags)
+      callPort("spendFromExtList", body); // the "spend" switch (web/features/spend)
+      callPort("pushFromExtList", body); // the "push" switch (web/features/push)
+      callPort("tagsFromExtList", body); // the "session-tags" switch (web/features/session-tags)
     },
     // (Stage 8.3k) the design canvas's System view: Ask Pi to scan's request
     putInComposer: (sid: string, o: unknown) => p.putInComposer(sid, o),
@@ -66,15 +65,15 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     thinkingArgs: p.thinkingArgs, loggedOut: (err: unknown) => p.loggedOut(err),
     // (Stage 8.7c) "!cmd" (web/features/shell): the session it runs in, made first when none is open
     ensureSession: (title?: string) => p.ensureSession(title), askedForProject: (err: unknown) => p.askedForProject(err),
-    openCtxDialog: (o: unknown) => p.openCtxDialog(o), get cxMax() { return port("cxMax"); },
+    openCtxDialog: (o: unknown) => p.openCtxDialog(o),
     get favoritesState() { return p.favoritesState; }, get meDefault() { return p.meDefault; }, get meSeq() { return p.meSeq; },
     onViewportResize: (fn: () => void, keyboard?: () => void) => p.onViewportResize(fn, keyboard), uuid: () => p.uuid(),
     // (Stage 8.3f, 8.3l) a person's open and close recorded for the session's panels (web/features/panels)
-    pnlNote: (sid: string, k: string, v: unknown) => bridgeCall("pnlNote", sid, k, v),
+    pnlNote: (sid: string, k: string, v: unknown) => callPort("pnlNote", sid, k, v),
     // (Stage 8.5g) the menus: a menu next to its opener, the page's size
     followOpener: (btn: Element, place: () => void, close: () => void) => p.followOpener(btn, place, close), coarse: () => p.coarse.matches,
     // (Stage 8.5h) the launcher's entries and its close; the open session's row (a stand-in when it is in none)
-    newTarget: () => p.newTarget(), syncNewTarget: () => p.syncNewTarget(), fetchProjects: () => p.loadProjects(), projectLabel: (x: unknown) => projectLabel(x), openPicker: (mode: string, o: unknown) => p.openPicker(mode, o), showProject: (pid: string) => bridgeCall("showProject", pid),
+    newTarget: () => p.newTarget(), syncNewTarget: () => p.syncNewTarget(), fetchProjects: () => p.loadProjects(), projectLabel: (x: unknown) => projectLabel(x), openPicker: (mode: string, o: unknown) => p.openPicker(mode, o), showProject: (pid: string) => callPort("showProject", pid),
     focusComposer: () => { if (p.page !== "settings" && !p.mobile.matches) $("text").focus(); },
     currentRow: () => p.knownSessions().find((s: any) => s.id === p.current) || { id: p.current, title: p.TOPBAR.title() },
     noticeAction: () => p.noticeNow().action, dropWorktree: (id: string) => { delete p.sessionWorktrees[id]; }, showLogin: () => p.showLogin(),
@@ -83,8 +82,8 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     foldActivity: () => p.foldActivity,
     // (Stage 8.4a) the session preview's focus on open
     desktop: () => p.desktop(),
-    // (Stage 8.4c) the subagents' cards: the session menu at a button, a team's Continue
-    openMenu: (s: unknown, btn: unknown, at: unknown) => p.openMenu(s, btn, at), teamResume: (b: unknown) => bridgeCall("teamResume", b),
+    // (Stage 8.4c) the subagents' cards: the session menu at a button
+    openMenu: (s: unknown, btn: unknown, at: unknown) => p.openMenu(s, btn, at),
     // (Stage 8.5b, D422) the project header's menu; web/core/host-slot.tsx: a hook's vanilla handlers
     openHeadMenu: (x: unknown, btn: unknown) => p.openHeadMenu(x, btn), handlers: (name: string) => App.handlers(name),
     setOwnTitle: (id: string, raw: unknown) => { p.LIST.setTitle(id, rawTitle(raw)); p.syncHeader(); },

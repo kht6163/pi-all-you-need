@@ -71,7 +71,7 @@ describe("plan mode texts and wiring", () => {
     expect(spriteSource()).toContain('<symbol id="i-list-checks"');
     expect(spriteSource()).toContain('<symbol id="i-map"'); // (Stage 5.6i: the chip's and the bar's own icon)
     expect(pageSource()).toContain('\n  command("plan", async (arg, sid) => {\n'); // (web/core/page/commands.ts since Stage 8.8i)
-    expect(pageSource()).toContain('planToggle(arg, bridgeCall("planOn", sid))');
+    expect(pageSource()).toContain('planToggle(arg, callPort("planOn", sid))');
     for (const rule of [".plan-goal{", ".plan-bar{", ".plan-chip.on{", ".plan-chip-host{ display:contents; }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     // a phone-width model chip leaves room for the plan chip only while that one is shown
     expect(css).toContain(".composer:has(#plan-chip:not([hidden])) .model-chip{ max-width:calc(100% - 7em); }");

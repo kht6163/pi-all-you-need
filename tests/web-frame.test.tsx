@@ -22,12 +22,13 @@ const { LoginCard } = await import("../web/features/frame/Login.tsx");
 const { stores } = await import("../web/core/store.ts");
 const g = globalThis as any;
 
+const { standInPorts } = await import("./helpers/ports.ts");
+const foldsPort: Record<string, (() => unknown) | undefined> = standInPorts({}, ["foldsChanged"]);
 /** The page's side (a stand-in page: web/core/page-ref.ts setPage), each call recorded in order; `media`: what matchMedia answers. */
 function vanilla(o: { mobile?: boolean; coarse?: boolean } = {}) {
   const calls: string[] = [];
   const layers = new Map<string, () => void>();
   g.matchMedia = (q: string) => ({ matches: q.includes("max-width") ? !!o.mobile : q.includes("coarse") ? !!o.coarse : q.includes("dark") ? true : false, addEventListener() {}, removeEventListener() {} });
-  g.PiaynBridge = { provided: {} };
   setPage({
     closeOverlays: (x: string) => calls.push(`overlays:${x}`),
     backStack: { open: (k: string, f: () => void) => { calls.push(`open:${k}`); layers.set(k, f); }, close: (k: string) => { calls.push(`close:${k}`); layers.delete(k); return Promise.resolve(); }, has: (k: string) => layers.has(k) },
@@ -45,7 +46,7 @@ function page() {
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 beforeEach(() => { page(); localStorage.clear(); stores().ui.setState({ page: "chat", drawer: false }); });
-afterEach(() => { delete g.PiaynBridge; setPage(null); document.body.innerHTML = ""; });
+afterEach(() => { setPage(null); document.body.innerHTML = ""; });
 
 describe("Stage 8.7i: this browser's display choices (web/core/prefs.ts)", () => {
   test("set: the ui store, <html>, localStorage and the theme color; the saved ones read back at a load (prefsInit)", () => {
@@ -67,7 +68,7 @@ describe("Stage 8.7i: this browser's display choices (web/core/prefs.ts)", () =>
     expect([html.dataset.width, localStorage.getItem("piayn.bogus")]).toEqual(["wide", null]);
     // keep activity folded: the React rows told, a vanilla fold card refolded (not one the reader folded by hand)
     let told = 0;
-    g.PiaynBridge.provided.foldsChanged = () => told++;
+    foldsPort.foldsChanged = () => told++; // (the transcript's port: tests/helpers/ports.ts, Stage 8.9i)
     $("app").insertAdjacentHTML("beforeend", '<section id="log"><details class="tool" open></details><details class="tool" data-user="1" open></details></section>');
     const [auto, own] = [...document.querySelectorAll("#log details")] as (HTMLDetailsElement & { __item?: unknown })[];
     auto!.__item = { status: "done" };

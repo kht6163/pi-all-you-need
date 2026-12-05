@@ -30,15 +30,16 @@ g.__piaynPageSession = { open: (id: string, title: string) => { did.push(["open"
 g.__piaynPageTopbar = { sync: rec("topbar.sync"), none: rec("topbar.none"), opening: rec("topbar.opening"), status: rec("topbar.status"), title: () => "Old", editing: rec("topbar.editing") };
 const pruned: string[][] = [];
 g.__piaynPageComposer = { notice: (m: () => string) => did.push(["notice", typeof m === "function" ? m() : m]), missing: rec("composer.missing"), showNewDraft: rec("composer.showNewDraft"), pruneDrafts: (ids: string[]) => { pruned.push(ids); } };
-const provided: Record<string, (...a: any[]) => any> = {};
-g.PiaynBridge = { provided };
+const provided: Record<string, (...a: any[]) => any> = {}; // (the features' ports: tests/helpers/ports.ts, Stage 8.9i)
 for (const n of ["seeOpen", "menuCloseRow", "drawList", "menuKeepRow", "syncHash", "showSettings", "hideSettings", "noteServerClock", "syncRowStates", "findClose", "syncJump", "transcriptDraw", "branchState"]) provided[n] = rec(n);
 let creating: Promise<string> | null = null, targetWait: Promise<unknown> | null = null, target: string | null = "p1";
-// (web/features/new-session's, through the bridge: the target, its wait, the picker's ask, one at a time, the POST)
+// (web/features/new-session's, through the ports: the target, its wait, the picker's ask, one at a time, the POST)
 Object.assign(provided, {
   newTarget: () => target, targetReady: () => targetWait, askForProject: rec("askForProject"), showLogin: rec("showLogin"),
   newOnce: async (_pid: string, make: () => Promise<string>) => make(), postSession: async (pid: string) => { did.push(["post", pid]); return { id: 42 }; }, tookSession: () => true,
 });
+const { standInPorts, resetPorts } = await import("./helpers/ports.ts");
+standInPorts(provided);
 const env = {
   copyText: (s: string) => (P as any).clipboardCopy(s),
   creating: () => creating, setCreating: (p: Promise<string> | null) => { creating = p; },
@@ -46,7 +47,7 @@ const env = {
 };
 const { pageSessions, prunedNot, pruneStaleDrafts } = await import("../web/core/page/sessions.ts");
 const P = pageSessions(env);
-afterAll(() => { for (const k of ["__piaynPageHead", "__piaynPageSession", "__piaynPageTopbar", "__piaynPageComposer", "PiaynBridge"]) delete g[k]; });
+afterAll(() => { resetPorts(); for (const k of ["__piaynPageHead", "__piaynPageSession", "__piaynPageTopbar", "__piaynPageComposer"]) delete g[k]; });
 for (const id of ["app", "empty-sub", "log", "sessions"]) { const n = document.createElement("div"); n.id = id; document.body.append(n); }
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
 beforeEach(() => { did.length = 0; answers = {}; S.session.setState({ sid: null }); location.hash = ""; });

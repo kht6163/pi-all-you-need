@@ -173,7 +173,7 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
   test("a sent template shows folded; ↑ and Edit start from what was typed; the composer's keys: the / popup first", () => {
     expect(itemsSource()).toContain('__text: cmd ? cmd.typed : item.text || ""'); // (the log's user row, React since Stage 8.6e / 8.6l)
     expect(pageSource()).toContain('sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n: any) => n.__text || ""),'); // (web/core/page/composer.ts since Stage 8.8i)
-    expect(sessionsSource()).toContain('call("editResend", current(), u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
+    expect(sessionsSource()).toContain('callPort("editResend", current(), u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
     expect(itemsSource()).toContain('? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded">');
     expect(css).toContain(".cmd-expanded-text{");
     // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
@@ -188,7 +188,7 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     const flows = readFileSync(join(ROOT, "web", "features", "ctx", "flows.ts"), "utf8"); // (Stage 8.7e: app.js's runCompact / runReset / editInstructions lead there)
     for (const s of ["submit: (text) => runCompact(id, text),", "submit: (text) => runReset(id, text),", "submit: (text) => saveInstructions(id, text),"]) expect(flows).toContain(s);
     // (Stage 8.8i: the runners are web/core/page/commands.ts's, the same requests by name)
-    for (const s of ['command("compact", (arg, sid) => orThrow(bridgeCall("runCompact", sid, arg)));', 'command("reset", (arg, sid) => orThrow(bridgeCall("runReset", sid, arg)));', 'command("instructions", (arg, sid) => bridgeCall("editInstructions", sid));']) expect(pageSource()).toContain(s);
+    for (const s of ['command("compact", (arg, sid) => orThrow(callPort("runCompact", sid, arg)));', 'command("reset", (arg, sid) => orThrow(callPort("runReset", sid, arg)));', 'command("instructions", (arg, sid) => callPort("editInstructions", sid));']) expect(pageSource()).toContain(s);
     // a command is not kept in the sent-message ring
     expect(CMD).not.toContain("rememberSent");
   });

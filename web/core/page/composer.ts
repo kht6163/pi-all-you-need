@@ -9,7 +9,8 @@ import { requestErrorText } from "../../lib/core-errors.ts";
 import { rawTitle } from "../../lib/core-sessions.ts";
 import { pageComposer, type Composer } from "../composer.ts";
 import { pageAttachments, type Attachments } from "../attachments.ts";
-import { $, bridgeCall, meMade, t } from "./me.ts";
+import { $, meMade, t } from "./me.ts";
+import { callPort } from "../ports.ts";
 
 export type PageComposerEnv = {
   api: (path: string, init?: RequestInit) => Promise<any>;
@@ -49,12 +50,12 @@ function makeComposer(env: PageComposerEnv) {
   const store = (): Storage | null => { try { return localStorage; } catch { return null; } };
   // The composer's @ popup (Stage 8.7b: web/features/composer/mentions.ts) and its / popup (Stage 8.7c,
   // web/features/composer/commands.ts): what the composer's keys call
-  const closeMention = () => { bridgeCall("mentionClose"); };
-  const updateMention = () => { bridgeCall("mentionUpdate"); };
-  const mentionKey = (e: KeyboardEvent) => !!bridgeCall("mentionKey", e);
-  const closeCommands = () => { bridgeCall("commandsClose"); };
-  const updateCommands = () => !!bridgeCall("commandsUpdate");
-  const commandKey = (e: KeyboardEvent) => !!bridgeCall("commandKey", e);
+  const closeMention = () => { callPort("mentionClose"); };
+  const updateMention = () => { callPort("mentionUpdate"); };
+  const mentionKey = (e: KeyboardEvent) => !!callPort("mentionKey", e);
+  const closeCommands = () => { callPort("commandsClose"); };
+  const updateCommands = () => !!callPort("commandsUpdate");
+  const commandKey = (e: KeyboardEvent) => !!callPort("commandKey", e);
   // The composer (Stage 8.7a, D427): web/core/composer.ts's actions over the `composer` store (what each session's box
   // holds, drafts and history, long pastes, the keys, the send and its hold, Stop and Esc twice, the busy mode, the notice
   // line), its box drawn by web/features/composer (#text, uncontrolled: the page reads it through the `text` accessor).
@@ -72,7 +73,7 @@ function makeComposer(env: PageComposerEnv) {
     ensureSession: env.ensureSession, rawTitle, attachments: () => ATTS as any, api: env.api, uuid: env.uuid, requestErrorText,
     askedForProject: env.askedForProject, vision: () => M.s.vision,
     sent: (sid) => { stores.session.setState({ stick: true } as any); if (sid === stores.session.getState().sid) M.refreshSessionModel(); }, refreshSessions: env.refreshSessions,
-    stopCompaction: (id) => bridgeCall("stopCompaction", id), // (web/features/ctx, Stage 8.7e)
+    stopCompaction: (id) => callPort("stopCompaction", id) as boolean, // (web/features/ctx, Stage 8.7e)
     escAllowed: () => !$("app").hidden && (stores.ui.getState() as any).page !== "settings" && !(stores.ui.getState() as any).picker && !document.body.classList.contains("drawer-open"),
   });
   COMPOSER.loadMode();

@@ -1,8 +1,8 @@
 // A component in its own lazy chunk (Stage 8.8d, D432): a dialog or a part not on the first screen. The feature's
-// index.ts keeps the registration (registerIsland, contribute, the hub's handlers); only the component's code waits for
+// index.ts keeps the registration (part, contribute, the hub's handlers); only the component's code waits for
 // its chunk (web/core/chunk.ts: a failed import says "a new version"). It draws nothing until the chunk is there, so
 // what the component shows (its box's hidden = false, the layer, the focus) comes after it has drawn.
-//   registerIsland("ssh:ask", lazyPart(() => import("./AskDialog.tsx").then((m) => m.AskDialog)));
+//   part("plan-bar", lazyPart(() => import("./PlanBar.tsx").then((m) => m.PlanBar)));
 import { createElement, lazy, Suspense, type ComponentType } from "react";
 import { chunk } from "./chunk.ts";
 

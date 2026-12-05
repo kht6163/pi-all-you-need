@@ -21,7 +21,7 @@ const lent = (): Lent => {
 };
 
 /** The names read as values (not called). */
-const VALUES = /* @__PURE__ */ new Set(/* @__PURE__ */ "backStack busyMode cxMax favoritesState lastActivity listEvents meDefault mePinned meSeq modelRows modelsLoading noticeMsg providerReady sendHold sending sessionPrepares sessionProjects sessionWorktrees sessionsLoading uploadMax wtHeard".split(" "));
+const VALUES = /* @__PURE__ */ new Set(/* @__PURE__ */ "backStack busyMode favoritesState lastActivity listEvents meDefault mePinned meSeq modelRows modelsLoading noticeMsg providerReady sendHold sending sessionPrepares sessionProjects sessionWorktrees sessionsLoading uploadMax wtHeard".split(" "));
 /** The names whose call returns a promise (one nobody lends: a resolved one). */
 const ASYNC = /* @__PURE__ */ new Set(/* @__PURE__ */ "api confirmDanger copyText ensureSession extSwitches fetchProjects loadEarlier loadModels loadProjects newSession refreshMe refreshSessions renameSession showFullOutput".split(" "));
 
@@ -51,7 +51,6 @@ export type PageApi = {
   currentRow(): any | undefined;
   currentSession(): string | undefined;
   cxFailed(err: unknown): any | undefined;
-  cxMax: any | undefined;
   deletingNow(): string | null | undefined;
   desktop(): boolean | undefined;
   dropWorktree(id: string): void;
@@ -96,7 +95,7 @@ export type PageApi = {
   notice(msg: string | (() => string), kind?: string, action?: unknown): void;
   noticeAction(): unknown | undefined;
   noticeMsg: any | undefined;
-  /** The page hub's App.on / onSse / overlay (web/core/bridge.ts hook / sse / overlay read them when the head is not made: a test's stand-in). */
+  /** The page hub's App.on / onSse / overlay (web/core/hub.ts hook, sse.ts sse, layers.ts overlay read them when the head is not made: a test's stand-in). */
   on(hook: string, fn: (...a: any[]) => unknown, order: number): void;
   onSse(event: string, fn: (ev: { data: unknown }) => unknown, o: { stream: string; order: number }): void;
   onViewportResize(f: () => void, keyboard?: () => void): void;

@@ -20,7 +20,7 @@ setPage({
 });
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
-const B = await import("../web/core/bridge.ts");
+const { domUnmountAll } = await import("../web/core/dom-root.ts");
 await import("../web/features/queue/index.ts");
 const { QueueBar } = await import("../web/features/queue/QueueBar.tsx");
 const Q = await import("../web/features/queue/store.ts");
@@ -39,7 +39,7 @@ function api() {
 }
 const tick = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
-beforeEach(() => { act(() => { B.unmountAll(); }); Q.resetQueue(); calls.length = 0; rec.notices.length = 0; rec.modes.length = 0; rec.put.length = 0; answer = () => ({}); document.body.replaceChildren(); api(); });
+beforeEach(() => { act(() => { domUnmountAll(); }); Q.resetQueue(); calls.length = 0; rec.notices.length = 0; rec.modes.length = 0; rec.put.length = 0; answer = () => ({}); document.body.replaceChildren(); api(); });
 
 function bar() {
   const host = document.createElement("div");

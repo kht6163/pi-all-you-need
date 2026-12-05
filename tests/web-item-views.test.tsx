@@ -12,7 +12,7 @@ const W = await webEnv();
 const { act } = W;
 const { hostSlotDom } = await import("../web/core/host-slot.tsx");
 const slots = await import("../web/core/slots.ts");
-const B = await import("../web/core/bridge.ts");
+const { domUnmountAll } = await import("../web/core/dom-root.ts");
 
 const g = globalThis as any;
 function hub() {
@@ -44,7 +44,7 @@ describe("a host place in a vanilla node (hostSlotDom)", () => {
     act(() => { hostSlotDom("toolCard", [n, { name: "bash" }, body], body); });
     expect(ran).toEqual(["r20", "v47 bash", "v57", "r57 bash"]);
     expect([[...body.querySelectorAll(".host-part")].every((x, i) => x === parts[i]), body.querySelectorAll(".host-part").length, body.querySelector(".r57")!.textContent]).toEqual([true, 2, "bash"]);
-    act(() => { B.unmountAll(); n.remove(); });
+    act(() => { domUnmountAll(); n.remove(); });
     slots.resetSlots();
   });
 

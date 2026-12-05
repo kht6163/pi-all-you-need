@@ -21,7 +21,7 @@ const g = globalThis as any;
 function vanilla(o: { confirm?: boolean } = {}) {
   const calls: string[] = [];
   const ui = () => stores().ui;
-  g.PiaynBridge = { provided: { openKeys: () => calls.push("keys") } }, setPage({
+  setPage({
     setTheme: (v: string) => { calls.push(`theme:${v}`); ui().setState({ themePref: v }); },
     setAppearance: (k: string, v: string) => { calls.push(`${k}:${v}`); ui().setState((u) => ({ appearance: { ...u.appearance, [k]: v } })); },
     setShowThinking: (on: boolean) => { calls.push(`thinking:${on}`); ui().setState({ showThinking: on }); },
@@ -34,7 +34,7 @@ function vanilla(o: { confirm?: boolean } = {}) {
 const radios = (id: string) => [...document.querySelectorAll(`#${id} [role="radio"]`)] as HTMLButtonElement[];
 const checked = (id: string, attr: string) => radios(id).filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.getAttribute(`data-${attr}`));
 
-afterEach(() => { (setPage(null), delete g.PiaynBridge); });
+afterEach(() => { setPage(null); });
 
 describe("Stage 8.7g: Settings > General (web/features/general)", () => {
   test("the cards in order with the ids, data-*-opt and ARIA they had; the choices from the ui store", () => {
@@ -58,7 +58,7 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     expect(radios("sg-theme").map((b) => b.querySelector("use")!.getAttribute("href"))).toEqual(["#i-sun", "#i-moon", "#i-monitor"]);
   });
 
-  test("a click or an arrow chooses (app.js applies and stores it); the row follows the store; the box; the shortcuts", () => {
+  test("a click or an arrow chooses (app.js applies and stores it); the row follows the store; the box; the shortcuts", async () => {
     const calls = vanilla();
     stores().ui.setState({ themePref: "dark", appearance: { font: "m", width: "normal", density: "comfortable" } });
     render(<GeneralPane />);
@@ -72,8 +72,10 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     act(() => radios("sg-think")[1]!.click());
     act(() => document.getElementById("sg-fold")!.click());
     act(() => radios("sg-busy")[1]!.click());
+    const { keys, closeKeys } = await import("../web/features/launcher/store.ts"); // (Stage 8.9i: imported, was PiaynBridge.provided.openKeys)
     act(() => document.getElementById("sg-keys")!.click());
-    expect(calls.slice(-4)).toEqual(["thinking:false", "fold:true", "busy:followUp", "keys"]);
+    expect([calls.slice(-3), keys.getState().open]).toEqual([["thinking:false", "fold:true", "busy:followUp"], true]);
+    act(() => closeKeys());
     expect([checked("sg-think", "think-opt"), (document.getElementById("sg-fold") as HTMLInputElement).checked]).toEqual([["hide"], true]);
   });
 

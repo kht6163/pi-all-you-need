@@ -75,7 +75,7 @@ describe("Stage 2.5u: appearance", () => {
     expect(pane).toContain('<Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => page.setAppearance(kind, v)}'); // (Stage 8.8q: web/core/page-ref.ts)
     // (Stage 8.9c, D439) setAppearance (web/core/prefs.ts) applying and saving a choice, the default and a non-choice:
     // tests/web-frame.test.tsx (P.setAppearance run: the ui store, html's dataset, localStorage)
-    expect(pane).toContain('onClick={() => (window as any).PiaynBridge?.provided?.openKeys?.()}'); // (Stage 8.5h: web/features/launcher)
+    expect(pane).toContain('onClick={() => openKeys()}'); // (Stage 8.5h: web/features/launcher; Stage 8.9i: imported from its store)
   });
 });
 

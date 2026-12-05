@@ -4,7 +4,7 @@
 // the classic lib that loads before app.js), and app.js takes the names it used to declare from one call,
 //   const { $, I18N, t, root, backStack, App, hub, api, ... } = window.PiaynLib.pageHead({ ...its page functions });
 // so app.js and app.d read them by their bare names as before (P2a, P2b, P3 move the rest). The page has one head (a
-// globalThis key, as pageStores): the module bundle's web/core/bridge.ts hook / sse / overlay register on its App and
+// globalThis key, as pageStores): the module bundle's web/core/hub.ts hook, sse.ts sse and layers.ts overlay register on its App and
 // hub directly (headMade()). env: app.js's functions declared after the call, read only when called.
 import { pageStores } from "./stores.ts";
 import { pageCommands } from "./commands.ts";
@@ -40,7 +40,7 @@ const g = () => globalThis as unknown as Record<string, any>;
 export function pageHead(env: PageHeadEnv): PageHead {
   return (g()[KEY] ??= makeHead(env));
 }
-/** The head if the page made it (none in a component test: the bridge's hook / sse / overlay use the test's stand-in). */
+/** The head if the page made it (none in a component test: hook / sse / overlay use the test's stand-in). */
 export function headMade(): PageHead | undefined {
   return g()[KEY];
 }
@@ -113,7 +113,7 @@ function makeHead(env: PageHeadEnv) {
   // popstate comes before hashchange: the layers above the entry landed on are closed before the route is read
   addEventListener("popstate", () => backStack.onPop());
   // Hooks (Stage 3.0i; lib hookRegistry): the hub functions emit, the features register next to their own code with
-  // App.on(name, fn, order) at the top level, on one line (app.js, app.d; the React parts: web/core/bridge.ts hook,
+  // App.on(name, fn, order) at the top level, on one line (app.js, app.d; the React parts: web/core/hub.ts hook,
   // entries.ts, lifecycle.ts). Orders run ascending; today's are pinned by tests/hooks.test.ts, and a new handler takes
   // a free number between the ones it must follow and precede. What each hook is: the notes at app.js's head.
   // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).

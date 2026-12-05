@@ -94,7 +94,7 @@ export const HostParts = memo(function HostParts({ place, host }: { place: strin
 
 /**
  * A host element of the frame: `tag` (default div) with its attributes (as the markup had them); place `place` (default: its id)'s
- * parts are drawn into it (portals). With no part, nothing is drawn in it (an island of web/core/bridge.ts may still own it, Stage 8.9e).
+ * parts are drawn into it (portals). With no part, nothing is drawn in it.
  */
 export const HostPart = memo(function HostPart({ tag = "div", place, ...attrs }: { tag?: string; place?: string; id?: string } & Record<string, unknown>) {
   const [el, setEl] = useState<HTMLElement | null>(null);

@@ -114,7 +114,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
   test("app.js: every new session goes through the option; the chooser's checkbox; row mark; menu item only with a worktree; remove", () => {
     // (the body with the option, postSession's fallback, the remembered option, the tooltip: web/features/new-session since
     // Stage 8.5l, tests/web-new-session.test.ts) ensureSession (the first message, an attachment) goes through postSession too
-    expect(sessionsSource().match(/await call\("postSession", pid\)/g)?.length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
+    expect(sessionsSource().match(/await callPort\("postSession", pid\)/g)?.length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
     // (Stage 8.9b, D439: read by the parser) no page module asks /api/sessions itself with a body (a POST): only postSession does
     const posts = (file: string) => { let n = 0; const v = (x: ts.Node): void => { if (ts.isCallExpression(x) && /\bapi$/.test(x.expression.getText()) && x.arguments.length > 1 && x.arguments[0] && ts.isStringLiteralLike(x.arguments[0]) && x.arguments[0].text === "/api/sessions") n++; ts.forEachChild(x, v); }; v(fileNode(file)); return n; };
     for (const f of pageFiles) expect([f, posts(f)]).toEqual([f, 0]);

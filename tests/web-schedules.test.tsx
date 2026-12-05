@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
-import { keptParts } from "./helpers/web-kept.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores } from "../web/core/store.ts";
 import { pageCommands } from "../web/core/commands.ts";
@@ -55,10 +54,11 @@ setPage({
 afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/schedules/index.ts"); });
 // (Stage 8.9f, D438) the chip in #sched-chip and the sheet in the layers (it portals itself to the body's end)
-await keptParts("sched-chip", chipHost); await keptParts("layers", document.createElement("div"));
+await W.partsKept("sched-chip", chipHost); await W.partsKept("layers", document.createElement("div"));
 const store = await import("../web/features/schedules/store.ts");
 const { port } = await import("../web/core/ports.ts");
-const B = { install: () => ({ provided: { openSchedules: port("openSchedules"), noteServerClock: port("noteServerClock") } as Record<string, unknown> }) };
+const { exposed } = await import("../web/core/test-window.ts");
+const B = { install: () => ({ provided: { openSchedules: exposed().openSchedules, noteServerClock: port("noteServerClock") } as Record<string, unknown> }) };
 const { setApi } = await import("../web/core/api.ts");
 const { sch, chip, closeSchedules, openSchedules } = store;
 

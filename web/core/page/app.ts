@@ -22,7 +22,8 @@ import { pageTopbar } from "../topbar.ts";
 import { pageModelCommands } from "./commands.ts";
 import { pageComposerPart } from "./composer.ts";
 import { pageLent } from "./lent.ts";
-import { bridgeCall, meMade, pageMe } from "./me.ts";
+import { meMade, pageMe } from "./me.ts";
+import { callPort } from "../ports.ts";
 import { pageSessions } from "./sessions.ts";
 import { checkSession, projectLabel } from "../../lib/core-sessions.ts";
 
@@ -211,19 +212,19 @@ function makeApp(): PageApp {
 
   // the sidebar's drawer, what is inert, the login form: web/features/frame (Stage 8.7i). Every 401 lands in showLogin
   // (the "login" occasion's overlays close first, Stage 3.0s); showApp: the lists, then the session
-  function setDrawer(open: boolean) { bridgeCall("setDrawer", open); }
-  function syncInert() { bridgeCall("syncInert"); }
-  function showLogin() { bridgeCall("showLogin"); }
-  function showApp(pre?: unknown): Promise<unknown> { return Promise.resolve(bridgeCall("showApp", pre)); }
+  function setDrawer(open: boolean) { callPort("setDrawer", open); }
+  function syncInert() { callPort("syncInert"); }
+  function showLogin() { callPort("showLogin"); }
+  function showApp(pre?: unknown): Promise<unknown> { return Promise.resolve(callPort("showApp", pre)); }
 
   // (the lists' state, their refresh, the projects: web/core/list.ts and page/sessions.ts; read from storage once here)
   LIST.load();
   // (Stage 8.5l) the new-session flow: web/features/new-session/model.ts; these names stay for the page's callers
-  const newPending = { has: (pid: string) => !!bridgeCall("newBusy", pid) };
+  const newPending = { has: (pid: string) => !!callPort("newBusy", pid) };
   /** Where "New session" creates the session (null: none). */
-  const newTarget = (): string | null => bridgeCall("newTarget") ?? null;
+  const newTarget = (): string | null => callPort("newTarget") ?? null;
   /** (Stage 8.5j) The folder picker (web/features/picker): "new" adds a folder and starts a session there, "add" only adds it. */
-  function openPicker(mode: string, opts?: unknown) { bridgeCall("openPicker", mode, opts); }
+  function openPicker(mode: string, opts?: unknown) { callPort("openPicker", mode, opts); }
   /** ensureSession's error when it had to ask for a project instead: the caller shows nothing more. */
   const askedForProject = (err: any): boolean => !!(err && err.askedForProject);
   App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
@@ -233,8 +234,8 @@ function makeApp(): PageApp {
   const listOrder = LIST.order;
 
   // ---- Row status, tab title and favicon (Stage 2.5c; web/features/sidebar/marks.ts since 8.5f)
-  function syncRowStates() { bridgeCall("syncRowStates"); }
-  function syncTab() { bridgeCall("syncTab"); }
+  function syncRowStates() { callPort("syncRowStates"); }
+  function syncTab() { callPort("syncTab"); }
   App.onSse("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }, { stream: "both", order: 10 }); // every session's busy / ended
   App.onSse("title", (ev) => onTitleEvent(ev.data), { stream: "both", order: 30 }); // the model wrote a session's title (Stage 2.5r)
   // With no session open the list's own feed (GET /api/sessions/events) carries the `sessions` events (hub.syncList)
@@ -244,15 +245,15 @@ function makeApp(): PageApp {
   // back/forward or an edited URL: the #hash's session or settings (web/core/page/sessions.ts onHashChange)
   addEventListener("hashchange", onHashChange);
   /** A new session in a project (default: the new-session target), opened at once (web/features/new-session); its id. */
-  function newSession(projectId?: string): Promise<unknown> { return Promise.resolve(bridgeCall("newSession", projectId)); }
+  function newSession(projectId?: string): Promise<unknown> { return Promise.resolve(callPort("newSession", projectId)); }
   $("new").onclick = () => newSession();
   $("new-top").onclick = () => newSession();
-  function syncNewTarget() { bridgeCall("syncNewTarget"); }
+  function syncNewTarget() { callPort("syncNewTarget"); }
   /** The project chooser (web/features/menus/ProjectMenu.tsx). */
-  function closeProjectMenu(refocus?: boolean) { bridgeCall("closeProjectMenu", refocus); }
+  function closeProjectMenu(refocus?: boolean) { callPort("closeProjectMenu", refocus); }
   // The session menu and the project header menu (web/features/menus, web/core/menus.ts)
-  function openMenu(s: unknown, btn: unknown, at?: unknown) { bridgeCall("menuOpen", "session", s, btn, at); }
-  function openHeadMenu(p: unknown, btn: unknown) { bridgeCall("menuOpen", "head", p, btn); }
+  function openMenu(s: unknown, btn: unknown, at?: unknown) { callPort("menuOpen", "session", s, btn, at); }
+  function openHeadMenu(p: unknown, btn: unknown) { callPort("menuOpen", "head", p, btn); }
   App.on("sessionMenu", (menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", hidden: !!s.rowless && s.id !== P.current && !shownRow(s.id), run: (x: any, row: any) => row ? renameInRow(x, row) : x.id === P.current ? editHeaderTitle() : renameInRow(x, shownRow(x.id)), refocus: false }), 10); // (a rowless menu — a card's ⋯, Stage 3.3e — renames the open session in the header, another in its sidebar row, else has no rename)
   // (Stage 8.5a, D421) out of every list, its own title gone, and (D242) left out of a list asked before it went
   App.on("sessionForget", (id) => LIST.forget(id), 10);
@@ -273,26 +274,26 @@ function makeApp(): PageApp {
   App.on("sessionClose", () => setView(true), 170);
 
   // #log: web/features/transcript (Stage 8.6d). What the vanilla callers still call on its rows:
-  function setUserFold(u: any, open: boolean) { bridgeCall("userFold", u.dataset.key, open ? u.__text : null); }
+  function setUserFold(u: any, open: boolean) { callPort("userFold", u.dataset.key, open ? u.__text : null); }
   // Copy: a global function, the e2e replaces window.copyText (web/core/page/sessions.ts clipboardCopy)
   g().copyText = (s: string) => S.clipboardCopy(s);
   // On #log: an answer's fork, a message's edit / resend, a code block's fold and copy (sessions.ts onLogClick)
   $("log").addEventListener("click", onLogClick);
   // The reader's fold choices by the open session and row key (web/features/transcript/folds.ts)
   const groupChoiceKey = (n: any) => `${P.current}\u0000${n.dataset.key}`;
-  const groupChoice = { get: (k: string) => bridgeCall("groupChoiceGet", k), set: (k: string, open: boolean) => bridgeCall("groupChoiceSet", k, open) };
-  const groupWhole = { has: (k: string) => !!bridgeCall("groupWholeHas", k) };
-  function showGroupWhole(n: any, focus: boolean) { bridgeCall("groupShowWhole", n.dataset.key, focus); }
+  const groupChoice = { get: (k: string) => callPort("groupChoiceGet", k), set: (k: string, open: boolean) => callPort("groupChoiceSet", k, open) };
+  const groupWhole = { has: (k: string) => !!callPort("groupWholeHas", k) };
+  function showGroupWhole(n: any, focus: boolean) { callPort("groupShowWhole", n.dataset.key, focus); }
   function showFullOutput(b: any): Promise<unknown> { return (typeof b.__load === "function" ? b.__load() : Promise.resolve()); }
-  function landLog(scroll: unknown) { bridgeCall("landLog", scroll); }
-  function loadEarlier(): Promise<unknown> { return bridgeCall("loadEarlier") || Promise.resolve(); }
+  function landLog(scroll: unknown) { callPort("landLog", scroll); }
+  function loadEarlier(): Promise<unknown> { return callPort("loadEarlier") || Promise.resolve(); }
   /** Status word in the top bar, by dictionary key (web/features/topbar). */
   function setStatus(key: string, working: boolean) { TOPBAR.status(key, working); }
   App.on("sessionClose", () => setStatus("status.idle", false), 50);
   // The session's context (web/features/ctx, Stage 8.7e)
-  function openCtxDialog(o: unknown) { bridgeCall("openCtxDialog", o); }
-  function renderCtxDialog() { bridgeCall("renderCtxDialog"); }
-  const cxFailed = (err: unknown) => bridgeCall("cxFailed", err);
+  function openCtxDialog(o: unknown) { callPort("openCtxDialog", o); }
+  function renderCtxDialog() { callPort("renderCtxDialog"); }
+  const cxFailed = (err: unknown) => callPort("cxFailed", err);
   App.on("sessionOpen", () => { P.liveSeen = undefined; }, 140); // (its working row starts its own clock)
   App.on("sessionClose", () => { P.liveSeen = undefined; }, 110);
   // the earlier messages (Stage 2.3d): resetEarlier (sessions.ts)
@@ -314,12 +315,12 @@ function makeApp(): PageApp {
   App.on("sessionOpen", refreshSessionModel, 200); // the chip: this session's own model or the default
   App.onSse("providers", (ev) => onSignInChange(ev.data), { stream: "both", order: 20 }); // a provider's sign-in expired or works again
   /** The confirmation of a destructive action (web/features/frame confirm.ts): true when the person said yes. */
-  function confirmDanger(o: unknown): Promise<boolean> { return bridgeCall("confirmDanger", o) || Promise.resolve(false); }
+  function confirmDanger(o: unknown): Promise<boolean> { return callPort("confirmDanger", o) || Promise.resolve(false); }
   App.on("relocalize", syncReady, 130); // the send gate
   // the slash commands that read the model state (/model, /thinking, ...): web/core/page/commands.ts
   const { thinkingArgs } = pageModelCommands({ api, knownSessions: () => knownSessions() });
   /** (Stage 8.3l) The design canvas's opening function for other parts and window.__piayn.App.design (web/features/design). */
-  App.design = { open: (want: unknown, sid: unknown) => bridgeCall("designOpen", want, sid) };
+  App.design = { open: (want: unknown, sid: unknown) => callPort("designOpen", want, sid) };
 
   const names: Record<string, unknown> = {
     $, I18N, t: I18N.t, backStack, App, hub, api, loggedOut, el, icon, uuid, sheetOpener, focusBack, STORES, S, LIST, SESSION, DC, TOPBAR,

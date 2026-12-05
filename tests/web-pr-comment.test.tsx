@@ -28,7 +28,7 @@ setPage({
 afterAll(() => { setPage(null); });
 await import("../web/features/pr-comment/index.ts");
 const C = await import("../web/features/pr-comment/calls.ts");
-const { unmountAll } = await import("../web/core/bridge.ts");
+const { domUnmountAll: unmountAll } = await import("../web/core/dom-root.ts");
 const { setApi } = await import("../web/core/api.ts");
 afterEach(() => { act(() => unmountAll()); document.getElementById("log")?.remove(); });
 

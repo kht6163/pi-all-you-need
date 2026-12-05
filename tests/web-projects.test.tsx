@@ -102,7 +102,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
   test("the page and the hub: an empty tab panel, the project menu's entries at 10 and 30, what it lends", async () => {
     expect(htmlSource()).not.toContain('id="st-projects"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect([...page.hooks.keys()].sort()).toEqual(["headMenu 10", "headMenu 30"]);
-    expect(["deleteProject", "projectAdded"].map((n) => typeof P[n])).toEqual(["function", "function"]);
+    expect(["deleteProject", "projectAdded"].map((n) => typeof P[n])).toEqual(["function", "undefined"]); // (Stage 8.9i: the picker imports ./store.ts projectAdded)
     // the entries (built when the menu opens): the project's model as its text; delete as danger
     const items: any[] = [];
     const menu = { item: (o: any) => items.push(o) };
@@ -259,7 +259,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
   test("the folder picker's \"add\": said in the tab's line, the lists again", async () => {
     await show();
     calls = [];
-    await act(async () => { P.projectAdded("p2", proj({ id: "p2", name: "Beta" })); await new Promise((r) => setTimeout(r, 0)); });
+    await act(async () => { S.projectAdded("p2", proj({ id: "p2", name: "Beta" }) as never); await new Promise((r) => setTimeout(r, 0)); });
     await flush();
     expect([q("#sp-msg")!.textContent, calls.map((c) => c.path), page.log.some((x) => x[0] === "renderSessions")]).toEqual([tt("settings.projects.added", { name: "Beta" }), ["/api/projects?counts=1"], true]);
   });

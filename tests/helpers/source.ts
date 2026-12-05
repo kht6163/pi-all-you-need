@@ -246,7 +246,7 @@ export function overlayCloses(src: string, occasion: string): { name: string; cl
 }
 /**
  * (Stage 8.5g) The React layers' overlay registrations (web/features/<f>/index.ts, one line each: `overlay("name", close,
- * { occasion: order, ... });`, web/core/bridge.ts overlay: the same vanilla registry) as overlayRegs gives app.js's.
+ * { occasion: order, ... });`, web/core/layers.ts overlay: the same vanilla registry) as overlayRegs gives app.js's.
  */
 export function webOverlays(): { name: string; close: string; closeOn: Record<string, number>; line: string }[] {
   const dir = join(ROOT, "web", "features"), out: { name: string; close: string; closeOn: Record<string, number>; line: string }[] = [];

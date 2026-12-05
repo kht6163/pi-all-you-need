@@ -9,7 +9,6 @@
 //   openSheet(store)  /  closeSheet(store, refocus)          // app.js sheetOpener() before it opens
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { mountNow, registerIsland } from "./bridge.ts";
 import type { StoreApi } from "zustand/vanilla";
 import { useLayer } from "./layers.ts";
 import { page } from "./page-ref.ts";
@@ -119,19 +118,4 @@ export function Sheet(p: SheetProps) {
     </div>,
     document.body,
   );
-}
-
-/**
- * Registers island `name` (a sheet's always-drawn part) and mounts it (at once) in an empty <div> at the end of the body: the
- * sheet itself is portalled into the body (a page without a body, a test: registered only).
- */
-export function sheetIsland(name: string, C: () => ReactNode): void {
-  registerIsland(name, C);
-  if (typeof document === "undefined" || !document.body) return;
-  const host = document.createElement("div");
-  host.dataset.island = name;
-  document.body.append(host);
-  // (Stage 8.4c) drawn before it returns: the frame (#x hidden) is in the page before app.js's boot shows it, so a
-  // step or a part that reads it right after a load finds it
-  mountNow(host, name);
 }
