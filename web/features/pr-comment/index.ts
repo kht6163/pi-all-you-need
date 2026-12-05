@@ -2,8 +2,10 @@
 // pr_comment card under the call. The toolCard hook (58) puts <div class="prc-call"> at the top of the card's body
 // (fillTool rebuilds the body: again each time) and mounts the part there (its drawing a lazy chunk, ./CallPart.tsx);
 // the proposals' cache is ./calls.ts (state 198: another change loads them again; sessionOpen 198: another session).
+// (Stage 8.9h, D438) The part is a small root of its own in the card (web/core/dom-root.ts: the lib DOM rebuilds the body).
 import { createElement, lazy, Suspense } from "react";
-import { hook, mount, registerIsland, unmount } from "../../core/bridge.ts";
+import { hook } from "../../core/hub.ts";
+import { domRender, domUnmount } from "../../core/dom-root.ts";
 import { page } from "../../core/page-ref.ts";
 import { onOpen, onState } from "../../core/lifecycle.ts";
 import { cur, resetPrc, syncPrcState } from "./calls.ts";
@@ -13,7 +15,7 @@ import { withCss } from "../../core/css.ts";
 
 const Part = lazy(() => chunk(withCss("pr-comment", import("./CallPart.tsx"))));
 type Props = { n: HTMLElement; item: PrcItem; host: HTMLElement; nonce: number };
-registerIsland("prComment:call", (p: Props) => createElement(Suspense, { fallback: null }, createElement(Part, p)));
+const CallPart = (p: Props) => createElement(Suspense, { fallback: null }, createElement(Part, p));
 
 let nonce = 0;
 type CardEl = HTMLElement & { __prcHost?: HTMLElement };
@@ -23,14 +25,14 @@ if (page.has("on")) {
     n.dataset.prcCall = String(item.prComment.id);
     let host = body.querySelector<HTMLElement>(":scope > .prc-call");
     if (!host) {
-      if (n.__prcHost) unmount(n.__prcHost); // (the body was rebuilt: its old box is gone)
+      if (n.__prcHost) domUnmount(n.__prcHost); // (the body was rebuilt: its old box is gone)
       host = document.createElement("div");
       host.className = "prc-call";
       host.hidden = true; // (until the part says what it shows)
       body.prepend(host);
       n.__prcHost = host;
     }
-    mount(host, "prComment:call", { n, item, host, nonce: ++nonce });
+    domRender(host, CallPart, { n, item, host, nonce: ++nonce });
   });
   onState(198, syncPrcState);
   onOpen(198, resetPrc);

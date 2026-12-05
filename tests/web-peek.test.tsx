@@ -4,7 +4,7 @@
 // (the click delegate, the sheet and its layer over another sheet, the registrations, a send that is the composer's) and
 // tests/ui-pip.test.ts's fake-DOM runs of app.d/pip-rows.js (the rows, a bubble's images, an answer's Copy).
 // Chrome: tests/e2e.d/peek.ts. Run: bun test tests/web-peek.test.tsx
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
@@ -43,7 +43,9 @@ await act(async () => { await import("../web/features/peek/index.ts"); });
 const S = await import("../web/features/peek/store.ts");
 const Body = await import("../web/features/peek/Body.tsx");
 const R = await import("../web/ui/pip-rows.tsx");
-const B = await import("../web/core/bridge.ts");
+// (Stage 8.9h, D438) the sheet is a part of place "layers" (it portals itself to the body's end): drawn for each test
+const layers = document.createElement("div");
+beforeEach(async () => { await W.partsIn("layers", layers); });
 const { setApi } = await import("../web/core/api.ts");
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -173,12 +175,12 @@ describe("the rows (web/ui/pip-rows.tsx)", () => {
 });
 
 describe("the preview (web/features/peek)", () => {
-  test("registered: the frame in the body (hidden, its backdrop's id), the overlay's occasions (orders ending in 9), the aux kind, peekOpen provided", () => {
+  test("registered: the frame in the body (hidden, its backdrop's id), the overlay's occasions (orders ending in 9), the aux kind, the store exposed", async () => {
     expect([$("peek").parentElement === document.body, $("peek").hidden, $("peek").className, $("peek-backdrop").className]).toEqual([true, true, "confirm peek", "cf-backdrop"]);
     const [name, , closeOn] = rec.overlays[0]!;
     expect([name, closeOn]).toEqual(["peek", { login: 49, hashchange: 49, "open:overlay": 49, "open:launcher": 49, "open:settings": 49, settings: 59 }]);
     expect(rec.aux.map(([k]) => k)).toEqual(["peek"]);
-    expect(typeof (B.install().provided as any).peekOpen).toBe("function");
+    expect((await W.exposed()).peek).toEqual({ store: S.peekStore, open: S.peekOpen });
   });
 
   test("a link's plain click opens it (never a modified click, nor the open session's): its stream, its name and icon, the state's rows; Esc closes it, the focus back on the link, the stream closed", async () => {

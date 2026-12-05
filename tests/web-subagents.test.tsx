@@ -47,6 +47,15 @@ afterAll(() => { setPage(null); });
 // (Stage 8.8r) the open session and the model list are the stores' (session sid, me models)
 W.keep(() => stores().session.setState({ sid: current }));
 await act(async () => { await import("../web/features/subagents/index.ts"); });
+// (Stage 8.9h, D438) the parts in their places, drawn for the whole file as the page keeps them: the parent line in the
+// log (its place log.afterForked), the panel at #app's end, the line in a box right before #queue-bar, the sheet
+const beforeQueue = document.createElement("span"), layers = document.createElement("div");
+bar.before(beforeQueue);
+document.body.append(layers);
+await W.partsKept("log.afterForked", log);
+await W.partsKept("app.end", app);
+await W.partsKept("composer.beforeQueue", beforeQueue);
+await W.partsKept("layers", layers);
 const S = await import("../web/features/subagents/store.ts");
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const { transcriptView, transcriptViewTypes } = await import("../web/features/transcript/views.ts");
@@ -103,9 +112,10 @@ describe("registrations (index.ts)", () => {
     expect(transcriptViewTypes()).toEqual(["subagent", "subagent-message", "subagent-report", "team-member"]);
     expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["state 189", "sessionOpen 189", "sessionClose 159", "deleteConfirm 22", "launcher 69", "sessionMenu 69", "headMenu 19"]);
     expect(rec.overlays.map(([n, , c]) => [n, c])).toEqual([["subagents", { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 }]]);
-    // the parent line right after #forked (a sibling of #col), the panel #app's last column, the line before #queue-bar
-    expect([forked.nextElementSibling?.id, $("sa-parent").className, $("sa-parent").hidden, $("lp").parentElement === app, $("lp").hidden, bar.previousElementSibling?.id, $("lp-line").hidden, $("lp-sheet").hidden])
-      .toEqual(["sa-parent", "col forked sa-parent", true, true, true, "lp-line", true, true]);
+    // the parent line in the log (place log.afterForked: after #forked, a sibling of #col), the panel #app's last column,
+    // the line before #queue-bar (place composer.beforeQueue); Stage 8.9h: their places, tests/web-app-root.test.tsx
+    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, app.lastElementChild?.id, $("lp").hidden, $("lp-line").parentElement === beforeQueue && beforeQueue.nextElementSibling === bar, $("lp-line").hidden, $("lp-sheet").hidden])
+      .toEqual([true, "col forked sa-parent", true, "lp", true, true, true, true]);
   });
 
   test("the entries (the launcher's, the open session's menu, the project header's) while it has live linked sessions; deleteConfirm 22: its live subagents, not its team", async () => {

@@ -3,34 +3,21 @@
 // each with the host's read-only gh and tells the agent about failed checks, conflicts and review comments while it is
 // idle). Registers the header pill (its own <button id="prw-chip"> right before #sched-chip), the dialog (#prw-dialog,
 // its inside a lazy chunk) with its layer's occasions, /watch, the launcher (66), the state's watches (state 196) and
-// sessionOpen 196 / sessionClose 166, and openPrWatch for the incoming sheet (app.d/pr-event.js's shim). A watch's
+// sessionOpen 196 / sessionClose 166 (the incoming sheet imports openPrWatch). A watch's
 // message to the agent is a transcript card (item "pr-event": app.d/pr-event.js, vanilla with the transcript).
-import { createElement } from "react";
-import { mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+// (Stage 8.9h, D438) The pill and the sheet are parts of the app's one root (topbar.beforeSched at 10, layers).
+import { overlay } from "../../core/layers.ts";
+import { hostPart, part } from "../../core/places.tsx";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { PrwChip, PrwSheet } from "./PrwSheet.tsx";
 import { closePrWatch, cur, openPrWatch, prwIsSub, resetPrWatch, syncPrWatch } from "./store.ts";
 
-sheetIsland("pr-watch", () => createElement(PrwSheet));
-registerIsland("pr-watch:chip", PrwChip);
-provide("openPrWatch", openPrWatch);
-
-/** The pill, made once right before #sched-chip (the pills made after the schedules one keep their places). */
-const sched = typeof document !== "undefined" ? document.getElementById("sched-chip") : null;
-if (sched && !document.getElementById("prw-chip")) {
-  const b = document.createElement("button");
-  b.id = "prw-chip";
-  b.className = "pill prw-chip";
-  b.type = "button";
-  b.hidden = true;
-  b.setAttribute("aria-haspopup", "dialog");
-  sched.before(b);
-  mount(b, "pr-watch:chip", { el: b });
-}
+part("layers", PrwSheet, { order: 100 });
+/** The pill, right before #sched-chip (first of the pills there). */
+hostPart("topbar.beforeSched", { tag: "button", id: "prw-chip", className: "pill prw-chip", type: "button", hidden: true, "aria-haspopup": "dialog" }, PrwChip, { order: 10, props: (el) => ({ el: el as HTMLButtonElement }) });
 
 if (page.has("on")) {
   onState(196, syncPrWatch);

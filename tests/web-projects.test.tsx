@@ -34,6 +34,7 @@ newBtn.id = "new";
 document.body.append(newBtn);
 setPage({
   on: (name: string, fn: any, order: number) => { page.hooks.set(`${name} ${order}`, fn); },
+  closeOverlays: (o: string) => page.log.push(["closeOverlays", o]), renderConfirm: () => page.log.push(["renderConfirm"]),
   confirmDanger: async (o: any) => { page.confirms.push({ title: o.title(), body: o.body() }); return page.answer; },
   notice: (fn: () => string, kind: string) => page.log.push(["notice", fn(), kind]),
   renderSessions: () => page.log.push(["renderSessions"]),
@@ -65,7 +66,7 @@ const { pageStores } = await import("../web/core/stores.ts");
 const { setStores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { pageList } = await import("../web/core/list.ts");
-const bridge = await import("../web/core/bridge.ts");
+const PK = await import("../web/features/picker/store.ts"); // (Stage 8.9h: the tab opens the picker by importing it)
 const slots = await import("../web/core/slots.ts");
 pageList({ api: (p) => fakeApi(p), storage: () => localStorage });
 slots.contribute("settingsProjects", { order: 19, id: "before", Component: () => <p id="t-before">before</p> });
@@ -73,7 +74,7 @@ slots.contribute("settingsProjects", { order: 26, id: "after", Component: () => 
 await import("../web/features/projects/index.ts");
 await W.mountPane("projects"); // (Stage 8.7g: the settings dialog draws the registered pane in #st-projects)
 const S = await import("../web/features/projects/store.ts");
-const P = bridge.install().provided;
+const P = await W.exposed() as Record<string, any>; // (Stage 8.9h: what it exposes)
 
 const proj = (o: Record<string, unknown> = {}) => ({ id: "p1", path: "/w/alpha", name: "", color: "blue", colorAuto: true, available: true, sessions: { active: 2, archived: 1 }, defaultModel: null, ...o });
 const q = <E extends Element = HTMLElement>(s: string) => document.querySelector(s) as E | null;
@@ -101,7 +102,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
   test("the page and the hub: an empty tab panel, the project menu's entries at 10 and 30, what it lends", async () => {
     expect(htmlSource()).not.toContain('id="st-projects"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect([...page.hooks.keys()].sort()).toEqual(["headMenu 10", "headMenu 30"]);
-    expect(["deleteProject", "openProjectModel", "projectAdded"].every((n) => typeof P[n] === "function")).toBe(true);
+    expect(["deleteProject", "projectAdded"].map((n) => typeof P[n])).toEqual(["function", "function"]);
     // the entries (built when the menu opens): the project's model as its text; delete as danger
     const items: any[] = [];
     const menu = { item: (o: any) => items.push(o) };
@@ -117,8 +118,6 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
   });
 
   test("shown: its list loads (GET ?counts=1), the page's projects follow; each row's name, path, counts, status, model; a feature's parts around the list; the add button opens the picker in \"add\" mode", async () => {
-    let opened: unknown[] = [];
-    bridge.provide("openPicker", (...a: unknown[]) => { opened = a; });
     await show();
     expect(calls.map((c) => c.path)).toEqual(["/api/projects?counts=1"]);
     expect([pageStores().list.getState().projects.map((p) => p.id), page.log.filter((x) => x[0] !== "notice").map((x) => x[0])]).toEqual([["p1", "p2"], ["renderSessions", "syncReady"]]);
@@ -129,8 +128,9 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
       ]);
     const kids = [...q("#st-projects .pv-col")!.children].map((n) => n.id || n.className);
     expect(kids).toEqual(["pv-lede", "sp-tools", "sp-msg", "t-before", "sp-list", "t-after"]);
-    fireEvent.click(q("#sp-add")!);
-    expect(opened).toEqual(["add"]);
+    act(() => { fireEvent.click(q("#sp-add")!); });
+    expect([PK.pk.getState().open, PK.pk.getState().mode]).toEqual([true, "add"]);
+    act(() => { PK.pk.setState({ open: false }); });
     // a load failure says so; projects.json unreadable warns
     answers["/api/projects?counts=1"] = coded("io_failed");
     await act(() => S.loadSettingsProjects());
@@ -223,18 +223,16 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
   });
 
   test("delete (settings and the sidebar): the project's worktree look asked first, the counts, #confirm; changed counts ask again; Cancel sends nothing; yes removes with the counts, forgets the deleted sessions", async () => {
-    const asked: string[] = [];
-    bridge.provide("cleanupProjectAsk", (id: string) => { asked.push(`ask ${id} ${calls.length}`); return "WT"; });
-    bridge.provide("cleanupSoon", async () => { asked.push(`soon ${calls.length}`); });
-    bridge.provide("cleanupProjectLines", () => [["cf-warn", "worktree lines"]]);
+    // (Stage 8.9h) the project's worktree look: web/features/cleanup's, imported (its GET first, then the counts')
+    answers["/api/cleanup/worktrees?project=p1"] = { worktrees: 2, changes: 3 };
     await show();
     page.current = "s7"; page.pid = "p1";
     calls = [];
     page.answer = false;
     await act(async () => { fireEvent.click(row().querySelector('[data-act="remove"]')!); });
     await flush();
-    expect([asked, calls.map((c) => c.path), page.confirms.at(-1)!.title]).toEqual([["ask p1 0", "soon 1"], ["/api/projects?counts=1"], tt("project.deleteTitle", { name: "alpha" })]);
-    expect(page.confirms.at(-1)!.body).toEqual([["cf-warn", tt("project.deleteSessions", { total: 3, active: 2, archived: 1 })], ["cf-warn", "worktree lines"], ["cf-note", tt("project.deleteKeeps")]]);
+    expect([calls.map((c) => c.path), page.confirms.at(-1)!.title]).toEqual([["/api/cleanup/worktrees?project=p1", "/api/projects?counts=1"], tt("project.deleteTitle", { name: "alpha" })]);
+    expect(page.confirms.at(-1)!.body).toEqual([["cf-warn", tt("project.deleteSessions", { total: 3, active: 2, archived: 1 })], ["cf-note", tt("cleanup.total", { count: 2 })], ["cf-warn", tt("cleanup.totalChanges", { count: 3 })], ["cf-note", tt("project.deleteKeeps")]]);
     expect(posts()).toEqual([]);
     // yes: the server saw other counts first (409 project_changed): asked again with them, saying they changed
     page.answer = true;

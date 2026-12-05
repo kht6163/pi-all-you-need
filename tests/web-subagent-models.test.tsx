@@ -19,8 +19,6 @@ const { SmlLink } = await import("../web/features/models-tab/ModelsPane.tsx");
 const { smlStore, smlLoad, smlToggle, resetSml } = await import("../web/features/subagent-models/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
-const B = await import("../web/core/bridge.ts");
-const { resetBridge } = B;
 
 const M = (provider: string, id: string, name?: string, providerName?: string) => ({ provider, id, name: name ?? id, providerName: providerName ?? provider });
 const MODELS = [M("stub-key", "stub-key-model", "Stub Key model", "Stub Key"), M("stub-key", "stub-key-text", "Stub Key text model", "Stub Key"), M("piayn-stub", "stub", "stub", "Piayn Stub")];
@@ -271,7 +269,6 @@ describe("Stage 8.2g: the Subagents & team tab (React)", () => {
   });
 
   test("the feature registers settings:agent-models (D417): nothing in #st-agent-models until its tab shows, then the pane", async () => {
-    resetBridge();
     host();
     deferredApi();
     const section = document.createElement("section");
@@ -280,13 +277,13 @@ describe("Stage 8.2g: the Subagents & team tab (React)", () => {
     try {
       await act(async () => { await import("../web/features/subagent-models/index.ts"); });
       await W.mountPane("agent-models");
-      expect([section.childElementCount, B.install().provided.subagentModels.store === smlStore]).toEqual([0, true]);
+      expect([section.childElementCount, ((await W.exposed()).subagentModels as { store: unknown }).store === smlStore]).toEqual([0, true]);
       showTab("models");
       await act(async () => {});
       expect(section.childElementCount).toBe(0);
       showTab("agent-models");
       await waitFor(() => expect(section.querySelector("#sml-card")).not.toBeNull());
-    } finally { act(() => resetBridge()); }
+    } finally { /* (afterAll: the exposed names) */ }
   });
 
   test("the page: the empty pane in index.html, no vanilla fragment, what bridge.js lends, the CSS", () => {

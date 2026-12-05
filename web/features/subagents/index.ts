@@ -7,14 +7,17 @@
 // headMenu 19; relocalize 279 gone: useT), the sheet's overlay (orders ending in 9) and what window.__piayn reads.
 // Children are not in the session list (the server leaves them out), so the header takes a child's own title (its
 // name) from the state. app.d/teams.js draws the team's own parts (message cards, the relay bar).
-import { createElement } from "react";
-import { hook, mount, overlay, provide, registerIsland } from "../../core/bridge.ts";
+// (Stage 8.9h, D438) The parent line (place log.afterForked), the panel (app.end at 40), the line (composer.beforeQueue)
+// and the sheet (layers) are parts of the app's one root, each in its own host element.
+import { hook } from "../../core/hub.ts";
+import { overlay } from "../../core/layers.ts";
+import { hostPart, part } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { chunk } from "../../core/chunk.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { Line, LpSheet, Panel } from "./LpSheet.tsx";
@@ -40,50 +43,19 @@ registerTranscriptView("subagent", SaCardRow);
 registerTranscriptView("team-member", SaCardRow);
 registerTranscriptView("subagent-report", SaReportRow);
 registerTranscriptView("subagent-message", SaMessageRow);
-registerIsland("saParent", ParentLine);
-registerIsland("saPanel", Panel);
-registerIsland("saLine", Line);
-sheetIsland("subagents", () => createElement(LpSheet));
+// a child's line under the header, after #forked (a sibling of #col: .forked:not([hidden]) ~ .col)
+hostPart("log.afterForked", { tag: "div", id: "sa-parent", className: "col forked sa-parent", hidden: true }, ParentLine);
+// the area: the panel #app's last column, the line above the composer
+hostPart("app.end", { tag: "aside", id: "lp", className: "lp-panel", hidden: true }, Panel, { order: 40 });
+hostPart("composer.beforeQueue", { tag: "button", id: "lp-line", className: "lp-line", type: "button", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: () => saSheetOpen() }, Line);
+part("layers", LpSheet, { order: 150 });
 // window.__piayn (e2e): the children (a step sets made-up ones), the cards' grouping and drawing, the parent line, the fold
-provide("subagents", {
+expose("subagents", {
   get children() { return saChildren(); }, set children(v) { setSaChildren(v); },
   openSubagents, saFolded, lpRoomy, saGroupCards, saSyncCards, saSyncParent, saUnfolded,
 });
 
 if (page.has("on")) {
-  // a child's line under the header, after #forked (a sibling of #col: .forked:not([hidden]) ~ .col)
-  const forked = document.getElementById("forked");
-  if (forked) {
-    const box = document.createElement("div");
-    box.className = "col forked sa-parent";
-    box.id = "sa-parent";
-    box.hidden = true;
-    forked.after(box);
-    mount(box, "saParent", { host: box });
-  }
-  // the area: the panel #app's last column, the line above the composer
-  const app = document.getElementById("app");
-  if (app) {
-    const panel = document.createElement("aside");
-    panel.className = "lp-panel";
-    panel.id = "lp";
-    panel.hidden = true;
-    app.append(panel);
-    mount(panel, "saPanel", { host: panel });
-  }
-  const bar = document.getElementById("queue-bar");
-  if (bar) {
-    const line = document.createElement("button");
-    line.className = "lp-line";
-    line.id = "lp-line";
-    line.type = "button";
-    line.hidden = true;
-    line.setAttribute("aria-haspopup", "dialog");
-    line.setAttribute("aria-expanded", "false");
-    line.addEventListener("click", () => saSheetOpen());
-    bar.before(line);
-    mount(line, "saLine", { host: line });
-  }
   overlay("subagents", () => saSheetClose(), { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 });
   matchMedia("(max-width: 899px)").addEventListener("change", (e) => { if (!e.matches) saSheetClose(false); }); // (a phone's sheet only)
   lpRoomy.addEventListener("change", () => { saSyncArea(); saStore.setState((s) => ({ fold: s.fold + 1 })); }); // (folded or not by the width, while this browser chose neither)

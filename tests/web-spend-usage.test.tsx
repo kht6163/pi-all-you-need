@@ -61,7 +61,14 @@ afterAll(() => { setPage(null); });
 W.keep(() => sessionStores().session.setState({ sid: page.sid }));
 await act(async () => { await import("../web/features/spend/index.ts"); });
 const S = { ...(await import("../web/features/spend/store.ts")), ...(await import("../web/features/spend/usage.ts")) };
-const B = await import("../web/core/bridge.ts");
+// (Stage 8.9h, D438) the chip's part (place topbar.afterGoal: drawn here in a box right after #goal-chip) and the
+// dialog's (place layers: it portals itself to the body), drawn for the whole file as the page keeps them
+const afterGoal = document.createElement("span"), layers = document.createElement("div");
+goal.after(afterGoal);
+document.body.append(layers);
+await W.partsKept("topbar.afterGoal", afterGoal);
+await W.partsKept("layers", layers);
+const { port } = await import("../web/core/ports.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
 const { pageCommands } = await import("../web/core/commands.ts");
@@ -108,25 +115,24 @@ const state = (st: unknown) => act(async () => { page.hooks.get("state 195")!(st
 const field = () => $("spd-limit") as HTMLInputElement;
 
 describe("Stage 8.7f: the Usage dialog, the chip, /spend and the switch (React)", () => {
-  test("registrations at app.d/spend.js's orders; the chip right after #goal-chip; the dialog's frame; the gauge in the sprite; app.d/spend.js gone", () => {
+  test("registrations at app.d/spend.js's orders; the chip right after #goal-chip; the dialog's frame; the gauge in the sprite; app.d/spend.js gone", async () => {
     for (const k of ["sessionMenu 75", "launcher 75", "state 195", "sessionOpen 205", "sessionClose 165"]) expect([k, page.hooks.has(k)]).toEqual([k, true]);
     expect([...page.hooks.keys()].some((k) => k.startsWith("relocalize"))).toBe(false); // (useT draws it again)
     expect(page.overlays.find((o) => o[0] === "spend")![1]).toEqual({ login: 75, hashchange: 35, "open:overlay": 25, "open:menu": 25, "open:launcher": 45, "open:settings": 55, settings: 45 });
     expect([...page.sse.keys()].sort()).toEqual(["extensions 115 both", "open 125 both"]);
     expect([pageCommands().commandRun("spend") === S.spendCommand, page.commands.size]).toEqual([true, 0]); // (the page's registry since Stage 8.7c)
     const chip = $("spend-chip");
-    expect([goal.nextElementSibling === chip, chip.className, chip.hidden, chip.getAttribute("aria-haspopup"), chip.type]).toEqual([true, "pill spend-chip", true, "dialog", "button"]);
+    expect([goal.nextElementSibling === afterGoal && chip.parentElement === afterGoal, chip.className, chip.hidden, chip.getAttribute("aria-haspopup"), chip.type]).toEqual([true, "pill spend-chip", true, "dialog", "button"]);
     const box = $("spend-dialog");
     expect([box.className, box.hidden, box.parentElement === document.body, box.querySelector(".cf-backdrop")!.id, box.querySelector(".cf-panel")!.className, box.querySelector(".cf-panel")!.getAttribute("aria-labelledby")])
       .toEqual(["confirm spend-dialog", true, true, "spend-backdrop", "cf-panel spd-panel", "spd-title"]);
     expect(spriteSource()).toContain('<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>');
     expect(existsSync(join(ROOT, "public", "app.d", "spend.js"))).toBe(false);
-    // the bridge: no vanilla ext adapters left; Settings > Extensions' list reaches the switch through bridgeCall
+    // the bridge: no vanilla ext adapters left; Settings > Extensions' list reaches the switch through the port (Stage 8.9h)
     const bridge = lentSource();
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension(", "spendFromExtList(body)"]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
-    expect(bridge).toContain('bridgeCall("spendFromExtList", body);');
-    const provided = B.install().provided as any;
-    expect([provided.spendFromExtList, provided.spendTabReload, provided.spend.store]).toEqual([S.spendFromExtList, S.reload, S.usage]);
+    expect(bridge).toMatch(/\b(bridgeCall|callPort)\("spendFromExtList", body\);/);
+    expect([port("spendFromExtList"), ((await W.exposed()).spend as { store: unknown }).store]).toEqual([S.spendFromExtList, S.usage]);
     // no markup from strings in the feature
     for (const f of readdirSync(join(ROOT, "web/features/spend"))) expect([f, /innerHTML|dangerouslySetInnerHTML|\.style\b|style=\{/.test(readFileSync(join(ROOT, "web/features/spend", f), "utf8"))]).toEqual([f, false]);
   });

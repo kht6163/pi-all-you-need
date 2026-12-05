@@ -22,7 +22,6 @@ const { default: SpendPane } = await import("../web/features/spend/SpendPane.tsx
 const S = await import("../web/features/spend/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
-const B = await import("../web/core/bridge.ts");
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const STATUS = { on: true, active: true, fetchable: true, fetchedAt: Date.now() - 60_000, count: 9, refreshing: false };
@@ -246,8 +245,7 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
     } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
   });
 
-  test("the feature: settings:spend (D417, nothing until the tab shows), spendTabReload, the price list the dialog's rows read", async () => {
-    B.resetBridge();
+  test("the feature: settings:spend (D417, nothing until the tab shows), the price list the dialog's rows read", async () => {
     host();
     fakeApi({ "/api/spend": SPEND(), "/api/prices": PRICES });
     const section = document.createElement("section");
@@ -256,12 +254,12 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
     try {
       await act(async () => { await import("../web/features/spend/index.ts"); });
       await W.mountPane("spend");
-      const provided = B.install().provided as any;
-      expect([section.childElementCount, typeof provided.spendTabReload, provided.spend.prices()]).toEqual([0, "function", null]);
+      const provided = await W.exposed() as any;
+      expect([section.childElementCount, provided.spend.prices()]).toEqual([0, null]);
       showTab();
       await waitFor(() => expect(section.querySelector(".ssp-totals")).not.toBeNull());
       expect([...provided.spend.prices().of.keys()]).toEqual(["cliproxyapi/x", "cliproxyapi/tts"]);
-    } finally { act(() => B.resetBridge()); }
+    } finally { /* (afterAll: the exposed names, the parts) */ }
   });
 
   test("the page: the empty pane, the tab's code (and since Stage 8.7f app.d/spend.js) gone from the vanilla page, the CSS", () => {

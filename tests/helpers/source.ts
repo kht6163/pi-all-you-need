@@ -106,7 +106,13 @@ export function shellMarkup(): string {
     const { renderToStaticMarkup } = require("react-dom/server");
     const { createElement } = require("react");
     const { ShellView } = require("../../web/core/Shell.tsx");
-    shell = (renderToStaticMarkup(createElement(ShellView, { t: (k: string) => k, icons: "{{ICONS_SVG}}" })) as string).replace(/ (hidden|multiple)=""/g, " $1");
+    // (Stage 8.9h) the frame alone: no feature's part a test file registered (a pill in a Place), as before the scripts run
+    const { holdParts, releaseParts } = require("../../web/core/places.tsx");
+    holdParts();
+    try { shell = (renderToStaticMarkup(createElement(ShellView, { t: (k: string) => k, icons: "{{ICONS_SVG}}" })) as string).replace(/ (hidden|multiple)=""/g, " $1"); } finally {
+      // (a web test's places draw again on the release: inside act there)
+      if ((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT) require("react").act(() => { releaseParts(); }); else releaseParts();
+    }
   }
   return shell;
 }

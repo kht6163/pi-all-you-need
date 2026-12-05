@@ -43,6 +43,12 @@ afterAll(() => { setPage(null); });
 // (Stage 8.8r) the open session and its state are the session store's (sid, state); the picker the ui store's
 W.keep(() => sessionStores().session.setState({ sid: "5", state }));
 await act(async () => { await import("../web/features/running/index.ts"); });
+// (Stage 8.9h, D438) the button's part (place side.beforeClose: a box right before the close here) and the sheet's
+const beforeClose = document.createElement("span"), layers = document.createElement("div");
+close.before(beforeClose);
+document.body.append(layers);
+await W.partsKept("side.beforeClose", beforeClose);
+await W.partsKept("layers", layers);
 const S = await import("../web/features/running/store.ts");
 // (Stage 8.8w3) the asks are a lazy chunk on the page; here loaded at once, so the store calls them synchronously as before
 const RQ = await import("../web/features/running/requests.ts");
@@ -102,7 +108,7 @@ describe("registrations (index.ts)", () => {
     expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["launcher 72", "launcher 85", "sessionMenu 85"]); // (the count follows the list store, not sessionRow 22, since Stage 8.5d)
     expect(rec.sse.map(([e, s, o]) => [e, s, o])).toEqual([["sessions", "both", 132], ["open", "both", 142], ["sessions", "both", 135], ["open", "both", 145]]);
     expect(rec.overlays.map(([n, , c]) => [n, c])).toEqual([["running-now", { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 }]]);
-    expect([close.previousElementSibling?.className, $("rn-btn").parentElement?.className, $("rn-board").parentElement === document.body, $("rn-board").hidden]).toEqual(["rn-btn-slot", "rn-btn-slot", true, true]);
+    expect([beforeClose.nextElementSibling === close && beforeClose.firstElementChild?.className, $("rn-btn").parentElement?.className, $("rn-board").parentElement === document.body, $("rn-board").hidden]).toEqual(["rn-btn-slot", "rn-btn-slot", true, true]);
   });
 
   test("the launcher's entries and the open session's menu entry (while it has subagents or is one)", async () => {

@@ -20,6 +20,8 @@ export type Ports = {
   extEventBody(ev: unknown): any;
   extSwitches(): Promise<any> | null;
   findClose(refocus?: boolean): void;
+  flowActive(): boolean;
+  loadProviders(): void;
   menuCloseRow(): string;
   menuKeepRow(id: string): void;
   menuOpen(kind: "session" | "head", arg: unknown, button?: Element | null, at?: { x: number; y: number } | null): void;
@@ -33,7 +35,9 @@ export type Ports = {
   pnlNote(sid: string, k: "f" | "d", v: unknown): void;
   postGoal(sid: string, body: unknown): Promise<unknown>;
   postSession(pid: string): Promise<any>;
+  pushFromExtList(body: unknown): void;
   setPlan(sid: string, on: boolean): Promise<unknown>;
+  spendFromExtList(body: unknown): void;
   syncNewTarget(): void;
   targetReady(): Promise<unknown> | null;
   tookSession(r: unknown, pid: string): boolean;

@@ -9,7 +9,14 @@
 // panel's island in #app, PiP's aux stream kind and SSE handlers, the hooks a vanilla host calls, the overlays'
 // occasions, "/pip", Alt+A, the load's route check and old keys (their orders as before). The panel (Panel.tsx,
 // ModelMenu.tsx) and its actions (actions.ts, geo.ts) are lazy chunks, fetched on the first open.
-import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+// (Stage 8.9h, D438) The button and the panel are parts of the app's one root: their own hosts (.pip-btn-slot in place
+// topbar.beforeStatus, .pip-host in app.end at 30). The panel is a box in #app, not a window of its own
+// (no documentPictureInPicture): no second root.
+import { hook } from "../../core/hub.ts";
+import { sse } from "../../core/sse.ts";
+import { overlay } from "../../core/layers.ts";
+import { hostPart } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
@@ -20,10 +27,11 @@ import { AskPip, ToPip } from "./QuoteParts.tsx";
 import { pipPut } from "./storage.ts";
 import * as P from "./store.ts";
 
-registerIsland("pipButton", PipButton);
-registerIsland("pipPanel", PipHost);
+// the header button, before the status pill; the panel inside #app (a modal's #app.inert covers it)
+hostPart("topbar.beforeStatus", { tag: "span", className: "pip-btn-slot" }, PipButton);
+hostPart("app.end", { tag: "div", className: "pip-host" }, PipHost, { order: 30 });
 // window.__piayn (e2e): the store and the actions a step calls (the panel's: loaded once it opened)
-provide("pip", {
+expose("pip", {
   store: P.pipStore, openPip: P.openPip, setErr: P.setErr,
   modelLoad: () => P.A?.modelLoad(), modelFill: () => P.A?.modelRefill(),
 });
@@ -36,21 +44,6 @@ if (page.has("on")) {
   // browser that has not seen PiP's id yet: the route's /state check says it is PiP (the notAPage hook).
   const known = P.rememberedId();
   if (known && location.hash === `#${known}`) { pipPut("session", P.OPEN, "1"); page.syncHash(); }
-  // the header button, before the status pill; the panel inside #app (a modal's #app.inert covers it)
-  const pill = document.querySelector(".topbar .status-pill");
-  if (pill && pill.parentNode) {
-    const slot = document.createElement("span");
-    slot.className = "pip-btn-slot";
-    pill.parentNode.insertBefore(slot, pill);
-    mount(slot, "pipButton");
-  }
-  const app = document.getElementById("app");
-  if (app) {
-    const host = document.createElement("div");
-    host.className = "pip-host";
-    app.append(host);
-    mount(host, "pipPanel");
-  }
   // PiP's stream: opened only by the panel's actions (loaded by then)
   page.auxStream("pip", {
     state: (s: unknown, h: { id: string }) => P.A?.streamState(s, h), open: () => P.A?.streamMark(""),

@@ -13,6 +13,7 @@ import { stores } from "../../core/store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { errText, modelRefLabel } from "../../lib/core-models.ts";
 import { projectLabel } from "../../lib/core-sessions.ts";
+import { cleanupProjectAsk, cleanupProjectLines, cleanupSoon } from "../cleanup/lines.ts"; // (Stage 8.9h: imported, was the bridge)
 
 export type SpRow = {
   id: string; path?: string; name?: string; display?: string; color?: string; colorAuto?: boolean; available?: boolean;
@@ -39,7 +40,6 @@ export type SpState = {
 };
 export const sp = createStore<SpState>(() => ({ rows: null, complete: true, msg: null, edit: null, color: null, model: null, modelBusy: false, query: "", focus: null }));
 
-const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 export const pkErr = (err: ApiError): string => requestErrorText(err.code || "", err.message, err.params);
 const shownHere = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "projects"; };
 
@@ -148,14 +148,14 @@ export async function deleteProject(p: SpRow, from: "settings" | "sidebar"): Pro
   const say = (fn: () => string, kind: string) => { if (inSettings) setSpMsg(fn, kind); else page.notice(fn, kind); };
   const failed = (err: unknown) => { if (!loggedOut(err)) say(() => t("project.deleteFailed", { error: pkErr(err as ApiError) }), "error"); };
   let c: { active?: number; archived?: number };
-  const wt = bridged("cleanupProjectAsk", p.id);
+  const wt = cleanupProjectAsk(p.id);
   try {
     const r = await api("/api/projects?counts=1") as { projects?: SpRow[] };
     const row = (Array.isArray(r.projects) ? r.projects : []).find((y) => y.id === p.id);
     if (!row) { failed(Object.assign(new Error(""), { code: "no_such_project" })); page.refreshSessions().catch(() => {}); return; }
     c = row.sessions || { active: 0, archived: 0 };
   } catch (err) { failed(err); return; }
-  if (wt) await bridged("cleanupSoon", wt);
+  await cleanupSoon(wt);
   let r: { deleted?: unknown[] } | undefined, changed = false;
   for (;;) {
     const active = Number(c.active) || 0, archived = Number(c.archived) || 0, total = active + archived;
@@ -165,7 +165,7 @@ export async function deleteProject(p: SpRow, from: "settings" | "sidebar"): Pro
       body: () => [
         ...(was ? [["cf-warn", t("err.project_changed", { active, archived })]] : []),
         total ? ["cf-warn", t("project.deleteSessions", { total, active, archived })] : ["", t("project.deleteNoSessions")],
-        ...((total && wt && bridged("cleanupProjectLines", wt)) || []),
+        ...(total ? cleanupProjectLines(wt) : []),
         ["cf-note", t("project.deleteKeeps")],
       ],
       ok: () => t("project.deleteYes"),

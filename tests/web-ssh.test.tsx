@@ -3,7 +3,7 @@
 // Replaces tests/ui-ssh.test.ts's "registrations at their orders" test and its "app.d/ssh.js on a fake DOM" tests (9),
 // and the function-body part of its Stage 6.6u test. tests/e2e.d/ssh.ts drives it in Chrome against the fake ssh.
 // Run: bun test tests/web-ssh.test.tsx
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
@@ -60,7 +60,10 @@ const { default: SshPane } = await import("../web/features/ssh/SshPane.tsx");
 const M = { ...(await import("../web/features/ssh/model.ts")), ...(await import("../web/features/ssh/edits.ts")) }; // (Stage 8.8d: the tab's changes are edits.ts)
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
-const { unmountAll, mount } = await import("../web/core/bridge.ts");
+// (Stage 8.9h, D438) the dialog's box (place layers: at the body's end) and the chip (place topbar.beforeSched: a box
+// right before #sched-chip here), drawn for each test (rtl cleans up after each)
+const beforeSched = document.createElement("span"), layers = document.createElement("div");
+sched.before(beforeSched);
 const slots = await import("../web/core/slots.ts");
 const { createElement } = await import("react");
 // (Stage 8.5j) the picker's remote group is a part of slot "pickerPlaces": drawn here with a stand-in Place and Group
@@ -77,8 +80,7 @@ function drawPlaces() {
 
 let calls: { path: string; method: string; body: any; field?: string }[] = [];
 let answer: (path: string, init?: RequestInit) => unknown = () => ({});
-afterEach(() => { act(() => unmountAll()); });
-beforeEach(() => {
+beforeEach(async () => {
   calls = [];
   Object.assign(ui, { confirms: [], answer: true, did: [], projects: [], current: "", pid: "", picker: false });
   Object.assign(M.S, { data: null, busy: false, msg: null, loadFailed: false, loading: false, failedAt: 0, switchOn: null, switchAsked: false, add: null, edit: null, aliases: null, want: null, ask: null, focus: null });
@@ -90,9 +92,9 @@ beforeEach(() => {
     if (a instanceof Error) throw a;
     return a;
   });
-  // the dialog and the chip again (afterEach unmounted them)
-  mount(document.getElementById("ssh-ask")!, "ssh:ask", { box: document.getElementById("ssh-ask") });
-  mount(document.getElementById("ssh-chip")!, "ssh:chip", { el: document.getElementById("ssh-chip") });
+  // the dialog's box and the chip again (rtl cleaned up after the last test)
+  await W.partsIn("layers", layers);
+  await W.partsIn("topbar.beforeSched", beforeSched);
 });
 const q = <E extends Element = HTMLElement>(s: string) => document.querySelector(s) as E | null;
 const qa = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
@@ -110,7 +112,7 @@ async function pane(): Promise<void> {
 const ev = (name: string, data: unknown) => act(() => { fns[`sse ${name}`]!({ data: JSON.stringify(data) }); });
 
 describe("Stage 8.2f: SSH (React)", () => {
-  test("the page and the hub: an empty panel, the dialog's box and the chip made by the feature; the registrations at ssh.js's orders", () => {
+  test("the page and the hub: an empty panel, the dialog's box and the chip (the feature's parts); the registrations at ssh.js's orders", () => {
     expect(htmlSource()).not.toContain('id="st-ssh"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect([slots.list("pickerPlaces").map((c) => c.order), slots.list("settingsProjects").map((c) => c.order)]).toEqual([[19], [19]]); // (slot parts since Stage 8.5j / 8.5k)
     expect(regs.sort()).toEqual(["on sessionOpen 199", "sse extensions 169 both", "sse open 179 both", "sse ssh 159 both", "sse ssh-auth 189 both"]);
@@ -118,7 +120,7 @@ describe("Stage 8.2f: SSH (React)", () => {
     const box = q("#ssh-ask")!;
     expect([box.className, box.hidden, box.parentElement === document.body]).toEqual(["confirm ssh-ask", true, true]);
     const chip = q<HTMLButtonElement>("#ssh-chip")!;
-    expect([chip.className, chip.type, chip.nextElementSibling?.id, chip.hidden]).toEqual(["pill ssh-chip", "button", "sched-chip", true]);
+    expect([chip.className, chip.type, chip.parentElement === beforeSched && beforeSched.nextElementSibling?.id, chip.hidden]).toEqual(["pill ssh-chip", "button", "sched-chip", true]);
   });
 
   test("the cards: a host's strings stay text, nothing the server must not send is drawn, each state's buttons and tone; the switch-off banner", async () => {

@@ -7,17 +7,16 @@
 // back to the link. Over another sheet (a board) it is one layer more (store.ts).
 // The first chunk has this, store.ts and Host.tsx (the sheet's frame, always in the page: #peek hidden); what it shows
 // (Body.tsx) is a lazy chunk. Registered: the overlay's occasions (orders ending in 9, as before), the aux kind "peek",
-// the page's click delegate; window.__piayn.peekOpen (provided).
-import { createElement } from "react";
-import { overlay, provide } from "../../core/bridge.ts";
+// the page's click delegate; window.__piayn.peekOpen (exposed). The sheet is a part of place "layers" (Stage 8.9h, D438).
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { page } from "../../core/page-ref.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { PeekSheet } from "./Host.tsx";
 import { linkClick, onClosed, onConn, onState, peekClose, peekOpen, peekStore } from "./store.ts";
 
-sheetIsland("peek", () => createElement(PeekSheet));
-provide("peek", { store: peekStore, open: peekOpen });
-provide("peekOpen", peekOpen); // (app.d/subagents-board.js: bridgeCall)
+part("layers", PeekSheet, { order: 90 }); // (the layers' order: the sheets' old import order, 10 apart)
+expose("peek", { store: peekStore, open: peekOpen });
 
 if (page.has("on")) {
   overlay("peek", () => peekClose(false), { login: 49, hashchange: 49, "open:overlay": 49, "open:launcher": 49, "open:settings": 49, settings: 59 });

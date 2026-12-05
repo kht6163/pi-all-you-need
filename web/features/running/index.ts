@@ -7,35 +7,29 @@
 // Alt+B (closed: the subagents tab; on the sessions tab: that tab; on it: closes) and the subagents area's link.
 // The first chunk has this, store.ts and Host.tsx (the sidebar's button, the sheet's frame); the screens (Body.tsx) are
 // a lazy chunk. Registered as before: the overlay's occasions, SSE sessions 132 / 135 and open 142 / 145, the list
-// store (the count; sessionRow 22 until Stage 8.5d); relocalize 292 / 295 gone (useT). openBoard and openRunning provided (window.__piayn, app.d/subagents.js).
-import { createElement } from "react";
-import { hook, mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+// store (the count; sessionRow 22 until Stage 8.5d); relocalize 292 / 295 gone (useT). openBoard exposed (window.__piayn).
+// (Stage 8.9h, D438) The button (its .rn-btn-slot in place side.beforeClose) and the sheet (layers) are parts of the one root.
+import { sse } from "../../core/sse.ts";
+import { overlay } from "../../core/layers.ts";
+import { hostPart, part } from "../../core/places.tsx";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { RnButton, RunningSheet } from "./Host.tsx";
-import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, rnStore, runningTab, sbStore, showTab, syncCount } from "./store.ts";
+import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, runningTab, showTab, syncCount } from "./store.ts";
 import { isTyping } from "../../lib/core-ui.ts";
 import { subagentList, subagentParent } from "../../lib/subagents.ts";
 import { boardShortcut } from "../../lib/subagents-board-first.ts";
 
 
-sheetIsland("running", () => createElement(RunningSheet));
-registerIsland("rnButton", RnButton);
-provide("running", { store: rnStore, board: sbStore, openRunning, openBoard, closeRunning });
-provide("openBoard", openBoard); // (app.d/subagents.js: the area's link to every session's subagents)
+part("layers", RunningSheet, { order: 120 });
+// the sidebar's way in: beside its close button
+hostPart("side.beforeClose", { tag: "span", className: "rn-btn-slot" }, RnButton);
+expose("openBoard", openBoard);
 
 if (page.has("on")) {
-  // the sidebar's way in: beside its close button
-  const close = document.getElementById("side-close");
-  if (close) {
-    const slot = document.createElement("span");
-    slot.className = "rn-btn-slot";
-    close.before(slot);
-    mount(slot, "rnButton");
-  }
   overlay("running-now", () => closeRunning(), { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 });
   sse("sessions", onRunningActivity, 132); // (Stage 4.5a) after onActivity (10) patched the rows
   sse("open", onRunningActivity, 142); // (Stage 4.5a: events may have been missed)

@@ -5,14 +5,16 @@
 // follow it (SSE `extensions` 108, a GET when a stream opens 118, Settings > Extensions' own list through
 // bridgeCall("pushFromExtList")). Hooks at push.js's orders: sessionMenu 68, launcher 68, sessionOpen 178,
 // sessionClose 168, the overlay's occasions. The upload icon is in the sprite (web/icons.svg).
-import { createElement } from "react";
-import { overlay, provide, sse } from "../../core/bridge.ts";
+import { sse } from "../../core/sse.ts";
+import { overlay } from "../../core/layers.ts";
+import { part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen } from "../../core/lifecycle.ts";
 import { openMenu, setHidden } from "../../core/menus.ts";
-import { sheetIsland } from "../../core/sheet.tsx";
 import { PushSheet } from "./PushSheet.tsx";
 import { closePush, dlgLink, push, sw } from "./store.ts";
 import { pushArg } from "../../lib/push-first.ts";
@@ -78,10 +80,10 @@ export async function loadPushSwitch(): Promise<void> {
 /** (Stage 3.7w review) The switch not known yet: read it, joining the GET under way (one more would only throw that one's answer away). */
 export function askPushSwitch(): void { if (sw.on === null && !sw.loading) void loadPushSwitch(); }
 
-sheetIsland("push", () => createElement(PushSheet));
-provide("pushFromExtList", pushFromExtList);
+part("layers", PushSheet, { order: 110 }); // (Stage 8.9h, D438: a part of the app's one root)
+fill({ pushFromExtList });
 // window.__piayn.pushOn (app.d/x-piayn-window.js; the e2e forgets it to see it read again)
-provide("push", { get on() { return sw.on; }, set on(v: boolean | null) { sw.on = v; } });
+expose("push", { get on() { return sw.on; }, set on(v: boolean | null) { sw.on = v; } });
 
 if (page.has("on")) {
   entry("sessionMenu", 68, (menu: { item: (o: object) => void }, s: { id?: string }) => { askPushSwitch(); menu.item({ act: "push", icon: "upload", label: "push.menu", hidden: !pushMenuShown(s), run: () => openPush() }); }); // the open session's (not a subagent's), while the switch is on; not known yet: asked now, the entry follows (pushMenuFollow)

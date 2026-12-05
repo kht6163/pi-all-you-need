@@ -65,6 +65,11 @@ sessionStorage.setItem("piayn.pip.quote", JSON.stringify({ sid: "5", title: "t",
 location.hash = "#17";
 const loadedAt = { open: "", geo: "", size: "", quotes: "", oldQuote: "" as string | null };
 await import("../web/features/pip/index.ts");
+// (Stage 8.9h, D438) the button's and the panel's parts (their own hosts .pip-btn-slot, .pip-host), drawn for the whole
+// file (the panel stays drawn after it closed, as in the page)
+const { partsOf } = await import("../web/core/places.tsx");
+await W.partsKept("topbar.beforeStatus", topbar);
+await W.partsKept("app.end", app);
 Object.assign(loadedAt, { open: sessionStorage.getItem("piayn.pip.open"), geo: localStorage.getItem("piayn.pip.geo"), size: localStorage.getItem("piayn.pip.size"), quotes: localStorage.getItem("piayn.pip.quotes"), oldQuote: sessionStorage.getItem("piayn.pip.quote") });
 const P = await import("../web/features/pip/store.ts");
 const A = await import("../web/features/pip/actions.ts");
@@ -127,8 +132,9 @@ describe("registrations and the load (index.ts)", () => {
     const ov = Object.fromEntries(rec.overlays.map(([n, , c]) => [n, c]));
     expect(ov).toEqual({ pip: { login: 64, settings: 34, "open:settings": 44 }, "pip-model": { "open:overlay": 14, "open:menu": 14, "open:launcher": 34 }, "pip-route": { hashchange: 24 } }); // (no hashchange for the panel: the window stays while sessions change)
     expect([rec.aux.map(([k]) => k), rec.commands.map(([n]) => n)]).toEqual([["pip"], ["pip"]]);
-    // the header button's place before the status pill; the panel's inside #app (a modal's #app.inert covers it)
-    expect([pill.previousElementSibling?.className, app.lastElementChild?.className]).toEqual(["pip-btn-slot", "pip-host"]);
+    // the header button's place before the status pill; the panel's inside #app (a modal's #app.inert covers it): their
+    // own hosts (Stage 8.9h: parts of places topbar.beforeStatus and app.end)
+    expect([partsOf("topbar.beforeStatus").length, partsOf("app.end").length, $("pip-btn").parentElement?.className, app.lastElementChild?.className]).toEqual([1, 1, "pip-btn-slot", "pip-host"]);
   });
 
   test("the load: #<PiP's id> as stored drops the route (syncHash) and asks for the panel; 3.4n's size and a tab's old quote moved once", () => {

@@ -5,9 +5,13 @@
 // "Usage" (75), the launcher (75), "/spend" (web/core/commands.ts), the open session's state (195), sessionOpen 205 / sessionClose 165 and the
 // "spend" switch (SSE extensions 115, open 125; Settings > Extensions' list through bridgeCall("spendFromExtList")) —
 // ./usage.ts. The overlay "spend" at the dialog's occasions. (The tab's name in SETTINGS_TABS and /spend's entry stay
-// web/lib/spend.ts's.)
-import { createElement } from "react";
-import { mount, overlay, provide, registerIsland, sse } from "../../core/bridge.ts";
+// web/lib/spend.ts's.) (Stage 8.9h, D438) The chip (place topbar.afterGoal) and the dialog (layers) are parts of the one
+// root; Settings > Extensions' list reaches the switch through the page's port spendFromExtList.
+import { sse } from "../../core/sse.ts";
+import { overlay } from "../../core/layers.ts";
+import { hostPart, part } from "../../core/places.tsx";
+import { fill } from "../../core/ports.ts";
+import { expose } from "../../core/test-window.ts";
 import { command } from "../../core/commands.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
@@ -15,8 +19,7 @@ import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
-import { sheetIsland } from "../../core/sheet.tsx";
-import { reload, spendStore, usage } from "./store.ts";
+import { spendStore, usage } from "./store.ts";
 import { closeSpendDialog, loadSpendSwitch, onSpendSwitch, openSpendDialog, spendClosed, spendCommand, spendFromExtList, spendOpened, syncSpend } from "./usage.ts";
 import { SpendChip, UsageSheet } from "./UsageSheet.tsx";
 import { withCss } from "../../core/css.ts";
@@ -24,25 +27,12 @@ import { withCss } from "../../core/css.ts";
 const cur = (): string => stores().session.getState().sid || "";
 
 settingsPane("spend", () => withCss("spend", import("./SpendPane.tsx")));
-sheetIsland("spend", () => createElement(UsageSheet));
-registerIsland("spend:chip", SpendChip);
-provide("spendTabReload", reload);
-provide("spendFromExtList", spendFromExtList);
+part("layers", UsageSheet, { order: 140 });
+/** The chip, right after #goal-chip (before the pills before #sched-chip). */
+hostPart("topbar.afterGoal", { tag: "button", id: "spend-chip", className: "pill spend-chip", type: "button", hidden: true, "aria-haspopup": "dialog" }, SpendChip, { props: (el) => ({ el: el as HTMLButtonElement }) });
+fill({ spendFromExtList });
 // window.__piayn.spendOn / spDlg (app.d/x-piayn-window.js; the e2e forgets the switch to see it read again)
-provide("spend", { store: usage, open: openSpendDialog, prices: () => spendStore.getState().prices });
-
-/** The chip, made once right after #goal-chip (before the pills the features make before #sched-chip). */
-const goal = typeof document !== "undefined" ? document.getElementById("goal-chip") : null;
-if (goal && !document.getElementById("spend-chip")) {
-  const b = document.createElement("button");
-  b.id = "spend-chip";
-  b.className = "pill spend-chip";
-  b.type = "button";
-  b.hidden = true;
-  b.setAttribute("aria-haspopup", "dialog");
-  goal.after(b);
-  mount(b, "spend:chip", { el: b });
-}
+expose("spend", { store: usage, open: openSpendDialog, prices: () => spendStore.getState().prices });
 
 if (page.has("on")) {
   entry("sessionMenu", 75, (menu: { item: (o: object) => void }) => menu.item({ act: "spend", icon: "gauge", label: "spend.menu", hidden: usage.getState().on === false, run: (s: { id: string }) => openSpendDialog(s.id) })); // any session's (its lifetime usage)

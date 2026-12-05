@@ -1,5 +1,5 @@
 // A phone's sheet of the subagents' area (#lp-sheet; Stage 5.8v, D321; its own file since Stage 8.8g3, D432): the frame
-// (the sheet, its title, Close) is in the first chunk — a sheetIsland's frame is in the page before boot shows it — and
+// (the sheet, its title, Close) is in the first chunk — a part of place "layers", in the page before boot shows it — and
 // the area's body (Area.tsx Body: the counts, the rows) comes with the area's chunk. That chunk is asked for when this
 // module loads (the panel, the line and the cards need it too), so the sheet's first opening draws its rows at once and
 // its first row takes the focus (store.ts saSheetOpen).

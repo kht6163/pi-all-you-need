@@ -56,6 +56,10 @@ setPage({
 afterAll(() => { setPage(null); });
 
 const P = await import("../web/features/push/index.ts");
+// (Stage 8.9h, D438) the dialog: a part of place "layers" (it portals itself to the body), drawn for the whole file
+const layers = document.createElement("div");
+document.body.append(layers);
+await W.partsKept("layers", layers);
 const S = await import("../web/features/push/store.ts");
 const M = await import("../web/core/menus.ts");
 // (Stage 8.8y) the body's lazy chunk loaded here, inside act: PushSheet's lazy() then resolves on a microtask of the
@@ -130,7 +134,7 @@ describe("Stage 8.3g: push (React)", () => {
     for (const rule of [".psh-repo-name{", ".psh-subject{", ".psh-error{", ".psh-vis[data-vis=public]{", ".psh-kind[data-kind=new]{", ".psh-error[data-tone=info]{ color:var(--fg); }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain("unicode-bidi:isolate");
     expect(cssSource()).toContain(".psh-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; }");
-    expect(lentSource()).toContain('bridgeCall("pushFromExtList", body);'); // (extListTaken: app.d/extensions.js's until Stage 8.7g)
+    expect(lentSource()).toMatch(/\b(bridgeCall|callPort)\("pushFromExtList", body\);/); // (extListTaken: app.d/extensions.js's until Stage 8.7g; the port since Stage 8.9h)
   });
 
   test("Stage 3.7w: the open session menu's Push entry follows the switch (shown, hidden: web/core/menus.ts setHidden; the host places it and moves the focus, tests/web-menus.test.tsx); Settings > Extensions' own list sets it", () => {

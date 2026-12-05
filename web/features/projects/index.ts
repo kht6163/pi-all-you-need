@@ -6,7 +6,7 @@
 // (SSH's line, 19), the rest after it (the cleanup card, 26).
 import { page } from "../../core/page-ref.ts";
 import { entry } from "../../core/entries.ts";
-import { provide } from "../../core/bridge.ts";
+import { expose } from "../../core/test-window.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { t } from "../../core/i18n.ts";
 import { chunk } from "../../core/chunk.ts";
@@ -20,9 +20,9 @@ const openProjectModel = (p: SpRow): void => { void store().then((m) => m.openPr
 const projectAdded = (id: string, added: SpRow | null): void => { void store().then((m) => m.projectAdded(id, added)); };
 
 settingsPane("projects", () => import("./ProjectsPane.tsx"));
-provide("deleteProject", deleteProject);
-provide("openProjectModel", openProjectModel);
-provide("projectAdded", projectAdded);
+expose("deleteProject", deleteProject); // (window.__piayn)
+// (Stage 8.9h) the folder picker reads it until it imports it (web/features/picker, Stage 8.9f)
+expose("projectAdded", projectAdded);
 
 type Menu = { item(o: object): void };
 if (page.has("on")) {

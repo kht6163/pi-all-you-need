@@ -34,6 +34,11 @@ const seen = { offer: [] as unknown[][], strips: [] as unknown[][] };
 contribute("quoteOffer", { order: 4, id: "t", Component: ({ args }: { args: unknown[] }) => { seen.offer.push(args); return <button type="button" className="qr-offer t-offer" hidden={!args[0]}>x</button>; } });
 contribute("quoteStrips", { order: 13, id: "t", Component: ({ args }: { args: unknown[] }) => { seen.strips.push(args); return <button type="button" className="qr-act t-act" hidden={!args[1]}>y</button>; } });
 await act(async () => { await import("../web/features/quote-reply/index.ts"); });
+// (Stage 8.9h, D438) the box is a part of place form.beforeAtts (drawn here in a box right before #attachments), kept
+// for the whole file as the page keeps it
+const beforeAtts = document.createElement("span");
+document.getElementById("attachments")!.before(beforeAtts);
+await W.partsKept("form.beforeAtts", beforeAtts);
 const Q = await import("../web/features/quote-reply/store.ts");
 const QUOTES_MAX = g.PiaynLib.QUOTES_MAX as number;
 
@@ -60,7 +65,7 @@ beforeEach(async () => {
 
 describe("the box", () => {
   test("in #form before #attachments: the pill, the strips (a group), the actions' row; the slots in their places", () => {
-    expect([box().parentElement!.id, box().nextElementSibling!.id, [...box().children].map((n) => n.className)]).toEqual(["form", "attachments", ["qr-offers", "qr-strips", "qr-acts"]]);
+    expect([box().parentElement === beforeAtts && beforeAtts.parentElement!.id, beforeAtts.nextElementSibling!.id, [...box().children].map((n) => n.className)]).toEqual(["form", "attachments", ["qr-offers", "qr-strips", "qr-acts"]]);
     const pill = box().querySelector<HTMLButtonElement>(".qr-offers > .qr-offer:first-child")!;
     expect([pill.hidden, pill.title, pill.textContent, box().querySelector(".qr-strips")!.getAttribute("role"), box().querySelector(".qr-strips")!.getAttribute("aria-label")]).toEqual([true, tt("quote.replyTitle"), tt("quote.reply"), "group", tt("quote.label")]);
     expect([box().querySelector(".qr-offers > .t-offer"), box().querySelector(".qr-acts > .qr-clear + .t-act")].map(Boolean)).toEqual([true, true]);

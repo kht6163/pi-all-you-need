@@ -49,6 +49,13 @@ setPage({
 });
 afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/pr-watch/index.ts"); });
+// (Stage 8.9h, D438) the pill's part (place topbar.beforeSched: drawn here in a box right before #sched-chip) and the
+// dialog's (place layers: it portals itself to the body), drawn for the whole file as the page keeps them
+const beforeSched = document.createElement("span"), layers = document.createElement("div");
+sched.before(beforeSched);
+document.body.append(layers);
+await W.partsKept("topbar.beforeSched", beforeSched);
+await W.partsKept("layers", layers);
 const S = { ...(await import("../web/features/pr-watch/store.ts")), ...(await import("../web/features/pr-watch/actions.ts")) };
 const { setApi } = await import("../web/core/api.ts");
 
@@ -88,7 +95,7 @@ describe("Stage 8.3g: PR watch (React)", () => {
     expect([...page.hooks.keys()].sort()).toEqual(["launcher 66", "sessionClose 166", "sessionOpen 196", "state 196"]);
     expect(page.overlays.map(([n, o]) => [n, o])).toEqual([["pr-watch", { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 }]]);
     expect([...page.commands.keys()]).toEqual(["watch"]);
-    expect([sched.previousElementSibling?.id, $("prw-chip").className, $("prw-chip").hidden, $("prw-chip").getAttribute("aria-haspopup")]).toEqual(["prw-chip", "pill prw-chip", true, "dialog"]);
+    expect([$("prw-chip").parentElement === beforeSched && beforeSched.nextElementSibling?.id, $("prw-chip").className, $("prw-chip").hidden, $("prw-chip").getAttribute("aria-haspopup")]).toEqual(["sched-chip", "pill prw-chip", true, "dialog"]);
     expect([$("prw-dialog").hidden, $("prw-dialog").className, document.querySelector("#prw-dialog .cf-panel")!.className]).toEqual([true, "confirm prw-dialog", "cf-panel prw-panel"]);
     expect(spriteSource()).toContain('<symbol id="i-git-pull-request" viewBox="0 0 24 24">');
     expect(htmlSource()).not.toContain("prw-");
@@ -96,7 +103,7 @@ describe("Stage 8.3g: PR watch (React)", () => {
     for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", ".style.", "confirmDanger"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
     const css = cssSource();
     for (const sel of [".prw-chip{", ".prw-chip[data-checks=failed]::after{", ".prw-panel{", ".tool.prw-card .prw-card-text{", ".prw-facts{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
-    // (the incoming sheet's button reaches the dialog by provided("openPrWatch"); the card: web/features/transcript/more.tsx, Stage 8.6f)
+    // (the incoming sheet's button reaches the dialog by importing openPrWatch (Stage 8.9g); the card: web/features/transcript/more.tsx, Stage 8.6f)
   });
 
   test("the pill: the state's watches while a session is open (one: PR #7; several: PR #7 +1, the worst checks), its title; a press opens the dialog", async () => {

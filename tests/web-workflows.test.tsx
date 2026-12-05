@@ -34,8 +34,8 @@ afterAll(() => { setPage(null); });
 // (Stage 8.8r) the open session the card reads: the session store's sid
 W.keep(() => stores().session.setState({ sid: page.current }));
 await act(async () => { await import("../web/features/workflows/index.ts"); });
-const { wf } = await import("../web/features/workflows/store.ts");
-const B = await import("../web/core/bridge.ts");
+const WS = await import("../web/features/workflows/store.ts");
+const { wf } = WS;
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const { transcriptView, transcriptViewTypes } = await import("../web/features/transcript/views.ts");
 
@@ -161,9 +161,9 @@ describe("the workflow card (React)", () => {
     expect([b.n.dataset.wfGuide, b.tg.textContent, b.args.hidden]).toEqual([undefined, "{…}", false]);
   });
 
-  test("the subagents list's run groups (bridgeCall wfListGroups): the runs with a node among the children, their head and ids", () => {
+  test("the subagents list's run groups (wfListGroups, imported by web/features/subagents): the runs with a node among the children, their head and ids", () => {
     push(stateOf([node("a", "running", { sessionId: "12" }), node("b", "completed", { sessionId: "13" }), node("c", "pending")]));
-    const P = B.install().provided as Record<string, (...a: any[]) => any>;
+    const P = { wfListGroups: (c: { id: string }[]) => WS.wfListGroups(c, tt) };
     expect(P.wfListGroups!([{ id: "13" }, { id: "12" }, { id: "99" }])).toEqual([{ head: `${tt("wf.card", { name: "auth" })} · ${g.PiaynLib.wfHead(wf.getState().runs[0])}`, ids: ["12", "13"] }]);
     expect(P.wfListGroups!([{ id: "99" }])).toEqual([]);
     act(() => { page.fns.get("sessionClose")!("5"); });

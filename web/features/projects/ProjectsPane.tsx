@@ -12,11 +12,11 @@ import { list as slotList } from "../../core/slots.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
+import { openPicker } from "../picker/store.ts"; // (Stage 8.9h: a feature imports another, D438)
 import { deleteProject, loadSettingsProjects, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
 import { filterModelRows, groupModelRows, modelKey, modelRefLabel, projectModelText, thinkingLabel } from "../../lib/core-models.ts";
 import { normalizeTitle, PROJECT_COLORS, projectColor, projectLabel, projectPlace, projectReasonText } from "../../lib/core-sessions.ts";
 
-const bridged = (name: string, ...a: unknown[]): any => { const f = (globalThis as any).PiaynBridge?.provided?.[name]; return typeof f === "function" ? f(...a) : undefined; };
 
 function Sq({ p, cls }: { p: { color?: string; [k: string]: unknown }; cls?: string }) {
   return <span className={cls ? `proj-sq ${cls}` : "proj-sq"} data-color={projectColor(p)} aria-hidden="true" />;
@@ -223,7 +223,7 @@ export default function ProjectsPane() {
   return (
     <div className="pv-col">
       <p className="pv-lede">{t("settings.projects.lede")}</p>
-      <div className="sp-tools"><button id="sp-add" type="button" className="btn btn-primary" onClick={() => bridged("openPicker", "add")}><Icon name="folder-plus" /><span>{t("settings.projects.add")}</span></button></div>
+      <div className="sp-tools"><button id="sp-add" type="button" className="btn btn-primary" onClick={() => openPicker("add")}><Icon name="folder-plus" /><span>{t("settings.projects.add")}</span></button></div>
       <MsgLine id="sp-msg" msg={msg} />
       {parts.filter((c) => c.order < 20).map(part)}
       <div ref={list} id="sp-list" className="sp-list" role="list" aria-label={t("settings.projects.list")} onKeyDown={keyDown}>

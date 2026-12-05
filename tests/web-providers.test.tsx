@@ -222,15 +222,13 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     expect([calls.find((c) => c.path === "/api/limits" && c.method === "POST")!.body, q('#lim-card [aria-checked="true"]')!.getAttribute("data-value")]).toEqual([{ hours: 12 }, "12"]);
   });
 
-  test("the feature: the tab's lazy pane; lent to app.js: the list's load and whether a sign-in runs", async () => {
-    const B = await import("../web/core/bridge.ts");
+  test("the feature: the tab's lazy pane; the page's ports: the list's load and whether a sign-in runs", async () => {
     const S = await import("../web/core/settings.tsx");
-    B.resetBridge();
+    const { port } = await import("../web/core/ports.ts");
     S.resetPanes();
     try {
       await import("../web/features/providers/index.ts");
-      const p = B.install().provided as Record<string, unknown>;
-      expect([typeof p.loadProviders, p.flowActive, S.paneEager("providers"), !!S.paneOf("providers")]).toEqual(["function", P.flowActive, false, true]);
-    } finally { act(() => B.resetBridge()); S.resetPanes(); }
+      expect([typeof port("loadProviders"), port("flowActive"), S.paneEager("providers"), !!S.paneOf("providers")]).toEqual(["function", P.flowActive, false, true]);
+    } finally { S.resetPanes(); }
   });
 });
