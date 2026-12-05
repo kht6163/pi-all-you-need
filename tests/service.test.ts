@@ -6,7 +6,7 @@
 // manager. (Stage 6.7b, D362) install goes to the end: the fake's start runs a pretend server that holds the service's
 // home lock (server-lock), and this file's own 127.0.0.1 listener answers its address. Run:
 //   bun test tests/service.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,8 @@ const web = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.js
 afterAll(() => web.stop(true));
 const tmp = tmpHome("piayn-service-");
 
-type World = { dir: string; home: string; sd: FakeSystemd; unit: string; path: string; serverHome: string };
+type Ran = { args: string[]; code: number; out: string; err: string; ms: number };
+type World = { dir: string; home: string; sd: FakeSystemd; unit: string; path: string; serverHome: string; runs: Ran[] };
 let worlds = 0;
 /** A fake HOME, a fake user manager reading its unit folder, and its PATH trap first on PATH. */
 function world(): World {
@@ -38,7 +39,7 @@ function world(): World {
   mkdirSync(home, { recursive: true });
   const units = join(home, ".config", "systemd", "user");
   const sd = fakeSystemd(join(dir, "systemd"), units);
-  const w = { dir, home, sd, unit: join(units, "piayn.service"), path: `${sd.trap}:/usr/bin:/bin`, serverHome: join(dir, "piayn-home") };
+  const w = { dir, home, sd, unit: join(units, "piayn.service"), path: `${sd.trap}:/usr/bin:/bin`, serverHome: join(dir, "piayn-home"), runs: [] as Ran[] };
   worldsMade.push(w);
   return w;
 }
@@ -58,10 +59,36 @@ const steps = (w: World) => w.sd.verbs().filter((v) => !v.includes("-p ActiveSta
 const FAST_LOOKS = { PIAYN_STUB: "1", PIAYN_SERVICE_LOOK_MS: "50" };
 /** cli, but not blocking this process (the listener must answer meanwhile); `cmd` a wrapper's argv before bun's. */
 async function run(w: World, args: string[], env: Record<string, string> = {}, cmd: string[] = []) {
+  const t0 = Date.now();
   const p = Bun.spawn([...cmd, BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...w.sd.env, ...FAST_LOOKS, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code: await p.exited, out, err };
+  const r = { code: await p.exited, out, err };
+  w.runs.push({ args, ...r, ms: Date.now() - t0 });
+  return r;
 }
+/**
+ * (Stage 9.1d) What a failed install or uninstall test had, on stderr: "install, to the end" failed once (wave 7.8, 765 ms,
+ * no message kept) and not in the 38 tries of wave 7.9 nor the ones of 9.1d. Each run (its options, code, time, output's end), the fake systemd's
+ * calls, the unit's state and the pretend server (its pid, the lock file, /proc/locks' lines of the lock's inode).
+ */
+function dump(w: World): string {
+  const lock = join(w.serverHome, "data", "piayn.lock");
+  let ino = "";
+  try { ino = String(statSync(lock).ino); } catch {}
+  const read = (f: string) => { try { return readFileSync(f, "utf8").trim(); } catch (e: any) { return `<${e?.code ?? "unreadable"}>`; } };
+  const end = (s: string) => (s.length > 1500 ? `…${s.slice(-1500)}` : s);
+  return [
+    `---- service test state (${w.dir})`,
+    ...w.runs.map((r) => `run ${r.args.join(" ")}: code ${r.code}, ${r.ms} ms\n  out: ${end(r.out)}\n  err: ${end(r.err)}`),
+    `systemctl calls: ${JSON.stringify(w.sd.verbs())}`,
+    `trapped: ${JSON.stringify(w.sd.trapped())}`,
+    `unit: ${JSON.stringify(w.sd.unit("piayn.service"))}, mainpid ${read(join(w.dir, "systemd", "units", "piayn.service.mainpid"))}`,
+    `lock ${lock}: ${read(lock)} (inode ${ino || "none"}); /proc/locks: ${ino ? JSON.stringify(read("/proc/locks").split("\n").filter((l) => l.endsWith(`:${ino} 0 EOF`))) : "-"}`,
+  ].join("\n");
+}
+/** The world of the test running now, while it runs: dumped when the test ends without clearing it (it failed). */
+let watched: World | undefined;
+afterEach(() => { if (watched) console.error(dump(watched)); watched = undefined; });
 /** The unit `service print` shows, put where install writes it (without running install: an uninstall test's). */
 function place(w: World) {
   mkdirSync(join(w.unit, ".."), { recursive: true });
@@ -201,7 +228,7 @@ describe("piayn service", () => {
   }, 30_000);
 
   test("install, to the end (Stage 6.7b, D362): writes it (644), daemon-reload, enable --now, waits for the address; the same again starts nothing; other options replace piayn's unit (the changed lines shown) and restart it", async () => {
-    const w = world();
+    const w = (watched = world());
     const args = live(w);
     const first = await run(w, ["service", "install", ...args], { USER: "piayn-test-nolinger" });
     expect([first.code, first.err]).toEqual([0, ""]);
@@ -247,6 +274,7 @@ describe("piayn service", () => {
     expect(masked.code).toBe(0);
     expect([readFileSync(w.unit, "utf8"), statSync(w.unit).mode & 0o777]).toEqual([text, 0o644]);
     expect(w.sd.trapped()).toEqual([]);
+    watched = undefined;
   }, 60_000);
 
   test("install: a file piayn did not write, or a link there (systemctl link), is replaced only with --force; what a link pointed to is left as it was", async () => {
@@ -343,7 +371,7 @@ describe("piayn service", () => {
   }, 30_000);
 
   test("uninstall, to the end (Stage 6.7c, D362): disable --now, the file removed, daemon-reload; reset-failed for a unit that had failed; nothing to remove is fine", async () => {
-    const w = world();
+    const w = (watched = world());
     expect((await run(w, ["service", "install", ...live(w)])).code).toBe(0);
     const before = w.sd.verbs().length;
     const gone = await run(w, ["service", "uninstall"]);
@@ -361,6 +389,7 @@ describe("piayn service", () => {
     expect((await run(w, ["service", "uninstall"])).code).toBe(0);
     expect(w.sd.verbs().slice(n)).toEqual(["show piayn.service -p LoadState", "disable --now piayn.service", "daemon-reload", "show piayn.service -p ActiveState", "reset-failed piayn.service"]);
     expect(w.sd.trapped()).toEqual([]);
+    watched = undefined;
   }, 60_000);
 
   test("uninstall: a file piayn did not write, or a link, only with --force (what a link pointed to stays); a folder never; one systemd does not know is only removed; a disable that fails removes nothing", async () => {

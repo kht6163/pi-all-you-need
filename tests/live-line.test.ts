@@ -9,6 +9,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { cssSource, hookFns, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -72,12 +73,16 @@ describe("runStartedAt: the run task's start", () => {
       const value = async () => { const v = await viewState(c, ctx); const x = v.value; v.dispose?.(); return x; };
       expect(await A.runStartedAt(agent, await value())).toBeUndefined();
       const before = Date.now();
-      await A.sendMessage(c, "STUB_LONG:400", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      // (Stage 9.1d) an answer held until its gate opens, not STUB_LONG:400 (in process: 400 words at 400 a second, 1 s —
+      // a first look later than that under load saw the run already over; 1.5 s late fails it every time)
+      const held = gate(tmp, "live-run");
+      await A.sendMessage(c, held.hold, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       let at: number | undefined;
-      for (let i = 0; i < 100 && at === undefined; i++) { at = await A.runStartedAt(agent, await value()); if (at === undefined) await Bun.sleep(20); }
+      for (let i = 0; i < 500 && at === undefined; i++) { at = await A.runStartedAt(agent, await value()); if (at === undefined) await Bun.sleep(20); }
       expect(typeof at).toBe("number");
       expect(at!).toBeGreaterThanOrEqual(before - 5);
       expect(at!).toBeLessThanOrEqual(Date.now());
+      held.open();
       await c.waitForIdle(ctx);
       expect(await A.runStartedAt(agent, await value())).toBeUndefined();
     } finally { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); }

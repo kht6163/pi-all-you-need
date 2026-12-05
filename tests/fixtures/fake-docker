@@ -20,7 +20,7 @@
 //   ("Cannot connect to the Docker daemon …", exit 1); <dir>/fake-docker.denied: as one whose account may not reach it.
 // - `--version`: Docker version 0.0.0-fake.
 // <dir>/fake-docker.log: one JSON line per call: {argv, cwd, env: the environment's NAMES (never values)}.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -32,7 +32,14 @@ const die = (msg: string) => { console.error(msg); process.exit(1); };
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const state = here ? join(here, "fake-docker", "containers") : "";
 type Box = { name: string; id: string; labels: Record<string, string>; image: string; args: string[] };
-const boxes = (): Box[] => { try { return readdirSync(state).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(state, f), "utf8"))); } catch { return []; } };
+// (Stage 9.1d) one record at a time: a record another call removes (a run's --rm, an rm) between the listing and its read
+// is gone, the others are still listed — as a daemon lists them (it used to answer none: a sweep's ps then missed a
+// leftover for good, mcp-ssh-docker "deleted while the host is connected")
+const boxes = (): Box[] => {
+  let files: string[] = [];
+  try { files = readdirSync(state).filter((f) => f.endsWith(".json")); } catch { return []; }
+  return files.flatMap((f) => { try { return [JSON.parse(readFileSync(join(state, f), "utf8"))]; } catch { return []; } });
+};
 const find = (x: string) => boxes().find((b) => b.name === x || b.id === x);
 
 if (argv[0] === "--version") { console.log("Docker version 0.0.0-fake"); process.exit(0); }
@@ -75,7 +82,8 @@ if (argv[0] === "run") {
   }
   const args = argv.slice(i + 1);
   const box: Box = { name, id: sha(name).slice(0, 12), labels, image, args };
-  if (state && name) { mkdirSync(state, { recursive: true }); writeFileSync(join(state, `${name}.json`), JSON.stringify(box)); }
+  // (written whole: a temporary file renamed over it, never half a record to a concurrent read)
+  if (state && name) { mkdirSync(state, { recursive: true }); writeFileSync(join(state, `.${name}.tmp`), JSON.stringify(box)); renameSync(join(state, `.${name}.tmp`), join(state, `${name}.json`)); }
   const p = Bun.spawn([process.execPath, process.env.FAKE_MCP ?? join(import.meta.dir, "fake-mcp.ts"), ...args], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
   const code = await p.exited;
   if (rm && state && name) rmSync(join(state, `${name}.json`), { force: true });

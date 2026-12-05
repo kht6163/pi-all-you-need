@@ -7,7 +7,7 @@
 // latest source checks (tests/ui-log-visibility.test.ts, history.test.ts, hooks.test.ts). Chrome: tests/e2e.d/
 // log-visibility.ts, page-scroll.ts, group-fold.ts, activity-fold.ts, render.ts, device-cache.ts.
 // Run: bun test tests/web-transcript.test.tsx
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { createElement } from "react";
 import { webEnv } from "./helpers/web.ts";
 
@@ -132,33 +132,39 @@ describe("the log's rows (Transcript.tsx)", () => {
     log.remove();
   });
 
+  // (Stage 9.1d) at a set clock, not the wall's: it took the timers over 60 s for the day's, and one run at 23:59:57 (the
+  // test's local time) had the day's timer at 4 s and failed; now the timer is told apart by its time, at noon and then
+  // 3 s before midnight
   test("(Stage 8.6k, was app.js syncDayTimer) just after the next local midnight the log draws again while it shows a state; none without one", () => {
-    W.stores();
-    const col = document.createElement("div");
     const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
-    const long = new Map<number, [() => void, number]>();
-    let id = 1e6;
-    (globalThis as any).setTimeout = (f: () => void, ms: number, ...a: unknown[]) => (ms > 60_000 ? (long.set(++id, [f, ms]), id) : realSet(f, ms, ...a));
-    (globalThis as any).clearTimeout = (t: number) => (long.delete(t) ? undefined : realClear(t));
+    const day = new Map<number, [() => void, number]>();
+    let id = 1e6, want = 0;
+    (globalThis as any).setTimeout = (f: () => void, ms: number, ...a: unknown[]) => (Math.abs(ms - want) < 1_500 ? (day.set(++id, [f, ms]), id) : realSet(f, ms, ...a));
+    (globalThis as any).clearTimeout = (t: number) => (day.delete(t) ? undefined : realClear(t));
     try {
-      const S = stores().session;
-      const v = render(createElement(T.TranscriptHost, { col }), { container: document.createElement("div") });
-      act(() => { S.setState({ sid: "1" }); });
-      expect(long.size).toBe(0); // (no state shown yet)
-      act(() => { drawNow(() => S.setState({ drawn: { items: [{ type: "tx-probe" }] } })); });
-      const next = new Date();
-      next.setHours(24, 0, 1, 0);
-      const [[f, ms]] = [...long.values()] as [[() => void, number]];
-      expect([long.size, Math.abs(ms - (next.getTime() - Date.now())) < 5_000]).toEqual([1, true]);
-      const rev = transcriptStore.getState().rev;
-      act(() => { f(); });
-      expect(transcriptStore.getState().rev).toBe(rev + 1);
-      act(() => { S.setState({ sid: null, drawn: null }); });
-      expect(long.size).toBe(0);
-      v.unmount();
+      for (const [h, m, s] of [[12, 0, 0], [23, 59, 57]] as const) {
+        W.stores();
+        const now = new Date(2026, 0, 15, h, m, s);
+        setSystemTime(now);
+        want = new Date(2026, 0, 16, 0, 0, 1).getTime() - now.getTime(); // (12 h and 1 s; 4 s)
+        const S = stores().session;
+        const v = render(createElement(T.TranscriptHost, { col: document.createElement("div") }), { container: document.createElement("div") });
+        act(() => { S.setState({ sid: "1" }); });
+        expect(day.size).toBe(0); // (no state shown yet)
+        act(() => { drawNow(() => S.setState({ drawn: { items: [{ type: "tx-probe" }] } })); });
+        const [[f, ms]] = [...day.values()] as [[() => void, number]];
+        expect([h, day.size, Math.abs(ms - want) < 100]).toEqual([h, 1, true]);
+        const rev = transcriptStore.getState().rev;
+        act(() => { f(); });
+        expect(transcriptStore.getState().rev).toBe(rev + 1);
+        act(() => { S.setState({ sid: null, drawn: null }); });
+        expect(day.size).toBe(0);
+        v.unmount();
+      }
     } finally {
       globalThis.setTimeout = realSet;
       globalThis.clearTimeout = realClear;
+      setSystemTime();
     }
   });
 });

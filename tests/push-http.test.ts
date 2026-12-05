@@ -171,7 +171,10 @@ describe.skipIf(!HTTP_BACKEND)("push over HTTP (fake gh, loopback git-http-backe
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(both.find((r) => r.status === 409)!.j.code).toBe("push_running");
     expect(remoteHead("feat")).toBe(sha);
-    expect(s.log().split("\n").filter((l) => l.includes(`session ${id}: pushed ${sha.slice(0, 7)}`)).length).toBe(1);
+    // (Stage 9.1d: the line is written before the answer but read from the server's stdout in this process's own loop —
+    // waited for, then counted: it read 0 once under load)
+    const line = `session ${id}: pushed ${sha.slice(0, 7)}`;
+    expect((await waitLog(s, line)).split("\n").filter((l) => l.includes(line)).length).toBe(1);
     // the switch off: the delete-only cleanup of a shown preview's mirror refs still runs (log-pending 3.5e: AGENTS §3)
     commit("e.txt", "five\n");
     const p2 = (await act(id, { action: "preview" })).j.preview;

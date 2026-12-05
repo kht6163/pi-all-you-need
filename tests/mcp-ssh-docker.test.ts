@@ -223,7 +223,11 @@ describe("a docker MCP server of an SSH host", () => {
     box(left, { "piayn.mcp": homeId, "piayn.mcp.scope": scope });
     expect([has(name), has(left)]).toEqual([true, true]);
     expect((await c.del(`/api/mcp/${id}`)).status).toBe(200);
-    await poll("its containers gone", () => !has(name) && !has(left), { ms: 20_000 });
+    // (Stage 9.1d: a timeout shows the docker calls since, the server's mcp lines and which of the two is left)
+    await poll("its containers gone", () => !has(name) && !has(left), {
+      ms: 20_000,
+      last: () => ({ calls: calls().slice(-10).map((x) => x.argv.slice(0, 2).join(" ")), log: srv.log().split("\n").filter((l) => l.includes("mcp")).slice(-6).map((l) => l.slice(0, 160)), name: has(name), left: has(left) }),
+    });
     expect([has(containerName(OTHER, id, "e".repeat(32))), has(containerName(homeId, id, "d".repeat(32))), has("my-app")]).toEqual([true, true, true]);
     // (no docker server is left on the host: the next connection sweeps nothing) — once the sweep's last calls are in
     let last = -1;
