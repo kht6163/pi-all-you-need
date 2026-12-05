@@ -1813,6 +1813,8 @@
     "mcp.unattendedHome": "piayn のファイルに届くサーバーは無人ターンで使いません。",
     "mcp.mask": "結果の秘密らしい文字列を隠す",
     "mcp.instructions": "サーバーの説明をプロンプトに",
+    "mcp.protocol": "MCP プロトコル",
+    "mcp.protocolAuto": "自動",
     "mcp.instructionsHint": "サーバーが示す使い方をエージェントのシステムプロンプトに入れます。",
     "mcp.saved": "{name}: 保存しました。",
     "mcp.sharedNote": "グローバルな stdio サーバーは 1 つのプロセスを全プロジェクトで共有します。プロジェクトごとにオフにしても状態は分かれません。",

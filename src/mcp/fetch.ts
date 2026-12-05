@@ -287,7 +287,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     // 2. method and body
     const method = (init.method ?? "GET").toUpperCase();
     if (method !== "GET" && method !== "POST" && method !== "DELETE") throw refuse("mcp_protocol", `piayn does not send ${method.slice(0, 16)} to MCP servers`);
-    let body: string | undefined, isCall = false, isInit = false;
+    let body: string | undefined, isCall = false, isInit = false, isListen = false;
     let ids: (string | number)[] = [];
     if (init.body !== undefined && init.body !== null) {
       if (typeof init.body !== "string") throw refuse("mcp_protocol", "a request body that is not JSON text");
@@ -298,6 +298,9 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
         const msgs: any[] = Array.isArray(j) ? j : [j];
         isCall = msgs.some((m) => m?.method === "tools/call");
         isInit = msgs.some((m) => m?.method === "initialize");
+        // (Stage 9.6f, D453) a 2026-07-28 subscriptions/listen: its answer is the long-lived stream of change notifications
+        // (the standalone GET's job before): the GET's caps, not a request's
+        isListen = msgs.length === 1 && msgs[0]?.method === "subscriptions/listen";
         ids = msgs.filter((m) => typeof m?.method === "string" && (typeof m.id === "string" || typeof m.id === "number")).map((m) => m.id);
       } catch {}
     }
@@ -311,7 +314,8 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     const standalone = !chain;
     const now = Date.now();
     const full = recent.full(now);
-    if ((!standalone && active >= L.concurrent) || full) throw refuse("mcp_busy", "too many requests to this MCP server at once or this minute");
+    const counted = !standalone && !isListen;
+    if ((counted && active >= L.concurrent) || full) throw refuse("mcp_busy", "too many requests to this MCP server at once or this minute");
     // 4. the target: the test-only limit, the scheme, the address class of every resolved address, the refused targets
     //    (this box's own addresses, which are loopback, read again at most every 2 s: an interface that came up later)
     refreshOwn();
@@ -354,11 +358,11 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     const release = () => {
       if (released) return;
       released = true;
-      if (!standalone) active--;
+      if (counted) active--;
       for (const t of timers) clearTimeout(t);
       for (const u of unsubs) u();
     };
-    if (!standalone) active++;
+    if (counted) active++;
     recent.add(Date.now()); // counted once it is sent (a request refused above never reached the server)
     signal.addEventListener("abort", release, { once: true });
     // 6. deadlines: the response headers within 30 s; a tools/call only the backstop over the whole call (the protocol
@@ -442,7 +446,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       if (kind === "sse") { try { o.onStreamError?.(chain ? chain.ids : [], err); } catch {} }
       ctl.abort(err);
     };
-    const limited = res.body.pipeThrough(limiter({ kind, chain, L, fail, done: release, timers, onId: (id) => remember(id, chain) }));
+    const limited = res.body.pipeThrough(limiter({ kind, chain, long: isListen, L, fail, done: release, timers, onId: (id) => remember(id, chain) }));
     return new Response(limited, { status: st, statusText: res.statusText, headers: copyHeaders(res.headers) });
   }) as McpFetch;
   mcpFetch.inFlight = () => active;
@@ -484,9 +488,11 @@ async function readCapped(body: ReadableStream<Uint8Array>, max: number): Promis
  * minute. A breach errors the stream with piayn's code and aborts the connection. An SSE event's id (an `id:` line of
  * an event with data, as the SDK records it) goes to onId.
  */
-function limiter(o: { kind: "json" | "sse"; chain?: Chain; L: HttpLimits; fail: (e: McpRefused) => void; done: () => void; timers: ReturnType<typeof setTimeout>[]; onId: (id: string) => void }): TransformStream<Uint8Array, Uint8Array> {
+function limiter(o: { kind: "json" | "sse"; chain?: Chain; long?: boolean; L: HttpLimits; fail: (e: McpRefused) => void; done: () => void; timers: ReturnType<typeof setTimeout>[]; onId: (id: string) => void }): TransformStream<Uint8Array, Uint8Array> {
   const { L, chain } = o;
-  const standalone = !chain;
+  // the standalone GET stream, and (Stage 9.6f) a listen POST's: no idle limit, bytes and events a minute (a breach of a
+  // listen's answers its request)
+  const standalone = !chain || !!o.long;
   let total = 0, event = 0, prev = -1, blank = 0;
   // the line being read: its first bytes (an `id:` / `data` field is told by them), the event's id and whether it had data
   const line: number[] = [];
@@ -547,7 +553,7 @@ function limiter(o: { kind: "json" | "sse"; chain?: Chain; L: HttpLimits; fail: 
         const now = Date.now();
         if (now - windowAt >= 60_000) { windowAt = now; windowBytes = 0; windowEvents = 0; }
         windowBytes += chunk.length;
-      } else chain.bytes += chunk.length;
+      } else chain!.bytes += chunk.length;
       // events end at a blank line (LF LF, CR LF CR LF, CR CR)
       for (let i = 0; i < chunk.length; i++) {
         const b = chunk[i]!;
@@ -560,7 +566,7 @@ function limiter(o: { kind: "json" | "sse"; chain?: Chain; L: HttpLimits; fail: 
             endEvent();
             // (Stage 3.7m) a POST stream's events (and its resumptions'): those that held anything (a run of blank
             // lines is no event)
-            if (!standalone && event > 0 && ++chain.events > L.postStreamEvents) return breach("mcp_stream_flood", "the MCP server's event stream sent too many events");
+            if (!standalone && event > 0 && ++chain!.events > L.postStreamEvents) return breach("mcp_stream_flood", "the MCP server's event stream sent too many events");
             event = 0;
             if (standalone) windowEvents++;
           }
@@ -572,7 +578,7 @@ function limiter(o: { kind: "json" | "sse"; chain?: Chain; L: HttpLimits; fail: 
         prev = b;
         if (event > L.messageBytes) return breach("mcp_event_too_large", `an event over ${Math.round(L.messageBytes / MiB)} MiB`);
       }
-      if (!standalone && chain.bytes > L.postStreamBytes) return breach("mcp_too_large", "an event stream over its total size");
+      if (!standalone && chain!.bytes > L.postStreamBytes) return breach("mcp_too_large", "an event stream over its total size");
       if (standalone && (windowBytes > L.getStreamBytesPerMin || windowEvents > L.getEventsPerMin)) return breach("mcp_stream_flood", "the MCP server's event stream sent too much");
       c.enqueue(chunk);
     },

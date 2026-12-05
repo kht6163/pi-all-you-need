@@ -1836,6 +1836,8 @@
     "mcp.unattendedHome": "piayn 파일에 닿는 서버는 무인 턴에서 쓰지 않아요.",
     "mcp.mask": "결과에서 비밀 모양 가리기",
     "mcp.instructions": "서버 안내문을 프롬프트에",
+    "mcp.protocol": "MCP 프로토콜",
+    "mcp.protocolAuto": "자동",
     "mcp.instructionsHint": "서버가 주는 사용 안내를 에이전트의 시스템 프롬프트에 넣어요.",
     "mcp.saved": "{name}: 저장했어요.",
     "mcp.sharedNote": "전역 stdio 서버는 프로세스 하나를 모든 프로젝트가 공유해요. 프로젝트별로 꺼도 상태는 나뉘지 않아요.",

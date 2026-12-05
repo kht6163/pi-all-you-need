@@ -1814,6 +1814,8 @@
     "mcp.unattendedHome": "A server that reaches piayn's files is never used unattended.",
     "mcp.mask": "Mask secret-looking text in results",
     "mcp.instructions": "Server instructions in the prompt",
+    "mcp.protocol": "MCP protocol",
+    "mcp.protocolAuto": "Auto",
     "mcp.instructionsHint": "The usage notes the server gives go into the agent's system prompt.",
     "mcp.saved": "{name}: saved.",
     "mcp.sharedNote": "A global stdio server is one process every project shares; turning it off per project does not separate its state.",

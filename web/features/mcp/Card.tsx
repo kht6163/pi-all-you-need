@@ -16,6 +16,8 @@ import { mcpNeedsReapproval, MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPendi
 const enc = encodeURIComponent;
 const on = (v: boolean) => [[true, t("mcp.on")], [false, t("mcp.offWord")]] as [boolean, string][];
 const unattendedChoices = () => [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]] as [boolean, string][];
+/** (Stage 9.6f, D453) auto (initialize first) or the stateless revision only. */
+const protocolChoices = () => [["auto", t("mcp.protocolAuto")], ["2026-07-28", "2026-07-28"]] as [string, string][];
 
 /** The instance a card shows: this project's (or the shared one) in a project's view, else the first. */
 function instOf(s: any) {
@@ -173,7 +175,7 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
   // one's needs_install is its image's (Install), its docker program's change is pin_changed
   const trust = s.launch && (s.host ? (hostInstalls(s) ? ["pin_changed"] : ["pin_changed", "needs_install"]).includes(s.status.config) : s.launch.kind === "command" && s.status.config === "pin_changed");
   const reinstall = s.launch && ["npm", "pypi", "docker"].includes(s.launch.kind) && (!s.host || hostInstalls(s));
-  const save = (field: string, v: boolean) => A.change(`/api/mcp/${id}`, "POST", { rev: s.rev, [field]: v }, () => t("mcp.saved", { name: s.name }));
+  const save = (field: string, v: boolean | string) => A.change(`/api/mcp/${id}`, "POST", { rev: s.rev, [field]: v }, () => t("mcp.saved", { name: s.name }));
   return (
     <div className="smc-detail">
       <div className="smc-detail-grid">
@@ -208,6 +210,8 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
           <UiSeg uiKey={`mask:${s.id}`} label={t("mcp.mask")} choices={on(true)} value={!!s.maskPatterns} onPick={(v) => save("maskPatterns", v)} disabled={busy} />
           <span className="field-label">{t("mcp.instructions")}</span>
           <UiSeg uiKey={`instr:${s.id}`} label={t("mcp.instructions")} choices={on(true)} value={!!s.instructions} onPick={(v) => save("instructions", v)} disabled={busy} />
+          <span className="field-label">{t("mcp.protocol")}</span>
+          <UiSeg uiKey={`proto:${s.id}`} label={t("mcp.protocol")} choices={protocolChoices()} value={s.protocol === "2026-07-28" ? "2026-07-28" : "auto"} onPick={(v) => save("protocol", v)} disabled={busy} />
         </div>
       </div>
       {s.scope === "global" && s.transport === "stdio" ? <p className="field-hint">{t("mcp.sharedNote")}</p> : null}

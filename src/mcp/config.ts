@@ -25,7 +25,7 @@ import { maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask
 import { addressClass, refreshOwnAddresses } from "../addresses.ts";
 import {
   LAUNCH_KINDS, MCP_ERRORS, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
-  MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC, RESOLVED_KEYS,
+  MCP_MODERN, MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC, RESOLVED_KEYS,
   type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
   type McpRuntimeName, type McpRuntimeView, type McpSecretsDoc, type McpServer, type McpWarning, type ResolvedPaths,
 } from "./types.ts";
@@ -793,6 +793,11 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
   server.unattended = bool(x.unattended, "unattended", existing?.unattended ?? false);
   server.instructions = bool(x.instructions, "instructions", existing?.instructions ?? transport === "stdio");
   server.maskPatterns = bool(x.maskPatterns, "maskPatterns", existing?.maskPatterns ?? true);
+  // (Stage 9.6f, D453) the MCP revision: "2026-07-28" forces the stateless one, "auto" or null clears it (outside the hash)
+  const protocol = x.protocol === undefined ? existing?.protocol : x.protocol;
+  if (protocol !== undefined && protocol !== null && protocol !== "auto" && protocol !== MCP_MODERN) throw bad("protocol", `protocol is "auto" or "${MCP_MODERN}"`);
+  if (protocol === MCP_MODERN) server.protocol = MCP_MODERN;
+  if (existing && x.protocol !== undefined && (existing.protocol ?? "auto") !== (server.protocol ?? "auto")) changed.add("filters");
   if (server.unattended && server.stdio?.reachesHome) throw refuse("bad_mcp", "a server that reaches piayn's own files never runs unattended", { field: "unattended" });
   if (existing && (x.limits !== undefined || x.tools !== undefined || x.unattended !== undefined || x.instructions !== undefined || x.maskPatterns !== undefined)) changed.add("filters");
   if (Object.keys(patch.env).length || Object.keys(patch.headers).length || patch.bearer !== undefined) changed.add("secrets");

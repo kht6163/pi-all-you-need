@@ -181,6 +181,21 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect(h3.posts()).toEqual([]);
   });
 
+  test("Stage 9.6f (D453): the protocol switch shows auto for a server without the field and posts only `protocol`; a forced one shows 2026-07-28", async () => {
+    const h = setup((path) => (path === "/api/mcp" ? list([view({ ...ready })]) : { ok: true }));
+    pane();
+    S.get().open.add(ID);
+    await run(() => S.load());
+    expect([key(`proto:${ID}:auto`)!.getAttribute("aria-checked"), key(`proto:${ID}:2026-07-28`)!.getAttribute("aria-checked")]).toEqual(["true", "false"]);
+    await click(`proto:${ID}:2026-07-28`);
+    expect(h.posts().map((c) => c.body)).toEqual([{ rev: 3, protocol: "2026-07-28" }]);
+    act(() => S.mcpStore.setState(S.mcpInitial()));
+    setup((path) => (path === "/api/mcp" ? list([view({ ...ready, protocol: "2026-07-28" })]) : { ok: true }));
+    S.get().open.add(ID);
+    await run(() => S.load());
+    expect(key(`proto:${ID}:2026-07-28`)!.getAttribute("aria-checked")).toBe("true");
+  });
+
   test("revoke: the card says needs approval (not changed); a project's view: shadowed rows; accept reads every server, also from a project's view; on / off always shows", async () => {
     let approved = true;
     const glob = view({ enabled: true, status: { config: "ok" } });

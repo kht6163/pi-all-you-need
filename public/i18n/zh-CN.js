@@ -1814,6 +1814,8 @@
     "mcp.unattendedHome": "可触及 piayn 文件的服务器从不在无人值守时使用。",
     "mcp.mask": "遮蔽结果中类似机密的文本",
     "mcp.instructions": "将服务器说明加入提示词",
+    "mcp.protocol": "MCP 协议",
+    "mcp.protocolAuto": "自动",
     "mcp.instructionsHint": "将服务器提供的使用说明放入智能体的系统提示词。",
     "mcp.saved": "{name}:已保存。",
     "mcp.sharedNote": "全局 stdio 服务器是所有项目共享的一个进程;按项目关闭不会隔离其状态。",

@@ -11,7 +11,7 @@
  *        host's when it is a remote project, and that project's, each with `effective`; a host's view: the global
  *        servers and the host's; `hosts` while the ssh switch is on).
  * - POST /api/mcp {name, scope, projectId?, hostId?, transport, stdio? | http?, limits?, tools?, unattended?, instructions?,
- *        maskPatterns?} -> 201 {ok, server, rev}: disabled, unapproved; stdio.resolved computed here. stdio.launch is a
+ *        maskPatterns?, protocol? ("auto" | "2026-07-28", Stage 9.6f)} -> 201 {ok, server, rev}: disabled, unapproved; stdio.resolved computed here. stdio.launch is a
  *        LaunchSpec, or stdio.line one command line (parsed as import does). (wave 7.6, D392) scope "host" with hostId, or
  *        "project" of a remote project: the server runs on that SSH host (`remote`, filled here).
  * - POST /api/mcp/<id> {...fields, rev?} -> {ok, server, rev}: an edit (409 mcp_changed for another rev, 400
@@ -52,7 +52,7 @@ import { newNonce } from "../mcp/procs.ts";
 import { writeFileAtomic } from "../home.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
-import { MCP_ERRORS, MCP_ID, MCP_LIMITS, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
+import { MCP_ERRORS, MCP_ID, MCP_LIMITS, MCP_MODERN, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
 import type { SshFeature } from "./ssh.ts";
 import { sshHttpDeps, type SshHttpFeature } from "../mcp/ssh-http-deps.ts";
 import type { LookupFn } from "../addresses.ts";
@@ -466,7 +466,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       instances: manager.instancesOf(s.id),
       // the stored filters as they are (a prefix `x*`, a tool not listed now): the UI's toggles edit these (Stage 3.7k)
       tools: { ...manager.toolsView(s.id), disabled: [...s.tools.disabled], readOnly: [...s.tools.readOnly] },
-      unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, limits: { ...s.limits }, rev: s.rev,
+      unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, protocol: s.protocol === MCP_MODERN ? MCP_MODERN : "auto", limits: { ...s.limits }, rev: s.rev,
     };
     if (pid) {
       if (!enabled()) v.effective = "switch-off";

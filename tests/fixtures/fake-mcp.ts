@@ -20,11 +20,16 @@
 //   --marker FILE                 writes {pid, ppid, pgid, cwd, envNames} at start: environment NAMES only, never values
 //   --list-changed                advertises tools.listChanged; change_tools then sends notifications/tools/list_changed
 //   --tools FILE                  a JSON array of tool definitions appended to the built-in ones (see FakeTool)
+//   --era legacy|modern|dual      (Stage 9.6f) which MCP revisions it speaks (default legacy): modern is 2026-07-28 only
+//                                 (initialize answers -32022 naming the versions, every request must carry the
+//                                 per-request _meta; server/discover, subscriptions/listen), dual speaks both
+//   --exit-on-initialize          (Stage 9.6f) exits 1 right after answering initialize with an error (an rmcp server)
+//   --methods FILE                (Stage 9.6f) appends every request's method to FILE, one per line
 // Tools: echo{text} -> text; env_has{name} -> "yes" / "no" (never the value); sleep{ms} (answers "slept"; a
 // notifications/cancelled for it drops the answer); big{bytes} -> that many "x"; fail -> isError; stderr{text} -> writes
 // the text to stderr; image -> a 1x1 PNG; change_tools -> echo's description changes and a tool "added" appears.
 // Without --ignore-sigterm the end of stdin ends it (exit 0).
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 /**
  * A tool from --tools FILE (or linkedFake / fakeMcpHttp): its definition, and optionally the canned CallToolResult a
@@ -57,7 +62,21 @@ export type FakeOptions = {
   notify?: (msg: Record<string, unknown>) => void;
   /** The environment env_has reads (default: process.env). */
   env?: Record<string, string | undefined>;
+  /**
+   * (Stage 9.6f) The MCP revisions it speaks: "legacy" (initialize only, the default), "modern" (2026-07-28 only:
+   * initialize answers -32022, each request needs the per-request _meta) or "dual" (both; the _meta picks).
+   */
+  era?: FakeEra;
 };
+export type FakeEra = "legacy" | "modern" | "dual";
+/** (Stage 9.6f) The stateless revision and its per-request _meta keys. */
+export const MODERN = "2026-07-28";
+const PV_KEY = "io.modelcontextprotocol/protocolVersion", SUB_KEY = "io.modelcontextprotocol/subscriptionId";
+/**
+ * (Stage 9.6f) Where a subscriptions/listen's notifications go (its own stream: a stdio line, an HTTP POST's event
+ * stream): `send` one message, `end` the stream (after a graceful result, or a cancel).
+ */
+export type FakeSink = { send(msg: Record<string, unknown>): void; end?(): void };
 
 /** A 1x1 PNG (89 50 4E 47 ...). */
 export const FAKE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -74,7 +93,9 @@ const builtins = (changed: boolean): FakeTool[] => [
   { name: "change_tools", description: "Changes the tool list", inputSchema: obj(), annotations: { destructiveHint: true } },
   ...(changed ? [{ name: "added", description: "A tool change_tools added", inputSchema: obj() }] : []),
 ];
-const BUILTIN = new Set([...builtins(true).map((t) => t.name)]);
+/** (Stage 9.6f) A server of the stateless revision also ends its listen streams gracefully on request. */
+const modernTools = (): FakeTool[] => [{ name: "end_listens", description: "Ends every subscriptions/listen stream gracefully", inputSchema: obj() }];
+const BUILTIN = new Set([...builtins(true), ...modernTools()].map((t) => t.name));
 
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 const err = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
@@ -86,7 +107,19 @@ const err = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", i
 export function fakeMcpServer(o: FakeOptions = {}) {
   let changed = false;
   const cancels = new Map<unknown, () => void>();
-  const list = () => [...builtins(changed), ...(o.tools ?? [])].map(({ result: _r, ...def }) => ({ inputSchema: obj(), ...def }));
+  const era = o.era ?? "legacy";
+  /** Every request's method, in order (the tests check what a client sent). */
+  const seen: string[] = [];
+  /** (Stage 9.6f) Open subscriptions/listen streams by request id: their filter and sink. */
+  const listens = new Map<unknown, { tools: boolean; sink: FakeSink }>();
+  const endListen = (id: unknown, graceful: boolean) => {
+    const l = listens.get(id);
+    if (!l) return;
+    listens.delete(id);
+    if (graceful) l.sink.send({ jsonrpc: "2.0", id, result: { resultType: "complete", _meta: { [SUB_KEY]: id } } });
+    l.sink.end?.();
+  };
+  const list = () => [...builtins(changed), ...(o.era && o.era !== "legacy" ? modernTools() : []), ...(o.tools ?? [])].map(({ result: _r, ...def }) => ({ inputSchema: obj(), ...def }));
   const call = async (id: unknown, name: string, args: any): Promise<Record<string, unknown> | undefined> => {
     const own = (o.tools ?? []).find((t) => t.name === name);
     if (own?.result) return own.result;
@@ -109,16 +142,55 @@ export function fakeMcpServer(o: FakeOptions = {}) {
       case "change_tools":
         changed = true;
         if (o.listChanged) o.notify?.({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+        // (Stage 9.6f) on the stateless revision only the listen streams that asked for it hear the change
+        for (const [lid, l] of listens) if (l.tools) l.sink.send({ jsonrpc: "2.0", method: "notifications/tools/list_changed", params: { _meta: { [SUB_KEY]: lid } } });
         return text("changed");
+      case "end_listens":
+        for (const lid of [...listens.keys()]) endListen(lid, true);
+        return text("ended");
       default: return text("added");
     }
   };
-  async function handle(msg: any): Promise<Record<string, unknown> | undefined> {
+  /** (Stage 9.6f) A result to a request of the stateless revision says it is complete (`resultType`, required there). */
+  async function handle(msg: any, sink?: FakeSink): Promise<Record<string, unknown> | undefined> {
+    const r: any = await answer(msg, sink);
+    const res = r?.result;
+    if (!res || typeof res !== "object" || Array.isArray(res) || msg?.params?._meta?.[PV_KEY] !== MODERN || "resultType" in res) return r;
+    // (a list there is cacheable: SEP-2549's ttlMs and cacheScope are required; 0 = never served from a cache)
+    const cacheable = msg.method === "tools/list" || msg.method === "server/discover" ? { ttlMs: 0, cacheScope: "public" } : {};
+    return { ...r, result: { ...res, resultType: "complete", ...cacheable } };
+  }
+  async function answer(msg: any, sink?: FakeSink): Promise<Record<string, unknown> | undefined> {
     if (msg?.id === undefined) {
-      if (msg?.method === "notifications/cancelled") cancels.get(msg.params?.requestId)?.();
+      if (msg?.method === "notifications/cancelled") { cancels.get(msg.params?.requestId)?.(); endListen(msg.params?.requestId, false); }
       return undefined;
     }
     const { id, method, params } = msg;
+    seen.push(String(method));
+    // (Stage 9.6f) the stateless revision: the request names its version in _meta (a modern server needs it on every
+    // request; a dual one serves such a request statelessly)
+    const pv = params?._meta?.[PV_KEY];
+    if (method === "initialize" && era === "modern") {
+      return { jsonrpc: "2.0", id, error: { code: -32022, message: `fake-mcp speaks ${MODERN} only`, data: { supported: [MODERN], requested: params?.protocolVersion ?? null } } };
+    }
+    if (era !== "legacy" && method !== "initialize" && (era === "modern" || pv !== undefined) && pv !== MODERN) {
+      return { jsonrpc: "2.0", id, error: { code: -32022, message: "Unsupported protocol version", data: { supported: [MODERN], requested: pv ?? null } } };
+    }
+    if (era !== "legacy" && method === "server/discover") {
+      return { jsonrpc: "2.0", id, result: {
+        supportedVersions: [MODERN],
+        capabilities: { tools: { listChanged: !!o.listChanged } },
+        ...(o.instructions !== undefined ? { instructions: o.instructions } : {}),
+        _meta: { "io.modelcontextprotocol/serverInfo": { name: o.name ?? "fake-mcp", version: o.version ?? "0.0.0" } },
+      } };
+    }
+    if (era !== "legacy" && method === "subscriptions/listen" && sink) {
+      const f = params?.notifications ?? {};
+      const tools = !!f.toolsListChanged && !!o.listChanged;
+      listens.set(id, { tools, sink });
+      sink.send({ jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: { notifications: tools ? { toolsListChanged: true } : {}, _meta: { [SUB_KEY]: id } } });
+      return undefined; // the stream stays open: the result only ends it (end_listens)
+    }
     if (method === "initialize") {
       if (o.slowInitMs) await Bun.sleep(o.slowInitMs);
       if (o.failInit) return err(id, -32603, "fake-mcp: initialize refused");
@@ -138,11 +210,11 @@ export function fakeMcpServer(o: FakeOptions = {}) {
     }
     return err(id, -32601, `method not found: ${String(method)}`);
   }
-  return { handle, tools: list };
+  return { handle, tools: list, seen, listens: () => listens.size };
 }
 
-const VALUED = new Set(["--name", "--version", "--instructions", "--stderr", "--stderr-flood", "--stdout-junk", "--line-bytes", "--crash-after", "--slow-init", "--grandchild", "--marker", "--tools"]);
-const BOOLEAN = new Set(["--fail-init", "--exit-before-init", "--ignore-sigterm", "--list-changed"]);
+const VALUED = new Set(["--name", "--version", "--instructions", "--stderr", "--stderr-flood", "--stdout-junk", "--line-bytes", "--crash-after", "--slow-init", "--grandchild", "--marker", "--tools", "--era", "--methods"]);
+const BOOLEAN = new Set(["--fail-init", "--exit-before-init", "--ignore-sigterm", "--list-changed", "--exit-on-initialize"]);
 
 /** Parses the argv flags (an unknown flag or a missing value throws). */
 export function parseFakeFlags(argv: string[]): Record<string, string | true> {
@@ -187,7 +259,10 @@ async function main(argv: string[]) {
     name: f["--name"] as string | undefined, version: f["--version"] as string | undefined,
     instructions: f["--instructions"] as string | undefined, listChanged: !!f["--list-changed"], failInit: !!f["--fail-init"],
     slowInitMs: num("--slow-init"), tools, notify: (m) => void write(JSON.stringify(m)),
+    era: (f["--era"] as FakeEra | undefined) ?? "legacy",
   });
+  const methodsFile = typeof f["--methods"] === "string" ? f["--methods"] : undefined;
+  const sink: FakeSink = { send: (m) => void write(JSON.stringify(m)) };
   const crashAfter = f["--crash-after"] === undefined ? Infinity : num("--crash-after");
   let initialized = false, answered = 0;
   const pending = new Set<Promise<void>>();
@@ -196,11 +271,13 @@ async function main(argv: string[]) {
     let msg: any;
     try { msg = JSON.parse(line); } catch { process.stderr.write("fake-mcp: a line that is not JSON\n"); return; }
     if (msg?.id !== undefined && msg.method !== undefined) {
+      if (methodsFile) appendFileSync(methodsFile, `${msg.method}\n`);
       if (msg.method === "initialize") initialized = true;
       else if (initialized && answered++ >= crashAfter) { await out; process.exit(1); }
     }
-    const r = await server.handle(msg);
+    const r = await server.handle(msg, sink);
     if (r) write(JSON.stringify(r));
+    if (r && "error" in r && msg?.method === "initialize" && f["--exit-on-initialize"]) { await out; process.exit(1); }
   };
   const dec = new TextDecoder();
   let buf = "";

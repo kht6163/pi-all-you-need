@@ -127,12 +127,20 @@ export type McpServer = {
   instructions: boolean;
   /** Pattern masking of results (default true, §5.5). */
   maskPatterns: boolean;
+  /**
+   * (Stage 9.6f, D453) "2026-07-28": speak only the stateless MCP revision with this server (no initialize). Absent: auto
+   * (initialize first; a server that refuses it is spoken to with 2026-07-28). Outside the hash (the same launch).
+   */
+  protocol?: typeof MCP_MODERN;
   /** The confirm-dialog approval (both auth modes; written only by the approve route; outside the hash; cleared by ack). */
   approval?: { hash: string; at: number };
   createdAt: number;
   updatedAt: number;
   rev: number;
 };
+
+/** (Stage 9.6f, D453) The stateless MCP revision (no initialize, per-request _meta, server/discover, subscriptions/listen). */
+export const MCP_MODERN = "2026-07-28" as const;
 
 export type McpProjectPrefs = { disabledGlobals: string[] };
 export type McpRuntimes = { node?: string; uv?: string; docker?: string };
@@ -347,6 +355,8 @@ export type McpView = {
   unattended: boolean;
   instructions: boolean;
   maskPatterns: boolean;
+  /** (Stage 9.6f, D453) "auto" or "2026-07-28" (the stateless revision only). */
+  protocol: "auto" | typeof MCP_MODERN;
   limits: McpLimitValues;
   rev: number;
 };

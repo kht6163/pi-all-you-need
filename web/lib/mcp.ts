@@ -111,6 +111,7 @@ function serverOf(s: any) {
     instances: Array.isArray(s.instances) ? s.instances.map(instanceOf).filter(Boolean) : [],
     tools: { list: Array.isArray(tools.list) ? tools.list.map(toolOf).filter(Boolean) : [], at: numOrNull(tools.at), disabled: strs(tools.disabled), readOnly: strs(tools.readOnly) },
     unattended: bool(s.unattended), instructions: bool(s.instructions), maskPatterns: s.maskPatterns !== false,
+    protocol: s.protocol === "2026-07-28" ? "2026-07-28" : "auto",
     limits: Object.fromEntries(LIMIT_KEYS.map((k) => [k, num(lim[k])])), rev: num(s.rev),
   };
 }

@@ -5,7 +5,7 @@
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { join } from "node:path";
 import type { LaunchSpec } from "../../src/mcp/types.ts";
-import { type FakeOptions, type FakeTool, fakeMcpServer } from "../fixtures/fake-mcp.ts";
+import { type FakeOptions, type FakeTool, fakeMcpServer, MODERN } from "../fixtures/fake-mcp.ts";
 import { ROOT } from "./env.ts";
 import { client } from "./http.ts";
 import { poll } from "./poll.ts";
@@ -46,7 +46,7 @@ export type FakeHttpOptions = {
   gzip?: boolean;
   /** (Stage 3.7m) sse mode: every answer's stream but initialize's starts with this many comment events (": n"). */
   sseEvents?: number;
-} & Pick<FakeOptions, "name" | "version" | "instructions" | "listChanged" | "tools">;
+} & Pick<FakeOptions, "name" | "version" | "instructions" | "listChanged" | "tools" | "era">;
 
 export type FakeHttpRequest = { method: string; path: string; headers: Record<string, string>; body: string; rpc: string[] };
 
@@ -68,6 +68,8 @@ export function fakeMcpHttp(o: FakeHttpOptions = {}) {
   const enc = new TextEncoder();
   const event = (m: unknown) => enc.encode(`event: message\ndata: ${JSON.stringify(m)}\n\n`);
   const fake = fakeMcpServer({ ...o, stderr: () => {}, notify: (m) => { for (const s of streams) try { s.enqueue(event(m)); } catch {} } });
+  /** (Stage 9.6f) The open subscriptions/listen POST streams (closed by stop). */
+  const listenStreams = new Set<ReadableStreamDefaultController<Uint8Array>>();
   let redirected = 0, opened = false;
   const body = (bytes: Uint8Array | string, headers: Record<string, string>, status = 200) => {
     const raw = typeof bytes === "string" ? enc.encode(bytes) : bytes;
@@ -90,7 +92,27 @@ export function fakeMcpHttp(o: FakeHttpOptions = {}) {
       if (o.delayMs) await Bun.sleep(o.delayMs);
       const sid = req.headers.get("mcp-session-id");
       const init = msgs.some((m) => m?.method === "initialize");
-      if (!init && opened) {
+      // (Stage 9.6f) the stateless revision: no session; a request without its MCP-Protocol-Version header is refused
+      // with 400 by a modern-only server (an initialize included: a 2025 client's first request)
+      const modern = req.headers.get("mcp-protocol-version") === MODERN;
+      if (o.era === "modern" && !modern) {
+        if (req.method !== "POST") return new Response(null, { status: 405 });
+        const id = msgs.find((m) => m?.id !== undefined)?.id ?? null;
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32022, message: `speaks ${MODERN} only`, data: { supported: [MODERN] } } }), { status: 400, headers: { "content-type": "application/json" } });
+      }
+      if (modern && req.method === "POST" && msgs.length === 1 && msgs[0]?.method === "subscriptions/listen") {
+        const m = msgs[0];
+        let ctl!: ReadableStreamDefaultController<Uint8Array>;
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) { ctl = c; listenStreams.add(c); },
+          cancel() { listenStreams.delete(ctl); void fake.handle({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: m.id } }); },
+        });
+        const sink = { send: (x: unknown) => { try { ctl.enqueue(event(x)); } catch {} }, end: () => { listenStreams.delete(ctl); try { ctl.close(); } catch {} } };
+        const r = await fake.handle(m, sink);
+        if (r) { sink.send(r); sink.end(); }
+        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+      }
+      if (!init && opened && !modern) {
         if (!sid) return new Response("missing session", { status: 400 });
         const used = sessions.get(sid);
         if (used === undefined) return new Response("no such session", { status: 404 });
@@ -130,8 +152,8 @@ export function fakeMcpHttp(o: FakeHttpOptions = {}) {
   });
   const origin = `http://127.0.0.1:${server.port}`;
   return {
-    url: `${origin}/mcp`, origin, port: server.port, requests,
-    stop: () => { for (const s of streams) try { s.close(); } catch {} server.stop(true); },
+    url: `${origin}/mcp`, origin, port: server.port, requests, seen: fake.seen, listens: fake.listens,
+    stop: () => { for (const s of [...streams, ...listenStreams]) try { s.close(); } catch {} server.stop(true); },
   };
 }
 

@@ -64,7 +64,7 @@ import { installRemoteDocker, remoteImageOf } from "./remote-docker.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
 import { matchesTool, type McpEffectiveServer } from "./tools.ts";
 import {
-  MCP_ERRORS, MCP_ID, MCP_LIMITS, MCP_REMOTE_STDIO_OS, type LaunchSpec, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
+  MCP_ERRORS, MCP_ID, MCP_LIMITS, MCP_MODERN, MCP_REMOTE_STDIO_OS, type LaunchSpec, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
   type McpTestResult, type McpToolsView, type McpToolView, type McpView,
 } from "./types.ts";
 
@@ -275,6 +275,8 @@ type Inst = {
   id: string; project: string | null; state: McpInstanceState; since: number; lastUsedAt: number | null;
   client?: Client; proxy?: Client; transport?: Transport; error: McpInstanceView["error"]; serverInfo: McpInstanceView["serverInfo"];
   hash: string; starting?: Promise<void>;
+  /** (Stage 9.6f) The server's protocol setting it started with (a change makes it stale, as a hashed field does). */
+  protocol: "auto" | typeof MCP_MODERN;
   /** A tools/list into the cache running now (Stage 3.7f). */
   listing?: Promise<void>;
   /** Set by stopInst: a start still running closes what it made and does not report ready. */
@@ -355,7 +357,34 @@ export type ManagerOptions = {
   fetch?: typeof fetch;
   /** (Stage 3.7u) false: autoList does nothing (tests of the install job's own steps; true by default). */
   autoList?: boolean;
+  /**
+   * (Stage 9.6f) The waits before a 2026-07-28 server's subscriptions/listen stream is opened again after it ended, by
+   * the ends in a row (1, 5, 30 s; one open longer than the last wait counts as the first end again).
+   */
+  listenRetryMs?: number[];
 };
+
+/** (Stage 9.6f) A server's protocol setting as an instance keeps it (anything but the stateless revision is auto). */
+const protocolOf = (s: McpServer): "auto" | typeof MCP_MODERN => (s.protocol === MCP_MODERN ? MCP_MODERN : "auto");
+/** (Stage 9.6f) The waits before a 2026-07-28 server's tool-change stream opens again (pi-coding-agent 1.8.0's). */
+export const MCP_LISTEN_RETRY_MS = [1000, 5000, 30_000];
+
+/**
+ * (Stage 9.6f, D453) Whether a failed connect means the server refused `initialize` the way a server of the stateless
+ * revision (2026-07-28) does, so the start tries that revision: on HTTP the 400 its header check answers; otherwise a
+ * JSON-RPC error answer to initialize with the codes such a server gives (unsupported version -32022, the method or
+ * request unknown or invalid: -32601 / -32600 / -32602) or that names a version from 2026 on (the spec's SHOULD).
+ * Anything else (a crash, a timeout, -32603 from a 2025 server that failed) is not: that server is not started twice.
+ */
+export function initRefused(e: unknown): boolean {
+  if (e instanceof McpRefused) return e.code === "mcp_http_error" && e.params?.status === 400;
+  const x = e as { code?: unknown; message?: unknown; data?: { supported?: unknown } } | null;
+  if (typeof x?.code !== "number" || !Number.isInteger(x.code)) return false;
+  if ([-32022, -32600, -32601, -32602].includes(x.code)) return true;
+  const modern = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= MCP_MODERN;
+  const sup = x.data?.supported;
+  return (Array.isArray(sup) && sup.some(modern)) || (String(x.message ?? "").match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? []).some(modern);
+}
 
 /** The manager: made at boot from the paths alone (the store comes later through attach). */
 export function createMcpManager(o: ManagerOptions): McpManagerImpl {
@@ -888,7 +917,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const s = store?.get(i.id);
       return {
         id: i.id, project: i.project, state: i.state, since: i.since, lastUsedAt: i.lastUsedAt, idleStopAt: i.idleAt, error: i.error, serverInfo: i.serverInfo,
-        stale: !!s && i.state === "ready" && launchHash(s) !== i.hash, tools: usableTools(i.id),
+        stale: !!s && i.state === "ready" && (launchHash(s) !== i.hash || protocolOf(s) !== i.protocol), tools: usableTools(i.id),
         ...(i.closed ? { closed: true } : {}),
       };
     });
@@ -1066,7 +1095,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const hash = launchHash(server);
       const cur = insts.get(id);
       if (cur?.state === "ready" && cur.client) {
-        if (cur.hash === hash || cur.slots.running > 0) return cur;
+        if ((cur.hash === hash && cur.protocol === protocolOf(server)) || cur.slots.running > 0) return cur;
         o.log(`mcp ${id}: restarted with its new config`);
         await stopInst(id); // stale and idle: the next use starts the new config
         continue;
@@ -1097,10 +1126,14 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (!factory) throw refuse("mcp_transport_missing", `the ${kind} transport is not available in this build`);
     const { store, projects } = need();
     const project = server.scope === "project" ? projects.get(server.projectId!) ?? null : null;
-    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), slots: new Semaphore(perInstance), idleAt: null };
+    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), protocol: protocolOf(server), slots: new Semaphore(perInstance), idleAt: null };
     insts.set(id, inst);
     changed();
     const stoppedMeanwhile = () => refuse("mcp_spawn_failed", "the MCP server was stopped while it started");
+    // (Stage 9.6f) the connect attempt a transport belongs to: a first process that ends after refusing initialize is
+    // not the instance's crash (its second attempt runs)
+    let attempt = 0;
+    const hostFor = (n: number): HostContext => ({ ...host, exited: (e) => { if (n === attempt) onExit(inst, e); } });
     const host: HostContext = {
       env, mp, setpriv, messageMax: o.messageMax ?? MCP_LIMITS.stdioMessageBytes,
       projectPaths: () => projectList().map((p) => p.path),
@@ -1122,21 +1155,53 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       try {
         const { Client: ClientCtor } = await import("@modelcontextprotocol/client");
         const ssh = server.remote ? a?.hosts?.side?.(server.remote.hostId, person) : undefined;
-        const transport = await factory({ server, project, secrets: store.secretValues(id), paths: o.paths, log: o.log, host, ...(ssh ? { ssh } : {}) });
-        inst.transport = transport;
-        spawned = true;
-        if (inst.stopped) throw stoppedMeanwhile();
-        const client = new ClientCtor({ name: "piayn", version: "1" }, {
-          capabilities: {}, jsonSchemaValidator: NOOP_VALIDATOR as any,
-          // a server that advertises tools.listChanged: its new list into the cache (Stage 3.7f)
-          listChanged: { tools: { debounceMs: 500, onChanged: (err: unknown, tools: unknown) => { if (!err && tools && insts.get(id) === inst) takeList(id, tools, client); } } },
-        } as any);
-        // (Stage 3.7j) the connection's own errors (piayn's codes: http.ts maps every one, stdio.ts's kill reasons) show
-        // on the card and in event: mcp; its end outside a stop makes the row "error" and the next use connects again
-        client.onerror = (e: unknown) => onConnError(inst, e);
-        client.onclose = () => onClosed(inst, server.transport);
-        inst.client = client; // before connect: a stop meanwhile closes it (the connect then fails)
-        await withTimeout(client.connect(transport), server.limits.startSec * 1000, "mcp_start_timeout");
+        const deadline = Date.now() + server.limits.startSec * 1000;
+        /**
+         * One connect: a transport from the kind's factory and a client on it. `modern`: the stateless revision pinned
+         * (Stage 9.6f, D453: server/discover instead of initialize, the per-request _meta; the SDK opens the tool-change
+         * subscription when the server offers it); otherwise the 2025 initialize, byte for byte as before.
+         */
+        const connect = async (modern: boolean): Promise<{ client: Client; transport: Transport }> => {
+          const n = ++attempt;
+          const transport = await factory({ server, project, secrets: store.secretValues(id), paths: o.paths, log: o.log, host: hostFor(n), ...(ssh ? { ssh } : {}) });
+          inst.transport = transport;
+          spawned = true;
+          if (inst.stopped) throw stoppedMeanwhile();
+          const client: Client = new ClientCtor({ name: "piayn", version: "1" }, {
+            capabilities: {}, jsonSchemaValidator: NOOP_VALIDATOR as any,
+            // a server that advertises tools.listChanged: its new list into the cache (Stage 3.7f)
+            listChanged: { tools: { debounceMs: 500, onChanged: (err: unknown, tools: unknown) => { if (!err && tools && insts.get(id) === inst && inst.client === client) takeList(id, tools, client); } } },
+            ...(modern ? { versionNegotiation: { mode: { pin: MCP_MODERN } } } : {}),
+          } as any);
+          // (Stage 3.7j) the connection's own errors (piayn's codes: http.ts maps every one, stdio.ts's kill reasons) show
+          // on the card and in event: mcp; its end outside a stop makes the row "error" and the next use connects again
+          client.onerror = (e: unknown) => onConnError(inst, e);
+          client.onclose = () => { if (inst.client === client) onClosed(inst, server.transport); };
+          inst.client = client; // before connect: a stop meanwhile closes it (the connect then fails)
+          await withTimeout(client.connect(transport), Math.max(1000, deadline - Date.now()), "mcp_start_timeout");
+          return { client, transport };
+        };
+        let made: { client: Client; transport: Transport };
+        try {
+          made = await connect(inst.protocol === MCP_MODERN);
+        } catch (e) {
+          // (Stage 9.6f, D453) a server that refuses initialize as a 2026-07-28 server does: once more with that revision on
+          // a new transport (stdio, docker and an SSH host's server start again: pi-coding-agent's restart; HTTP is a new
+          // request). Its first error is the one reported when that fails too.
+          if (inst.protocol === MCP_MODERN || inst.stopped || !initRefused(e)) throw e;
+          o.log(`mcp ${id}: initialize refused (${maskClip(String((e as any)?.code ?? ""), 40)}); trying MCP ${MCP_MODERN}`);
+          try { await inst.client?.close(); } catch {}
+          try { await inst.transport?.close(); } catch {}
+          inst.crashed = undefined;
+          try {
+            made = await connect(true);
+          } catch (e2: any) {
+            o.log(`mcp ${id}: MCP ${MCP_MODERN} failed too (${maskClip(String(e2?.code ?? e2?.message ?? e2), 120)})`);
+            if (e2 instanceof McpRefused && e2.code !== "mcp_spawn_failed") throw e2; // (the second process's own failure: its exit, a timeout)
+            throw e;
+          }
+        }
+        const { client, transport } = made;
         if (inst.crashed) throw exitedError(inst.crashed); // it ended right after initialize (onExit left it to this path)
         // (Stage 7.6d, D397) the connection closed right after initialize (an SSH channel): the transport says so
         const closedMeanwhile = (transport as { failure?(): McpRefused | undefined }).failure?.();
@@ -1146,12 +1211,14 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         // (Stage 3.7r) the protocol version initialize settled on (a date, YYYY-MM-DD; anything else is left out)
         const pv: unknown = (client as any).getNegotiatedProtocolVersion?.();
         const protocol = typeof pv === "string" && /^\d{4}-\d{2}-\d{2}$/.test(pv) ? pv : "";
-        inst.serverInfo = info ? { name: maskClip(String(info.name ?? ""), 100), version: maskClip(String(info.version ?? ""), 50), protocol } : null;
+        // (Stage 9.6f) a 2026-07-28 server's identity is optional (server/discover's _meta): the revision still shows
+        inst.serverInfo = info || protocol >= MCP_MODERN ? { name: maskClip(String(info?.name ?? ""), 100), version: maskClip(String(info?.version ?? ""), 50), protocol } : null;
         inst.proxy = wrap(inst, client);
         inst.state = "ready";
         inst.since = inst.readyAt = Date.now();
         scheduleIdle(inst);
         void listInst(inst); // the tools into the cache (Stage 3.7f; a call does not wait for it)
+        if ((client as any).getProtocolEra?.() === "modern" && client.getServerCapabilities?.()?.tools?.listChanged) void watchList(inst, client);
       } catch (e0: any) {
         // (Stage 4.7v) a process that ended before initialize can fail the connect (EPIPE, a closed connection) before
         // its exit lands: wait for that exit (bounded; only when the transport sees it ending) so the failure is
@@ -1181,6 +1248,34 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     })();
     await inst.starting;
     return inst;
+  }
+  /**
+   * (Stage 9.6f, D453) A 2026-07-28 server sends tool-list changes only on a subscriptions/listen stream (the SDK opened
+   * the first at connect: autoOpenedSubscription). While `client` is the instance's, one stays open: when it ends (the
+   * server closed it, the stream broke, a cap cut it) it opens again after 1, 5, 30 s by the ends in a row and the tools
+   * are listed again (changes in between were missed); after the last wait it is left until the next start, as
+   * pi-coding-agent 1.8.0 does. A stop or a closed connection ends the loop.
+   */
+  async function watchList(i: Inst, client: Client): Promise<void> {
+    const current = () => insts.get(i.id) === i && !i.stopped && !i.closed && i.client === client && i.state === "ready";
+    const waits = o.listenRetryMs ?? MCP_LISTEN_RETRY_MS;
+    const last = waits[waits.length - 1] ?? 0;
+    let sub: any = (client as any).autoOpenedSubscription;
+    let ends = 0;
+    for (let opened = 0; current(); opened++) {
+      const at = Date.now();
+      try {
+        sub ??= await (client as any).listen({ toolsListChanged: true }, { timeout: MCP_TEST_TIMEOUT_MS });
+        if (!sub.honoredFilter?.toolsListChanged) { void sub.close().catch(() => {}); return; }
+        if (opened > 0 && current()) void listInst(i);
+        await sub.closed;
+      } catch {} // (a listen that failed opens again like one that ended)
+      sub = undefined;
+      ends = Date.now() - at > last ? 1 : ends + 1;
+      const wait = waits[ends - 1];
+      if (wait === undefined || !current()) return;
+      await new Promise<void>((r) => { const t = setTimeout(r, wait); (t as any).unref?.(); });
+    }
   }
   /** Stops an instance (a running one, or one still starting: its start closes what it made and fails). */
   async function stopInst(id: string): Promise<void> {
