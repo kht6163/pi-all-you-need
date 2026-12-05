@@ -98,9 +98,9 @@ const { pageStores } = await import("../web/core/stores.ts");
 const M = await import("../web/core/menus.ts");
 await act(async () => { await import("../web/features/menus/index.ts"); await import("../web/features/ssh-warm/index.ts"); });
 await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
-// (Stage 9.1f, D442) the menus' inside is a lazy chunk: here before the tests (its frames until then: web-menus-lazy)
-await act(async () => { await import("../web/features/menus/Menus.tsx"); });
-for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+// (Stage 9.1f, D442) the menus' inside is a lazy chunk: drawn before the tests, as the boot's idle preload does (its
+// frames until then: web-menus-lazy). (9.3j) Its end (web/core/after-boot.ts), not the module's import and five ticks
+await act(async () => { await (await import("../web/core/after-boot.ts")).startAfterBoot(); });
 const PM = await import("../web/features/menus/ProjectMenu.tsx");
 const SW = await import("../web/features/ssh-warm/index.ts");
 const A = await import("../web/features/menus/actions.ts");

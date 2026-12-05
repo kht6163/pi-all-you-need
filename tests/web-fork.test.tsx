@@ -65,6 +65,11 @@ legacy.favoritesState = [modelKey("q", "c")];
 await act(async () => { await import("../web/features/fork/index.ts"); });
 // (Stage 8.9f, D438) the lineage in #forked and the menu's sheet in the layers; the page's calls are ports
 await W.partsKept("forked", forked); await W.partsKept("layers", document.createElement("div"));
+// (Stage 9.1f, D442; 9.3j) the menu's inside is a lazy chunk (web/features/fork/MenuFrame.tsx): drawn before the tests,
+// as the boot's idle preload does (its frame until then: web-menus-lazy). Its end, not a wait: 9.3j saw an opening
+// right after the import read the empty frame under load
+const { startAfterBoot } = await import("../web/core/after-boot.ts");
+await act(async () => { await startAfterBoot(); });
 const { port } = await import("../web/core/ports.ts");
 const provided = new Proxy({}, { get: (_t, k: string) => port(k) }) as Record<string, (...a: any[]) => any>;
 const { list } = await import("../web/core/slots.ts");

@@ -266,7 +266,8 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
       act(() => F.showSettings("general"));
       // whenever the section shows, the picker is in it (the e2e reads it as soon as #st-general shows)
       expect(pane("general").hidden || document.getElementById("lang-select") !== null).toBe(true);
-      for (let i = 0; i < 100 && pane("general").hidden; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+      // (9.3j) the chunk's end: the boot's idle preload (web/core/after-boot.ts; whenDrawn registers the pane's chunk there)
+      await act(async () => { await (await import("../web/core/after-boot.ts")).startAfterBoot(); });
       expect(pane("general").contains(document.getElementById("lang-select"))).toBe(true);
     } finally { resetPanes(); }
   });
