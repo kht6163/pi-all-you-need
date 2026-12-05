@@ -70,6 +70,8 @@ async function run(w: World, args: string[], env: Record<string, string> = {}, c
  * (Stage 9.1d) What a failed install or uninstall test had, on stderr: "install, to the end" failed once (wave 7.8, 765 ms,
  * no message kept) and not in the 38 tries of wave 7.9 nor the ones of 9.1d. Each run (its options, code, time, output's end), the fake systemd's
  * calls, the unit's state and the pretend server (its pid, the lock file, /proc/locks' lines of the lock's inode).
+ * (Stage 9.2c: the cause was lockHolder's /proc/locks read, a page per read(), skipping the server's line — the "same"
+ * install then had no MainPID look; see the lockHolder test above.)
  */
 function dump(w: World): string {
   const lock = join(w.serverHome, "data", "piayn.lock");
@@ -137,6 +139,34 @@ describe("lockHolder (Stage 6.7h): who holds a home's lock, from /proc/locks, ne
     expect(lockHolder(f, `1: FLOCK  ADVISORY  WRITE 1 103:02:${ino} 0 EOF\n`)).toEqual({ pid: 1 });
     expect(lockHolder(f, `1: FLOCK  ADVISORY  WRITE ${process.pid} 103:02:${ino} 0 EOF\n`)).toBeUndefined();
     expect(lockHolder(f, `1: -> FLOCK  ADVISORY  WRITE 1 00:2a:${ino} 0 EOF\n2: FLOCK  ADVISORY  WRITE 1 00:2a:${ino + 1} 0 EOF\n3: POSIX  ADVISORY  WRITE 1 00:2a:${ino} 0 EOF\n`)).toBeUndefined();
+  });
+
+  // (Stage 9.2c) /proc/locks comes a page per read(), the next going on by position: a lock dropped in between skips a
+  // line, and "install, to the end" once saw the unit's server's home free (the same install without its MainPID look)
+  test("a held lock whose /proc/locks line a read skipped is still found, from the fdinfo of who has the file open; a child's inherited fd names the parent that took it", async () => {
+    const dir = join(tmp, "skipped");
+    mkdirSync(dir);
+    const f = join(dir, "piayn.lock");
+    writeFileSync(f, "");
+    const ino = statSync(f).ino;
+    const without = () => readFileSync("/proc/locks", "utf8").split("\n").filter((l) => !l.includes(`:${ino} `)).join("\n");
+    const held = acquireLock(f);
+    try {
+      expect([lockHolder(f, ""), lockHolder(f, without())]).toEqual([{ pid: process.pid }, { pid: process.pid }]);
+    } finally { held.release(); }
+    expect(lockHolder(f, "")).toBeUndefined();
+    // flock(1) takes it and its child (as the fake systemctl's pretend server) has the fd too; (setsid: not a group
+    // leader, so no fork: p.pid is flock's and its session's, which the end kills whole)
+    const p = Bun.spawn(["setsid", "flock", "-n", f, "sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+    try {
+      for (let i = 0; i < 300 && !lockHolder(f); i++) await Bun.sleep(10);
+      expect([lockHolder(f), lockHolder(f, ""), lockHolder(f, without())]).toEqual([{ pid: p.pid }, { pid: p.pid }, { pid: p.pid }]);
+    } finally {
+      try { process.kill(-p.pid, "SIGKILL"); } catch {}
+      await p.exited;
+    }
+    for (let i = 0; i < 300 && lockHolder(f, ""); i++) await Bun.sleep(10); // (the child's end)
+    expect(lockHolder(f, "")).toBeUndefined();
   });
 });
 

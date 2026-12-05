@@ -21,6 +21,11 @@ function flock(fd: number, op: number): number {
  * file is not there or no flock is on it; else the pid that took it. A line is the file's when its inode is the file's
  * (/proc/locks' device can differ from stat's on btrfs or overlayfs) and that process has the file open (when its
  * /proc/<pid>/fd can be read). Without /proc/locks: a try of the lock, as before.
+ * (Stage 9.2c) /proc/locks is not read at once: a read() gives at most a page of it and the next one goes on by
+ * position, so a lock dropped in between before that position skips a line after it — a held lock can be missing from
+ * the text (tests/service.test.ts "install, to the end" saw the home free while the unit's server held it). So when
+ * no line names the file, fdHolder looks at the processes that have it open, whose /proc/<pid>/fdinfo shows the flock
+ * on that open file in one read.
  */
 export function lockHolder(path: string, locks: string | undefined = readLocks()): { pid: number } | undefined {
   let ino: bigint, real: string;
@@ -32,6 +37,31 @@ export function lockHolder(path: string, locks: string | undefined = readLocks()
     if (!m || BigInt(m[2]!) !== ino) continue;
     const pid = Number(m[1]);
     if (hasOpen(pid, real)) return { pid };
+  }
+  return fdHolder(ino, real);
+}
+/**
+ * (Stage 9.2c) The flock on the file from its open files: every process whose fd (that can be read) is the file, and
+ * the "lock:" line of that fd's /proc/<pid>/fdinfo — the locks on that open file, read under the inode's own lock (a
+ * child that inherited the fd shows the lock of the parent that took it: the line's pid is the taker, as /proc/locks').
+ */
+function fdHolder(ino: bigint, real: string): { pid: number } | undefined {
+  let pids: string[];
+  try { pids = readdirSync("/proc").filter((p) => /^\d+$/.test(p)); } catch { return undefined; }
+  for (const p of pids) {
+    let fds: string[];
+    try { fds = readdirSync(`/proc/${p}/fd`); } catch { continue; }
+    for (const fd of fds) {
+      let info: string;
+      try {
+        if (readlinkSync(`/proc/${p}/fd/${fd}`) !== real) continue;
+        info = readFileSync(`/proc/${p}/fdinfo/${fd}`, "utf8");
+      } catch { continue; }
+      // "lock:\t1: FLOCK  ADVISORY  WRITE 1234 08:02:5678 0 EOF"
+      for (const m of info.matchAll(/^lock:\s+\d+:\s+FLOCK\s+\S+\s+(?:WRITE|READ)\s+(\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/gm)) {
+        if (BigInt(m[2]!) === ino) return { pid: Number(m[1]) };
+      }
+    }
   }
   return undefined;
 }
