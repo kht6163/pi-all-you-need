@@ -138,6 +138,9 @@ const MOVED_FROM_AGENT: [string, string[], string[]][] = [
     "sessionRow", "setGoal", "setPlanMode", "setSessionTags", "submittedRequest", "TagsRefused"], []], // 9.0d (D440): a session's row, the list, its meta, delete
   ["schedules.ts", ["addSchedule", "cancelSchedule", "pauseSchedule", "sessionSchedules", "updateSchedule"], []], // 9.0d: next to ScheduleDoc
   ["progress.ts", ["scannedProgress", "sessionProgress"], ["scanned"]], // 9.0d: next to ProgressDoc
+  ["session-folder.ts", ["attachWorktree", "clearWorktreeClaim", "detachWorktree", "noteBranch", "noteRevert", "noteShell", "sessionEdits", "sessionFolder",
+    "sessionWorktree", "setWorktreeBranch", "shellEntryOutput", "worktreeSharers"], []], // 9.0e (D440): a session's folder (worktree, branch), the notes of its changes
+  ["session-base.ts", [], ["allEntries"]], // 9.0e: the whole history, for sessionEdits and the export
 ];
 /** What moved out of src/server.ts, as MOVED_FROM_AGENT. */
 const MOVED_FROM_SERVER: [string, string[], string[]][] = [
