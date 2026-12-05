@@ -164,9 +164,11 @@ describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktr
     expect(r.j).toEqual({ worktrees: 2, changes: 2, env: 2, unknown: 0 });
   }, 30000);
 
-  test("the warning does not stop a delete: the session and its worktree go as before (branch kept)", async () => {
+  test("the warning does not stop a delete: the session and its worktree go as before (branch kept; Stage 9.5g1: the folder once deleted for good)", async () => {
     const r = await c.post(`/api/sessions/${dirty}/delete`, {});
     expect(r.status).toBe(200);
+    expect(Bun.spawnSync(["test", "-e", wt(dirty)]).exitCode).toBe(0);
+    expect((await c.post(`/api/trash/${dirty}/purge`, {})).status).toBe(200);
     expect((await c.get(`/api/sessions/${dirty}/worktree`)).status).toBe(404);
     expect(hostGit(P, ["branch", "--list", `piayn/${dirty}`]).trim()).toBe(`piayn/${dirty}`);
     expect(Bun.spawnSync(["test", "-e", wt(dirty)]).exitCode).toBe(1);

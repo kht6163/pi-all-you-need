@@ -28,7 +28,7 @@
  * member (kind "team") gets no subagentOf, is in no SubagentsDoc and has no subagents of its own (Agent Teams).
  */
 import { LiveDoc } from "@earendil-works/pi-durable";
-import { context, getSession, onModelChanged, onSessionDeleted, SessionMeta, type Agent } from "../agent.ts";
+import { context, getSession, onModelChanged, onSessionDeleted, onSessionRestored, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { runProgress, type RunProgress } from "../live-now.ts";
 import { errLine, maskAll, maskClip } from "../mask.ts";
@@ -190,6 +190,18 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
       }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${errLine(e)}`));
       changed(link.sessionId);
     }
+  });
+  // (Stage 9.5g1, D449) a child back from the trash: its mark in its parent's record goes, while its name is still its own
+  onSessionRestored(async (cid) => {
+    const link = (await metaOf(cid))?.parent;
+    if (!link || linkKind(link) !== "subagent" || typeof link.sessionId !== "string" || !ID.test(link.sessionId)) return;
+    const pconv = await getSession(agent, link.sessionId);
+    await pconv?.commit(async (tx: any) => {
+      const doc = await tx.doc(SubagentsDoc, pconv.id);
+      const r = Object.hasOwn(doc.agents, link.name) ? doc.agents[link.name] : undefined;
+      if (r && r.sessionId === String(Number(cid))) delete r.deletedAt;
+    }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${errLine(e)}`));
+    changed(link.sessionId);
   });
   // a parent: its children go with it (after its lock is released: deleteSession takes each child's). A linked session
   // (a subagent, a team member) starts no subagents (subagents.ts tool), so it has none to delete.

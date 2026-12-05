@@ -8,6 +8,8 @@ import { GOAL_ENTRY_KIND, type GoalEnd, goalEndField, type GoalEvent, goalField,
 import { clearSchedules, sendWakes } from "./schedules.ts";
 import { hiddenLink } from "./links.ts";
 import { HeldDoc } from "./held.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { DeletedDoc, type Deleted, haltAt } from "./deleted-doc.ts";
 import { context, forkedField, linkField, normalizeTitle, projectOf, redactions, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField } from "./session-base.ts";
 import type { Agent } from "./agent.ts";
 
@@ -20,14 +22,40 @@ import type { Agent } from "./agent.ts";
  * it returns: for work that takes OTHER sessions' locks (a parent's delete deletes its subagents), which must never be
  * taken while this one's is held (a lock-order cycle with a caller holding several, src/features/branches.ts). A caller
  * of deleteSessionLocked itself runs none of them (a session made moments ago, whose worktree failed, has no such work).
+ * `final` (Stage 9.5g1, D449): run when the deleted session is finished — its trash time up, "delete for good", or a
+ * delete that skips the trash (src/features/deleted.ts) — not at the delete: for what removes files a restore would
+ * want back (its design and Archify folders). The others stop what runs and stay at the delete.
+ * Every hook may run twice (the next start runs again what a delete cut short did not mark done): "remove if there".
  */
-const deleteHooks = new Set<(conversationId: string) => Promise<void>>();
-const afterDeleteHooks = new Set<(conversationId: string) => Promise<void>>();
-export function onSessionDeleted(hook: (conversationId: string) => Promise<void>, opts: { after?: boolean } = {}): () => void {
-  const set = opts.after ? afterDeleteHooks : deleteHooks;
+type DeleteHook = (conversationId: string) => Promise<void>;
+const deleteHooks = new Set<DeleteHook>();
+const afterDeleteHooks = new Set<DeleteHook>();
+const finalDeleteHooks = new Set<DeleteHook>();
+export function onSessionDeleted(hook: DeleteHook, opts: { after?: boolean; final?: boolean } = {}): () => void {
+  const set = opts.final ? finalDeleteHooks : opts.after ? afterDeleteHooks : deleteHooks;
   set.add(hook);
   return () => { set.delete(hook); };
 }
+/** (Stage 9.5g1) Run once a session is back from the trash (after its children deleted with it): undo a record's mark. */
+const restoredHooks = new Set<DeleteHook>();
+export function onSessionRestored(hook: DeleteHook): () => void {
+  restoredHooks.add(hook);
+  return () => { restoredHooks.delete(hook); };
+}
+/** The final hooks of a deleted session (src/features/deleted.ts finishing it). A hook's failure is ignored. */
+export async function runFinalHooks(id: string): Promise<void> {
+  for (const hook of finalDeleteHooks) await hook(id).catch(() => {});
+}
+/** The delete's own hooks again (a delete cut short, at the next start): the default ones, then the `after` ones. */
+export async function runStopHooks(id: string): Promise<void> {
+  for (const hook of deleteHooks) await hook(id).catch(() => {});
+  await cascade.run(id, async () => { for (const hook of afterDeleteHooks) await hook(id).catch(() => {}); });
+}
+// (Stage 9.5g1) the session whose `after` hooks are deleting others (its children): their items get `by`
+const cascade = new AsyncLocalStorage<string>();
+/** src/features/deleted.ts: a delete that skips the trash is finished at once (its worktree, its uploads). */
+let settle: ((id: string) => Promise<void>) | undefined;
+export function setDeleteSettler(fn: ((id: string) => Promise<void>) | undefined): void { settle = fn; }
 // One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
 // after the title was stored is masked too, so nothing leaves the server unmasked.
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
@@ -331,19 +359,37 @@ export async function archiveSession(conv: any, archived: boolean, agent?: Pick<
  * listed, and the next tx.doc() would silently recreate an empty meta.
  * Flag first, then abort, both under the lock: new requests 404 at once and no concurrent send can slip in; abort
  * withdraws steered/queued inputs and resolves once idle. Should abort throw, the session is already hidden and a run
- * still going ends harmlessly in a session nobody can open. The title stays (a possible future "restore").
+ * still going ends harmlessly in a session nobody can open. The title stays.
+ * (Stage 9.5g1, D449) The same commit writes its item in `piayn.deleted` (src/deleted-doc.ts): it is in the trash for
+ * TRASH_DAYS (restoreSession), then finished (src/features/deleted.ts). `trash: false` (a project's delete, a session
+ * that failed to be made, PiP's): finished at once, no restore.
  */
-export async function deleteSession(conv: any): Promise<void> {
-  await withSessionLock(String(conv.id), () => deleteSessionLocked(conv));
+export async function deleteSession(conv: any, o: { trash?: boolean } = {}): Promise<void> {
+  const id = String(conv.id);
+  await withSessionLock(id, () => deleteSessionLocked(conv, o));
   // (outside the lock: onSessionDeleted's `after` hooks take other sessions' locks)
-  for (const hook of afterDeleteHooks) await hook(String(conv.id)).catch(() => {});
+  await cascade.run(id, async () => { for (const hook of afterDeleteHooks) await hook(id).catch(() => {}); });
+  const it = await markStopped(conv);
+  if (it?.final !== undefined) await settle?.(id).catch(() => {});
+}
+/** The item's `stop` (the delete's hooks ended); the item after. Never throws. */
+async function markStopped(conv: any): Promise<Deleted | undefined> {
+  return conv.commit(async (tx: any) => {
+    const d = await tx.doc(DeletedDoc), it = d.items[String(conv.id)];
+    if (it && it.stop === undefined) it.stop = Date.now();
+    return it ? { ...it } : undefined;
+  }, context).catch(() => undefined);
 }
 /** deleteSession's work, for a caller that already holds the session's lock (a new session whose worktree failed). */
-export async function deleteSessionLocked(conv: any): Promise<void> {
+export async function deleteSessionLocked(conv: any, o: { trash?: boolean } = {}): Promise<void> {
+  const by = cascade.getStore();
   await conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    m.deletedAt = Date.now();
+    const at = Date.now();
+    m.deletedAt = at;
+    const d = await tx.doc(DeletedDoc);
+    d.items[String(conv.id)] = deletedItem(m, at, o.trash === false, by !== undefined && by !== String(conv.id) ? by : undefined);
     delete m.archivedAt;
     // its schedules end (Stage 2.5k): (Stage 6.1g, D341) a paused one's task is woken here (it sleeps with no time), the
     // others are aborted by openAgent's delete hook (schedules.ts endScheduleTasks), or after a crash at their next look.
@@ -356,8 +402,51 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
     await Promise.all([sendWakes(tx, wakes, "deleted"), ...held.items.filter((it: any) => it.notify).map((it: any) => tx.signal(it.notify.taskId, MessageGone, it.notify.key, { why: "gone" }))]);
     if (held.items.length) held.items = [];
   }, context);
+  haltAt("after-tombstone");
   for (const hook of deleteHooks) await hook(String(conv.id)).catch(() => {});
-  // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
-  // old default project): those are the user's files in the project (the agent may have used them elsewhere); GUIDE.md says so.
+  // (Stage 9.5g1) its uploads (<project>/.piayn/uploads/<id>) and worktree folder go when it is finished, not now: a
+  // restore wants them back; a fork's chain keeps an ancestor's uploads (src/features/deleted.ts)
   await conv.abort(context);
+}
+/** A deleted session's item (in the tombstone's commit; `m`: its meta before the delete). */
+function deletedItem(m: any, at: number, now: boolean, by: string | undefined): Deleted {
+  const wt = m.worktree, f = m.forkedFrom?.sessionId, link = m.parent?.sessionId;
+  return {
+    at,
+    ...(typeof m.projectId === "string" ? { projectId: m.projectId } : {}),
+    ...(typeof f === "string" && /^\d+$/.test(f) ? { forkedFrom: f } : {}),
+    ...(wt && typeof wt.path === "string" ? { worktree: { path: wt.path, branch: String(wt.branch ?? ""), ...(wt.shared ? { shared: true as const } : {}) } } : {}),
+    ...(typeof m.archivedAt === "number" ? { archived: m.archivedAt } : {}),
+    ...(by ? { by } : {}),
+    ...(typeof link === "string" && /^\d+$/.test(link) ? { link: String(Number(link)) } : {}),
+    ...(m.pip ? { pip: true as const } : {}),
+    spend: { t: String(m.title ?? "").slice(0, 200), ...(typeof m.projectId === "string" ? { p: m.projectId } : {}) },
+    // PiP's session is never in the trash (PiP makes a new one; its uploads go at once, src/features/pip.ts)
+    ...(now || m.pip ? { final: at } : {}),
+  };
+}
+
+/** A restore refused (409): why. */
+export class RestoreRefused extends Error {
+  constructor(readonly code: "restore_too_late" | "restore_parent_deleted" | "restore_project_gone" | "not_in_trash", message: string) { super(message); }
+}
+/**
+ * (Stage 9.5g1, D449) Back from the trash: under its lock, one commit takes the tombstone and the item away (archived
+ * again when it was). `check` (inside the commit, with the item) throws a RestoreRefused to refuse. Then the restored
+ * hooks. Returns the item it had. Throws RestoreRefused not_in_trash when it has none (or is not deleted).
+ */
+export async function restoreSession(conv: any, check: (it: Deleted) => void | Promise<void>): Promise<Deleted> {
+  const id = String(conv.id);
+  const it = await withSessionLock(id, () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    const d = await tx.doc(DeletedDoc), it: Deleted | undefined = d.items[id];
+    if (!m.createdAt || !m.deletedAt || !it) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
+    await check({ ...it });
+    delete m.deletedAt;
+    if (it.archived) m.archivedAt = it.archived;
+    delete d.items[id];
+    return { ...it };
+  }, context)) as Deleted;
+  for (const hook of restoredHooks) await hook(id).catch(() => {});
+  return it;
 }

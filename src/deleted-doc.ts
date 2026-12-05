@@ -1,0 +1,81 @@
+// The deleted sessions' record (Stage 9.5g1, D449; design .wt/notes/9.5/design-purge.md §9): one session-scope document
+// `piayn.deleted`, an item per deleted session that is not purged yet. The item is written in the tombstone's commit
+// (src/session-meta.ts deleteSessionLocked) and taken out in the restore's (restoreSessionLocked), so there is never a
+// tombstone without its item (#34: a delete cut short goes on at the next start from it, src/features/deleted.ts).
+// A deleted session is first in the trash (TRASH_DAYS: restorable), then, once its time is up or the user asked for it
+// ("delete for good"), finished (`final`): the final hooks, its worktree folder, its uploads; its rows wait for the
+// next start (Stage 9.5g2, src/purge.ts). No dependencies on the rest of the server: session-meta.ts imports it.
+import { defineDoc } from "@earendil-works/pi-durable";
+
+/** How long a deleted session stays restorable (user decision 2026-12-05). A change applies to the items already there. */
+export const TRASH_DAYS = 7;
+export const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000;
+
+/** What a finishing step left: done, kept (a fork or a linked session still reads it: looked at again), or why not. */
+export type StepEnd = "done" | "kept" | { left: string; tries?: number };
+
+export type Deleted = {
+  /** the tombstone's time: in the trash until at + TRASH_MS */
+  at: number;
+  projectId?: string;
+  /** meta.forkedFrom.sessionId: the chain the uploads (and, Stage 9.5g2, the rows) of an ancestor are kept for */
+  forkedFrom?: string;
+  /** a copy of meta.worktree (the folder that goes when it is finished) */
+  worktree?: { path: string; branch: string; shared?: true };
+  /** archived when deleted (its archivedAt): the restore archives it again */
+  archived?: number;
+  /** deleted by that session's delete (a parent's, a lead's): restored and finished with it */
+  by?: string;
+  /** meta.parent.sessionId (a subagent, a team member, a workflow node): restored alone only while that one is not deleted */
+  link?: string;
+  /** PiP's session: never in the trash */
+  pip?: true;
+  /** (Stage 9.5g2) a tombstone of before the trash, filled in once: not restorable */
+  old?: true;
+  /** what Spend shows for it once its rows are gone (Stage 9.5g2 moves it into piayn.spend) */
+  spend: { t: string; p?: string };
+  /** the delete's own hooks (the default and `after` ones) ended: without it the next start runs them again (#34) */
+  stop?: number;
+  /** finishing began (its time was up, "delete for good", or a delete that skips the trash): no restore after it */
+  final?: number;
+  /** the final hooks ended */
+  hooks?: number;
+  wt?: StepEnd;
+  up?: StepEnd;
+  /** (Stage 9.5g2) its rows: purged, or kept (an ancestor of a live session, busy work) */
+  rows?: "purged" | "kept";
+};
+export type DeletedState = { v: 1; items: Record<string, Deleted>; backfilled?: number };
+
+export const DeletedDoc = defineDoc<DeletedState>({
+  kind: "piayn.deleted",
+  version: 1,
+  scope: "session",
+  initial: () => ({ v: 1, items: {} }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 31,
+});
+
+/** A step that will not be tried again by itself (kept is looked at again when a fork or a sharer goes). */
+export const stepEnded = (s: StepEnd | undefined, maxTries = 3): boolean => s === "done" || (typeof s === "object" && (s.tries ?? maxTries) >= maxTries);
+
+export type TrashState = "trash" | "purging";
+/** The item's state at `now`: in the trash (restorable) or being finished (its time up or asked for). */
+export const trashState = (it: Deleted, now: number): TrashState => (it.final !== undefined || it.old || now >= it.at + TRASH_MS ? "purging" : "trash");
+/** The ids whose finishing is due at `now` (their time is up, or it began and has steps left). */
+export function dueOf(items: Record<string, Deleted>, now: number): string[] {
+  const out: string[] = [];
+  for (const [id, it] of Object.entries(items)) {
+    if (it.final === undefined ? now >= it.at + TRASH_MS : !finished(it)) out.push(id);
+  }
+  return out;
+}
+/** Every finishing step ended (kept counts: what keeps it is looked at again on its own). */
+export const finished = (it: Deleted): boolean => it.final !== undefined && it.hooks !== undefined && (it.wt === undefined || it.wt === "kept" || stepEnded(it.wt)) && (it.up === "kept" || stepEnded(it.up, 1));
+
+/**
+ * A test server's halt in the middle of a delete (PIAYN_DELETE_HALT=<point>, read only with PIAYN_STUB): the process
+ * kills itself there, as a crash would, so a test sees the next start go on (#34).
+ */
+export function haltAt(point: string): void {
+  if (process.env.PIAYN_STUB && process.env.PIAYN_DELETE_HALT === point) process.kill(process.pid, "SIGKILL");
+}

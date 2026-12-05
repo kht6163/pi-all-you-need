@@ -73,7 +73,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
         } catch (e: any) {
           const m = made;
           if (m) await discardWorktree(backends.get(p), p.path, m.worktree).then(() => releaseClaim(backends.get(p), p.path, fid, m.worktree)).catch(() => {});
-          await deleteSessionLocked(c).catch(() => {});
+          await deleteSessionLocked(c, { trash: false }).catch(() => {});
           log(`session ${fid} (fork of ${id}): no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;
           throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
@@ -86,7 +86,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
   };
   /** Undo a branch this request made (its send failed): the session deleted, its worktree and branch discarded. */
   const undoFork = async (id: string, c: any, pid: string, made?: Made) => {
-    await deleteSession(c).catch(() => {});
+    await deleteSession(c, { trash: false }).catch(() => {}); // (Stage 9.5g1: never in the trash)
     closeStreamsOf(String(c.id));
     if (made) {
       try { const p = projects.resolveChecked(pid); await discardWorktree(backends.get(p), p.path, made.worktree); }

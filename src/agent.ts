@@ -78,7 +78,7 @@ import { scanned } from "./progress.ts"; // a session's progress (Stage 9.0d, D4
 export { scannedProgress, sessionProgress } from "./progress.ts";
 export { addSchedule, cancelSchedule, pauseSchedule, sessionSchedules, updateSchedule } from "./schedules.ts";
 import { onSessionDeleted, sessionProject } from "./session-meta.ts"; // a session's row, the session list, its meta, delete (Stage 9.0d, D440)
-export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, submittedRequest } from "./session-meta.ts";
+export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, onSessionRestored, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, submittedRequest } from "./session-meta.ts";
 import { allEntries } from "./session-base.ts"; // the whole history, paged (Stage 9.0e, D440)
 export { attachWorktree, clearWorktreeClaim, detachWorktree, noteBranch, noteRevert, noteShell, sessionEdits, sessionFolder, sessionWorktree, setWorktreeBranch, shellEntryOutput, worktreeSharers } from "./session-folder.ts";
 

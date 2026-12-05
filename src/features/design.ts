@@ -304,7 +304,8 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
 
   // {design: {count, rev}} once the session has (had) a design (see the head of this file)
   deps.registerState("design", { order: 61, hub: true, load: async (conv) => { const s = await store.summary(String(conv.id)); return s.count || s.rev ? { design: s } : {}; } });
-  onSessionDeleted(async (cid) => { try { await store.removeSession(cid); } catch (e: any) { log(`design folder of session ${cid}: ${maskAll(String(e?.message ?? e))}`); } });
+  // (Stage 9.5g1) once the deleted session is finished, not while it is in the trash (a restore wants its designs)
+  onSessionDeleted(async (cid) => { try { await store.removeSession(cid); } catch (e: any) { log(`design folder of session ${cid}: ${maskAll(String(e?.message ?? e))}`); } }, { final: true });
   store.sweep();
 
   // A person's edits of the design system's token values (Stage 4.5d, D211; PUT …/design/system, src/design/system-edit.ts):

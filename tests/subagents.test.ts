@@ -580,8 +580,10 @@ describe("over HTTP (stub server)", () => {
     // the child deleted: the worktree stays
     expect((await c.post(`/api/sessions/${child}/delete`, {})).status).toBe(200);
     expect(existsSync(wtPath)).toBe(true);
-    // the parent deleted: the worktree goes with it
+    // the parent deleted: the worktree goes with it (Stage 9.5g1: once deleted for good)
     expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
+    expect(existsSync(wtPath)).toBe(true);
+    expect((await c.post(`/api/trash/${parent}/purge`, {})).status).toBe(200);
     for (let i = 0; i < 100 && existsSync(wtPath); i++) await Bun.sleep(20);
     expect(existsSync(wtPath)).toBe(false);
   }, 60_000);

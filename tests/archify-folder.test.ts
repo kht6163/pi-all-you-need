@@ -99,12 +99,15 @@ describe("the session's Archify folder", () => {
     writeFileSync(join(legacy, "old.json"), "{}");
     expect(existsSync(join(HOME, "homes", `archify-${a}`))).toBe(true);
     expect((await c.post(`/api/sessions/${a}/delete`, {})).status).toBe(200);
+    expect(existsSync(folderOf(a))).toBe(true); // (Stage 9.5g1: in the trash it stays; it goes once deleted for good)
+    expect((await c.post(`/api/trash/${a}/purge`, {})).status).toBe(200);
     expect([existsSync(folderOf(a)), existsSync(join(HOME, "homes", `archify-${a}`)), existsSync(legacy), existsSync(folderOf(b))]).toEqual([false, false, false, true]);
     expect(readFileSync(join(OUT, "keep.txt"), "utf8")).toBe("outside\n");
     await waitLog(s, `archify folder of session ${a} removed (session deleted)`);
     // a session that never had a folder: nothing to remove, no error
     const n = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${n}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${n}/purge`, {})).status).toBe(200);
     expect(s.log()).not.toContain(`archify folder of session ${n}`);
   }, 60000);
 
@@ -119,6 +122,7 @@ describe("the session's Archify folder", () => {
     writeFileSync(join(far, "archify", id, "keep.json"), "{}");
     symlinkSync(far, join(Q, ".piayn"));
     expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200);
     await waitLog(s, `archify folder of session ${id} in a project: left (not inside the project by its real path)`);
     expect(readFileSync(join(far, "archify", id, "keep.json"), "utf8")).toBe("{}");
   }, 60000);

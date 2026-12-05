@@ -69,6 +69,7 @@ import { registerCleanupRoutes } from "./features/cleanup.ts";
 import { registerContextOpsRoutes } from "./features/context-ops.ts";
 import { registerContextUsageRoutes } from "./features/context-usage.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
+import { registerDeleted } from "./features/deleted.ts";
 import { designArchifyDelivered, registerDesignRoutes } from "./features/design.ts";
 import { registerEndpointRoutes } from "./features/endpoints.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
@@ -357,21 +358,7 @@ export async function serve(opts: ServeOptions) {
     const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
     return createConfinedEnv(p.path, runner.shellPath, { fs: runner.fs, spillDir: paths.spill, homePath: runner.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), unconfined: true, log: (l) => log(`[${p.id}] ${l}`) });
   };
-  /**
-   * After a session is deleted: its worktree folder goes (forced; git prunes its record), its branch stays. Best effort:
-   * a failure (project gone or unavailable, git refusing) is logged, never the delete's failure.
-   */
-  const dropWorktree = async (sid: string, pid: string, wt: { path: string; branch: string; shared?: true } | undefined) => {
-    if (!wt || wt.shared) return; // (a linked session's: its parent's worktree, Stage 3.2h)
-    // a linked session (a subagent or a team member) its delete did not take still works in it (logged there): the folder stays with it
-    const left = (await worktreeSharers(agent, sid, wt.path).catch(() => [])).length;
-    if (left) { log(`session ${sid}: its worktree ${maskAll(wt.path)} kept: ${left} linked session(s) still work in it`); return; }
-    try {
-      const p = projects.resolveFor({ conversationId: sid, projectId: pid || null });
-      await removeWorktree(backends.get(p), p.path, wt);
-      log(`session ${sid}: removed its worktree (branch ${maskAll(wt.branch)} kept)`);
-    } catch (e: any) { log(`session ${sid}: its worktree ${maskAll(wt.path)} was not removed: ${maskAll(String(e?.message ?? e))}`); }
-  };
+  // (Stage 9.5g1, D449) a deleted session's worktree folder goes when it is finished: src/features/deleted.ts
 
   const dbPath = join(paths.data, "piayn.sqlite");
   // No tool environment is built before the startup migration of the old default project's sessions (legacy.ts) is done:
@@ -747,16 +734,15 @@ export async function serve(opts: ServeOptions) {
   const tellWorktree = (body: Record<string, unknown>) => { const d = JSON.stringify(maskDeep(body)); for (const st of streams) st.notify?.(d, "worktree"); };
   /**
    * A session's delete (POST /api/sessions/:id/delete; the archived sessions' cleanup, Stage 6.0l): hidden for good
-   * (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`; then its worktree folder goes
-   * (the branch stays). Throws SessionGone when it was deleted meanwhile.
+   * (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`. (Stage 9.5g1, D449) It is in
+   * the trash: its worktree folder and uploads go when it is finished (src/features/deleted.ts). Throws SessionGone
+   * when it was deleted meanwhile.
    */
   const deleteWhole = async (conv: any, id: string) => {
-    await prepares.get(String(Number(id))); // (Stage 6.8j) its worktree being made: once it is (then it goes too)
-    const wt = await sessionWorktree(agent, conv), pid = await sessionProject(agent, conv);
+    await prepares.get(String(Number(id))); // (Stage 6.8j) its worktree being made: once it is
     await deleteSession(conv);
     closeStreamsOf(id);
-    log(`session ${id} deleted`);
-    await dropWorktree(id, pid, wt);
+    log(`session ${id} deleted (in the trash)`);
   };
   /**
    * Deletes every session of a project (remove {sessions: "delete"}; inside the store's exclusive section, so none can be
@@ -769,7 +755,8 @@ export async function serve(opts: ServeOptions) {
    * (tombstone + abort, open streams get `event: gone`). A failure stops there (500 project_delete_failed {deleted,
    * total}): the sessions already deleted stay deleted, the project and the rest stay. A message sent between the check
    * and a session's delete is withdrawn by that delete, as with a single session delete, and a "!" command started
-   * meanwhile is stopped by it (src/features/shell.ts onSessionDeleted). Returns the deleted ids.
+   * meanwhile is stopped by it (src/features/shell.ts onSessionDeleted). (Stage 9.5g1) Never into the trash (the project
+   * goes): each is finished at once, its worktree folder and uploads gone before the project is. Returns the deleted ids.
    */
   const purgeSessions = async (pid: string, expect?: { active: number; archived: number }): Promise<string[]> => {
     const all = await projectSessions(agent, pid);
@@ -785,8 +772,7 @@ export async function serve(opts: ServeOptions) {
     const deleted: string[] = [];
     for (const c of convs) {
       const sid = String(c.id);
-      const wt = await sessionWorktree(agent, c);
-      try { await deleteSession(c); } catch (e) {
+      try { await deleteSession(c, { trash: false }); } catch (e) {
         if (!(e instanceof SessionGone)) {
           log(`project ${pid}: deleting session ${sid} failed: ${String((e as any)?.message ?? e)}; ${deleted.length} of ${convs.length} deleted, the project stays`);
           throw new ProjectError(500, "project_delete_failed", "could not delete every session; the project was kept", { deleted: deleted.length, total: convs.length });
@@ -795,7 +781,6 @@ export async function serve(opts: ServeOptions) {
       closeStreamsOf(sid);
       deleted.push(sid);
       log(`session ${sid} deleted (project ${pid})`);
-      await dropWorktree(sid, pid, wt);
     }
     return deleted;
   };
@@ -844,7 +829,7 @@ export async function serve(opts: ServeOptions) {
           // (a session deleted meanwhile never had it: folder and branch go, then its claim)
           const m = made;
           if (m) await discardWorktree(backends.get(p), p.path, m.worktree).then(() => releaseClaim(backends.get(p), p.path, sid, m.worktree)).then(() => { dropped = true; }, () => {});
-          await deleteSessionLocked(c).catch(() => {});
+          await deleteSessionLocked(c, { trash: false }).catch(() => {}); // (Stage 9.5g1: never in the trash)
           if (dropped) await clearWorktreeClaim(c, claim!).catch(() => {});
           log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;
@@ -931,6 +916,7 @@ export async function serve(opts: ServeOptions) {
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
   const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, runners, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)
+  const trash = registerDeleted({ route, json, log, agent, projects, backends, quietBackend, uploadsOf, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, revive: (id) => { goneIds.delete(id); }, onHostReady: (fn) => ssh.transport.onState((s) => { if (s.state === "ready") fn(); }) }); // the trash, deleted sessions finished (Stage 9.5g1, D449)
   // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
   agent.harness.resume();
   // (Stage 6.8j, D365) a session whose worktree the previous run was making when it stopped (meta.worktreePending; it
@@ -943,6 +929,8 @@ export async function serve(opts: ServeOptions) {
     hostReady: (h) => ssh.transport.state(h)?.state === "ready",
     onHostReady: (fn) => ssh.transport.onState((s) => { if (s.state === "ready") fn(s.id); }),
   });
+  // (Stage 9.5g1, D449) the trash: a delete cut short goes on, what is due is finished (not awaited: requests meanwhile)
+  void trash.resume().catch((e: any) => log(`trash: ${String(e?.message ?? e)}`));
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches

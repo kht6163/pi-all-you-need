@@ -116,10 +116,12 @@ describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a local p
     expect([plan.totals.worktrees, plan.sessions.find((x: any) => x.id === id.dirty).worktree]).toEqual([1, undefined]);
   }, 30000);
 
-  test("sessions: deleted as Delete does (their worktrees go, branches stay); one already gone stays (gone)", async () => {
+  test("sessions: deleted as Delete does (in the trash: their worktrees go once deleted for good, branches stay); one already gone stays (gone)", async () => {
     const r = await c.post("/api/cleanup", { ids: [id.clean, id.plain, "999999"], mode: "sessions" });
     expect([r.status, r.j]).toEqual([200, { done: [id.clean, id.plain], stayed: [{ id: "999999", why: "gone" }] }]);
     for (const x of [id.clean, id.plain]) expect((await c.get(`/api/sessions/${x}/state`)).status).toBe(404);
+    expect(existsSync(wt(id.clean!))).toBe(true);
+    expect((await c.post(`/api/trash/${id.clean}/purge`, {})).status).toBe(200);
     expect(existsSync(wt(id.clean!))).toBe(false);
     expect(hostGit(P, ["branch", "--list", `piayn/${id.clean}`]).trim()).toBe(`piayn/${id.clean}`);
     expect((await c.get(`/api/sessions/${id.active}/state`)).status).toBe(200);

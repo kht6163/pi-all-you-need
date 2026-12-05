@@ -69,7 +69,7 @@ export async function sweepWorktreeClaims(d: WorktreeSweepDeps): Promise<void> {
   const left: (typeof found[number] & { claim: string })[] = [];
   for (const s of found) {
     if (s.pending) {
-      try { await deleteSession(s.conv); } catch { continue; }
+      try { await deleteSession(s.conv, { trash: false }); } catch { continue; } // (Stage 9.5g1: never in the trash)
       d.log(`session ${s.id}: its worktree was still being made when the server stopped; the session was deleted${s.claim ? "" : " (a folder or branch git made for it stays)"}`);
     }
     if (s.claim) left.push(s as typeof left[number]);

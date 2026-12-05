@@ -1,0 +1,263 @@
+/**
+ * The trash and the finishing of deleted sessions (Stage 9.5g1, D449; design .wt/notes/9.5/design-purge.md §9).
+ *
+ * A delete (src/session-meta.ts deleteSession) hides the session at once (tombstone) and stops what runs in it; its item
+ * in `piayn.deleted` (src/deleted-doc.ts) keeps it in the trash for TRASH_DAYS, restorable. Then it is finished — its
+ * time up (looked at when the server starts and every hour), "delete for good" (POST /api/trash/<id>/purge), or at once
+ * for a delete that skips the trash (a project's, a session that failed to be made, PiP's): the final hooks (its design
+ * and Archify folders), its worktree folder (the branch stays), its uploads. Each step is written to
+ * the item when it ends, so a server that stops in the middle goes on from there at its next start (#34), as it runs
+ * again the delete's own hooks of an item without `stop`. Its rows go at a later start (Stage 9.5g2).
+ *
+ * Uploads (user decision 2026-12-05): the folder goes unless a session that may still read it — a live one, or one in
+ * the trash (a restore brings it back) — has it in its meta.forkedFrom chain (a fork shows its ancestor's attachments):
+ * then "kept", looked at again whenever finishing runs. A folder holding anything but plain files stays whole (logged).
+ *
+ * Routes (a person's: fetch()'s Origin, JSON and size checks apply to the POSTs):
+ *   GET  /api/trash                -> {ok, days, items: [{id, title, projectId?, at, expiresAt, state, archived?, by?, link?, restorable}]}
+ *   POST /api/trash/<id>/restore   -> {ok, restored: [ids]}; 404 not_in_trash, 409 restore_too_late | restore_parent_deleted | restore_project_gone
+ *   POST /api/trash/<id>/purge     -> {ok, purged: [ids]} (finished now, with the sessions deleted with it); 404 not_in_trash
+ *   POST /api/trash/purge          -> {ok, purged: [ids]} (every session in the trash)
+ * Each change goes to the open streams as `event: trash` {id, restored | purging}.
+ */
+import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
+import type { Backends, ProjectBackend } from "../backend.ts";
+import { DeletedDoc, type Deleted, type DeletedState, dueOf, haltAt, stepEnded, type StepEnd, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
+import { errLine, maskAll } from "../mask.ts";
+import type { Project, ProjectStore } from "../projects.ts";
+import { RestoreRefused, restoreSession, runFinalHooks, runStopHooks, setDeleteSettler } from "../session-meta.ts";
+import { worktreeSharers } from "../session-folder.ts";
+import type { Uploads } from "../upload.ts";
+import { removeWorktree } from "../worktrees.ts";
+import type { Json, Log, RouteFn } from "./route.ts";
+
+const ID = /^[1-9]\d{0,15}$/;
+const FORK_WALK = 64;
+const HOUR = 60 * 60 * 1000;
+const LIST_MAX = 500;
+
+export type DeletedDeps = {
+  route: RouteFn; json: Json; log: Log; agent: Agent;
+  projects: ProjectStore; backends: Backends;
+  /** an SSH project's backend once its host is ready (no login question), a local one's always (src/server.ts quietBackend) */
+  quietBackend: (p: Project) => ProjectBackend | undefined;
+  /** the project's Uploads (src/server.ts uploadsOf) */
+  uploadsOf: (p: Project) => Uploads;
+  notify: (data: string, event: string) => void;
+  /** a restored session's streams may open again (src/server.ts goneIds) */
+  revive: (id: string) => void;
+  /** run `fn` when an SSH host gets ready (what waited for it is tried again) */
+  onHostReady?: (fn: () => void) => void;
+};
+
+export function registerDeleted(d: DeletedDeps) {
+  const h = d.agent.harness;
+  const { log } = d;
+  const read = async (): Promise<Record<string, Deleted>> => ((await h.snapshot(DeletedDoc, context).catch(() => undefined)) as DeletedState | undefined)?.items ?? {};
+  const write = (id: string, fn: (it: Deleted) => void): Promise<void> =>
+    h.commit(async (tx: any) => { const doc = await tx.doc(DeletedDoc), it = doc.items[id]; if (it) fn(it); }, context).catch((e: any) => log(`session ${id}: its delete record not written: ${errLine(e)}`));
+  // one finishing (or restore) at a time: a restore never meets a half-finished item
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
+  const tell = (body: Record<string, unknown>) => d.notify(JSON.stringify(body), "trash");
+
+  /** The ids whose uploads a session that may still read them has in its fork chain (live, or in the trash). */
+  const forkReaders = async (items: Record<string, Deleted>, now: number): Promise<Set<string>> => {
+    const metas = new Map<string, any>();
+    const metaOf = async (id: string) => { if (!metas.has(id)) metas.set(id, await h.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined)); return metas.get(id); };
+    const from = (m: any, id: string): unknown => m?.forkedFrom?.sessionId ?? items[id]?.forkedFrom;
+    const out = new Set<string>();
+    let cursor: any;
+    for (let pages = 0; pages < 100_000; pages++) {
+      const c0 = cursor;
+      const page: any = await h.commit((tx: any) => tx.scanConversations({}, 200, c0), context);
+      for (const c of page.items as any[]) {
+        const id = String(c.id), m = await metaOf(id);
+        if (!m?.createdAt) continue;
+        if (m.deletedAt) { const it = items[id]; if (!it || trashState(it, now) !== "trash") continue; }
+        let f = from(m, id);
+        for (let i = 0; i < FORK_WALK && typeof f === "string" && ID.test(f) && !out.has(f); i++) { out.add(f); f = from(await metaOf(f), f); }
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    return out;
+  };
+
+  const projectOf = (id: string, it: Deleted): Project | undefined => {
+    try { return d.projects.resolveFor({ conversationId: id, projectId: it.projectId || null } as any); } catch { return undefined; }
+  };
+  /** Its worktree folder: the step's end, or undefined to try again later (the SSH host not ready). */
+  const dropWorktree = async (id: string, it: Deleted): Promise<StepEnd | undefined> => {
+    const wt = it.worktree!;
+    // a linked session its delete did not take still works in it: the folder stays with it
+    const left = (await worktreeSharers(d.agent, id, wt.path).catch(() => [])).length;
+    if (left) { if (it.wt !== "kept") log(`session ${id}: its worktree ${maskAll(wt.path)} kept: ${left} linked session(s) still work in it`); return "kept"; }
+    const p = projectOf(id, it);
+    if (!p) { log(`session ${id}: its worktree ${maskAll(wt.path)} left: its project is gone`); return { left: "its project is gone", tries: 3 }; }
+    const b = p.host ? d.quietBackend(p) : d.backends.get(p);
+    if (!b) return undefined;
+    try {
+      await removeWorktree(b, p.path, wt);
+      log(`session ${id}: removed its worktree (branch ${maskAll(wt.branch)} kept)`);
+      return "done";
+    } catch (e: any) {
+      const tries = (typeof it.wt === "object" ? it.wt.tries ?? 0 : 0) + 1;
+      log(`session ${id}: its worktree ${maskAll(wt.path)} was not removed: ${errLine(e)}${tries < 3 ? "; tried again later" : ""}`);
+      return { left: errLine(e, 300), tries };
+    }
+  };
+  /** Its uploads: the step's end, or undefined to try again later. */
+  const dropUploads = async (id: string, it: Deleted, readers: Set<string>): Promise<StepEnd | undefined> => {
+    if (it.pip) return "done"; // (PiP's own folder, data/pip/uploads: its delete hook)
+    if (readers.has(id)) { if (it.up !== "kept") log(`session ${id}: its uploads kept: a fork still reads them`); return "kept"; }
+    const p = projectOf(id, it);
+    if (!p) { log(`session ${id}: its uploads left: its project is gone`); return { left: "its project is gone" }; }
+    if (p.host && !d.quietBackend(p)) return undefined;
+    try {
+      const r = await d.uploadsOf(p).removeSession(id);
+      if (r === "done") log(`session ${id}: removed its uploads`);
+      else log(`session ${id}: its uploads left: ${r.left}`);
+      return r;
+    } catch (e: any) { log(`session ${id}: its uploads left: ${errLine(e)}`); return { left: errLine(e, 300) }; }
+  };
+
+  /** Finishes one (inside serial). */
+  const finishOne = async (id: string, readers: () => Promise<Set<string>>): Promise<void> => {
+    let it = (await read())[id];
+    if (!it) return;
+    if (it.final === undefined) {
+      await write(id, (x) => { x.final ??= Date.now(); });
+      log(`session ${id}: deleted for good${Date.now() >= it.at + TRASH_MS ? ` (in the trash ${TRASH_DAYS} days)` : ""}`);
+      tell({ id, purging: true });
+    }
+    haltAt("after-final");
+    if (it.hooks === undefined) {
+      await runFinalHooks(id);
+      await write(id, (x) => { x.hooks = Date.now(); });
+    }
+    haltAt("after-hooks");
+    it = (await read())[id];
+    if (!it) return;
+    if (it.worktree && !it.worktree.shared && !stepEnded(it.wt)) {
+      const r = await dropWorktree(id, it);
+      if (r) await write(id, (x) => { x.wt = r; });
+    }
+    if (!stepEnded(it.up, 1)) {
+      const r = await dropUploads(id, it, await readers());
+      if (r) await write(id, (x) => { x.up = r; });
+    }
+  };
+  /** Finishes `ids` (in order), then looks again at what was kept (a fork or a sharer may be gone now). */
+  const finishMany = async (ids: string[]): Promise<void> => {
+    let cache: Set<string> | undefined;
+    const readers = async () => (cache ??= await forkReaders(await read(), Date.now()));
+    for (const id of ids) { await finishOne(id, readers); cache = undefined; }
+    const items = await read();
+    for (const [id, it] of Object.entries(items)) {
+      if (it.final !== undefined && !ids.includes(id) && (it.wt === "kept" || it.up === "kept")) await finishOne(id, readers);
+    }
+  };
+  /** Its time up, or begun and not done: finished now. */
+  const finishDue = () => serial(async () => finishMany(dueOf(await read(), Date.now())));
+
+  /** The session and those deleted with it (`by`, all the way down) that are still in `items`. */
+  const withChildren = (items: Record<string, Deleted>, id: string, pick: (it: Deleted) => boolean): string[] => {
+    const out = [id];
+    for (let i = 0; i < out.length && out.length < 10_000; i++) for (const [cid, c] of Object.entries(items)) if (c.by === out[i] && !out.includes(cid) && pick(c)) out.push(cid);
+    return out;
+  };
+  /** "Delete for good": `ids` and what was deleted with them, finished now. */
+  const purgeNow = (only?: string) => serial(async () => {
+    const items = await read(), now = Date.now();
+    if (only !== undefined && !items[only]) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
+    const ids = only !== undefined ? withChildren(items, only, () => true) : Object.keys(items).filter((id) => trashState(items[id]!, now) === "trash");
+    await finishMany(ids);
+    return ids;
+  });
+
+  const restoreOne = async (id: string): Promise<void> => {
+    const it = (await read())[id];
+    if (!it) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
+    const late = (x: Deleted) => { if (trashState(x, Date.now()) !== "trash") throw new RestoreRefused("restore_too_late", "the session is being deleted for good; it cannot be restored"); };
+    late(it);
+    if (it.link) {
+      const pm: any = await h.snapshot(SessionMeta, Number(it.link) as any, context).catch(() => undefined);
+      if (!pm?.createdAt || pm.deletedAt) throw new RestoreRefused("restore_parent_deleted", `the session it belongs to (${it.link}) is deleted; restore that one`);
+    }
+    if (it.projectId && !d.projects.get(it.projectId)) throw new RestoreRefused("restore_project_gone", "its project is no longer in the list");
+    const conv = await h.conversation(Number(id) as any, context).catch(() => undefined);
+    if (!conv) throw new RestoreRefused("not_in_trash", "the session is not in the trash");
+    await restoreSession(conv, late);
+    d.revive(id);
+    log(`session ${id} restored from the trash`);
+  };
+  /** Restores `id`, then the sessions deleted with it (`by`) still in the trash. */
+  const restore = (id: string) => serial(async () => {
+    await restoreOne(id);
+    const done = [id];
+    const now = Date.now(), items = await read();
+    for (const cid of withChildren(items, id, (c) => trashState(c, now) === "trash").slice(1)) {
+      try { await restoreOne(cid); done.push(cid); } catch (e: any) { log(`session ${cid} (deleted with ${id}) not restored: ${errLine(e)}`); }
+    }
+    for (const x of done) tell({ id: x, restored: true });
+    return done;
+  });
+
+  /** At the start (after the Harness opened and its runs resumed): a delete cut short goes on, then what is due. */
+  const resume = async (): Promise<void> => {
+    const items = await read();
+    for (const [id, it] of Object.entries(items)) {
+      if (it.stop !== undefined) continue;
+      log(`session ${id}: its delete was cut short; it goes on`);
+      const conv = await h.conversation(Number(id) as any, context).catch(() => undefined);
+      await conv?.abort(context).catch(() => {});
+      await runStopHooks(id);
+      await write(id, (x) => { x.stop ??= Date.now(); });
+    }
+    await finishDue();
+  };
+
+  // a delete that skips the trash is finished as part of it, with what its delete took along (a project's session's subagents)
+  setDeleteSettler((id) => serial(async () => finishMany(withChildren(await read(), id, () => true))));
+  const timer = setInterval(() => { void finishDue().catch((e) => log(`trash: ${errLine(e)}`)); }, HOUR);
+  (timer as any).unref?.();
+  h.subscribeClose?.(() => { clearInterval(timer); setDeleteSettler(undefined); });
+  d.onHostReady?.(() => { void finishDue().catch(() => {}); });
+
+  const refused = (e: unknown) => {
+    if (e instanceof RestoreRefused) return d.json(e.code === "not_in_trash" ? 404 : 409, { error: e.message, code: e.code });
+    throw e;
+  };
+  d.route("/api/trash", { tree: true }, async ({ req, url, smallJson }) => {
+    const parts = url.pathname.split("/").slice(3); // after /api/trash
+    if (parts.length === 0) {
+      if (req.method !== "GET") return d.json(405, { error: "method not allowed" });
+      const items = await read(), now = Date.now();
+      const rows = Object.entries(items).sort((a, b) => b[1].at - a[1].at).slice(0, LIST_MAX).map(([id, it]) => {
+        const state = trashState(it, now);
+        return {
+          id, title: maskAll(it.spend?.t || "") || "(untitled)", ...(it.projectId ? { projectId: it.projectId } : {}),
+          at: it.at, expiresAt: it.at + TRASH_MS, state,
+          ...(it.archived ? { archived: true } : {}), ...(it.by ? { by: it.by } : {}), ...(it.link ? { link: it.link } : {}),
+          restorable: state === "trash",
+        };
+      });
+      return d.json(200, { ok: true, days: TRASH_DAYS, items: rows });
+    }
+    if (req.method !== "POST") return d.json(405, { error: "method not allowed" });
+    const { error } = await smallJson(1024);
+    if (error) return error;
+    try {
+      if (parts.length === 1 && parts[0] === "purge") return d.json(200, { ok: true, purged: await purgeNow() });
+      if (parts.length === 2 && ID.test(parts[0]!) && parts[1] === "restore") {
+        const restored = await restore(parts[0]!);
+        return d.json(200, { ok: true, restored });
+      }
+      if (parts.length === 2 && ID.test(parts[0]!) && parts[1] === "purge") return d.json(200, { ok: true, purged: await purgeNow(parts[0]!) });
+      return d.json(404, { error: "not found" });
+    } catch (e) { return refused(e); }
+  });
+
+  return { resume, finishDue, restore, purgeNow, items: read };
+}

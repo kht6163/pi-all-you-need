@@ -314,6 +314,28 @@ export class Uploads {
     return !!r?.ok;
   }
 
+  /**
+   * (Stage 9.5g1, D449) A deleted session's uploads, once it is finished: its folder (and the legacy place's) goes
+   * through the helper when it holds plain files only; one with anything else (a folder, a link: the agent or the user
+   * put something there) stays whole -> `{left}`. "done" also when there is none.
+   */
+  async removeSession(id: string): Promise<"done" | { left: string }> {
+    if (!/^\d+$/.test(id)) return { left: "bad id" };
+    for (const prefix of [this.prefix, ...(this.o.legacyPrefix !== undefined ? [this.o.legacyPrefix] : [])]) {
+      const want = this.join(this.conf.rootReal, prefix, id);
+      let abs: string;
+      try { abs = await this.conf.safe(`${prefix}/${id}`); } catch { return { left: `${prefix}/${id} is not a plain folder` }; }
+      if (!this.same(abs, want)) return { left: `${prefix}/${id} is not a plain folder` };
+      if (!(await this.exists(abs))) continue;
+      const list = await this.o.fs.call("listDir", [abs]);
+      if (!list?.ok || !Array.isArray(list.value)) return { left: `${prefix}/${id} could not be listed` };
+      if (list.value.some((e: any) => e?.kind !== "file")) return { left: `${prefix}/${id} holds more than plain files` };
+      const r = await this.o.fs.call("remove", [abs, { recursive: true, force: true }]);
+      if (!r?.ok) return { left: maskAll(`${prefix}/${id}: ${r?.error?.message ?? "not removed"}`) };
+    }
+    return "done";
+  }
+
   /** A stored image for a thumbnail, sniffed again on every request (the agent may have replaced the file). */
   async readImage(id: string, name: string): Promise<{ bytes: Uint8Array; mime: ImageMime } | undefined> {
     const abs = await this.file(id, name);

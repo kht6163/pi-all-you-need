@@ -141,6 +141,7 @@ describe("a local project whose worktree waits at its checkout", () => {
     expect(await steady("the delete waits", () => answered(del, 0).then((x) => x === "waiting"), 300)).toBe(true);
     writeFileSync(join(gate, "open"), "");
     expect((await del).status).toBe(200);
+    expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200); // (Stage 9.5g1: the folder goes once deleted for good)
     expect([(await c.get(`/api/sessions/${id}/state`)).status, existsSync(join(root, ".piayn", "worktrees", id))]).toEqual([404, false]);
     expect(hostGit(root, ["branch", "--list", `piayn/${id}`]).trim()).toBe(`piayn/${id}`); // (the branch stays, as for any delete)
   }, 60_000);

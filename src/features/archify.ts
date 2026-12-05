@@ -118,7 +118,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; transp
         if (r.code !== 0) deps.log(`archify folder of session ${cid} in a project: rm failed: ${maskClip(r.stderr, 300)}`);
       } catch (e: any) { deps.log(`archify folder of session ${cid} in a project: ${maskAll(String(e?.message ?? e))}`); }
     }
-  });
+  }, { final: true }); // (Stage 9.5g1) once the deleted session is finished, not while it is in the trash
 
   /** Archify's CLI for a session (see the head of this file). */
   const archify = async (conversationId: string, dir: string, args: readonly string[], o: ArchifyRunOptions): Promise<HostRunResult> => {

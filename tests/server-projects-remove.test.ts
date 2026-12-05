@@ -45,7 +45,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     expect(await ids()).toContain(sd);
   }, 40000);
 
-  test("with it: the project and every session (active and archived) go, open streams get `gone`; the folder, uploads and other projects stay; its runner is released", async () => {
+  test("with it: the project and every session (active and archived) go, open streams get `gone`; the folder and other projects stay, its sessions' uploads go (Stage 9.5g1: no trash for them); its runner is released", async () => {
     const d = (await c.get("/api/projects")).j.projects.find((p: any) => p.path === D);
     const f = (await c.post("/api/projects", { path: F })).j;
     const sd1 = (await c.get(`/api/sessions?project=${d.id}`)).j.sessions[0].id;
@@ -71,7 +71,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     expect(left.map((p: any) => p.id)).toEqual([f.id]);
     expect(left.find((p: any) => p.id === f.id).sessions).toEqual({ active: 2, archived: 0 });
     expect(readFileSync(join(D, "keep.txt"), "utf8")).toBe("KEEP\n");
-    expect(existsSync(join(D, ".piayn", "uploads", sd1, "pic.png"))).toBe(true); // uploads are kept, like a session delete
+    expect(existsSync(join(D, ".piayn", "uploads", sd1))).toBe(false); // (Stage 9.5g1) its sessions skip the trash: their uploads go with them
     expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(false);
     expect((await c.get(`/api/sessions?project=${d.id}`)).j.code).toBe("no_such_project");
     await waitLog(s, `project ${d.id} removed from the list with 3 session(s)`);

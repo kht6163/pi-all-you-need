@@ -198,6 +198,7 @@ describe("a remote project", () => {
     const [b] = await runTools(c, wsid, "STUB_BASH:pwd; git branch --show-current");
     expect([b.status, b.output]).toEqual(["done", `${wt}\npiayn/${wsid}\n`]);
     expect((await c.post(`/api/sessions/${wsid}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${wsid}/purge`, {})).status).toBe(200); // (Stage 9.5g1: the folder goes once deleted for good)
     await poll("the worktree removed", () => !existsSync(wt), { ms: 15_000 });
   }, 60_000);
 

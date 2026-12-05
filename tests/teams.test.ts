@@ -690,12 +690,20 @@ describe("over HTTP (stub server)", () => {
     expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "wt-member", id: m, inWorktree: true }, { name: "wt-sub", id: sub, inWorktree: true }] });
     // a member in the project root (another lead's) is not touched by this delete
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
-    await until(lead, () => !existsSync(wtPath) || undefined).catch(() => undefined);
-    const gone = await c.get(`/api/sessions/${m}/state`);
-    expect(gone.status).toBe(404);
-    expect((await c.get(`/api/sessions/${sub}/state`)).status).toBe(404);
-    expect(existsSync(wtPath)).toBe(false);
+    for (const x of [m, sub]) expect((await c.get(`/api/sessions/${x}/state`)).status).toBe(404);
     await waitLog(srv, `deleted (team member wt-member of deleted session ${lead}, in its worktree)`);
+    // (Stage 9.5g1, D449) in the trash the folder stays; the lead's restore brings back the members deleted with it
+    // and their names in its record
+    expect(existsSync(wtPath)).toBe(true);
+    const restored = await c.post(`/api/trash/${lead}/restore`, {});
+    expect([restored.status, [...restored.j.restored].sort()]).toEqual([200, [lead, m, sub].sort()]);
+    for (const x of [m, sub]) expect((await c.get(`/api/sessions/${x}/state`)).status).toBe(200);
+    expect((await c.get(`/api/sessions/${lead}/team`)).j.members.map((x: any) => x.name).sort()).toEqual(["wt-member", "wt-sub"]);
+    // deleted again, then for good: the members with it, and the folder
+    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/trash/${lead}/purge`, {})).j.purged.sort()).toEqual([lead, m, sub].sort());
+    for (const x of [m, sub]) expect((await c.get(`/api/sessions/${x}/state`)).status).toBe(404);
+    expect(existsSync(wtPath)).toBe(false);
   }, 60_000);
 });
 

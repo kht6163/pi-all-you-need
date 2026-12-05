@@ -149,6 +149,8 @@ describe("design routes", () => {
     const dir = join(HOME, "data", "design", id);
     expect(existsSync(dir)).toBe(true);
     expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    expect(existsSync(dir)).toBe(true); // (Stage 9.5g1: in the trash it stays; it goes once deleted for good)
+    expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200);
     expect(existsSync(dir)).toBe(false);
     await waitLog(s, `design folder of session ${id} removed (session deleted)`);
   }, 60000);

@@ -458,8 +458,8 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/run/` | the projects' shell scripts (`sh/<project id>`, one per project, 700) and `entry-host.sh`, the file helper bundle (`fs-helper.js`), pidfiles (`pgids/`: `host/<project id>/` for the projects' commands, `push-*` and `mcp-*` for the server's own), `spill/` (700, the tool runtime's temp files; emptied at start), `gh/` (700, empty working directory for host `gh` and `git`), `mcp/` (700, neutral cwd and run records), `ssh/` (SSH remote projects). What the sandbox of an older version left there (`entry.sh`, `fwd.py`, `node-proxy.cjs`, `proxy/`) is no longer used or removed: delete it by hand |
 | `$PIAYN_HOME/homes/<project id>/` | until Stage 6.4, the sandbox's `HOME` of each project (mounted at `/run/piayn/home`); no tool uses it now (they get your real `HOME`), and piayn neither reads nor removes them (the cleanup card's button for them went in Stage 7.0d): delete them by hand. `homes/archify-<session id>/` and `homes/design-<session id>/` are the scratch `HOME`s of an Archify finalize and a design check (700), removed with the session |
 | `$PIAYN_HOME/logs/server.log` | server log (masked, 600; rotated at 10 MiB, 2 old files kept: `.1`, `.2`). An older version's `proxy.log` (the sandbox's proxy) is left as it was |
-| `<project>/.piayn/worktrees/<session id>/` | a session's own git worktree (New session with "Own git worktree"; branch `piayn/<session id>`). Removed with "Remove worktree" or when the session is deleted (its confirmation says what goes with it: uncommitted changes, env files git ignores); the branch stays. Creating one adds `/.piayn/` to the repository's `.git/info/exclude`. While one is made, a file `.claim-<folder name>` next to it reserves the folder and the branch picked (they share the name; another piayn home's session of the same id takes the next one); a make that does not end in the session (git fails, the server or an SSH host's helper is killed meanwhile) has them removed — only those, the folder only when git says it is that worktree, the branch only when it has no commits of its own and no worktree has it — then or at the next start (an SSH project's once its host is connected) |
-| `<project>/.piayn/uploads/<session id>/` | files attached in the Web UI (see "Attachments"; add `.piayn/` to the project's `.gitignore`). Ordinary project files the agent sees and may change; they are kept when removed from a draft, when the session is deleted and when the project is removed from the list (delete them yourself). Uploads of the old default project stay in `workspace/uploads/<session id>/` and are still shown |
+| `<project>/.piayn/worktrees/<session id>/` | a session's own git worktree (New session with "Own git worktree"; branch `piayn/<session id>`). Removed with "Remove worktree" or when the deleted session leaves the trash (deleted for good; its confirmation says what goes with it: uncommitted changes, env files git ignores); the branch stays. Creating one adds `/.piayn/` to the repository's `.git/info/exclude`. While one is made, a file `.claim-<folder name>` next to it reserves the folder and the branch picked (they share the name; another piayn home's session of the same id takes the next one); a make that does not end in the session (git fails, the server or an SSH host's helper is killed meanwhile) has them removed — only those, the folder only when git says it is that worktree, the branch only when it has no commits of its own and no worktree has it — then or at the next start (an SSH project's once its host is connected) |
+| `<project>/.piayn/uploads/<session id>/` | files attached in the Web UI (see "Attachments"; add `.piayn/` to the project's `.gitignore`). Ordinary project files the agent sees and may change; they are kept when removed from a draft and while a deleted session is in the trash, and go when it is deleted for good (unless a fork that is still there, or in the trash, shows them: then with that fork; a folder holding anything but plain files stays). Removing a project from the list keeps them (delete them yourself), deleting it with its sessions removes them. Uploads of the old default project stay in `workspace/uploads/<session id>/` and are still shown |
 | `$PIAYN_HOME/workspace/` | only in homes from before Stage 2.1i: the old default project's folder. Never created any more; if sessions still belong to it, it becomes a normal project at startup (below) |
 
 ### Deleting sessions
@@ -473,6 +473,15 @@ break the id order, fork ancestry and task ownership it relies on). The only pur
 `deletedAt`, `titleSet`) are optional: a version bump would make an older piayn throw on every session touched since.
 The other side of that choice: an older piayn reading the same home ignores the flags, so archived and deleted
 sessions reappear there (and renamed titles may be replaced by the first message).
+
+**The trash** (Stage 9.5g1): a deleted session stays restorable for 7 days (`GET /api/trash`, `POST /api/trash/<id>/restore`;
+the sessions its delete took along — subagents, team members in its worktree, a workflow's earlier attempts — come back
+with it). What was running in it is stopped at the delete and does not come back: the run and queued messages, its
+schedules, held messages, a "!" command, background tasks and their logs, PR watches, webhooks, its Spend limit. Its
+worktree folder, uploads, design and Archify folders stay until it is deleted for good: when its 7 days are up (looked
+at when the server starts and every hour) or with `POST /api/trash/<id>/purge` (`/api/trash/purge`: all). A record of
+each (`piayn.deleted`) is written with the tombstone, so a delete or a finishing cut short by a stop goes on at the next
+start. A project deleted with its sessions, PiP's session and a session that failed to be made skip the trash.
 
 ### Projects in the meta; downgrade
 
@@ -1346,7 +1355,7 @@ are remembered in `localStorage` `piayn.closedProjects`). The **⋯** menu (arro
 sessions (active and archived) will be deleted with it, and says the folder and its files stay, except its sessions'
 own worktrees: how many of those folders go and, added up, the uncommitted changes and the env files git ignores in
 them (and how many could not be checked: at most 3 at once, none started after 6 s); confirming deletes
-the project and all its sessions (`{sessions: "delete"}`; refused while one of them is working). The active list holds only the 200 most recent sessions, so while it stopped short (the server's `more`)
+the project and all its sessions (`{sessions: "delete"}`; refused while one of them is working; they skip the trash: their worktrees and uploaded files go at once). The active list holds only the 200 most recent sessions, so while it stopped short (the server's `more`)
 each expanded group also loads its project's own list (`GET /api/sessions?project=<id>`, again on every list refresh)
 and shows "Loading sessions…" rather than "No sessions" until it arrives; 보관됨 is one flat list of archived sessions. 최근 / 프로젝트 is remembered
 (`piayn.sideView`), 보관됨 never is. A project whose folder cannot be used now shows a warning icon and its **+** is
@@ -1452,7 +1461,7 @@ changes and env files that would go with them, the worktrees it could not check 
 run on this computer (an SSH project's on its host: `du -sk` and the git commands of the delete
 confirmation), at most 3 at once, 5 s a size, none started after 15 s. Two ways: **워크트리만 지우기** removes their
 worktrees as "Remove worktree" does (the sessions stay, working in the project folder; branches and commits stay)
-and **세션까지 지우기** deletes the sessions as 삭제 does (their worktrees go too; uploaded files stay). Each asks in
+and **세션까지 지우기** deletes the sessions as 삭제 does (into the trash: their worktrees and uploaded files go when they are deleted for good). Each asks in
 the sheet first, with the same lines as the delete confirmation (Esc goes back to the list), then works through them
 ten at a time with its progress, says how many went and how many stayed (a session working, a worktree another
 session works in, or one changed meanwhile: no longer archived, deleted) and looks again. Esc or 닫기 closes the

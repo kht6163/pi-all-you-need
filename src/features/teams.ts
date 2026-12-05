@@ -25,7 +25,7 @@
  * GET /api/sessions/:id/team (Stage 3.4w, D113) tells the browser's delete confirmation which members go with a lead
  * (`inLeadWorktree`, the same test as the delete); a member's list row carries its link (src/agent.ts linkField).
  */
-import { context, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
+import { context, getSession, onModelChanged, onPersonMessage, onSessionDeleted, onSessionRestored, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { errLine, maskAll, maskClip, maskDeep } from "../mask.ts";
 import { within } from "../projects.ts";
@@ -162,6 +162,20 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
       const doc: TeamState = await tx.doc(TeamDoc, lconv.id);
       const r = Object.hasOwn(doc.members, link.name) ? doc.members[link.name] : undefined;
       if (r && r.sessionId === id) r.deletedAt = Date.now();
+    }, context).catch((e: any) => log(`session ${id}: its lead's team record not updated: ${errLine(e)}`));
+    changed(lead);
+  });
+  // (Stage 9.5g1, D449) a member back from the trash: its mark in its lead's record goes, while its name is still its own
+  onSessionRestored(async (cid) => {
+    const id = String(Number(cid));
+    const link = (await metaOf(id))?.parent;
+    if (!link || linkKind(link) !== "team" || !ID.test(String(link.sessionId))) return;
+    const lead = String(Number(link.sessionId));
+    const lconv = await getSession(agent, lead);
+    await lconv?.commit(async (tx: any) => {
+      const doc: TeamState = await tx.doc(TeamDoc, lconv.id);
+      const r = Object.hasOwn(doc.members, link.name) ? doc.members[link.name] : undefined;
+      if (r && r.sessionId === id) delete r.deletedAt;
     }, context).catch((e: any) => log(`session ${id}: its lead's team record not updated: ${errLine(e)}`));
     changed(lead);
   });

@@ -367,10 +367,12 @@ describe.skipIf(!hasGit)("per-session worktrees over HTTP", () => {
     expect(noOrigin.status).toBe(403);
   }, 60000);
 
-  test("deleting a session removes its worktree (branch kept); the server log never shows a key", async () => {
+  test("deleting a session removes its worktree once deleted for good (Stage 9.5g1; branch kept); the server log never shows a key", async () => {
     expect(existsSync(wtPath(sid2))).toBe(true);
     const r = await c.post(`/api/sessions/${sid2}/delete`, {});
     expect(r.status).toBe(200);
+    expect(existsSync(wtPath(sid2))).toBe(true);
+    expect((await c.post(`/api/trash/${sid2}/purge`, {})).status).toBe(200);
     expect(existsSync(wtPath(sid2))).toBe(false);
     expect(branches()).toContain(`piayn/${sid2}`);
     await waitLog(s, `session ${sid2}: removed its worktree`);
