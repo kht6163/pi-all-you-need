@@ -10,6 +10,7 @@ import { domRender, domUnmount } from "../../core/dom-root.ts";
 import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
+import { extEventBody } from "../extensions/switches.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import type { CallItem } from "./CallPart.tsx";
@@ -49,7 +50,7 @@ hook("toolCard", 53, (n: CardEl, item: CallItem, body: HTMLElement) => {
 
 /** The "memory" switch changed anywhere (`event: extensions`, Stage 3.2e): the tab's "off" banner follows. */
 sse("extensions", (ev) => {
-  const body = page.extEventBody(ev);
+  const body = extEventBody(ev);
   const x = body && Array.isArray(body.extensions) ? body.extensions.find((e: { id?: string }) => e && e.id === "memory") : null;
   if (x && typeof x.on === "boolean") tabLink.switched?.(x.on);
 }, 83);

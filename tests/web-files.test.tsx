@@ -8,6 +8,7 @@
 // Run: bun test tests/web-files.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores } from "../web/core/store.ts";
@@ -38,7 +39,7 @@ const opener = document.createElement("button");
 opener.id = "opener";
 app.append(opener);
 document.body.append(app);
-setPage({
+await standInPage({
   on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(name, fn); },
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),
   backStack: {

@@ -27,6 +27,7 @@ import { CanvasPart } from "./CanvasPart.tsx";
 import { close, compareOff, cv, dz, forget, load, look, lookRead, openDesign, render, seen, sending, setSplit, takeSwitch } from "./store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { page } from "../../core/page-ref.ts";
+import { extEventBody, extSwitches } from "../extensions/switches.ts";
 import { DESIGN_NAME_RE, designArchifyName } from "../../lib/design-first.ts";
 
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
@@ -151,7 +152,7 @@ if (page.has("on")) {
   overlay("design-compare", () => compareOff(true), { login: 92 });
   // the "design" switch (Stage 4.0b)
   sse("extensions", (ev) => {
-    const body = page.extEventBody(ev);
+    const body = extEventBody(ev);
     if (!body) return;
     switchSeq++;
     takeSwitch(switchOf(body));
@@ -161,7 +162,7 @@ if (page.has("on")) {
     if (cv) void load();
     const seq = ++switchSeq;
     let r: unknown;
-    try { r = await page.extSwitches(); } catch { return; }
+    try { r = await extSwitches(); } catch { return; }
     if (seq === switchSeq) takeSwitch(switchOf(r));
   }, 171);
   page.command("design-open", async (arg: unknown, sid: string) => {

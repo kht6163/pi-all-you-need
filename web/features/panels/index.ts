@@ -1,46 +1,23 @@
 // A session's side panels come back with it (Stage 5.0w, D272, D86 in part reversed; Stage 8.6b, D425: was
 // public/app.d/panels.js; after pi-pocket (MIT) f2f3e3c4, 9f9488ab): what a person opened or closed in a session (the
 // Files tile, the Design canvas and whether it showed the System view) is kept for it (web/lib/panels.ts: this tab
-// first, then this device; web/features/files and web/features/design call pnlNote (a port here, lent to them as
-// page.pnlNote) when a person opens or closes one — never a close by a session switch, a login or a deleted
+// first, then this device; web/features/files and web/features/design call pnlNote (./note.ts, imported since Stage
+// 9.0b) when a person opens or closes one — never a close by a session switch, a login or a deleted
 // session, nor an open made here). Back in that session, or after a reload, sessionOpen (194, after files' 65 and
 // design's 181) puts them as they were: the Files tile without taking the focus (not under 600 px: it would cover the
 // chat; the record stays), the canvas where it was (not under 900 px; not while design mode is off and the session has
 // no design: a state that tells this later opens it then, state 194). A session with no record keeps what shows (the
 // Files tile follows, D86). The records go with the session (sessionForget 84).
-import { fill } from "../../core/ports.ts";
 import { dsnNow, dsnSeenOf, dsnSwitch, openDesign as designOpen } from "../design/store.ts";
 import { closeFiles, openFiles } from "../files/store.ts";
 import { page } from "../../core/page-ref.ts";
 import { onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { stores } from "../../core/store.ts";
-import { PANELS_KEY, panelsDrop, panelsGet, panelsPut } from "../../lib/panels.ts";
+import { panelsDrop } from "../../lib/panels.ts";
+import { noteShows, panelsOf, pnlNote, read, write, type Rec } from "./note.ts";
 
-type Rec = { f?: number; d?: number | "sys" };
 const current = (): string | null => stores().session.getState().sid;
-const store = (kind: "tab" | "device"): Storage | null => { try { return kind === "tab" ? sessionStorage : localStorage; } catch { return null; } };
-const read = (kind: "tab" | "device"): string | null => { try { return store(kind)?.getItem(PANELS_KEY) ?? null; } catch { return null; } };
-const write = (kind: "tab" | "device", text: string): void => { try { store(kind)?.setItem(PANELS_KEY, text); } catch {} };
-/** Session `sid`'s record, or undefined. */
-export const panelsOf = (sid: string): Rec | undefined => panelsGet(read("tab"), read("device"), sid);
-
-/** (Stage 8.3l) The canvas of session `sid` as it shows ({d: 1 | "sys"}), or {}. */
-function designNowFor(sid: string): Rec {
-  const now = dsnNow();
-  return now && now.sid === String(sid) ? { d: now.sys ? "sys" : 1 } : {};
-}
-/**
- * A person opened or closed panel `k` ("f": Files, "d": Design) in session `sid`: `v` 1 (open), "sys" (the canvas's
- * System view) or 0 (closed). The other panel keeps what the record says, else what shows now.
- */
-export function pnlNote(sid: string, k: "f" | "d", v: unknown): void {
-  if (!sid) return;
-  const was = panelsOf(sid) || { ...(document.body.classList.contains("files-open") ? { f: 1 } : {}), ...designNowFor(sid) };
-  const now: Record<string, unknown> = { ...was };
-  if (v) now[k] = v; else delete now[k];
-  write("tab", panelsPut(read("tab"), sid, now, false));
-  write("device", panelsPut(read("device"), sid, now, true));
-}
+export { panelsOf, pnlNote };
 /** May the canvas open by itself for session `sid`? true / false, or null while neither the switch nor its count is known. */
 function designOk(sid: string): boolean | null {
   const on = dsnSwitch();
@@ -87,8 +64,9 @@ export function waitState(): void {
   if (ok) openDesign(w.sid, w.d);
 }
 
+// (the canvas as it shows, for pnlNote: note.ts does not import web/features/design, whose store imports note.ts)
+noteShows.design = (sid) => { const now = dsnNow(); return now && now.sid === String(sid) ? { d: now.sys ? "sys" : 1 } : {}; };
 if (page.has("on")) { // (the page, or a test's stand-in hub)
-  fill({ pnlNote }); // (lent to web/features/files and design as page.pnlNote)
   onOpen(194, pnlRestore);
   onState(194, waitState);
   onForget(84, (id) => { write("tab", panelsDrop(read("tab"), id)); write("device", panelsDrop(read("device"), id)); });

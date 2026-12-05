@@ -1,7 +1,8 @@
 // What the page lends the React parts by name (Stage 8.8m, D429; was public/app.d/bridge.js's PiaynBridge.legacy, Stage
 // 8.1d, D415): web/core/page-ref.ts `page.x` reads this object of the page (web/core/page/app.ts makes it:
 // pageMade().lent) unless a test set its own (setPage); globals.ts legacy() went in Stage 8.8r. Functions and getters read the
-// page when called (its store-backed names, the render binding the e2e replaces, window.copyText).
+// page when called (its store-backed names, the render binding the e2e replaces, window.copyText). A feature's own
+// name is not lent: another feature imports it (Stage 9.0b; tests/lint-web-roots.test.ts).
 import { callPort } from "../ports.ts";
 import { projectLabel, rawTitle } from "../../lib/core-sessions.ts";
 import { groupHides } from "../../lib/core-tools.ts";
@@ -20,12 +21,11 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     loadModels: (force?: boolean) => p.loadModels(force), get modelRows() { return p.modelRows; }, get modelsLoading() { return p.modelsLoading; },
     // (Stage 8.2j, D418) the sheets
     overlay: App.overlay,
-    renderConfirm: () => callPort("renderConfirm"), sheetOpener: () => p.sheetOpener(), focusBack: (n: unknown) => p.focusBack(n), syncInert: () => p.syncInert(), leaveSettings: p.leaveSettings,
+    sheetOpener: () => p.sheetOpener(), focusBack: (n: unknown) => p.focusBack(n), syncInert: () => p.syncInert(), leaveSettings: p.leaveSettings,
     forgetSession: p.forgetSession, renderSessions: p.renderSessions,
     refreshSessions: p.refreshSessions, projectById: p.projectById, setDeleting: p.setDeleting, deletingNow: p.deletingNow,
     // (Stage 8.2e) memory and SSH
     loadProjects: () => (p.projectsLoaded ? Promise.resolve() : p.loadProjects()),
-    extEventBody: (ev: unknown) => callPort("extEventBody", ev) ?? null, extSwitches: () => callPort("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => callPort("openExtension", id),
     // (Stage 8.2b) a feature's own setting on its switch's card; the switches that read a GET's or save's answer
     extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),
     extListTaken: (body: unknown) => {
@@ -68,12 +68,10 @@ export function pageLent(p: Record<string, any>): Record<string, unknown> {
     openCtxDialog: (o: unknown) => p.openCtxDialog(o),
     get favoritesState() { return p.favoritesState; }, get meDefault() { return p.meDefault; }, get meSeq() { return p.meSeq; },
     onViewportResize: (fn: () => void, keyboard?: () => void) => p.onViewportResize(fn, keyboard), uuid: () => p.uuid(),
-    // (Stage 8.3f, 8.3l) a person's open and close recorded for the session's panels (web/features/panels)
-    pnlNote: (sid: string, k: string, v: unknown) => callPort("pnlNote", sid, k, v),
     // (Stage 8.5g) the menus: a menu next to its opener, the page's size
     followOpener: (btn: Element, place: () => void, close: () => void) => p.followOpener(btn, place, close), coarse: () => p.coarse.matches,
     // (Stage 8.5h) the launcher's entries and its close; the open session's row (a stand-in when it is in none)
-    newTarget: () => p.newTarget(), syncNewTarget: () => p.syncNewTarget(), fetchProjects: () => p.loadProjects(), projectLabel: (x: unknown) => projectLabel(x), openPicker: (mode: string, o: unknown) => p.openPicker(mode, o), showProject: (pid: string) => callPort("showProject", pid),
+    newTarget: () => p.newTarget(), syncNewTarget: () => p.syncNewTarget(), fetchProjects: () => p.loadProjects(), projectLabel: (x: unknown) => projectLabel(x), openPicker: (mode: string, o: unknown) => p.openPicker(mode, o),
     focusComposer: () => { if (p.page !== "settings" && !p.mobile.matches) $("text").focus(); },
     currentRow: () => p.knownSessions().find((s: any) => s.id === p.current) || { id: p.current, title: p.TOPBAR.title() },
     noticeAction: () => p.noticeNow().action, dropWorktree: (id: string) => { delete p.sessionWorktrees[id]; }, showLogin: () => p.showLogin(),

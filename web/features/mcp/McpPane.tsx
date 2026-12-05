@@ -8,7 +8,7 @@
 // save; no secret or command goes to the URL or storage (localStorage keeps only the chosen view). Colours come from
 // data-* attributes and web/features/mcp/mcp.css.
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
-import { page } from "../../core/page-ref.ts";
+import { openExtension } from "../extensions/shared.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
@@ -149,7 +149,7 @@ export default function McpPane() {
           <>
             <span>{t("mcp.off")}</span>
             {/* (Stage 3.7r: the Extensions tab scrolled to the MCP card, its switch focused) */}
-            <button type="button" className="link-btn" onClick={() => page.openExtension("mcp")}>{t("mcp.offGo")}</button>
+            <button type="button" className="link-btn" onClick={() => openExtension("mcp")}>{t("mcp.offGo")}</button>
           </>
         ) : null}
       </p>

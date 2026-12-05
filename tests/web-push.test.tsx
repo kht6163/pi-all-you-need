@@ -13,6 +13,7 @@ import { ROOT } from "./helpers/env.ts";
 import { cssFile, cssSource, htmlSource, publicSource, spriteSource, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -37,7 +38,7 @@ document.body.append(app);
 const opener = document.createElement("button");
 opener.id = "opener";
 document.body.append(opener);
-setPage({
+await standInPage({
   on: (name: string, fn: any, order: number) => page.hooks.set(`${name} ${order}`, [order, fn]),
   onSse: (e: string, fn: any, o: { stream: string; order: number }) => page.sses.push([e, o.order, o.stream, fn]),
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn, o.close]),

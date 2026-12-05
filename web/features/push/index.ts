@@ -12,6 +12,7 @@ import { fill } from "../../core/ports.ts";
 import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
+import { extEventBody, extSwitches } from "../extensions/switches.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen } from "../../core/lifecycle.ts";
 import { openMenu, setHidden } from "../../core/menus.ts";
@@ -61,7 +62,7 @@ export function pushFromExtList(body: unknown): void {
 }
 /** The "push" switch changed anywhere (`event: extensions` {extensions, rev, boot}, Stage 3.2e). */
 export function onPushSwitch(ev: unknown): void {
-  const body = page.extEventBody(ev);
+  const body = extEventBody(ev);
   if (!body) return;
   sw.seq++;
   takePushSwitch(body);
@@ -74,7 +75,7 @@ export async function loadPushSwitch(): Promise<void> {
   const seq = ++sw.seq;
   sw.loading = seq;
   let r: unknown;
-  try { r = await page.extSwitches(); } catch { return; } finally { if (sw.loading === seq) sw.loading = 0; }
+  try { r = await extSwitches(); } catch { return; } finally { if (sw.loading === seq) sw.loading = 0; }
   if (seq === sw.seq) takePushSwitch(r);
 }
 /** (Stage 3.7w review) The switch not known yet: read it, joining the GET under way (one more would only throw that one's answer away). */

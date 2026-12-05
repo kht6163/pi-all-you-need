@@ -7,6 +7,7 @@
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
+import { openExtension } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet } from "../../core/sheet.tsx";
 import { dlgLink, draw as drawPhase, push } from "./store.ts";
@@ -121,7 +122,7 @@ export async function pshDo(act: string): Promise<void> {
   const d = dlg;
   if (!d) return;
   if (act === "close" || act === "cancel") { closePush(true); return; }
-  if (act === "extensions") { closePush(false); page.openExtension("push"); return; }
+  if (act === "extensions") { closePush(false); openExtension("push"); return; }
   if (pshBusy(d)) return;
   if (act === "continue" && d.preview && d.phase === "target" && pushRetypeOk(d.preview, d.typed)) { await pshPreview({ token: d.preview.token, retype: d.typed.trim() }); return; }
   if (act === "push") { await pshPush(); return; }

@@ -11,6 +11,7 @@ import { part } from "../../core/places.tsx";
 import { expose } from "../../core/test-window.ts";
 import { entry, type LaunchBuilder } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
+import { showProject } from "../topbar/actions.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { LauncherHost } from "./Launcher.tsx";
@@ -84,7 +85,7 @@ if (page.has("on")) {
   entry("launcher", 90, (b: LaunchBuilder) => b.act(t("settings.appearance"), "monitor", () => page.backStack?.whenIdle?.(() => { page.openSettings("general"); document.getElementById("sg-look-h")?.scrollIntoView({ block: "nearest" }); }), { keywords: "font text size width density theme" }));
   entry("launcher", 100, (b: LaunchBuilder) => { for (const tab of SETTINGS_TABS) b.act(t("launcher.settings", { tab: t(`settings.${tab}`) }), "settings", () => page.openSettings(tab)); });
   entry("launcher", 110, (b: LaunchBuilder) => b.act(t("keys.title"), "keyboard", () => openKeys(), { keys: "?" }));
-  entry("launcher", 120, (b: LaunchBuilder) => { for (const p of projects()) b.add({ kind: "project", icon: "folder", label: page.projectLabel(p) ?? "", detail: p.display || p.path || "", run: () => { page.leaveSettings(); page.showProject(p.id); } }); });
+  entry("launcher", 120, (b: LaunchBuilder) => { for (const p of projects()) b.add({ kind: "project", icon: "folder", label: page.projectLabel(p) ?? "", detail: p.display || p.path || "", run: () => { page.leaveSettings(); showProject(p.id); } }); });
   overlay("launcher", () => closeLauncher(false), { login: 40 });
   overlay("keys", () => closeKeys(), { login: 50 });
 }

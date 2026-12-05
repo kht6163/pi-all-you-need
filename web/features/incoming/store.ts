@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
+import { extSwitches } from "../extensions/switches.ts";
 import { api } from "../../core/api.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { openSchedules } from "../schedules/store.ts";
@@ -39,7 +40,7 @@ async function load(run: number): Promise<void> {
   const s = inc.getState(), jobs: Promise<unknown>[] = [];
   if (!s.state) jobs.push((api(`/api/sessions/${encodeURIComponent(s.sid)}/state`) ?? Promise.reject(new Error("no api"))).then((st) => take({ state: st }), (err) => { if (!loggedOut(err)) take({ stateErr: err as ApiError }); }));
   jobs.push((api("/api/webhooks") ?? Promise.reject(new Error("no api"))).then((r) => take({ hooks: r }), (err) => { if (!loggedOut(err)) take({ hooks: null }); }));
-  jobs.push((page.extSwitches() ?? Promise.reject(new Error("no switches"))).then((r) => take({ switches: r }), (err) => { if (!loggedOut(err)) take({ switches: null }); }));
+  jobs.push(extSwitches().then((r) => take({ switches: r }), (err) => { if (!loggedOut(err)) take({ switches: null }); }));
   await Promise.all(jobs);
 }
 

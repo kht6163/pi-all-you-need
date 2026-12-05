@@ -9,6 +9,7 @@
 // Run: bun test tests/web-design.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 import { loadLib } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -38,7 +39,7 @@ sched.id = "sched-chip";
 const text = document.createElement("textarea");
 text.id = "text";
 document.body.append(sched, main, text);
-setPage({
+await standInPage({
   on: (name: string, fn: any, order: number) => { page.hooks.push([name, order, fn]); },
   onSse: (event: string, fn: any, o: { stream: string; order: number }) => { page.sse.push([event, o.stream, o.order, fn]); },
   command: (name: string, run: any) => { page.commands.set(name, run); },

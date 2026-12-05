@@ -6,14 +6,14 @@
 import { overlay } from "../../core/layers.ts";
 import { part } from "../../core/places.tsx";
 import { fill } from "../../core/ports.ts";
-import { closeConfirm, confirmDanger, renderConfirm } from "./confirm.ts";
+import { closeConfirm, confirmDanger } from "./confirm.ts";
 import { Confirm, confirmKeys } from "./Confirm.tsx";
 import { installDrawer, openSidebar, setDrawer, syncInert } from "./drawer.ts";
 import { showApp, showLogin, signOut } from "./login.ts";
 import { LoginCard } from "./Login.tsx";
 import { page } from "../../core/page-ref.ts";
 
-fill({ closeConfirm, confirmDanger, openSidebar, renderConfirm, setDrawer, showApp, showLogin, syncInert });
+fill({ closeConfirm, confirmDanger, openSidebar, setDrawer, showApp, showLogin, syncInert });
 // (Stage 8.9f, D438) the frame's #confirm and #login
 part("confirm", Confirm, { props: () => ({}) });
 part("login", LoginCard, { props: () => ({}) });

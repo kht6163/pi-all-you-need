@@ -4,6 +4,7 @@
 import { api } from "../../core/api.ts";
 import { type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
+import { openExtension } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { closePrWatch, cur, field, focus, openPrWatch, prw, type Dlg, type View } from "./store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -42,7 +43,7 @@ const q = (s: string) => `#prw-body ${s}`;
 export async function prwDo(act: string, id = 0): Promise<void> {
   const d = prw.getState().dlg;
   if (!d || d.busy) return;
-  if (act === "extensions") { closePrWatch(false); page.openExtension("pr-watch"); return; } // (Stage 3.7w: its card in view)
+  if (act === "extensions") { closePrWatch(false); openExtension("pr-watch"); return; } // (Stage 3.7w: its card in view)
   if (act === "stop" || act === "keep") {
     focus.next = q(`[data-prw-act="${act === "stop" ? "keep" : "stop"}"][data-prw-id="${CSS.escape(String(id))}"]`);
     setDlg(d, { asking: act === "stop" ? id : 0, msg: null });

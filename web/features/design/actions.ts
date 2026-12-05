@@ -19,6 +19,7 @@ import { loggedOut } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { close, compareOff, cv, errorText, isMobile, look, memOf, portClose, render, sending, setSplit, takeSwitch, write } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { openExtension } from "../extensions/shared.ts";
 import { checkDesignMessage, DESIGN_SPLIT, designFind, designLabelDiff, designListUrl, designNewest, designPinMsg, designPins, designSendText, designSplitAt, designSplitKey, designTextDiff } from "../../lib/design.ts";
 import { DESIGN_SYSTEM_ROW } from "../../lib/design-system.ts";
 
@@ -360,7 +361,7 @@ export function click(e: Event): void {
   else if (act === "panel") { look.panelOff = !look.panelOff; write("piayn.design.panel", look.panelOff ? "off" : "on"); render(); }
   else if (act === "sheet") { m.sheet = !m.sheet; render(); }
   else if (act.startsWith("tab-")) { m.tab = act.slice(4); m.sheet = true; render(); }
-  else if (act === "switch") { close(false); page.openExtension("design"); }
+  else if (act === "switch") { close(false); openExtension("design"); }
   else if (act === "reload") reload();
   else if (act === "pin") void pin();
   else if (act === "draft-cancel") { cv.draft = null; render(); }

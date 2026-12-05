@@ -5,6 +5,7 @@
 // nobody lends: a function does nothing (an async one resolves), a value is undefined.
 // Usage: import { page } from "../../core/page-ref.ts"; page.notice(() => t("x.failed")); page.modelRows ?? [].
 // One member per line, by name (the B commits add theirs: a rebase keeps both; a value or async name: its list too).
+// (Stage 9.0b) Only the page's own names: a feature imports another feature's (tests/lint-web-roots.test.ts).
 
 type Lent = Record<string, any>;
 
@@ -23,7 +24,7 @@ const lent = (): Lent => {
 /** The names read as values (not called). */
 const VALUES = /* @__PURE__ */ new Set(/* @__PURE__ */ "backStack busyMode favoritesState lastActivity listEvents meDefault mePinned meSeq modelRows modelsLoading noticeMsg providerReady sendHold sending sessionPrepares sessionProjects sessionWorktrees sessionsLoading uploadMax wtHeard".split(" "));
 /** The names whose call returns a promise (one nobody lends: a resolved one). */
-const ASYNC = /* @__PURE__ */ new Set(/* @__PURE__ */ "api confirmDanger copyText ensureSession extSwitches fetchProjects loadEarlier loadModels loadProjects newSession refreshMe refreshSessions renameSession showFullOutput".split(" "));
+const ASYNC = /* @__PURE__ */ new Set(/* @__PURE__ */ "api confirmDanger copyText ensureSession fetchProjects loadEarlier loadModels loadProjects newSession refreshMe refreshSessions renameSession showFullOutput".split(" "));
 
 export type PageApi = {
   /** Whether the page (or a test's stand-in) lends function `name`: a feature registers on the hub only when it is there. */
@@ -59,9 +60,7 @@ export type PageApi = {
   enqueueUpload(sid: string, a: unknown, after: unknown): void;
   ensureSession(title?: string): Promise<string | undefined>;
   extCard(row: unknown, card: Element): void;
-  extEventBody(ev: unknown): any | undefined;
   extListTaken(body: unknown): void;
-  extSwitches(): Promise<any>;
   favoritesState: any | undefined;
   fetchProjects(): Promise<void>;
   first(name: string, ...a: unknown[]): unknown | undefined;
@@ -101,7 +100,6 @@ export type PageApi = {
   onViewportResize(f: () => void, keyboard?: () => void): void;
   openAux(kind: string, id: string): any | undefined;
   openCtxDialog(o: Record<string, unknown>): any | undefined;
-  openExtension(id: string): void;
   openInWorktree(): unknown | undefined;
   openMenu(s: unknown, btn: Element | null | undefined, at?: unknown): void;
   openPicker(mode: string, o?: unknown): void;
@@ -111,7 +109,6 @@ export type PageApi = {
   openToolGroup(gr: Element): void;
   overlay(name: string, o: { close: () => void; closeOn: Record<string, number> }): void;
   pickerOpen(): boolean | undefined;
-  pnlNote(sid: string, k: string, v: unknown): void;
   projectById(id: string | null | undefined): any | undefined;
   projectLabel(p: unknown): string | undefined;
   projectOfSession(s: unknown): any | undefined;
@@ -124,7 +121,6 @@ export type PageApi = {
   reloadProjects(): void;
   renameSession(id: string, title: string): Promise<unknown>;
   renderChip(): void;
-  renderConfirm(): void;
   renderCtxDialog(): void;
   renderSessions(): void;
   sendHold: any | undefined;
@@ -148,7 +144,6 @@ export type PageApi = {
   sheetOpener(): Element | null | undefined;
   showLogin(): void;
   showFullOutput(b: unknown): Promise<unknown>;
-  showProject(pid: string): void;
   stop(): void;
   syncHash(): void;
   syncHeader(cached?: unknown): void;

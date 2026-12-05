@@ -70,6 +70,42 @@ describe("Stage 8.9i: one React root", () => {
     expect(Object.keys(filled).filter((k) => !members.includes(k))).toEqual([]);
   });
 
+  test("(Stage 9.0b) a feature imports another feature's names: lent never forwards a name to the port of that name, and the six names it lent until 9.0b are not in PageApi, lent or Ports", () => {
+    const members = (file: string, alias: string): string[] => {
+      const sf = ts.createSourceFile(file, readFileSync(join(ROOT, file), "utf8"), ts.ScriptTarget.Latest, true);
+      const out: string[] = [];
+      sf.forEachChild((n) => {
+        if (ts.isTypeAliasDeclaration(n) && n.name.text === alias && ts.isTypeLiteralNode(n.type)) for (const m of n.type.members) if (m.name && ts.isIdentifier(m.name)) out.push(m.name.text);
+      });
+      return out;
+    };
+    const lentFile = "web/core/page/lent.ts";
+    const sf = ts.createSourceFile(lentFile, readFileSync(join(ROOT, lentFile), "utf8"), ts.ScriptTarget.Latest, true);
+    const lentKeys: string[] = [], forwards: string[] = [];
+    const visit = (n: ts.Node): void => {
+      if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name)) {
+        lentKeys.push(n.name.text);
+        const key = n.name.text;
+        const look = (m: ts.Node): void => {
+          if (ts.isCallExpression(m) && ts.isIdentifier(m.expression) && m.expression.text === "callPort" && m.arguments[0] && ts.isStringLiteral(m.arguments[0]) && m.arguments[0].text === key) forwards.push(key);
+          ts.forEachChild(m, look);
+        };
+        look(n.initializer);
+      } else if ((ts.isGetAccessor(n) || ts.isMethodDeclaration(n)) && ts.isIdentifier(n.name)) lentKeys.push(n.name.text);
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    expect(lentKeys.length).toBeGreaterThan(50);
+    expect(forwards).toEqual([]); // (a feature's name: the other feature imports it)
+    const six = ["extEventBody", "extSwitches", "openExtension", "pnlNote", "renderConfirm", "showProject"];
+    const pageApi = members("web/core/page-ref.ts", "PageApi"), ports = members("web/core/ports.ts", "Ports");
+    expect(pageApi.length).toBeGreaterThan(50);
+    expect(six.filter((n) => lentKeys.includes(n) || pageApi.includes(n) || ports.includes(n))).toEqual([]);
+    // no web file reads them off the page (page.extSwitches, page.has("pnlNote"), ...)
+    const off = webPer.filter(({ c }) => c.calls.some((x) => six.some((n) => x.callee === `page.${n}` || (x.callee === "page.has" && x.args[0] === n)))).map(({ f }) => f);
+    expect(off).toEqual([]);
+  });
+
   test("tests/helpers: no island stand-ins left (W.partsKept, W.partsIn, W.shell draw parts)", () => {
     expect(existsSync(join(ROOT, "tests", "helpers", "web-kept.ts"))).toBe(false);
     const helper = code(["tests/helpers/web.ts"]);

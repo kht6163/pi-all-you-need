@@ -4,6 +4,7 @@
 // ended or its branch changed: the open tree is listed again in place). Kept small: this is the first chunk.
 import { createStore } from "zustand/vanilla";
 import { page } from "../../core/page-ref.ts";
+import { pnlNote } from "../panels/note.ts";
 import { treeRunEnded, writeOpenFolders } from "../../lib/files-first.ts";
 
 export type FilesState = {
@@ -36,14 +37,14 @@ export function openFiles({ quiet = false }: { quiet?: boolean } = {}): void {
   page.closeOverlays("open:overlay"); // the session and project menus
   files.setState({ open: true, sid, opener: a && a !== document.body && !(b && b.contains(a)) ? a : null, back: false, ...(quiet ? {} : { focusN: s.focusN + 1 }) });
   document.body.classList.add("files-open");
-  if (!quiet) page.pnlNote(sid, "f", 1);
+  if (!quiet) pnlNote(sid, "f", 1);
 }
 
 /** Closes the tile; `refocus` true: a person closed it (Esc, Back, the close button, Alt+E): recorded, the focus back. */
 export function closeFiles(refocus?: unknown): void {
   const s = files.getState();
   if (!s.open) return;
-  if (refocus === true) page.pnlNote(s.sid, "f", 0); // (Stage 5.0w)
+  if (refocus === true) pnlNote(s.sid, "f", 0); // (Stage 5.0w)
   const b = box();
   files.setState({ open: false, back: refocus === true || !!(b && b.contains(document.activeElement)) });
   document.body.classList.remove("files-open");

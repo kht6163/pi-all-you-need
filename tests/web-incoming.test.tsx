@@ -7,6 +7,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -25,7 +26,7 @@ const page = {
 const hold = (path: string) => new Promise((resolve, reject) => { const l = page.held.get(path) ?? []; l.push({ resolve, reject }); page.held.set(path, l); });
 const answer = async (path: string, v: unknown) => { const h = page.held.get(path)?.shift(); if (!h) throw new Error(`nothing asked: ${path}`); await act(async () => { if (v instanceof Error) h.reject(v); else h.resolve(v); }); };
 const App = g.PiaynLib.hookRegistry(["sessionMenu", "launcher", "state", "sessionForget"]);
-setPage({
+await standInPage({
     on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
     overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
     backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },

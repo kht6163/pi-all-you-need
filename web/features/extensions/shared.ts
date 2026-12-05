@@ -1,48 +1,22 @@
 // What the page shares about the switches (Stage 3.1a, 5.3k; was public/app.d/extensions.js until Stage 8.7g): the GET
-// of the switches everyone asks for while one is under way, an `event: extensions` body parsed once, openExtension, and
-// the tab's stream handlers. In the first chunk. Provided (extensions/index.ts): app.d/mcp.js asks bridgeCall, the
-// React features that read them through web/core/page-ref.ts get them from the page's lent object (spend imports them, 8.7f).
-import { api } from "../../core/api.ts";
+// of the switches everyone asks for while one is under way and an `event: extensions` body parsed once (./switches.ts),
+// openExtension, and the tab's stream handlers. In the first chunk. The features import them (Stage 9.0b; the page lent
+// them as page.x until then).
 import { sse } from "../../core/sse.ts";
+import { extEventBody, extSwitches, extSwitchesLoad, setSwitchesStandIn } from "./switches.ts";
 import { onEvent, onStreamOpen, redraw, want } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 
-let switchesLoad: Promise<unknown> | null = null;
-/**
- * GET /api/extensions for everyone who asks while one is under way (Stage 5.3k, review fe-perf §2): the features that read
- * their switch when a stream opens (push, spend, session-tags, design), ssh's first look and this tab's load, so a
- * stream's open sends one, not one each. Shared only while it runs; each caller keeps its own guard against an older
- * answer (a seq, the list's revision). The answer is read, never changed.
- */
-export function extSwitches(): Promise<unknown> {
-  if (!switchesLoad) {
-    const p = api("/api/extensions");
-    switchesLoad = p;
-    const done = () => { if (switchesLoad === p) switchesLoad = null; };
-    p.then(done, done);
-  }
-  return switchesLoad;
-}
-/** The GET under way (window.__piayn.extSwitchesLoad: the e2e waits for a quiet moment), else null. */
-export const extSwitchesLoad = (): Promise<unknown> | null => switchesLoad;
-
-const bodies = new WeakMap<object, unknown>();
-/** An `event: extensions` body, parsed once for all its handlers (Stage 5.3k; ten features listen): null when it is not JSON. */
-export function extEventBody(ev: { data?: unknown }): any {
-  if (!ev || typeof ev !== "object") return null;
-  if (!bodies.has(ev)) {
-    let body: unknown = null;
-    try { body = JSON.parse(String(ev.data)); } catch {}
-    bodies.set(ev, body);
-  }
-  return bodies.get(ev);
-}
+export { extEventBody, extSwitches, extSwitchesLoad, setSwitchesStandIn };
 
 /** Settings > Extensions with one switch's card in view and its chosen option focused (e.g. MCP's "turn it on" link). */
-export function openExtension(id: string): void {
+export let openExtension = (id: string): void => {
   want(id); // (the tab's store; its list, when it shows, finds the card)
   page.openSettings("extensions");
-}
+};
+let real: typeof openExtension | undefined;
+/** A test's stand-in for openExtension (null: back to the real one; the binding reassigned, the setter not in the bundle). */
+export function setOpenExtensionStandIn(f: typeof openExtension | null): void { real ??= openExtension; openExtension = f ?? real; }
 
 /** (Stage 8.2b) The cards a feature added to (extCard) drawn again at once: background's limit after a save or a read. */
 export const renderExtensions = (): void => redraw();

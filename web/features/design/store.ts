@@ -13,6 +13,7 @@ import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
 import { page } from "../../core/page-ref.ts";
+import { pnlNote } from "../panels/note.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { designListUrl, designSplit } from "../../lib/design-first.ts";
 
@@ -160,8 +161,8 @@ export function show(sid: string, quiet: boolean): void {
     grip.hidden = false;
     document.querySelector(".main")!.classList.add("dsn-open");
     setSplit(look.split, false);
-    page.backStack?.open("design", () => { page.pnlNote(sid, "d", 0); close(false); }); // (Back: a person closed it, Stage 5.0w)
-    if (!quiet) page.pnlNote(sid, "d", memOf(sid).sys ? "sys" : 1);
+    page.backStack?.open("design", () => { pnlNote(sid, "d", 0); close(false); }); // (Back: a person closed it, Stage 5.0w)
+    if (!quiet) pnlNote(sid, "d", memOf(sid).sys ? "sys" : 1);
     canvasUi.setState({ open: true });
   }
   memOf(sid).open = true;
@@ -192,7 +193,7 @@ export function compareOff(draw: boolean): void {
 export function close(refocus: boolean): void {
   if (!cv) return;
   const sid = cv.sid;
-  if (refocus) page.pnlNote(sid, "d", 0); // (a person closed it: Esc, Close, the pill; Stage 5.0w)
+  if (refocus) pnlNote(sid, "d", 0); // (a person closed it: Esc, Close, the pill; Stage 5.0w)
   compareOff(false);
   portClose();
   dssClear();

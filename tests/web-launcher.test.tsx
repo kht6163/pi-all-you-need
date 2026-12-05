@@ -11,6 +11,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cssSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -27,7 +28,7 @@ const page = {
   overlays: new Map<string, [() => void, Record<string, number>]>(),
 };
 const App = g.PiaynLib.hookRegistry(["launcher", "sessionMenu", "headMenu"]);
-setPage({
+await standInPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
   closeOverlays: (o: string) => { page.occasions.push(o); },

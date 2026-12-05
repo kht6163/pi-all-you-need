@@ -11,6 +11,7 @@ import { ROOT } from "./helpers/env.ts";
 import { cssSource, htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage, pageOwn } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
@@ -19,7 +20,7 @@ const sses: [string, number, string, (ev: any) => unknown][] = [];
 let did: string[] = [];
 let session = "7", projectId = "p1";
 const PROJECTS = [{ id: "p1", name: "one", path: "/w/one" }, { id: "p2", name: "two", path: "/w/two" }];
-setPage({
+await standInPage({
   on: (h: string, fn: any, o: number) => regs.push([h, o, fn]),
   onSse: (e: string, fn: any, o: { stream: string; order: number }) => sses.push([e, o.order, o.stream, fn]),
   currentSession: () => session, currentProjectId: () => projectId, projects: () => PROJECTS, loadProjects: async () => {},

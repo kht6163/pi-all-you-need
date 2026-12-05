@@ -8,6 +8,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -32,7 +33,7 @@ document.body.append(pane);
 const newBtn = document.createElement("button");
 newBtn.id = "new";
 document.body.append(newBtn);
-setPage({
+await standInPage({
   on: (name: string, fn: any, order: number) => { page.hooks.set(`${name} ${order}`, fn); },
   closeOverlays: (o: string) => page.log.push(["closeOverlays", o]), renderConfirm: () => page.log.push(["renderConfirm"]),
   confirmDanger: async (o: any) => { page.confirms.push({ title: o.title(), body: o.body() }); return page.answer; },

@@ -30,8 +30,6 @@ export type Ports = {
   editInstructions(id: string): Promise<void>;
   editResend(sid: string | null, entryId: unknown, text: string): void;
   exportSession(s: unknown): void;
-  extEventBody(ev: unknown): any;
-  extSwitches(): Promise<unknown>;
   findClose(refocus?: boolean): void;
   flowActive(): boolean;
   foldsChanged(): void;
@@ -64,18 +62,15 @@ export type Ports = {
   noteServerClock(at: unknown): void;
   openCtxDialog(o: unknown): void;
   openCtxPanel(sid: string | null | undefined): void;
-  openExtension(id: string): void;
   openPicker(mode: string, opts?: unknown): void;
   openSettings(tab: string): void;
   openSidebar(): void;
   pickerOpen(): boolean;
   planOn(sid: string): boolean;
-  pnlNote(sid: string, k: string, v: unknown): void;
   postGoal(sid: string, body: { command?: string | undefined; clear?: boolean; }): Promise<any>;
   postSession(pid: string): Promise<any>;
   pushFromExtList(body: unknown): void;
   renameRow(id: string): void;
-  renderConfirm(): void;
   renderCtxDialog(): void;
   resendOpen(btn: unknown, entryId: unknown, retry?: boolean): void;
   resetDialog(id: string): void;
@@ -87,7 +82,6 @@ export type Ports = {
   setPlan(sid: string, on: boolean): Promise<void>;
   showApp(pre?: unknown): Promise<void>;
   showLogin(): void;
-  showProject(pid: string): void;
   showSettings(tab: string): void;
   spendFromExtList(body: unknown): void;
   stopCompaction(id: string): boolean;

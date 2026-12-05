@@ -8,6 +8,7 @@ import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { stores } from "../../core/store.ts";
 import { page } from "../../core/page-ref.ts";
+import { extSwitches } from "./switches.ts";
 import { extensionChoice, extensionNewer, extensionRev, extensionRows } from "../../lib/extensions.ts";
 
 export type ExtRow = { id: string; on: boolean; default: boolean; set: boolean; title: string; desc: string };
@@ -55,8 +56,7 @@ export function take(body: unknown, event: boolean): boolean {
 export function load(): Promise<void> | undefined {
   if (get().busy) return;
   const seq = get().seq;
-  const ask = (page.has("extSwitches") ? page.extSwitches : undefined) ?? (() => api("/api/extensions"));
-  return ask().then(
+  return extSwitches().then(
     (r) => {
       // (a save started meanwhile: its answer is newer than this list)
       if (seq !== get().seq) return;

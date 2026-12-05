@@ -14,6 +14,7 @@ import { ROOT } from "./helpers/env.ts";
 import { uiSources } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
 
 const W = await webEnv();
 const { act, waitFor, fireEvent, render } = W;
@@ -48,7 +49,7 @@ const V: Record<string, any> = {
   onViewportResize: (f: () => void) => rec.resize.push(f), pickerOpen: () => false,
   // (Stage 8.4a) every answer's renderer: the rows themselves are web/ui/pip-rows.tsx (tests/web-peek.test.tsx)
 };
-setPage(V);
+await standInPage(V);
 const topbar = document.createElement("header"), pill = document.createElement("span"), app = document.createElement("div"), form = document.createElement("form"), title = document.createElement("h1");
 topbar.className = "topbar";
 pill.className = "status-pill";

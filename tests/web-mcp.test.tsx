@@ -7,10 +7,11 @@
 // revision merged, D243), the add card (the paste's secrets, the preview's hints, a refused line), the edit form (limits,
 // bearer), the logs, the SSH hosts' views; and the listbox (keys, its close from the vanilla overlay).
 // tests/e2e.d/mcp.ts and mcp-remote.ts click it in Chrome. Run: bun test tests/web-mcp.test.tsx
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { cssValues } from "./helpers/css-rules.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { setOpenExtensionStandIn } from "../web/features/extensions/shared.ts";
 
 const W = await webEnv();
 const { act, render, fireEvent } = W;
@@ -52,9 +53,9 @@ function setup(answer: (path: string, init: { method?: string; body?: string }) 
   setPage({
     projects: () => o.projects ?? [{ id: PID, name: "piayn", path: "/w/piayn" }],
     confirmDanger: async (x: any) => { confirms.push({ title: x.title(), body: x.body(), ok: x.ok() }); return true; },
-    openExtension: (id: string) => opened.push(id),
     closeOverlays: (occasion: string) => closed.push(occasion),
   });
+  setOpenExtensionStandIn((id: string) => opened.push(id)); // (web/features/extensions/shared.ts, imported since Stage 9.0b)
   setApi(async (path, init = {}) => {
     calls.push({ path, method: (init as any).method || "GET", body: (init as any).body ? JSON.parse(String((init as any).body)) : undefined });
     return answer(path, init as any);
@@ -82,7 +83,8 @@ const hintOf = (n: HTMLElement) => n.closest(".smc-field")!.querySelector("p")!;
 /** Everything the pane shows or holds: its markup and every field's value. */
 const dump = () => [$("st-mcp").innerHTML, ...[...$("st-mcp").querySelectorAll<HTMLInputElement>("input, textarea")].map((x) => x.value)].join("\n");
 
-beforeEach(() => { S.mcpStore.setState(S.mcpInitial()); setPage(null); });
+beforeEach(() => { S.mcpStore.setState(S.mcpInitial()); setPage(null); setOpenExtensionStandIn(null); });
+afterAll(() => { setOpenExtensionStandIn(null); });
 
 describe("Stage 8.2c: Settings > MCP (React)", () => {
   test("the head, the banners' places, the line and the list in index.html's old order; 'loading' before the tab shows; the first showing loads", async () => {

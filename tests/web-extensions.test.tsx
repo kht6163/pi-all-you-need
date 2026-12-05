@@ -20,6 +20,7 @@ const W = await webEnv();
 const { act, render, waitFor } = W;
 const { default: ExtensionsPane, msgText } = await import("../web/features/extensions/ExtensionsPane.tsx");
 const S = await import("../web/features/extensions/store.ts");
+const { setSwitchesStandIn } = await import("../web/features/extensions/switches.ts");
 const { NoProgressCard, npSpan } = await import("../web/features/extensions/NoProgressCard.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
@@ -36,8 +37,9 @@ const LIST = (rev = 1, on?: Record<string, boolean>, boot = "a") => ({ extension
 /** The vanilla side: extSwitches (counts its GETs), extCard (adds a marker to background's card), extListTaken. */
 function vanilla(get: () => unknown) {
   const v = { gets: 0, taken: [] as unknown[], emitted: [] as string[], notices: [] as unknown[] };
+  // (Stage 9.0b) the store imports extSwitches (./switches.ts): its test setter
+  setSwitchesStandIn({ extSwitches: async () => { v.gets++; const a = get(); if (a instanceof Error) throw a; return a; } });
   setPage({
-    extSwitches: async () => { v.gets++; const a = get(); if (a instanceof Error) throw a; return a; },
     extCard: (row: { id: string; on: boolean }, card: Element) => {
       v.emitted.push(row.id);
       if (row.id !== "background") return;
@@ -93,6 +95,7 @@ const npRead = () => waitFor(() => expect(document.querySelector('#np-rows [data
 beforeEach(() => {
   S.extStore.setState(S.extInitial());
   setPage(null);
+  setSwitchesStandIn(null);
   setApi(async (path) => {
     if (path === "/api/subagents/settings") return { stalledMinutes: 30 };
     if (path === "/api/background") return { quietMinutes: 60 };
@@ -293,7 +296,8 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
       const { exposed } = await import("../web/core/test-window.ts");
       const Sh = await import("../web/features/extensions/shared.ts");
       expect(typeof paneOf("extensions")).toBe("object");
-      expect([port("extSwitches"), port("extEventBody"), port("openExtension")]).toEqual([Sh.extSwitches, Sh.extEventBody, Sh.openExtension]);
+      // (Stage 9.0b) not ports: the features import them from shared.ts / switches.ts
+      expect([port("extSwitches" as any), port("extEventBody" as any), port("openExtension" as any)]).toEqual([undefined, undefined, undefined]);
       const e = exposed();
       expect([e.extensions, e.extSwitchesLoad, e.openExtension]).toEqual([S.extStore, Sh.extSwitchesLoad, Sh.openExtension]);
     } finally { act(() => resetBridge()); setPage(null); }
@@ -306,8 +310,8 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     for (const gone of ["se-msg", "extBusy", "extensionGroups", "extCards", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]); // (Stage 8.9c: the page's names, parsed)
     // (Stage 8.7f) no vanilla adapters left (spend.js went; mcp.js asks bridgeCall itself): the React features borrow the provided ones through legacy
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
-    for (const s of ['extEventBody: (ev: unknown) => callPort("extEventBody", ev) ?? null, extSwitches: () => callPort("extSwitches") || Promise.reject(new Error("unavailable")), openExtension: (id: string) => callPort("openExtension", id),',
-      'extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),', 'callPort("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
+    for (const gone of ['callPort("extEventBody"', 'callPort("extSwitches"', 'callPort("openExtension"']) expect([gone, bridge.includes(gone)]).toEqual([gone, false]); // (Stage 9.0b: imported)
+    for (const s of ['extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),', 'callPort("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
     // (Stage 8.8j: app.d/mcp.js is gone; web/features/mcp/index.ts parses the event once through shared.ts)
     expect(existsSync(join(ROOT, "public", "app.d", "mcp.js"))).toBe(false);
     expect(readFileSync(join(ROOT, "web", "features", "mcp", "index.ts"), "utf8")).toContain("const body = extEventBody(ev);");
@@ -350,8 +354,8 @@ describe("Stage 8.7g: the shared parts (web/features/extensions/shared.ts; was a
     setPage({
       onSse: (event: string, fn: any, o: { stream: string; order: number }) => { regs.push([event, o.stream, o.order]); fns[event] = fn; },
       openSettings: (tab: string) => opened.push(tab),
-      extSwitches: async () => LIST(),
     });
+    setSwitchesStandIn({ extSwitches: async () => LIST() });
     try {
       Sh.startShared();
       expect(regs).toEqual([["extensions", "both", 63], ["open", "both", 73]]);
@@ -359,7 +363,7 @@ describe("Stage 8.7g: the shared parts (web/features/extensions/shared.ts; was a
       expect([S.extStore.getState().rev, S.extStore.getState().list!.find((r) => r.id === "push")!.on]).toEqual([{ rev: 4, boot: "a" }, true]);
       Sh.openExtension("pr-comment");
       expect([S.extStore.getState().want, opened]).toEqual(["pr-comment", ["extensions"]]);
-    } finally { setPage(null); }
+    } finally { setPage(null); setSwitchesStandIn(null); }
   });
 });
 

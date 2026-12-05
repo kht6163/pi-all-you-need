@@ -17,10 +17,13 @@ type Open = { o: ConfirmText; resolve: (yes: boolean) => void; opener: HTMLEleme
 /** The open one (null: none), the texts shown (kept after it closes, until the next one), one more at each renderConfirm. */
 export const confirmStore = createStore<{ open: Open | null; text: ConfirmText | null; rev: number }>(() => ({ open: null, text: null, rev: 0 }));
 
-/** The open confirmation's texts drawn again (a body line that came later: web/features/cleanup). */
-export function renderConfirm(): void {
+/** The open confirmation's texts drawn again (a body line that came later: web/features/cleanup imports it, Stage 9.0b). */
+export let renderConfirm = (): void => {
   if (confirmStore.getState().open) flushSync(() => confirmStore.setState((s) => ({ rev: s.rev + 1 })));
-}
+};
+let real: typeof renderConfirm | undefined;
+/** A test's stand-in for renderConfirm (null: back to the real one; the binding reassigned, the setter not in the bundle). */
+export function setRenderConfirmStandIn(f: typeof renderConfirm | null): void { real ??= renderConfirm; renderConfirm = f ?? real; }
 
 /** Asks; true when the person said yes. One at a time: an open one answers no first. */
 export function confirmDanger(o: ConfirmText): Promise<boolean> {

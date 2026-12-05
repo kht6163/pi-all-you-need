@@ -1,7 +1,7 @@
 // A session's side panels come back with it (Stage 5.0w, D272; lib.d/panels.js, web/features/panels since Stage 8.6b): the record's shape
 // and its ring of PANELS_MAX sessions, a broken or foreign value dropped, the device keeping no empty value, the tab's
 // record first; pruneDrafts taking the Files tile's open folders of sessions that are gone (piayn.files.open.<id>, a leak
-// before); the hooks (sessionOpen 194, state 194, sessionForget 84) and the lend of pnlNote that records only a person's
+// before); the hooks (sessionOpen 194, state 194, sessionForget 84) and pnlNote (panels/note.ts, imported since Stage 9.0b) that records only a person's
 // open and close (the Files tile's, React since Stage 8.3f: tests/web-files.test.tsx; the design canvas's, 8.3l:
 // tests/web-design.test.tsx). The browser flow: tests/e2e.d/files.ts, tests/e2e.d/design.ts.
 // Run: bun test tests/ui-panels.test.ts
@@ -11,8 +11,6 @@ import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { code, pageFiles } from "./helpers/code-ast.ts";
 import { loadLib } from "./helpers/source.ts";
-import { pageLent } from "../web/core/page/lent.ts";
-import { resetPorts, standInPorts } from "./helpers/ports.ts";
 
 const L = loadLib();
 
@@ -64,14 +62,12 @@ describe("web/features/panels (Stage 8.6b, D425; was app.d/panels.js) and its ca
     expect(body("openDesign")).toContain("if (innerWidth < 900 ||");
     expect(body("designOk")).toContain("if (on === true) return true;"); // (the switch through the design feature's dsnSwitch)
   });
-  test("only a person's open and close are recorded: the Files tile and the design canvas borrow pnlNote (tests/web-files.test.tsx, tests/web-design.test.tsx)", () => {
-    expect(src).toContain("  fill({ pnlNote });");
-    // (Stage 8.9d) the page lends it as the feature's port, at call time (web/core/page/lent.ts; tests/helpers/ports.ts, Stage 8.9i)
-    const seen: unknown[][] = [];
-    standInPorts({ pnlNote: (...a: unknown[]) => seen.push(a) });
-    try { (pageLent({ App: {} }) as any).pnlNote("s1", "f", 1); } finally { resetPorts(); }
-    expect(seen).toEqual([["s1", "f", 1]]);
-    // the lend only: no other caller in the page (AST: comments do not count)
-    expect(code(pageFiles().filter((f) => f !== "web/core/page/lent.ts")).names.has("pnlNote")).toBe(false);
+  test("only a person's open and close are recorded: the Files tile and the design canvas import pnlNote (panels/note.ts; tests/web-files.test.tsx, tests/web-design.test.tsx)", () => {
+    // (Stage 9.0b) imported, not lent by the page: note.ts imports neither feature (their stores import it)
+    const note = readFileSync(join(ROOT, "web/features/panels/note.ts"), "utf8");
+    expect(note).not.toMatch(/from "\.\.\/(design|files)\//);
+    for (const f of ["web/features/files/store.ts", "web/features/design/store.ts"]) expect([f, readFileSync(join(ROOT, f), "utf8").includes('import { pnlNote } from "../panels/note.ts";')]).toEqual([f, true]);
+    expect(src).toContain("noteShows.design = (sid) =>");
+    expect(code(pageFiles()).names.has("pnlNote")).toBe(false);
   });
 });

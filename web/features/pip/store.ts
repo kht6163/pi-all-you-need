@@ -8,6 +8,7 @@
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
+import { extEventBody } from "../extensions/switches.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";
@@ -131,7 +132,7 @@ export async function sync(): Promise<void> {
 /** `event: extensions`: the "pip" switch turned off hides the button and closes the panel; on shows the button. */
 export function onSwitch(ev: unknown): void {
   let on: boolean | undefined;
-  try { on = pipSwitch(page.extEventBody(ev)); } catch { return; }
+  try { on = pipSwitch(extEventBody(ev)); } catch { return; }
   if (on === undefined) return;
   switchN++;
   if (on === get().now.enabled) return;

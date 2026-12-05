@@ -7,6 +7,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { i18nApi, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
+import { openExtension } from "../extensions/shared.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -93,7 +94,7 @@ export default function IncomingBody(): ReactNode {
                 : prw.mode === "off" ? (
                   <>
                     <Line text={t("inc.prw.off")} />
-                    <div className="inc-acts"><Btn k="prw-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => page.openExtension("pr-watch"))} /></div>
+                    <div className="inc-acts"><Btn k="prw-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => openExtension("pr-watch"))} /></div>
                   </>
                 ) : (
                   <>
@@ -123,7 +124,7 @@ export default function IncomingBody(): ReactNode {
               {hk.mode === "off" ? <Line text={t("inc.hooks.off")} /> : null}
               {hk.mode === "off" || !hk.items.length ? (
                 <div className="inc-acts">
-                  {hk.mode === "off" ? <Btn k="hooks-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => page.openExtension("webhooks"))} /> : null}
+                  {hk.mode === "off" ? <Btn k="hooks-ext" text={t("inc.openExtensions")} run={() => incGo(false, () => openExtension("webhooks"))} /> : null}
                   {!hk.items.length ? <Btn k="hooks-new" text={t("inc.hooks.make")} run={() => incGo(false, () => openers.webhookNew(sid))} /> : null}
                 </div>
               ) : null}

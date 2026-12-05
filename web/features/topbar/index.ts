@@ -4,11 +4,8 @@
 // web/core/topbar.ts (lib.js; app.js makes the page's one: setStatus, syncHeader are one-line adapters). Gone from the
 // hooks: relocalize 40 (the status word), 80 (the title's "New session") and 275 (the branch pill's hint): useT.
 import { part } from "../../core/places.tsx";
-import { fill } from "../../core/ports.ts";
-import { showProject } from "./actions.ts";
 import { Pills, ProjectChip, Status, TitleButton } from "./Topbar.tsx";
 
-fill({ showProject });
 // (Stage 8.9e, D438) the frame's hosts; no props, as before
 const none = () => ({});
 part("proj-chip-host", ProjectChip, { props: none });
