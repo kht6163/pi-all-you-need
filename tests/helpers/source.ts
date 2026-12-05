@@ -177,10 +177,11 @@ export function unservedPublicFiles(publicDir = PUBLIC): string[] {
 /** The server feature modules (Stage 3.0m / 3.0v), "src/features/<x>.ts", in name order: a new one is included. */
 export const serverFeatureFiles = (): string[] => readdirSync(join(ROOT, "src", "features")).filter((f) => f.endsWith(".ts")).sort().map((f) => `src/features/${f}`);
 /**
- * src/server.ts followed by every src/features/*.ts: for a check of server code that may sit in fetch() or in a feature
- * module a route moved to (a string check then survives the move).
+ * src/server.ts followed by src/session-hub.ts (the sessions' SSE hub, out of serve() since Stage 9.0g) and every
+ * src/features/*.ts: for a check of server code that may sit in fetch() or in a feature module a route moved to (a string
+ * check then survives the move).
  */
-export const serverSource = (): string => ["src/server.ts", ...serverFeatureFiles()].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
+export const serverSource = (): string => ["src/server.ts", "src/session-hub.ts", ...serverFeatureFiles()].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
 
 // (Stage 8.9c, D439) The source-text shims (the page's whole text, a function's body, the text between two marks) went
 // with their last readers (wave 8.9 R2b): the page's checks run it (tests/web-page-*.test.ts,

@@ -75,7 +75,9 @@ describe("server feature modules (Stage 3.0m)", () => {
     expect(own).toEqual([["branch", 30, false], ["projectId", 10, false], ["forkedFrom", 70, false], ["worktree", 20, false]]);
     // every hub contributor comes after branch (the hub puts its own branch right after the summary)
     for (const r of [registerPlanRoutes, registerGoalRoutes, registerScheduleRoutes]) { registered(r); for (const [k, order, hub] of stateCalls) expect([k, hub && order > 30]).toEqual([k, true]); }
-    for (const gone of ["pushPlan", "pushGoal", "pushSchedules", "h.plan", "h.goal", "h.schedules"]) expect([gone, server.includes(gone)]).toEqual([gone, false]);
+    // (the hub is src/session-hub.ts since Stage 9.0g)
+    const hub = readFileSync(join(ROOT, "src/session-hub.ts"), "utf8");
+    for (const gone of ["pushPlan", "pushGoal", "pushSchedules", "h.plan", "h.goal", "h.schedules"]) expect([gone, server.includes(gone) || hub.includes(gone)]).toEqual([gone, false]);
     // (one state assembly; the register goes only to feature modules' register calls: plan, goal, schedules, shell,
     // memory, subagents, ...; a module without state, like the files tree, gets none. Per line, whatever the keys' order
     // or what the line assigns the call's result to)
@@ -85,8 +87,8 @@ describe("server feature modules (Stage 3.0m)", () => {
     for (const l of given) expect([l.trim(), /\bregister\w+Routes\(.*\bregisterState: sessionState\.register\b/.test(l)]).toEqual([l.trim(), true]);
     // refreshState refuses a key that is not a hub contributor before it looks at the hubs: a misspelled key throws in
     // every route test, not only when a stream of that session is open
-    const at = server.indexOf("const refreshState: RefreshStateFn");
-    const refresh = server.slice(at, server.indexOf("\n  };\n", at));
+    const at = hub.indexOf("const refreshState: RefreshStateFn");
+    const refresh = hub.slice(at, hub.indexOf("\n  };\n", at));
     expect(refresh.indexOf("not a hub contributor")).toBeGreaterThan(0);
     expect(refresh.indexOf("not a hub contributor")).toBeLessThan(refresh.indexOf("of hubs"));
   });

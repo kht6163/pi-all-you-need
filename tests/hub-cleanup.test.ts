@@ -1,5 +1,6 @@
 // A session stream's hub that fails to open leaves no watch behind (Stage 4.9c; after pi-pocket (MIT) ca9fe5ac):
-// src/durable-views.ts owning (a throw disposes the followed value: its watch stops), and src/server.ts attach, which
+// src/durable-views.ts owning (a throw disposes the followed value: its watch stops), and src/session-hub.ts attach (in
+// src/server.ts until Stage 9.0g), which
 // builds its hub under it and lets a client that could not get its first state leave at once. Run:
 //   bun test tests/hub-cleanup.test.ts
 import { describe, expect, test } from "bun:test";
@@ -28,8 +29,8 @@ describe("owning", () => {
   });
 });
 
-describe("server.ts attach (source)", () => {
-  const src = readFileSync(join(import.meta.dir, "..", "src", "server.ts"), "utf8");
+describe("session-hub.ts attach (source)", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "src", "session-hub.ts"), "utf8");
   const attach = src.slice(src.indexOf("async function attach("), src.indexOf("const hubStats ="));
   test("the hub is built under owning(view, ...) once its watch started", () => {
     expect(attach).toContain("const view = await viewState(conv, context);");
