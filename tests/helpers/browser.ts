@@ -216,7 +216,12 @@ function connect(ws: WebSocket): Page {
     ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   const evaluate = async (expr: string) => {
-    const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+    // (Stage 9.1c) a protocol error names the expression too (its async stack ends here: teams 3.6a once failed with
+    // only "Runtime.evaluate: Promise was collected" — V8's answer when the awaited promise was garbage-collected
+    // unsettled; a navigation gives "Inspected target navigated or closed" instead, a reload a rejected fetch)
+    const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }).catch((e: Error) => {
+      throw new Error(`${e.message} (eval ${expr.slice(0, 160)})`);
+    });
     if (r.exceptionDetails) throw new Error(`eval ${expr.slice(0, 80)}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
     return r.result.value;
   };

@@ -163,7 +163,10 @@ export default [
         // a reload keeps the fold
         await page.eval(`window.__e2eTreeStale = true`);
         await leave(page);
-        await page.until(`!window.__e2eTreeStale && document.readyState === "complete" && !document.getElementById("app").hidden && ${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && !${row(b)}`, "still folded after the reload");
+        // (Stage 9.1c) and the boot's open of the lead done (its stream's first state; the rows are drawn before it: the
+        // boot waits for GET /api/projects between them): a hash changed before that open was written back to #<lead> by
+        // it ("the open member's lead unfolded" twice under load, the page at #<lead>; forced with a slow /api/projects)
+        await page.until(`!window.__e2eTreeStale && document.readyState === "complete" && !document.getElementById("app").hidden && ${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && !${row(b)} && __piayn.lastState !== null && location.hash === "#${lead}"`, "still folded after the reload, the lead open again");
         // opening a member unfolds its lead (and stores that)
         await page.eval(`location.hash = "#${a}"`);
         await page.until(`${shown} === "${a}" && ${nested} && ${toggle}.getAttribute("aria-expanded") === "true" && !${stored}.includes("${lead}")`, "the open member's lead unfolded");

@@ -38,7 +38,10 @@ export default [
       expect(await page.eval<string>(`${ROW("c")}.querySelector(".wf-sr").textContent`)).toBe(await tr(page, "wf.state.failed"));
       // Retry c: its second attempt (it fails again)
       await page.eval(`${ROW("c")}.querySelector(".wf-retry").click()`);
-      await page.until(`${ROW("c")}?.dataset.state === "failed" && ${ROW("c")}.querySelector(".wf-attempt")?.textContent === "x2"`, "c's second attempt");
+      // (Stage 9.1b) and Retry's POST answered: the card's buttons wait while a request of the run goes (WorkflowCard
+      // `asking`), and the stream's state for c's second attempt can come before that answer (under load it did): a click
+      // on the still disabled Cancel run did nothing ("the confirmation" timed out, load 4.7)
+      await page.until(`${ROW("c")}?.dataset.state === "failed" && ${ROW("c")}.querySelector(".wf-attempt")?.textContent === "x2" && ${CARD}.querySelector(".wf-cancel") && !${CARD}.querySelector(".wf-cancel").disabled`, "c's second attempt, Retry answered");
       // Cancel run: asked first; Esc keeps the run
       await page.eval(`${CARD}.querySelector(".wf-cancel").click()`);
       await page.until(`!document.getElementById("confirm").hidden`, "the confirmation");
