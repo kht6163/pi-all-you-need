@@ -31,6 +31,7 @@ afterAll(() => { setPage(null); });
 const { stores } = await import("../web/core/store.ts");
 W.keep(() => stores().session.setState({ sid: "1" }));
 const M = await import("../web/core/menus.ts");
+const { startAfterBoot } = await import("../web/core/after-boot.ts");
 const F = await import("../web/features/fork/menu.ts");
 await import("../web/features/menus/index.ts");
 await import("../web/features/fork/index.ts");
@@ -59,12 +60,12 @@ describe("Stage 9.1f (D442): the menus' chunks", () => {
       act(() => { M.open("session", { id: "1", title: "One" }, { button: more }); });
       // opened (the store, the opener's aria-expanded) but not shown: no empty menu
       expect([M.openMenu()?.kind, more.getAttribute("aria-expanded"), box("session-menu").hidden, box("session-menu").childElementCount, layers]).toEqual(["session", "true", true, 0, []]);
-      for (let i = 0; i < 100 && box("session-menu").hidden; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+      // (9.3j) the chunks' end: the boot's idle preload (web/core/after-boot.ts) settles once they are here, drawn
+      await act(async () => { await startAfterBoot(); });
       expect([box("session-menu").hidden, acts(box("session-menu")).slice(0, 2), document.activeElement === box("session-menu").querySelector('[data-act="rename"]'), layers]).toEqual([false, ["rename", "archive"], true, ["session-menu"]]);
       act(() => { M.close(false); });
       // the fork menu once its chunk came (meanwhile): shown at once, with its entries
       act(() => { F.openForkMenu(ans, 3); });
-      for (let i = 0; i < 100 && box("fork-menu").hidden; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
       expect([box("fork-menu").hidden, acts(box("fork-menu"))]).toEqual([false, ["fork", "worktree"]]);
       act(() => { F.closeForkMenu(false); });
       expect(box("fork-menu").hidden).toBe(true);
