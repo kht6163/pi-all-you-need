@@ -4,7 +4,8 @@
 // the run card (the call parks; allow, decline, a message in the chat), a run through the fake agy (its argv, folder
 // and environment's names, its end message, output, list, resume in the same conversation, stop by SIGINT), the refusals
 // (no approval, a secret in the task, a folder outside, the approval changed), agy's permission mode other than the
-// approved one (the run stopped, the agent told), and a session deleted for good. Tests run tests/fixtures/fake-agy only (tests/helpers/agy.ts).
+// approved one (the run stopped, the agent told), and a restart (a run cut off goes on in the same conversation, one
+// message, no card). Tests run tests/fixtures/fake-agy only (tests/helpers/agy.ts).
 // Run: bun run t tests/antigravity.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -201,6 +202,42 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     expect(sideOf(rid).stopped).toEqual({ mode: "auto" });
     await waitLog(s, `antigravity run ${rid} stopped: agy runs in mode auto`);
   }, 60_000);
+
+  test("a restart cuts a run off: at the next start it goes on in the same conversation, one message, no card", async () => {
+    const out = await call({ action: "start", task: "A long job. [fake:slow]" });
+    const rid = runId(out);
+    await until("its conversation", () => existsSync(join(home, "data", "antigravity", sid, `${rid}.json`)) && sideOf(rid).conversation, (v) => !!v);
+    const conv = sideOf(rid).conversation;
+    const n = fakeAgyCalls(hostHome).length;
+    await s.stop();
+    await start();
+    await until("the run went on", () => fakeAgyCalls(hostHome).length, (k) => k === n + 1);
+    const next = fakeAgyCalls(hostHome)[n]!.argv;
+    expect(next).toEqual(expect.arrayContaining(["--conversation", conv]));
+    expect(next.at(-1)).toContain("The host restarted and cut off your previous turn.");
+    const side = await until("the old run marked", () => sideOf(rid), (x: any) => x.lost?.told);
+    expect(side.lost.as).toMatch(/^bg/);
+    expect(sideOf(side.lost.as)).toMatchObject({ resumedFrom: rid, auto: 1, conversation: conv });
+    const st = await until("one message", () => state(), (x: any) => (x.items ?? []).some((i: any) => String(i.text ?? "").includes(`Antigravity run ${rid} was cut off by a server restart; it goes on as run ${side.lost.as}`)));
+    expect((st.items ?? []).filter((i: any) => String(i.text ?? "").includes(`Antigravity run ${rid} was cut off`)).length).toBe(1);
+    expect(st.agyAsks).toBeUndefined();
+    await call({ action: "stop", id: side.lost.as });
+  }, 90_000);
+
+  test("the fourth restart resume in a row is left to the agent: no run, the message says how to resume", async () => {
+    const out = await call({ action: "start", task: "Another long job. [fake:slow]" });
+    const rid = runId(out);
+    await until("its conversation", () => existsSync(join(home, "data", "antigravity", sid, `${rid}.json`)) && sideOf(rid).conversation, (v) => !!v);
+    const n = fakeAgyCalls(hostHome).length;
+    await s.stop();
+    const f = join(home, "data", "antigravity", sid, `${rid}.json`);
+    writeFileSync(f, JSON.stringify({ ...sideOf(rid), auto: 3 }));
+    await start();
+    await until("the message", () => state(), (x: any) => (x.items ?? []).some((i: any) => String(i.text ?? "").includes(`Antigravity run ${rid} was cut off by a server restart; continue it with the antigravity tool: action resume, id ${rid}.`)));
+    expect(sideOf(rid).lost).toMatchObject({ told: true });
+    expect(sideOf(rid).lost.as).toBeUndefined();
+    expect(fakeAgyCalls(hostHome).length).toBe(n);
+  }, 90_000);
 
   test("a session deleted for good: its runs' sidecars go", async () => {
     const id = await newSession(c, { projectId: pid });

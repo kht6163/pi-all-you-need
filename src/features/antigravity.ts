@@ -21,6 +21,11 @@
  * fenced, the tokens, a long conversation's advice). The task is kept beside the sidecar (<sha>.md, 600; agy never
  * reads it). The session's folder of these goes when the session is deleted for good (onSessionDeleted final, D449).
  *
+ * A restart (D350: the run dies with the server; user decision 2026-12-05, design §3 (A)): at the next start every run the
+ * stop left "lost" goes on in the same conversation, without a card (the owner allowed the run it continues), when the
+ * setting autoResume is on, the approval is the one the run had, it has a conversation and it is not the third such
+ * resume in a row; the session gets one message either way (request id "agy-resume:<old id>", placed once).
+ *
  * Routes:
  *  - GET /api/antigravity -> {enabled, background, settings, hash, approval: "none" | "approved" | "changed", approvedAt?}
  *  - GET /api/antigravity/spec -> what the owner approves: {hash, path, binary?, argv (the task as <task>), env (names),
@@ -34,7 +39,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { LiveDoc } from "@earendil-works/pi-durable";
-import { context, onPersonMessage, onSessionDeleted, type Agent } from "../agent.ts";
+import { context, getSession, onPersonMessage, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, type Agent } from "../agent.ts";
 import { AGY_CONVERSATION, AGY_DEFAULTS, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, type AgySettings } from "../agy.ts";
 import { AGY_EXTENSION, AgyAllow, agyCardId, agySlots, type AgyAllowValue, type AgyArgs, type AgyPrepared, type AgyToolDeps } from "../agy-tool.ts";
 import { askingOf } from "../ask.ts";
@@ -52,6 +57,12 @@ export const AGY_KIND = "antigravity";
 export const AGY_INTERRUPT_MS = 3000;
 /** The end message reads this much of the log's end (agy's result line is the last one and can be long). */
 export const AGY_END_BYTES = 1024 * 1024;
+/** Restart resumes of one run in a row (the fourth is left to the agent). */
+export const AGY_AUTO_RESUMES = 3;
+/** Sidecars and tasks of runs that ended are kept this long. */
+export const AGY_KEEP_MS = 30 * 24 * 3600_000;
+/** What a restart's resume tells agy (fixed: it goes to Google). */
+export const AGY_RESUME_TASK = "The host restarted and cut off your previous turn. Continue the same task from where you stopped. Check the current state of the files before redoing any step.";
 const TASK_ID = /^bg[a-z0-9]{1,20}$/;
 const SID = /^\d{1,15}$/;
 
@@ -61,11 +72,15 @@ export type AgySide = {
   agent: string; specHash: string; createdAt: number; taskChars: number;
   conversation?: string; agyModel?: string; permissionMode?: string;
   resumedFrom?: string; resumedAs?: string;
+  /** Restart resumes in a row that led to this run. */
+  auto?: number;
   /** Its end message was made (an end of its own, not a restart's). */
   ended?: true;
   tokens?: number;
   /** piayn stopped it: agy said it runs in this mode. */
   stopped?: { mode: string };
+  /** A restart cut it off: handled at the next start (as: the run that goes on; told: the session's message went). */
+  lost?: { at: number; as?: string; told?: true };
 };
 
 /** agy's permission mode as one of the settings' (its "_" spelling too); undefined: one piayn does not know. */
@@ -275,7 +290,7 @@ export class AntigravityService {
     return { askFirst: this.settings.approveEachRun, action: "resume", task, folder: from.folder, conversation: conv, resumedFrom: from.id, hash: this.hash() };
   }
   /** Starts a prepared run (the call's `key`: a call run again finds its run). The tool's text. */
-  async launch(cid: string, key: string, p: AgyPrepared): Promise<string> {
+  async launch(cid: string, key: string, p: AgyPrepared, o: { auto?: number } = {}): Promise<string> {
     const sid = String(Number(cid));
     if (!this.enabled()) return "Antigravity is off (Settings > Extensions).";
     if (this.approval() !== "approved" || p.hash !== this.hash()) return "Antigravity's settings changed while the run waited: the owner approves them again before a run.";
@@ -289,7 +304,7 @@ export class AntigravityService {
     const base: Omit<AgySide, "id"> = {
       v: 1, sid, key: bgKey, taskFile, folder: String(p.folder ?? ""), mode: s.mode, model: s.model, effort: s.effort, agent: s.agent,
       specHash: this.hash(), createdAt: Date.now(), taskChars: task.length,
-      ...(conversation ? { conversation } : {}), ...(typeof p.resumedFrom === "string" ? { resumedFrom: p.resumedFrom } : {}),
+      ...(conversation ? { conversation } : {}), ...(typeof p.resumedFrom === "string" ? { resumedFrom: p.resumedFrom } : {}), ...(o.auto ? { auto: o.auto } : {}),
     };
     let argv: string[], env: Record<string, string>;
     try {
@@ -314,7 +329,7 @@ export class AntigravityService {
       const prev = this.side(sid, side.resumedFrom);
       if (prev) { prev.resumedAs = r.id; this.saveSide(prev); }
     }
-    this.deps.log(`session ${sid} antigravity run ${r.id} started (mode ${s.mode}${conversation ? ", resuming a conversation" : ""}, task ${task.length} characters)`);
+    this.deps.log(`session ${sid} antigravity run ${r.id} started (mode ${s.mode}${conversation ? ", resuming a conversation" : ""}, task ${task.length} characters${o.auto ? `, restart resume ${o.auto}` : ""})`);
     return this.startedText(r, side);
   }
   private startedText(r: BgRecord, side: AgySide | undefined): string {
@@ -374,6 +389,64 @@ export class AntigravityService {
     if (!SID.test(sid)) return;
     for (const s of [...this.sides.values()]) if (s.sid === sid) this.sides.delete(s.id);
     rmSync(this.sideDir(sid), { recursive: true, force: true });
+  }
+
+  /**
+   * (design §3 (A)) The runs a server stop cut off ("lost"), at the next start: each goes on in the same conversation
+   * (a run of its own, no card) when it may, and the session is told once either way. Sidecars of runs that ended more
+   * than AGY_KEEP_MS ago go.
+   */
+  async resumeLost(): Promise<void> {
+    const now = Date.now();
+    let sids: string[] = [];
+    try { sids = readdirSync(this.dir).filter((n) => SID.test(n)); } catch {}
+    for (const sid of sids) {
+      for (const s of this.sidesOf(sid)) {
+        const r = this.deps.tasks.find(sid, s.id);
+        if (r && bgLive(r.status)) continue;
+        if (!s.lost && (!r || r.status !== "lost")) {
+          if (now - s.createdAt > AGY_KEEP_MS) this.forget(s);
+          continue;
+        }
+        if (s.lost?.told) { if (now - s.lost.at > AGY_KEEP_MS) this.forget(s); continue; }
+        await this.resumeOne(s).catch((e) => this.deps.log(`session ${sid} antigravity run ${s.id}: not resumed after the restart: ${errLine(e)}`));
+      }
+    }
+  }
+  private forget(s: AgySide): void {
+    this.sides.delete(s.id);
+    rmSync(this.sidePath(s.sid, s.id), { force: true });
+    rmSync(join(this.sideDir(s.sid), s.taskFile), { force: true });
+  }
+  private async resumeOne(s: AgySide): Promise<void> {
+    if (!s.lost) { s.lost = { at: Date.now() }; this.saveSide(s); }
+    const lost = s.lost!;
+    const auto = (s.auto ?? 0) + 1;
+    const may = this.settings.autoResume && this.enabled() && this.approval() === "approved" && s.specHash === this.hash() && !!s.conversation && auto <= AGY_AUTO_RESUMES && !!this.binary();
+    if (!lost.as && may) {
+      const p: AgyPrepared = { askFirst: false, action: "resume", task: AGY_RESUME_TASK, folder: s.folder, conversation: s.conversation, resumedFrom: s.id, hash: this.hash() };
+      const text = await this.launch(s.sid, `resume:${s.id}`, p, { auto });
+      const r = this.deps.tasks.findKey(s.sid, `agy:resume:${s.id}`);
+      if (r && r.status !== "failed") { lost.as = r.id; this.saveSide(s); } else this.deps.log(`session ${s.sid} antigravity run ${s.id}: not resumed after the restart: ${maskClip(text, 200, ONE_LINE)}`);
+    }
+    const message = lost.as
+      ? `[background] Antigravity run ${s.id} was cut off by a server restart; it goes on as run ${lost.as} in the same conversation.`
+      : s.conversation
+        ? `[background] Antigravity run ${s.id} was cut off by a server restart; continue it with the antigravity tool: action resume, id ${s.id}.`
+        : `[background] Antigravity run ${s.id} was cut off by a server restart before it started a conversation; start it again if it is still needed.`;
+    const agent = this.deps.agent();
+    for (let tries = 0; tries < 30; tries++) {
+      const conv = await getSession(agent, s.sid).catch(() => undefined);
+      if (!conv) break;
+      try { await sendMessage(conv, message, { requestId: `agy-resume:${s.id}`, whenBusy: "steer", choose: agent.chooseNext }); break; } catch (e) {
+        if (e instanceof SessionGone) break;
+        if (e instanceof SendRefused || e instanceof QueueFull) { await Bun.sleep(10_000); continue; }
+        throw e;
+      }
+    }
+    lost.told = true;
+    this.saveSide(s);
+    this.deps.log(`session ${s.sid} antigravity run ${s.id} was cut off by the restart${lost.as ? `: it goes on as ${lost.as}` : ""}`);
   }
 }
 
@@ -498,4 +571,6 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
     if (sub === "" || sub === "/spec") return json(405, { error: "method not allowed" });
     return json(404, { error: "not found" });
   });
+  // the runs a restart cut off go on (the agent is up: this runs after openAgent)
+  setTimeout(() => { void svc.resumeLost(); }, 0);
 }
