@@ -31,6 +31,8 @@ export type Canvas = {
   compare: { a: number; b: number } | null; diff: { key: string; rows: any[] | null; error: string } | null; restoring?: boolean;
   /** the folder's design system as the System view read it (web/features/design-system) */
   readonly system?: unknown; readonly sysState?: unknown;
+  /** (Stage 9.3m) drawn: the canvas put a getter on it (Canvas.tsx drawn; the e2e's window.__piayn.dsn.drawn) */
+  readonly drawn?: boolean;
 };
 const cur = (): string => page.currentSession() || "";
 

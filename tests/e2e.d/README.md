@@ -59,7 +59,9 @@ export default [
 | `tmp`, `projDir`, `sid` | the file's temp root, the main server's project folder and a session made there over HTTP |
 
 Helpers in `tests/helpers/e2e.ts`: `freshSession(ctx, server?)`, `layers(n)`, `shown`, `listed`, `menuActs(id)`,
-`headMenu(page)`, `submit(page, text)` (the composer), `tr(page, key, params?)` (`PiaynI18n.t` in the page),
+`headMenu(page)`, `submit(page, text)` (the composer: since Stage 9.3c it first waits for `!__piayn.sending`, the page's
+last send answered — while a POST /messages is on its way the composer takes no other message; a step that means to
+send while one is on its way calls `requestSubmit` itself), `tr(page, key, params?)` (`PiaynI18n.t` in the page),
 `postFromPage(page, path, body)` (a POST that is meant to succeed), `viewport(page, size | null, { until? })` (rule 12),
 `leave(page, url?)` (rule 14), `E2E_STEP_MS`.
 

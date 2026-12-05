@@ -178,7 +178,10 @@ export default [
         await page.until(`${width} === "390" && document.getElementById("design").dataset.bg === "dark" && document.getElementById("design").dataset.panel === "on" && document.querySelector('#design [data-ui-key="dsn-mode:view"]').getAttribute("aria-checked") === "true"`, "drawn again");
         await Bun.sleep(300);
         expect(await page.eval(`[${frame}.__d420, window.__dsnLoads, __piayn.dsn.port === window.__dsnPort, __piayn.dsn.navigated, document.querySelectorAll("#design iframe").length]`)).toEqual([1, 0, true, false, 1]);
-        // (the frame settles first: its scale follows the board once the panel and the list are drawn)
+        // (the canvas drawn first: the frame's scale follows the board once the panel and the list are drawn; Stage 9.3m:
+        // the app says so, window.__piayn.dsn.drawn. Then, as before, its place the same 150 ms apart: the floor of what
+        // is left a guess, the browser hit-testing the out-of-process frame as now drawn — design-archify.ts settle)
+        await page.until(`__piayn.dsn && __piayn.dsn.drawn`, "the canvas drawn: the frame fitted to the board, loaded");
         const rectNow = `JSON.stringify(${frame}.getBoundingClientRect())`;
         for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }
         const clickH1 = async () => {

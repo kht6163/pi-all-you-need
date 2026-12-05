@@ -39,8 +39,17 @@ async function clickIn(page: Page, at: { x: number; y: number }) {
   const r = await page.eval<{ x: number; y: number }>(`(() => { const f = ${frame}.getBoundingClientRect(), s = Number(${frame}.dataset.scale) / 100; return { x: f.left + 1 + ${at.x} * s, y: f.top + 1 + ${at.y} * s }; })()`);
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: r.x, y: r.y, button: "left", clickCount: 1 });
 }
-/** Waits until the frame's place and size stop changing (the panel and the list drawn). */
+/**
+ * Waits until the canvas is drawn: the list and the comments answered, the frame fitted to the board as laid out now
+ * and loaded (window.__piayn.dsn.drawn, Stage 9.3m; "the frame's place and size the same 150 ms apart" alone returned
+ * while a resize's refit was still to come: forced, 3 of 3 at about 155 ms with the old scale). What is left a guess:
+ * a click on an out-of-process frame reaches its page only once the browser hit-tests the frame as now drawn (a page
+ * just loaded again, a frame resized), which neither the app nor the page can see; the click then lands on the
+ * <iframe> in the app (it takes the focus, the page gets no event: with this wait alone, 3 of 6 runs lost the click
+ * after Discard). The place-and-size loop after it is that guess's floor (at least 150 ms), as before.
+ */
 async function settle(page: Page) {
+  await page.until(`__piayn.dsn && __piayn.dsn.drawn`, "the canvas drawn: the frame fitted to the board, loaded");
   const rectNow = `JSON.stringify(${frame}.getBoundingClientRect()) + ${frame}.dataset.scale`;
   for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }
 }

@@ -8,14 +8,19 @@ import { hook } from "../../core/hub.ts";
 import { domRender, domUnmount } from "../../core/dom-root.ts";
 import { page } from "../../core/page-ref.ts";
 import { onOpen, onState } from "../../core/lifecycle.ts";
-import { cur, resetPrc, syncPrcState } from "./calls.ts";
+import { cur, prcCalls, resetPrc, syncPrcState } from "./calls.ts";
 import type { PrcItem } from "./CallPart.tsx";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
+import { expose } from "../../core/test-window.ts";
 
 const Part = lazy(() => chunk(withCss("pr-comment", import("./CallPart.tsx"))));
 type Props = { n: HTMLElement; item: PrcItem; host: HTMLElement; nonce: number };
 const CallPart = (p: Props) => createElement(Suspense, { fallback: null }, createElement(Part, p));
+
+// (Stage 9.3m) the cards' cache for window.__piayn.prcBusy: while a decision is under way no card takes a click
+// (CallPart's prcAct), and its card's outcome can come through the state's rev before the request's answer
+expose("prComment", prcCalls);
 
 let nonce = 0;
 type CardEl = HTMLElement & { __prcHost?: HTMLElement };

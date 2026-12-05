@@ -76,7 +76,9 @@ export default [
       expect(await page.eval(`${card(0)}.querySelector("summary .prc-call-badge").textContent`)).toBe(await tr(page, "prc.badge.posted"));
       // a second one: no "first post" badge now; Reject
       expect(await say({ body: "One more thing: the docs need a line too." })).toBe(202);
-      await page.until(`${state(1)} === "pending" && !!${card(1)}.querySelector(".prc-reject")`, "the second waits");
+      // (Stage 9.3m) and the first's Post answered: card 0's outcome can come through the state's rev before it, and while a
+      // decision is under way no card takes a click (forced: that answer held 4 s in the page, Reject was dropped)
+      await page.until(`${state(1)} === "pending" && !!${card(1)}.querySelector(".prc-reject") && !__piayn.prcBusy`, "the second waits, the first's Post answered");
       expect(await page.eval(`!!${card(1)}.querySelector(".prc-first")`)).toBe(false);
       await page.eval(`${card(1)}.querySelector(".prc-reject").click()`);
       await page.until(`${state(1)} === "rejected"`, "rejected");

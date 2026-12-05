@@ -167,6 +167,34 @@ describe("Stage 8.3g: PR comment under the call (React)", () => {
     expect(calls.length).toBe(2);
   });
 
+  test("(Stage 9.3m) a decision's answer older than a read during it: the outcome at once, then read again (a newer proposal keeps its card); window.__piayn.prcBusy while it runs", async () => {
+    const { exposed } = await import("../web/core/test-window.ts");
+    const c = card();
+    await waitFor(() => expect(c.box().dataset.state).toBe("pending"));
+    // the POST's answer held: the list as it was when the server answered (3 posted, 4 not made yet)
+    let release = () => {};
+    const answered = { proposals: [raw({ status: "posted", commentUrl: "https://github.com/acme/api/pull/12#issuecomment-5" })] };
+    setApi(async (path, init) => {
+      const x = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
+      calls.push(x);
+      if (x.method === "POST") { await new Promise<void>((r) => { release = r; }); return answered; }
+      return { proposals };
+    });
+    await act(async () => { fireEvent.click(c.box().querySelector(".prc-reject")!); });
+    expect((exposed().prComment as any).busy).toBe(3);
+    // meanwhile the state's rev: 3's outcome and a new proposal 4 (its card)
+    proposals = [answered.proposals[0], raw({ id: 4, nonce: "bbbbbbbbbbbb", firstRepo: false })];
+    act(() => { page.hooks.get("state 198")!({ prComments: { rev: 7 } }); });
+    const d = card({ id: "call-2", prComment: { id: 4, nonce: "bbbbbbbbbbbb" } });
+    await waitFor(() => expect([c.box().dataset.state, d.box().dataset.state]).toEqual(["posted", "pending"]));
+    // a click on 4 while 3's request runs is not taken
+    await act(async () => { fireEvent.click(d.box().querySelector(".prc-reject")!); });
+    expect(calls.filter((x) => x.method === "POST").length).toBe(1);
+    await act(async () => { release(); });
+    await waitFor(() => expect([(exposed().prComment as any).busy, c.box().dataset.state, d.box().dataset.state, calls.at(-1)!.method]).toEqual([0, "posted", "pending", "GET"]));
+    expect(!!d.box().querySelector(".prc-reject")).toBe(true);
+  });
+
   test("a call of another session's proposal (another nonce): one line, no buttons; no session open: nothing", async () => {
     const c = card({ prComment: { id: 3, nonce: "ffffffffffff" } });
     await waitFor(() => expect(c.box().dataset.state).toBe("missing"));

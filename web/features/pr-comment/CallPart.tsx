@@ -39,13 +39,19 @@ async function prcAct(n: HTMLElement, item: PrcItem, p: any, act: "post" | "reje
   }
   prcCalls.busy = p.id;
   prcCalls.msg = null;
+  const seq0 = prcCalls.seq;
   flushSync(prcRender);
   // (the redraw took the focused button away: the card's line holds it while the post runs)
   lineFocus(n);
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(sid)}/pr-comment`, { method: "POST", body: JSON.stringify(act === "post" ? { action: "post", id: p.id, expect: p.hash } : { action: "reject", id: p.id }) });
     prcCalls.busy = 0;
+    // (Stage 9.3m) a read that began while this was under way (the state's rev: this outcome, or another proposal the
+    // agent made meanwhile) is newer than this answer's list: the answer shows the outcome now, a read again the rest
+    // (taking it alone dropped a newer proposal's card to "missing" until the next change)
+    const newer = prcCalls.seq !== seq0;
     flushSync(() => prcTake(sid, r));
+    if (newer && cur() === sid) void prcLoad(sid);
   } catch (err) {
     prcCalls.busy = 0;
     const e = err as ApiError;

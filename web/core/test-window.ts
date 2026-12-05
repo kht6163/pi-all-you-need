@@ -173,6 +173,8 @@ const testWindow = {
   get pipSending() { const p = pv().pip; return p && p.store.getState().sending; },
   get pipSetErr() { const p = pv().pip; return p && p.setErr; },
   get pipShown() { const p = pv().pip; return p && p.store.getState().shown; },
+  // web/features/pr-comment (Stage 9.3m): the proposal whose decision is under way (0: none; no card takes a click then)
+  get prcBusy() { return pv().prComment.busy; },
   // web/features/push (React since Stage 8.3g): the switch as last seen
   get pushOn() { return pv().push.on; }, set pushOn(v) { pv().push.on = v; },
   // web/features/rich (React since Stage 8.6k, was app.d/render.js): what it provides

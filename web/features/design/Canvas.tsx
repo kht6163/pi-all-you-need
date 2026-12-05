@@ -72,9 +72,30 @@ const Frame = memo(function Frame({ fkey, src, sandbox, title, w, h, scale, brid
     onLoad={bridge ? (e) => frameLoad(e.currentTarget, fkey) : undefined} />;
 });
 
+/**
+ * (Stage 9.3m) What the last draw was for: the board and the size it fitted the frame to, the draw count (dz's tick) it
+ * drew, and whether it still waited for an answer (the list; the shown design's comments).
+ */
+let drawnFor: { board: HTMLElement | null; w: number; h: number; tick: number; waits: boolean } | null = null;
+/**
+ * (Stage 9.3m) Is the canvas drawn (window.__piayn.dsn.drawn: a getter the canvas puts on what it draws, from this
+ * chunk, so the first chunk carries nothing for it)? The list and the shown design's comments answered and
+ * drawn, no draw asked for since (render() grows the tick), the board as laid out now the size the frame was fitted
+ * to (a board that changed size — the panel, the Text mode's bar, the version row, the split — refits the frame a
+ * draw later, through its ResizeObserver), and the single page's frame loaded. Not: what the page lays out inside
+ * its frame after its load (the steps read that in the frame), nor a compare's cells (each fits to its own cell).
+ */
+function drawn(): boolean {
+  const x = drawnFor, c = cv;
+  if (!c || !x || x.waits || x.tick !== dz.getState().tick || !x.board || !x.board.isConnected) return false;
+  if (x.board.clientWidth !== x.w || x.board.clientHeight !== x.h) return false;
+  const f = c.compare ? null : x.board.querySelector<HTMLIFrameElement & { __loaded?: boolean }>(":scope > iframe.dsn-frame");
+  return !f || !!f.__loaded;
+}
+
 export default function Canvas({ box, grip }: { box: HTMLElement; grip: HTMLElement }) {
   const t = useT();
-  useStore(dz, (s) => s.tick);
+  const tick = useStore(dz, (s) => s.tick);
   const on = useStore(dz, (s) => s.on);
   const mobile = useMobile();
   const [boardRef, boardSize] = useSize<HTMLDivElement>();
@@ -88,6 +109,7 @@ export default function Canvas({ box, grip }: { box: HTMLElement; grip: HTMLElem
   const m = c ? memOf(c.sid) : null;
   const sysOn = !!(c && m && m.sys && c.system !== undefined);
   const { d, v } = sysOn ? ({} as { d?: any; v?: any }) : current();
+  if (c && !Object.prototype.hasOwnProperty.call(c, "drawn")) Object.defineProperty(c, "drawn", { get: drawn });
   if (d && m) m.did = d.id;
   if (m && !sysOn && !modesOf(d).includes(m.mode)) setMode("view", true);
   useLayoutEffect(() => {
@@ -101,6 +123,8 @@ export default function Canvas({ box, grip }: { box: HTMLElement; grip: HTMLElem
     // (the field a step asked for, once it is drawn)
     if (focusNext.sel) { const x = document.querySelector<HTMLElement>(focusNext.sel); focusNext.sel = null; x?.focus({ preventScroll: true }); }
     syncPins();
+    const one = !!(c && !sysOn && d && !c.compare);
+    drawnFor = { board: boardRef.current, w: boardSize.w, h: boardSize.h, tick, waits: !c || !c.list && !c.error || (one && !(c.comments && c.comments.did === d.id)) };
   });
   if (!c || !m) return null;
   const list: any[] = c.list ? c.list.designs : [];
