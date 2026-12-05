@@ -46,14 +46,15 @@
  *    batched ~150 ms) to the session's own streams while a task prints.
  * The command text is never logged (its length and the outcome only).
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgOutput, BgRefused, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, maskAll, maskExec } from "../mask.ts";
-import type { LongProc } from "../project-runner.ts";
+import type { LongKill, LongProc } from "../project-runner.ts";
+import type { ProjectBackend } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
@@ -73,7 +74,23 @@ type Live = {
   by?: "person";
   win: { at: number; bytes: number };
   done: Promise<void>;
+  /** (Stage 9.5i) its kind's observer, fed line by line (BgLines). */
+  lines?: BgLines;
 };
+
+/**
+ * (Stage 9.5i, D451) A start with its own argv (a feature's program: src/features/antigravity.ts's agy), not a bash
+ * command line. `kind` must be registered (registerBgKind); `key` finds the task again (the same key in the session:
+ * that task, nothing started); `command` is what the record, the panel and the lists show of it (exec-masked; never
+ * the argv); `env` goes over the project's environment (spawnLong's env(1) operands); `folder` a folder inside the
+ * session's folder (relative to it; its realpath must stay inside), default the session's folder.
+ */
+export type BgArgvStart = {
+  kind: string; key: string; argv: readonly string[]; command: string;
+  env?: Record<string, string>; folder?: string; notify?: boolean; quietMinutes?: number;
+};
+/** Where a session's task runs: its id, folder and backend. */
+export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, "spawn" | "shell"> };
 
 export type BackgroundDeps = {
   projects: Pick<ProjectStore, "resolveChecked">; backends: Pick<Backends, "get">;
@@ -150,16 +167,47 @@ export class BackgroundTasks {
   of(sid: string): BgRecord[] { return this.recs.filter((r) => r.sid === sid).sort((a, b) => a.startedAt - b.startedAt); }
   running(sid?: string): BgRecord[] { return this.recs.filter((r) => bgLive(r.status) && (sid === undefined || r.sid === sid)); }
   find(sid: string, id: string): BgRecord | undefined { return this.recs.find((r) => r.sid === sid && r.id === id); }
+  /** (Stage 9.5i) The session's task its starter gave `key`. */
+  findKey(sid: string, key: string): BgRecord | undefined { return this.recs.find((r) => r.sid === sid && r.key === key); }
   view(r: BgRecord): BgView {
     const l = this.live.get(r.id);
     return {
       id: r.id, command: maskAll(r.command), status: r.status, code: r.code, startedAt: r.startedAt, ...(r.endedAt ? { endedAt: r.endedAt } : {}),
       ...(r.pid ? { pid: r.pid } : {}), notify: r.notify, bytes: l ? l.out.log.end : r.bytes ?? 0, ...(r.error ? { error: maskAll(r.error) } : {}), ...(r.by ? { by: r.by } : {}),
+      ...(r.kind ? { kind: r.kind } : {}),
     };
   }
 
   /** Starts `command` in the session's folder (see the head comment); throws BgRefused when it cannot. */
   async start(conversationId: string, command: string, notify: boolean, quietMinutes?: number): Promise<BgRecord> {
+    const place = await this.place(conversationId);
+    return this.launch(place, { argv: shellArgv(place.backend, command), command, notify, quietMinutes });
+  }
+  /** (Stage 9.5i, D451) Starts a feature's argv in the session's folder (BgArgvStart); throws BgRefused when it cannot. */
+  async startArgv(conversationId: string, o: BgArgvStart): Promise<BgRecord> {
+    if (!bgKindOf(o)) throw new Error(`background kind ${o.kind} is not registered`);
+    if (typeof o.key !== "string" || !BG_KEY.test(o.key)) throw new Error("bad background key");
+    if (!Array.isArray(o.argv) || !o.argv.length || o.argv.some((a) => typeof a !== "string")) throw new Error("bad background argv");
+    const sid = String(Number(conversationId));
+    const had = this.findKey(sid, o.key);
+    if (had) return had;
+    const place = await this.place(conversationId);
+    const cwd = o.folder === undefined ? place.cwd : this.folderIn(place.cwd, o.folder);
+    return this.launch({ ...place, cwd }, { argv: o.argv, command: o.command, notify: o.notify !== false, quietMinutes: o.quietMinutes, kind: o.kind, key: o.key, ...(o.env ? { env: o.env } : {}) });
+  }
+  /** A folder inside the session's (relative to it): its realpath inside the session folder's, a folder; else 400 bad_folder. */
+  private folderIn(base: string, folder: string): string {
+    const bad = () => new BgRefused("folder is a folder inside the session's folder.", "bad_folder", 400);
+    if (typeof folder !== "string" || folder.includes("\0") || isAbsolute(folder) || folder.length > 4096) throw bad();
+    let root: string, real: string;
+    try { root = realpathSync(base); real = realpathSync(resolve(base, folder)); } catch { throw bad(); }
+    const rel = relative(root, real);
+    if (rel.startsWith("..") || isAbsolute(rel)) throw bad();
+    try { if (!statSync(real).isDirectory()) throw bad(); } catch { throw bad(); }
+    return real;
+  }
+  /** Where the session's task runs (refused: the server stopping, the switch off, no session, no project, an SSH host's). */
+  protected async place(conversationId: string): Promise<BgPlace> {
     if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
     if (!this.enabled()) throw new BgRefused("Background tasks are off (Settings > Extensions).", "background_off");
     const agent = this.deps.agent();
@@ -177,17 +225,24 @@ export class BackgroundTasks {
     const b = this.deps.backends.get(p);
     if (!b.spawn) throw new BgRefused("This project cannot run background tasks.", "background_remote");
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
-    // (no await from the count to the record: two starts at once cannot both pass the limit)
+    return { sid, cwd, backend: b };
+  }
+  private async launch(place: BgPlace, o: { argv: readonly string[]; command: string; notify: boolean; quietMinutes?: number; kind?: string; key?: string; env?: Record<string, string> }): Promise<BgRecord> {
+    const { sid, cwd, backend: b } = place, { command, notify, quietMinutes } = o;
+    if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
+    // (no await from the key's look and the count to the record: two starts at once cannot both pass them)
+    if (o.key) { const had = this.findKey(sid, o.key); if (had) return had; }
     if (this.running(sid).length >= this.limit) throw new BgRefused(`A session can run ${this.limit} background tasks at once. Stop one first.`, "background_limit", 409, { limit: this.limit });
     // (Stage 4.9k) its quiet limit: the start's, else the setting's now, fixed for the task
     const quiet = quietMinutes !== undefined && validQuietMinutes(quietMinutes) ? quietMinutes : this.quietMinutes;
-    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs };
+    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}) };
     this.recs.push(rec);
     this.save();
     this.onChange(sid);
     let proc: LongProc;
     try {
-      proc = await b.spawn(shellArgv(b, command), { cwd, net: true, userCommand: true });
+      if (!b.spawn) throw new Error("this project cannot run background tasks");
+      proc = await b.spawn(o.argv, { cwd, net: true, userCommand: true, ...(o.env ? { env: o.env } : {}) });
     } catch (e: any) {
       Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: true, error: errLine(e, 300, { exec: true }) });
       this.save();
@@ -198,12 +253,19 @@ export class BackgroundTasks {
     proc.end(); // (stdin: nothing to read, as bash's /dev/null; a prompt never waits)
     const log = new OutputLog(join(this.logsDir, rec.id), rec.id, this.logBytes);
     let live!: Live;
+    // (Stage 9.5i) its kind's observer: the masked text, line by line
+    let lines: BgLines | undefined;
+    try {
+      const ob = bgKindOf(rec)?.observe?.(rec);
+      if (ob) lines = new BgLines((l) => ob.line(l), undefined, () => ob.end?.());
+    } catch {}
     const out = new BgOutput(log, {
       push: (from, to, text) => this.onOutput(sid, rec.id, from, to, text),
+      ...(lines ? { observe: (text: string) => lines!.push(text) } : {}),
       fail: (e: any) => { if (!live.reason) { live.reason = "runaway"; this.deps.log(`background task ${rec.id}: its log cannot be written (${maskAll(String(e?.message ?? e))}): stopped`); live.proc.kill(); } },
     });
     let ended!: () => void;
-    live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }) };
+    live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }), ...(lines ? { lines } : {}) };
     // (Stage 4.9k, D255) nothing printed for its quiet limit: stopped like a runaway (its whole process group)
     if (rec.quietMs) live.quiet = new QuietWatch(rec.quietMs, () => {
       if (live.reason) return;
@@ -249,6 +311,7 @@ export class BackgroundTasks {
   private finish(live: Live, code: number | null): void {
     live.quiet?.stop();
     live.out.end();
+    live.lines?.end();
     this.live.delete(live.rec.id);
     const r = live.rec;
     if (this.closing || live.reason === "session") return; // (closing: marked lost already; a deleted session: its records go)
@@ -326,7 +389,8 @@ export class BackgroundTasks {
     if (!batch.length) return;
     const agent = this.deps.agent();
     const sid = batch[0]!.sid;
-    const parts = batch.map((r) => { const out = this.logOf(r.id).read(0, TELL_CHARS * 4).text; return { text: bgMessage(r, out), data: bgEntryData(r, out) }; });
+    // (Stage 9.5i) a kind's own message and card data (bgEndParts); the agent's bash commands: bgMessage, bgEntryData
+    const parts = batch.map((r) => bgEndParts(r, this.logOf(r.id).read(0, TELL_CHARS * 4).text));
     const text = parts.map((p) => p.text).join("\n\n");
     // one task: the entry as before (Stage 3.9v); several: {tasks}
     const entry = { kind: BACKGROUND_ENTRY_KIND, data: parts.length === 1 ? parts[0]!.data : { tasks: parts.map((p) => p.data) } };
@@ -366,11 +430,25 @@ export class BackgroundTasks {
     const l = this.live.get(id);
     if (l) {
       if (!l.reason) { l.reason = "stopped"; if (by === "person") l.by = "person"; }
-      l.proc.kill();
-      await Promise.race([l.done, Bun.sleep(5000)]);
+      // (Stage 9.5i) a kind with interruptMs: SIGINT first, SIGKILL after it
+      const soft = interruptOf(l.rec);
+      l.proc.kill(soft);
+      await Promise.race([l.done, Bun.sleep(5000 + (soft?.graceMs ?? 0))]);
       this.deps.log(`session ${sid} background task ${id} stopped`);
     }
     return r;
+  }
+  /**
+   * (Stage 9.5i) Whole lines it printed since the agent last read, at most `max` bytes from the cursor on (OutputLog
+   * readLines: a line still being written waits; an ended task's last one goes); moves the cursor to the answer's end.
+   */
+  readLines(sid: string, id: string, max = READ_CHARS): { r: BgRecord; text: string; skipped: number; from: number; to: number } | undefined {
+    const r = this.find(sid, id);
+    if (!r) return undefined;
+    const got = this.logOf(id).readLines(r.readAt, max, !bgLive(r.status));
+    r.readAt = got.to;
+    this.save();
+    return { r, ...got };
   }
   /** What it printed since the agent last read (its end, READ_CHARS); moves the cursor. */
   read(sid: string, id: string): { r: BgRecord; text: string; skipped: number } | undefined {
@@ -399,11 +477,21 @@ export class BackgroundTasks {
     for (const r of this.recs.filter((x) => x.sid === sid)) this.drop(r);
     if (had) { this.save(); this.onChange(sid); }
   }
-  /** The server stops: every running task is lost (the project runners stop right after); no message for them. */
-  close(): void {
+  /**
+   * The server stops: every running task is lost (the project runners stop right after); no message for them. (Stage
+   * 9.5i) A kind's task with interruptMs gets SIGINT first, and the stop waits for those at most BG_CLOSE_GRACE_MS (their
+   * output kept meanwhile); none: at once, as before.
+   */
+  async close(): Promise<void> {
     this.closing = true;
-    const now = Date.now();
-    for (const l of this.live.values()) { l.quiet?.stop(); l.out.drop(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, bytes: l.out.log.end, told: true }); }
+    const now = Date.now(), all = [...this.live.values()];
+    for (const l of all) { l.quiet?.stop(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, told: true }); }
+    const soft = all.filter((l) => interruptOf(l.rec));
+    if (soft.length) {
+      for (const l of soft) l.proc.kill(interruptOf(l.rec));
+      await Promise.race([Promise.all(soft.map((l) => l.done)), Bun.sleep(BG_CLOSE_GRACE_MS)]);
+    }
+    for (const l of all) { if (this.live.has(l.rec.id)) { l.out.drop(); l.lines?.end(); } l.rec.bytes = l.out.log.end; }
     this.save();
   }
   /** The tool's side (src/background.ts createBackgroundTool). */
@@ -419,6 +507,8 @@ export class BackgroundTasks {
     };
   }
 }
+/** (Stage 9.5i) A kind's stop: SIGINT, then SIGKILL after its interruptMs; none: at once. */
+const interruptOf = (r: BgRecord): LongKill | undefined => { const ms = bgKindOf(r)?.interruptMs; return ms && ms > 0 ? { signal: "SIGINT", graceMs: ms } : undefined; };
 const validLimit = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_BG_LIMIT;
 /** The request id of the message about `batch` (its tasks in the order they ended). */
 const tellIdOf = (batch: BgRecord[]) => `background:${batch.map((r) => r.id).join("+")}`;

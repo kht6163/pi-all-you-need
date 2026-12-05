@@ -6,7 +6,7 @@
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { ARCHIFY_TOOL, archifyCall } from "./archify-tool.ts";
 import { ASK_TOOL, askCall } from "./ask.ts";
-import { BACKGROUND_ENTRY_KIND, BG_NEXT_PART, BG_STATUSES, BG_TELL_MAX } from "./background.ts";
+import { BACKGROUND_ENTRY_KIND, BG_KIND_NAME, BG_NEXT_PART, BG_STATUSES, BG_TELL_MAX } from "./background.ts";
 import { CODEMODE_TOOL_NAME, codemodeCalls } from "./codemode.ts";
 import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts";
 import { DESIGN_TOOL, designCall } from "./design/tool.ts";
@@ -216,6 +216,8 @@ entryViews.register(BACKGROUND_ENTRY_KIND, {
       type: "background", task: x.task.slice(0, 40), command: x.command, status: status(x), ...(x.by === "person" ? { by: "person" } : {}), // (a person's stop, Stage 4.9l)
       code: code(x), ms: Number(x.ms) || 0, output: typeof x.output === "string" ? x.output : "",
       ...(x.clipped ? { clipped: true } : {}), text: cut.length === list.length ? cut[i] : i ? "" : whole,
+      // (Stage 9.5i, D451) a kind's task: its kind and the kind's own data (src/background.ts bgEndParts)
+      ...(typeof x.kind === "string" && BG_KIND_NAME.test(x.kind) ? { kind: x.kind, ...(x.detail && typeof x.detail === "object" && !Array.isArray(x.detail) ? { detail: x.detail } : {}) } : {}),
       ...(list.length > 1 ? { group: list.length, gi: i, groupFailed: failed } : {}), ...src,
     }));
   },

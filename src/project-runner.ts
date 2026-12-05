@@ -440,19 +440,34 @@ export type LongProc = {
   stdout: ReadableStream<Uint8Array>;
   stderr: ReadableStream<Uint8Array>;
   exited: Promise<number | null>;
-  kill(): void;
+  /**
+   * Kills its process group. (Stage 9.5i, D451) `{signal: "SIGINT", graceMs}`: the group gets SIGINT first (a program
+   * that saves its state on it: agy) and SIGKILL after graceMs unless it ended; a kill() without it while it waits kills
+   * at once. A backend that cannot (an SSH host's) kills at once. Either way `exited` answers null.
+   */
+  kill(o?: LongKill): void;
   /** The process tree's resident memory (MB), when the backend can read it remotely (Stage 3.9q: an SSH host's ps). */
   memoryMB?(): Promise<number | undefined>;
 };
+export type LongKill = { signal: "SIGINT"; graceMs: number };
 export async function spawnLong(runner: ProjectRunner, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean; userCommand?: boolean } = {}): Promise<LongProc> {
   const extraEnv = checkLaunch(argv, opts.env, true);
   const real = await commandCwd(runner.root, opts.cwd);
   const cmd = launchArgv(runner, "piayn-long", [...envOperands(extraEnv), ...argv]);
   const proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: runner.env, cwd: real, detached: true });
-  let killed = false;
-  const kill = () => { if (killed) return; killed = true; killGroup(proc); };
-  runner.running.add(kill);
-  const exited = proc.exited.then((c) => { runner.running.delete(kill); return killed ? null : c; });
+  let killed = false, interrupted = false, grace: ReturnType<typeof setTimeout> | undefined;
+  const hard = () => { if (killed) return; killed = true; if (grace) clearTimeout(grace); killGroup(proc); };
+  const kill = (o?: LongKill) => {
+    if (killed) return;
+    if (o?.signal !== "SIGINT" || interrupted || proc.exitCode !== null || proc.signalCode !== null) return hard();
+    // (Stage 9.5i) SIGINT to the group (the leader leads it: spawned detached), SIGKILL after the grace
+    interrupted = true;
+    try { process.kill(-proc.pid, "SIGINT"); } catch { return hard(); }
+    grace = setTimeout(hard, Math.max(0, o.graceMs));
+  };
+  runner.running.add(hard);
+  // (an interrupted leader that ended: what it left in its group goes now, as a kill's would)
+  const exited = proc.exited.then((c) => { runner.running.delete(hard); if (interrupted) hard(); return killed || interrupted ? null : c; });
   const stdin = proc.stdin as import("bun").FileSink;
   return {
     pid: proc.pid,

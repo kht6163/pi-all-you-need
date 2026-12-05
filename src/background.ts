@@ -95,9 +95,80 @@ export type BgRecord = {
   quietMinutes?: number;
   /** (Stage 4.9l, D256) a person stopped it (the session's panel, Running now): told when it was started with notify. */
   by?: "person";
+  /**
+   * (Stage 9.5i, D451) A task a feature started with its own argv (BackgroundTasks.startArgv): its kind (registerBgKind:
+   * its end message, card data, output observer, stop by SIGINT first) and the key its starter finds it by again (a tool
+   * call's replay starts nothing new). Absent on the agent's bash commands (their records stay as they were).
+   */
+  kind?: string;
+  key?: string;
 };
 /** What the browser gets of a task (command display-masked by the caller). */
-export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person" };
+export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person"; kind?: string };
+
+// ---- kinds of task (Stage 9.5i, D451) ------------------------------------------------------------------------------
+/** A kind's name and a starter's key. */
+export const BG_KIND_NAME = /^[a-z][a-z0-9-]{0,30}$/;
+export const BG_KEY = /^[A-Za-z0-9:._-]{1,200}$/;
+/** The longest line an observer gets (characters); a longer one is skipped whole (the log keeps it). */
+export const BG_OBSERVE_LINE_MAX = 1024 * 1024;
+/** What a kind's observer gets: the task's output after masking (BgTextPipe), a whole line at a time, without its "\n". */
+export type BgObserver = { line(line: string): void; end?(): void };
+/**
+ * A kind of background task (src/features/antigravity.ts registers "antigravity"):
+ *  - end: the agent's message when it ended (it starts "[background] <Label> run <id> ", so a message of several splits
+ *    at it: BG_NEXT_PART) and the card's extra data (the entry's `detail`); absent: bgMessage's, none;
+ *  - observe: an observer of its masked output, line by line (BgLines), made when it starts; its errors are swallowed;
+ *  - interruptMs: a stop (the agent's, a person's) and the server's stop send its process group SIGINT first and SIGKILL
+ *    after this long (the server's stop waits BG_CLOSE_GRACE_MS at most, once for all).
+ */
+export type BgKind = {
+  end?(r: BgRecord, output: string, now: number): { text: string; data?: Record<string, unknown> };
+  observe?(r: BgRecord): BgObserver | undefined;
+  interruptMs?: number;
+};
+const kinds = new Map<string, BgKind>();
+export function registerBgKind(name: string, kind: BgKind): void {
+  if (!BG_KIND_NAME.test(name)) throw new Error(`bad background kind name: ${name}`);
+  if (kinds.has(name)) throw new Error(`background kind ${name} is registered twice`);
+  kinds.set(name, kind);
+}
+export const bgKindOf = (r: Pick<BgRecord, "kind">): BgKind | undefined => (r.kind ? kinds.get(r.kind) : undefined);
+/** The server's stop waits at most this long for the tasks it sent SIGINT (then the project runners kill them). */
+export const BG_CLOSE_GRACE_MS = 3000;
+
+/**
+ * Text cut into lines for an observer: a line longer than `max` characters is skipped whole; end() gives the last
+ * unfinished one, then calls `onEnd` (once). Nothing after end().
+ */
+export class BgLines {
+  private buf = "";
+  private over = false;
+  private ended = false;
+  constructor(private on: (line: string) => void, readonly max = BG_OBSERVE_LINE_MAX, private onEnd?: () => void) {}
+  push(text: string): void {
+    if (this.ended) return;
+    let s = text;
+    for (let i = s.indexOf("\n"); i >= 0; i = s.indexOf("\n")) {
+      const part = s.slice(0, i);
+      s = s.slice(i + 1);
+      if (!this.over && this.buf.length + part.length <= this.max) this.emit(this.buf + part);
+      this.buf = "";
+      this.over = false;
+    }
+    if (this.over || !s) return;
+    if (this.buf.length + s.length > this.max) { this.over = true; this.buf = ""; } else this.buf += s;
+  }
+  end(): void {
+    if (this.ended) return;
+    if (!this.over && this.buf) this.emit(this.buf);
+    this.buf = "";
+    this.over = false;
+    this.ended = true;
+    try { this.onEnd?.(); } catch {}
+  }
+  private emit(line: string): void { try { this.on(line); } catch {} }
+}
 
 /** A refused start or call (the tool's text; a route's code and status). */
 export class BgRefused extends Refusal {
@@ -188,12 +259,27 @@ export function bgSupervision(tasks: readonly BgRecord[], tailOf: (r: BgRecord) 
   if (more > 0) out.push(`  background: ${more} more ${detail ? "older ones" : "running"} not shown`);
   return out;
 }
-/** Where the next task's part starts in a message of several (bgMessage's head line after a blank line). */
-export const BG_NEXT_PART = /\n\n(?=\[background\] Task bg[a-z0-9]{1,20} )/;
+/** Where the next task's part starts in a message of several (bgMessage's head line after a blank line; Stage 9.5i: or a kind's, "[background] <Label> run <id> "). */
+export const BG_NEXT_PART = /\n\n(?=\[background\] (?:Task|[A-Z][A-Za-z]{0,30} run) bg[a-z0-9]{1,20} )/;
 /** The card's data (the entry): what it shows without reading the log again. A message of several: {tasks: [this, ...]}. */
 export function bgEntryData(r: BgRecord, output: string, now = Date.now()): Record<string, unknown> {
   const { text, clipped } = bgTail(output, TELL_CHARS);
   return { task: r.id, command: r.command, status: r.status, ...(r.by ? { by: r.by } : {}), code: r.code, ms: Math.max(0, (r.endedAt ?? now) - r.startedAt), output: text, ...(clipped ? { clipped: true } : {}), at: r.endedAt ?? now };
+}
+/**
+ * (Stage 9.5i) A task's message to the agent and its card's data: its kind's (`kind` and the kind's `detail` added to
+ * the card's data), else bgMessage and bgEntryData (the agent's bash commands: as before). A kind whose end throws falls
+ * back to those.
+ */
+export function bgEndParts(r: BgRecord, output: string, now = Date.now()): { text: string; data: Record<string, unknown> } {
+  const end = bgKindOf(r)?.end;
+  if (end) {
+    try {
+      const e = end(r, output, now);
+      if (typeof e?.text === "string" && e.text) return { text: e.text, data: { ...bgEntryData(r, output, now), kind: r.kind, ...(e.data ? { detail: e.data } : {}) } };
+    } catch {}
+  }
+  return { text: bgMessage(r, output, now), data: r.kind ? { ...bgEntryData(r, output, now), kind: r.kind } : bgEntryData(r, output, now) };
 }
 
 // ---- the text pipeline: bytes -> text without terminal escapes -> exec-masked text kept ------------------------------
@@ -270,7 +356,8 @@ export class BgOutput {
   private idle: unknown;
   private batch?: { from: number; to: number; text: string; timer: unknown };
   private failed = false;
-  constructor(readonly log: OutputLog, private on: { push(from: number, to: number, text: string): void; fail(e: unknown): void }, private timers: BgTimers = realTimers) {
+  /** `observe` (Stage 9.5i): the same masked text as it goes into the log (a kind's observer; its throws are swallowed). */
+  constructor(readonly log: OutputLog, private on: { push(from: number, to: number, text: string): void; fail(e: unknown): void; observe?(text: string): void }, private timers: BgTimers = realTimers) {
     this.pipe = new BgTextPipe((text) => this.written(text));
   }
   /** Characters the pipe holds back now. */
@@ -285,6 +372,7 @@ export class BgOutput {
     if (this.failed) return;
     const from = this.log.end;
     try { this.log.append(text); } catch (e) { this.failed = true; this.on.fail(e); return; }
+    if (this.on.observe) { try { this.on.observe(text); } catch {} }
     const to = this.log.end, b = this.batch;
     if (b && b.to === from && b.text.length < BG_PUSH_MAX) { b.text += text; b.to = to; return; }
     if (b) this.flushPush();
@@ -402,22 +490,7 @@ export class OutputLog {
     }
   }
   /** Bytes [from, to) of what is kept, decoded (a character cut at `from` shows as U+FFFD). */
-  readRange(from: number, to: number): string {
-    const parts: Buffer[] = [];
-    for (const s of this.segs) {
-      const a = Math.max(from, s.at), b = Math.min(to, s.at + s.size);
-      if (a >= b) continue;
-      let fd: number | undefined;
-      try {
-        fd = openSync(this.file(s.at), "r");
-        const buf = Buffer.alloc(b - a);
-        let got = 0;
-        while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, a - s.at + got); if (n <= 0) break; got += n; }
-        parts.push(buf.subarray(0, got));
-      } catch {} finally { if (fd !== undefined) closeSync(fd); }
-    }
-    return new TextDecoder().decode(Buffer.concat(parts));
-  }
+  readRange(from: number, to: number): string { return new TextDecoder().decode(this.readRangeBytes(from, to)); }
   /**
    * What was written since `from`, at most `max` bytes of its end: {text, from, to, skipped} (skipped: bytes since
    * `from` not given: dropped from the log or before the end that was given). `whole`: start at a line when cut.
@@ -431,6 +504,40 @@ export class OutputLog {
       if (nl >= 0 && nl < text.length - 1) { at += Buffer.byteLength(text.slice(0, nl + 1)); text = text.slice(nl + 1); }
     }
     return { text, from: at, to, skipped: Math.max(0, at - from) };
+  }
+  /**
+   * (Stage 9.5i) Whole lines since `from`, at most `max` bytes, from the front (a reader that keeps up line by line, its
+   * cursor the answer's `to`): the text ends at a line end, so a line still being written waits for the next read —
+   * unless `final` (the task ended: the rest goes too) or one line alone is longer than `max` (its first `max` bytes go;
+   * a character cut there shows as U+FFFD). skipped: bytes since `from` the log no longer keeps.
+   */
+  readLines(from: number, max: number, final = false): { text: string; from: number; to: number; skipped: number } {
+    const end = this.end, start = Math.min(end, Math.max(from, this.start));
+    const to = Math.min(end, start + Math.max(1, max));
+    const raw = start < to ? this.readRangeBytes(start, to) : Buffer.alloc(0);
+    let take = raw.length;
+    if (!(final && to === end)) {
+      const nl = raw.lastIndexOf(10);
+      if (nl >= 0) take = nl + 1;
+      else if (to === end) take = 0; // (a line still being written)
+    }
+    return { text: new TextDecoder().decode(raw.subarray(0, take)), from: start, to: start + take, skipped: Math.max(0, start - from) };
+  }
+  private readRangeBytes(from: number, to: number): Buffer {
+    const parts: Buffer[] = [];
+    for (const s of this.segs) {
+      const a = Math.max(from, s.at), b = Math.min(to, s.at + s.size);
+      if (a >= b) continue;
+      let fd: number | undefined;
+      try {
+        fd = openSync(this.file(s.at), "r");
+        const buf = Buffer.alloc(b - a);
+        let got = 0;
+        while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, a - s.at + got); if (n <= 0) break; got += n; }
+        parts.push(buf.subarray(0, got));
+      } catch {} finally { if (fd !== undefined) closeSync(fd); }
+    }
+    return Buffer.concat(parts);
   }
   private closeFd() { if (this.fd !== undefined) { try { closeSync(this.fd); } catch {} this.fd = undefined; } }
   /** Done writing (the task ended): the file handle goes, the files stay. */
