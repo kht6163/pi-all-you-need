@@ -6,9 +6,15 @@
 // that end together are one message, a card each in one group (Stage 4.3a), under a title line with how many ended and
 // a badge with how many failed (Stage 4.6f, D217; the first card in its box). Runs on the fragment server (its seeded
 // project's folder); nothing it leaves runs on (every task is stopped or ends). (Stage 5.5p, D289) Tab stays in the
-// panel, as in the other sheets over the app.
+// panel, as in the other sheets over the app. (Stage 9.5m, D451) An Antigravity run (the fake agy: serverEnv) is a
+// background task whose row has View steps: the run view (#agy-run, a lazy chunk) shows its steps growing while it runs
+// (the session's bg-output events), and its Stop ends it.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { agyEnv } from "../helpers/agy.ts";
+import { freshSession, layers, postFromPage, submit, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+
+/** (Stage 9.5m) The fragment server's agy is the fake (tests/fixtures/fake-agy). */
+export const serverEnv = agyEnv();
 
 // (Stage 4.1j, D198: with code mode on, the default, background is for scripts only: a codemode script starts it)
 const START = (command: string) => `STUB_CODE:return await tools.background(${JSON.stringify({ action: "start", command })})`;
@@ -144,6 +150,42 @@ export default [
       await page.eval(`document.querySelector('#se-list .bg-limit-step[data-bg-step="${-d}"]').click()`);
       await page.until(`${n} && ${n}.textContent === "${was}"`, "put back");
       await page.eval(`__piayn.closeSettings()`);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "background (Stage 9.5m): an Antigravity run's row has View steps; the run view's steps grow while it runs; its Stop ends it",
+    timeout: 60000,
+    async run(ctx) {
+      await freshSession(ctx);
+      const { page } = ctx;
+      const view = `document.getElementById("agy-run")`;
+      const texts = `document.querySelectorAll('#agy-run .agy-step[data-kind="text"]').length`;
+      expect(await postFromPage(page, "/api/extensions", { id: "antigravity", on: true })).toBe(200);
+      try {
+        expect(await postFromPage(page, "/api/antigravity/settings", { approveEachRun: false })).toBe(200);
+        const hash = await page.eval<string>(`fetch("/api/antigravity").then((r) => r.json()).then((v) => v.hash)`);
+        expect(await postFromPage(page, "/api/antigravity/approve", { hash })).toBe(200);
+        await submit(page, `STUB_TOOL:antigravity ${JSON.stringify({ action: "start", task: "Look around. [fake:slow]" })}`);
+        await page.until(`!document.getElementById("bg-pill").hidden`, "the pill", 20000);
+        await page.eval(`document.getElementById("bg-pill").click()`);
+        await page.until(`document.querySelector("#bg-list .bg-agy-open")`, "the run's View steps");
+        await page.eval(`document.querySelector("#bg-list .bg-agy-open").click()`);
+        await page.until(`${view} && !${view}.hidden && document.getElementById("bg-panel").hidden && ${layers(1)} && document.querySelectorAll("#agy-run .agy-step").length >= 4`, "the run view with its steps", 20000);
+        expect(await page.eval<string>(`document.querySelector('#agy-run [data-kind="tool"] .agy-step-detail').textContent`)).toBe("ls");
+        // (no worker agent: the steer field says why it cannot take a message)
+        expect(await page.eval<string>(`(document.querySelector("#agy-run .agy-steer-off") || {}).textContent`)).toBe(await tr(page, "agy.run.steerWhy.not_worker"));
+        const n = await page.eval<number>(texts);
+        await page.until(`${texts} >= ${n + 3}`, "more steps, live", 15000);
+        await page.eval(`document.querySelector("#agy-run .agy-run-stop").click()`);
+        await page.until(`document.querySelector("#agy-run .agy-run-stop").hidden && document.querySelector("#agy-run .agy-run-result")`, "stopped: its result", 20000);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${view}.hidden && ${layers(0)}`, "the view closed");
+      } finally {
+        await postFromPage(page, "/api/antigravity/approve", { hash: null });
+        await postFromPage(page, "/api/antigravity/settings", { approveEachRun: true });
+        await postFromPage(page, "/api/extensions", { id: "antigravity", on: null });
+      }
       expect(page.errors).toEqual([]);
     },
   },

@@ -125,6 +125,54 @@
     // ---- antigravity
     "ext.antigravity.title": "Antigravity 运行",
     "ext.antigravity.desc": "代理可以把整个任务交给在这台电脑上以你的身份登录的 Google Antigravity CLI（agy）；它在会话文件夹中作为后台任务运行（后台任务也须开启）。运行方式（路径、权限模式等）由你批准，默认每次运行都需在卡片上允许。发送的内容（任务及 agy 读取的文件）会发往 Google，Google 可能会审阅。任何能打开 piayn 的人都能用你的 Antigravity 账号批准并允许运行：如果其他人能访问此服务器，请关闭。关闭：不再开始新的运行。",
+    // the run view (Stage 9.5m): its sheet, the background card's and panel's View steps
+    "agy.run.open": "查看步骤", // SHORT
+    "agy.run.title": "Antigravity 运行 {id}",
+    "agy.run.close": "关闭", // SHORT
+    "agy.run.stop": "停止", // SHORT
+    "agy.run.raw": "原始输出", // SHORT
+    "agy.run.task": "交给它的任务",
+    "agy.run.steps": "步骤",
+    "agy.run.earlier": "显示前面 {count} 个步骤",
+    "agy.run.loading": "加载中…",
+    "agy.run.noSteps": "还没有步骤。",
+    "agy.run.loadFailed": "无法加载运行：{error}",
+    "agy.run.stopped": "已请求停止。",
+    "agy.run.stopFailed": "无法停止：{error}",
+    "agy.run.steer": "告诉运行",
+    "agy.run.steerSend": "发送", // SHORT
+    "agy.run.steerSent": "已发送：它会在下一次模型调用前读取。",
+    "agy.run.steerFailed": "无法发送：{error}",
+    "agy.run.steerOff": "现在无法接收消息。",
+    "agy.run.steers": "发给运行的消息",
+    "agy.run.steerYou": "你",
+    "agy.run.steerAgent": "代理",
+    "agy.run.steerQueued": "等待中",
+    "agy.run.steerDelivered": "已送达",
+    "agy.run.steerWhy.not_worker": "此运行没有使用传递消息的 piayn 工作代理：请停止它，再用更新的内容继续。",
+    "agy.run.steerWhy.no_worker": "未安装 piayn 工作代理（设置 > 扩展 > Antigravity）。",
+    "agy.run.steerWhy.no_conversation": "还没有对话：请稍后再试。",
+    "agy.run.steerWhy.off": "Antigravity 已关闭。",
+    "agy.run.tokens": "输入 {input}，输出 {output}，思考 {thinking}，缓存 {cache}",
+    "agy.run.conversation": "对话 {id}",
+    "agy.run.thinking": "{count} 个思考令牌",
+    "agy.run.args": "参数",
+    "agy.run.output": "输出",
+    "agy.run.plan": "计划",
+    "agy.run.subagent": "子代理",
+    "agy.run.taskStep": "任务",
+    "agy.run.user": "消息",
+    "agy.run.notice": "通知",
+    "agy.run.checkpoint": "检查点",
+    "agy.run.system": "步骤",
+    "agy.run.active": "运行中", // SHORT
+    "agy.run.error": "错误", // SHORT
+    "agy.run.stoppedStep": "已停止", // SHORT
+    "agy.run.exit": "退出 {code}", // SHORT
+    "agy.run.report": "报告",
+    "agy.run.result": "结果：{status}，{turns} 轮",
+    "agy.run.gone": "已消失", // SHORT
+    "agy.run.goneStart": "此运行日志的开头已消失（太长）：最前面的步骤不显示。",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "外观",

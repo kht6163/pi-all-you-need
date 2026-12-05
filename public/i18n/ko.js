@@ -146,6 +146,54 @@
     // ---- antigravity
     "ext.antigravity.title": "Antigravity 실행",
     "ext.antigravity.desc": "에이전트가 이 컴퓨터에 내 계정으로 로그인된 Google Antigravity CLI(agy)에 작업 하나를 통째로 맡길 수 있습니다. 세션 폴더에서 백그라운드 작업으로 돕니다(백그라운드 작업도 켜져 있어야 함). 실행 방식(경로·권한 모드 등)은 내가 승인하고, 기본으로 실행마다 카드에서 허용합니다. 보내는 것(작업과 agy가 읽는 파일)은 Google로 가고 Google이 검토할 수 있습니다. piayn을 열 수 있는 사람은 누구나 내 Antigravity 계정으로 실행을 승인·허용할 수 있으니, 다른 사람이 이 서버에 닿을 수 있으면 끄세요. 끄면: 새 실행 없음.",
+    // the run view (Stage 9.5m): its sheet, the background card's and panel's View steps
+    "agy.run.open": "단계 보기", // SHORT
+    "agy.run.title": "Antigravity 실행 {id}",
+    "agy.run.close": "닫기", // SHORT
+    "agy.run.stop": "중지", // SHORT
+    "agy.run.raw": "원문", // SHORT
+    "agy.run.task": "맡긴 작업",
+    "agy.run.steps": "단계",
+    "agy.run.earlier": "앞 단계 {count}개 더 보기",
+    "agy.run.loading": "불러오는 중…",
+    "agy.run.noSteps": "아직 단계가 없습니다.",
+    "agy.run.loadFailed": "실행을 불러오지 못했습니다: {error}",
+    "agy.run.stopped": "중지를 요청했습니다.",
+    "agy.run.stopFailed": "중지하지 못했습니다: {error}",
+    "agy.run.steer": "실행에 전하기",
+    "agy.run.steerSend": "보내기", // SHORT
+    "agy.run.steerSent": "보냈습니다. 다음 모델 호출 전에 읽습니다.",
+    "agy.run.steerFailed": "보내지 못했습니다: {error}",
+    "agy.run.steerOff": "지금은 메시지를 받을 수 없습니다.",
+    "agy.run.steers": "실행에 보낸 메시지",
+    "agy.run.steerYou": "나",
+    "agy.run.steerAgent": "에이전트",
+    "agy.run.steerQueued": "대기 중",
+    "agy.run.steerDelivered": "전달됨",
+    "agy.run.steerWhy.not_worker": "이 실행은 메시지를 전하는 piayn 작업자 에이전트를 쓰지 않습니다. 중지한 뒤 바뀐 내용으로 이어 가세요.",
+    "agy.run.steerWhy.no_worker": "piayn 작업자 에이전트가 설치되어 있지 않습니다(설정 > 확장 > Antigravity).",
+    "agy.run.steerWhy.no_conversation": "아직 대화가 없습니다. 잠시 뒤 다시 해 보세요.",
+    "agy.run.steerWhy.off": "Antigravity가 꺼져 있습니다.",
+    "agy.run.tokens": "입력 {input}, 출력 {output}, 생각 {thinking}, 캐시 {cache}",
+    "agy.run.conversation": "대화 {id}",
+    "agy.run.thinking": "생각 토큰 {count}개",
+    "agy.run.args": "인자",
+    "agy.run.output": "출력",
+    "agy.run.plan": "계획",
+    "agy.run.subagent": "하위 에이전트",
+    "agy.run.taskStep": "작업",
+    "agy.run.user": "메시지",
+    "agy.run.notice": "알림",
+    "agy.run.checkpoint": "체크포인트",
+    "agy.run.system": "단계",
+    "agy.run.active": "실행 중", // SHORT
+    "agy.run.error": "오류", // SHORT
+    "agy.run.stoppedStep": "중지됨", // SHORT
+    "agy.run.exit": "종료 {code}", // SHORT
+    "agy.run.report": "보고",
+    "agy.run.result": "결과: {status}, 턴 {turns}개",
+    "agy.run.gone": "없어짐", // SHORT
+    "agy.run.goneStart": "이 실행 로그의 앞부분이 없어져(너무 길어짐) 처음 단계는 보이지 않습니다.",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "화면",

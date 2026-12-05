@@ -16,6 +16,7 @@ import { bgStop } from "./requests.ts";
 import { page } from "../../core/page-ref.ts";
 import { BG_VIEW_MAX, bgBadge, bgRan } from "../../lib/background.ts";
 import { relTime, sessionTitle } from "../../lib/core-sessions.ts";
+import { openAgyRun } from "../antigravity/open.ts";
 
 const phone = () => typeof matchMedia === "function" && matchMedia("(max-width: 699px)").matches;
 const running = (task: Task) => task.status === "running" || task.status === "starting";
@@ -49,6 +50,9 @@ function Row({ task, all, selected }: { task: Task; all: boolean; selected: bool
         <span className="bg-dot" />
         <span className="bg-row-text"><code className="bg-row-cmd" title={task.command || ""}>{task.command || ""}</code><span className="bg-row-meta">{meta(task, all, t)}</span></span>
       </button>
+      {task.kind === "antigravity" ? (
+        <button className="btn btn-outline btn-sm bg-agy-open" type="button" data-bg-key={`agy:${task.id}`} onClick={() => openAgyRun(String((all ? task.sessionId : p.sid) ?? ""), task.id)}><span>{t("agy.run.open")}</span></button>
+      ) : null}
       {running(task) ? (
         <button ref={stop} className="btn btn-outline btn-sm bg-stop" type="button" data-bg-key={`stop:${task.id}`} aria-label={t("bg.stopTitle", { command: task.command || task.id })}
           onClick={() => void bgStop(all ? task.sessionId : p.sid, task.id, stop.current)}><Icon name="square" /><span>{t("bg.stop")}</span></button>

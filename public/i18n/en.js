@@ -124,6 +124,54 @@
     // ---- antigravity
     "ext.antigravity.title": "Antigravity runs",
     "ext.antigravity.desc": "The agent can hand a whole task to Google's Antigravity CLI (agy), signed in as you on this computer; it runs as a background task in the session's folder (Background tasks must be on too). You approve how it runs (its path and permission mode, among others) and, by default, allow each run on a card. What it is sent (the task, and the files it reads) goes to Google, which may review it. Anyone who can open piayn can approve and allow runs on your Antigravity account: if others can reach this server, keep it off. Off: no new run.",
+    // the run view (Stage 9.5m): its sheet, the background card's and panel's View steps
+    "agy.run.open": "View steps", // SHORT
+    "agy.run.title": "Antigravity run {id}",
+    "agy.run.close": "Close", // SHORT
+    "agy.run.stop": "Stop", // SHORT
+    "agy.run.raw": "Raw", // SHORT
+    "agy.run.task": "The task it was given",
+    "agy.run.steps": "Steps",
+    "agy.run.earlier": "Show {count, plural, one {# earlier step} other {# earlier steps}}",
+    "agy.run.loading": "Loading…",
+    "agy.run.noSteps": "No steps yet.",
+    "agy.run.loadFailed": "Could not load the run: {error}",
+    "agy.run.stopped": "Asked it to stop.",
+    "agy.run.stopFailed": "Could not stop it: {error}",
+    "agy.run.steer": "Tell the run",
+    "agy.run.steerSend": "Send", // SHORT
+    "agy.run.steerSent": "Sent: it reads it before its next model call.",
+    "agy.run.steerFailed": "Could not send it: {error}",
+    "agy.run.steerOff": "It cannot take a message now.",
+    "agy.run.steers": "Messages to the run",
+    "agy.run.steerYou": "You",
+    "agy.run.steerAgent": "The agent",
+    "agy.run.steerQueued": "waiting",
+    "agy.run.steerDelivered": "delivered",
+    "agy.run.steerWhy.not_worker": "This run does not use piayn's worker agent, which delivers messages: stop it and resume it with the update.",
+    "agy.run.steerWhy.no_worker": "piayn's worker agent is not installed (Settings > Extensions > Antigravity).",
+    "agy.run.steerWhy.no_conversation": "It has no conversation yet: try again shortly.",
+    "agy.run.steerWhy.off": "Antigravity is off.",
+    "agy.run.tokens": "{input} in, {output} out, {thinking} thinking, {cache} from cache",
+    "agy.run.conversation": "conversation {id}",
+    "agy.run.thinking": "{count, plural, one {# thinking token} other {# thinking tokens}}",
+    "agy.run.args": "Arguments",
+    "agy.run.output": "Output",
+    "agy.run.plan": "Plan",
+    "agy.run.subagent": "Subagents",
+    "agy.run.taskStep": "Task",
+    "agy.run.user": "Message",
+    "agy.run.notice": "Notice",
+    "agy.run.checkpoint": "Checkpoint",
+    "agy.run.system": "Step",
+    "agy.run.active": "Running", // SHORT
+    "agy.run.error": "Error", // SHORT
+    "agy.run.stoppedStep": "Stopped", // SHORT
+    "agy.run.exit": "exit {code}", // SHORT
+    "agy.run.report": "Report",
+    "agy.run.result": "Result: {status}, {turns, plural, one {# turn} other {# turns}}",
+    "agy.run.gone": "Gone", // SHORT
+    "agy.run.goneStart": "The start of this run's log is gone (it grew too long): its first steps are not shown.",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "Appearance",

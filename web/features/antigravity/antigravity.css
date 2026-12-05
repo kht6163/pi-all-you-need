@@ -1,0 +1,44 @@
+/* ---- Antigravity's run view (Stage 9.5m, D451; web/features/antigravity/RunSheet.tsx, its lazy chunk's rules): the
+   sheet (#agy-run: .confirm, .cf-backdrop, .cf-panel), its head and meta line, the task, the steps (words, tool calls
+   folded, the plan, notices), the report, the result, the steer field. States by data-kind / data-state (no inline
+   styles: CSP). */
+#agy-run.agy-run-box{ place-items:center; }
+#agy-run .agy-run-pnl{ width:min(960px, 100%); height:min(88vh, 860px); max-height:100%; padding:0; gap:0; display:flex; flex-direction:column; border-top-color:var(--accent); overflow:hidden; }
+#agy-run .agy-run-pnl:focus{ outline:none; }
+#agy-run .agy-run-head{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-3) var(--s-3) var(--s-2) var(--s-4); flex:none; border-bottom:1px solid var(--border); flex-wrap:wrap; }
+#agy-run .agy-run-title{ display:flex; align-items:center; gap:var(--s-2); font-size:16px; flex:1; min-width:0; margin:0; }
+#agy-run .agy-run-title-text{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#agy-run .agy-run-meta{ display:flex; flex-wrap:wrap; gap:4px var(--s-3); margin:0; padding:var(--s-2) var(--s-4); font-size:12px; color:var(--fg-muted); flex:none; }
+#agy-run .agy-run-brief{ margin:0 var(--s-4) var(--s-2); font-size:13px; flex:none; }
+#agy-run .agy-run-brief-sum{ cursor:pointer; color:var(--fg-muted); }
+#agy-run .agy-pre{ margin:4px 0; padding:var(--s-2); max-height:320px; overflow:auto; white-space:pre-wrap; word-break:break-word; font:12px/1.45 var(--font-mono); background:var(--surface); border-radius:var(--r-sm); }
+#agy-run .agy-run-steps{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; list-style:none; margin:0; padding:var(--s-2) var(--s-4); display:flex; flex-direction:column; gap:var(--s-2); }
+#agy-run .agy-run-rawtext{ flex:1; min-height:0; margin:var(--s-2) var(--s-4); max-height:none; }
+#agy-run .agy-step{ border-left:2px solid var(--border); padding:2px 0 2px var(--s-3); min-width:0; }
+#agy-run .agy-step[data-kind="text"]{ border-left-color:var(--accent); }
+#agy-run .agy-step[data-state="ACTIVE"]{ border-left-color:var(--warning, var(--accent)); }
+#agy-run .agy-step[data-state="ERROR"]{ border-left-color:var(--danger); }
+#agy-run .agy-step-text{ white-space:pre-wrap; word-break:break-word; font-size:14px; line-height:1.5; }
+#agy-run .agy-step-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; font-size:13px; }
+#agy-run .agy-step-kind{ font-weight:600; flex:none; }
+#agy-run .agy-step-detail{ font:12px/1.4 var(--font-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+#agy-run .agy-step-note{ font-size:12px; color:var(--fg-muted); white-space:pre-wrap; word-break:break-word; }
+#agy-run .agy-step-error{ margin:4px 0; color:var(--danger); font-size:12px; }
+#agy-run .agy-tool-sum{ cursor:pointer; list-style:none; }
+#agy-run .agy-plan{ margin:4px 0 0; padding-left:var(--s-4); font-size:13px; }
+#agy-run .agy-plan-status{ font:11px/1 var(--font-mono); color:var(--fg-muted); }
+#agy-run .agy-plan-item[data-status="done"], #agy-run .agy-plan-item[data-status="completed"]{ color:var(--fg-muted); text-decoration:line-through; }
+#agy-run .agy-sub{ margin:0 0 4px; font-size:13px; font-weight:600; }
+#agy-run .agy-report{ flex:none; margin:var(--s-2) var(--s-4) 0; padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); max-height:30vh; overflow:auto; }
+#agy-run .agy-report-list{ margin:0; display:grid; gap:2px; font-size:12px; }
+#agy-run .agy-report-row{ display:grid; grid-template-columns:minmax(80px, 160px) 1fr; gap:var(--s-2); }
+#agy-run .agy-report-key{ color:var(--fg-muted); }
+#agy-run .agy-report-val{ margin:0; word-break:break-word; }
+#agy-run .agy-run-result{ flex:none; margin:var(--s-2) var(--s-4) 0; font-size:13px; }
+#agy-run .agy-run-result[data-status="ERROR"]{ color:var(--danger); }
+#agy-run .agy-steer{ flex:none; display:flex; gap:var(--s-2); align-items:flex-end; margin:var(--s-2) var(--s-4) 0; flex-wrap:wrap; }
+#agy-run .agy-steer-text{ flex:1; min-width:200px; }
+#agy-run .agy-steers{ flex:none; list-style:none; margin:var(--s-2) var(--s-4) 0; padding:0; max-height:20vh; overflow:auto; font-size:13px; }
+#agy-run .agy-steers-item{ white-space:pre-wrap; word-break:break-word; }
+#agy-run .agy-steer-off{ flex:none; margin:var(--s-2) var(--s-4) 0; font-size:12px; color:var(--fg-muted); }
+#agy-run .agy-run-msg{ flex:none; margin:var(--s-2) var(--s-4); font-size:12px; color:var(--fg-muted); min-height:1em; }

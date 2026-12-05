@@ -16,6 +16,7 @@ import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 import { bgBadge, bgDuration, bgGroupHead } from "../../lib/background.ts";
 import { fullTime, msgTime } from "../../lib/core-sessions.ts";
+import { openAgyRun } from "../antigravity/open.ts";
 
 const Body = lazy(() => chunk(withCss("background", import("./BgBody.tsx"))));
 
@@ -75,6 +76,7 @@ export function BgCard({ item }: { item: CardItem }) {
       <div className="tool-body">
         <div className="bg-card-actions">
           {item.clipped ? <span className="bg-card-cut">{t("bg.cardEnd")}</span> : null}
+          {item.kind === "antigravity" && item.task ? <button className="bg-card-open bg-agy-open" type="button" onClick={() => openAgyRun(page.currentSession() || "", item.task!)}><Icon name="terminal" /><span>{t("agy.run.open")}</span></button> : null}
           <button className="bg-card-open" type="button" onClick={() => openBg("session", page.currentSession() || undefined, item.task)}><Icon name="terminal" /><span>{t("bg.showOutput")}</span></button>
           <button className="bg-card-copy" type="button" title={t("bg.copyOutput")} aria-label={t("bg.copyOutput")} onClick={() => void copy()}><Icon name="copy" /><span>{t(copied ?? "code.copy")}</span></button>
           <When at={item.at} />

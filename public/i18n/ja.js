@@ -124,6 +124,54 @@
     // ---- antigravity
     "ext.antigravity.title": "Antigravity の実行",
     "ext.antigravity.desc": "エージェントが、このコンピューターであなたとしてサインインした Google Antigravity CLI（agy）にタスク全体を任せられます。セッションのフォルダーでバックグラウンドタスクとして動きます（バックグラウンドタスクもオンにする必要があります）。動かし方（パスや権限モードなど）はあなたが承認し、デフォルトでは実行ごとにカードで許可します。送る内容（タスクと agy が読むファイル）は Google に送られ、Google が確認することがあります。piayn を開ける人は誰でもあなたの Antigravity アカウントで実行を承認・許可できます。他の人がこのサーバーに届くならオフにしてください。オフ：新しい実行なし。",
+    // the run view (Stage 9.5m): its sheet, the background card's and panel's View steps
+    "agy.run.open": "ステップを見る", // SHORT
+    "agy.run.title": "Antigravity の実行 {id}",
+    "agy.run.close": "閉じる", // SHORT
+    "agy.run.stop": "停止", // SHORT
+    "agy.run.raw": "生出力", // SHORT
+    "agy.run.task": "渡したタスク",
+    "agy.run.steps": "ステップ",
+    "agy.run.earlier": "前のステップを {count} 件表示",
+    "agy.run.loading": "読み込み中…",
+    "agy.run.noSteps": "まだステップがありません。",
+    "agy.run.loadFailed": "実行を読み込めませんでした: {error}",
+    "agy.run.stopped": "停止を求めました。",
+    "agy.run.stopFailed": "停止できませんでした: {error}",
+    "agy.run.steer": "実行に伝える",
+    "agy.run.steerSend": "送信", // SHORT
+    "agy.run.steerSent": "送りました。次のモデル呼び出しの前に読みます。",
+    "agy.run.steerFailed": "送れませんでした: {error}",
+    "agy.run.steerOff": "今はメッセージを受け取れません。",
+    "agy.run.steers": "実行に送ったメッセージ",
+    "agy.run.steerYou": "あなた",
+    "agy.run.steerAgent": "エージェント",
+    "agy.run.steerQueued": "待機中",
+    "agy.run.steerDelivered": "配信済み",
+    "agy.run.steerWhy.not_worker": "この実行はメッセージを届ける piayn のワーカーエージェントを使っていません。停止して、更新内容で再開してください。",
+    "agy.run.steerWhy.no_worker": "piayn のワーカーエージェントがインストールされていません（設定 > 拡張機能 > Antigravity）。",
+    "agy.run.steerWhy.no_conversation": "まだ会話がありません。少ししてからもう一度試してください。",
+    "agy.run.steerWhy.off": "Antigravity はオフです。",
+    "agy.run.tokens": "入力 {input}、出力 {output}、思考 {thinking}、キャッシュ {cache}",
+    "agy.run.conversation": "会話 {id}",
+    "agy.run.thinking": "思考トークン {count} 個",
+    "agy.run.args": "引数",
+    "agy.run.output": "出力",
+    "agy.run.plan": "計画",
+    "agy.run.subagent": "サブエージェント",
+    "agy.run.taskStep": "タスク",
+    "agy.run.user": "メッセージ",
+    "agy.run.notice": "お知らせ",
+    "agy.run.checkpoint": "チェックポイント",
+    "agy.run.system": "ステップ",
+    "agy.run.active": "実行中", // SHORT
+    "agy.run.error": "エラー", // SHORT
+    "agy.run.stoppedStep": "停止済み", // SHORT
+    "agy.run.exit": "終了 {code}", // SHORT
+    "agy.run.report": "レポート",
+    "agy.run.result": "結果: {status}、{turns} ターン",
+    "agy.run.gone": "なし", // SHORT
+    "agy.run.goneStart": "この実行のログの先頭がなくなりました（長くなりすぎ）。最初のステップは表示されません。",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "表示",
