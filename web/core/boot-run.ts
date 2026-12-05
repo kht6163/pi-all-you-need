@@ -8,6 +8,7 @@
 //   in place of new ones); after a 401 the list's and the projects' answers are dropped (LIST.drop) and showApp asks
 //   again after the sign-in. (The models' answer is only a cache: a 401 rejects it.)
 import { settingsRoute } from "../lib/core-models.ts";
+import { startAfterBoot } from "./after-boot.ts";
 
 /** The page's names the boot uses (web/core/page/app.ts). */
 export type BootPage = {
@@ -49,6 +50,7 @@ export async function bootRun(P: BootPage, get: Fetch = fetch): Promise<void> {
     const tab = settingsRoute(h) || (!P.anyConfigured ? "providers" : null);
     if (tab) { history.replaceState(null, "", `#settings/${tab}`); P.showSettings(tab); }
     await P.showApp(pre);
+    startAfterBoot(); // (Stage 9.1f, D442) the chunks of what is not on the first screen, at the next idle moment
     if (P.page === "settings" && !P.$("app").hidden) P.$(`st-tab-${P.settingsTab}`).focus();
   }
   else { P.LIST.drop(); P.showLogin(); }

@@ -4,7 +4,7 @@
 // right after #goal-chip, where app.d/spend.js put it: before the pills made before #sched-chip), the session menu's
 // "Usage" (75), the launcher (75), "/spend" (web/core/commands.ts), the open session's state (195), sessionOpen 205 / sessionClose 165 and the
 // "spend" switch (SSE extensions 115, open 125; Settings > Extensions' list through bridgeCall("spendFromExtList")) —
-// ./usage.ts. The overlay "spend" at the dialog's occasions. (The tab's name in SETTINGS_TABS and /spend's entry stay
+// ./dialog.ts (its requests: ./usage.ts, lazy). The overlay "spend" at the dialog's occasions. (The tab's name in SETTINGS_TABS and /spend's entry stay
 // web/lib/spend.ts's.) (Stage 8.9h, D438) The chip (place topbar.afterGoal) and the dialog (layers) are parts of the one
 // root; Settings > Extensions' list reaches the switch through the page's port spendFromExtList.
 import { sse } from "../../core/sse.ts";
@@ -20,7 +20,7 @@ import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { spendStore, usage } from "./store.ts";
-import { closeSpendDialog, loadSpendSwitch, onSpendSwitch, openSpendDialog, spendClosed, spendCommand, spendFromExtList, spendOpened, syncSpend } from "./usage.ts";
+import { closeSpendDialog, loadSpendSwitch, onSpendSwitch, openSpendDialog, spendClosed, spendCommand, spendFromExtList, spendOpened, syncSpend } from "./dialog.ts";
 import { SpendChip, UsageSheet } from "./UsageSheet.tsx";
 import { withCss } from "../../core/css.ts";
 

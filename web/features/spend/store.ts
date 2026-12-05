@@ -2,7 +2,7 @@
 // and grouping), GET /api/prices (the price list: on the tab's first load of a showing and after a refresh), POST
 // /api/prices (the switch), POST /api/prices/refresh, POST /api/spend/settings (the daily limit, cache reads: the answer
 // is the tab's numbers). Also the `usage` store (Stage 8.7f, was app.d/spend.js's variables): the "spend" switch as last
-// seen, the open session's limit as the header chip shows it, and the Usage dialog (./usage.ts opens, loads and closes
+// seen, the open session's limit as the header chip shows it, and the Usage dialog (./dialog.ts opens and closes, ./usage.ts loads
 // it; it calls reload() when the open session's usage grows or the switch changes, its rows read the tab's prices).
 import { createStore } from "zustand/vanilla";
 import { chunk } from "../../core/chunk.ts";
@@ -67,7 +67,7 @@ export const tabShown = () => { const u = stores().ui.getState(); return u.page 
 /** A limit field (the dialog's or the tab's) has the focus: what loads on focus or on new usage waits. */
 export const editing = () => { const a = typeof document !== "undefined" ? document.activeElement : null; return !!a && (a.id === "spd-limit" || a.id === "ssp-daily"); };
 
-/** The tab again (./usage.ts): new usage (`quiet`: not over a save or a field being typed in) or the switch. */
+/** The tab again (./dialog.ts): new usage (`quiet`: not over a save or a field being typed in) or the switch. */
 export function reload(prices: boolean, quiet: boolean): void {
   if (!tabShown()) return;
   if (quiet && (get().busy || editing())) return;

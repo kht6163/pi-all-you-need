@@ -59,8 +59,8 @@ test("the four menus import them, and no copy of the ring or the place is left (
   const src = (f: string) => readFileSync(join(ROOT, f), "utf8");
   const imp = 'import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";';
   // the project chooser (Stage 8.5i), the session and project header menus (8.5g), the fork menu (8.6i): React, importing them
-  const chooser = src("web/features/menus/ProjectMenu.tsx"), host = src("web/features/menus/MenuHost.tsx"), fork = src("web/features/fork/ForkMenu.tsx");
-  for (const [f, s] of [["ProjectMenu", chooser], ["MenuHost", host], ["ForkMenu", fork]] as const) expect([f, s.includes(imp), /L\(\)\.(menuKeys|placeUnder)/.test(s)]).toEqual([f, true, false]);
+  const chooser = src("web/features/menus/ProjectMenu.tsx"), host = src("web/features/menus/Menus.tsx"), fork = src("web/features/fork/ForkMenu.tsx");
+  for (const [f, s] of [["ProjectMenu", chooser], ["Menus", host], ["ForkMenu", fork]] as const) expect([f, s.includes(imp), /L\(\)\.(menuKeys|placeUnder)/.test(s)]).toEqual([f, true, false]);
   expect(chooser).toContain('placeUnder(box, r, "left", w, h);');
   for (const x of ['menuKeys(e.nativeEvent, items(box), (refocus) => closeForkMenu(refocus))', 'placeUnder(box, btn.getBoundingClientRect(), "left")', 'className="wt-opt" role="menuitemcheckbox"']) expect([x, fork.includes(x)]).toEqual([x, true]);
   // the page's scripts lend them no more and keep no copy

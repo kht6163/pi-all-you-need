@@ -35,7 +35,8 @@ export default [
       // and the thinking" timed out, or READ saw [null, false, null]'s card gone (4.7u: 14 of them under load). A
       // re-render of the made-up state (a language switch, the day timer) still draws; the next step loads the page afresh.
       await page.eval(`(() => { const real = __piayn.render; __piayn.render = function (state, cached) { if (state && state.e2eFold) return real(state, cached); window.__e2eFoldDropped = (window.__e2eFoldDropped || 0) + 1; }; })()`);
-      expect(await page.eval<boolean>(`${BOX}.checked`)).toBe(false);
+      // (Stage 9.1f, D442: Settings > General's pane is drawn when the tab first shows; its box is read there below)
+      expect(await page.eval(`localStorage.getItem("piayn.foldActivity")`)).not.toBe("1");
       // off: a running group, a single running card and live thinking show open
       await page.eval(STATE(3, true));
       await page.until(`!!document.querySelector("#col > .tool-group") && !!document.querySelector("#col > details.reasoning")`, "the group and the thinking");
@@ -47,6 +48,8 @@ export default [
       // on, by its label in Settings > General; on phones (390, 360, 320 px) the box fits its card
       try {
         await page.eval(`__piayn.openSettings("general")`);
+        await page.until(`!document.getElementById("st-general").hidden && !!${BOX}`, "Settings > General");
+        expect(await page.eval<boolean>(`${BOX}.checked`)).toBe(false);
         for (const width of [390, 360, 320]) {
           await viewport(page, { width, height: 740, deviceScaleFactor: 1, mobile: true });
           await page.until(`${BOX}.closest("label").getClientRects().length > 0 && document.documentElement.clientWidth === ${width}`, "the box in Settings > General");

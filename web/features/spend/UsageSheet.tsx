@@ -9,7 +9,7 @@ import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { stores, useStore } from "../../core/store.ts";
 import { usage } from "./store.ts";
-import { closeSpendDialog, openSpendDialog } from "./usage.ts";
+import { closeSpendDialog, openSpendDialog } from "./dialog.ts";
 import { chunk } from "../../core/chunk.ts";
 import { iconHref } from "../../core/icons.ts";
 import { withCss } from "../../core/css.ts";

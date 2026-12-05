@@ -228,7 +228,7 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     S.resetPanes();
     try {
       await import("../web/features/providers/index.ts");
-      expect([typeof port("loadProviders"), port("flowActive"), S.paneEager("providers"), !!S.paneOf("providers")]).toEqual(["function", P.flowActive, false, true]);
+      expect([typeof port("loadProviders"), port("flowActive"), S.paneWaits("providers"), !!S.paneOf("providers")]).toEqual(["function", P.flowActive, false, true]);
     } finally { S.resetPanes(); }
   });
 });

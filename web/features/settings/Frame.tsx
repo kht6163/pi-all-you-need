@@ -7,7 +7,7 @@
 // 8.7h the providers and models tabs' sections were app.js's, moved in here from index.html's #st-vanilla.)
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocale, useT } from "../../core/i18n.ts";
-import { paneEager, paneOf } from "../../core/settings.tsx";
+import { paneOf, paneWaits } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeSettings, phone, selectTab, tabs } from "./frame.ts";
@@ -57,14 +57,24 @@ function useTabInView(bar: React.RefObject<HTMLDivElement | null>, tab: string, 
   }, []);
 }
 
-/** A React tab's section: its pane from the first time the tab shows (an eager one: from the start). */
+/** Marks its pane drawn (a sibling in the pane's Suspense: its layout effect runs once the pane has committed). */
+function Drawn({ done }: { done: () => void }) {
+  useLayoutEffect(done, []);
+  return null;
+}
+
+/**
+ * A React tab's section: its pane from the first time the tab shows. (Stage 9.1f, D442) A tab registered whenDrawn
+ * (Settings > General) keeps its section hidden until its pane has drawn: no empty tab shows while its chunk comes.
+ */
 function ReactPane({ tab, on, open }: { tab: string; on: boolean; open: boolean }) {
-  const [seen, setSeen] = useState(() => paneEager(tab));
+  const [seen, setSeen] = useState(false);
+  const [drawn, setDrawn] = useState(false);
   if (on && open && !seen) setSeen(true);
   const Pane = paneOf(tab);
   return (
-    <section id={`st-${tab}`} className={tab === "providers" ? "st-pane provider" : "st-pane"} role="tabpanel" aria-labelledby={`st-tab-${tab}`} tabIndex={-1} hidden={!on}>
-      {seen && Pane ? <Suspense fallback={null}><Pane /></Suspense> : null}
+    <section id={`st-${tab}`} className={tab === "providers" ? "st-pane provider" : "st-pane"} role="tabpanel" aria-labelledby={`st-tab-${tab}`} tabIndex={-1} hidden={!on || (!drawn && paneWaits(tab))}>
+      {seen && Pane ? <Suspense fallback={null}><Pane /><Drawn done={() => setDrawn(true)} /></Suspense> : null}
     </section>
   );
 }

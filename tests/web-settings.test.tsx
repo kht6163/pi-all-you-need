@@ -18,7 +18,7 @@ const W = await webEnv();
 const { act, render } = W;
 const F = await import("../web/features/settings/frame.ts");
 const { SettingsFrame } = await import("../web/features/settings/Frame.tsx");
-const { settingsPane, settingsPaneNow, resetPanes } = await import("../web/core/settings.tsx");
+const { settingsPane, resetPanes } = await import("../web/core/settings.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { pv } = await import("../web/features/providers/state.ts");
 const L = (globalThis as any).PiaynLib;
@@ -225,15 +225,24 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     }
   });
 
-  test("panes: a lazy one drawn the first time its tab shows (kept after), an eager one from the start", async () => {
+  test("panes: a lazy one drawn the first time its tab shows (kept after); a whenDrawn one's section hidden until it drew", async () => {
     vanilla();
-    let loads = 0;
+    let loads = 0, wLoads = 0;
+    let give: (m: { default: () => React.ReactNode }) => void = () => {};
     resetPanes();
     try {
       settingsPane("lsp", () => { loads++; return Promise.resolve({ default: () => <p id="lazy-pane">lazy</p> }); });
-      settingsPaneNow("general", () => <p id="eager-pane">eager</p>);
+      settingsPane("general", () => { wLoads++; return new Promise((r) => { give = r; }); }, { whenDrawn: true });
       page();
-      expect([document.getElementById("eager-pane") !== null, document.getElementById("lazy-pane"), loads]).toEqual([true, null, 0]);
+      expect([document.getElementById("lazy-pane"), loads, wLoads]).toEqual([null, 0, 0]);
+      // (Stage 9.1f, D442) the whenDrawn tab shown before its chunk came: its section stays hidden, then shows with the pane
+      act(() => F.showSettings("general"));
+      await act(async () => {});
+      expect([pane("general").hidden, pane("general").childElementCount, wLoads]).toEqual([true, 0, 1]);
+      await act(async () => { give({ default: () => <p id="waited-pane">waited</p> }); });
+      await act(async () => {});
+      expect([pane("general").hidden, document.getElementById("waited-pane")?.textContent, wLoads]).toEqual([false, "waited", 1]);
+      act(() => F.hideSettings());
       // the tab chosen while settings is shut: still nothing
       act(() => stores().ui.setState({ settingsTab: "lsp" }));
       await act(async () => {});
@@ -242,7 +251,23 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
       await act(async () => {});
       expect([document.getElementById("lazy-pane")!.textContent, loads]).toEqual(["lazy", 1]);
       act(() => F.selectTab("general", false));
-      expect([document.getElementById("lazy-pane") !== null, pane("lsp").hidden]).toEqual([true, true]);
+      expect([document.getElementById("lazy-pane") !== null, pane("lsp").hidden, pane("general").hidden]).toEqual([true, true, false]);
+    } finally { resetPanes(); }
+  });
+
+  test("(Stage 9.1f, D442) Settings > General: not drawn before its tab shows (a lazy chunk); its section shows once the pane drew, the language picker in it", async () => {
+    vanilla();
+    resetPanes();
+    try {
+      await import("../web/features/general/index.ts");
+      page();
+      await act(async () => {});
+      expect([document.getElementById("lang-select"), pane("general").hidden]).toEqual([null, true]);
+      act(() => F.showSettings("general"));
+      // whenever the section shows, the picker is in it (the e2e reads it as soon as #st-general shows)
+      expect(pane("general").hidden || document.getElementById("lang-select") !== null).toBe(true);
+      for (let i = 0; i < 100 && pane("general").hidden; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+      expect(pane("general").contains(document.getElementById("lang-select"))).toBe(true);
     } finally { resetPanes(); }
   });
 

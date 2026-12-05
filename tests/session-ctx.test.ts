@@ -49,7 +49,7 @@ describe("unread by hand (lib.js)", () => {
 
 describe("the menu at a point (app.js; the row's part: web/features/sidebar/ctx.ts)", () => {
   // (Stage 8.5g) the menu at a point (kept on screen by the unscaled size, never a toggle, the point moving with its ⋯
-  // after a phone's keyboard moved the page): web/features/menus/MenuHost.tsx place / follow, tests/web-menus.test.tsx
+  // after a phone's keyboard moved the page): web/features/menus/Menus.tsx place / follow, tests/web-menus.test.tsx
   // (Stage 8.5d) the row's handlers (right-click, a long press, the context-menu key) and the menu's entries (Mark
   // unread / read, Copy link, Copy folder path; a session opened loses its mark): web/features/sidebar/ctx.ts, drawn and
   // run in tests/web-sidebar.test.tsx

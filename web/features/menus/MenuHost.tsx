@@ -1,131 +1,43 @@
-// The session menu and the project header menu (Stage 8.5g; was app.js fillMenu / openMenu / openHeadMenu, Stage 3.0o,
-// 3.3e, 4.1f, 7.1b): drawn from web/core/menus.ts's store. Each is a portal into the element that held it in index.html
-// (#session-menu in #app: inert behind a modal; #project-head-menu in #sidebar: inert while the phone drawer is closed),
-// always in the page (hidden while closed: the e2e and the CSS find it by its id). Arrow keys / Home / End move among the
-// shown entries, Esc and Tab close it with the focus back on its opener (web/ui/menu-keys.ts menuKeys); a
-// pointer down outside closes it; a list scroll and a resize close it, or on a touch screen move it to its opener again
-// (app.js followOpener, onViewportResize: D378). While open it is a back-stack layer ("session-menu", "head-menu").
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+// The menus' frame in the first chunk (Stage 9.1f, D442; the menus themselves were here since Stage 8.5g): the session
+// menu (#session-menu in #app), the project header menu (#project-head-menu) and the project chooser (#project-menu, both
+// in #sidebar) as empty hidden boxes with their ids, classes, roles and names — the e2e and the CSS find them by id —
+// until ./Menus.tsx (their entries, placing, keys, layers; ./ProjectMenu.tsx) is here: fetched at the first idle after
+// boot (web/core/after-boot.ts). An opening before that (web/core/menus.ts's store) shows once the chunk drew it, with
+// its entries and its first one focused: never an empty menu. The chevron's click (#new-pick) is wired here.
+import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { MenuEntry, MenuItem } from "../../core/entries.ts";
-import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
-import { useLayer } from "../../core/layers.ts";
-import { close, isHidden, menuStore, openMenu, type MenuKind, type OpenMenu } from "../../core/menus.ts";
-import { useStore } from "../../core/store.ts";
-import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
-import { ProjectMenu } from "./ProjectMenu.tsx";
-import { iconHref } from "../../core/icons.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+import { chooserStore, openChooser } from "../../core/menus.ts";
+import { page } from "../../core/page-ref.ts";
+import { pageStores } from "../../core/stores.ts";
 
-
-const ID: Record<MenuKind, string> = { session: "session-menu", head: "project-head-menu" };
-/** Where its opener was when it was placed at a point (followMenus moves the point with it). */
-let atBtn: { x: number; y: number } | null = null;
-
-/** The menu's shown entries (the arrow keys skip a hidden one). */
-const shownItems = (box: HTMLElement): HTMLElement[] => [...box.querySelectorAll<HTMLElement>("button")].filter((b) => !b.hidden);
-
-/**
- * Menu `box` next to its opener: under it (above when there is no room below, inside the viewport), or at the point it
- * was opened at, to the left of it when there is no room right of it and above it when none below. offsetWidth /
- * offsetHeight: the unscaled size (pi-pocket ab336ff: a size read during an opening animation is a little short).
- */
-function place(box: HTMLElement, m: OpenMenu): void {
-  const w = box.offsetWidth, h = box.offsetHeight, btn = m.button;
-  if (!m.at) { if (btn) placeUnder(box, btn.getBoundingClientRect(), "right", w, h); return; }
-  if (btn) { const r = btn.getBoundingClientRect(); atBtn = { x: r.left, y: r.top }; }
-  box.style.left = `${Math.max(8, Math.min(m.at.x + w + 8 > innerWidth ? m.at.x - w : m.at.x, innerWidth - w - 8))}px`;
-  box.style.top = `${Math.max(8, Math.min(m.at.y + h + 8 > innerHeight ? m.at.y - h : m.at.y, innerHeight - h - 8))}px`;
+/** Opens the chooser with the projects as they are now (the chevron's click). */
+export function openProjectMenu(): void {
+  openChooser(pageStores().list.getState().projects as { id: string }[], page.newTarget() ?? null);
+  if (chooserStore.getState().chooser) page.fetchProjects().catch(() => {}); // fresher state for the next opening
 }
 
-/** (Stage 7.1b, D378) On a touch screen, after the keyboard moved or the list scrolled: next to its opener again, or closed once it is out of sight. */
-function follow(): void {
-  const m = openMenu();
-  const box = m && document.getElementById(ID[m.kind]);
-  if (!m || !box) return;
-  page.followOpener(m.button, () => {
-    const cur = openMenu();
-    if (cur !== m) return;
-    if (m.at && atBtn && m.button) {
-      const r = m.button.getBoundingClientRect();
-      menuStore.setState({ menu: { ...m, at: { x: m.at.x + r.left - atBtn.x, y: m.at.y + r.top - atBtn.y } } });
-    } else place(box, m);
-  }, () => close(false));
-}
-
-function Box({ kind, label, target }: { kind: MenuKind; label: string; target: Element }): ReactNode {
+/** The boxes as ./Menus.tsx draws them closed. */
+function Frames(): ReactNode {
   const t = useT();
-  const menu = useStore(menuStore, (s) => s.menu);
-  const m = menu && menu.kind === kind ? menu : null;
-  const ref = useRef<HTMLDivElement>(null);
-  const focused = useRef(0);
-  useLayer(!!m, kind === "session" ? "session-menu" : "head-menu", () => close(false));
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (!m || !box) return;
-    place(box, m);
-    const items = shownItems(box);
-    if (focused.current !== m.n) { focused.current = m.n; items[0]?.focus(); return; }
-    // (an entry that hid under the focus hands it to the first one: push's, once its switch is known)
-    const a = document.activeElement as HTMLElement | null;
-    if (a && box.contains(a) && a.hidden) items[0]?.focus();
-  }, [m]);
-  const key = (e: KeyboardEvent<HTMLDivElement>) => {
-    const box = ref.current;
-    if (box) menuKeys(e.nativeEvent, shownItems(box), (refocus) => close(refocus));
-  };
-  const click = (e: MouseEvent<HTMLDivElement>) => {
-    const b = (e.target as Element).closest<HTMLElement>("button[data-act]");
-    const cur = openMenu();
-    if (!b || !cur || cur.kind !== kind) return;
-    if (kind === "head" && b.getAttribute("aria-disabled") === "true") return;
-    const r = cur.entries.find((x) => !("sep" in x) && x.act === b.dataset.act) as MenuItem | undefined;
-    const row = kind === "session" && cur.button ? cur.button.closest(".s-row") ?? undefined : undefined;
-    // (rename focuses its own input; the head menu's opener gets the focus back for settings and the confirmation)
-    close(kind === "head" ? true : !r || r.refocus);
-    if (r) r.run(cur.arg, row);
-  };
-  return createPortal(
-    <div id={ID[kind]} className="menu" role="menu" aria-label={t(label)} hidden={!m} ref={ref} onKeyDown={key} onClick={click}>
-      {m ? m.entries.map((e: MenuEntry, i) => ("sep" in e
-        ? <div key={`sep${i}`} className="menu-sep" role="separator" />
-        : (
-          <button key={e.act} type="button" role="menuitem" data-act={e.act} className={e.cls} hidden={isHidden(m, e)}>
-            <svg className="i"><use href={iconHref(e.icon)} /></svg>
-            <span className={e.labelClass}>{e.label ? t(e.label) : e.text}</span>
-          </button>
-        ))) : null}
-    </div>,
-    target,
-  );
-}
-
-let listening = false;
-/** The page's listeners, once: a pointer down outside, the list's scroll, a resize. */
-function listen(): void {
-  if (listening) return;
-  listening = true;
-  addEventListener("pointerdown", (e) => {
-    const m = openMenu();
-    if (!m) return;
-    const box = document.getElementById(ID[m.kind]), n = e.target as Node;
-    if (box && box.contains(n)) return;
-    if (m.button && (n === m.button || m.button.contains(n))) return;
-    close(false);
-  }, true);
-  document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });
-  page.onViewportResize(() => close(false), follow);
-}
-
-/** Both menus, in their places (a page without them, a test: at the body's end). */
-export function MenuHost(): ReactNode {
-  useEffect(listen, []);
   const app = document.getElementById("app") ?? document.body, side = document.getElementById("sidebar") ?? document.body;
   return (
     <>
-      <Box kind="session" label="menu.label" target={app} />
-      <Box kind="head" label="project.menuLabel" target={side} />
-      <ProjectMenu />
+      {createPortal(<div id="session-menu" className="menu" role="menu" aria-label={t("menu.label")} hidden />, app)}
+      {createPortal(<div id="project-head-menu" className="menu" role="menu" aria-label={t("project.menuLabel")} hidden />, side)}
+      {createPortal(<div id="project-menu" className="menu proj-menu" role="menu" aria-label={t("project.choose")} hidden />, side)}
     </>
   );
+}
+
+const Menus = lazyPart(() => import("./Menus.tsx").then((m) => m.Menus), { frame: Frames, early: true });
+
+/** Both menus and the chooser, in their places (a page without them, a test: at the body's end). */
+export function MenuHost(): ReactNode {
+  useEffect(() => {
+    const b = document.getElementById("new-pick");
+    if (b) b.onclick = () => openProjectMenu();
+  }, []);
+  return <Menus />;
 }

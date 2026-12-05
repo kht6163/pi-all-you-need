@@ -5,6 +5,7 @@
 // selected and when the page catches up (back to this browser tab) while it shows.
 //   settingsPane("lsp", () => import("./LspPane.tsx"));   // a feature's index.ts, one line (the pane: default export)
 import { createElement, lazy, Suspense, useState, type ComponentType } from "react";
+import { afterBoot } from "./after-boot.ts";
 import { chunk } from "./chunk.ts";
 import { stores, useStore } from "./store.ts";
 
@@ -14,32 +15,30 @@ export function usePaneShown(tab: string): number {
 }
 
 const panes = new Map<string, ComponentType>();
-const eager = new Set<string>();
-
-/** Registers tab `tab`'s pane (lazy): the settings dialog draws it in #st-<tab>. A tab registered twice throws. */
-export function settingsPane(tab: string, load: () => Promise<{ default: ComponentType<any> }>): void {
-  if (panes.has(tab)) throw new Error(`settings tab ${tab} registered twice`);
-  panes.set(tab, lazy(() => chunk(load())));
-}
+const waits = new Set<string>();
 
 /**
- * (Stage 8.7g) A pane in the first chunk, drawn from the start (hidden with its dialog, as index.html's markup was):
- * its controls are in the page before the tab first shows (Settings > General's language picker and choices).
+ * Registers tab `tab`'s pane (lazy): the settings dialog draws it in #st-<tab>. A tab registered twice throws.
+ * `opts.whenDrawn` (Stage 9.1f, D442; Settings > General, whose pane was in the first chunk until then): the tab's
+ * section stays hidden until its pane has drawn (what reads the tab once it shows finds its controls), and the chunk is
+ * fetched at the first idle after boot (web/core/after-boot.ts), so a later opening does not wait.
  */
-export function settingsPaneNow(tab: string, Pane: ComponentType): void {
+export function settingsPane(tab: string, load: () => Promise<{ default: ComponentType<any> }>, opts: { whenDrawn?: boolean } = {}): void {
   if (panes.has(tab)) throw new Error(`settings tab ${tab} registered twice`);
-  panes.set(tab, Pane);
-  eager.add(tab);
+  let got: Promise<{ default: ComponentType<any> }> | null = null;
+  const once = () => (got ??= chunk(load()));
+  panes.set(tab, lazy(once));
+  if (opts.whenDrawn) { waits.add(tab); afterBoot(once); }
 }
 
-/** Whether tab `tab`'s pane is drawn from the start (settingsPaneNow). */
-export const paneEager = (tab: string): boolean => eager.has(tab);
+/** Whether tab `tab`'s section waits for its pane to draw before it shows (settingsPane's whenDrawn). */
+export const paneWaits = (tab: string): boolean => waits.has(tab);
 
 /** Tab `tab`'s registered pane, or undefined. */
 export const paneOf = (tab: string): ComponentType | undefined => panes.get(tab);
 
 /** Test only: forget the registered panes. */
-export function resetPanes(): void { panes.clear(); eager.clear(); }
+export function resetPanes(): void { panes.clear(); waits.clear(); }
 
 /** (a test's host for one pane: `load`'s, else the registered one) Nothing until the tab first shows, then the pane. */
 export function paneHost(tab: string, load?: () => Promise<{ default: ComponentType<any> }>): ComponentType {

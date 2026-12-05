@@ -1,7 +1,6 @@
 // Settings > General as a React settings tab (Stage 8.7g, D426: was index.html's #st-general and app.js's general
-// section), with web/features/about's card in it. Not lazy and drawn from the start, hidden with the dialog, as its
-// markup was: the language picker and the choices are in the page before the tab first shows.
-import { settingsPaneNow } from "../../core/settings.tsx";
-import GeneralPane from "./GeneralPane.tsx";
+// section), with web/features/about's card in it. (Stage 9.1f, D442) Its pane is a lazy chunk, fetched at the first idle
+// after boot; the tab's section shows once the pane has drawn (the language picker is there when the tab shows).
+import { settingsPane } from "../../core/settings.tsx";
 
-settingsPaneNow("general", GeneralPane);
+settingsPane("general", () => import("./GeneralPane.tsx"), { whenDrawn: true });

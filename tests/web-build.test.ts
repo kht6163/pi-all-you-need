@@ -541,7 +541,7 @@ describe("Stage 8.8d (D435): a tab opened before a restart", () => {
  * first chunk. Not expose(): a name lent to the test window (wave 8.8 decision 6) may come with its pane's chunk
  * (webhooks/model.ts's, read once the tab is open).
  */
-const REGISTERS = new Set(["entry", "hook", "sse", "overlay", "command", "onState", "onOpen", "onClose", "onForget", "part", "contribute", "settingsPane", "settingsPaneNow", "registerTranscriptView"]);
+const REGISTERS = new Set(["entry", "hook", "sse", "overlay", "command", "onState", "onOpen", "onClose", "onForget", "part", "contribute", "settingsPane", "registerTranscriptView"]);
 /** The registration calls in a web/ source (TypeScript's AST): `name(` with an imported name of REGISTERS. */
 export function registersIn(file: string, src: string): string[] {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
@@ -581,6 +581,10 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     for (const f of registering) expect([f, inFirst(f)]).toEqual([f, true]);
     // (Stage 8.8w3) stores whose requests and list merges are lazy (their state.ts / model.ts stays first)
     for (const f of ["web/features/ssh/edits.ts", "web/features/ssh/AskDialog.tsx", "web/features/ssh/SshPane.tsx", "web/features/mcp/store.ts", "web/features/running/requests.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, false]);
+    // (Stage 9.1f, D442) UI not on the first screen: Settings > General's pane (and its About card), the menus' inside
+    // (the session and head menus' boxes, the project chooser), the fork menu, the Usage sheet's requests. Their frames
+    // (ids, hidden) stay first; an opening shows once the chunk is here (web/core/after-boot.ts fetches it at idle)
+    for (const f of ["web/features/general/GeneralPane.tsx", "web/features/about/AboutCard.tsx", "web/features/menus/Menus.tsx", "web/features/menus/ProjectMenu.tsx", "web/features/fork/ForkMenu.tsx", "web/features/spend/usage.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, false]);
     // (Stage 8.8w2) a web/lib module X.ts with an X-first.ts (what the first screen takes of it: registrations, the eager
     // stores' names) stays out of the first chunk: a chunk takes a module whole, so one name imported from X.ts by a
     // first-screen module would bring all of X.ts back (import that name from X-first.ts, or move it there)

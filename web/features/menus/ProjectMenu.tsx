@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
-import { chooserStore, closeChooser, openChooser } from "../../core/menus.ts";
+import { chooserStore, closeChooser } from "../../core/menus.ts";
 import { pageStores } from "../../core/stores.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -21,12 +21,6 @@ import { projectColor, projectLabel, projectReasonText } from "../../lib/core-se
 type Project = { id: string; name?: string; path?: string; display?: string; available?: boolean; [k: string]: unknown };
 const ITEMS = '[role="menuitem"], [role="menuitemcheckbox"]';
 const items = (box: Element | null) => (box ? [...box.querySelectorAll<HTMLElement>(ITEMS)] : []);
-
-/** Opens the chooser with the projects as they are now (the chevron's click). */
-export function openProjectMenu(): void {
-  openChooser(pageStores().list.getState().projects as Project[], page.newTarget() ?? null);
-  if (chooserStore.getState().chooser) page.fetchProjects().catch(() => {}); // fresher state for the next opening
-}
 
 /** Under the New row, at least 260 px wide (inside the window's margins). */
 function place(box: HTMLElement): void {
@@ -67,10 +61,6 @@ export function ProjectMenu(): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const focused = useRef(0);
   useEffect(listen, []);
-  useEffect(() => {
-    const b = document.getElementById("new-pick");
-    if (b) b.onclick = () => openProjectMenu();
-  }, []);
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; return; } closeChooser(false); }, [loc]); // (rebuilt with the new texts when opened again)
   useLayer(!!c, "project-menu", () => closeChooser(false));

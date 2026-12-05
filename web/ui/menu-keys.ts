@@ -1,5 +1,5 @@
 // What the menus share (Stage 5.5t, review F3; app.js's until Stage 8.8e, D429): the keys among a menu's items and its
-// place under its opener. The session and project header menus (web/features/menus/MenuHost.tsx), the project chooser
+// place under its opener. The session and project header menus (web/features/menus/Menus.tsx), the project chooser
 // (ProjectMenu.tsx) and the fork / resend menu (web/features/fork/ForkMenu.tsx) import them; each keeps its own opening,
 // closing, outside click and overlay line. No React.
 

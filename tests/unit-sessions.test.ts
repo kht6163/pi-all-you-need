@@ -357,8 +357,8 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     // tests/e2e.d/phone-keyboard.ts 7.1b steps: an Android phone's keyboard going down after the menu took the focus)
     // (onViewportResize, followOpener: web/core/viewport.ts since Stage 8.7i; run in tests/web-frame.test.tsx
     // "onViewportResize: only a size that changed; on a touch screen a height alone is the keyboard; followOpener")
-    // (Stage 8.5g: the session and project header menus' own: web/features/menus/MenuHost.tsx listen, the same lent helpers)
-    expect(readFileSync(join(ROOT, "web/features/menus/MenuHost.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });\n  page.onViewportResize(() => close(false), follow);'); // (Stage 8.8q: the page's names through web/core/page-ref.ts)
+    // (Stage 8.5g: the session and project header menus' own: web/features/menus/Menus.tsx listen, the same lent helpers)
+    expect(readFileSync(join(ROOT, "web/features/menus/Menus.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });\n  page.onViewportResize(() => close(false), follow);'); // (Stage 8.8q: the page's names through web/core/page-ref.ts)
     expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('page.onViewportResize(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
     // (Stage 8.6i: the fork menu's, web/features/fork/ForkMenu.tsx listen)
     expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (page.coarse()) follow(); else closeForkMenu(false); }, { passive: true });\n  page.onViewportResize(() => closeForkMenu(false), follow);');

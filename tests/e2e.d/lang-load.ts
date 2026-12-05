@@ -22,6 +22,16 @@ const TAGS = `[...document.querySelectorAll('script[defer][src*="/assets/web/dic
 /** The rest scripts fetched, by language. */
 const RESTS = `[...document.querySelectorAll('script[src*="/assets/web/dict-"][src*="-rest-"]')].map((s) => s.src.split("/dict-")[1].split("-rest-")[0]).sort().join()`;
 const PICK = (l: string) => setValue("#lang-select", l, { events: ["change"] });
+/** (Stage 9.1f, D442) Settings > General shown (its pane, the picker, is a lazy chunk drawn when the tab first shows). */
+async function general(page: Page): Promise<void> {
+  await page.eval(`__piayn.openSettings("general")`);
+  await page.until(`!document.getElementById("st-general").hidden && !!document.getElementById("lang-select")`, "Settings > General");
+}
+/** Settings closed (Back through its entry), before a reload. */
+async function shut(page: Page): Promise<void> {
+  await page.eval(`__piayn.closeSettings()`);
+  await page.until(`document.getElementById("settings").hidden && !location.hash.startsWith("#settings")`, "settings closed");
+}
 const LOADED = `!window.__e2eLangStale && document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib`;
 /** A reload once the manifest fetch of the page it leaves is done (Stage 5.8e; since 5.9b the shared leave()). */
 const reload = (page: Page) => leave(page);
@@ -41,9 +51,11 @@ export default [
       let watch: string | undefined, held: Hold | undefined;
       try {
         // a pick: en is fetched, then the switch
+        await general(page);
         await page.eval(PICK("en"));
         await page.until(`document.documentElement.lang === "en" && document.getElementById("st-title").textContent === "Settings"`, "English after its dictionary came");
         expect(await page.eval<[string, string, string, string]>(`[${DICTS}, ${COOKIE}, localStorage.getItem("piayn-lang"), ${RESTS}]`)).toEqual(["en,ko", "en", "en", "en,ko"]);
+        await shut(page);
         // a reload: the page carries en only (the new page's manifest fetch held back, for the second reload; this
         // page's is done before the hold)
         await manifestFetched(page);
@@ -68,8 +80,10 @@ export default [
         await held?.release(Math.max(1, held.ids.length), 500).catch(() => {});
         if (watch) await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: watch });
         // ko again, saved (the modules after this one start in ko)
+        await general(page);
         await page.eval(PICK("ko"));
         await page.until(`document.documentElement.lang === "ko"`, "Korean again");
+        await shut(page);
       }
       expect(await page.eval<[string, string]>(`[${COOKIE}, localStorage.getItem("piayn-lang")]`)).toEqual(["ko", "ko"]);
       await manifestFetched(page); // (Stage 5.8e) the next module's freshSession leaves this page
