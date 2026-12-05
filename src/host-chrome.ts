@@ -30,8 +30,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromeDir } from "./archify.ts";
+import { lineTidy } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { hostRun, pdeathArgs } from "./host-launch.ts";
+import { maskClip } from "./mask.ts";
 
 /** Chrome's flags that leave it no network (see the head of this file). */
 export const CHROME_NET_FLAGS: readonly string[] = [
@@ -77,17 +79,38 @@ export function dropChromeTmp(dir: string): void {
   (setTimeout(again, 500) as any).unref?.();
 }
 
-/** One headless run of `wrapper` on about:blank (--dump-dom, `extra` flags first) in a folder of its own, 30 s at most. */
-async function dumpBlank(wrapper: string, pgids: string, extra: readonly string[]): Promise<{ ok: boolean; code: number | null; timedOut: boolean }> {
+/** The time limit of one probe run (dumpBlank). */
+export const PROBE_TIMEOUT_MS = 30_000;
+/** --dump-dom's whole page: what about:blank prints once its renderer ran (Stage 9.3o). */
+const PAGE_PRINTED = /<html[\s\S]*<\/html>/;
+/** How much of a hung probe's stderr (its end) its log line keeps. */
+const PROBE_STDERR_CHARS = 300;
+
+/**
+ * One headless run of `wrapper` on about:blank (--dump-dom, `extra` flags first) in a folder of its own, `timeoutMs` at
+ * most. ok: it printed the page and exited 0, or (Stage 9.3o) it printed the whole page and was still running — then
+ * that is the answer and its group is killed (hostRun's `until`): a headless Chrome may hang on its way out after it
+ * printed the DOM, and waiting for that exit made a working probe "not known" at its time limit. The page printed means
+ * its renderer ran with these flags; a Chrome whose sandbox does not start dies before any renderer, printing nothing.
+ * stderr: what it printed there (raw: mask it).
+ */
+async function dumpBlank(wrapper: string, pgids: string, extra: readonly string[], timeoutMs: number): Promise<{ ok: boolean; code: number | null; timedOut: boolean; stderr: string; cut: boolean }> {
   const dir = chromeTmp("chrome");
   try {
     const r = await hostRun({
       argv: [wrapper, ...extra, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", "about:blank"],
-      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, LANG: "C.UTF-8" }, cwd: dir, pgids, tag: "chrome", timeoutMs: 30_000, maxBytes: 64 * 1024, requirePdeath: true,
+      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, LANG: "C.UTF-8" }, cwd: dir, pgids, tag: "chrome", timeoutMs, maxBytes: 64 * 1024, requirePdeath: true,
+      until: (out) => PAGE_PRINTED.test(out),
     });
-    return { ok: r.code === 0 && r.stdout.includes("<html"), code: r.code, timedOut: r.timedOut };
+    return { ok: (r.code === 0 || r.answered === true) && r.stdout.includes("<html"), code: r.code, timedOut: r.timedOut, stderr: r.stderr, cut: r.truncated };
   } finally { dropChromeTmp(dir); }
 }
+
+/** A hung probe's stderr for its log line: its end, masked, on one line (Stage 9.3o). */
+const stderrEnd = (r: { stderr: string; cut: boolean }): string => {
+  const tail = maskClip(r.stderr, PROBE_STDERR_CHARS, { end: true, tidy: lineTidy, more: "…", ...(r.cut ? { cut: "end" as const } : {}) });
+  return tail ? `; its stderr ended: ${tail}` : "; its stderr was empty";
+};
 
 /** How long a probe that gave no answer stands before a check asks again (each check would wait for a new one). */
 export const PROBE_RETRY_MS = 60_000;
@@ -100,21 +123,22 @@ const probes = new Map<string, Promise<boolean | undefined>>();
  * kept for `retryMs` (default PROBE_RETRY_MS), then asked again; meanwhile the checks run no browser (hostChrome),
  * never one without its sandbox that nobody found to need it.
  */
-export function chromeSandbox(wrapper: string, o: { pgids: string; log?: (line: string) => void; retryMs?: number }): Promise<boolean | undefined> {
+export function chromeSandbox(wrapper: string, o: { pgids: string; log?: (line: string) => void; retryMs?: number; timeoutMs?: number }): Promise<boolean | undefined> {
   let text = "";
   try { text = readFileSync(wrapper, "utf8"); } catch {}
   const key = `${wrapper}\0${text}`;
   let p = probes.get(key);
   if (!p) {
-    const unknown = (why: string) => { o.log?.(`chrome: its sandbox probe gave no answer (${why}): the server's checks run no browser for now`); return undefined; };
+    const unknown = (why: string, hung?: { stderr: string; cut: boolean }) => { o.log?.(`chrome: its sandbox probe gave no answer (${why}): the server's checks run no browser for now${hung ? stderrEnd(hung) : ""}`); return undefined; };
+    const limit = o.timeoutMs ?? PROBE_TIMEOUT_MS;
     const asked = (async (): Promise<boolean | undefined> => {
       try {
-        const a = await dumpBlank(wrapper, o.pgids, []);
+        const a = await dumpBlank(wrapper, o.pgids, [], limit);
         if (a.ok) { o.log?.("chrome: its own sandbox starts here (the server's checks use it)"); return true; }
         // (no program to run: setpriv's 126 / 127)
-        if (a.timedOut || a.code === null || a.code === 126 || a.code === 127) return unknown(a.timedOut ? "timed out" : `exit ${a.code}`);
-        const b = await dumpBlank(wrapper, o.pgids, ["--no-sandbox"]);
-        if (!b.ok) return unknown(`exit ${a.code}, and ${b.timedOut ? "timed out" : `exit ${b.code}`} without its sandbox`);
+        if (a.timedOut || a.code === null || a.code === 126 || a.code === 127) return unknown(a.timedOut ? "timed out" : `exit ${a.code}`, a.timedOut ? a : undefined);
+        const b = await dumpBlank(wrapper, o.pgids, ["--no-sandbox"], limit);
+        if (!b.ok) return unknown(`exit ${a.code}, and ${b.timedOut ? "timed out" : `exit ${b.code}`} without its sandbox`, b.timedOut ? b : undefined);
         o.log?.(`chrome: its own sandbox does not start here (exit ${a.code}; without it Chrome starts): the server's checks run it with --no-sandbox, still without network`);
         return false;
       } catch (e: any) { return unknown(typeof e?.code === "string" && /^E[A-Z]+$/.test(e.code) ? e.code : "error"); }

@@ -95,13 +95,20 @@ export function hostSpawn(o: HostLaunch): HostProc {
   return { proc, argv, kill, release: () => { if (start) rmSync(file, { force: true }); } };
 }
 
-/** code: the exit status, null when the run was killed (its time limit, an abort). */
-export type HostRunResult = { code: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean };
+/**
+ * code: the exit status, null when the run was killed (its time limit, an abort, `until`). answered: `until` held on its
+ * output and the run was killed for it (Stage 9.3o).
+ */
+export type HostRunResult = { code: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean; answered?: boolean };
 
-/** A stream's first `max` bytes (the rest drained, `more` set), until its end or `cut` settles; decoded once. */
-async function collect(stream: ReadableStream<Uint8Array>, max: number, cut: Promise<unknown>): Promise<{ text: string; more: boolean }> {
+/**
+ * A stream's first `max` bytes (the rest drained, `more` set), until its end or `cut` settles; decoded once. `seen`, when
+ * given, gets the kept text so far after each chunk (decoded as it comes: a character split between chunks waits).
+ */
+async function collect(stream: ReadableStream<Uint8Array>, max: number, cut: Promise<unknown>, seen?: (text: string) => void): Promise<{ text: string; more: boolean }> {
   const parts: Uint8Array[] = [];
-  let kept = 0, more = false;
+  let kept = 0, more = false, sofar = "";
+  const live = seen ? new TextDecoder() : undefined;
   const reader = stream.getReader();
   const stop = cut.then(() => "cut" as const);
   try {
@@ -116,6 +123,7 @@ async function collect(stream: ReadableStream<Uint8Array>, max: number, cut: Pro
       if (take < chunk.length) more = true;
       parts.push(take === chunk.length ? chunk : chunk.subarray(0, take));
       kept += take;
+      if (live) { sofar += live.decode(take === chunk.length ? chunk : chunk.subarray(0, take), { stream: true }); seen!(sofar); }
     }
   } finally { try { reader.releaseLock(); } catch {} }
   return { text: new TextDecoder().decode(Buffer.concat(parts)), more };
@@ -125,13 +133,21 @@ async function collect(stream: ReadableStream<Uint8Array>, max: number, cut: Pro
  * A whole run (Archify's finalize, design mode's check, Chrome's probe): at most `maxBytes` of stdout and of stderr
  * each (the rest read and dropped: truncated), killed with its group after `timeoutMs` or on `signal`; when the leader
  * exits, what it left in its group is killed too and its pipes are read for at most HOST_PIPE_GRACE_MS more.
+ * `until` (Stage 9.3o): a run whose answer is its output (Chrome's probe: the page printed) — once it holds on the stdout
+ * kept so far while the leader still runs, the group is killed as on the time limit (answered; code null): a program that
+ * hangs after printing its answer is not waited for to `timeoutMs`.
  * Rejects (nothing started) when the signal is already aborted or the program cannot start.
  */
-export async function hostRun(o: HostLaunch & { timeoutMs: number; maxBytes: number; signal?: AbortSignal }): Promise<HostRunResult> {
+export async function hostRun(o: HostLaunch & { timeoutMs: number; maxBytes: number; signal?: AbortSignal; until?: (stdout: string) => boolean }): Promise<HostRunResult> {
   if (o.signal?.aborted) throw new Error("aborted");
   const h = hostSpawn(o);
-  let timedOut = false, killed = false;
+  let timedOut = false, killed = false, answered = false;
   const kill = () => { killed = true; h.kill(); };
+  const until = o.until;
+  const seen = until ? (text: string) => {
+    if (killed || h.proc.exitCode !== null || h.proc.signalCode !== null || !until(text)) return;
+    answered = true; kill();
+  } : undefined;
   const timer = setTimeout(() => { timedOut = true; kill(); }, o.timeoutMs);
   const onAbort = () => kill();
   o.signal?.addEventListener("abort", onAbort, { once: true });
@@ -139,8 +155,8 @@ export async function hostRun(o: HostLaunch & { timeoutMs: number; maxBytes: num
   try {
     const exited = h.proc.exited.then((code) => { h.kill(); return code; });
     const cut = exited.then(() => new Promise<void>((r) => { grace = setTimeout(r, HOST_PIPE_GRACE_MS); }));
-    const [out, err, code] = await Promise.all([collect(h.proc.stdout, o.maxBytes, cut), collect(h.proc.stderr, o.maxBytes, cut), exited]);
-    return { code: killed ? null : code, stdout: out.text, stderr: err.text, truncated: out.more || err.more, timedOut };
+    const [out, err, code] = await Promise.all([collect(h.proc.stdout, o.maxBytes, cut, seen), collect(h.proc.stderr, o.maxBytes, cut), exited]);
+    return { code: killed ? null : code, stdout: out.text, stderr: err.text, truncated: out.more || err.more, timedOut, ...(until ? { answered } : {}) };
   } finally {
     clearTimeout(timer);
     clearTimeout(grace);
