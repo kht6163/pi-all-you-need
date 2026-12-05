@@ -287,7 +287,8 @@ export function platformOf(info: ProbeInfo, family: SshShellFamily, named?: stri
 }
 
 /**
- * The command the bash tool and "!cmd" run on a Windows host (§6.9, Q13): Git bash `-c`, or PowerShell with the
+ * The command the bash tool and "!cmd" run on a Windows host (§6.9, Q13): Git bash `-c` (the script goes to the host
+ * in an environment variable, windowsBashParams — this argv is what the callers see), or PowerShell with the
  * script as -EncodedCommand (UTF-16LE base64: no quoting by any shell on the way), output set to UTF-8 first and the
  * last program's exit status as its own.
  */
@@ -295,6 +296,26 @@ export function windowsShellArgv(shell: "bash" | "pwsh" | "powershell", path: st
   if (!SSH_RUNTIME_WIN32.test(path)) throw new HelperError("bad_runtime", "the shell path is not one piayn can run");
   if (shell === "bash") return [path, "-c", script];
   return [path, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(script)];
+}
+/**
+ * (Stage 9.6d, D452; pi 1.8.0's NodeExecutionEnv, earendil-works/pi#12340) Git for Windows' bash parses its command
+ * line with the Cygwin runtime, which silently cuts a quoted argument after about 8 KB and splits an unquoted one at
+ * newlines, so `bash.exe -c <script>` ran only part of a long script (exit 0). The script goes in this environment
+ * variable instead (whole or not at all): the runner drops it before the script runs (children do not inherit it),
+ * fails when it is missing, keeps `$LINENO` as `bash -c` has it (the unset shares the first line), and `--` keeps a
+ * script that starts with "-" from being an option of eval; the words after the script stay `$0` and `$@`.
+ */
+export const BASH_COMMAND_ENV = "PIAYN_BASH_COMMAND";
+export const WINDOWS_BASH_RUNNER = `: "\${${BASH_COMMAND_ENV}?piayn: the command was not passed in ${BASH_COMMAND_ENV}}"; eval -- "unset ${BASH_COMMAND_ENV}; $${BASH_COMMAND_ENV}"`;
+/**
+ * A run's parameters as they go to a Windows host's helper: a `-c` script for its Git bash (argv[0] the host's shell
+ * path, windowsShellArgv's argv) moved into BASH_COMMAND_ENV, the runner in its place; anything else (a posix host,
+ * PowerShell, another program) as it is.
+ */
+export function windowsBashParams<P extends { argv: string[]; env?: Record<string, string> }>(params: P, host: { platform?: { os?: string }; shellPath?: string } | undefined): P {
+  const a = params.argv, sh = host?.shellPath;
+  if (host?.platform?.os !== "windows" || !sh || win32.basename(sh).toLowerCase() !== "bash.exe" || a.length < 3 || a[0] !== sh || a[1] !== "-c") return params;
+  return { ...params, argv: [sh, "-c", WINDOWS_BASH_RUNNER, ...a.slice(3)], env: { ...(params.env ?? {}), [BASH_COMMAND_ENV]: a[2]! } };
 }
 /** PowerShell's -EncodedCommand text of a script: UTF-8 output first, `exit $LASTEXITCODE` after it. */
 export function encodePowerShell(script: string): string {

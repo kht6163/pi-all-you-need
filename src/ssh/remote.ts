@@ -35,7 +35,7 @@ import { reasonError, SshError } from "./errors.ts";
 import {
   authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily, parseProbe,
   platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote, runStream,
-  windowsShellArgv, type HelperBundle, type HelperHost,
+  windowsBashParams, windowsShellArgv, type HelperBundle, type HelperHost,
 } from "./helper-client.ts";
 import {
   mcpContainers, mcpPin, mcpPrep, mcpResolve, mcpStart, mcpTidy, mcpWhich, type McpContainersParams, type McpContainersResult, type McpPinned, type McpPrep,
@@ -354,7 +354,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     /** one command on the host: the run mode over a channel (short or long by its timeout; a session's long runs counted) */
     const stream = async (argv: readonly string[], opts: RunOptions & { cwds?: readonly string[]; session?: string; window?: any; onOutput?: any }, extraEnv?: Record<string, string>) => {
       const { h, i } = await helperHost(hostId, interactive);
-      const params = runParams(root, argv, opts, { serverId: h.serverId, env: { ...i.env, ...(extraEnv ?? {}) }, ...(opts.window ? { window: opts.window } : {}) });
+      // (Stage 9.6d) a Windows host's Git bash gets its -c script in the environment (windowsBashParams, pi#12340)
+      const params = windowsBashParams(runParams(root, argv, opts, { serverId: h.serverId, env: { ...i.env, ...(extraEnv ?? {}) }, ...(opts.window ? { window: opts.window } : {}) }), i);
       if (opts.signal?.aborted) throw new Error("aborted");
       const ch = await h.open({ command: helperCommand(h.family, h.runtime, h.bundle.sha12, "run"), kind: runKind(params), ...(opts.session ? { session: opts.session } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
       return { ch, params };
