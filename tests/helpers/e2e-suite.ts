@@ -28,19 +28,19 @@ export const E2E_FILES = 3;
  * stub; 6.9l's weights had pip 11.6 s and phone-keyboard 19.7 s).
  */
 export const E2E_WEIGHTS: Record<string, number> = {
-  "about-card": 700, "activity-fold": 1500, "agent-defs": 1400, "agent-models-tab": 1100, "all-designs": 1300,
-  "archify-card": 5800, ask: 1100, attachments: 800, "aux-streams": 300, background: 9400, "boot-preload": 400,
-  cleanup: 1200, "composer-ime": 800, "composer-send": 1300, "context-panel": 500, "core-menus": 1200, design: 5000,
-  "design-archify": 3500, "design-phone": 1200, "design-system": 3400, "design-tool": 3900, "device-cache": 8000,
-  endpoints: 600, "ext-switches": 1100, files: 2100, "find-empty": 300, "fork-menu": 800, "group-fold": 200,
-  header: 500, held: 500, "home-menu": 300, "html-preview": 2100, icons: 300, incoming: 1100, "lang-load": 600,
-  limits: 800, "log-visibility": 4600, mcp: 6100, "mcp-remote": 3200, "memory-call": 1800, "new-busy": 1500,
-  "no-progress": 500, "one-root": 400, "page-scroll": 2400, peek: 3600, "phone-keyboard": 14100, pip: 14500, "pr-comment": 700,
-  "pr-watch": 500, priority: 1200, progress: 2000, push: 900, "queue-modes": 2800, "queue-phone": 1000,
-  "quote-reply": 2900, render: 1200, "run-failure": 4500, "running-now": 1200, schedules: 2300, "session-ctx": 1600,
-  "session-gone": 900, "session-tags": 600, "sidebar-tree": 300, spend: 3800, ssh: 2100, "ssh-warm": 400,
-  "stream-park": 300, "stream-watch": 1800, subagents: 4800, "subagents-board": 1800, teams: 3800, thinking: 300,
-  "touch-targets": 600, webhooks: 700, workflow: 800, "worktree-later": 600,
+  "about-card": 1000, "activity-fold": 1400, "agent-defs": 1100, "agent-models-tab": 1000, "all-designs": 1300,
+  "archify-card": 5700, ask: 1100, attachments: 1500, "aux-streams": 300, background: 9400, "boot-preload": 1900,
+  cleanup: 1200, "composer-ime": 800, "composer-send": 1400, "context-panel": 500, "core-menus": 1700, design: 4700,
+  "design-archify": 3100, "design-phone": 1200, "design-system": 3000, "design-tool": 3300, "device-cache": 8200,
+  endpoints: 600, "ext-switches": 1000, files: 1900, "find-empty": 600, "fork-menu": 1100, "group-fold": 200,
+  header: 500, held: 500, "home-menu": 300, "html-preview": 2100, icons: 100, incoming: 1300, "lang-load": 1400,
+  limits: 800, "log-visibility": 4600, mcp: 6100, "mcp-remote": 3300, "memory-call": 1600, "new-busy": 1500,
+  "no-progress": 400, "one-root": 200, "page-scroll": 2600, peek: 3200, "phone-keyboard": 14000, pip: 15000,
+  "pr-comment": 800, "pr-watch": 600, priority: 1300, progress: 2000, push: 1100, "queue-modes": 2800,
+  "queue-phone": 1000, "quote-reply": 3000, render: 1900, "run-failure": 4600, "running-now": 1100, schedules: 2200,
+  "session-ctx": 1800, "session-gone": 900, "session-tags": 700, "sidebar-tree": 200, spend: 3500, ssh: 2000,
+  "ssh-warm": 600, "stream-park": 300, "stream-watch": 1900, subagents: 5000, "subagents-board": 1700, teams: 3600,
+  thinking: 300, "touch-targets": 900, webhooks: 700, workflow: 700, "worktree-later": 500,
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

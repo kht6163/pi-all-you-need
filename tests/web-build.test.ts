@@ -40,16 +40,24 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * screen 334.2 -> 331.7,
  * the first JS 264.5 -> 262.2; both budgets ceil + 5 again. Stage 8.9i (D438, one React root; web/core/bridge.ts gone):
  * 331.4 (ceil + 5 = 337, the same).
+ * Wave 9.1 (D442, design .wt/notes/design-9.1-size.md): what the first screen does not show is lazy, preloaded once
+ * the first screen is drawn (9.1f: Settings > General, the session and project menus' bodies, the fork menu, the usage
+ * sheet's requests), the conditional features' stores keep their state and load their requests later (9.1g: ssh,
+ * background, design, session tags), the highlighting grammars come after the first draw (9.1h: plain text first,
+ * painted in place). Measured on bf7de3a5: 318.0 (ceil + 5 = 323). The road left (the design's 3.2/3.3): file by file
+ * about 300 / 235 at the end (peek, the sheets' frames); 280 needs a late stage for whole feature folders (D432 turned,
+ * a D443 candidate), 200 needs another runtime than react-dom (64.7 KB of the first JS).
  */
-export const FIRST_SCREEN_KB = 337;
+export const FIRST_SCREEN_KB = 323;
 /**
  * The web build's own first-screen JS (entry + its static chunks), gzip KB. 8.8 interim budget (wave-8.8 decision 1):
  * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry
  * (177.9 -> 309.7) while the first screen went down (385.2 -> 384.1); wave 8.8's L2b (web/lib by named import, tree
  * shaken) brings it down. Stage 8.8x (wave 8.8's end): 264.5 measured, so ceil + 5; Stage 8.9a: 262.2, ceil + 5 again;
- * Stage 8.9i (D438): 261.9, ceil + 5 = 267; the goal 200 is WEB_FIRST_GOAL_KB (not reached: the road in FIRST_SCREEN_KB's note).
+ * Stage 8.9i (D438): 261.9, ceil + 5 = 267; wave 9.1 (D442): 249.6, ceil + 5 = 255; the goal 200 is WEB_FIRST_GOAL_KB
+ * (not reached: the road in FIRST_SCREEN_KB's note).
  */
-export const WEB_FIRST_KB = 267;
+export const WEB_FIRST_KB = 255;
 /** (wave 8.8, React runtime: JS ≤ 200, CSS ≤ 40, dictionary ≤ 40, page) the first screen's goal, gzip KB. */
 export const FIRST_SCREEN_GOAL_KB = 280;
 /** (wave 8.8) the goal of the web build's own first JS, gzip KB: a goal, not asserted (the test prints how far). */
