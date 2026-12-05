@@ -53,7 +53,10 @@
 //                         default 429) and headers (json.headers, default retry-after: the seconds left) given to the
 //                         request's onResponse, its text json.text (default "429 rate_limit_error: Too Many Requests");
 //                         from then on "stub reply: limit cleared" (json.words: then that many numbered words, " w1 w2 ...",
-//                         paced as STUB_LONG: a streamed answer after the wait, Stage 3.9y)
+//                         paced as STUB_LONG: a streamed answer after the wait, Stage 3.9y); json.hold (an absolute path,
+//                         Stage 9.3f): that cleared answer streams its first half of words at once, then waits for that
+//                         file (tests/helpers/gate.ts) or a stop as STUB_HOLD does, then the rest: a test sees the
+//                         partial answer by a flag instead of a clock (stubLimitHoldOf)
 //   anything else      -> "stub reply: <the input>"
 
 import { existsSync } from "node:fs";
@@ -279,6 +282,22 @@ function stubHoldOf(context: any): string | undefined {
   if (last?.role !== "user") return undefined;
   return /^STUB_HOLD:(\/\S+)$/.exec(textOfMsg(last).replace(NODE_FOOTER, "").trim())?.[1];
 }
+/** (Stage 9.3f) A cleared "STUB_LIMIT:<json>" request with json.hold (an absolute path): its file, what streams at once
+ * and the rest after the file; undefined: no hold, or the limit is still on (the faux reply answers it). */
+function stubLimitHoldOf(context: any): { flag: string; head: string; tail: string } | undefined {
+  const msgs = (context?.messages ?? []).filter((m: any) => m?.role !== "system");
+  const last = msgs[msgs.length - 1];
+  if (last?.role !== "user") return undefined;
+  const m = /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(textOfMsg(last).replace(NODE_FOOTER, "").trim());
+  if (!m) return undefined;
+  let o: any = {};
+  try { o = JSON.parse(m[1]!); } catch { return undefined; }
+  if (typeof o.hold !== "string" || !o.hold.startsWith("/")) return undefined;
+  if (Number(o.until) > Date.now() + (Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0)) return undefined;
+  const words = Array.from({ length: Math.min(Math.max(0, Math.floor(Number(o.words) || 0)), 2000) }, (_, i) => ` w${i + 1}`);
+  const half = Math.ceil(words.length / 2);
+  return { flag: o.hold, head: `stub reply: limit cleared${words.slice(0, half).join("")}`, tail: words.slice(half).join("") };
+}
 /** How often a held stub answer looks for its file. */
 const HOLD_LOOK_MS = 20;
 /** What a held stub answer streams at once: longer than the masker holds back (HOLD_BACK), so some of it shows live. */
@@ -288,9 +307,10 @@ export const STUB_HOLD_TEXT = `${STUB_HOLD_HEAD} released`;
 /**
  * (Stage 5.4a) A held stub answer: STUB_HOLD_HEAD at once (the run streams: a live answer), then nothing until `flag`
  * exists, then " released" and the end (stopReason "stop"); a stop (the request's signal) ends it as an aborted answer,
- * as the faux provider ends one between chunks (stopReason "aborted", the text so far).
+ * as the faux provider ends one between chunks (stopReason "aborted", the text so far). (Stage 9.3f) `head`·`tail`: a
+ * held STUB_LIMIT answer's own halves.
  */
-function stubHoldStream(model: any, flag: string, options: any) {
+function stubHoldStream(model: any, flag: string, options: any, head = STUB_HOLD_HEAD, tail = " released") {
   const out = createAssistantMessageEventStream();
   const signal: AbortSignal | undefined = options?.signal;
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -306,8 +326,8 @@ function stubHoldStream(model: any, flag: string, options: any) {
     out.push({ type: "start", partial: { ...partial } } as any);
     partial.content = [{ type: "text", text: "" }];
     out.push({ type: "text_start", contentIndex: 0, partial: { ...partial } } as any);
-    partial.content[0].text = STUB_HOLD_HEAD;
-    out.push({ type: "text_delta", contentIndex: 0, delta: STUB_HOLD_HEAD, partial: { ...partial } } as any);
+    partial.content[0].text = head;
+    out.push({ type: "text_delta", contentIndex: 0, delta: head, partial: { ...partial } } as any);
     const released = await new Promise<boolean>((resolve) => {
       const done = (v: boolean) => { clearInterval(timer); signal?.removeEventListener("abort", stop); resolve(v); };
       const stop = () => done(false);
@@ -318,8 +338,10 @@ function stubHoldStream(model: any, flag: string, options: any) {
       look();
     });
     if (!released) return aborted();
-    partial.content[0].text += " released";
-    out.push({ type: "text_delta", contentIndex: 0, delta: " released", partial: { ...partial } } as any);
+    if (tail) {
+      partial.content[0].text += tail;
+      out.push({ type: "text_delta", contentIndex: 0, delta: tail, partial: { ...partial } } as any);
+    }
     out.push({ type: "text_end", contentIndex: 0, content: partial.content[0].text, partial: { ...partial } } as any);
     const message = { ...partial, content: [{ type: "text", text: partial.content[0].text }], stopReason: "stop", timestamp: Date.now() };
     out.push({ type: "done", reason: "stop", message } as any);
@@ -356,6 +378,8 @@ export function createStubModels<M extends { setProvider(p: any): void }>(regist
           // (Stage 5.4a, STUB_HOLD) is its own stream
           const hold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubHoldOf(context) : undefined;
           if (hold) return stubHoldStream(model, hold, rest[0]);
+          const limitHold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubLimitHoldOf(context) : undefined;
+          if (limitHold) return stubHoldStream(model, limitHold.flag, rest[0], limitHold.head, limitHold.tail);
           const pace = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubPaceOf(context) : undefined;
           if (pace !== undefined) {
             const core = pacedCore(pace);

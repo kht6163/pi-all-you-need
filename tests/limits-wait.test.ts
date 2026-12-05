@@ -7,11 +7,14 @@
 // (the request rebuilt from the conversation: no note, no generation retry); Retry now goes within a slice.
 // Stage 3.9u2 (D188): a simulated limit armed with POST /api/limits/simulate (the stub not asked), its observation in
 // GET /api/limits/seen, limits.json and the log.
+// Stage 9.3f: the streamed answer after a wait is held by a gate (STUB_LIMIT's json.hold) until the test saw it partial,
+// instead of a paced stub answer the test's poll had to catch (0.8 s at 150 tokens a second).
 //   bun test tests/limits-wait.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate, type Gate } from "./helpers/gate.ts";
 import { poll } from "./helpers/poll.ts";
 import { client, newSession, pollState, sseEvents, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -19,21 +22,21 @@ import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-limits-");
 const home = join(tmp, "home");
-// (PIAYN_STUB_TPS: the stub streams slowly enough that a waited answer's words are seen while it streams)
-const ENV = { PIAYN_LIMIT_TUNING: JSON.stringify({ resetJitterMs: [0, 0], minWaitMs: 200, sliceMs: 300, followMs: [50, 100], refuseMs: 300 }), PIAYN_STUB_TPS: "150" };
+const ENV = { PIAYN_LIMIT_TUNING: JSON.stringify({ resetJitterMs: [0, 0], minWaitMs: 200, sliceMs: 300, followMs: [50, 100], refuseMs: 300 }) };
 let s: Srv, c: Client;
 
 const limitMsg = (o: Record<string, unknown>) => `STUB_LIMIT:${JSON.stringify(o)}`;
 /**
  * Watch a session until its run ends: whether a part of the answer `want` showed live (a partial, the run still busy)
- * before it ended, and whether a generation retry (an error handed to pi-durable's own retry) ever showed.
+ * before it ended, and whether a generation retry (an error handed to pi-durable's own retry) ever showed. The answer
+ * is held by `g` (its STUB_LIMIT's json.hold): opened once the partial was seen.
  */
-async function watchAnswer(id: string, want: string, ms = 20_000): Promise<{ partial: string | undefined; retried: boolean; state: any }> {
+async function watchAnswer(id: string, want: string, g: Gate, ms = 20_000): Promise<{ partial: string | undefined; retried: boolean; state: any }> {
   let partial: string | undefined, retried = false;
   const state = await pollState(c, id, (st) => {
     if (st.live?.retry) retried = true;
     const live = (st.items ?? []).find((x: any) => x.type === "assistant" && x.live && String(x.text).startsWith("stub reply: limit cleared"));
-    if (st.busy && live && partial === undefined && String(live.text).length < want.length) partial = String(live.text);
+    if (st.busy && live && partial === undefined && String(live.text).length < want.length) { partial = String(live.text); g.open(); }
     const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant" || x.type === "note");
     return !st.busy && last?.text === want && st;
   }, { ms, every: 15, what: "the answer" });
@@ -101,9 +104,10 @@ describe("waiting out a limit", () => {
 
   test("the answer after the wait streams (partial text live before the run ends), with no note", async () => {
     const id = await newSession(c);
-    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 600, words: 120 }) });
+    const g = gate(tmp, "after-wait");
+    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 600, words: 120, hold: g.flag }) });
     await poll("the condition", async () => (await stateOf(c, id)).limit);
-    const got = await watchAnswer(id, words(120));
+    const got = await watchAnswer(id, words(120), g);
     expect(got.partial).toBeDefined(); // seen while it streamed
     expect(got.partial!.length).toBeGreaterThan("stub reply: limit cleared".length - 10);
     expect(got.retried).toBe(false);
@@ -145,14 +149,15 @@ describe("waiting out a limit", () => {
 
   test("a restart during a wait keeps it; once the harness clock passes the reset the run continues, streamed, with no note and no retry", async () => {
     const id = await newSession(c);
-    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 60_000, words: 120 }) });
+    const g = gate(tmp, "after-restart");
+    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 60_000, words: 120, hold: g.flag }) });
     await poll("the condition", async () => (await stateOf(c, id)).limit);
     await s.stop();
     expect(existsSync(join(home, "data", "limits.json"))).toBe(true);
     s = await startServer({ home, env: { ...ENV, PIAYN_CLOCK_OFFSET_MS: "75000" } });
     c = client(s.base);
     expect((await c.get("/api/limits")).j.hours).toBe(12);
-    const got = await watchAnswer(id, words(120));
+    const got = await watchAnswer(id, words(120), g);
     expect(got.partial).toBeDefined();
     expect(got.retried).toBe(false); // the request was rebuilt from the conversation, not handed to pi-durable's retry
     expect(got.state.items.filter((x: any) => x.type === "note")).toEqual([]);
