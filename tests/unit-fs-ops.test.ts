@@ -16,6 +16,7 @@ import { createFsOps, MAX_FILE_BYTES } from "../src/fs-ops.ts";
 import { ProjectError } from "../src/projects.ts";
 import { HelperStartError, hostHelperPool, type HelperProc } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-fs-ops-");
@@ -207,8 +208,10 @@ describe("a helper pool: a helper of its own spawn, the request line, the strict
     const h = scripted();
     const fs = hostHelperPool("", { timeoutMs: 2000, spawn: h.spawn, strict: true, pingMs: 100 });
     expect((await fs.call("echo", [])).ok).toBe(true);
-    await Bun.sleep(350);
-    const pings = h.log().filter((l) => l === '{"m":"ping"}').length;
+    // (Stage 9.3e) two pings came: waited for, not a fixed 350 ms (an interval fires once after a stall, not once per
+    // period missed)
+    const pingCount = () => h.log().filter((l) => l === '{"m":"ping"}').length;
+    const pings = await poll("two pings", pingCount, { ok: (n) => n >= 2, ms: 5000 });
     expect(pings).toBeGreaterThanOrEqual(2);
     expect((await fs.call("echo", [])).ok).toBe(true); // no stray answer was taken as this call's
     fs.stop();

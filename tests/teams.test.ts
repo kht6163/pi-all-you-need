@@ -244,13 +244,15 @@ describe("over HTTP (stub server)", () => {
     const model = (await c.get(`/api/sessions/${member}/model`)).j;
     expect(model.model).toEqual({ provider: "piayn-stub", modelId: "stub" });
     // (Stage 5.0h, D266) its final answer came back to the lead by itself, once, as a team message from it (note
-    // "answer"), and the lead's model read it; no other team message
+    // "answer"), and the lead's model read it; no other team message (Stage 9.3e: the lead's answer to it waited for,
+    // then the fixed time is for "once" only)
+    const readIt = (s: any) => (s.items ?? []).some((x: any) => x.type === "assistant" && String(x.text).startsWith(`stub reply: Team member "reviewer" (session ${member}) finished its run.`));
+    await until(lead, (s) => !s.busy && readIt(s));
     await Bun.sleep(300);
     const back = teamMsgs(await state(lead));
     // (the answer fenced as data: the fence tags it quotes are made harmless, src/fence.ts unfence)
     expect(back).toEqual([expect.objectContaining({ from: "reviewer", fromId: member, to: "lead", note: "answer", text: answer.replace("<team-message>", "‹team-message>").replace("</team-message>", "‹/team-message>") })]);
-    const lst = await state(lead);
-    expect(lst.items.some((x: any) => x.type === "assistant" && String(x.text).startsWith(`stub reply: Team member "reviewer" (session ${member}) finished its run.`))).toBe(true);
+    expect(readIt(await state(lead))).toBe(true);
     expect(srv.log()).not.toContain("answer dropped");
   });
 

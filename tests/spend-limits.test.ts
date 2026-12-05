@@ -26,6 +26,7 @@ import * as A from "../src/agent.ts";
 import { registerSpendRoutes } from "../src/features/spend.ts";
 import { createSpendLedger, localDate, SpendDoc } from "../src/spend.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -615,8 +616,11 @@ describe("after a restart: nothing passes a limit while the limits are read", ()
       const reports = (s: any) => (s.items ?? []).filter((x: any) => x.type === "subagent-report");
       const scheduled = (s: any) => (s.items ?? []).filter((x: any) => x.type === "user" && x.scheduled);
       const p = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-      // a child that works a while: its report comes once the parent is at its limit
-      await c.post(`/api/sessions/${p}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "slow", message: "STUB_LONG:300@400" })}` });
+      // a child that works a while: its report comes once the parent is at its limit (Stage 9.3e: its command waits for a
+      // gate until the limit is set, not a paced answer that ends after 0.75 s; a command, not a held answer: the
+      // child's tokens count, and a held answer has none)
+      const held = gate(tmp, "spend-child");
+      await c.post(`/api/sessions/${p}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "slow", message: `STUB_BASH:${held.cmd}` })}` });
       let child = "";
       await until(async () => { const s = await st(p); child = s.subagents?.[0]?.id ?? ""; return !!child && !s.busy; }, "spawned, the parent idle", 15000);
       expect((await st(child)).busy).toBe(true);
@@ -627,6 +631,7 @@ describe("after a restart: nothing passes a limit while the limits are read", ()
       // messages scheduled a minute ahead, into the parent and into the child: due after the restart (the clock moved on)
       expect((await c.post(`/api/sessions/${p}/schedules`, { when: "in 2m", zone: "UTC", text: "scheduled while over" })).status).toBe(201);
       expect((await c.post(`/api/sessions/${child}/schedules`, { when: "in 2m", zone: "UTC", text: "scheduled into the child" })).status).toBe(201);
+      held.open();
       await until(async () => !!(await st(p)).subagents?.[0]?.answeredAt, "the child's report made", 20000);
       await Bun.sleep(300); // (the courier gathers 60 ms, then waits at the gate; a fixed wait: nothing to poll for, and a courier not there yet goes through sendInto after the restart too)
       expect(reports(await st(p))).toEqual([]);

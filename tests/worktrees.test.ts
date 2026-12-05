@@ -14,6 +14,7 @@ import { worktreeRootOf } from "../src/worktrees.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -322,7 +323,8 @@ describe.skipIf(!hasGit)("per-session worktrees over HTTP", () => {
     sid2 = String(r.j.id);
     expect(existsSync(join(wtPath(sid2), "made.txt"))).toBe(false); // session 1's new file came after
     expect(existsSync(join(wtPath(sid2), ".piayn"))).toBe(false); // the uploads and other worktrees are not copied
-    expect((await c.post(`/api/sessions/${sid2}/messages`, { text: "STUB_LONG:400@400" })).status).toBe(202);
+    // (Stage 9.3e) an answer held by a gate (never opened: Stop ends it), not a paced one that ends after a second
+    expect((await c.post(`/api/sessions/${sid2}/messages`, { text: gate(tmp, "wt-busy").hold })).status).toBe(202);
     let busy = false;
     for (let i = 0; i < 100 && !busy; i++) { busy = (await c.get(`/api/sessions/${sid2}/state`)).j.busy; if (!busy) await Bun.sleep(20); }
     expect(busy).toBe(true);

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { childLine, childQueued, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
 import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { gate } from "./helpers/gate.ts";
+import { gate, HOLD_HEAD } from "./helpers/gate.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, pollState, send, sseState, stateOf, stubTools, type Client } from "./helpers/http.ts";
@@ -33,8 +33,8 @@ const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
 // (Stage 5.0g: the stall watch, which would report a child at work with no progress to its parent, looks at the start
 // and then only once an hour here; Stage 5.6a: list's stalled mark is the watch's — tests/stall-watch.test.ts tests both)
 // (Stage 5.2b: the linked sessions' progress is loaded again every 200 ms here, PROGRESS_MS 3 s)
-// (Stage 7.9e) the stub answers at once (the tests' PIAYN_STUB_TPS 0); the restart's child streams its own answer at 400
-// tokens a second ("STUB_LONG:400@400"): it must still be answering when the server stops
+// (Stage 7.9e) the stub answers at once (the tests' PIAYN_STUB_TPS 0); the restart's child is held by a gate (Stage 9.3e):
+// it must still be answering when the server stops
 const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
@@ -593,19 +593,23 @@ describe("a restart while a child works", () => {
     let s2 = await startServer({ home: h2, seedProject: true, env: ENV });
     try {
       let c2 = client(s2.base);
+      // (Stage 9.3e) the child's answer is held by a gate (it streams its head at once, then waits) instead of a paced
+      // STUB_LONG:400@400: a look at it later than its second would see it done; the gate opens once the server stopped
+      const g = gate(join(h2, "workspace"), "restart");
       const parent = String((await c2.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(spawnArgs("slow", "STUB_LONG:400@400")) });
+      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(spawnArgs("slow", g.hold)) });
       const wait = (cl: Client, id: string, pick: (s: any) => any, ms = 20_000) => pollState(cl, id, pick, { ms });
       const child = await wait(c2, parent, (s) => (s.subagents ?? [])[0]?.id);
       await wait(c2, child, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live));
       await s2.stop();
+      g.open();
       s2 = await startServer({ home: h2, env: ENV });
       c2 = client(s2.base);
       const st = await wait(c2, parent, (s) => !s.busy && reports(s).length >= 1 && s, 30_000);
       await Bun.sleep(500);
       const after = (await c2.get(`/api/sessions/${parent}/state`)).j;
       expect(reports(after).length).toBe(1);
-      expect(reports(st)[0].text).toStartWith("[subagent slow answered, no reply needed]\n<subagent-answer>\nw1 w2");
+      expect(reports(st)[0].text).toStartWith(`[subagent slow answered, no reply needed]\n<subagent-answer>\n${HOLD_HEAD}`);
     } finally { await s2.stop(); }
   }, 90_000);
 });

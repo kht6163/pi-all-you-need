@@ -11,6 +11,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { buildFsHelper, HELPER_ENV, hostHelper, hostHelperPool } from "../src/fs-pool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { testHostRunner } from "./helpers/runner.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
@@ -188,7 +189,8 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     const next = await quick.call("__fds", []); // a fresh helper takes the slot (max 1 is not blocked by the dead lease)
     expect(next.ok && next.value.readers).toBe(0);
     quick.stop();
-    await Bun.sleep(300);
+    // (Stage 9.3e) the killed helper's pipes close once its exit is handled: waited for, not a fixed 300 ms
+    await poll("the killed helpers' pipes closed", hostFds, { ok: (n) => n <= hostT0 + 2, ms: 5000 });
     console.log(`timeout path: 3 leased readers timed out, restarts=${quick.restarts}, host fds ${hostT0} -> ${hostFds()}`);
     expect(hostFds()).toBeLessThanOrEqual(hostT0 + 2); // killed helpers' pipes are closed
     // a reader that is never closed is reclaimed (helper killed, slot freed)

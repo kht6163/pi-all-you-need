@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, pollState, sseState, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -140,7 +141,9 @@ describe("compact / reset / instructions over HTTP", () => {
   }, 60000);
 
   test("live line (Stage 2.2e): /state and the event stream carry the server clock and the run's start while it works", async () => {
-    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:1500@400" })).status).toBe(202);
+    // (Stage 9.3e) the run held by a gate until both looks are done, not a paced answer that ends after 3.75 s
+    const held = gate(tmp, "sc-live");
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: held.hold })).status).toBe(202);
     let st: any = {};
     for (let i = 0; i < 100 && !st.live?.startedAt; i++) { st = (await c.get(`/api/sessions/${sid}/state`)).j; if (!st.live?.startedAt) await Bun.sleep(20); }
     expect(st.busy).toBe(true);
@@ -151,6 +154,7 @@ describe("compact / reset / instructions over HTTP", () => {
     const sse = await sseState(s.base, sid);
     const seen = await sse.until((x) => x.live?.startedAt).finally(sse.close);
     expect(seen.live.startedAt).toBe(st.live.startedAt);
+    held.open();
     expect((await idleState(c, sid)).live).toBeUndefined();
   }, 60000);
 

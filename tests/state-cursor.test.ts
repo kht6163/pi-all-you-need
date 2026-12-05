@@ -26,6 +26,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cursorBind, cursorMemo, cursorState, GROW_KEYS, HAVE_COUNT_MAX, HAVE_MAX, itemGrowth, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, streamGrows, streamWindow, withRev, type PushBase } from "../src/state-cursor.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, sseEvents, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -718,13 +719,20 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     await until("both first states", () => plain.msgs.length && deltas.msgs.length);
     await Bun.sleep(150);
     expect([plain.msgs.length, deltas.msgs.length]).toEqual([1, 1]);
-    // a streaming answer (one more stream opens during it), a message queued meanwhile and its tool run
-    expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_LONG:400@400" })).status).toBe(202);
-    await until("the answer streaming", () => plain.msgs.length >= 3);
+    // a streaming answer (one more stream opens during it), a message queued meanwhile and its tool run (Stage 9.3e: that
+    // answer is held by a gate until both are done — a paced one could end first and the message would not queue —
+    // then a paced answer of its own for the pushes of its growth)
+    const held = gate(tmp, "delta1-answer");
+    expect((await c.post(`/api/sessions/${b}/messages`, { text: held.hold })).status).toBe(202);
+    await until("the answer streaming", () => plain.msgs.length >= 2 && JSON.parse(plain.msgs.at(-1)!).items.some((i: any) => i.type === "assistant" && i.live));
     const late = await openStream(s, b, "?delta=1");
     await until("the late stream's first state", () => late.msgs.length);
     expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_BASH:seq 1 40", whenBusy: "followUp" })).status).toBe(202);
+    const queuedIn = (a: string[]) => a.some((m) => JSON.parse(m).items.some((i: any) => i.queued));
+    await until("the queued message pushed", () => queuedIn(plain.msgs) && queuedIn(deltas.msgs));
+    held.open();
     await idle(b);
+    await send(b, "STUB_LONG:400@400");
     // a compaction (nothing in common: the whole state), then deltas again
     const k = await c.post(`/api/sessions/${b}/compact`, {});
     expect(["done", "started"]).toContain(k.j.outcome);
