@@ -321,3 +321,71 @@ describe("over HTTP: deleted for good, restarted", () => {
     expect(existsSync(join(data, BACKUP_FILE))).toBe(false);
   }, 30000);
 });
+
+/**
+ * (Stage 9.5g3) A database the code of before the trash made (main 871d28db; how: .wt/notes/9.5/B3.md "fixture"):
+ * project TEST_PROJECT; sessions 3 and 27 deleted 30 days back (the old server's clock moved), 39 = 27's fork and 15
+ * live, 50 deleted ten years on. The first start of this code fills in an `old` item per tombstone (not restorable,
+ * the 7 days from its deletedAt); those past their 7 days are finished and planned (27 kept: its fork reads it); the
+ * next start purges 3's rows.
+ */
+describe("a database of before the trash (its tombstones filled in)", () => {
+  const home = join(tmp, "old-home");
+  const data = join(home, "data"), dbPath = join(data, "piayn.sqlite");
+  let s: Srv, c: Client;
+  const start = async () => { s = await startServer({ home, seedProject: true, env: { HOME: join(tmp, "fake-home") } }); c = client(s.base); };
+  afterAll(async () => { await s?.stop(); });
+  const convIds = async () => (await sql<{ id: number }>(dbPath, "SELECT id FROM conversations ORDER BY id")).map((r) => String(r.id));
+  const trash = async () => (await c.get("/api/trash")).j.items as any[];
+
+  test("the first start: an old item per tombstone, not restorable, 7 days from its deletedAt; those past them finished and planned", async () => {
+    mkdirSync(data, { recursive: true });
+    mkdirSync(join(tmp, "fake-home"), { recursive: true });
+    copyFileSync(join(import.meta.dir, "fixtures", "old-tombstones.sqlite"), dbPath);
+    expect(await convIds()).toEqual(["3", "15", "27", "39", "50"]);
+    await start();
+    await waitLog(s, "trash: 3 session(s) deleted before the trash added (their rows and uploads go)");
+    const items = Object.fromEntries((await trash()).map((x) => [x.id, x]));
+    expect(Object.keys(items).sort()).toEqual(["27", "3", "50"]);
+    const now = Date.now();
+    for (const id of ["3", "27", "50"]) {
+      expect(items[id]).toMatchObject({ state: "purging", restorable: false, old: true, projectId: "ptestproj01" });
+      expect(items[id].expiresAt - items[id].at).toBe(7 * DAY);
+    }
+    expect(items["3"].title).toBe("old A");
+    expect([items["3"].at < now - 20 * DAY, items["27"].at < now - 20 * DAY, items["50"].at > now + 3000 * DAY]).toEqual([true, true, true]);
+    const r = await c.post("/api/trash/3/restore", {});
+    expect([r.status, r.j.code]).toEqual([409, "restore_too_late"]);
+    // 3 and 27 are past their 7 days: finished; 27 stays for its live fork 39; 50 waits (its 7 days not up)
+    await poll("the plan holds 3 only", () => { try { return JSON.stringify(JSON.parse(readFileSync(join(data, PLAN_FILE), "utf8")).sessions) === JSON.stringify({ 3: [3] }); } catch { return false; } }, { ms: 10_000 });
+    await s.stop();
+  }, 60000);
+
+  test("the next start purges 3's rows; 27 (its fork's source) and 50 (its 7 days not up) stay; the fork and the live session open", async () => {
+    await start();
+    await waitLog(s, /purge: 1 session\(s\), \d+ rows, 0 kept/);
+    expect(await convIds()).toEqual(["15", "27", "39", "50"]);
+    expect((await trash()).map((x) => x.id).sort()).toEqual(["27", "50"]);
+    for (const id of ["15", "39"]) expect((await c.get(`/api/sessions/${id}/state`)).status).toBe(200);
+    for (const id of ["3", "27", "50"]) expect((await c.get(`/api/sessions/${id}/state`)).status).toBe(404);
+  }, 60000);
+
+  test("Settings' database line: GET /api/trash/database; Compact asks for the next start (which compacts); Try again clears a failed purge", async () => {
+    let d = (await c.get("/api/trash/database")).j;
+    expect(d).toMatchObject({ ok: true, waiting: 0, failed: false, compactAsked: false, last: { purged: ["3"], synced: true }, backup: { kept: true }, autoMax: 1024 ** 3, backupDays: 7 });
+    expect([d.db.fileBytes > 0, d.db.large, typeof d.db.freeBytes]).toEqual([true, false, "number"]);
+    expect((await c.post("/api/trash/database/compact", {})).status).toBe(200);
+    expect((await c.get("/api/trash/database")).j.compactAsked).toBe(true);
+    expect((await c.post("/api/trash/database/retry", {})).j).toEqual({ ok: true, retried: false });
+    expect([(await c.get("/api/trash/database/compact")).status, (await c.post("/api/trash/database/nope", {})).status, (await c.post("/api/trash/database", {})).status]).toEqual([405, 404, 405]);
+    await s.stop();
+    await start();
+    await waitLog(s, /purge: 0 session\(s\), 0 rows, 0 kept .*compacted/);
+    d = (await c.get("/api/trash/database")).j;
+    expect([d.compactAsked, d.last.compacted]).toEqual([false, true]);
+    writeFileSync(join(data, FAILED_FILE), "{}");
+    expect((await c.get("/api/trash/database")).j.failed).toBe(true);
+    expect((await c.post("/api/trash/database/retry", {})).j).toEqual({ ok: true, retried: true });
+    expect((await c.get("/api/trash/database")).j.failed).toBe(false);
+  }, 60000);
+});

@@ -343,7 +343,7 @@ describe("what is left of it in the page, and its texts", () => {
       expect(tt("cleanup.total", { count: 1 })).toBe("1 worktree folder is deleted with them. Their branches and commits stay.");
       expect(tt("cleanup.askWorktrees", { count: 2, size: "1.0 MB" })).toBe("Remove the worktrees of 2 archived sessions? About 1.0 MB is freed. The sessions stay and work in the project folder.");
     });
-    withLocale("ko", () => expect(tt("cleanup.wtNote", { branch: "piayn/7" })).toBe("워크트리 폴더도 함께 지워져요. 브랜치 piayn/7와 그 커밋은 남아요."));
+    withLocale("ko", () => expect(tt("cleanup.wtNote", { branch: "piayn/7" })).toBe("워크트리 폴더는 휴지통에 있는 동안 남고, 7일 뒤 함께 지워져요. 브랜치 piayn/7와 그 커밋은 남아요.")); // (Stage 9.5g3: the trash, D449)
   });
   // (Settings > Projects' deleteProject asks the project's look before the counts and adds its lines: tests/web-projects.test.tsx, Stage 8.5k)
 });

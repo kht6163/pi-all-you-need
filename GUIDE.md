@@ -482,6 +482,13 @@ worktree folder, uploads, design and Archify folders stay until it is deleted fo
 at when the server starts and every hour) or with `POST /api/trash/<id>/purge` (`/api/trash/purge`: all). A record of
 each (`piayn.deleted`) is written with the tombstone, so a delete or a finishing cut short by a stop goes on at the next
 start. A project deleted with its sessions, PiP's session and a session that failed to be made skip the trash.
+In the Web UI (Stage 9.5g3): Settings > Projects > **Trash and database** (or the launcher's "Trash") opens the list —
+each session with its project, when it was deleted and the days left, the sessions deleted with it under it,
+**Restore** and **Delete for good** (asked first), and **Empty the trash**; a session deleted before the trash existed
+shows as not restorable. The same card's database line shows the database's size and free space, how many deleted
+sessions' records leave it at the next start, what the last clean-up did (or why it skipped or failed: **Try again**),
+the backup kept from before the first clean-up, and **Compact the database** (at the next start; a database over
+1 GiB is compacted only this way) — `GET /api/trash/database`, `POST /api/trash/database/compact | retry`.
 
 ### Projects in the meta; downgrade
 

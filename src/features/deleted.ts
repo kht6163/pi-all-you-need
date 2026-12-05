@@ -21,6 +21,7 @@
  *   POST /api/trash/<id>/restore   -> {ok, restored: [ids]}; 404 not_in_trash, 409 restore_too_late | restore_parent_deleted | restore_project_gone
  *   POST /api/trash/<id>/purge     -> {ok, purged: [ids]} (finished now, with the sessions deleted with it); 404 not_in_trash
  *   POST /api/trash/purge          -> {ok, purged: [ids]} (every session in the trash)
+ *   GET  /api/trash/database, POST /api/trash/database/compact | retry (Stage 9.5g3: Settings > Projects' database line)
  * Each change goes to the open streams as `event: trash` {id, restored | purging}.
  */
 import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
@@ -28,13 +29,13 @@ import type { Backends, ProjectBackend } from "../backend.ts";
 import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, stepEnded, type StepEnd, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
-import { currentNextSeq, readLast, writeLast, writePlan } from "../purge.ts";
+import { AUTO_COMPACT_MAX, BACKUP_DAYS, currentNextSeq, databaseStats, purgeStatus, readLast, requestCompact, retryPurge, writeLast, writePlan } from "../purge.ts";
 import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHooks, setDeleteSettler } from "../session-meta.ts";
 import { SpendDoc } from "../spend.ts";
 import { worktreeSharers } from "../session-folder.ts";
 import type { Uploads } from "../upload.ts";
 import { removeWorktree } from "../worktrees.ts";
-import type { Json, Log, RouteFn } from "./route.ts";
+import type { Json, Log, RouteFn, SmallJson } from "./route.ts";
 
 const ID = /^[1-9]\d{0,15}$/;
 const FORK_WALK = 64;
@@ -303,6 +304,26 @@ export function registerDeleted(d: DeletedDeps) {
   h.subscribeClose?.(() => { clearInterval(timer); setDeleteSettler(undefined); });
   d.onHostReady?.(() => { void finishDue().catch(() => {}); });
 
+  /**
+   * (Stage 9.5g3) Settings > Projects' database line: GET /api/trash/database -> {ok, db?: {fileBytes, freeBytes,
+   * availableBytes?, needBytes, large}, waiting, failed, compactAsked, last?, backup?, autoMax, backupDays}; POST
+   * …/compact (a VACUUM at the next start, whatever the size) -> {ok}; POST …/retry (a purge that took the server down,
+   * tried again at the next start) -> {ok, retried}.
+   */
+  const database = async (method: string, rest: string[], smallJson: SmallJson): Promise<Response> => {
+    if (rest.length === 0) {
+      if (method !== "GET") return d.json(405, { error: "method not allowed" });
+      const db = await databaseStats(d.dbPath).catch((e: any) => { log(`purge: the database could not be looked at: ${errLine(e)}`); return undefined; });
+      return d.json(200, { ok: true, ...(db ? { db } : {}), ...purgeStatus(d.dataDir), autoMax: AUTO_COMPACT_MAX, backupDays: BACKUP_DAYS });
+    }
+    if (method !== "POST") return d.json(405, { error: "method not allowed" });
+    const { error } = await smallJson(1024);
+    if (error) return error;
+    if (rest.length === 1 && rest[0] === "compact") { requestCompact(d.dataDir); log("purge: the database is compacted at the next start (asked in Settings)"); return d.json(200, { ok: true }); }
+    if (rest.length === 1 && rest[0] === "retry") { const retried = retryPurge(d.dataDir); if (retried) log("purge: tried again at the next start (asked in Settings)"); return d.json(200, { ok: true, retried }); }
+    return d.json(404, { error: "not found" });
+  };
+
   const refused = (e: unknown) => {
     if (e instanceof RestoreRefused) return d.json(e.code === "not_in_trash" ? 404 : 409, { error: e.message, code: e.code });
     throw e;
@@ -317,12 +338,13 @@ export function registerDeleted(d: DeletedDeps) {
         return {
           id, title: maskAll(it.spend?.t || "") || "(untitled)", ...(it.projectId ? { projectId: it.projectId } : {}),
           at: it.at, expiresAt: it.at + TRASH_MS, state,
-          ...(it.archived ? { archived: true } : {}), ...(it.by ? { by: it.by } : {}), ...(it.link ? { link: it.link } : {}),
+          ...(it.archived ? { archived: true } : {}), ...(it.by ? { by: it.by } : {}), ...(it.link ? { link: it.link } : {}), ...(it.old ? { old: true } : {}),
           restorable: state === "trash",
         };
       });
       return d.json(200, { ok: true, days: TRASH_DAYS, items: rows });
     }
+    if (parts[0] === "database") return database(req.method, parts.slice(1), smallJson);
     if (req.method !== "POST") return d.json(405, { error: "method not allowed" });
     const { error } = await smallJson(1024);
     if (error) return error;
