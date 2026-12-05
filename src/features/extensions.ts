@@ -21,6 +21,7 @@
  *   push 37 (src/features/push.ts, Stage 3.5e; default off).
  *   pr-comment 38 (src/pr-comment.ts, Stage 3.5b; default off).
  *   subagents 40 (src/subagents.ts, Stage 3.2h).
+ *   team-lead 41 (src/teams.ts, Stage 9.5d, D450; on by default, acts only while teams is on).
  *   teams 42 (src/teams.ts, Stage 3.3g; off by default).
  *   session-tags 43 (src/session-tags.ts, Stage 3.8h; default off).
  *   pip 44 (src/pip.ts, Stage 3.3h; on by default).

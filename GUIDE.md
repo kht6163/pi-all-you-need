@@ -1678,6 +1678,7 @@ with its own default and warning).
 | `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings from a quarantine repository and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
 | `subagents` | on | the `subagent` tool (spawn / message / stop / list): named background helper sessions in the same project that report back to their parent |
+| `team-lead` | on | while `teams` is on, a session you talk to leads: it answers first, hands long work to team members, and does not run their checks again or add reviews you did not ask for; members follow the lead's newest message |
 | `teams` | off | the `team` tool: the lead starts named members, which are real sessions listed in the sidebar under their lead; a member's answer to the lead's message comes back to the lead by itself |
 | `session-tags` | off | labels on sessions: chips on their rows, a filter by the list's search that keeps the sessions with every chosen tag, and the search and the launcher find sessions by them (edit them from a session's ⋯ menu or the launcher); off hides them, they stay stored |
 | `pip` | on | PiP, one assistant session per server that can look after every session |
@@ -1755,6 +1756,13 @@ calls elsewhere are refused, as a workflow node's (its bash commands are not che
 list names them. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever
 toolset it asks for, and for good; writes are dropped), and it can give work only to read-only subagents; the `team`
 tool stays blocked.
+With `teams` on, `team-lead` (on by default) tells a session you talk to how to lead: say first in a line or two what
+it will do (members it starts, their checks, a rough time), hand work longer than a few quick tool calls to a member
+and end its turn so you can keep talking (you can open the member and steer it), and read each answer without running
+the member's checks again or adding a review, audit or test run you did not ask for (it asks first, with the time it
+costs). Members get worker lines instead: the lead's newest message wins, a check runs once and again only after a
+change, and they send the lead only what changes its next decision before the final answer. Subagents, PiP, a session
+in plan mode and a read-only one get neither. With `team-lead` off, sessions work as before.
 The tool's `list` tells the agent what each subagent at work does, when its transcript last got something, whether the
 stall watch below marks it ("stalled: no progress since 14:05 UTC") and what waits in its queue; a message to one at work is answered "Queued for …",
 since it takes the message only at its next pause. `list` also says how far each one's run has come: "turn 4 (12

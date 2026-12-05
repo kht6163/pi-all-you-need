@@ -73,10 +73,11 @@ const servers: Srv[] = [];
 afterAll(async () => { for (const s of servers) await s.stop(); });
 
 /** Our items of a new session's first request on a server started with `args`, biggest first, and their sum. */
-async function measure(name: string, args: string[]) {
+async function measure(name: string, args: string[], switches: string[] = []) {
   const srv = await startServer({ home: join(tmp, name), seedProject: true, args });
   servers.push(srv);
   const c = client(srv.base);
+  for (const id of switches) expect((await c.post("/api/extensions", { id, on: true })).status).toBe(200);
   const id = await newSession(c);
   expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
   const text: string = await pollState(c, id, (st) => (st.items ?? []).find((x: any) => x.type === "assistant" && String(x.text).startsWith("sizes="))?.text, { ms: 20_000, what: "the sizes" });
@@ -102,6 +103,23 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
   expect(["archify", "background", "lsp", "lsp_rename"].map((n) => [n in off.sizes.tools, n in on.sizes.tools])).toEqual([[false, false], [true, false], [true, false], [true, false]]);
   expect(off.total <= LIMIT_OFF ? "" : over("code mode off", off, LIMIT_OFF)).toBe("");
   expect(on.total <= LIMIT_ON ? "" : over("code mode on", on, LIMIT_ON)).toBe("");
+}, 60_000);
+
+/**
+ * (Stage 9.5d, D450) The teams switch on (off by default, so not in the budgets above), with team-lead (on by default):
+ * code mode on's items plus the team tool (TEAM_GUIDE_WITH_SUBAGENTS) and the team_lead section. Measured 2026-12-05:
+ * 13,115 (about 4,770 tokens): code mode on's 9,306 (this home's cwd is 3 characters longer), tool team 3,183, section
+ * team_lead 626 (LEAD_TEXT 601 and its tags); team-lead off it would be 12,489. The off, on and only budgets above stay:
+ * teams is off by default.
+ */
+const LIMIT_TEAMS = 13_500;
+
+test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
+  const [on, teams] = await Promise.all([measure("teams-off", []), measure("teams", [], ["teams"])]);
+  console.log(`prompt budget, teams on: ${teams.total} / ${LIMIT_TEAMS} (~${tokens(teams.total)} tokens); section team_lead ${teams.sizes.sections.team_lead}, tool team ${teams.sizes.tools.team}; off ${on.total}`);
+  expect(["team_lead" in on.sizes.sections, "team" in on.sizes.tools]).toEqual([false, false]);
+  expect(teams.sizes.sections.team_lead).toBeGreaterThan(0);
+  expect(teams.total <= LIMIT_TEAMS ? "" : over("teams on", teams, LIMIT_TEAMS)).toBe("");
 }, 60_000);
 
 test("code mode on: a script calls the tools left to scripts (background, lsp, lsp_rename), which the model is not offered (Stage 4.1j, D198)", async () => {

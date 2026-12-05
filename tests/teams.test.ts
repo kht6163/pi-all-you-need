@@ -31,7 +31,7 @@ import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
 import { transcriptMarkdown } from "../src/export.ts";
-import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, RELAY_HELD, teamAnswerText, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
+import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, RELAY_HELD, teamAnswerText, TeamDoc, teamMessageBody, teamMessageText, WORKER_TEXT } from "../src/teams.ts";
 import { MODEL_FAILED } from "../src/subagents.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -453,7 +453,8 @@ describe("over HTTP (stub server)", () => {
     const b = await start(lead, "sec-b", "hi");
     await until(b, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     expect(await section(lead, "team")).toBe(`Your agent team (the team tool; you are "lead"; a member's final answer to your message comes back by itself): sec-a (session ${a}), sec-b (session ${b}). Their messages arrive as team messages.`);
-    expect(await section(a, "team")).toBe(`You are "sec-a" in the agent team led by session ${lead} ("lead"). The other members: sec-b (session ${b}). Send with the team tool; their messages arrive as team messages.`);
+    // (Stage 9.5d, D450: the team-lead switch, on by default, adds the worker lines; tests/teams-lead.test.ts pins them)
+    expect(await section(a, "team")).toBe(`You are "sec-a" in the agent team led by session ${lead} ("lead"). The other members: sec-b (session ${b}). Send with the team tool; their messages arrive as team messages.\n${WORKER_TEXT}`);
     expect(await section(await newSession(c), "team")).toBe("(none)");
     // off
     expect((await c.post("/api/extensions", { id: "teams", on: false })).status).toBe(200);

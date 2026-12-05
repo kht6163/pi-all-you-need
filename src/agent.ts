@@ -47,7 +47,7 @@ import { blockedWrite } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SUBAGENTS_EXTENSION, type StallNews } from "./subagents.ts";
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
-import { createTeams, TEAM_TOOL, TEAMS_EXTENSION } from "./teams.ts";
+import { createTeams, TEAM_LEAD_EXTENSION, TEAM_TOOL, TEAMS_EXTENSION } from "./teams.ts";
 import { createPrComment, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_WATCH_EXTENSION, PR_WATCH_TOOL, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
@@ -1019,6 +1019,7 @@ export async function openAgent(opts: AgentOptions) {
     meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), projectPath: opts.projectPath, folderIo: opts.projectIo, log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto,
     enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
+    lead: () => ext.isEnabled(TEAM_LEAD_EXTENSION), // (the team_lead section and a member's worker lines, Stage 9.5d, D450)
     removeTools: () => [...(opts.subagents ? [subagents.tool] : []), ...(askTool ? [askTool] : [])], // (a member never starts subagents, nor asks the person: 4.1d)
     models: linkedModelDeps, // (a start's model, Stage 3.4t)
     defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)
@@ -1026,6 +1027,8 @@ export async function openAgent(opts: AgentOptions) {
     background: superviseBackground, // (the lead's list: its members' background tasks, read-only: Stage 6.0r, D338)
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
+  // (Stage 9.5d, D450) a session the user talks to leads: answer first, hand the long work to members, trust their checks
+  prompt.register("team_lead", { order: 71, render: teams.leadSection });
   prompt.register("team", { order: 72, render: teams.section });
   // the models the owner allows linked sessions besides this session's own (Stage 3.4s, D111): only where a spawn or a
   // team start can name one (not in a linked session nor PiP; it names the tools whose switch is on, team start from

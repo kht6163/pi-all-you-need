@@ -45,10 +45,18 @@ import { clock, span, type StallMark } from "./stall.ts";
 import { within } from "./projects.ts";
 import { heldCount } from "./held.ts";
 
-/** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, teams 42). Off by default: it lets
+/** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, team-lead 41, teams 42). Off by default: it lets
  * one session start runs in others. */
 export const TEAMS_EXTENSION = "teams";
 registerExtension(TEAMS_EXTENSION, { order: 42, default: false });
+/**
+ * (Stage 9.5d, D450; after pi-pocket (MIT) #467 / #468, as its 0.33 line 51eca0ee / c86c76fc corrected it) The lead's
+ * switch (order 41, beside teams): on by default, and it means something only while the teams switch is on. On, a
+ * session the user talks to gets the team_lead section (LEAD_TEXT) and a member's team section its worker lines
+ * (WORKER_TEXT); off, the bytes are those from before.
+ */
+export const TEAM_LEAD_EXTENSION = "team-lead";
+registerExtension(TEAM_LEAD_EXTENSION, { order: 41, default: true });
 
 /** The tool's name. */
 export const TEAM_TOOL = "team";
@@ -219,6 +227,22 @@ const TEAM_BACK = "A member's final answer to the lead's message (or why it fail
 const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 export const TEAM_GUIDE = `${TEAM_HEAD}. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. ${TEAM_BACK} A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. ${TEAM_ACTIONS}`;
 export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose report you want back, use a subagent. When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history. ${TEAM_BACK} ${TEAM_ACTIONS}`;
+/**
+ * (Stage 9.5d, D450) The team_lead section (order 71): a session the user talks to answers first, hands the long work
+ * to members the user can follow and steer, and reads their answers without running their checks again or adding a
+ * check nobody asked for. The server decides who leads (no meta.parent, not PiP, not in plan mode, not read-only), not
+ * the model (pi-pocket 0.32 left it to the model, and its workers took the lead's part: 0.33 51eca0ee).
+ */
+export const LEAD_TEXT = `You lead: the user talks to you, and members do the long work.
+- Answer first: before any tool call, say in 1 or 2 lines what you will do. When you start members, name each one, its task, its checks, and a rough time.
+- Stay free: hand real work (more than a few quick tool calls) to a member, briefed with the checks to run, then end your turn; the user can follow and steer it.
+- Read each answer before you report. Trust the checks a member says it ran: do not run them again. Add no review, audit, or test run the user did not ask for; if one seems needed, say what it costs in time and ask first.`;
+/**
+ * (Stage 9.5d, D450; pi-pocket 0.33 WORKER, c86c76fc) A member's lines, after its team section's sentence: the lead's
+ * newest message wins, checks once (again only after a change), nothing it was not asked for. When to send is TEAM_BACK's
+ * (the tool's: "Send what was asked for, once"); this says only what goes before the final answer.
+ */
+export const WORKER_TEXT = "Do the task your lead gives you; its newest message wins. Run the checks it names (none named: the ones that cover your change) once, and again only after a change they cover. Add no review, audit, or test run of your own. Before your final answer, send the lead only a blocker or a changed expectation that affects its next decision.";
 
 export type TeamDeps = {
   /** agent.ts SessionMeta (the doc token). */
@@ -243,6 +267,8 @@ export type TeamDeps = {
   send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry: { kind: string; data: Record<string, unknown> }, how: { whenBusy: "steer" | "followUp"; waitMs?: number; notify?: Notify }) => Promise<string | undefined>;
   /** The switch: off, no section (the tool is uninstalled by agent.ts). */
   enabled: () => boolean;
+  /** (Stage 9.5d, D450) The team-lead switch (TEAM_LEAD_EXTENSION): on, the team_lead section and the worker lines. Absent: off. */
+  lead?: () => boolean;
   /** Tools a member never gets (the subagent tool), read when one starts. */
   removeTools?: () => any[];
   /** A team changed (a member started, a message sent): the server pushes the state of the lead's team. */
@@ -705,7 +731,21 @@ export function createTeams(deps: TeamDeps) {
       if (alive(m)) names.push(`${name} (session ${rec.sessionId})`);
     }
     if (!link) return names.length ? `Your agent team (the team tool; you are "${LEAD}"; a member's final answer to your message comes back by itself): ${names.join(", ")}. Their messages arrive as team messages.` : undefined;
-    return `You are "${link.name}" in the agent team led by session ${leadId} ("${LEAD}"). The other members: ${names.length ? names.join(", ") : "none"}. Send with the team tool; their messages arrive as team messages.`;
+    const worker = deps.lead?.() ? `\n${WORKER_TEXT}` : ""; // (Stage 9.5d, D450)
+    return `You are "${link.name}" in the agent team led by session ${leadId} ("${LEAD}"). The other members: ${names.length ? names.join(", ") : "none"}. Send with the team tool; their messages arrive as team messages.${worker}`;
+  };
+  /**
+   * (Stage 9.5d, D450) The team_lead section (order 71): LEAD_TEXT for a session that can lead — both switches on, no
+   * parent (not a member, a subagent or a workflow node), not PiP, not in plan mode (the team tool is blocked there), not
+   * read-only, in a project (a start needs one). Otherwise none: the bytes stay.
+   */
+  const leadSection = async (input: any): Promise<string | undefined> => {
+    if (!deps.enabled() || !deps.lead?.()) return undefined;
+    const read = input?.read;
+    if (!read?.snapshot) return undefined;
+    const meta: any = await read.snapshot(deps.meta, input.conversationId, BACKGROUND_CONTEXT).catch(() => undefined);
+    if (!alive(meta) || meta.parent || meta.workflow || meta.pip || meta.plan?.on === true || meta.toolset === "read-only" || !deps.projectOf(meta)) return undefined;
+    return LEAD_TEXT;
   };
   /**
    * The stall watch's news for lead `leadId` (Stage 5.0i, D265; src/features/stall-watch.ts): each member's mark stored in
@@ -742,5 +782,5 @@ export function createTeams(deps: TeamDeps) {
   };
   /** (Stage 5.0h) The team reporter, in an extension of its own: always installed (not selected), so answers keep coming while the switch is off. */
   const taskExtension = defineExtension({ name: "piayn-team-tasks", tasks: [TeamReporter as any] });
-  return { tool, toolExtension, toolExtensionWithSubagents, taskExtension, section, TeamReporter, tellStalled };
+  return { tool, toolExtension, toolExtensionWithSubagents, taskExtension, section, leadSection, TeamReporter, tellStalled };
 }
