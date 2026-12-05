@@ -72,6 +72,8 @@ type Live = {
   quiet?: QuietWatch;
   /** (Stage 4.9l) the stop was a person's. */
   by?: "person";
+  /** (Stage 9.5j) a stop the agent is told of all the same (a kind's own stop: Antigravity's mode check). */
+  tell?: true;
   win: { at: number; bytes: number };
   done: Promise<void>;
   /** (Stage 9.5i) its kind's observer, fed line by line (BgLines). */
@@ -318,7 +320,7 @@ export class BackgroundTasks {
     const status: BgStatus = live.reason ?? (code === null ? "killed" : "exited");
     // (Stage 4.9l, D256) a person's stop of a notify task is told too: the agent may wait for it; its own stop is not
     const byPerson = status === "stopped" && live.by === "person";
-    Object.assign(r, { status, ...(byPerson ? { by: "person" as const } : {}), code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.out.log.end, told: !(r.notify && (status === "exited" || status === "runaway" || status === "quiet" || byPerson)) });
+    Object.assign(r, { status, ...(byPerson ? { by: "person" as const } : {}), code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.out.log.end, told: !(r.notify && (status === "exited" || status === "runaway" || status === "quiet" || byPerson || (status === "stopped" && live.tell))) });
     this.prune(r.sid);
     this.save();
     this.deps.log(`session ${r.sid} background task ${r.id} ${status === "exited" ? `exited with code ${code}` : status} after ${r.endedAt! - r.startedAt} ms`);
@@ -390,7 +392,7 @@ export class BackgroundTasks {
     const agent = this.deps.agent();
     const sid = batch[0]!.sid;
     // (Stage 9.5i) a kind's own message and card data (bgEndParts); the agent's bash commands: bgMessage, bgEntryData
-    const parts = batch.map((r) => bgEndParts(r, this.logOf(r.id).read(0, TELL_CHARS * 4).text));
+    const parts = batch.map((r) => bgEndParts(r, this.logOf(r.id).read(0, bgKindOf(r)?.endBytes ?? TELL_CHARS * 4).text));
     const text = parts.map((p) => p.text).join("\n\n");
     // one task: the entry as before (Stage 3.9v); several: {tasks}
     const entry = { kind: BACKGROUND_ENTRY_KIND, data: parts.length === 1 ? parts[0]!.data : { tasks: parts.map((p) => p.data) } };
@@ -424,12 +426,12 @@ export class BackgroundTasks {
    * Stops `id` of the session: resolves once it has ended (at most 5 s). `by` (Stage 4.9l, D256): "person" from the
    * session's panel and Running now (a notify task's agent is told), "agent" from the tool (not told).
    */
-  async stop(sid: string, id: string, by: "agent" | "person" = "agent"): Promise<BgRecord | undefined> {
+  async stop(sid: string, id: string, by: "agent" | "person" = "agent", o: { tell?: boolean } = {}): Promise<BgRecord | undefined> {
     const r = this.find(sid, id);
     if (!r) return undefined;
     const l = this.live.get(id);
     if (l) {
-      if (!l.reason) { l.reason = "stopped"; if (by === "person") l.by = "person"; }
+      if (!l.reason) { l.reason = "stopped"; if (by === "person") l.by = "person"; if (o.tell) l.tell = true; }
       // (Stage 9.5i) a kind with interruptMs: SIGINT first, SIGKILL after it
       const soft = interruptOf(l.rec);
       l.proc.kill(soft);

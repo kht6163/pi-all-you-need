@@ -61,6 +61,7 @@ import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts
 import { registerAboutRoutes } from "./features/about.ts";
 import { registerAgentDefRoutes } from "./features/agent-defs.ts";
 import { registerAllDesignsRoutes } from "./features/all-designs.ts";
+import { antigravityService, registerAntigravityRoutes } from "./features/antigravity.ts";
 import { archifyFolders } from "./features/archify.ts";
 import { askToolOptions, registerAskRoutes } from "./features/ask.ts";
 import { backgroundService, registerBackgroundRoutes } from "./features/background.ts";
@@ -402,6 +403,8 @@ export async function serve(opts: ServeOptions) {
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' folders
   const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent });
+  // Antigravity (Stage 9.5j, D451, src/features/antigravity.ts): the owner's agy as background tasks of its own kind
+  const antigravity = antigravityService({ tasks: background.tasks, extensions, log, dataDir: paths.data, agent: () => agent });
   // When a linked session at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions;
   // the stall watch's time (Stage 5.6a, D291: the board and list show its marks)
   const stall = stallSettings(paths.data);
@@ -442,6 +445,7 @@ export async function serve(opts: ServeOptions) {
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
+    antigravity: antigravity.tool, // the antigravity tool (Stage 9.5j, D451)
     archifyDelivered: designArchifyDelivered({ store: designs, extensions, archifyFolder: (cid) => archify.folderOf(cid), log }), // a delivered Archify diagram kept as a design version (Stage 4.0d, D189)
     archifyJail: (id) => archify.jail(id), // the session's Archify folder and its finalize (Stage 3.9m, 6.3g; src/features/archify.ts)
     ask: askToolOptions(log), // the Ask card (Stage 4.1d, D192; Stage 6.1d, D339: its call parks on the answer)
@@ -1140,6 +1144,7 @@ export async function serve(opts: ServeOptions) {
   registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners, paths: { root: paths.root, data: paths.data, run: paths.run } }); // push a session's branch to GitHub (Stage 3.5e, D116)
   registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   registerBackgroundRoutes({ route, sessionRoute, json, log, tasks: background.tasks, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, notifySession: (sid, d, ev) => { for (const st of streams) if (st.sessionId !== undefined && String(Number(st.sessionId)) === sid) st.notify?.(d, ev); } }); // background tasks (Stage 3.9v, D180)
+  registerAntigravityRoutes({ route, sessionRoute, json, log, agent, svc: antigravity.svc, extensions, registerState: sessionState.register, refreshState }); // Antigravity runs, their approval and cards (Stage 9.5j, D451)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
   registerDesignRoutes({ sessionRoute, json, log, codedError, store: designs, checker: designCheck, extensions, registerState: sessionState.register, archifyFolder: (cid) => archify.folderOf(cid), archifyJail: (cid) => archify.jail(cid), viewTarget: async (conv) => { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); return { runner: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) }; } }); // design mode (Stage 4.0a, D189)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)

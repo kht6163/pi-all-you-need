@@ -121,6 +121,9 @@
     "ad.moreSessions": "{count, plural, one {# more session with designs is not shown} other {# more sessions with designs are not shown}}",
     "cmd.designs": "List every design in every session",
 
+    // ---- antigravity
+    "ext.antigravity.title": "Antigravity runs",
+    "ext.antigravity.desc": "The agent can hand a whole task to Google's Antigravity CLI (agy), signed in as you on this computer; it runs as a background task in the session's folder (Background tasks must be on too). You approve how it runs (its path and permission mode, among others) and, by default, allow each run on a card. What it is sent (the task, and the files it reads) goes to Google, which may review it. Anyone who can open piayn can approve and allow runs on your Antigravity account: if others can reach this server, keep it off. Off: no new run.",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "Appearance",

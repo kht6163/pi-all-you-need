@@ -143,6 +143,9 @@
     "ad.moreSessions": "디자인이 있는 세션 {count}개는 보이지 않습니다",
     "cmd.designs": "모든 세션의 디자인을 한 목록으로 봅니다",
 
+    // ---- antigravity
+    "ext.antigravity.title": "Antigravity 실행",
+    "ext.antigravity.desc": "에이전트가 이 컴퓨터에 내 계정으로 로그인된 Google Antigravity CLI(agy)에 작업 하나를 통째로 맡길 수 있습니다. 세션 폴더에서 백그라운드 작업으로 돕니다(백그라운드 작업도 켜져 있어야 함). 실행 방식(경로·권한 모드 등)은 내가 승인하고, 기본으로 실행마다 카드에서 허용합니다. 보내는 것(작업과 agy가 읽는 파일)은 Google로 가고 Google이 검토할 수 있습니다. piayn을 열 수 있는 사람은 누구나 내 Antigravity 계정으로 실행을 승인·허용할 수 있으니, 다른 사람이 이 서버에 닿을 수 있으면 끄세요. 끄면: 새 실행 없음.",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "화면",

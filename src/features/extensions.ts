@@ -34,6 +34,7 @@
  *   design 51 (src/features/design.ts, Stage 4.0a; default off).
  *   progress 52 (src/progress.ts, Stage 5.2e; default off).
  *   background 53 (src/background.ts, Stage 3.9v; on by default).
+ *   antigravity 54 (src/agy-tool.ts, Stage 9.5j, D451; default off; its tool only while background is on too).
  *   ask 57 (src/ask.ts, Stage 4.1d; on by default).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).

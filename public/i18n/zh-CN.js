@@ -122,6 +122,9 @@
     "ad.moreSessions": "还有 {count} 个有设计的会话未显示",
     "cmd.designs": "列出所有会话中的所有设计",
 
+    // ---- antigravity
+    "ext.antigravity.title": "Antigravity 运行",
+    "ext.antigravity.desc": "代理可以把整个任务交给在这台电脑上以你的身份登录的 Google Antigravity CLI（agy）；它在会话文件夹中作为后台任务运行（后台任务也须开启）。运行方式（路径、权限模式等）由你批准，默认每次运行都需在卡片上允许。发送的内容（任务及 agy 读取的文件）会发往 Google，Google 可能会审阅。任何能打开 piayn 的人都能用你的 Antigravity 账号批准并允许运行：如果其他人能访问此服务器，请关闭。关闭：不再开始新的运行。",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "外观",

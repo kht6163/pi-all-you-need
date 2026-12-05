@@ -1,0 +1,215 @@
+// Antigravity (Stage 9.5j, D451; src/agy-tool.ts, src/features/antigravity.ts; design .wt/notes/9.5/design-agy.md §1–3):
+// the switch (off by default: a default session's tools and sections stay as they were; on with background: the tool and
+// its section, their sizes), the settings and the approval of the run spec (its hash; a change leaves it "changed"),
+// the run card (the call parks; allow, decline, a message in the chat), a run through the fake agy (its argv, folder
+// and environment's names, its end message, output, list, resume in the same conversation, stop by SIGINT), the refusals
+// (no approval, a secret in the task, a folder outside, the approval changed), agy's permission mode other than the
+// approved one (the run stopped, the agent told), and a session deleted for good. Tests run tests/fixtures/fake-agy only (tests/helpers/agy.ts).
+// Run: bun run t tests/antigravity.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { AGY_DESCRIPTION, AGY_GUIDE, AGY_TOOL, createAntigravityTool } from "../src/agy-tool.ts";
+import { agySpecHash, AGY_DEFAULTS } from "../src/agy.ts";
+import { parksCall } from "../src/codemode.ts";
+import { agyModeOf } from "../src/features/antigravity.ts";
+import { registerSecret } from "../src/mask.ts";
+import { agyEnv, fakeAgyCalls, fakeAgyDir } from "./helpers/agy.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, newSession, stateOf, stubTools, waitReply, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
+import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-agy-");
+const SECRET = "agy-secret-value-0123456789abcdef";
+registerSecret(SECRET, "test");
+const CODE_OFF = ["--code-mode", "off"];
+
+describe("the tool and the mode check", () => {
+  test("the tool parks (a script cannot call it), its description is fixed; agy's modes as the settings name them", () => {
+    const t: any = createAntigravityTool({ meta: async () => undefined, prepare: async () => "x", launch: async () => "x", act: async () => "x" });
+    expect([t.name, parksCall(t), t.callers, t.description]).toEqual([AGY_TOOL, true, ["model"], AGY_DESCRIPTION]);
+    expect(AGY_DESCRIPTION).not.toMatch(/[\n]/);
+    expect(["plan", "PLAN", "accept_edits", "accept-edits", "auto", "skip_permissions", "dangerously-skip-permissions", "weird"].map(agyModeOf)).toEqual(["plan", "plan", "accept-edits", "accept-edits", "auto", "skip-permissions", "skip-permissions", undefined]);
+  });
+});
+
+describe("Antigravity over HTTP (the fake agy)", () => {
+  const home = join(tmp, "home");
+  const P = join(tmp, "proj");
+  mkdirSync(join(P, "sub"), { recursive: true });
+  writeFileSync(join(P, "notes.txt"), "hello\n");
+  const ENV = { ...agyEnv(), PIAYN_STUB_SECRET: SECRET, PIAYN_BG_GATHER_MS: "200" };
+  let s: Srv, c: Client, sid = "", pid = "";
+  const hostHome = hostHomeOf(home);
+  const start = async () => { s = await startServer({ home, env: ENV, args: CODE_OFF }); c = client(s.base); };
+  beforeAll(async () => {
+    await start();
+    fakeAgyDir(hostHome);
+    const p = await c.post("/api/projects", { path: P });
+    pid = p.j.project?.id ?? p.j.id;
+    sid = await newSession(c, { projectId: pid });
+  }, 40_000);
+  afterAll(async () => { await s?.stop(); });
+
+  const until = <T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 20_000) => poll(what, probe, { ok, ms });
+  const state = (id = sid) => stateOf(c, id);
+  const idle = (id = sid) => until("the session idle", () => state(id), (st: any) => !st.busy);
+  const tools = async (id = sid) => { await c.post(`/api/sessions/${id}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, id, "tools=")).text).names; };
+  const section = async (id = sid) => { await c.post(`/api/sessions/${id}/messages`, { text: "STUB_SECTION:antigravity" }); return (await waitReply(c, id, "antigravity=")).text.slice("antigravity=".length); };
+  const toolItems = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
+  /** Sends one antigravity call; resolves once it has a result (or, `parks`, once its card waits). */
+  async function call(args: Record<string, unknown>, o: { id?: string; parks?: boolean; secret?: boolean } = {}): Promise<any> {
+    const id = o.id ?? sid;
+    await idle(id);
+    const before = toolItems(await state(id)).length;
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: `${o.secret ? "STUB_SECRET_TOOL" : "STUB_TOOL"}:antigravity ${JSON.stringify(args)}` })).status).toBe(202);
+    if (o.parks) return until("the card", () => state(id), (st: any) => st.agyAsks?.length);
+    const st = await until("the call's result", () => state(id), (st: any) => { const t = toolItems(st); return t.length > before && t.at(-1).status !== "pending" && t.at(-1).status !== "running" && !st.busy; });
+    return String(toolItems(st).at(-1).output ?? "");
+  }
+  const setOn = async (id: string, on: boolean) => expect((await c.post("/api/extensions", { id, on })).status).toBe(200);
+  const approve = async () => { const v = (await c.get("/api/antigravity")).j; expect((await c.post("/api/antigravity/approve", { hash: v.hash })).j.approval).toBe("approved"); };
+  const runId = (text: string) => /\brun (bg[a-z0-9]+)\b/.exec(text)?.[1] ?? "";
+  const endMessage = (rid: string) => until("the run's end message", () => state(), (st: any) => (st.items ?? []).find((i: any) => i.type === "background" && i.task === rid && /^\[background\] Antigravity run /.test(String(i.text))) && !st.busy);
+  const sideOf = (rid: string) => JSON.parse(readFileSync(join(home, "data", "antigravity", sid, `${rid}.json`), "utf8"));
+
+  test("off by default: no tool, no section; on with background: both; background off: no tool", async () => {
+    expect((await c.get("/api/antigravity")).j).toMatchObject({ enabled: false, approval: "none", settings: AGY_DEFAULTS, hash: agySpecHash(AGY_DEFAULTS) });
+    expect(await tools()).not.toContain(AGY_TOOL);
+    expect(await section()).toBe("(none)");
+    await setOn("antigravity", true);
+    expect(await tools()).toContain(AGY_TOOL);
+    expect(await section()).toBe(AGY_GUIDE);
+    await setOn("background", false);
+    expect(await tools()).not.toContain(AGY_TOOL);
+    expect(await section()).toBe("(none)");
+    await setOn("background", true);
+  }, 60_000);
+
+  test("the model's bytes: the tool and the section while on (off: none)", async () => {
+    const id = await newSession(c, { projectId: pid });
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
+    const sizes = JSON.parse((await waitReply(c, id, "sizes=")).text.slice("sizes=".length));
+    console.log(`antigravity on: tool ${sizes.tools[AGY_TOOL]} characters, section ${sizes.sections.antigravity}`);
+    expect(sizes.tools[AGY_TOOL]).toBeGreaterThan(1000);
+    expect(sizes.sections.antigravity).toBeGreaterThan(500);
+  }, 30_000);
+
+  test("no approval: refused; the settings; a wrong hash: 409; the spec; approved; a change leaves it changed", async () => {
+    expect(await call({ action: "start", task: "Look at the notes." })).toContain("has not approved");
+    expect(fakeAgyCalls(hostHome)).toEqual([]);
+    const bad = await c.post("/api/antigravity/settings", { mode: "yolo" });
+    expect([bad.status, bad.j.code, bad.j.params]).toEqual([400, "bad_agy_setting", { setting: "mode" }]);
+    expect((await c.post("/api/antigravity/approve", { hash: "0".repeat(64) })).j.code).toBe("agy_spec_changed");
+    const spec = (await c.get("/api/antigravity/spec")).j;
+    expect(spec).toMatchObject({ mode: "plan", sandbox: true, approveEachRun: true, autoResume: true, cwd: expect.stringContaining("session's folder") });
+    expect(spec.argv.slice(-2)).toEqual(["-p", "<task>"]);
+    expect(spec.argv).toContain("--sandbox");
+    await approve();
+    await waitLog(s, "antigravity: run spec approved");
+    expect((await c.post("/api/antigravity/settings", { mode: "accept-edits" })).j.approval).toBe("changed");
+    expect(await call({ action: "start", task: "Look at the notes." })).toContain("changed since the owner approved");
+    // (model, effort, time limit are not in the hash)
+    expect((await c.post("/api/antigravity/settings", { mode: "plan" })).j.approval).toBe("approved");
+    expect((await c.post("/api/antigravity/settings", { model: "gemini-4-flash" })).j.approval).toBe("approved");
+  }, 60_000);
+
+  test("refused before any card: a secret in the task, a folder outside the session's", async () => {
+    // (a value piayn knows never reaches the tool: the harness blocks the call; agyTextRefusal checks it again)
+    expect(await call({ action: "start", task: "Use the key @STUB_SECRET@ to deploy." }, { secret: true })).toContain("secret value");
+    expect(await call({ action: "start", task: "Deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789." })).toContain("a GitHub token");
+    expect(await call({ action: "start", task: "Look.", folder: "/etc" })).toContain("folder is a folder inside");
+    expect((await state()).agyAsks).toBeUndefined();
+    expect(fakeAgyCalls(hostHome)).toEqual([]);
+  }, 40_000);
+
+  let first = "", conversation = "";
+  test("a run's card waits (asking); allowed: agy runs with the approved argv in the folder; its end message; output; list", async () => {
+    const st = await call({ action: "start", task: "Look at the notes and report.", folder: "sub" }, { parks: true });
+    const card = st.agyAsks[0];
+    expect(card).toMatchObject({ action: "start", task: "Look at the notes and report.", folder: "sub", mode: "plan", sandbox: true, model: "gemini-4-flash" });
+    await until("the row asks", async () => (await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === sid)?.asking, (a) => a === true);
+    expect(fakeAgyCalls(hostHome)).toEqual([]);
+    expect((await c.post(`/api/sessions/${sid}/antigravity/allow`, { card: "1:nope", allow: true })).j.code).toBe("agy_card_gone");
+    expect((await c.post(`/api/sessions/${sid}/antigravity/allow`, { card: card.id, allow: true })).j).toEqual({ ok: true });
+    await waitLog(s, "antigravity run allowed on its card (peer ");
+    const done = await until("the call's result", () => state(), (x: any) => !x.busy && toolItems(x).at(-1)?.status === "done" && !x.agyAsks);
+    await until("the row asks no more", async () => (await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === sid)?.asking, (a) => a === undefined);
+    const out = String(toolItems(done).at(-1).output);
+    expect(out).toContain("Started Antigravity run ");
+    first = runId(out);
+    const end = await endMessage(first);
+    const msg = end.items.find((i: any) => i.type === "background" && i.task === first);
+    expect(msg.text).toContain(`[background] Antigravity run ${first} exited with code 0 after `);
+    expect(msg.text).toContain("Tokens: 1,200 in, 300 out, 40 thinking, 5,000 read from cache");
+    expect(msg.text).toContain("<antigravity-response>\nDone: Look at the notes and report.\n</antigravity-response>");
+    const calls = fakeAgyCalls(hostHome);
+    expect(calls.length).toBe(1);
+    expect(calls[0]!.argv).toEqual(["--output-format", "stream-json", "--disable-slash-commands", "--mode", "plan", "--sandbox", "--model", "gemini-4-flash", "--print-timeout", "30m", "-p", "Look at the notes and report."]);
+    expect(calls[0]!.cwd).toBe(join(P, "sub"));
+    expect(calls[0]!.env).toContain("PIAYN_AGY_INBOX");
+    expect(calls[0]!.env.filter((n: string) => /KEY|TOKEN|SECRET|^PIAYN_(?!AGY_INBOX)/.test(n))).toEqual([]);
+    const side = sideOf(first);
+    conversation = side.conversation;
+    expect(side).toMatchObject({ id: first, mode: "plan", permissionMode: "plan", ended: true, folder: "sub" });
+    expect(conversation).toMatch(/^[0-9a-f-]{36}$/);
+    const o = await call({ action: "output", id: first });
+    expect(o).toContain(`${first}: exited with code 0`);
+    expect(o).toContain("status “SUCCESS” · model “gemini-4-flash”");
+    expect(await call({ action: "output", id: first })).toContain("Nothing new since the last read.");
+    expect(await call({ action: "list" })).toContain(`${first}: exited with code 0`);
+    expect(await call({ action: "output", id: "bgnope" })).toContain("There is no Antigravity run bgnope");
+    expect(await call({ action: "steer", id: first, message: "Faster." })).toContain("worker agent");
+  }, 60_000);
+
+  test("declined on its card; a message in the chat instead", async () => {
+    let st = await call({ action: "start", task: "Another look." }, { parks: true });
+    expect((await c.post(`/api/sessions/${sid}/antigravity/allow`, { card: st.agyAsks[0].id, allow: false })).j).toEqual({ ok: true });
+    st = await until("declined", () => state(), (x: any) => !x.busy && toolItems(x).at(-1)?.status === "done" && !x.agyAsks);
+    expect(String(toolItems(st).at(-1).output)).toContain("did not allow this Antigravity run");
+    await call({ action: "start", task: "Yet another look." }, { parks: true });
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "never mind" })).status).toBe(202);
+    st = await until("left for the chat", () => state(), (x: any) => !x.busy && toolItems(x).some((t: any) => String(t.output).includes("wrote a message in the chat")));
+    expect(fakeAgyCalls(hostHome).length).toBe(1);
+  }, 60_000);
+
+  test("resume: the same conversation (--conversation); stop: SIGINT, then it ends interrupted", async () => {
+    expect((await c.post("/api/antigravity/settings", { approveEachRun: false })).j.approval).toBe("changed");
+    await approve();
+    const out = await call({ action: "resume", id: first, task: "Now write the summary. [fake:slow]" });
+    const rid = runId(out);
+    expect(out).toContain(`going on with run ${first}'s conversation`);
+    await until("agy started", () => fakeAgyCalls(hostHome).length, (n) => n === 2);
+    expect(fakeAgyCalls(hostHome)[1]!.argv).toEqual(expect.arrayContaining(["--conversation", conversation]));
+    expect(await call({ action: "resume", id: conversation, task: "Again." })).toContain("is still going");
+    const stopped = await call({ action: "stop", id: rid });
+    expect(stopped).toContain(`Stopped Antigravity run ${rid}`);
+    const o = await call({ action: "output", id: rid, raw: true });
+    expect(o).toContain("\"finished_reason\":\"interrupted\"");
+    expect(sideOf(first).resumedAs).toBe(rid);
+  }, 60_000);
+
+  test("agy runs in another permission mode than the approved one: stopped at once, the agent told", async () => {
+    const out = await call({ action: "start", task: "Look. [fake:mode auto] [fake:slow]" });
+    const rid = runId(out);
+    const end = await endMessage(rid);
+    const msg = end.items.find((i: any) => i.type === "background" && i.task === rid);
+    expect(msg.text).toContain(`[background] Antigravity run ${rid} was stopped after `);
+    expect(msg.text).toContain("piayn stopped it: Antigravity said it runs in permission mode “auto”, not the plan mode the owner approved");
+    expect(sideOf(rid).stopped).toEqual({ mode: "auto" });
+    await waitLog(s, `antigravity run ${rid} stopped: agy runs in mode auto`);
+  }, 60_000);
+
+  test("a session deleted for good: its runs' sidecars go", async () => {
+    const id = await newSession(c, { projectId: pid });
+    await call({ action: "start", task: "Quick look." }, { id });
+    const dir = join(home, "data", "antigravity", id);
+    expect(readdirSync(dir).some((f) => f.endsWith(".json"))).toBe(true);
+    expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    expect(existsSync(dir)).toBe(true); // (in the trash: kept)
+    expect((await c.post(`/api/trash/${id}/purge`, {})).status).toBe(200);
+    await until("its folder gone", () => existsSync(dir), (e) => !e);
+  }, 60_000);
+});

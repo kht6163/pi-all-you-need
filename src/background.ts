@@ -124,6 +124,8 @@ export type BgObserver = { line(line: string): void; end?(): void };
  */
 export type BgKind = {
   end?(r: BgRecord, output: string, now: number): { text: string; data?: Record<string, unknown> };
+  /** (Stage 9.5j) How much of the log's end `end` gets (bytes, from a line; default TELL_CHARS * 4). */
+  endBytes?: number;
   observe?(r: BgRecord): BgObserver | undefined;
   interruptMs?: number;
 };

@@ -1,0 +1,501 @@
+/**
+ * Antigravity on the server side (Stage 9.5j, D451; design .wt/notes/9.5/design-agy.md §1.3–1.4, §2, §3; src/agy.ts
+ * builds what is run, src/agy-tool.ts is the tool). A user-approved exception (D451, like D133's MCP) to "no new host
+ * execution": the server runs the owner's agy with a fixed argv (src/agy.ts agyRunArgv: no shell reads a value) through
+ * the background tasks (src/features/background.ts startArgv: the session's folder or one inside it, the project's
+ * environment plus agyRunEnv's names, setpriv pdeathsig, its own process group), only when
+ *  - the switches "antigravity" (off by default) and "background" are on;
+ *  - the owner approved the run spec on Settings (POST /api/antigravity/approve {hash}: agySpecHash of the settings that
+ *    decide what agy may do — path, mode, sandbox, approveEachRun, agent, useWorker, autoResume — and the argv's shape
+ *    and the env's names); a change of one of them, also by hand in the file, leaves the approval "changed": no run;
+ *  - while the setting approveEachRun is on (the default), the owner allowed the call's card (POST
+ *    /api/sessions/:id/antigravity/allow {card, allow}): the call parks on AgyAllow (src/agy-tool.ts) as an Ask card does.
+ * The approval and every card's answer log the peer's address (auth off: anyone who reaches the UI could answer; the
+ * switch's description warns, user decision 2026-12-05).
+ *
+ * A run is a background task of kind "antigravity" (registerBgKind): its masked output, line by line, feeds AgyStream;
+ * agy's init line gives the conversation id (kept at once in the run's sidecar, $PIAYN_HOME/data/antigravity/<sid>/
+ * <bg id>.json, 600, so a log that drops its start still resumes) and the permission mode agy says it runs in: a known
+ * mode other than the approved one (a project's or the owner's agy settings over the CLI's flag) stops the run at once
+ * (SIGINT, then SIGKILL) and the agent is told why (agy_mode_mismatch). Its end message is agyEndText (the report's start
+ * fenced, the tokens, a long conversation's advice). The task is kept beside the sidecar (<sha>.md, 600; agy never
+ * reads it). The session's folder of these goes when the session is deleted for good (onSessionDeleted final, D449).
+ *
+ * Routes:
+ *  - GET /api/antigravity -> {enabled, background, settings, hash, approval: "none" | "approved" | "changed", approvedAt?}
+ *  - GET /api/antigravity/spec -> what the owner approves: {hash, path, binary?, argv (the task as <task>), env (names),
+ *    cwd, mode, sandbox, approveEachRun, agent, useWorker, autoResume}
+ *  - POST /api/antigravity/settings {<setting>: value, ...} -> the view (400 bad_agy_setting {setting})
+ *  - POST /api/antigravity/approve {hash} -> the view (409 agy_spec_changed: not the spec's hash now); {hash: null}: withdrawn
+ *  - POST /api/sessions/:id/antigravity/allow {card, allow} -> {ok} (409 agy_card_gone)
+ *  - state (order 74, hub): {agyAsks: [card]} while the session's run cards wait (masked: display).
+ */
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import { context, onPersonMessage, onSessionDeleted, type Agent } from "../agent.ts";
+import { AGY_CONVERSATION, AGY_DEFAULTS, AGY_RUN_ENV_NAMES, AgySettingError, AgyStream, agyBinary, agyEndData, agyEndText, agyFenced, agyReport, agyRunArgv, agyRunEnv, agySettings, agySpecHash, agyTextRefusal, type AgySettings } from "../agy.ts";
+import { AGY_EXTENSION, AgyAllow, agyCardId, agySlots, type AgyAllowValue, type AgyArgs, type AgyPrepared, type AgyToolDeps } from "../agy-tool.ts";
+import { askingOf } from "../ask.ts";
+import { BACKGROUND_EXTENSION, BG_KEY, BgRefused, bgDuration, bgLive, bgOutcome, READ_CHARS, registerBgKind, type BgRecord } from "../background.ts";
+import { ONE_LINE, QUOTED, quote } from "../fence.ts";
+import { writeFileAtomic } from "../home.ts";
+import { errLine, maskAll, maskClip } from "../mask.ts";
+import type { BackgroundTasks } from "./background.ts";
+import type { ExtensionSettings } from "./extensions.ts";
+import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+
+export const AGY_KIND = "antigravity";
+/** A stop (the agent's, a person's, the server's) asks agy to end (SIGINT) and kills it after this long. */
+export const AGY_INTERRUPT_MS = 3000;
+/** The end message reads this much of the log's end (agy's result line is the last one and can be long). */
+export const AGY_END_BYTES = 1024 * 1024;
+const TASK_ID = /^bg[a-z0-9]{1,20}$/;
+const SID = /^\d{1,15}$/;
+
+/** A run's sidecar: what it ran with and what agy said (data/antigravity/<sid>/<id>.json). */
+export type AgySide = {
+  v: 1; id: string; sid: string; key: string; taskFile: string; folder: string; mode: string; model: string; effort: string;
+  agent: string; specHash: string; createdAt: number; taskChars: number;
+  conversation?: string; agyModel?: string; permissionMode?: string;
+  resumedFrom?: string; resumedAs?: string;
+  /** Its end message was made (an end of its own, not a restart's). */
+  ended?: true;
+  tokens?: number;
+  /** piayn stopped it: agy said it runs in this mode. */
+  stopped?: { mode: string };
+};
+
+/** agy's permission mode as one of the settings' (its "_" spelling too); undefined: one piayn does not know. */
+export function agyModeOf(reported: string): string | undefined {
+  const m = reported.trim().toLowerCase().replace(/_/g, "-");
+  if (m === "plan" || m === "accept-edits" || m === "auto" || m === "skip-permissions") return m;
+  if (m === "dangerously-skip-permissions" || m === "bypass-permissions") return "skip-permissions";
+  return undefined;
+}
+
+type AgyFile = { settings: AgySettings; approved?: { hash: string; at: number } };
+export type AgyApproval = "none" | "approved" | "changed";
+
+export type AntigravityDeps = {
+  tasks: BackgroundTasks; extensions: Pick<ExtensionSettings, "isEnabled">; log: Log; dataDir: string; agent: () => Agent;
+  /** The server's environment (agy's binary, the variables a run gets). */
+  env?: Record<string, string | undefined>;
+};
+
+let current: AntigravityService | undefined;
+// the kind (once per process; the service that is open answers it)
+registerBgKind(AGY_KIND, {
+  end: (r, output, now) => current?.end(r, output, now) ?? { text: "" },
+  observe: (r) => current?.observe(r),
+  interruptMs: AGY_INTERRUPT_MS,
+  endBytes: AGY_END_BYTES,
+});
+
+export class AntigravityService {
+  readonly dir: string;
+  private readonly file: string;
+  private data: AgyFile;
+  private sides = new Map<string, AgySide>();
+  /** Runs being started: the sidecar a run's observer makes before startArgv answers (by the task's key). */
+  private pending = new Map<string, Omit<AgySide, "id">>();
+  private readonly env: Record<string, string | undefined>;
+
+  constructor(private deps: AntigravityDeps) {
+    this.dir = join(deps.dataDir, "antigravity");
+    this.file = join(this.dir, "settings.json");
+    this.env = deps.env ?? process.env;
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    let raw: any;
+    try { raw = JSON.parse(readFileSync(this.file, "utf8")); } catch { raw = undefined; }
+    let settings = AGY_DEFAULTS;
+    if (raw?.settings !== undefined) {
+      try { settings = agySettings(raw.settings); } catch (e) { deps.log(`antigravity: settings not read (${errLine(e)}): the defaults`); }
+    }
+    const a = raw?.approved;
+    this.data = { settings, ...(a && typeof a.hash === "string" && /^[0-9a-f]{64}$/.test(a.hash) && Number.isFinite(a.at) ? { approved: { hash: a.hash, at: a.at } } : {}) };
+    current = this;
+  }
+
+  // ---- settings and approval ----
+  get settings(): AgySettings { return this.data.settings; }
+  hash(): string { return agySpecHash(this.data.settings); }
+  approval(): AgyApproval { return !this.data.approved ? "none" : this.data.approved.hash === this.hash() ? "approved" : "changed"; }
+  enabled(): boolean { return this.deps.extensions.isEnabled(AGY_EXTENSION) && this.deps.extensions.isEnabled(BACKGROUND_EXTENSION); }
+  private saveFile(): void { writeFileAtomic(this.file, JSON.stringify(this.data)); }
+  /** Changes the settings (what `raw` does not give stays); throws AgySettingError. */
+  setSettings(raw: unknown): void {
+    this.data = { ...this.data, settings: agySettings(raw, this.data.settings) };
+    this.saveFile();
+  }
+  /** Approves the spec whose hash the owner saw (false: it is not the spec's now); null withdraws the approval. */
+  approve(hash: string | null): boolean {
+    if (hash === null) { const { approved: _, ...rest } = this.data; this.data = rest; this.saveFile(); return true; }
+    if (hash !== this.hash()) return false;
+    this.data = { ...this.data, approved: { hash, at: Date.now() } };
+    this.saveFile();
+    return true;
+  }
+  binary(): string | undefined { return agyBinary(this.data.settings.path, this.env); }
+  view() {
+    const a = this.approval();
+    return { enabled: this.deps.extensions.isEnabled(AGY_EXTENSION), background: this.deps.extensions.isEnabled(BACKGROUND_EXTENSION), settings: this.data.settings, hash: this.hash(), approval: a, ...(this.data.approved ? { approvedAt: this.data.approved.at } : {}) };
+  }
+  /** What the owner approves (the confirm window): the spec, its hash, the argv with the task's place shown. */
+  spec() {
+    const s = this.data.settings, bin = this.binary();
+    let argv: string[] = [];
+    try {
+      argv = agyRunArgv({ agy: bin ?? "/", mode: s.mode, sandbox: s.sandbox, model: s.model || undefined, effort: s.effort, agent: s.agent || undefined, timeLimitMinutes: s.timeLimitMinutes, task: "<task>" });
+      if (!bin) argv[4] = s.path || "<not found>";
+    } catch {}
+    return {
+      hash: this.hash(), path: s.path, ...(bin ? { binary: bin } : {}), argv, env: [...AGY_RUN_ENV_NAMES],
+      cwd: "the session's folder, or a folder inside it", mode: s.mode, sandbox: s.sandbox, approveEachRun: s.approveEachRun,
+      agent: s.agent, useWorker: s.useWorker, autoResume: s.autoResume,
+    };
+  }
+
+  // ---- sidecars ----
+  private sideDir(sid: string): string { return join(this.dir, sid); }
+  private sidePath(sid: string, id: string): string { return join(this.sideDir(sid), `${id}.json`); }
+  side(sid: string, id: string): AgySide | undefined {
+    if (!SID.test(sid) || !TASK_ID.test(id)) return undefined;
+    const had = this.sides.get(id);
+    if (had) return had;
+    try {
+      const s = JSON.parse(readFileSync(this.sidePath(sid, id), "utf8"));
+      if (s?.v !== 1 || s.id !== id || s.sid !== sid) return undefined;
+      this.sides.set(id, s);
+      return s;
+    } catch { return undefined; }
+  }
+  saveSide(s: AgySide): void {
+    this.sides.set(s.id, s);
+    try {
+      mkdirSync(this.sideDir(s.sid), { recursive: true, mode: 0o700 });
+      writeFileAtomic(this.sidePath(s.sid, s.id), JSON.stringify(s));
+    } catch (e) { this.deps.log(`antigravity: run ${s.id}'s sidecar not saved: ${errLine(e)}`); }
+  }
+  /** The session's runs (their sidecars), the oldest first. */
+  sidesOf(sid: string): AgySide[] {
+    if (!SID.test(sid)) return [];
+    let names: string[] = [];
+    try { names = readdirSync(this.sideDir(sid)); } catch { return []; }
+    return names.map((n) => /^(bg[a-z0-9]{1,20})\.json$/.exec(n)?.[1]).filter((id): id is string => !!id).map((id) => this.side(sid, id)).filter((s): s is AgySide => !!s).sort((a, b) => a.createdAt - b.createdAt);
+  }
+  /** A run's sidecar: kept, on disk, or made from its start's (pending). */
+  private sideFor(r: BgRecord): AgySide | undefined {
+    const had = this.side(r.sid, r.id);
+    if (had) return had;
+    const p = r.key ? this.pending.get(r.key) : undefined;
+    if (!p) return undefined;
+    const s: AgySide = { ...p, id: r.id };
+    this.saveSide(s);
+    return s;
+  }
+
+  // ---- the kind: observer and end ----
+  observe(r: BgRecord) {
+    const side = this.sideFor(r);
+    if (!side) return undefined;
+    const stream = new AgyStream();
+    let checked = false;
+    return {
+      line: (l: string) => {
+        stream.line(l);
+        const st = stream.state;
+        if (st.conversationId && side.conversation !== st.conversationId) {
+          side.conversation = st.conversationId;
+          if (st.model) side.agyModel = maskClip(st.model, 120, ONE_LINE);
+          this.saveSide(side);
+        }
+        if (checked || st.permissionMode === undefined) return;
+        checked = true;
+        side.permissionMode = maskClip(st.permissionMode, 60, ONE_LINE);
+        const mode = agyModeOf(st.permissionMode);
+        if (mode && mode !== side.mode) {
+          side.stopped = { mode: side.permissionMode };
+          this.deps.log(`session ${r.sid} antigravity run ${r.id} stopped: agy runs in mode ${side.permissionMode}, the approved mode is ${side.mode} (agy_mode_mismatch)`);
+          void this.deps.tasks.stop(r.sid, r.id, "agent", { tell: true });
+        } else if (!mode) this.deps.log(`session ${r.sid} antigravity run ${r.id}: agy says permission mode ${side.permissionMode}, which piayn does not know`);
+        this.saveSide(side);
+      },
+    };
+  }
+  end(r: BgRecord, output: string, now: number): { text: string; data?: Record<string, unknown> } {
+    const side = this.sideFor(r);
+    const data = agyEndData(output);
+    if (side) {
+      side.ended = true;
+      const t = (data.tokens as any) ?? undefined;
+      if (t) side.tokens = t.total || t.input + t.output + t.thinking;
+      if (!side.conversation && typeof data.conversation === "string") side.conversation = data.conversation;
+      this.saveSide(side);
+    }
+    const extra: string[] = [];
+    if (side?.stopped) extra.push(`piayn stopped it: Antigravity said it runs in permission mode ${quote(maskClip(side.stopped.mode, 40, QUOTED))}, not the ${side.mode} mode the owner approved (an Antigravity settings file of the project or the owner sets it). Nothing more ran; tell the owner (agy_mode_mismatch).`);
+    const conv = side?.conversation;
+    const chain = conv ? this.sidesOf(r.sid).filter((s) => s.conversation === conv).reduce((c, s) => ({ runs: c.runs + 1, tokens: c.tokens + (s.tokens ?? 0) }), { runs: 0, tokens: 0 }) : undefined;
+    return { text: agyEndText(r, output, { now, ...(chain ? { chain } : {}), extra }), data: { ...data, ...(side ? { mode: side.mode } : {}), ...(side?.stopped ? { stopped: "mode" } : {}) } };
+  }
+
+  // ---- the tool's side ----
+  /** A start's or resume's checks (in this order: switches, approval, agy found, the task, the folder, the conversation). */
+  async prepare(cid: string, args: AgyArgs): Promise<AgyPrepared | string> {
+    const sid = String(Number(cid));
+    if (!this.enabled()) return "Antigravity is off (Settings > Extensions: Antigravity, and Background tasks).";
+    const a = this.approval();
+    if (a === "none") return "The owner has not approved how piayn runs Antigravity yet (Settings > Extensions > Antigravity). Do not try again until they have.";
+    if (a === "changed") return "Antigravity's settings changed since the owner approved them: the owner approves them again (Settings > Extensions > Antigravity) before a run.";
+    if (!this.binary()) return "The Antigravity CLI was not found on this computer (Settings > Extensions > Antigravity: its path).";
+    const why = agyTextRefusal(args.task, "task");
+    if (why) return why;
+    const task = String(args.task);
+    if (args.action === "start") {
+      const f = args.folder;
+      if (f !== undefined && (typeof f !== "string" || f.includes("\0") || isAbsolute(f) || f.length > 4096)) return "folder is a folder inside the session's folder, relative to it.";
+      return { askFirst: this.settings.approveEachRun, action: "start", task, folder: typeof f === "string" && f.trim() ? f.trim() : "", hash: this.hash() };
+    }
+    const id = typeof args.id === "string" ? args.id.trim() : "";
+    let from: AgySide | undefined;
+    if (TASK_ID.test(id)) {
+      from = this.side(sid, id);
+      if (!from) return `There is no Antigravity run ${id} in this session.`;
+      if (!from.conversation) return `Run ${id} has no conversation to resume (it ended before Antigravity started one): start a new run.`;
+    } else if (AGY_CONVERSATION.test(id)) {
+      from = this.sidesOf(sid).filter((s) => s.conversation === id.toLowerCase()).at(-1);
+      if (!from) return `No Antigravity run of this session had conversation ${id}: only this session's conversations can be resumed.`;
+    } else return "resume needs id: a run's id (from start or list) or its conversation's.";
+    const conv = from.conversation!;
+    const busy = this.sidesOf(sid).find((s) => s.conversation === conv && (() => { const r = this.deps.tasks.find(sid, s.id); return r && bgLive(r.status); })());
+    if (busy) return `Run ${busy.id} of that conversation is still going: wait for its message, or stop it first.`;
+    return { askFirst: this.settings.approveEachRun, action: "resume", task, folder: from.folder, conversation: conv, resumedFrom: from.id, hash: this.hash() };
+  }
+  /** Starts a prepared run (the call's `key`: a call run again finds its run). The tool's text. */
+  async launch(cid: string, key: string, p: AgyPrepared): Promise<string> {
+    const sid = String(Number(cid));
+    if (!this.enabled()) return "Antigravity is off (Settings > Extensions).";
+    if (this.approval() !== "approved" || p.hash !== this.hash()) return "Antigravity's settings changed while the run waited: the owner approves them again before a run.";
+    const bgKey = BG_KEY.test(`agy:${key}`) ? `agy:${key}` : `agy:${createHash("sha256").update(key).digest("hex").slice(0, 40)}`;
+    const had = this.deps.tasks.findKey(sid, bgKey);
+    if (had) return this.startedText(had, this.side(sid, had.id));
+    const bin = this.binary();
+    if (!bin) return "The Antigravity CLI was not found on this computer (Settings > Extensions > Antigravity: its path).";
+    const s = this.settings, task = String(p.task), conversation = typeof p.conversation === "string" ? p.conversation : undefined;
+    const taskFile = `${createHash("sha256").update(bgKey).digest("hex").slice(0, 24)}.md`;
+    const base: Omit<AgySide, "id"> = {
+      v: 1, sid, key: bgKey, taskFile, folder: String(p.folder ?? ""), mode: s.mode, model: s.model, effort: s.effort, agent: s.agent,
+      specHash: this.hash(), createdAt: Date.now(), taskChars: task.length,
+      ...(conversation ? { conversation } : {}), ...(typeof p.resumedFrom === "string" ? { resumedFrom: p.resumedFrom } : {}),
+    };
+    let argv: string[], env: Record<string, string>;
+    try {
+      argv = agyRunArgv({ agy: bin, mode: s.mode, sandbox: s.sandbox, model: s.model || undefined, effort: s.effort, agent: s.agent || undefined, timeLimitMinutes: s.timeLimitMinutes, conversation, task });
+      env = agyRunEnv({ inbox: join(this.dir, "inbox"), autoCompact: s.autoCompact }, this.env);
+    } catch (e) { return `Antigravity cannot run with these settings: ${errLine(e)}`; }
+    try {
+      mkdirSync(this.sideDir(sid), { recursive: true, mode: 0o700 });
+      writeFileAtomic(join(this.sideDir(sid), taskFile), task);
+    } catch (e) { this.deps.log(`antigravity: a task not kept: ${errLine(e)}`); }
+    this.pending.set(bgKey, base);
+    let r: BgRecord;
+    try {
+      r = await this.deps.tasks.startArgv(cid, { kind: AGY_KIND, key: bgKey, argv, command: `agy (Antigravity run, task ${task.length} characters)`, env, ...(base.folder ? { folder: base.folder } : {}), notify: true, ...(s.timeLimitMinutes > 0 ? { quietMinutes: Math.max(s.timeLimitMinutes, 5) } : {}) });
+    } catch (e) {
+      if (e instanceof BgRefused) return e.message;
+      throw e;
+    } finally { this.pending.delete(bgKey); }
+    if (r.status === "failed") return `Antigravity could not start: ${bgOutcome(r)}.`;
+    const side = this.side(sid, r.id) ?? (() => { const n: AgySide = { ...base, id: r.id }; this.saveSide(n); return n; })();
+    if (side.resumedFrom) {
+      const prev = this.side(sid, side.resumedFrom);
+      if (prev) { prev.resumedAs = r.id; this.saveSide(prev); }
+    }
+    this.deps.log(`session ${sid} antigravity run ${r.id} started (mode ${s.mode}${conversation ? ", resuming a conversation" : ""}, task ${task.length} characters)`);
+    return this.startedText(r, side);
+  }
+  private startedText(r: BgRecord, side: AgySide | undefined): string {
+    const s = side ?? undefined;
+    const how = s ? ` (mode ${s.mode}${s.model ? `, model ${s.model}` : ""}${s.agent ? `, agent ${s.agent}` : ""})` : "";
+    const conv = s?.resumedFrom ? `, going on with run ${s.resumedFrom}'s conversation` : "";
+    if (!bgLive(r.status)) return `Antigravity run ${r.id} started${conv} and has since ${bgOutcome(r)}. Read it with action output, id ${r.id}.`;
+    return `Started Antigravity run ${r.id} in ${r.cwd}${how}${conv}. You get a message when it ends; read its progress meanwhile with action output, id ${r.id}.`;
+  }
+  /** output, list, stop, steer. */
+  async act(cid: string, args: AgyArgs): Promise<string> {
+    const sid = String(Number(cid)), now = Date.now();
+    const action = args.action;
+    if (action === "list") {
+      const all = this.sidesOf(sid);
+      if (!all.length) return "No Antigravity runs in this session.";
+      return all.map((s) => {
+        const r = this.deps.tasks.find(sid, s.id);
+        const how = r ? `${bgOutcome(r)}, ${bgLive(r.status) ? "for" : "after"} ${bgDuration((r.endedAt ?? now) - r.startedAt)}` : "ended (its record is gone)";
+        return `${s.id}: ${how} · ${s.conversation ? `conversation ${s.conversation}` : "no conversation yet"} · folder ${s.folder || "."}${s.resumedFrom ? ` · resumes ${s.resumedFrom}` : ""}${s.resumedAs ? ` · resumed as ${s.resumedAs}` : ""}`;
+      }).join("\n");
+    }
+    if (action !== "output" && action !== "stop" && action !== "steer") return "action is one of start, resume, steer, output, list, stop.";
+    const id = typeof args.id === "string" ? args.id.trim() : "";
+    if (!id) return `${action} needs a run's id (from start or list).`;
+    const side = this.side(sid, id);
+    if (!side) return `There is no Antigravity run ${id} in this session.`;
+    if (action === "steer") {
+      const why = agyTextRefusal(args.message, "message");
+      if (why) return why;
+      return "Steering needs piayn's worker agent for Antigravity, which is not installed: stop the run and resume it with the new instruction instead.";
+    }
+    if (action === "stop") {
+      const r = await this.deps.tasks.stop(sid, id, "agent");
+      if (!r) return `Run ${id}'s record is gone: it ended long ago.`;
+      return r.status === "stopped" ? `Stopped Antigravity run ${id} (asked to end, then ended).` : `Run ${id} had already ended: ${bgOutcome(r)}.`;
+    }
+    const got = this.deps.tasks.readLines(sid, id, READ_CHARS);
+    if (!got) return `Run ${id}'s output is gone with its record; resume its conversation with action resume, id ${id}.`;
+    const head = `${id}: ${bgOutcome(got.r)}, ${bgLive(got.r.status) ? "for" : "after"} ${bgDuration((got.r.endedAt ?? now) - got.r.startedAt)}.`;
+    const skipped = got.skipped > 0 ? `\n[${got.skipped} bytes before this not shown: past what a read gives, or dropped from a log that grew too long]` : "";
+    if (!got.text) return `${head}${skipped} Nothing new since the last read.`;
+    const body = args.raw === true ? agyFenced(maskAll(got.text)) : agyReport(got.text) || agyFenced(maskAll(got.text));
+    return `${head}${skipped}\n${body}`;
+  }
+  tool(): Omit<AgyToolDeps, "meta"> {
+    return {
+      prepare: (cid, args) => this.prepare(cid, args),
+      launch: (cid, key, p) => this.launch(cid, key, p),
+      act: (cid, args) => this.act(cid, args),
+      closed: (sid, id) => this.deps.log(`session ${sid}: antigravity card ${id} closed (its call was stopped)`),
+    };
+  }
+
+  /** A session deleted for good: its runs' sidecars and tasks go (its runs stopped with its background tasks). */
+  dropSession(sid: string): void {
+    if (!SID.test(sid)) return;
+    for (const s of [...this.sides.values()]) if (s.sid === sid) this.sides.delete(s.id);
+    rmSync(this.sideDir(sid), { recursive: true, force: true });
+  }
+}
+
+/** The service and the tool's side, made before the agent (openAgent's `antigravity`). */
+export function antigravityService(deps: AntigravityDeps) {
+  const svc = new AntigravityService(deps);
+  onSessionDeleted(async (cid) => svc.dropSession(String(Number(cid))), { final: true });
+  return { svc, tool: svc.tool() };
+}
+
+/** POST allow's body cap. */
+const ALLOW_BODY_MAX = 1024;
+const PAGE = 32, ENTRIES = 512;
+
+export type AntigravityRouteDeps = {
+  route: RouteFn; sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; svc: AntigravityService;
+  extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">; registerState: RegisterStateFn; refreshState: RefreshStateFn;
+};
+
+export function registerAntigravityRoutes({ route, sessionRoute, json, log, agent, svc, extensions, registerState, refreshState }: AntigravityRouteDeps): void {
+  const live = (id: unknown) => agent.harness.snapshot(LiveDoc, Number(id) as any, context).catch(() => undefined);
+  /** The session's waiting run cards: its parked antigravity calls and their arguments (the round's assistant entry). */
+  const cardsOf = async (conv: any) => {
+    const slots = agySlots(await live(conv.id));
+    if (!slots.length) return [];
+    const found = new Map<string, { args: any; at: number }>();
+    let cursor: unknown, seen = 0;
+    while (seen < ENTRIES) {
+      const p: any = await conv.entries({ order: "descending" }, PAGE, cursor, context).catch(() => undefined);
+      const items = p?.items ?? [];
+      for (const e of items) for (const m of Array.isArray(e?.model) ? e.model : []) {
+        if (m?.role !== "assistant" || !Array.isArray(m.content)) continue;
+        for (const c of m.content) if (c?.type === "toolCall" && typeof c.id === "string" && !found.has(c.id)) found.set(c.id, { args: c.arguments, at: Number(m.timestamp) || 0 });
+      }
+      seen += items.length;
+      if (slots.every((s) => found.has(s.callId)) || !items.length || p?.next === undefined || p.next === null) break;
+      cursor = p.next;
+    }
+    const s = svc.settings, sid = String(conv.id);
+    return slots.filter((x) => found.has(x.callId)).map((x) => {
+      const { args, at } = found.get(x.callId)!;
+      const task = typeof args?.task === "string" ? args.task : "";
+      const from = args?.action === "resume" && typeof args?.id === "string" ? (TASK_ID.test(args.id) ? svc.side(sid, args.id) : svc.sidesOf(sid).filter((y) => y.conversation === String(args.id).toLowerCase()).at(-1)) : undefined;
+      return {
+        id: agyCardId(x.taskId, x.callId), callId: x.callId, createdAt: at, action: args?.action === "resume" ? "resume" : "start",
+        task: maskClip(task, 2000), taskChars: task.length, folder: maskAll(from ? from.folder : typeof args?.folder === "string" ? args.folder : ""),
+        mode: s.mode, sandbox: s.sandbox, model: s.model, agent: s.agent, ...(from?.conversation ? { conversation: from.conversation, resumes: from.id } : {}),
+      };
+    });
+  };
+  /** Delivers `v` to every run card of session `id` (with `running`: a call not parked yet too); how many took it. */
+  const tell = async (id: string, v: AgyAllowValue, running: boolean): Promise<number> => {
+    let n = 0;
+    for (const s of agySlots(await live(id), running)) {
+      const r = await agent.harness.signal(s.taskId as any, AgyAllow, s.callId, v, context).catch(() => "failed");
+      if (r === "delivered") n++;
+    }
+    return n;
+  };
+  registerState("agyAsks", { order: 74, hub: true, load: async (conv) => { const c = await cardsOf(conv); return c.length ? { agyAsks: c } : {}; } });
+  // the sessions whose run cards wait (as src/features/ask.ts does for Ask cards): their cards loaded again on a change
+  const ONLY = new Set([AgyAllow.name]);
+  let parked = new Map<string, string[]>();
+  const leaving = new Map<string, string>();
+  agent.activity.watchGraph((graph) => {
+    const now = askingOf(graph, ONLY), tasks = graph?.tasks ?? {}, changed = new Set<string>();
+    for (const [sid, ids] of parked) for (const t of ids) if (!(now.get(sid) ?? []).includes(t)) { changed.add(sid); if (Object.hasOwn(tasks, t)) leaving.set(t, sid); }
+    for (const [sid, ids] of now) if ((parked.get(sid) ?? []).join() !== ids.join()) changed.add(sid);
+    for (const [t, sid] of leaving) if (!Object.hasOwn(tasks, t) || (now.get(sid) ?? []).includes(t)) { leaving.delete(t); changed.add(sid); }
+    parked = now;
+    for (const sid of changed) void refreshState(sid, "agyAsks").catch(() => {});
+  });
+  onPersonMessage(async (cid) => {
+    const n = await tell(String(cid), { allow: false, why: "chat" }, true).catch(() => 0);
+    if (n) log(`session ${cid}: ${n} antigravity card(s) left for a message in the chat`);
+  });
+  extensions.onChange((v) => {
+    if ((v.id !== AGY_EXTENSION && v.id !== BACKGROUND_EXTENSION) || svc.enabled()) return;
+    for (const sid of parked.keys()) void tell(sid, { allow: false, why: "off" }, true).then((n) => { if (n) log(`session ${sid}: ${n} antigravity card(s) declined: the switch went off`); }, () => {});
+  });
+
+  sessionRoute("antigravity", { sub: /^allow$/, subRequired: true }, async ({ req, srv, smallJson, conv, id, sub }) => {
+    if (req.method !== "POST" || sub !== "allow") return;
+    const { body, error } = await smallJson(ALLOW_BODY_MAX);
+    if (error) return error;
+    const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+    if (typeof b.card !== "string" || b.card.length > 200 || typeof b.allow !== "boolean") return json(400, { error: "card is a card's id and allow true or false", code: "bad_agy_allow" });
+    const gone = () => json(409, { error: "no such Antigravity run waits in this session", code: "agy_card_gone" });
+    const slot = agySlots(await live(conv.id)).find((s) => agyCardId(s.taskId, s.callId) === b.card);
+    if (!slot) return gone();
+    const v: AgyAllowValue = b.allow ? { allow: true } : { allow: false, why: "declined" };
+    const sent = await agent.harness.signal(slot.taskId as any, AgyAllow, slot.callId, v, context);
+    if (sent !== "delivered") return gone();
+    log(`session ${id}: antigravity run ${b.allow ? "allowed" : "declined"} on its card (peer ${srv.requestIP(req)?.address ?? "?"})`);
+    return json(200, { ok: true });
+  });
+
+  route("/api/antigravity", { tree: true }, async ({ req, url, smallJson, peer }) => {
+    const sub = url.pathname.slice("/api/antigravity".length);
+    if (sub === "" && req.method === "GET") return json(200, svc.view());
+    if (sub === "/spec" && req.method === "GET") return json(200, svc.spec());
+    if (sub === "/settings" || sub === "/approve") {
+      if (req.method !== "POST") return json(405, { error: "method not allowed" });
+      const { body, error } = await smallJson(8 * 1024);
+      if (error) return error;
+      if (sub === "/settings") {
+        const before = svc.approval();
+        try { svc.setSettings(body); } catch (e) {
+          if (e instanceof AgySettingError) return json(400, { error: e.message, code: "bad_agy_setting", params: { setting: e.setting } });
+          throw e;
+        }
+        const keys = body && typeof body === "object" ? Object.keys(body).join(", ") : "";
+        log(`antigravity: settings changed (${keys})${before === "approved" && svc.approval() !== "approved" ? ": the approval no longer matches them" : ""} (peer ${peer ?? "?"})`);
+        return json(200, svc.view());
+      }
+      const h = body && typeof body === "object" && !Array.isArray(body) ? (body as any).hash : undefined;
+      if (h !== null && (typeof h !== "string" || !/^[0-9a-f]{64}$/.test(h))) return json(400, { error: "hash is the spec's hash, or null", code: "bad_agy_approve" });
+      if (!svc.approve(h)) return json(409, { error: "the spec changed since it was shown: look at it again", code: "agy_spec_changed" });
+      log(`antigravity: run spec ${h === null ? "approval withdrawn" : `approved (${h.slice(0, 12)})`} (peer ${peer ?? "?"})`);
+      return json(200, svc.view());
+    }
+    if (sub === "" || sub === "/spec") return json(405, { error: "method not allowed" });
+    return json(404, { error: "not found" });
+  });
+}

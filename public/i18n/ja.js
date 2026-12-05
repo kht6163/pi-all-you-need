@@ -121,6 +121,9 @@
     "ad.moreSessions": "デザインのあるセッション {count} 件は表示されていません",
     "cmd.designs": "すべてのセッションのデザインを一覧で見る",
 
+    // ---- antigravity
+    "ext.antigravity.title": "Antigravity の実行",
+    "ext.antigravity.desc": "エージェントが、このコンピューターであなたとしてサインインした Google Antigravity CLI（agy）にタスク全体を任せられます。セッションのフォルダーでバックグラウンドタスクとして動きます（バックグラウンドタスクもオンにする必要があります）。動かし方（パスや権限モードなど）はあなたが承認し、デフォルトでは実行ごとにカードで許可します。送る内容（タスクと agy が読むファイル）は Google に送られ、Google が確認することがあります。piayn を開ける人は誰でもあなたの Antigravity アカウントで実行を承認・許可できます。他の人がこのサーバーに届くならオフにしてください。オフ：新しい実行なし。",
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "表示",

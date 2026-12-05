@@ -97,15 +97,20 @@ export const AskAnswer = defineSignal({
 }) as unknown as SignalToken<AskOutcome>;
 
 /**
+ * (Stage 9.5j) The signals a call that waits for the person parks on: AskAnswer, and others' (src/agy-tool.ts AgyAllow,
+ * an Antigravity run's card) — the session list's `asking` counts them all.
+ */
+export const askingSignals = new Set<string>([AskAnswer.name]);
+/**
  * (Stage 6.1d) The sessions whose Ask calls are parked on their answer now, from pi-durable's task graph (a tool task
  * sleeping on AskAnswer): session id -> those tasks' ids, in order. The list rows' `asking` and when a session's cards
  * are loaded again (src/features/ask.ts).
  */
-export function askingOf(graph: any): Map<string, string[]> {
+export function askingOf(graph: any, names: ReadonlySet<string> = askingSignals): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const [id, n] of Object.entries<any>(graph?.tasks ?? {})) {
     const st = n?.state;
-    if (st?.status !== "sleeping" || !Array.isArray(st.signals) || !st.signals.some((s: any) => s?.signal === AskAnswer.name)) continue;
+    if (st?.status !== "sleeping" || !Array.isArray(st.signals) || !st.signals.some((s: any) => names.has(s?.signal))) continue;
     const sid = String(n.conversationId);
     out.set(sid, [...(out.get(sid) ?? []), id]);
   }

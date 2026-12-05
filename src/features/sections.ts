@@ -11,14 +11,15 @@
  * restarts the provider's prompt cache, so an order is fixed once given.
  *
  * Orders (the old inline order; a new key takes a free number between them):
- *   preamble 0, project_context 10, plan_mode 20, read_only 23, goal 30, schedules 40, memory 50, subagents 60, team_lead 71, team 72, linked_models 73, pip_relay 74, agent_defs 75, mcp 77, ssh_host 79, skills 90, cwd 100.
+ *   preamble 0, project_context 10, plan_mode 20, read_only 23, goal 30, schedules 40, memory 50, subagents 60, team_lead 71, team 72, linked_models 73, pip_relay 74, agent_defs 75, mcp 77, ssh_host 79, antigravity 84, skills 90, cwd 100.
  * (memory: Stage 3.1b, src/memory.ts memorySection; subagents: Stage 3.2h, src/subagents.ts; team: Stage 3.3g,
  * src/teams.ts; linked_models: Stage 3.4s, src/linked-models.ts linkedModelsSection; read_only: Stage 3.4v, src/plan.ts
  * READ_ONLY, a read-only subagent; mcp: Stage 3.7f, src/mcp/tools.ts mcpSectionText, MCP servers' tools; pip_relay:
  * Stage 3.7v, src/pip.ts PIP_RELAY_NOTE, a session PiP has sent a message; 78 was archify_output (Stage 3.8p, the
  * session's Archify folder), removed in Stage 3.8r (D158: no per-session value in the prompt), not to be given again;
  * ssh_host: Stage 3.9e2, src/ssh/remote-files.ts sshHostSection, an SSH remote project's host; team_lead: Stage 9.5d,
- * D450, src/teams.ts LEAD_TEXT, a session that can lead a team; the free numbers are 70, 76, 80.)
+ * D450, src/teams.ts LEAD_TEXT, a session that can lead a team; antigravity: Stage 9.5j, D451, src/agy-tool.ts AGY_GUIDE,
+ * while the antigravity tool is offered; the free numbers are 70, 76, 80.)
  * tests/prompt-sections.test.ts pins the bytes of the assembled sections.
  */
 import { section, type PromptSection } from "@earendil-works/pi-durable";

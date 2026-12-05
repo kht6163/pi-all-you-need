@@ -4,6 +4,7 @@ import { type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
+import { AGY_EXTENSION, AGY_GUIDE, AGY_TOOL, createAntigravityTool, type AgyToolDeps } from "./agy-tool.ts"; // the antigravity tool (Stage 9.5j, D451)
 import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskToolDeps } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
 import { BACKGROUND_EXTENSION, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
@@ -252,6 +253,11 @@ export type AgentOptions = {
    */
   background?: BackgroundToolDeps;
   /**
+   * (Stage 9.5j, D451, src/features/antigravity.ts) The antigravity tool while the "antigravity" and "background"
+   * switches are on. Absent (tests of a bare agent): no tool.
+   */
+  antigravity?: Omit<AgyToolDeps, "meta">;
+  /**
    * The projects' language servers (Stage 3.9p, D176, src/lsp/): the lsp and lsp_rename tools while the lsp switch is
    * on, and the errors a write / edit added appended to its result. Absent (tests): neither.
    */
@@ -446,6 +452,14 @@ export async function openAgent(opts: AgentOptions) {
   // An SSH remote project's host (Stage 3.9e2, §7.6, order 79): where its tools run (the host's name and stored
   // platform only: the same text for every session of the project, D158); a local project has none
   prompt.register("ssh_host", { order: 79, render: async (input: any) => (await remoteOf(input))?.section?.() });
+  // (Stage 9.5j, D451, order 84) how to hand Antigravity a task, while its tool is offered (both switches on), in a
+  // session of a local project that is not a subagent's, a team member's or PiP's (src/agy-tool.ts AGY_GUIDE: fixed)
+  prompt.register("antigravity", { order: 84, render: async (input: any) => {
+    if (!opts.antigravity || !ext.isEnabled(AGY_EXTENSION) || !ext.isEnabled(BACKGROUND_EXTENSION)) return undefined;
+    const m: any = await sectionMeta(input);
+    if (!m?.createdAt || m.parent || m.pip || (await remoteOf(input))) return undefined;
+    return AGY_GUIDE;
+  } });
   // (Stage 4.9o, D259) the third line of each kind's preamble below is DONE_CHECK; (Stage 5.3i, D281) the codemode line
   // says where a script's calls run, not their names: the codemode section names the tools scripts call
   prompt.register("preamble", {
@@ -938,6 +952,8 @@ export async function openAgent(opts: AgentOptions) {
   // The ask tool in an extension of its own (below: installed while the "ask" switch is on, as memory's tool). A subagent
   // or a team member has it removed at its spawn / start (removeTools) and refused by execute (meta.parent).
   const askTool = opts.ask ? createAskTool({ ...opts.ask, meta: (api: any) => api?.snapshot?.(SessionMeta, api.conversationId, context) }) : undefined;
+  // (Stage 9.5j, D451) the antigravity tool: removed from a subagent and a team member as ask is, refused by execute too
+  const agyTool = opts.antigravity ? createAntigravityTool({ ...opts.antigravity, meta: (api: any) => api?.snapshot?.(SessionMeta, api.conversationId, context) }) : undefined;
   // ---- subagents (Stage 3.2h, subagents.ts; adapted from pi-pocket (MIT) extensions/subagents.ts) ----
   // The `subagent` tool in an extension of its own (in the default selection, installed while the "subagents" switch is
   // on, as memory's tool); its reporter and courier tasks in another, always installed, so reports go on while the switch
@@ -970,7 +986,7 @@ export async function openAgent(opts: AgentOptions) {
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
     stop: async (id) => { const c = await harnessRef?.conversation(Number(id) as any, context).catch(() => undefined); if (c) await stopSession(c); },
     enabled: () => !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), onChange: (id) => opts.onSubagents?.(id),
-    removeTools: () => [...(opts.teams ? [teams.tool] : []), ...(askTool ? [askTool] : [])], // (a subagent never gets the team tool, Stage 3.3g, nor ask, 4.1d)
+    removeTools: () => [...(opts.teams ? [teams.tool] : []), ...(askTool ? [askTool] : []), ...(agyTool ? [agyTool] : [])], // (a subagent never gets the team tool, Stage 3.3g, nor ask, 4.1d, nor antigravity, 9.5j)
     models: linkedModelDeps, // (a spawn's model, Stage 3.4s)
     defs: opts.agentDefs, // (a spawn's agent definition, Stage 3.9l)
     stalledOf: (id) => activity.field(String(id)).stalled, // (list's stalled mark: the stall watch's, Stage 5.6a)
@@ -1022,7 +1038,7 @@ export async function openAgent(opts: AgentOptions) {
     lead: () => ext.isEnabled(TEAM_LEAD_EXTENSION), // (the team_lead section and a member's worker lines, Stage 9.5d, D450)
     // (the lead's stop, Stage 9.5e, D450: as the subagent tool's)
     stop: async (id) => { const c = await harnessRef?.conversation(Number(id) as any, context).catch(() => undefined); if (c) await stopSession(c); },
-    removeTools: () => [...(opts.subagents ? [subagents.tool] : []), ...(askTool ? [askTool] : [])], // (a member never starts subagents, nor asks the person: 4.1d)
+    removeTools: () => [...(opts.subagents ? [subagents.tool] : []), ...(askTool ? [askTool] : []), ...(agyTool ? [agyTool] : [])], // (a member never starts subagents, nor asks the person: 4.1d, nor runs Antigravity: 9.5j)
     models: linkedModelDeps, // (a start's model, Stage 3.4t)
     defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)
     harness: () => harnessRef, // (the team reporter, Stage 5.0h)
@@ -1229,6 +1245,10 @@ export async function openAgent(opts: AgentOptions) {
   /** The background tool (Stage 3.9v, src/background.ts) follows the background switch the same way (its tasks run on in the server). */
   const backgroundExt = opts.background ? defineExtension({ name: "piayn-background", tools: [createBackgroundTool(opts.background) as any] }) : undefined;
   switched(BACKGROUND_EXTENSION, backgroundExt);
+  /** (Stage 9.5j, D451) The antigravity tool while its switch and background's are on (off: the same name, no tool). */
+  const agyExt = agyTool ? defineExtension({ name: "piayn-antigravity", tools: [agyTool as any] }) : undefined;
+  const agyNone = defineExtension({ name: "piayn-antigravity", tools: [] });
+  switched(AGY_EXTENSION, agyExt ? () => (ext.isEnabled(BACKGROUND_EXTENSION) ? agyExt : agyNone) : undefined, [BACKGROUND_EXTENSION]);
   /** The progress tool (Stage 5.2e, D275, src/progress.ts) follows the progress switch the same way (off by default). */
   const progressExt = defineExtension({ name: "piayn-progress", tools: [createProgressTool({ meta: SessionMeta, ...(opts.now ? { now: opts.now } : {}), changed: (cid) => { void progressQueue(cid, async () => { await progressWrite(Number(cid), () => true); }); } }) as any] });
   switched(PROGRESS_EXTENSION, progressExt);
@@ -1253,6 +1273,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(askExt ? [askExt] : []),
     ...(lspExt ? [lspExt] : []),
     ...(backgroundExt ? [backgroundExt] : []),
+    ...(agyExt ? [agyExt] : []),
     progressExt,
     ...(opts.extraExtensions ?? []),
   ];
@@ -1472,7 +1493,7 @@ export function currentCodeMode(cur: any): EffectiveCodeMode {
  * enabled (a switch off, a subagent's removed tools) offers nothing. archify waits for /skill:archify (onlyModelTools).
  * tests/codemode.test.ts checks that every model-only tool in src/ is here.
  */
-export const ONLY_KEPT_TOOLS: readonly string[] = [ASK_TOOL, REMEMBER_TOOL, SUBAGENT_TOOL, TEAM_TOOL, DESIGN_TOOL, PR_WATCH_TOOL, PR_COMMENT_TOOL];
+export const ONLY_KEPT_TOOLS: readonly string[] = [ASK_TOOL, REMEMBER_TOOL, SUBAGENT_TOOL, TEAM_TOOL, DESIGN_TOOL, PR_WATCH_TOOL, PR_COMMENT_TOOL, AGY_TOOL];
 /** "only"'s pi-durable modelTools: exactly codemode and ONLY_KEPT_TOOLS, with archify once the session sent /skill:archify. */
 export function onlyModelTools(archify: boolean): { name: string }[] {
   return [CODEMODE_TOOL_NAME, ...ONLY_KEPT_TOOLS, ...(archify ? [ARCHIFY_TOOL] : [])].map((name) => ({ name }));
