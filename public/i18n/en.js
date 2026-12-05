@@ -2294,6 +2294,9 @@
     "plan.goalLabel": "Check command",
     "err.plan_off": "Plan mode is not on",
     "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
+    "err.restart_deps": "piayn's dependencies differ from bun.lock and bun install did not fix them; the server keeps running",
+    "err.restart_start": "The new code would not start; the server keeps running",
+    "err.restart_busy": "A restart is being prepared already",
 
     // ---- pr-comment
     // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
@@ -3207,8 +3210,8 @@
     "theme.system": "System", // SHORT
     "settings.busyHint": "How a message sent while the agent works is delivered. Same setting as the toggle above the composer.",
     "settings.restart": "Restart server",
-    "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
-    "settings.restart.hintService": "Restarts piayn completely, its supervising process too: systemd starts its service afresh, so this is all it takes after piayn's files or its dependencies were updated (git pull, bun install). An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
+    "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why.",
+    "settings.restart.hintService": "Restarts piayn completely, its supervising process too: systemd starts its service afresh, so this is all it takes after piayn's files or its dependencies were updated (git pull; bun install runs by itself when needed). An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why.",
     "settings.newVersion": "A new version of piayn is running. Reload this page.",
     "settings.newVersionReload": "Reload",
     "settings.about": "About",
@@ -3221,6 +3224,7 @@
     "settings.restart.title": "Restart the server?",
     "settings.restart.confirm": "Restart the server? Answers being written are interrupted and continue after the restart.",
     "settings.restart.waiting": "Restarting the server…",
+    "settings.restart.checking": "Checking that the new code starts (and running bun install if piayn's dependencies changed)…",
     "settings.restart.timeout": "The server is not back yet. Reload the page in a moment.",
     "settings.restart.error": "Couldn't restart: {error}",
     "pill.archived": "Archived", // SHORT

@@ -116,6 +116,23 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     await act(async () => { document.getElementById("sg-restart")!.click(); });
     const line = document.getElementById("sg-restart-msg")!;
     expect([posts, line.hidden, line.className, line.textContent, (document.getElementById("sg-restart") as HTMLButtonElement).disabled]).toEqual([["/api/restart"], false, "pv-meta error", W.I18N.t("settings.restart.error", { error: "busy" }), false]);
+    const detail = () => document.getElementById("sg-restart-detail")!;
+    expect(detail().hidden).toBe(true);
+    // (Stage 9.7b, D454) while the server checks: "checking"; the new code would not start: the reason in the UI's
+    // language, the server's text and the check's output below; the server goes on (no wait, no reload)
+    let answer!: (e: Error) => void;
+    setApi(async (path) => { posts.push(path); return new Promise((_, no) => { answer = no; }); });
+    await act(async () => { document.getElementById("sg-restart")!.click(); });
+    expect([line.textContent, line.className, (document.getElementById("sg-restart") as HTMLButtonElement).disabled, detail().hidden]).toEqual([W.I18N.t("settings.restart.checking"), "pv-meta", true, true]);
+    await act(async () => { answer(Object.assign(new Error("the server's code on disk does not load (exit 1); the running server goes on"), { code: "restart_start", params: { installed: false, detail: "error: Cannot find module 'x'" } })); });
+    expect([line.textContent, line.className, (document.getElementById("sg-restart") as HTMLButtonElement).disabled, detail().hidden, detail().textContent]).toEqual([
+      W.I18N.t("settings.restart.error", { error: W.I18N.t("err.restart_start") }), "pv-meta error", false, false,
+      "the server's code on disk does not load (exit 1); the running server goes on\n\nerror: Cannot find module 'x'",
+    ]);
+    setApi(async (path) => { posts.push(path); throw Object.assign(new Error("a restart is being prepared already"), { code: "restart_busy" }); });
+    await act(async () => { document.getElementById("sg-restart")!.click(); });
+    expect([line.textContent, detail().hidden]).toEqual([W.I18N.t("settings.restart.error", { error: W.I18N.t("err.restart_busy") }), true]);
+    setApi(async (path) => { posts.push(path); if (fail) throw fail; return {}; });
     // yes: waiting, /api/me until another boot, then a reload
     fail = null;
     const reload = location.reload, fetch0 = g.fetch;

@@ -404,7 +404,7 @@ describe("Settings > General > Restart server", () => {
 
   test("texts in every language", () => {
     for (const loc of I18N_LOCALES) withLocale(loc, () => {
-      for (const k of ["settings.restart", "settings.restart.hint", "settings.restart.hintService", "settings.restart.button", "settings.restart.confirm", "settings.restart.waiting", "settings.restart.timeout", "err.not_supervised"]) {
+      for (const k of ["settings.restart", "settings.restart.hint", "settings.restart.hintService", "settings.restart.button", "settings.restart.confirm", "settings.restart.waiting", "settings.restart.timeout", "err.not_supervised", "settings.restart.checking", "err.restart_deps", "err.restart_start", "err.restart_busy"]) {
         expect(I18N.has(k)).toBe(true);
         expect(I18N.t(k)).not.toBe(k);
       }
@@ -414,7 +414,9 @@ describe("Settings > General > Restart server", () => {
     expect(withLocale("en", () => I18N.t("settings.restart.hint"))).toContain("reload other open pages and devices by hand");
     // (Stage 6.7e, D363) as a systemd service: the supervisor too, enough after an update of piayn or its dependencies
     expect(withLocale("en", () => I18N.t("settings.restart.hintService"))).toContain("its supervising process too");
-    expect(withLocale("en", () => I18N.t("settings.restart.hintService"))).toContain("(git pull, bun install)");
+    // (Stage 9.7b, D454) bun install is no longer the owner's: the restart runs it when the dependencies changed
+    expect(withLocale("en", () => I18N.t("settings.restart.hintService"))).toContain("(git pull; bun install runs by itself when needed)");
+    expect(withLocale("en", () => I18N.t("settings.restart.hint"))).toContain("if the new code would not start, the server keeps running and says why");
     expect(withLocale("ko", () => I18N.t("settings.restart.hintService"))).toContain("감독 프로세스까지");
   });
 

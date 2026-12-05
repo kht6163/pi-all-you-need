@@ -2294,6 +2294,9 @@
     "plan.goalLabel": "检查命令",
     "err.plan_off": "计划模式未开启",
     "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
+    "err.restart_deps": "piayn 的依赖与 bun.lock 不一致，bun install 也未能修复；服务器继续运行",
+    "err.restart_start": "新代码无法启动；服务器继续运行",
+    "err.restart_busy": "已在准备重启",
 
     // ---- pr-comment
     // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
@@ -3206,8 +3209,8 @@
     "theme.system": "跟随系统", // SHORT
     "settings.busyHint": "代理工作时发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
     "settings.restart": "重启服务器",
-    "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
-    "settings.restart.hintService": "完整重启 piayn，连同监管进程：systemd 会重新启动它的服务，因此在更新 piayn 的文件或依赖（git pull、bun install）之后，只需这样即可。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
+    "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。重启前会先检查新代码能否启动，并在 piayn 的依赖与 bun.lock 不一致时运行 bun install；如果无法启动，服务器会继续运行并说明原因。",
+    "settings.restart.hintService": "完整重启 piayn，连同监管进程：systemd 会重新启动它的服务，因此在更新 piayn 的文件或依赖（git pull；需要时会自动运行 bun install）之后，只需这样即可。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。重启前会先检查新代码能否启动，并在 piayn 的依赖与 bun.lock 不一致时运行 bun install；如果无法启动，服务器会继续运行并说明原因。",
     "settings.newVersion": "新版本的 piayn 已在运行。请重新加载此页面。",
     "settings.newVersionReload": "重新加载",
     "settings.about": "关于",
@@ -3220,6 +3223,7 @@
     "settings.restart.title": "要重启服务器吗？",
     "settings.restart.confirm": "要重启服务器吗？正在生成的回答会短暂中断，并在重启后继续。",
     "settings.restart.waiting": "正在重启服务器…",
+    "settings.restart.checking": "正在检查新代码能否启动（如果 piayn 的依赖有变化，也会运行 bun install）…",
     "settings.restart.timeout": "服务器尚未恢复。请稍后刷新页面。",
     "settings.restart.error": "无法重启：{error}",
     "pill.archived": "已归档", // SHORT

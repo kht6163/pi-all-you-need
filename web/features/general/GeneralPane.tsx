@@ -69,11 +69,15 @@ function LangSelect() {
  * Restart server (Stage 2.5g; shown when /api/me says supervised): after the confirmation, POST /api/restart, then
  * /api/me until a new process (another boot id) answers, then a reload (a restart is mostly for changed server or
  * public/ files). Gives up after 60 s. Only this tab reloads: other tabs and devices reconnect their streams.
+ * (Stage 9.7b, D454) The server checks first that the new process could come up (piayn's dependencies against bun.lock,
+ * bun install when they differ, the code on disk loads): "checking" meanwhile, which can take minutes; when it could
+ * not, the server goes on and the answer's reason (its English text and the install's or check's output) is shown below.
  */
 function RestartCard({ t }: { t: T }) {
   const me = useStore(stores().me, (s) => s.me) as { supervised?: boolean; service?: boolean; boot?: string } | null;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: () => string; kind: string } | null>(null);
+  const [detail, setDetail] = useState("");
   const restart = async () => {
     if (busy) return;
     const ok = await page.confirmDanger({
@@ -84,7 +88,8 @@ function RestartCard({ t }: { t: T }) {
     });
     if (!ok) return;
     setBusy(true);
-    setMsg(null);
+    setMsg({ text: () => t("settings.restart.checking"), kind: "" });
+    setDetail("");
     const before = stores().me.getState().me?.boot;
     try {
       await api("/api/restart", { method: "POST", body: "{}" });
@@ -92,7 +97,11 @@ function RestartCard({ t }: { t: T }) {
       const err = e as ApiError;
       setBusy(false);
       const has = (i18nApi() as { has?: (k: string) => boolean } | undefined)?.has;
-      if (!loggedOut(err)) setMsg({ text: () => t("settings.restart.error", { error: err.code && has?.(`err.${err.code}`) ? errText(err.code, err.message, err.params) : err.message }), kind: "error" });
+      if (loggedOut(err)) { setMsg(null); return; }
+      setMsg({ text: () => t("settings.restart.error", { error: err.code && has?.(`err.${err.code}`) ? errText(err.code, err.message, err.params) : err.message }), kind: "error" });
+      // (Stage 9.7b) a check that failed: the server's reason and the output behind it
+      const out = typeof err.params?.detail === "string" ? err.params.detail : "";
+      if (err.code === "restart_deps" || err.code === "restart_start") setDetail([err.message, out].filter(Boolean).join("\n\n"));
       return;
     }
     setMsg({ text: () => t("settings.restart.waiting"), kind: "" });
@@ -115,6 +124,7 @@ function RestartCard({ t }: { t: T }) {
       <p id="sg-restart-hint" className="field-hint">{t(hint)}</p>
       <div><button id="sg-restart" className="btn btn-outline" type="button" disabled={busy} onClick={() => void restart()}><Icon name="rotate-ccw" /><span>{t("settings.restart.button")}</span></button></div>
       <MsgLine id="sg-restart-msg" msg={msg ? { text: msg.text(), kind: msg.kind } : null} />
+      <pre id="sg-restart-detail" className="term sg-restart-detail" hidden={!detail}>{detail}</pre>
     </section>
   );
 }

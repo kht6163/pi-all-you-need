@@ -580,6 +580,7 @@
 .st-pane:focus{ outline:none; }
 .st-pane .pv-col{ max-width:none; }
 .st-card .card-title + .field-hint{ margin-top:calc(-1 * var(--s-2)); }
+.sg-restart-detail{ font-size:12px; max-height:18em; overflow:auto; border-radius:var(--r-sm); }
 .st-seg{ align-self:flex-start; flex-wrap:wrap; border-radius:var(--r-md); max-width:100%; }
 .st-seg .seg-btn{ display:inline-flex; align-items:center; gap:var(--s-1); border-radius:calc(var(--r-md) - 2px); padding:6px 14px; }
 .st-seg .seg-btn .i{ width:15px; height:15px; }

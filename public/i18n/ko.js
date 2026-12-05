@@ -2316,6 +2316,9 @@
     "plan.goalLabel": "검사 명령",
     "err.plan_off": "플랜 모드가 켜져 있지 않아요",
     "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
+    "err.restart_deps": "piayn 의존성이 bun.lock과 다르고 bun install로도 맞추지 못했어요. 서버는 계속 돌아요",
+    "err.restart_start": "새 코드가 시작되지 않아요. 서버는 계속 돌아요",
+    "err.restart_busy": "이미 다시 시작을 준비하고 있어요",
 
     // ---- pr-comment
     // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
@@ -3229,8 +3232,8 @@
     "theme.system": "시스템", // SHORT
     "settings.busyHint": "에이전트가 일하는 동안 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
     "settings.restart": "서버 다시 시작",
-    "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
-    "settings.restart.hintService": "piayn을 감독 프로세스까지 완전히 다시 시작해요. systemd가 서비스를 새로 띄우므로 piayn 파일이나 의존성을 업데이트한 뒤(git pull, bun install)에도 이것 하나면 돼요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
+    "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요.",
+    "settings.restart.hintService": "piayn을 감독 프로세스까지 완전히 다시 시작해요. systemd가 서비스를 새로 띄우므로 piayn 파일이나 의존성을 업데이트한 뒤(git pull; bun install은 필요하면 알아서 실행돼요)에도 이것 하나면 돼요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요.",
     "settings.newVersion": "새 버전의 piayn이 실행 중이에요. 이 화면을 다시 불러와 주세요.",
     "settings.newVersionReload": "다시 불러오기",
     "settings.about": "정보",
@@ -3243,6 +3246,7 @@
     "settings.restart.title": "서버를 다시 시작할까요?",
     "settings.restart.confirm": "서버를 다시 시작할까요? 작성 중인 답변은 잠깐 끊겼다가 다시 시작한 뒤 이어져요.",
     "settings.restart.waiting": "서버를 다시 시작하는 중이에요…",
+    "settings.restart.checking": "새 코드가 시작되는지 확인하는 중이에요(piayn 의존성이 바뀌었으면 bun install도 해요)…",
     "settings.restart.timeout": "서버가 아직 돌아오지 않았어요. 잠시 뒤에 페이지를 새로 고치세요.",
     "settings.restart.error": "다시 시작하지 못했어요: {error}",
     "pill.archived": "보관됨", // SHORT

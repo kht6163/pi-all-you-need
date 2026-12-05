@@ -2293,6 +2293,9 @@
     "plan.goalLabel": "チェックコマンド",
     "err.plan_off": "プランモードはオンになっていません",
     "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
+    "err.restart_deps": "piayn の依存関係が bun.lock と異なり、bun install でも揃えられませんでした。サーバーは動き続けます",
+    "err.restart_start": "新しいコードが起動しません。サーバーは動き続けます",
+    "err.restart_busy": "すでに再起動を準備しています",
 
     // ---- pr-comment
     // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
@@ -3205,8 +3208,8 @@
     "theme.system": "システム", // SHORT
     "settings.busyHint": "エージェントの作業中に送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
     "settings.restart": "サーバーを再起動",
-    "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
-    "settings.restart.hintService": "piayn を監視プロセスごと完全に再起動します。systemd がサービスを新しく起動し直すので、piayn のファイルや依存関係を更新したあと（git pull、bun install）もこれだけで済みます。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
+    "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。",
+    "settings.restart.hintService": "piayn を監視プロセスごと完全に再起動します。systemd がサービスを新しく起動し直すので、piayn のファイルや依存関係を更新したあと（git pull。bun install は必要なら自動で実行されます）もこれだけで済みます。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。",
     "settings.newVersion": "新しいバージョンの piayn が動いています。この画面を再読み込みしてください。",
     "settings.newVersionReload": "再読み込み",
     "settings.about": "このアプリについて",
@@ -3219,6 +3222,7 @@
     "settings.restart.title": "サーバーを再起動しますか？",
     "settings.restart.confirm": "サーバーを再起動しますか？作成中の回答はいったん中断され、再起動後に続きます。",
     "settings.restart.waiting": "サーバーを再起動しています…",
+    "settings.restart.checking": "新しいコードが起動するか確認しています（piayn の依存関係が変わっていれば bun install も実行します）…",
     "settings.restart.timeout": "サーバーがまだ戻っていません。少ししてからページを再読み込みしてください。",
     "settings.restart.error": "再起動できませんでした: {error}",
     "pill.archived": "アーカイブ済", // SHORT
