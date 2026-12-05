@@ -57,7 +57,9 @@ setPage({
 });
 await import("../web/features/ssh/index.ts");
 const { default: SshPane } = await import("../web/features/ssh/SshPane.tsx");
-const M = { ...(await import("../web/features/ssh/model.ts")), ...(await import("../web/features/ssh/edits.ts")) }; // (Stage 8.8d: the tab's changes are edits.ts)
+// (Stage 8.8d: the tab's changes are edits.ts; Stage 9.1g: the list's GET and merge list.ts, the question's POSTs ask.ts —
+// imported first, so the list's handler is plugged in and every request runs as it did)
+const M = { ...(await import("../web/features/ssh/model.ts")), ...(await import("../web/features/ssh/list.ts")), ...(await import("../web/features/ssh/ask.ts")), ...(await import("../web/features/ssh/edits.ts")) };
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
 // (Stage 8.9h, D438) the dialog's box (place layers: at the body's end) and the chip (place topbar.beforeSched: a box

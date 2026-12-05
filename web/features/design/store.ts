@@ -3,13 +3,14 @@
 // version, the size, the mode, the panel's tab, the System view), the canvas as shown (`cv`: what window.__piayn.dsn
 // reads; a mutable object as the vanilla page had it, drawn again through `tick`), and opening, showing and closing it.
 // The canvas's drawing (Canvas.tsx) and what it does (actions.ts: reading the list and the comments, the page's
-// bridge, text edits, compare, restore, Send to Pi) are a lazy chunk.
+// bridge, text edits, compare, restore, Send to Pi) are a lazy chunk. (Stage 9.1g, D442) No request here: opening's
+// POST …/design/open is actions.ts's too (openAsk).
 // The canvas's two elements are made here once, in <main> (the modal dialogs' #app inert covers them): the grip
 // (#design-grip) and the section (#design), the island's root while it shows (unmounted when it closes).
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
 import { flushSync } from "react-dom";
-import { loggedOut, type ApiError } from "../../core/globals.ts";
+import { chunk } from "../../core/chunk.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { dssClear, dssReset, dssSystem, sysStateFor } from "../design-system/store.ts";
 import { page } from "../../core/page-ref.ts";
@@ -125,12 +126,8 @@ export async function openDesign(sid: unknown, want?: any): Promise<void> {
   const body = typeof w.archify === "string" ? { archify: w.archify } : typeof w.path === "string" ? { path: w.path } : w.mark && typeof w.design === "string" ? { design: w.design } : w.mark ? {} : null;
   let r: any = {};
   if (body) {
-    try { r = await api(`${designListUrl(id)}/open`, { method: "POST", body: JSON.stringify(body) }); }
-    catch (err) {
-      if (loggedOut(err)) return;
-      // (only marking while the switch is off: the canvas still shows what was made before, and says the switch is off)
-      if (!((err as ApiError).code === "design_off" && !("archify" in body) && !("path" in body) && !("design" in body))) { page.notice(() => t("design.openFailed", { error: errorText(err) })); return; }
-    }
+    r = await (await chunk(import("./actions.ts"))).openAsk(id, body);
+    if (r === null) return;
   }
   const m = memOf(id);
   m.open = true;

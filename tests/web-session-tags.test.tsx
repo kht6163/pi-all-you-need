@@ -37,6 +37,7 @@ pageList({ api: async () => { throw new Error("HTTP 404"); }, storage: () => nul
 const { setApi } = await import("../web/core/api.ts");
 await act(async () => { await import("../web/features/session-tags/index.ts"); });
 const S = await import("../web/features/session-tags/store.ts");
+await import("../web/features/session-tags/edit.ts"); // (Stage 9.1g: the editor and the saves are its lazy chunk — here first, so they run now)
 const { list: slotList } = await import("../web/core/slots.ts");
 const { collect } = await import("../web/core/entries.ts");
 const Chips = slotList<{ args: unknown[] }>("sessionRow").find((c) => c.order === 13)!.Component;

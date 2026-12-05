@@ -5,10 +5,9 @@
 // resync panel. The samples' one constructable stylesheet is written only here (paint), from checked rows only
 // (lib designSystemSheet). The canvas (web/features/design, React since Stage 8.3l) imports what it reads: the system,
 // the picker's rows, the sheet's clearing.
+// (Stage 9.1g, D442) No request here: dssLoad is ./actions.ts's (the canvas's actions, a lazy chunk, read it with the list).
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
-import { loggedOut } from "../../core/globals.ts";
-import { designListUrl, designOptions } from "../../lib/design-first.ts";
+import { designOptions } from "../../lib/design-first.ts";
 import { designSystemOption, designSystemSheet } from "../../lib/design-system-first.ts";
 
 export type SysState = { system: any; base: Record<string, unknown> | null; raw: Record<string, unknown> };
@@ -63,29 +62,6 @@ export function setSysState(sid: string, state: SysState | null): void {
 }
 /** A deleted session's memory goes. */
 export function dssForget(sid: string): void { mems.delete(String(sid)); }
-
-/**
- * Reads session `sid`'s design system (with its design list; the newest read wins). A failed read keeps what was shown.
- * A folder without one: the view (when chosen) shows the way to one, an edit there goes. Then the canvas draws again.
- */
-export async function dssLoad(sid: string): Promise<void> {
-  sid = String(sid);
-  if (dss.getState().sid !== sid) dssReset(sid);
-  const seq = dss.getState().seq + 1;
-  dss.setState({ seq });
-  let r: unknown;
-  try { r = await api(`${designListUrl(sid)}/system`); } catch (err) { if (loggedOut(err)) return; r = null; }
-  const now = dss.getState();
-  if (now.sid !== sid || now.seq !== seq) return;
-  if (r === null && now.state !== undefined) return; // (a failed read keeps what was shown)
-  const state = stateOf(r);
-  const m = memOf(sid);
-  if (!state) m.edit = null;
-  // (an edit with no change yet follows the files; one with changes keeps what it started from: Save checks it)
-  if (m.edit && !m.edit.changes.length && !m.edit.saving && state && state.base) m.edit.state = state;
-  dss.setState((s) => ({ state, tick: s.tick + 1 }));
-  canvas.render();
-}
 
 /** The picker's rows: "Design system" first when the folder has one (or its view, chosen, shows the way to one), then the designs. */
 export function dssOptions(list: unknown, sid: string, chosen: boolean): unknown[] {

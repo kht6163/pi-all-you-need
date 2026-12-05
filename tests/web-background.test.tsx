@@ -49,7 +49,8 @@ afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/background/index.ts"); });
 await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers", the pill of composer.afterForm)
 await W.partsKept("composer.afterForm");
-const S = await import("../web/features/background/store.ts");
+// (Stage 9.1g: the requests are ./requests.ts, a lazy chunk — imported first, so they run as they did, in the act they start in)
+const S = { ...(await import("../web/features/background/store.ts")), ...(await import("../web/features/background/requests.ts")) };
 const TW = await import("../web/core/test-window.ts");
 const { partsOf } = await import("../web/core/places.tsx");
 const EXT = await import("../web/features/extensions/store.ts");

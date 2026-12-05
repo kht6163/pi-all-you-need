@@ -5,7 +5,6 @@
 // MutationObserver), Settings > Extensions' limit on the background switch's card (hook extCard 13), the launcher's
 // entry (73), the streams' events (background 153, open 173, bg-output 163) and the open session's state (state 193,
 // sessionOpen 183, sessionClose 173). openBg for window.__piayn (bridge provided).
-import { api } from "../../core/api.ts";
 import { hook } from "../../core/hub.ts";
 import { sse } from "../../core/sse.ts";
 import { overlay } from "../../core/layers.ts";
@@ -15,13 +14,10 @@ import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
-import { stores } from "../../core/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
-import { renderExtensions } from "../extensions/shared.ts";
 import { BgPill, BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
-import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel } from "./store.ts";
+import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel, withReq } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
-import { requestErrorText } from "../../lib/core-errors.ts";
 import { icon as libIcon } from "../../lib/core-markdown.ts";
 
 part("layers", BgSheet, { order: 20 }); // (Stage 8.9g, D438)
@@ -66,28 +62,8 @@ function bgMarkHeads(): void {
 const nav = typeof document !== "undefined" ? document.getElementById("sessions") : null;
 if (nav && typeof MutationObserver === "function") new MutationObserver(() => bgMarkHeads()).observe(nav, { childList: true });
 
-// ---- Settings > Extensions: the running tasks per session on the background switch's card (1–50)
-const redrawExtensions = () => {
-  const ui = stores().ui.getState();
-  if (ui.page !== "settings" || ui.settingsTab !== "extensions") return false;
-  renderExtensions(); // (Stage 8.9g: imported, was PiaynBridge.provided.extensionsRedraw)
-  return true;
-};
-async function bgSaveLimit(n: number, d: number): Promise<void> {
-  try {
-    const r = (await api("/api/background", { method: "POST", body: JSON.stringify({ limit: n }) })) as { limit?: number };
-    bg.setState((x) => ({ info: { ...x.info, limit: r.limit ?? null } }));
-  } catch (err) {
-    const e = err as Error & { code?: string; params?: Record<string, unknown> };
-    if (!(e.message === "unauthorized" && !e.code)) page.notice(() => t("bg.limitFailed", { error: requestErrorText(e.code, e.message, e.params) }));
-  }
-  if (redrawExtensions()) {
-    // (the card's part was built again: the focus goes back to the button pressed, or the other one at an end)
-    const same = document.querySelector<HTMLButtonElement>(`#se-list .bg-limit-step[data-bg-step="${d}"]`);
-    const other = document.querySelector<HTMLButtonElement>(`#se-list .bg-limit-step[data-bg-step="${-d}"]`);
-    (same && !same.disabled ? same : other)?.focus();
-  }
-}
+// ---- Settings > Extensions: the running tasks per session on the background switch's card (1–50; the save and the
+// tab's redraw: ./requests.ts bgSaveLimit, redrawExtensions)
 function bgLimitCard(row: { id: string }, card: HTMLElement): void {
   if (row.id !== "background") return;
   const box = document.createElement("div");
@@ -107,7 +83,7 @@ function bgLimitCard(row: { id: string }, card: HTMLElement): void {
     b.setAttribute("aria-label", label);
     b.title = label;
     b.disabled = n === null || n + d < 1 || n + d > 50;
-    b.onclick = () => void bgSaveLimit(n! + d, d);
+    b.onclick = () => withReq((m) => void m.bgSaveLimit(n! + d, d));
     return b;
   };
   const val = document.createElement("output");
@@ -117,7 +93,7 @@ function bgLimitCard(row: { id: string }, card: HTMLElement): void {
   box.append(lab, step(-1, "minus", t("bg.limitLess")), val, step(1, "plus", t("bg.limitMore")));
   card.append(box);
   // (Stage 5.6d) the quiet limit is the "No progress" card's (app.d/no-progress.js)
-  if (n === null) void bgLoadCounts().then(() => { if (Number.isSafeInteger(bg.getState().info.limit)) redrawExtensions(); });
+  if (n === null) withReq((m) => void m.bgLoadCounts().then(() => { if (Number.isSafeInteger(bg.getState().info.limit)) m.redrawExtensions(); }));
 }
 
 contribute("sessionRow", { order: 23, Component: BgRowMark }); // (a row's running tasks: the list's row, Stage 8.5d)
@@ -129,7 +105,7 @@ if (page.has("on")) {
   hook("extCard", 13, bgLimitCard);
   entry("launcher", 73, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("bg.menu"), "terminal", () => { page.leaveSettings(); openBg(page.currentSession() ? "session" : "all"); }, { keywords: "background tasks running now dev server" }));
   sse("background", onBgEvent, 153, "both"); // a session's running tasks changed (Stage 3.9v)
-  sse("open", () => { void bgLoadCounts(); const p = panel.getState(); if (p.open && p.selected && p.sid === page.currentSession()) void bgLoadOutput(); }, 173, "both"); // (events may have been missed)
+  sse("open", () => { void bgLoadCounts(); const p = panel.getState(); if (p.open && p.selected && p.sid === page.currentSession()) bgLoadOutput(); }, 173, "both"); // (events may have been missed)
   sse("bg-output", onBgOutput, 163, "session"); // a running task printed (Stage 3.9v)
   overlay("background", () => closeBg(), { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 });
 }

@@ -12,6 +12,7 @@ import { loadStatic, SECURITY_HEADERS } from "../src/static.ts";
 import { vendorPackages } from "../src/vendor.ts";
 import { buildWeb, cssFiles, cssLoaders, extraEntry, specificity, featureEntries, iconsFile, iconsMin, iconsName, KEEP, webBundle, webPlugin, webSourceHash, type WebBundle } from "../src/web-build.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
+import { callsIn } from "./helpers/fn-ast.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
 
@@ -591,6 +592,14 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     const lib = readdirSync(join(ROOT, "web", "lib")).filter((n) => n.endsWith("-first.ts")).map((n) => n.slice(0, -"-first.ts".length));
     expect(lib.length).toBeGreaterThan(15);
     for (const m of lib) expect([m, inFirst(join(ROOT, "web/lib", `${m}-first.ts`)), inFirst(join(ROOT, "web/lib", `${m}.ts`))]).toEqual([m, true, false]);
+    // (Stage 9.1g, D442) the conditional features' stores keep their state first; their requests (and the list merges that
+    // only mean something once a list was read) are these lazy modules, which plug their handlers in as they load
+    for (const f of ["web/features/ssh/list.ts", "web/features/background/requests.ts", "web/features/design/actions.ts", "web/features/design-system/actions.ts", "web/features/session-tags/edit.ts"]) expect([f, existsSync(join(ROOT, f)), inFirst(join(ROOT, f))]).toEqual([f, true, false]);
+    // ... and the eager stores make no request themselves (TypeScript's AST: no call of api or api.*)
+    for (const f of ["web/features/ssh/model.ts", "web/features/background/store.ts", "web/features/design/store.ts", "web/features/design-system/store.ts", "web/features/session-tags/store.ts"]) {
+      const sf = ts.createSourceFile(f, readFileSync(join(ROOT, f), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      expect([f, inFirst(join(ROOT, f)), callsIn(sf).filter((c) => c === "api" || c.startsWith("api."))]).toEqual([f, true, []]);
+    }
     // (Stage 8.9a, D437) web/lib/core.ts's helpers by topic: core-pane*.ts (what only panes and lazy chunks use) stays
     // out of the first chunk; a first-screen module that needs one of their names moves it to the topic's core-*.ts
     const panes = readdirSync(join(ROOT, "web", "lib")).filter((n) => /^core-pane(-[\w-]+)?\.ts$/.test(n));

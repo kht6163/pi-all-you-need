@@ -10,7 +10,8 @@ import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { askCancel, askExpired, askSend, bump, closeAsk, hostById, S, sshUi, takeClosing } from "./model.ts";
+import { askExpired, bump, closeAsk, hostById, S, sshUi, takeClosing } from "./model.ts";
+import { askCancel, askSend } from "./ask.ts";
 import { sshDestText, sshTimeLeft, sshVisible } from "../../lib/ssh.ts";
 
 function Left({ expires }: { expires: { q: unknown } }) {

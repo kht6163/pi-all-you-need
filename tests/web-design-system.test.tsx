@@ -36,7 +36,8 @@ afterAll(() => { setPage(null); });
 const store = await import("../web/features/design-system/store.ts");
 await import("../web/features/design-system/index.ts");
 const View = (await import("../web/features/design-system/View.tsx")).default;
-const { dss, dssLoad, dssOptions, dssReset, dssSystem, memOf } = store;
+const { dss, dssOptions, dssReset, dssSystem, memOf } = store;
+const { dssLoad } = await import("../web/features/design-system/actions.ts"); // (Stage 9.1g: the read is the actions' chunk's)
 // (Stage 8.3l) the canvas's draw and close as the System view calls them
 store.canvas.render = () => page.log.push(["dsnRender"]);
 store.canvas.close = (r: boolean) => page.log.push(["dsnClose", r]);

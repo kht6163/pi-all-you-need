@@ -1,13 +1,13 @@
 // Background tasks (Stage 3.9v, D180; React since Stage 8.2l): every session's running counts, the open session's
 // state.background, the switch and its limit as last seen, and the panel's state. The vanilla page's streams write here
 // through the bridge: `event: background` (153), a stream's `open` (173), `event: bg-output` (163, the session's), and
-// its state (hook state 193; sessionOpen 183, sessionClose 173).
+// its state (hook state 193; sessionOpen 183, sessionClose 173). (Stage 9.1g, D442) No request here: the GETs, the
+// output's pieces, Stop and the limit are ./requests.ts (a lazy chunk), called through withReq in the order asked.
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
-import { t } from "../../core/i18n.ts";
+import { chunk } from "../../core/chunk.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { page } from "../../core/page-ref.ts";
-import { bgBound, bgCountsApply, bgCountsOf, bgMerge } from "../../lib/background.ts";
+import { bgCountsApply } from "../../lib/background.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 
 export type Task = { id: string; sessionId?: string; command?: string; status?: string; pid?: number; startedAt?: number; [k: string]: unknown };
@@ -27,6 +27,24 @@ type ApiError = Error & { code?: string; params?: Record<string, unknown> };
 export const loggedOut = (err: unknown) => err instanceof Error && err.message === "unauthorized" && !(err as ApiError).code;
 export const errText = (err: unknown) => { const e = err as ApiError; return requestErrorText(e?.code, e?.message, e?.params); };
 const cur = () => page.currentSession() || "";
+
+type Req = Pick<typeof import("./requests.ts"), "bgLoadCounts" | "bgLoadAll" | "bgLoadSession" | "bgLoadView" | "bgLoadOutput" | "bgPiece" | "bgStop" | "redrawExtensions" | "bgSaveLimit">;
+let req: Req | null = null;
+/** ./requests.ts, as it loads. */
+export const plugRequests = (m: Req): void => { req = m; };
+const waiting: ((m: Req) => void)[] = [];
+/** `f` with ./requests.ts: now when it is here, else (in the order asked) once it came. */
+export function withReq(f: (m: Req) => void): void {
+  if (req && !waiting.length) { f(req); return; }
+  waiting.push(f);
+  if (waiting.length === 1) void chunk(import("./requests.ts")).then((m) => { req = m; for (const g of waiting.splice(0)) g(m); });
+}
+/** Every session's running counts read again (GET /api/background); settles once read. */
+export const bgLoadCounts = (): Promise<void> => new Promise((done) => withReq((m) => void m.bgLoadCounts().then(done)));
+/** The chosen task's output read (./requests.ts bgLoadOutput). */
+export const bgLoadOutput = (fromEnd?: boolean): void => withReq((m) => void m.bgLoadOutput(fromEnd));
+/** The panel's list for its view read again. */
+const loadView = (): void => withReq((m) => m.bgLoadView());
 
 /** The running tasks of the open session (its state's count, else the list's). */
 export function pillCount(d: BgData, current: string): number {
@@ -49,8 +67,8 @@ export function bgOpened(id: string): void {
   if (!p.open) return;
   const selected = p.want || null;
   panel.setState({ sid: id, tasks: [], selected, want: null, buf: null, ...(selected ? { view: "session" as const } : {}), draw: { n: p.draw.n + 1, full: true } });
-  void bgLoadSession();
-  if (selected) void bgLoadOutput();
+  withReq((m) => void m.bgLoadSession());
+  if (selected) bgLoadOutput();
 }
 /** No session shows (hook sessionClose 173). */
 export function bgClosed(): void {
@@ -60,106 +78,20 @@ export function bgClosed(): void {
 }
 
 /**
- * (Stage 4.8g, D243) GET /api/background answers in the order asked (an answer older than one taken is left out), and
- * the `background` events heard while it was on its way are applied to its counts again (the newest event per session,
- * numbered), as the open session's own state.
+ * (Stage 4.8g, D243) The `background` events heard (the newest per session, numbered): a GET /api/background on its way
+ * meanwhile applies them to its counts again (./requests.ts).
  */
-let asked = 0, taken = 0, heardN = 0;
-const heard = new Map<string, { n: number; d: unknown }>();
-function countsTaken(r: { running?: unknown }, ask: number, h: number): Record<string, number> | null {
-  if (ask < taken) return null;
-  taken = ask;
-  let next = bgCountsOf(r.running);
-  for (const { n, d } of heard.values()) if (n > h) next = bgCountsApply(next, d);
-  const s = bg.getState().session, c = cur();
-  if (c && s) next = bgCountsApply(next, { id: c, running: s.running || 0 });
-  return next;
-}
-function countsChanged(next: Record<string, number>): void {
-  if (JSON.stringify(next) === JSON.stringify(bg.getState().counts)) return;
-  bg.setState({ counts: next });
-  page.renderSessions();
-}
+export const heard = { n: 0, map: new Map<string, { n: number; d: unknown }>() };
 /** `event: background` {id, running}: a session's running tasks changed. */
 export function onBgEvent(ev: { data: unknown }): void {
   let d: { id?: unknown; running?: unknown };
   try { d = JSON.parse(String(ev.data)); } catch { return; }
-  if (d && typeof d.id === "string") heard.set(d.id, { n: ++heardN, d });
+  if (d && typeof d.id === "string") heard.map.set(d.id, { n: ++heard.n, d });
   const before = bg.getState().counts, next = bgCountsApply(before, d);
   if (next === before || (next[d.id as string] || 0) === (before[d.id as string] || 0)) return;
   bg.setState({ counts: next });
   page.renderSessions();
-  if (panel.getState().open && panel.getState().view === "all") void bgLoadAll();
-}
-/** GET /api/background: every session's running tasks (a stream (re)opened, the switch's card). */
-export async function bgLoadCounts(): Promise<void> {
-  const ask = ++asked, h = heardN;
-  try {
-    const r = (await api("/api/background")) as { running?: Task[]; enabled?: boolean; limit?: number };
-    const next = countsTaken(r, ask, h);
-    if (!next) return;
-    bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null } });
-    if (panel.getState().open && panel.getState().view === "all") panel.setState({ all: Array.isArray(r.running) ? r.running : [] });
-    countsChanged(next);
-  } catch {}
-}
-export async function bgLoadAll(): Promise<void> {
-  const ask = ++asked, h = heardN;
-  try {
-    const r = (await api("/api/background")) as { running?: Task[]; enabled?: boolean; limit?: number };
-    if (!panel.getState().open) return;
-    const next = countsTaken(r, ask, h);
-    if (!next) return; // (a newer answer is shown)
-    bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null } });
-    panel.setState({ all: Array.isArray(r.running) ? r.running : [] });
-    countsChanged(next);
-  } catch (err) { if (panel.getState().open && !loggedOut(err)) panel.setState({ msg: t("bg.loadFailed", { error: errText(err) }) }); }
-}
-export async function bgLoadSession(): Promise<void> {
-  const sid = panel.getState().open ? panel.getState().sid : null;
-  if (!sid) return;
-  try {
-    const r = (await api(`/api/sessions/${sid}/background`)) as { tasks?: Task[]; enabled?: boolean; limit?: number };
-    if (!panel.getState().open || panel.getState().sid !== sid) return;
-    bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null } });
-    panel.setState({ tasks: Array.isArray(r.tasks) ? r.tasks : [] });
-  } catch (err) { if (panel.getState().open && !loggedOut(err)) panel.setState({ msg: t("bg.loadFailed", { error: errText(err) }) }); }
-}
-
-/** Reads the end of the chosen task's output (or from the buffer's end after a gap), then the pieces that came meanwhile. */
-export async function bgLoadOutput(fromEnd?: boolean): Promise<void> {
-  const p = panel.getState();
-  if (!p.open || !p.selected || !p.sid) return;
-  if (p.loading) { panel.setState({ again: true }); return; }
-  const sid = p.sid, id = p.selected, from = fromEnd && p.buf ? p.buf.to : undefined;
-  panel.setState({ loading: true });
-  try {
-    const r = (await api(`/api/sessions/${sid}/background/${encodeURIComponent(id)}${from !== undefined ? `?from=${from}` : ""}`)) as { from: number; to: number; text?: string; task?: Task };
-    const q = panel.getState();
-    if (!q.open || q.sid !== sid || q.selected !== id) return;
-    if (from !== undefined && q.buf && r.from === q.buf.to) {
-      const m = bgMerge(q.buf, { from: r.from, to: r.to, text: r.text });
-      if (m) panel.setState({ buf: m, draw: { n: q.draw.n + 1, full: !!m.cut } });
-    } else panel.setState({ buf: bgBound({ from: r.from, to: r.to, text: r.text || "", trimmed: r.from > 0 }), draw: { n: q.draw.n + 1, full: true } });
-    // its view (status, bytes) from the answer
-    if (r.task) panel.setState((x) => ({ tasks: x.tasks.map((k) => (k.id === id ? r.task! : k)) }));
-    const queue = panel.getState().queue;
-    panel.setState({ queue: [] });
-    for (const piece of queue) bgPiece(piece);
-  } catch (err) {
-    if (panel.getState().open && !loggedOut(err)) panel.setState({ msg: t("bg.loadFailed", { error: errText(err) }) });
-  } finally {
-    if (panel.getState().open) { const again = panel.getState().again; panel.setState({ loading: false, again: false }); if (again) void bgLoadOutput(true); }
-  }
-}
-/** One `bg-output` piece of the chosen task: appended, or the rest read again after a gap. */
-function bgPiece(piece: unknown): void {
-  const p = panel.getState();
-  if (!p.open || !p.buf) return;
-  const m = bgMerge(p.buf, piece);
-  if (!m) { void bgLoadOutput(true); return; }
-  if (m.add || m.cut) panel.setState({ buf: m, draw: { n: p.draw.n + 1, full: !!m.cut } });
-  else panel.setState({ buf: m });
+  if (panel.getState().open && panel.getState().view === "all") withReq((m) => void m.bgLoadAll());
 }
 /** `event: bg-output` {id, task, from, to, text} on the session's stream. */
 export function onBgOutput(ev: { data: unknown }): void {
@@ -168,7 +100,7 @@ export function onBgOutput(ev: { data: unknown }): void {
   const p = panel.getState();
   if (!p.open || !d || d.id !== p.sid || d.task !== p.selected) return;
   if (p.loading || !p.buf) { const queue = [...p.queue, d]; if (queue.length > 400) queue.shift(); panel.setState({ queue }); return; }
-  bgPiece(d);
+  withReq((m) => m.bgPiece(d)); // (a buffer is ./requests.ts's: it is here, so this runs now)
 }
 
 /** Opens the panel on `view` ("all" with no session); `task` of session `sid`: that task chosen (its session opened first). */
@@ -177,29 +109,16 @@ export function openBg(view: "session" | "all" = "session", sid?: string, task?:
   if (!panel.getState().open) openSheet(panel, { view: "session", sid: c || null, tasks: bg.getState().session ? bg.getState().session!.tasks : [], all: [], selected: null, want: null, buf: null, loading: false, again: false, queue: [], follow: true, msg: "" });
   panel.setState({ view: view === "all" || !c ? "all" : "session" });
   if (task && sid && sid !== c) { panel.setState({ want: task }); page.openSession(sid); }
-  else if (task) { panel.setState((x) => ({ selected: task, buf: null, follow: true, draw: { n: x.draw.n + 1, full: true } })); void bgLoadOutput(); }
+  else if (task) { panel.setState((x) => ({ selected: task, buf: null, follow: true, draw: { n: x.draw.n + 1, full: true } })); bgLoadOutput(); }
   focusClose.next = true;
-  if (panel.getState().view === "all") void bgLoadAll(); else void bgLoadSession();
+  loadView();
 }
 export function closeBg(refocus = false): void { closeSheet(panel, refocus); }
 export function bgShow(view: "session" | "all"): void {
   if (!panel.getState().open) return;
   panel.setState({ view: view === "all" || !cur() ? "all" : "session" });
-  if (panel.getState().view === "all") void bgLoadAll(); else void bgLoadSession();
+  loadView();
 }
 /** The panel's Close takes the focus once it is drawn after an opening. */
 export const focusClose = { next: false };
 
-/** Stop a task; the list asks again. */
-export async function bgStop(sid: string | null | undefined, id: string, btn?: HTMLButtonElement | null): Promise<void> {
-  if (!sid || !id) return;
-  if (btn) btn.disabled = true;
-  try {
-    await api(`/api/sessions/${sid}/background/stop`, { method: "POST", body: JSON.stringify({ id }) });
-    if (panel.getState().open) panel.setState({ msg: t("bg.stopped") });
-    if (panel.getState().open && panel.getState().view === "all") void bgLoadAll(); else void bgLoadSession();
-  } catch (err) {
-    if (btn) btn.disabled = false;
-    if (!loggedOut(err) && panel.getState().open) panel.setState({ msg: t("bg.stopFailed", { error: errText(err) }) });
-  }
-}

@@ -3,17 +3,19 @@
 // session's host chip, the picker's remote group, Settings > Projects' line) and the login question (`event:
 // ssh-auth`) may come at any time. The tab (SshPane.tsx) and the dialog (AskDialog.tsx) draw what this module keeps;
 // a change of it bump()s. Every string a server or a host sends stays text. (Stage 8.8d, D432) The tab's changes (add,
-// connect, key, approve, edit, remove) are ./edits.ts, the tab's chunk.
+// connect, key, approve, edit, remove) are ./edits.ts, the tab's chunk. (Stage 9.1g, D442) No request here: the list's
+// GET and the `ssh` event's merge are ./list.ts (a lazy chunk; it plugs its event handler into `live` as it loads — only
+// it sets S.data and S.loading, so before it an event has nothing to change), the login question's POSTs ./ask.ts
+// (the dialog's chunk), the tab's own requests (call) ./edits.ts.
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
 import { chunk } from "../../core/chunk.ts";
-import { loggedOut, type ApiError } from "../../core/globals.ts";
+import { type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { sshAnswerFits, sshAuthOf, sshJumpFix, sshMerge, sshProjectHost, sshTimeLeft, sshView } from "../../lib/ssh-first.ts";
+import { sshAuthOf, sshJumpFix, sshProjectHost, sshTimeLeft } from "../../lib/ssh-first.ts";
 
 export type Host = {
   id: string; name: string; dest: string; user?: string | null; port?: number | null; state: string; reason?: string;
@@ -45,8 +47,6 @@ export const sshUi = createStore<{ rev: number }>(() => ({ rev: 0 }));
 export const bump = () => sshUi.setState((s) => ({ rev: s.rev + 1 }));
 export const focus = (...sel: string[]) => { S.focus = sel; bump(); };
 
-/** The last call()'s failure (its code and params; "" / null: none). */
-export const fail = { code: "", params: null as Record<string, unknown> | null };
 /** The page's project list (GET /api/projects) as it is now. */
 const projects = (): { id: string; [k: string]: unknown }[] => stores().list.getState().projects ?? [];
 export const shown = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "ssh"; };
@@ -61,61 +61,20 @@ export const dis = (h: Host | null) => S.busy || (!!h && S.hostBusy.has(h.id));
 /** The login questions of a host that wait (the newest last). */
 export const waiting = (id: string) => [...S.prompts.values()].filter((q) => q.hostId === id);
 
-/** One request of the tab: POST `body` (GET with opts.get) to `p`; `host`: only that card's buttons are off meanwhile. */
-export async function call(p: string, body: unknown, done: ((r: any) => string) | null, opts: { host?: Host; get?: boolean; quiet?: boolean } = {}): Promise<any> {
-  const h = opts.host || null;
-  if (h) S.hostBusy.add(h.id); else S.busy = true;
-  fail.code = ""; fail.params = null;
-  bump();
-  let r: any;
-  try {
-    r = await api(p, opts.get ? {} : { method: "POST", body: JSON.stringify(body || {}) });
-    const answer = r;
-    if (done) setMsg(() => done(answer), "ok");
-  } catch (err) {
-    r = undefined;
-    const e = err as ApiError;
-    fail.code = e.code || "";
-    fail.params = e.params && typeof e.params === "object" ? e.params : null;
-    if (!loggedOut(err) && !opts.quiet) setMsg(failed(e), "error");
-  }
-  if (h) S.hostBusy.delete(h.id); else S.busy = false;
-  bump();
-  return r;
-}
-
 export async function loadSsh(): Promise<void> {
   if (S.busy || S.edit) return; // (nothing under an open edit or a change in flight; the add card's draft survives a load)
   await fetchList();
 }
-// (Stage 4.8g, D243) The `ssh` events heard while a GET was on its way are merged into its answer.
-const heard: unknown[] = [];
-// (Stage 5.1p) A load that a newer one overtook ends when the newest has its answer.
-let latest: Promise<void> = Promise.resolve();
-let seq = 0;
-export function fetchList(): Promise<void> { const p = load(); latest = p; return p; }
-async function load(): Promise<void> {
-  const my = ++seq;
+/** ./list.ts's GET and `ssh` event handler, set as it loads (until then no list is loaded, so an event has nothing to change). */
+export const live: { fetchList?: () => Promise<void>; onEvent?: (ev: { data: unknown }, chipShown: () => boolean) => void } = {};
+/**
+ * GET /api/ssh, the answer kept (./list.ts fetchList): now when it is here; else once its chunk came, S.loading set
+ * meanwhile (as the GET would: ensure() does not ask twice).
+ */
+export function fetchList(): Promise<void> {
+  if (live.fetchList) return live.fetchList();
   S.loading = true;
-  heard.length = 0;
-  let again = false;
-  try {
-    const r = await api("/api/ssh");
-    if (my !== seq) return latest;
-    let v: View = sshView(r);
-    for (const ev of heard.splice(0)) { const m = sshMerge(v, ev); if (m.reload) again = true; else v = m.view; }
-    S.data = v;
-    S.switchOn = v.enabled;
-    S.loadFailed = false;
-    S.failedAt = 0;
-  } catch (err) {
-    if (my !== seq) return latest;
-    if (loggedOut(err)) return;
-    S.loadFailed = true;
-    S.failedAt = Date.now();
-  } finally { if (my === seq) S.loading = false; }
-  afterChange([]);
-  if (again) void fetchList();
+  return chunk(import("./list.ts")).then((m) => m.fetchList());
 }
 /**
  * The host list for what shows outside the tab, loaded when it is missing and wanted: a remote project exists, or the
@@ -182,39 +141,6 @@ export function closeAsk(refocus: boolean, done = false): void {
 export let closing: null | { refocus: Element | null; prevInert: boolean } = null;
 export const takeClosing = () => { const c = closing; closing = null; return c; };
 
-/** Send: the typed answer is taken out of the field at once (never kept, never in the URL); one POST, once. */
-export async function askSend(field: HTMLInputElement | null): Promise<void> {
-  const s = S.ask;
-  if (!s || s.sending || !field) return;
-  const answer = field.value;
-  field.value = "";
-  if (!sshAnswerFits(answer)) { s.err = t("ssh.ask.tooLong"); bump(); return; }
-  s.sending = true;
-  bump();
-  try {
-    await api(`/api/ssh/auth/${encodeURIComponent(s.q.id)}`, { method: "POST", body: JSON.stringify({ answer }) });
-    S.prompts.delete(s.q.id);
-    if (S.ask === s) closeAsk(true, true);
-  } catch (err) {
-    if (S.ask !== s) return;
-    if (loggedOut(err)) return;
-    const e = err as ApiError;
-    if (e.code === "no_such_prompt") { S.prompts.delete(s.q.id); closeAsk(true, true); setMsg(failed(e), "warn"); return; }
-    s.sending = false;
-    s.err = failed(e)();
-    bump();
-    field.focus();
-  }
-}
-export async function askCancel(field: HTMLInputElement | null): Promise<void> {
-  const s = S.ask;
-  if (!s || s.sending) return;
-  s.sending = true;
-  if (field) field.value = "";
-  S.prompts.delete(s.q.id);
-  closeAsk(true, true);
-  try { await api(`/api/ssh/auth/${encodeURIComponent(s.q.id)}/cancel`, { method: "POST", body: "{}" }); } catch {}
-}
 /** The seconds left ran out: the question is gone (the server forgets it too). */
 export function askExpired(): void {
   const s = S.ask;
@@ -247,19 +173,7 @@ export function onAuth(ev: { data: unknown }): void {
   else bump();
 }
 /** `event: ssh`: the states merged in place; a host added, edited or removed loads the list again when something shows it. */
-export function onEvent(ev: { data: unknown }, chipShown: () => boolean): void {
-  if (S.loading) heard.push(ev.data);
-  if (!S.data) return;
-  const m = sshMerge(S.data, ev.data);
-  if (m.reload) {
-    if (shown() || chipShown() || !!stores().ui.getState().picker) void fetchList();
-    else { S.data = null; bump(); }
-    return;
-  }
-  if (m.view === S.data) return;
-  S.data = m.view;
-  afterChange(m.changed);
-}
+export function onEvent(ev: { data: unknown }, chipShown: () => boolean): void { live.onEvent?.(ev, chipShown); }
 /** `event: extensions`: the "ssh" switch turned on or off. */
 export function onSwitch(ev: unknown): void {
   const body = extEventBody(ev as { data?: unknown });

@@ -1,6 +1,7 @@
 // (Stage 8.8w2, D432) What the first screen takes of ssh.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of ssh.ts (a chunk takes a module whole); ssh.ts
-// imports these back and exports them as before.
+// imports these back and exports them as before. (Stage 9.1g, D442) The list's shape check and merge (sshView, sshMerge)
+// are ssh.ts's: only the list's lazy module (web/features/ssh/list.ts) reads a list.
 import type { LibRoot } from "./core";
 import { requestErrorText } from "./core-errors";
 import { registerSettingsTab } from "./core-models";
@@ -20,111 +21,21 @@ export const SSH_LATCHED_REASONS = Object.freeze([
   "runtime_missing", "runtime_too_old", "os_unsupported", "socket_path_long", "remote_is_server", "auth_needed",
   "sftp_unavailable",
 ]);
-const SSH_REASONS = Object.freeze([...SSH_FAILED_REASONS, ...SSH_LATCHED_REASONS]);
+export const SSH_REASONS = Object.freeze([...SSH_FAILED_REASONS, ...SSH_LATCHED_REASONS]);
 export const SSH_SHELL_CHOICES = Object.freeze(["auto", "bash", "pwsh", "powershell"]);
 export const SSH_OSES = Object.freeze(["linux", "darwin", "windows"]);
 /** SSH_LIMITS' ranges the form checks before sending (channels, idleMin; and the login question's text). */
 export const SSH_FORM_LIMITS = Object.freeze({ channels: { default: 8, min: 1, max: 64 }, idleMin: { default: 10, min: 1, max: 480 }, promptChars: 200, answerBytes: 1024 });
 const PROMPT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-const str = (x: any, d = "") => (typeof x === "string" ? x : d);
-const strOrNull = (x: any) => (typeof x === "string" ? x : null);
-const num = (x: any, d = 0) => (typeof x === "number" && Number.isFinite(x) ? x : d);
-const numOrNull = (x: any) => (typeof x === "number" && Number.isFinite(x) ? x : null);
-const intIn = (x: any, min: any, max: any) => (Number.isInteger(x) && x >= min && x <= max ? x : null);
-const bool = (x: any) => x === true;
-const strs = (x: any) => (Array.isArray(x) ? x.filter((s) => typeof s === "string") : []);
+export const str = (x: any, d = "") => (typeof x === "string" ? x : d);
+export const num = (x: any, d = 0) => (typeof x === "number" && Number.isFinite(x) ? x : d);
 export const isObj = (x: any) => !!x && typeof x === "object" && !Array.isArray(x);
 export const oneOf = (x: any, list: any, d: any) => (list.includes(x) ? x : d);
 /** A server or host string with its control and format characters shown as \u{…} (line breaks, bidi overrides, zero-width). */
 export const sshVisible = (x: any) => String(x == null ? "" : x).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 export const clip = (x: any, n: any) => { const s = str(x); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
-// ---- the view (GET /api/ssh): {enabled, auth, rev, boot, publicKey, hosts: [host + state + its info + projects]}
-/** A reason's params (the code's own): finite numbers and strings of at most 100 characters. */
-function paramsOf(p: any) {
-  if (!isObj(p)) return null;
-  const out: Record<string, any> = {};
-  for (const [k, v] of Object.entries(p)) {
-    if (!/^\w{1,40}$/.test(k)) continue;
-    if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
-    else if (typeof v === "string") out[k] = clip(v, 100);
-  }
-  return Object.keys(out).length ? out : null;
-}
-/** POST /api/ssh/resolve's answer (SshResolveSummary), whitelisted; null when it is not one. */
-export function sshSummaryOf(s: any) {
-  if (!isObj(s) || typeof s.hash !== "string" || !s.hash) return null;
-  return {
-    hostname: str(s.hostname), user: str(s.user), port: num(s.port), proxyJump: strs(s.proxyJump),
-    proxyCommand: bool(s.proxyCommand), knownHostsCommand: bool(s.knownHostsCommand), pkcs11: bool(s.pkcs11), matchExec: bool(s.matchExec),
-    identityFiles: strs(s.identityFiles), userKnownHostsFiles: strs(s.userKnownHostsFiles), hash: s.hash,
-  };
-}
-function platformOf(p: any) {
-  if (!isObj(p)) return null;
-  const rt = isObj(p.runtime) && typeof p.runtime.path === "string" ? { kind: p.runtime.kind === "node" ? "node" : "bun", path: p.runtime.path, version: str(p.runtime.version) } : null;
-  return {
-    os: oneOf(p.os, SSH_OSES, "linux"), arch: clip(p.arch, 20), flavor: p.flavor === "win32" ? "win32" : "posix", home: str(p.home),
-    family: oneOf(p.family, ["posix", "cmd", "powershell"], "posix"), shell: clip(p.shell, 20), runtime: rt,
-  };
-}
-/** One host of the list, field by field; a malformed one is null. */
-function hostOf(h: any) {
-  if (!isObj(h) || typeof h.id !== "string" || !SSH_HOST_ID.test(h.id) || typeof h.dest !== "string") return null;
-  const state = oneOf(h.state, SSH_HOST_STATES, "idle");
-  const reason = (state === "failed" || state === "latched") && SSH_REASONS.includes(h.reason) ? h.reason : null;
-  return {
-    id: h.id, name: clip(str(h.name) || h.dest, SSH_HOST_NAME_MAX), dest: clip(h.dest, SSH_DEST_MAX),
-    user: strOrNull(h.user), port: intIn(h.port, 1, 65535), runtime: strOrNull(h.runtime),
-    channels: intIn(h.channels, SSH_FORM_LIMITS.channels.min, SSH_FORM_LIMITS.channels.max),
-    idleMin: intIn(h.idleMin, SSH_FORM_LIMITS.idleMin.min, SSH_FORM_LIMITS.idleMin.max),
-    shell: oneOf(h.shell, SSH_SHELL_CHOICES, null), platform: platformOf(h.platform),
-    state, reason, params: reason ? paramsOf(h.params) : null, since: num(h.since), retryAt: numOrNull(h.retryAt),
-    projects: Math.max(0, Math.floor(num(h.projects))),
-    // how the last master logged in (a password host gets the "install your public key" offer)
-    login: h.login === "password" || h.login === "key" ? h.login : null,
-    summary: sshSummaryOf(h.summary),
-  };
-}
-/** GET /api/ssh's answer as the tab keeps it. */
-export function sshView(body: any) {
-  const b = isObj(body) ? body : {};
-  const pk = isObj(b.publicKey) && typeof b.publicKey.sha256 === "string" ? { type: str(b.publicKey.type), sha256: b.publicKey.sha256 } : null;
-  return {
-    enabled: b.enabled === true, auth: b.auth === "token" ? "token" : "off", rev: num(b.rev), boot: str(b.boot), publicKey: pk,
-    hosts: Array.isArray(b.hosts) ? b.hosts.map(hostOf).filter(Boolean) : [],
-  };
-}
-/**
- * `event: ssh` {hosts: [{id, state, reason?, params?, since, retryAt?}], rev, boot} against the view shown: {view, reload,
- * changed}. Another boot, a revision past the view's (a host added, edited or removed), or a host the event and the view
- * do not share: reload (a GET when the tab shows). An older revision: nothing. The same revision: the states merged in
- * place (no request); `changed` lists the hosts whose state or reason moved.
- */
-export function sshMerge(view: any, event: any) {
-  let ev = event;
-  if (typeof ev === "string") { try { ev = JSON.parse(ev); } catch { return { view, reload: false, changed: [] }; } }
-  if (!isObj(ev) || typeof ev.rev !== "number" || typeof ev.boot !== "string" || !Array.isArray(ev.hosts)) return { view, reload: false, changed: [] };
-  if (!view) return { view, reload: true, changed: [] };
-  if (ev.boot !== view.boot || ev.rev > view.rev) return { view, reload: true, changed: [] };
-  if (ev.rev < view.rev) return { view, reload: false, changed: [] };
-  const got = new Map(ev.hosts.filter((x: any) => isObj(x) && typeof x.id === "string").map((x: any) => [x.id, x]));
-  if (got.size !== view.hosts.length || view.hosts.some((h: any) => !got.has(h.id))) return { view, reload: true, changed: [] };
-  const changed: any = [];
-  const hosts = view.hosts.map((h: any) => {
-    const e: any = got.get(h.id);
-    const state = oneOf(e.state, SSH_HOST_STATES, h.state);
-    const reason = (state === "failed" || state === "latched") && SSH_REASONS.includes(e.reason) ? e.reason : null;
-    // (Stage 6.6x, D361) the event's params when it has them (a host latched in the background says why at once); an
-    // older server's event has none: kept while the reason stays
-    const params = !reason ? null : isObj(e.params) ? paramsOf(e.params) : reason === h.reason ? h.params : null;
-    if (state === h.state && reason === h.reason && num(e.since, h.since) === h.since && numOrNull(e.retryAt) === h.retryAt && JSON.stringify(params) === JSON.stringify(h.params)) return h;
-    if (state !== h.state || reason !== h.reason) changed.push(h.id);
-    return { ...h, state, reason, params, since: num(e.since, h.since), retryAt: numOrNull(e.retryAt) };
-  });
-  return { view: changed.length || hosts.some((h: any, i: any) => h !== view.hosts[i]) ? { ...view, hosts } : view, reload: false, changed };
-}
 /** How a host's destination reads on its card: user@dest:port as stored. */
 export const sshDestText = (h: any) => `${h.user ? `${h.user}@` : ""}${h.dest}${h.port ? `:${h.port}` : ""}`;
 

@@ -2,16 +2,15 @@
 // Stage 8.5e, was app.d/session-tags.js): the "session-tags" switch as last seen (null: not known yet, nothing shows),
 // this tab's filter (sessionStorage, lib readTagFilter / writeTagFilter) and whether its strip shows; the rows' tags
 // (the list store's rows, patched in place, then the list drawn), the tag editor in the shared context dialog
-// (app.d/ctx-dialog.js openCtxDialog: no overlay of its own), a new session's tags while the filter is on.
+// (app.d/ctx-dialog.js openCtxDialog: no overlay of its own), a new session's tags while the filter is on. (Stage 9.1g,
+// D442) No request here: the editor, its save and a new session's tags are ./edit.ts (a lazy chunk; editTags and
+// tagNewSession load it).
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
-import { loggedOut, type ApiError } from "../../core/globals.ts";
+import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
 import { extEventBody, extSwitches } from "../extensions/shared.ts";
-import { t } from "../../core/i18n.ts";
 import { pageList } from "../../core/list.ts";
-import { requestErrorText } from "../../lib/core-errors.ts";
-import { hasTags, readTagFilter, rowTags, TAG_MAX, TAG_MAX_CHARS, tagList, writeTagFilter } from "../../lib/session-tags.ts";
+import { hasTags, readTagFilter, writeTagFilter } from "../../lib/session-tags.ts";
 
 const tagStore = (): Storage | null => { try { return sessionStorage; } catch { return null; } };
 
@@ -46,58 +45,17 @@ export function takeTags(id: string, list: string[]): void {
   for (const s of pageList().knownSessions() as any[]) if (s.id === id) { hit = true; if (list.length) s.tags = [...list]; else delete s.tags; }
   if (hit) { pageList().touch(); page.renderSessions(); }
 }
-/** Sets session `id`'s tags to `list` (the whole list); its rows follow. Throws the request's error. */
-export async function postTags(id: string, list: string[]): Promise<unknown> {
-  const r = (await api(`/api/sessions/${id}/tags`, { method: "POST", body: JSON.stringify({ tags: list }) })) as { tags?: unknown };
-  takeTags(String(id), Array.isArray(r.tags) ? r.tags.filter((x): x is string => typeof x === "string") : []);
-  return r;
-}
-
-/** One tag of the editor's list (the context dialog's DOM): the tag and Remove (it goes when the dialog saves). */
-function editRow(o: { tags: string[] }, tg: string): HTMLElement {
-  const li = document.createElement("li"), tag = document.createElement("span"), x = document.createElement("button");
-  li.className = "tags-row";
-  tag.className = "s-tag";
-  tag.textContent = tg;
-  x.className = "btn btn-outline btn-sm tags-remove";
-  x.type = "button";
-  x.textContent = t("tags.remove");
-  x.setAttribute("aria-label", t("tags.removeOne", { tag: tg }));
-  x.onclick = () => { o.tags = o.tags.filter((y) => y !== tg); page.renderCtxDialog(); (document.getElementById("cx-text") as HTMLElement | null)?.focus(); };
-  li.append(tag, x);
-  return li;
-}
-/** The tag editor of session `id` (its row's tags): Remove in the list, new ones typed in the field, then Save. */
-export function editTags(id: string): void {
-  const sid = String(id), name = page.sessionName(sid) ?? `#${sid}`;
-  const o: any = {
-    tags: rowTags(tagRowOf(sid)),
-    title: () => t("tags.title", { title: name }),
-    lead: () => [["", t("tags.lead", { max: TAG_MAX, chars: TAG_MAX_CHARS })]],
-    list: () => (o.tags.length ? o.tags.map((tg: string) => editRow(o, tg)) : [Object.assign(document.createElement("li"), { className: "tags-empty", textContent: t("tags.empty") })]),
-    listSig: () => o.tags,
-    label: () => t("tags.label"),
-    placeholder: () => t("tags.placeholder"),
-    ok: () => t("tags.save"),
-    max: 400, text: "",
-    submit: async (text: string) => {
-      const r = tagList(o.tags, text);
-      if (r.error === "bad") return () => t("tags.bad", { name: r.name, chars: TAG_MAX_CHARS });
-      if (r.error === "many") return () => t("tags.many", { max: TAG_MAX });
-      try { await postTags(sid, r.tags!); } catch (err) { const e = err as ApiError; return () => requestErrorText(e.code, e.message, e.params); }
-    },
-  };
-  page.openCtxDialog(o);
-}
-
-/** A session this tab just made, while the filter is on (hook sessionCreated 13): it gets the chosen tags. */
+type Edit = Pick<typeof import("./edit.ts"), "editTags" | "tagNewSession">;
+let edit: Edit | null = null;
+/** ./edit.ts, as it loads. */
+export const plugEdit = (m: Edit): void => { edit = m; };
+const withEdit = (f: (m: Edit) => void): void => { if (edit) f(edit); else void chunk(import("./edit.ts")).then(f); };
+/** The tag editor of session `id` (./edit.ts: the shared context dialog opens once its chunk is here). */
+export function editTags(id: string): void { withEdit((m) => m.editTags(id)); }
+/** A session this tab just made, while the filter is on (hook sessionCreated 13): it gets the chosen tags (./edit.ts). */
 export function tagNewSession(id: string): void {
   if (!filtering()) return;
-  postTags(id, [...tags.getState().filter]).then(() => (page.refreshSessions() as Promise<void> | undefined)?.catch(() => {}), (err) => {
-    if (loggedOut(err)) return;
-    const e = err as ApiError;
-    page.notice(() => t("tags.newFailed", { error: requestErrorText(e.code, e.message, e.params) }));
-  });
+  withEdit((m) => m.tagNewSession(id));
 }
 
 /** `event: tags` {id, tags} (SSE 143): a session's tags changed (this tab or another): its rows follow. */

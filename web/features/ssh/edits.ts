@@ -2,12 +2,39 @@
 // lazy chunk with SshPane.tsx): add, connect, the host-key check, approve, install the key, edit, remove. model.ts keeps
 // the list, the outside parts and the login question (first chunk); a first-time key after a list change imports this.
 import { api } from "../../core/api.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
-import { bump, call, errText, fail, fetchList, focus, hostById, path, S, setMsg, type Host } from "./model.ts";
+import { bump, errText, failed, focus, hostById, path, S, setMsg, type Host } from "./model.ts";
+import { fetchList } from "./list.ts";
 import { sshDestText, sshDraftBody, sshEditBody, sshEditDraft, sshInstallKeyBody, sshKeyBody, sshSummaryBody, sshSummaryOf, sshVisible } from "../../lib/ssh.ts";
 
 const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
+
+/** The last call()'s failure (its code and params; "" / null: none). */
+export const fail = { code: "", params: null as Record<string, unknown> | null };
+/** One request of the tab: POST `body` (GET with opts.get) to `p`; `host`: only that card's buttons are off meanwhile. */
+export async function call(p: string, body: unknown, done: ((r: any) => string) | null, opts: { host?: Host; get?: boolean; quiet?: boolean } = {}): Promise<any> {
+  const h = opts.host || null;
+  if (h) S.hostBusy.add(h.id); else S.busy = true;
+  fail.code = ""; fail.params = null;
+  bump();
+  let r: any;
+  try {
+    r = await api(p, opts.get ? {} : { method: "POST", body: JSON.stringify(body || {}) });
+    const answer = r;
+    if (done) setMsg(() => done(answer), "ok");
+  } catch (err) {
+    r = undefined;
+    const e = err as ApiError;
+    fail.code = e.code || "";
+    fail.params = e.params && typeof e.params === "object" ? e.params : null;
+    if (!loggedOut(err) && !opts.quiet) setMsg(failed(e), "error");
+  }
+  if (h) S.hostBusy.delete(h.id); else S.busy = false;
+  bump();
+  return r;
+}
 
 export function addOpen(): void {
   if (!S.add) {

@@ -7,11 +7,35 @@
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { bump, canvas, dss, dssLoad, memOf, newEdit, setSysState, stateOf, type Edit, type Plan, type Resync } from "./store.ts";
+import { bump, canvas, dss, dssReset, memOf, newEdit, setSysState, stateOf, type Edit, type Plan, type Resync } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { designEditAdd, designEditCount, designEditList, designEditName, designEditNameTaken, designEditOp, designEditOps, designEditPlan, designEditPreview, designEditPut, designEditRebase, designEditRevert, designEditUndo, designEditUsers, designEditValueOf, designEditCss, designEditJoin, designEditKey, designEditParts, designEditValue, designSystemModes } from "../../lib/design-system.ts";
 import { designListUrl } from "../../lib/design.ts";
+
+/**
+ * Reads session `sid`'s design system (with its design list; the newest read wins). A failed read keeps what was shown.
+ * A folder without one: the view (when chosen) shows the way to one, an edit there goes. Then the canvas draws again.
+ * (Stage 9.1g, D442: out of ./store.ts — the canvas's actions read it with the list.)
+ */
+export async function dssLoad(sid: string): Promise<void> {
+  sid = String(sid);
+  if (dss.getState().sid !== sid) dssReset(sid);
+  const seq = dss.getState().seq + 1;
+  dss.setState({ seq });
+  let r: unknown;
+  try { r = await api(`${designListUrl(sid)}/system`); } catch (err) { if (loggedOut(err)) return; r = null; }
+  const now = dss.getState();
+  if (now.sid !== sid || now.seq !== seq) return;
+  if (r === null && now.state !== undefined) return; // (a failed read keeps what was shown)
+  const state = stateOf(r);
+  const m = memOf(sid);
+  if (!state) m.edit = null;
+  // (an edit with no change yet follows the files; one with changes keeps what it started from: Save checks it)
+  if (m.edit && !m.edit.changes.length && !m.edit.saving && state && state.base) m.edit.state = state;
+  dss.setState((s) => ({ state, tick: s.tick + 1 }));
+  canvas.render();
+}
 
 /** A failed request's words (the design area's: too large has its own). */
 export function errText(err: unknown): string {

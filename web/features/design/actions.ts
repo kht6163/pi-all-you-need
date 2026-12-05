@@ -45,7 +45,7 @@ export async function load(): Promise<void> {
   const c = cv;
   if (!c) return;
   const sid = c.sid, seq = ++c.seq;
-  const { dssLoad } = await import("../design-system/store.ts");
+  const { dssLoad } = await import("../design-system/actions.ts");
   void dssLoad(sid);
   let r: any, error = "";
   try { r = await api(listUrl(sid)); } catch (err) { if (loggedOut(err)) return; if ((err as { code?: unknown }).code !== "bad_json") error = errorText(err); }
@@ -69,6 +69,20 @@ export async function load(): Promise<void> {
   }
   render();
   if (!error) void loadComments();
+}
+
+/**
+ * (Stage 9.1g, D442: out of ./store.ts openDesign) POST …/design/open `body` for session `id`: its answer; null when the
+ * opening stops (logged out, or a failure said under the composer). Only marking while the switch is off goes on with {}:
+ * the canvas still shows what was made before, and says the switch is off.
+ */
+export async function openAsk(id: string, body: Record<string, unknown>): Promise<any | null> {
+  try { return await api(`${listUrl(id)}/open`, { method: "POST", body: JSON.stringify(body) }); }
+  catch (err) {
+    if (loggedOut(err)) return null;
+    if (!((err as { code?: unknown }).code === "design_off" && !("archify" in body) && !("path" in body) && !("design" in body))) { page.notice(() => t("design.openFailed", { error: errorText(err) })); return null; }
+    return {};
+  }
 }
 
 /** The design shown and its version ({} while the list has none). */
