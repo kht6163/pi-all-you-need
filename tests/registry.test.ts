@@ -173,7 +173,7 @@ describe("validateCredential and extra fields", () => {
 describe("thinking levels and default preference", () => {
   test("resolveThinking clamps with clampThinkingLevel (default and per-session models use it)", () => {
     const m = buildRegistry({ store: new InMemoryCredentialStore(), authContext: fakeCtx() });
-    const ref = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
+    const ref = { provider: "anthropic", modelId: "claude-haiku-4-5" }; // (Stage 9.6b: pi-ai 1.8.0 lists no Sonnet 4.5; Haiku 4.5 has the same levels)
     expect(resolveThinking(m, ref, "medium")).toBe("medium");
     expect(resolveThinking(m, ref, "max")).toBe("high");
     expect(resolveThinking(m, ref, "bogus")).toBe("off");
@@ -258,7 +258,7 @@ describe("ProviderDirectory", () => {
     const d = new ProviderDirectory({ models: m, store });
     const rows = await d.availableModels();
     expect(new Set(rows.map((r) => r.provider))).toEqual(new Set(["anthropic"]));
-    const s = rows.find((r) => r.id === "claude-sonnet-4-5")!;
+    const s = rows.find((r) => r.id === "claude-haiku-4-5")!;
     expect(s).toMatchObject({ providerName: "Anthropic", reasoning: true, vision: true, needsSignIn: false });
     expect(s.thinkingLevels).toEqual(["off", "minimal", "low", "medium", "high"]);
   });

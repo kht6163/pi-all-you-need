@@ -337,6 +337,35 @@ describe("Feature 3: uploads", () => {
     expect(l).toEqual({ vision: true, limits: { maxWidth: 1000, maxHeight: 2000, maxBytes: MODEL_IMAGE_MAX_B64 }, maxImages: 2 });
   });
 
+  // (Stage 9.6b, D452) pi-durable 1.8.0's Photon returns an image unchanged only when its bytes are the declared inline
+  // type. An animated PNG (piayn's sniffImage calls it image/png, as an upload's mime) went to the model as it was; now a
+  // static PNG of its first frame. A BMP declared image/webp went as "WebP"; now a PNG, convertedFrom the declared type.
+  test("Photon: an animated PNG upload reaches the model as a static PNG; bytes of another format than declared are converted", async () => {
+    const { createNodePhotonImages } = await import("@earendil-works/pi-durable/images/node");
+    const { sniffImage, MODEL_IMAGE_MAX_B64 } = await import("../src/upload.ts");
+    const p = await createNodePhotonImages({ worker: false });
+    const limits = { maxWidth: 2000, maxHeight: 2000, maxBytes: MODEL_IMAGE_MAX_B64 };
+    const chunk = (type: string, data: Buffer) => {
+      const td = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+      const crc = Buffer.alloc(4); crc.writeUInt32BE(Bun.hash.crc32(td));
+      return Buffer.concat([len, td, crc]);
+    };
+    const png = Buffer.from(PNG_1x1, "base64");
+    const actl = Buffer.alloc(8); actl.writeUInt32BE(1, 0); // one frame, plays forever
+    const fctl = Buffer.alloc(26); fctl.writeUInt32BE(1, 4); fctl.writeUInt32BE(1, 8); fctl.writeUInt16BE(1, 20); fctl.writeUInt16BE(10, 22);
+    const apng = new Uint8Array(Buffer.concat([png.subarray(0, 33), chunk("acTL", actl), chunk("fcTL", fctl), png.subarray(33)]));
+    expect(sniffImage(apng)).toBe("image/png");
+    const a = await p.prepare(apng, "image/png", limits);
+    const out = Buffer.from(a!.data, "base64");
+    expect([a?.mimeType, sniffImage(out), out.includes(Buffer.from("acTL")), out.equals(Buffer.from(apng))]).toEqual(["image/png", "image/png", false, false]);
+    const bmp = Buffer.alloc(54 + 8 * 2); // 2x2, 24-bit, rows padded to 8 bytes
+    bmp.write("BM", 0, "latin1"); bmp.writeUInt32LE(bmp.length, 2); bmp.writeUInt32LE(54, 10); bmp.writeUInt32LE(40, 14);
+    bmp.writeInt32LE(2, 18); bmp.writeInt32LE(2, 22); bmp.writeUInt16LE(1, 26); bmp.writeUInt16LE(24, 28); bmp.writeUInt32LE(16, 34);
+    const b = await p.prepare(new Uint8Array(bmp), "image/webp", limits);
+    expect([b?.mimeType, (b as any)?.convertedFrom, sniffImage(Buffer.from(b!.data, "base64"))]).toEqual(["image/png", "image/webp", "image/png"]);
+  });
+
   test("summarize: attachment entries show text + references only (no note, no base64), queued ones too", async () => {
     const { summarize } = await import("../src/agent.ts");
     const att = { name: "a.png", display: "스크린샷.png", path: "uploads/3/a.png", size: 70, mime: "image/png", image: true, sent: true };

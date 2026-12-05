@@ -16,11 +16,11 @@
     "related": "${npm_execpath:-bun} scripts/related-tests.ts"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.7.0",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-codemode": "1.7.0",
-    "@earendil-works/pi-durable": "1.7.0",
-    "@earendil-works/pi-schema": "1.7.0",
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/pi-schema": "1.8.0",
     "@modelcontextprotocol/client": "2.3.1",
     "basedpyright": "1.40.2",
     "katex": "0.19.1",

@@ -562,6 +562,25 @@ text("y".repeat(20000));`);
       expect(readdirSync(spill).filter((n) => n.startsWith("pi-codemode-"))).toEqual([]);
     } finally { await o.close(); }
   }, 60000);
+
+  // (Stage 9.6b, D452) pi-durable 1.8.0 (pi #12594): a script that got the cut output of a tool without an output schema
+  // (an MCP tool, an extension's) used it as if whole; now the codemode result carries a nested_output_truncated warning
+  // the model sees, and the script's value is as before. piayn's transcript keeps it (the tool's output).
+  test("a nested call's cut output (a tool without an output schema): the model sees a warning naming the call", async () => {
+    const big = defineExtension({ name: "t-big", tools: [
+      defineTool({ name: "big", description: "big", parameters: Type.Object({}), execute: async () => ({ output: [{ type: "text", text: "z".repeat(400_000) }] }) }) as any,
+    ] } as any);
+    const o = await open("cut-nested", { extraExtensions: [big as any] });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      const s = await run(o.agent, c, `STUB_CODE:const r = await tools.big({}); text("got " + r.length);`);
+      const out = String(lastTool(s).output);
+      expect(lastTool(s).status).toBe("done");
+      expect(out).toMatch(/got \d+/);
+      expect(Number(/got (\d+)/.exec(out)![1])).toBeLessThan(400_000); // the script read the cut text
+      expect(out).toContain("tools.big: Output truncated");
+    } finally { await o.close(); }
+  }, 60000);
 });
 
 describe("code mode: crash resume", () => {

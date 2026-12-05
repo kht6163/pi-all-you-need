@@ -68,8 +68,10 @@ function checkInside(full: string, rootReal: string, original: string): string {
   throw new Error(`path outside the project: ${original}`);
 }
 
+// (Stage 9.6b, D452) flushDir: pi-durable 1.8.0's FileSystem method; without it here the Proxy would hand the inner
+// env's own method out (in the server, no path check, no helper)
 const PATH_METHODS = ["absolutePath", "readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile",
-  "flushFile", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove"];
+  "flushFile", "flushDir", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove"];
 
 /**
  * Host-side path check shared by the tools' env and the upload routes (src/upload.ts): realpath confinement into the

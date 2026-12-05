@@ -43,6 +43,17 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     rmSync(join(ws, "devlink"), { force: true });
     expect((await env.writeFile("after-fifo.txt", "fine", ctx)).ok).toBe(true); // helper still healthy
   });
+  test("flushDir (pi-durable 1.8.0's FileSystem method, Stage 9.6b, D452): through the path check and the helper — a folder ok, a file not_directory, a folder outside the root permission_denied", async () => {
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
+    writeFileSync(join(ws, "flush-file.txt"), "x");
+    expect((await env.flushDir(".", ctx)).ok).toBe(true);
+    const file = await env.flushDir("flush-file.txt", ctx);
+    expect(file.ok ? "ok" : file.error.code).toBe("not_directory");
+    const outside = await env.flushDir(tmp, ctx); // a folder above the root (the env is confined here)
+    expect(outside.ok ? "ok" : outside.error.code).toBe("permission_denied");
+    expect((await fsPool.call("flushDir", [ws])).ok).toBe(true); // the helper itself allows it
+    rmSync(join(ws, "flush-file.txt"), { force: true });
+  });
   test("per-call timeout: only that call fails; a concurrent unrelated call succeeds; helper replaced", async () => {
     writeFileSync(join(ws, "after-fifo.txt"), "fine");
     const quick = hostHelperPool(helperJs, { timeoutMs: 500 });

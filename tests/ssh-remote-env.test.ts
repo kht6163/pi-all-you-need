@@ -98,6 +98,16 @@ describe("beyond the suite", () => {
     expect(readdirSync(spill, { recursive: true })).toEqual([]);
   });
 
+  test("flushDir (pi-durable 1.8.0's FileSystem method, Stage 9.6b, D452) over the helper: a folder ok, a file not_directory, a folder outside the root permission_denied", async () => {
+    const { env, dir } = fresh();
+    writeFileSync(join(dir, "f.txt"), "x");
+    expect((await env.flushDir(".", ctx)).ok).toBe(true);
+    const file = await env.flushDir("f.txt", ctx);
+    expect(file.ok ? "ok" : file.error.code).toBe("not_directory");
+    const outside = await env.flushDir(rhome, ctx);
+    expect(outside.ok ? "ok" : outside.error.code).toBe("permission_denied");
+  });
+
   test("the key installer (3.9c2's install-key): the public key into the host's authorized_keys, once", async () => {
     const pub = (await t.publicKey(hostId))!;
     expect((await t.installKey(hostId, pub.sha256)).sha256).toBe(pub.sha256);

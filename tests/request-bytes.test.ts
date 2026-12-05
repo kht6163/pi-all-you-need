@@ -6,6 +6,7 @@
 // upgrade of pi-ai, chord or pi-durable that changes these bytes fails here with the case named: write the fixture again
 // only in a change whose D says what a model now receives. (Stage 6.2b, D344) pi-ai 1.7.0 changes one of the 26: the
 // second request of "reasoning_text with reasoning_opaque" replays the answer's reasoning_opaque (+34 B); the rest equal.
+// (Stage 9.6b, D452) pi-ai, chord and pi-durable 1.8.0 change none of the 26.
 //   bun test tests/request-bytes.test.ts
 import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

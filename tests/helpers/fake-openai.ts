@@ -5,12 +5,15 @@
 //   GET  /big/models           a 6 MiB body (over the discovery cap)
 //   GET  /notjson/models       text that is not JSON
 // `seen` records every request's method, path and authorization header (to check which key went where); `bodies` each
-// chat request's JSON body (Stage 5.0e: what a model's meta sends, reasoning_effort, image parts).
-export type FakeOpenAI = { base: string; port: number; seen: { method: string; path: string; auth: string | null }[]; bodies: any[]; stop: () => void };
+// chat request's JSON body (Stage 5.0e: what a model's meta sends, reasoning_effort, image parts). `failNext(message, n)`
+// (Stage 9.6b): the next n chat requests stream an error event `data: {"error": {message, type: "upstream_error"}}`
+// instead of the answer (a gateway whose upstream stream broke, pi #12605).
+export type FakeOpenAI = { base: string; port: number; seen: { method: string; path: string; auth: string | null }[]; bodies: any[]; failNext: (message: string, n?: number) => void; stop: () => void };
 
 export function fakeOpenAI(o: { key?: string; models?: unknown[] } = {}): FakeOpenAI {
   const seen: FakeOpenAI["seen"] = [];
   const bodies: any[] = [];
+  const failing: string[] = [];
   const models = o.models ?? [{ id: "fake-small", object: "model", owned_by: "fake" }, { id: "fake-large", object: "model", max_model_len: 32768 }];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -27,6 +30,10 @@ export function fakeOpenAI(o: { key?: string; models?: unknown[] } = {}): FakeOp
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
         const body: any = await req.json().catch(() => ({}));
         bodies.push(body);
+        const failure = failing.shift();
+        if (failure !== undefined) {
+          return new Response(`data: ${JSON.stringify({ error: { message: failure, type: "upstream_error" } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+        }
         const last = [...(body.messages ?? [])].reverse().find((m: any) => m?.role === "user");
         const text = typeof last?.content === "string" ? last.content : (last?.content ?? []).map((p: any) => p?.text ?? "").join("");
         const chunk = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "fake-1", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -38,5 +45,6 @@ export function fakeOpenAI(o: { key?: string; models?: unknown[] } = {}): FakeOp
     },
   });
   const port = server.port!;
-  return { base: `http://127.0.0.1:${port}`, port, seen, bodies, stop: () => server.stop(true) };
+  const failNext = (message: string, n = 1) => { for (let i = 0; i < n; i++) failing.push(message); };
+  return { base: `http://127.0.0.1:${port}`, port, seen, bodies, failNext, stop: () => server.stop(true) };
 }

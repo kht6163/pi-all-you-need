@@ -40,10 +40,14 @@ import { errLine } from "./mask.ts";
  * What the purge's SQL was written against. A pi-durable upgrade that changes any of it skips the purge (logged) until
  * this code is looked at again: tests/purge.test.ts "the pin" fails first. When raising it, check the new tables and
  * columns, what a record holds that points at another conversation (parent, owner), and the task and submission states.
+ * (Stage 9.6b, D452) 1.8.0's schema 3 only stores tasks.kind, submissions.request_id and documents' kind and key_value as
+ * plain text instead of JSON string literals; the purge reads none of them, so its SQL is the same on 2 and 3. Both are
+ * known: the purge runs before the Harness opens (and migrates) the database, so the first start after the upgrade
+ * still sees schema 2 (tests/purge.test.ts "schema 2 and 3").
  */
 export const PURGE_DURABLE = {
-  version: "1.7.0",
-  schema: 2,
+  version: "1.8.0",
+  schemas: [2, 3] as readonly number[],
   tables: {
     conversations: ["id", "owner_conversation_id", "owner_task_id", "record"],
     entries: ["id", "conversation_id", "head", "commit_seq", "record"],
@@ -169,7 +173,7 @@ export function installedDurable(): string {
 export async function pinProblem(db: NodeSqliteDatabase, version = installedDurable()): Promise<string | undefined> {
   if (version !== PURGE_DURABLE.version) return `pi-durable ${version} (the purge knows ${PURGE_DURABLE.version})`;
   const s = await db.get<{ version?: number }>("SELECT version FROM durable_schema").catch(() => undefined);
-  if (Number(s?.version) !== PURGE_DURABLE.schema) return `schema ${s?.version ?? "none"} (the purge knows ${PURGE_DURABLE.schema})`;
+  if (!PURGE_DURABLE.schemas.includes(Number(s?.version))) return `schema ${s?.version ?? "none"} (the purge knows ${PURGE_DURABLE.schemas.join(", ")})`;
   for (const [table, want] of Object.entries(PURGE_DURABLE.tables)) {
     const cols = (await db.all<{ name: string }>(`PRAGMA table_info(${table})`)).map((c) => c.name);
     if (cols.join(",") !== want.join(",")) return `table ${table}: ${cols.join(",") || "missing"} (the purge knows ${want.join(",")})`;

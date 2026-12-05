@@ -86,7 +86,8 @@ describe("src/purge.ts on a database made here", () => {
     const d = await openNodeSqliteDatabase(db, { mode: "read-only" });
     try {
       expect(await pinProblem(d)).toBeUndefined();
-      expect(await pinProblem(d, "1.8.0")).toBe("pi-durable 1.8.0 (the purge knows 1.7.0)");
+      expect(await d.get("SELECT version FROM durable_schema")).toEqual({ version: 3 }); // (Stage 9.6b) a new database: 1.8.0's
+      expect(await pinProblem(d, "1.9.0")).toBe("pi-durable 1.9.0 (the purge knows 1.8.0)");
       const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map((r) => r.name);
       expect(tables).toEqual(["conversations", "document_revisions", "documents", "durable_metadata", "durable_schema", "entries", "record_ids", "submissions", "tasks"]);
     } finally { await d.close(); }
@@ -125,12 +126,38 @@ describe("src/purge.ts on a database made here", () => {
     const { dir, db } = await fresh();
     const before = await countRows(db);
     plan(dir, PLAN);
-    env({ PIAYN_STUB: "1", PIAYN_PURGE_DURABLE: "1.8.0" });
+    env({ PIAYN_STUB: "1", PIAYN_PURGE_DURABLE: "1.9.0" });
     const last = await startupPurge({ dbPath: db, dataDir: dir, log });
     expect(last).toMatchObject({ skipped: "version", purged: [], rows: 0 });
     expect(await countRows(db)).toEqual(before);
     expect([existsSync(join(dir, PLAN_FILE)), existsSync(join(dir, RUNNING_FILE)), existsSync(join(dir, BACKUP_FILE))]).toEqual([true, false, false]);
-    expect(logs).toContain("purge skipped: pi-durable 1.8.0 (the purge knows 1.7.0); 3 session(s) wait");
+    expect(logs).toContain("purge skipped: pi-durable 1.9.0 (the purge knows 1.8.0); 3 session(s) wait");
+  });
+
+  test("schema 2 and 3 (Stage 9.6b, D452): a schema-2 database (pi-durable 1.7.0's) purged before the Harness migrates it; opened by 1.8.0 it is schema 3 (indexed strings plain), purged the same; schema 4 is not known", async () => {
+    const dir = join(tmp, `u${++n}`);
+    mkdirSync(dir, { recursive: true });
+    const db = join(dir, "piayn.sqlite");
+    copyFileSync(join(import.meta.dir, "fixtures", "old-tombstones.sqlite"), db); // (9.5g3: made by pi-durable 1.7.0)
+    const one = async (q: string) => (await sql<any>(db, q))[0];
+    expect([(await one("SELECT version FROM durable_schema")).version, (await one("SELECT kind FROM tasks LIMIT 1")).kind]).toEqual([2, '"pi.generation"']);
+    plan(dir, { 3: [3] }, 1);
+    expect(await startupPurge({ dbPath: db, dataDir: dir, log })).toMatchObject({ purged: ["3"], kept: [], backup: true });
+    expect((await sql<{ id: number }>(db, "SELECT id FROM conversations ORDER BY id")).map((r) => r.id)).toEqual([15, 27, 39, 50]);
+    expect((await one("SELECT version FROM durable_schema")).version).toBe(2); // the purge does not migrate
+    // what the Harness does next at that start: 1.8.0's storage migrates it to 3 (not undone: 1.7.0 would refuse it)
+    const s: any = await openNodeSqliteStorage(db);
+    await s.close?.();
+    expect((await one("SELECT version FROM durable_schema")).version).toBe(3);
+    expect(await sql(db, "SELECT DISTINCT kind FROM tasks")).toEqual([{ kind: "pi.generation" }]);
+    expect((await sql<{ r: string }>(db, "SELECT request_id AS r FROM submissions")).every((x) => x.r.startsWith("person:"))).toBe(true);
+    expect((await sql<{ kind: string; k: string }>(db, "SELECT kind, key_value AS k FROM documents")).every((x) => !x.kind.startsWith('"') && x.k === "")).toBe(true);
+    plan(dir, { 50: [50] }, 1);
+    expect(await startupPurge({ dbPath: db, dataDir: dir, log })).toMatchObject({ purged: ["50"], kept: [] });
+    expect((await sql<{ id: number }>(db, "SELECT id FROM conversations ORDER BY id")).map((r) => r.id)).toEqual([15, 27, 39]);
+    const w = await openNodeSqliteDatabase(db);
+    await w.run("UPDATE durable_schema SET version = 4");
+    try { expect(await pinProblem(w)).toBe("schema 4 (the purge knows 2, 3)"); } finally { await w.close(); }
   });
 
   test("a database older than its plan (a restored backup): not purged, the plan dropped", async () => {
@@ -260,7 +287,7 @@ describe("over HTTP: deleted for good, restarted", () => {
 
   test("a pi-durable that does not match: the start goes on, nothing purged; a failure in the transaction: the same", async () => {
     await start({ PIAYN_PURGE_DURABLE: "9.9.9" });
-    await waitLog(s, "purge skipped: pi-durable 9.9.9 (the purge knows 1.7.0); 1 session(s) wait");
+    await waitLog(s, "purge skipped: pi-durable 9.9.9 (the purge knows 1.8.0); 1 session(s) wait");
     await s.stop();
     expect(await countRows(dbPath)).toEqual(before);
     await start({ PIAYN_PURGE_FAIL_AT: "entries" });
@@ -359,6 +386,9 @@ describe("a database of before the trash (its tombstones filled in)", () => {
     // 3 and 27 are past their 7 days: finished; 27 stays for its live fork 39; 50 waits (its 7 days not up)
     await poll("the plan holds 3 only", () => { try { return JSON.stringify(JSON.parse(readFileSync(join(data, PLAN_FILE), "utf8")).sessions) === JSON.stringify({ 3: [3] }); } catch { return false; } }, { ms: 10_000 });
     await s.stop();
+    // (Stage 9.6b, D452) the fixture was schema 2 (pi-durable 1.7.0); the server's Harness migrated it to 1.8.0's 3
+    expect(await sql(dbPath, "SELECT version FROM durable_schema")).toEqual([{ version: 3 }]);
+    expect(await sql(dbPath, "SELECT DISTINCT kind FROM tasks")).toEqual([{ kind: "pi.generation" }]);
   }, 60000);
 
   test("the next start purges 3's rows; 27 (its fork's source) and 50 (its 7 days not up) stay; the fork and the live session open", async () => {

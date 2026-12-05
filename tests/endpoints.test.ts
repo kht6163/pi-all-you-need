@@ -286,4 +286,21 @@ describe("routes (stub server)", () => {
     expect(srv.log()).not.toContain(KEY);
     await waitLog(srv, "endpoint added: ep-route-fake");
   }, 30_000);
+
+  // (Stage 9.6b, D452) pi-ai 1.8.0 counts a gateway's "upstream SSE stream failed" as retryable (pi #12605, utils/retry.js);
+  // pi-durable's generation (harness/generation.js) retries what it says, so piayn's runs retry it with no code of piayn's
+  // (src/limits.ts classify leaves it to the Harness: not a limit). 1.7.0 ended the run with the error.
+  test("a stream that fails upstream_error: upstream SSE stream failed is retried (the second request answers)", async () => {
+    const c = client(srv.base);
+    const a = await c.post("/api/endpoints", { name: "Retry fake", baseUrl: `${fake.base}/v1`, apiKey: KEY, models: [{ id: "fake-small" }], allowLocal: true });
+    expect([a.status, a.j.endpoint?.id]).toEqual([200, "ep-retry-fake"]);
+    const sid = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    expect((await c.post(`/api/sessions/${sid}/model`, { provider: "ep-retry-fake", modelId: "fake-small", thinkingLevel: "off" })).status).toBe(200);
+    const n0 = fake.bodies.length;
+    fake.failNext("upstream_error: upstream SSE stream failed");
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "retry hello" })).status).toBe(202);
+    expect((await waitReply(c, sid, "fake reply: retry hello", 15_000)).text).toBe("fake reply: retry hello");
+    expect(fake.bodies.length - n0).toBe(2);
+    expect((await c.post("/api/endpoints/ep-retry-fake/delete", {})).status).toBe(200);
+  }, 30_000);
 });

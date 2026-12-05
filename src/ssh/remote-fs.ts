@@ -31,7 +31,7 @@ const IO: ConfineIo & { stat(p: string): Promise<{ isDirectory(): boolean }> } =
 
 /** The methods whose first argument is a path (confined-env.ts PATH_METHODS, the reader's open, an upload's create). */
 const ONE_PATH = new Set(["absolutePath", "readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile",
-  "flushFile", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove", "openBinaryReader", "createNewFile"]);
+  "flushFile", "flushDir", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove", "openBinaryReader", "createNewFile"]);
 const READER = new Set(["r.info", "r.read", "r.scanLines", "r.close"]);
 const TEST_ONLY = new Set(["__sleep", "__fds"]);
 

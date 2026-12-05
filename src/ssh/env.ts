@@ -57,7 +57,7 @@ export type RemoteEnvOptions = {
 /** The variables a caller's options.env may not set on a remote host (its login environment's own; review I5). */
 const KEPT = new Set(["PATH", "TZ", "HOME"]);
 const PATH_METHODS = ["absolutePath", "readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile",
-  "flushFile", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove"];
+  "flushFile", "flushDir", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove"]; // flushDir: Stage 9.6b, D452
 const SAFE_NAME_PART = /^[A-Za-z0-9._-]{0,64}$/;
 const safeNamePart = (v: unknown) => v === undefined || v === null || (typeof v === "string" && SAFE_NAME_PART.test(v) && !v.includes(".."));
 /** No timeout given: the longest the helper takes. */

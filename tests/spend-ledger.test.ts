@@ -458,7 +458,7 @@ describe("the ledger (stub agent)", () => {
     try {
       const table = (suffix: string) => (db.query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ?`).all(`%${suffix}`) as any[]).map((r) => r.name).find((n: string) => n.endsWith(suffix))!;
       const docs = table("documents"), revs = table("document_revisions");
-      const id = (db.query(`SELECT id FROM ${docs} WHERE kind = ? AND scope_kind = 'session'`).get(JSON.stringify("piayn.spend")) as any).id; // (kinds are stored as JSON)
+      const id = (db.query(`SELECT id FROM ${docs} WHERE kind = ? AND scope_kind = 'session'`).get("piayn.spend") as any).id; // (kinds are plain text since pi-durable 1.8.0's schema 3; JSON before, Stage 9.6b)
       const count = () => (db.query(`SELECT COUNT(*) AS n FROM ${revs} WHERE document_id = ?`).get(id) as any).n as number;
       let most = 0;
       for (let i = 0; i < 2 * CHECKPOINT_EVERY + 3; i++) {

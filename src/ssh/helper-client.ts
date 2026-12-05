@@ -639,7 +639,7 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     listDir: (v) => Array.isArray(v) && v.every(info),
     openBinaryReader: (v) => plainObj(v) && Number.isInteger(v.handle) && v.handle > 0 && Object.keys(v).length === 1,
     "r.scanLines": (v) => plainObj(v) && Object.values(v).every(num),
-    writeFile: nothing, appendFile: nothing, truncateFile: nothing, flushFile: nothing, createDir: nothing, remove: nothing,
+    writeFile: nothing, appendFile: nothing, truncateFile: nothing, flushFile: nothing, flushDir: nothing, createDir: nothing, remove: nothing,
     renameFile: nothing, createNewFile: nothing, "r.close": nothing,
     kind: (v) => ["file", "dir", "link", "other", "missing"].includes(v),
     repoAbove: (v) => typeof v === "boolean",

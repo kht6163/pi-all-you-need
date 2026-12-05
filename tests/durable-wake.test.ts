@@ -1,6 +1,6 @@
 // Sleeping durable tasks woken by piayn's own timer (Stage 5.4h, D284; src/durable-wake.ts, wired in src/agent.ts as
 // HarnessOptions.onWake): a timer for the earliest sleep resumes the Harness when it is due (an early timer arms again,
-// a wait past setTimeout's limit in steps), a wake that says a task can run now resumes it soon (pi-durable 1.5.2–1.7.0's own
+// a wait past setTimeout's limit in steps), a wake that says a task can run now resumes it soon (pi-durable 1.5.2–1.8.0's own
 // timer was disarmed when a sleep came due with no pass after it: the task slept on), nothing before the app's first
 // resume() or after close; and in an agent: resume() and close() are the app's, a task's sleep wakes it on time.
 // (Stage 5.4w) pi-durable enables scheduling also by submit, compact, abort, Submission.wait, waitForTask and
@@ -102,7 +102,7 @@ describe("createDurableWake", () => {
     const { c, w, resumes } = make();
     w.start();
     w.onWake({ active: false, at: c.now() + 25 });
-    // the stall pi-durable 1.5.2–1.7.0's own timer has: a wake computed as the sleep came due names no `at` (and no pass followed)
+    // the stall pi-durable 1.5.2–1.8.0's own timer has: a wake computed as the sleep came due names no `at` (and no pass followed)
     c.skew(25);
     w.onWake({ active: true });
     w.onWake({ active: true });
@@ -154,7 +154,7 @@ describe("createDurableWake", () => {
 });
 
 describe("createDurableWake: scheduling enabled by another call than the app's resume() (Stage 5.4w)", () => {
-  // `scheduling`: what Harness.inspect() says (pi-durable 1.5.2–1.7.0 enables it by resume() and also by submit, admit, compact, abort,
+  // `scheduling`: what Harness.inspect() says (pi-durable 1.5.2–1.8.0 enables it by resume() and also by submit, admit, compact, abort,
   // Submission.wait, waitForTask, waitForIdle; none of these is the app's resume(), so `start` never ran)
   const flush = () => new Promise((r) => setTimeout(r, 0)); // (a look answers in a promise)
   const make = (mode: { v: string }) => {
@@ -286,7 +286,7 @@ describe("(Stage 6.1i) the scheduler's stall with a sleep that waits for a signa
     return status;
   }
 
-  test("without onWake some k leave it asleep (pi-durable 1.6.1–1.7.0's stall applies to a sleep with signals as to one without); with piayn's onWake (createDurableWake) none", async () => {
+  test("without onWake some k leave it asleep (pi-durable 1.6.1–1.8.0's stall applies to a sleep with signals as to one without); with piayn's onWake (createDurableWake) none", async () => {
     const stuck = { builtIn: [] as number[], piayn: [] as number[] };
     for (const k of KS) {
       if (await once(k, false) !== "terminal") stuck.builtIn.push(k);

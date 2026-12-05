@@ -24,8 +24,10 @@ const result = (r: any) => (r && typeof r === "object" && "ok" in r)
   ? (r.ok ? { ok: true, value: enc(r.value) } : { ok: false, error: { code: r.error?.code ?? "unknown", message: String(r.error?.message ?? r.error), path: r.error?.path } })
   : { ok: true, value: enc(r) };
 
+// (Stage 9.6b, D452) flushDir opens a folder, not a file's contents (pi-durable opens it O_DIRECTORY: no FIFO can block
+// it), so it is not one of CONTENT_OPS below
 const ALLOWED = new Set(["absolutePath", "canonicalPath", "exists", "fileInfo", "readTextFile", "readTextLines", "readBinaryFile",
-  "writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile", "listDir"]);
+  "writeFile", "appendFile", "truncateFile", "flushFile", "flushDir", "createDir", "remove", "renameFile", "listDir"]);
 
 const MIB = (n: number) => `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1)} MiB`;
 // The edit tool reports only the error code ("Could not edit file: x. Error code: file_too_large."), so the code itself
