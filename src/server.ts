@@ -46,6 +46,7 @@ import { createGhTokenReader } from "./github.ts"; // gh's stored token, read fo
 import { createHostKeys, GH_START_WAIT_MS, piAgentDir, piAgentLabel } from "./host-keys.ts"; // the owner's keys outside this home masked (Stage 6.4t, D352)
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
+import { startupPurge } from "./purge.ts";
 import { rotatingLog } from "./logfile.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
@@ -434,6 +435,10 @@ export async function serve(opts: ServeOptions) {
   clock.mark("gh wait");
   // Waiting out provider limits (Stage 3.9u, D179, src/features/limits.ts): the gate over data/limits.json (600)
   const limits = createLimits({ file: join(paths.data, "limits.json"), log, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), tuning: limitTuning(process.env.PIAYN_LIMIT_TUNING), simulate: process.env.PIAYN_LIMIT_SIMULATE }); // (3.9u2) simulated limits armed at start
+  // (Stage 9.5g2, D449) the rows of deleted sessions the trash finished go now, before the Harness opens (it caches
+  // them while open); never throws, never stops the start (src/purge.ts)
+  await startupPurge({ dbPath, dataDir: paths.data, log, now: Date.now() + clockOffset });
+  clock.mark("purge");
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
@@ -916,9 +921,10 @@ export async function serve(opts: ServeOptions) {
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
   const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, runners, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)
-  const trash = registerDeleted({ route, json, log, agent, projects, backends, quietBackend, uploadsOf, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, revive: (id) => { goneIds.delete(id); }, onHostReady: (fn) => ssh.transport.onState((s) => { if (s.state === "ready") fn(); }) }); // the trash, deleted sessions finished (Stage 9.5g1, D449)
+  const trash = registerDeleted({ route, json, log, agent, projects, backends, quietBackend, uploadsOf, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, revive: (id) => { goneIds.delete(id); }, onHostReady: (fn) => ssh.transport.onState((s) => { if (s.state === "ready") fn(); }), dataDir: paths.data, dbPath }); // the trash, deleted sessions finished (Stage 9.5g1, D449)
   // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
   agent.harness.resume();
+  await trash.syncPurged(); // (Stage 9.5g2) what the start's purge did: the items of the purged sessions go, Spend keeps their labels (before listen and Spend's load)
   // (Stage 6.8j, D365) a session whose worktree the previous run was making when it stopped (meta.worktreePending; it
   // held the session's lock, so nothing ran in it): deleted before any request, as a failure would delete it. (Stage
   // 6.9a, D368) What its make left goes after (its claim): a local project's at once, an SSH project's once its host

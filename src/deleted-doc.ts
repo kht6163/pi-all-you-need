@@ -32,8 +32,8 @@ export type Deleted = {
   pip?: true;
   /** (Stage 9.5g2) a tombstone of before the trash, filled in once: not restorable */
   old?: true;
-  /** what Spend shows for it once its rows are gone (Stage 9.5g2 moves it into piayn.spend) */
-  spend: { t: string; p?: string };
+  /** what Spend shows for it once its rows are gone (Stage 9.5g2 moves it into piayn.spend's `gone`) */
+  spend: GoneSpend;
   /** the delete's own hooks (the default and `after` ones) ended: without it the next start runs them again (#34) */
   stop?: number;
   /** finishing began (its time was up, "delete for good", or a delete that skips the trash): no restore after it */
@@ -45,6 +45,12 @@ export type Deleted = {
   /** (Stage 9.5g2) its rows: purged, or kept (an ancestor of a live session, busy work) */
   rows?: "purged" | "kept";
 };
+/**
+ * A deleted session's label in Spend once its rows are gone (src/spend.ts ConvInfo): title, project, and how it folds
+ * (parent: its hidden link's session, a subagent's; lead + team: a team member's), its link's name, PiP's.
+ */
+export type GoneSpend = { t: string; p?: string; parent?: string; lead?: string; team?: true; name?: string; pip?: true };
+/** `backfilled` (Stage 9.5g2): when the tombstones of before the trash got their items (once). */
 export type DeletedState = { v: 1; items: Record<string, Deleted>; backfilled?: number };
 
 export const DeletedDoc = defineDoc<DeletedState>({

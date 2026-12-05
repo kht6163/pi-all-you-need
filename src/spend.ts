@@ -47,6 +47,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
+import type { GoneSpend } from "./deleted-doc.ts";
 import { hiddenLink, linkKind } from "./links.ts";
 import { errLine } from "./mask.ts";
 
@@ -87,6 +88,11 @@ export type SpendState = {
   /** Stage 3.4i (token limits). */
   limits: { daily?: number; sessions: Record<string, number> };
   settings: { cacheReads?: CacheReads };
+  /**
+   * (Stage 9.5g2, D449) The deleted sessions whose rows were purged (src/purge.ts): their labels, written by the trash
+   * (src/features/deleted.ts syncPurged), so their rows here keep a title and `deleted` (their counts stay as they were).
+   */
+  gone?: Record<string, GoneSpend>;
 };
 const initial = (): SpendState => ({ v: 1, since: 0, counted: {}, baseline: {}, days: {}, limits: { sessions: {} }, settings: {} });
 /**
@@ -262,6 +268,21 @@ export function createSpendLedger(o: SpendLedgerOptions) {
       if (typeof p.name === "string") i.name = p.name.slice(0, 60);
       if (hiddenLink(p)) i.parent = p.sessionId;
       else if (linkKind(p) === "team") { i.team = true; i.lead = p.sessionId; }
+    }
+  };
+  /** (Stage 9.5g2) A purged session (no conversation left to scan): its label from `gone`. */
+  const noteGone = (gone: Record<string, GoneSpend> | undefined) => {
+    for (const [cid, g] of Object.entries(gone ?? {})) {
+      if (!safeKey(cid) || !g || typeof g !== "object" || index.get(cid)?.session) continue;
+      const i = info(cid);
+      i.session = true;
+      i.deleted = true;
+      if (typeof g.t === "string" && g.t) i.title = g.t.slice(0, 200);
+      if (typeof g.p === "string") i.projectId = g.p;
+      if (g.pip) i.pip = true;
+      if (typeof g.name === "string") i.name = g.name.slice(0, 60);
+      if (typeof g.parent === "string") i.parent = g.parent;
+      else if (g.team && typeof g.lead === "string") { i.team = true; i.lead = g.lead; }
     }
   };
   const noteOwner = (cid: string, rec: any) => {
@@ -519,6 +540,8 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     phase = "ready";
     if (enabled()) await runSync();
     else await scanAll(async (rec) => { const cid = String(rec.id); noteOwner(cid, rec); noteMeta(cid, await h.snapshot(o.meta, rec.id, context)); });
+    // (Stage 9.5g2) the purged sessions' labels: read again (the trash writes them at the start, maybe after readLimits)
+    if ((phase as string) !== "closed") noteGone(((await h.snapshot(SpendDoc, context).catch(() => undefined)) as SpendState | undefined)?.gone ?? st.gone);
     if ((phase as string) !== "closed") scanned = true; // (a scan cut short by close returns early: not scanned)
   })().catch((e: any) => {
     if ((phase as string) === "closed") return; // (a scan cut short by close: the harness closing under it)

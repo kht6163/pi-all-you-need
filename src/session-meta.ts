@@ -6,10 +6,10 @@ import { planField, type PlanState } from "./plan.ts";
 import { type ProgressRow, scanned } from "./progress.ts";
 import { GOAL_ENTRY_KIND, type GoalEnd, goalEndField, type GoalEvent, goalField, GoalRefused, type GoalState, type GoalView, MAX_CHECKS } from "./goals.ts";
 import { clearSchedules, sendWakes } from "./schedules.ts";
-import { hiddenLink } from "./links.ts";
+import { hiddenLink, linkKind } from "./links.ts";
 import { HeldDoc } from "./held.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { DeletedDoc, type Deleted, haltAt } from "./deleted-doc.ts";
+import { DeletedDoc, type Deleted, type GoneSpend, haltAt } from "./deleted-doc.ts";
 import { context, forkedField, linkField, normalizeTitle, projectOf, redactions, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField } from "./session-base.ts";
 import type { Agent } from "./agent.ts";
 
@@ -408,8 +408,20 @@ export async function deleteSessionLocked(conv: any, o: { trash?: boolean } = {}
   // restore wants them back; a fork's chain keeps an ancestor's uploads (src/features/deleted.ts)
   await conv.abort(context);
 }
+/** What Spend shows for a session once its rows are gone (Stage 9.5g2; as src/spend.ts noteMeta reads its meta). */
+export function goneSpend(m: any): GoneSpend {
+  const p = m?.parent, out: GoneSpend = { t: typeof m?.title === "string" ? m.title.slice(0, 200) : "" };
+  if (typeof m?.projectId === "string") out.p = m.projectId;
+  if (m?.pip) out.pip = true;
+  if (p && typeof p.sessionId === "string") {
+    if (typeof p.name === "string") out.name = p.name.slice(0, 60);
+    if (hiddenLink(p)) out.parent = p.sessionId;
+    else if (linkKind(p) === "team") { out.team = true; out.lead = p.sessionId; }
+  }
+  return out;
+}
 /** A deleted session's item (in the tombstone's commit; `m`: its meta before the delete). */
-function deletedItem(m: any, at: number, now: boolean, by: string | undefined): Deleted {
+export function deletedItem(m: any, at: number, now: boolean, by: string | undefined): Deleted {
   const wt = m.worktree, f = m.forkedFrom?.sessionId, link = m.parent?.sessionId;
   return {
     at,
@@ -420,7 +432,7 @@ function deletedItem(m: any, at: number, now: boolean, by: string | undefined): 
     ...(by ? { by } : {}),
     ...(typeof link === "string" && /^\d+$/.test(link) ? { link: String(Number(link)) } : {}),
     ...(m.pip ? { pip: true as const } : {}),
-    spend: { t: String(m.title ?? "").slice(0, 200), ...(typeof m.projectId === "string" ? { p: m.projectId } : {}) },
+    spend: goneSpend(m),
     // PiP's session is never in the trash (PiP makes a new one; its uploads go at once, src/features/pip.ts)
     ...(now || m.pip ? { final: at } : {}),
   };

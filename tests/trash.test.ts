@@ -156,7 +156,7 @@ describe.skipIf(!hasGit)("the trash over HTTP", () => {
     expect((await c.get(`/api/sessions/${d}/state`)).status).toBe(404);
     await waitLog(s, `session ${d}: its delete was cut short; it goes on`);
     await poll("its delete marked stopped", async () => (await item(d))?.restorable === true, { ms: 10_000 });
-    expect(await item(b)).toMatchObject({ state: "purging" }); // (an earlier one waits for its rows)
+    expect(await item(b)).toBeUndefined(); // (an earlier one finished: its rows went at a start, Stage 9.5g2)
     const r = await c.post(`/api/trash/${d}/restore`, {});
     expect([r.status, r.j.restored]).toEqual([200, [d]]);
     expect((await c.get(`/api/sessions/${d}/state`)).status).toBe(200);

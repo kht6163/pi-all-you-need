@@ -7,7 +7,9 @@
 //                             provider-key (600: the CLIProxyAPI key + the address it belongs to), provider.json (600),
 //                             credentials.json (600: built-in provider keys and sign-ins, Pi auth.json format; NOT the
 //                             login token, which stays in auth.json), device-id (600: random UUID for ChatGPT sign-in),
-//                             projects.json (600: the project list; see projects.ts)
+//                             projects.json (600: the project list; see projects.ts); purge-plan.json, purge-last.json
+//                             (and purge-running/failed.json, compact-request.json, purge-backup.json with
+//                             piayn.sqlite.before-purge for 7 days): the deleted sessions' rows (Stage 9.5g2, src/purge.ts)
 //   $PIAYN_HOME/logs/         server.log
 //   $PIAYN_HOME/homes/<id>/   the HOME of an Archify or design check run (archify-<session>, design-<session>: 700, made on
 //                             first use); until Stage 6.4 also each project's sandbox HOME (homes/<project id>: nothing

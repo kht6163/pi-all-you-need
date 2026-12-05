@@ -7,7 +7,10 @@
  * for a delete that skips the trash (a project's, a session that failed to be made, PiP's): the final hooks (its design
  * and Archify folders), its worktree folder (the branch stays), its uploads. Each step is written to
  * the item when it ends, so a server that stops in the middle goes on from there at its next start (#34), as it runs
- * again the delete's own hooks of an item without `stop`. Its rows go at a later start (Stage 9.5g2).
+ * again the delete's own hooks of an item without `stop`. Its rows go at a later start (Stage 9.5g2): once finished
+ * (and no live or trashed session reads it through its fork chain) it is in data/purge-plan.json (planRows), which the
+ * next start runs before the Harness opens (src/purge.ts startupPurge); syncPurged then takes its item away (Spend keeps
+ * its label in `gone`). The sessions deleted before the trash get an `old` item once (backfill).
  *
  * Uploads (user decision 2026-12-05): the folder goes unless a session that may still read it — a live one, or one in
  * the trash (a restore brings it back) — has it in its meta.forkedFrom chain (a fork shows its ancestor's attachments):
@@ -22,10 +25,12 @@
  */
 import { context, getSession, SessionMeta, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
-import { DeletedDoc, type Deleted, type DeletedState, dueOf, haltAt, stepEnded, type StepEnd, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
+import { DeletedDoc, type Deleted, type DeletedState, dueOf, finished, haltAt, stepEnded, type StepEnd, TRASH_DAYS, TRASH_MS, trashState } from "../deleted-doc.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
-import { RestoreRefused, restoreSession, runFinalHooks, runStopHooks, setDeleteSettler } from "../session-meta.ts";
+import { currentNextSeq, readLast, writeLast, writePlan } from "../purge.ts";
+import { deletedItem, RestoreRefused, restoreSession, runFinalHooks, runStopHooks, setDeleteSettler } from "../session-meta.ts";
+import { SpendDoc } from "../spend.ts";
 import { worktreeSharers } from "../session-folder.ts";
 import type { Uploads } from "../upload.ts";
 import { removeWorktree } from "../worktrees.ts";
@@ -48,6 +53,9 @@ export type DeletedDeps = {
   revive: (id: string) => void;
   /** run `fn` when an SSH host gets ready (what waited for it is tried again) */
   onHostReady?: (fn: () => void) => void;
+  /** (Stage 9.5g2) the home's data folder (the purge's plan and result, src/purge.ts) and its database */
+  dataDir: string;
+  dbPath: string;
 };
 
 export function registerDeleted(d: DeletedDeps) {
@@ -148,7 +156,7 @@ export function registerDeleted(d: DeletedDeps) {
       if (r) await write(id, (x) => { x.up = r; });
     }
   };
-  /** Finishes `ids` (in order), then looks again at what was kept (a fork or a sharer may be gone now). */
+  /** Finishes `ids` (in order), then looks again at what was kept (a fork or a sharer may be gone now); the plan after. */
   const finishMany = async (ids: string[]): Promise<void> => {
     let cache: Set<string> | undefined;
     const readers = async () => (cache ??= await forkReaders(await read(), Date.now()));
@@ -157,6 +165,21 @@ export function registerDeleted(d: DeletedDeps) {
     for (const [id, it] of Object.entries(items)) {
       if (it.final !== undefined && !ids.includes(id) && (it.wt === "kept" || it.up === "kept")) await finishOne(id, readers);
     }
+    await planRows();
+  };
+  /**
+   * (Stage 9.5g2) data/purge-plan.json: the finished sessions whose rows the next start removes (src/purge.ts) — not
+   * one a live or trashed session reads through its fork chain (the SQL checks pi-durable's own links again).
+   */
+  const planRows = async (): Promise<void> => {
+    try {
+      const items = await read();
+      const ready = Object.entries(items).filter(([, it]) => finished(it) && it.rows !== "purged");
+      const held = ready.length ? await forkReaders(items, Date.now()) : new Set<string>();
+      const sessions: Record<string, number[]> = {};
+      for (const [id] of ready) if (!held.has(id)) sessions[id] = [Number(id)];
+      writePlan(d.dataDir, sessions, Object.keys(sessions).length ? await currentNextSeq(d.dbPath) : 0);
+    } catch (e: any) { log(`purge: its plan was not written: ${errLine(e)}`); }
   };
   /** Its time up, or begun and not done: finished now. */
   const finishDue = () => serial(async () => finishMany(dueOf(await read(), Date.now())));
@@ -204,8 +227,63 @@ export function registerDeleted(d: DeletedDeps) {
     return done;
   });
 
+  /**
+   * (Stage 9.5g2) Once at the start, after the Harness opened: what the start's purge (src/purge.ts startupPurge) did —
+   * the purged sessions' items go (their labels into Spend's `gone`, while Spend counts them), the kept ones say so.
+   */
+  const syncPurged = async (): Promise<void> => {
+    const last = readLast(d.dataDir);
+    if (!last || last.synced) return;
+    try {
+      await h.commit(async (tx: any) => {
+        const doc = await tx.doc(DeletedDoc), spend = await tx.doc(SpendDoc);
+        for (const id of last.purged) {
+          const it: Deleted | undefined = doc.items[id];
+          if (!it) continue;
+          // (set, then read back through the doc: a write into the value `??=` returns would not be recorded)
+          if (spend.counted?.[id]) { if (!spend.gone) spend.gone = {}; spend.gone[id] = { ...it.spend }; }
+          delete doc.items[id];
+        }
+        for (const id of last.kept) { const it = doc.items[id]; if (it && it.rows !== "kept") it.rows = "kept"; }
+        for (const id of Object.keys(spend.gone ?? {})) if (!spend.counted?.[id]) delete spend.gone[id];
+      }, context);
+      writeLast(d.dataDir, { ...last, synced: true });
+    } catch (e: any) { log(`purge: its result was not taken in: ${errLine(e)}; tried again at the next start`); }
+  };
+  /**
+   * (Stage 9.5g2) Once: the sessions deleted before the trash (a tombstone without an item) get one, `old` (not
+   * restorable; their hooks and worktree went at their delete): their uploads and rows go as any other's.
+   */
+  const backfill = async (): Promise<void> => {
+    const st = (await h.snapshot(DeletedDoc, context).catch(() => undefined)) as DeletedState | undefined;
+    if (st?.backfilled) return;
+    const items = st?.items ?? {}, found: Record<string, Deleted> = {};
+    let cursor: any;
+    for (let pages = 0; pages < 100_000; pages++) {
+      const c0 = cursor;
+      const page: any = await h.commit((tx: any) => tx.scanConversations({}, 200, c0), context);
+      for (const c of page.items as any[]) {
+        const id = String(c.id);
+        if (items[id]) continue;
+        const m: any = await h.snapshot(SessionMeta, c.id, context).catch(() => undefined);
+        if (!m?.createdAt || !m.deletedAt) continue;
+        const at = Number(m.deletedAt) || Date.now();
+        found[id] = { ...deletedItem(m, at, false, undefined), old: true, stop: at, hooks: at, wt: "done" };
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    await h.commit(async (tx: any) => {
+      const doc = await tx.doc(DeletedDoc);
+      for (const [id, it] of Object.entries(found)) doc.items[id] ??= it;
+      doc.backfilled = Date.now();
+    }, context);
+    if (Object.keys(found).length) log(`trash: ${Object.keys(found).length} session(s) deleted before the trash added (their rows and uploads go)`);
+  };
+
   /** At the start (after the Harness opened and its runs resumed): a delete cut short goes on, then what is due. */
   const resume = async (): Promise<void> => {
+    await backfill().catch((e: any) => log(`trash: the earlier deletes were not added: ${errLine(e)}`));
     const items = await read();
     for (const [id, it] of Object.entries(items)) {
       if (it.stop !== undefined) continue;
@@ -259,5 +337,5 @@ export function registerDeleted(d: DeletedDeps) {
     } catch (e) { return refused(e); }
   });
 
-  return { resume, finishDue, restore, purgeNow, items: read };
+  return { resume, finishDue, restore, purgeNow, items: read, syncPurged, planRows };
 }
