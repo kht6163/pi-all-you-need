@@ -126,6 +126,9 @@ describe("POST /api/sessions/:id/resend", () => {
       [{ entryId: u[0].entryId, text: "  " }, 400, "text_required"],
       [{ entryId: u[0].entryId, requestId: "" }, 400, "bad_request_id"],
       [{ entryId: u[0].entryId, requestId: "x".repeat(101) }, 400, "bad_request_id"],
+      // (Stage 9.6b, D452) pi-durable 1.8.0 refuses a request id with NUL or a lone surrogate (before: a 500 here)
+      [{ entryId: u[0].entryId, requestId: "a\u0000b" }, 400, "bad_request_id"],
+      [{ entryId: u[0].entryId, requestId: "a\ud800" }, 400, "bad_request_id"],
       [{ entryId: u[0].entryId, model: "stub-key" }, 400, "unknown_model"],
       [{ entryId: u[0].entryId, model: { provider: "stub-key", modelId: "nope" } }, 400, "unknown_model"],
       [{ entryId: u[0].entryId, model: { provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "huge" } }, 400, "bad_thinking"],
@@ -144,6 +147,19 @@ describe("POST /api/sessions/:id/resend", () => {
     expect([big.status, big.j.code]).toEqual([413, "message_too_large"]);
     expect(await sessionsCount()).toBe(before);
   }, 60000);
+
+  // (Stage 9.6b, D452) POST /messages keeps a requestId loosely (a bad one is dropped, the message sent): one with NUL or a
+  // lone surrogate, which pi-durable 1.8.0 refuses in submissionByRequest, is dropped too (before: a 500, nothing sent)
+  test("a message whose requestId holds NUL or a lone surrogate: sent, the id dropped", async () => {
+    const sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    for (const [n, requestId] of [[1, "m\u0000"], [2, "m\udc00"]] as const) {
+      const r = await c.post(`/api/sessions/${sid}/messages`, { text: `odd id ${n}`, requestId });
+      expect([n, r.status]).toEqual([n, 202]);
+      expect(answers(await idleState(c, sid, n)).length).toBe(n);
+    }
+    expect(users(await idleState(c, sid, 2))).toEqual(["odd id 1", "odd id 2"]);
+    expect((await c.post(`/api/sessions/${sid}/delete`, {})).status).toBe(200);
+  }, 30000);
 
   test("edit: forks just before the message and sends the edited text; title, lineage; the source is unchanged", async () => {
     const u = userItems(st0);

@@ -92,8 +92,9 @@ describe("refusals", () => {
   test("the request checks", () => {
     expect([{}, { a: 1 }, null, undefined, [], "x", 0, false, true].map(isJsonObject)).toEqual([true, true, false, false, false, false, false, false, false]);
     expect(objectRequired("bad_goal")).toEqual({ error: "a JSON object is required", code: "bad_goal" });
-    const ids: unknown[] = [undefined, "", "a", "x".repeat(100), "x".repeat(101), 7, null];
-    expect(ids.map(looseRequestId)).toEqual([undefined, "", "a", "x".repeat(100), undefined, undefined, undefined]);
-    expect(ids.map(badRequestId)).toEqual([false, true, false, false, true, true, true]);
+    // (Stage 9.6b, D452) NUL and a lone surrogate (pi-durable 1.8.0 refuses such a request id); a surrogate pair is fine
+    const ids: unknown[] = [undefined, "", "a", "x".repeat(100), "x".repeat(101), 7, null, "a\u0000", "\ud800", "a\udfffb", "\ud83d\ude00"];
+    expect(ids.map(looseRequestId)).toEqual([undefined, "", "a", "x".repeat(100), undefined, undefined, undefined, undefined, undefined, undefined, "\ud83d\ude00"]);
+    expect(ids.map(badRequestId)).toEqual([false, true, false, false, true, true, true, true, true, true, false]);
   });
 });

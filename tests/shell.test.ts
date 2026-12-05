@@ -389,7 +389,7 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
     // another id: run again
     expect((await c.post(`/api/sessions/${sid}/shell`, { command: "sleep 0.6; echo rid-once", requestId: "rid-5.0v-2" })).status).toBe(202);
     await until("its second card", state, async (st: any) => !st.shell && shells(st).filter((i: any) => i.command === "sleep 0.6; echo rid-once").length === 2);
-    for (const requestId of ["", "x".repeat(101), 5, null]) {
+    for (const requestId of ["", "x".repeat(101), 5, null, "a\u0000", "a\ud800"]) { // (NUL, a lone surrogate: Stage 9.6b)
       const b = await c.post(`/api/sessions/${sid}/shell`, { command: "true", requestId });
       expect([JSON.stringify(requestId).slice(0, 10), b.status, b.j.code]).toEqual([JSON.stringify(requestId).slice(0, 10), 400, "bad_request_id"]);
     }

@@ -9,7 +9,8 @@
  * - "none": both as they are (fixed English texts).
  * The request checks every route spelled out: isJsonObject (a JSON object, not null or an array) with objectRequired
  * (its 400 body, "a JSON object is required"), and the two requestId rules the routes have (looseRequestId: kept when a
- * string of at most 100 characters, else dropped; badRequestId: present and not 1-100 characters, a 400).
+ * string of at most 100 characters, else dropped; badRequestId: present and not 1-100 characters, a 400; both: no NUL
+ * and no lone surrogate, Stage 9.6b).
  * Imports only src/mask.ts.
  */
 import { maskAll, maskDeep } from "./mask.ts";
@@ -31,7 +32,12 @@ export const isJsonObject = (body: unknown): body is Record<string, any> => !!bo
 /** The 400 body for a request that is not a JSON object. */
 export const objectRequired = (code: string): RefusalBody => ({ error: "a JSON object is required", code });
 
-/** A requestId kept as it is when it is a string of at most 100 characters (an empty one too), else none. */
-export const looseRequestId = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 100 ? v : undefined);
-/** Whether a requestId is given and is not a string of 1-100 characters (the routes that answer 400 bad_request_id). */
-export const badRequestId = (v: unknown): boolean => v !== undefined && (typeof v !== "string" || !v || v.length > 100);
+/**
+ * (Stage 9.6b, D452) Text a request id may hold: no NUL and no lone surrogate. pi-durable 1.8.0 stores request ids as
+ * plain text and refuses such a one (Tx.createSubmission, submissionByRequest), which a route would answer as a 500.
+ */
+const plainText = (v: string): boolean => !v.includes("\0") && v.isWellFormed();
+/** A requestId kept as it is when it is a string of at most 100 characters (an empty one too) of plain text, else none. */
+export const looseRequestId = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 100 && plainText(v) ? v : undefined);
+/** Whether a requestId is given and is not a string of 1-100 characters of plain text (the routes that answer 400 bad_request_id). */
+export const badRequestId = (v: unknown): boolean => v !== undefined && (typeof v !== "string" || !v || v.length > 100 || !plainText(v));
