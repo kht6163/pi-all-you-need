@@ -96,6 +96,12 @@ export function createDeviceCache(env: DeviceCacheEnv) {
     mem, timers, noHave, noCursor,
     /** This load's prune and warm-up started. */
     booted: false,
+    /** (Stage 9.3a) The last boot started (its idle wait, then its drops and reads): answers once it ended. A test waits for it. */
+    booting: null as Promise<void> | null,
+    /** (Stage 9.3a) The last reopen asked for by a delta this tab could not use (again): answers once it ran, or was not needed. */
+    reopening: null as Promise<void> | null,
+    /** (Stage 9.3a) The last stream's wait for the kept state on its way: answers once the states that waited were drawn (or dropped). */
+    waited: null as Promise<void> | null,
     /** States made from only what was new (a delta), from a push's delta (Stage 4.6a), and of those the ones whose
      *  streaming item came as what it grew by (Stage 5.7t6, D311), since the load. */
     resumed: 0, pushed: 0, grown: 0,
@@ -103,7 +109,7 @@ export function createDeviceCache(env: DeviceCacheEnv) {
     /** What kept sessions are good for now (/api/me cache), or null. The first call of a load starts boot. */
     ctx(): Ctx | null {
       const ctx = L().deviceCacheCtx(env.me(), signedOutMe) as Ctx | null;
-      if (ctx && !dc.booted) { dc.booted = true; const g = gen; idle(() => { void boot(ctx, g); }); }
+      if (ctx && !dc.booted) { dc.booted = true; const g = gen; dc.booting = new Promise<void>((r) => idle(r)).then(() => boot(ctx, g)); }
       return ctx;
     },
     open(): Promise<IDBDatabase> {
@@ -145,8 +151,11 @@ export function createDeviceCache(env: DeviceCacheEnv) {
       try { f.deleteDatabase(DC_DB); } catch {}
     },
     indexRead(): Map<string, string> { try { return L().deviceCacheIndexRead(storage()?.getItem(DC_INDEX) ?? null); } catch { return new Map(); } },
-    /** A session opens: its kept state shows at once (memory), or as soon as the device gives it, until its own comes. */
-    show(id: string): void {
+    /**
+     * A session opens: its kept state shows at once (memory), or as soon as the device gives it, until its own comes.
+     * (Stage 9.3a) It answers once that is done (drawn, or nothing to draw); the page's hook does not wait.
+     */
+    async show(id: string): Promise<void> {
       loading = null;
       const ctx = dc.ctx();
       if (!ctx || !env.listed(id)) return; // (a deleted or unlisted session: wait for the server)
@@ -162,6 +171,7 @@ export function createDeviceCache(env: DeviceCacheEnv) {
         return state;
       }).catch(() => undefined);
       loading = { id, p }; // (the stream that opens next may name it: stream)
+      await p;
     },
     /** The server's state: remembered in memory at once, stored on the device a moment after the last one. */
     saw(state: any): void {
@@ -211,16 +221,16 @@ export function createDeviceCache(env: DeviceCacheEnv) {
     /**
      * The login form shows (a sign-out, a token rotated, any 401): nothing kept shows or is stored under the answer
      * before it; memory goes at once, the device's copy once the server says this browser is signed out (401: not when
-     * the server is only unreachable, which shows the form too).
+     * the server is only unreachable, which shows the form too). (Stage 9.3a) It answers once the server's answer was acted on.
      */
-    signedOut(): void {
+    signedOut(): Promise<void> {
       signedOutMe = env.me();
       gen++;
       dc.booted = false;
       mem.clear();
       for (const w of timers.values()) clearTimeout(w.timer);
       timers.clear();
-      (env.fetch ?? fetch)("/api/me", { credentials: "same-origin" }).then((r) => { if (r.status === 401) dc.clear(); }).catch(() => {});
+      return (env.fetch ?? fetch)("/api/me", { credentials: "same-origin" }).then((r) => { if (r.status === 401) dc.clear(); }).catch(() => {});
     },
     // ---- only what is new (Stage 4.5c, D210; after pi-pocket (MIT) 2cf83526 web/store.js `have`) --------------------
     // Every state names a cursor for the start of its items that no longer changes (src/state-cursor.ts). A session this
@@ -408,7 +418,7 @@ export function createDeviceCache(env: DeviceCacheEnv) {
       last = st;
       return st;
     };
-    if (kept === undefined) (base as Promise<any>).then((x) => x, () => null).then((x) => {
+    if (kept === undefined) dc.waited = (base as Promise<any>).then((x) => x, () => null).then((x) => {
       kept = x || null;
       for (const msg of waiting.splice(0)) {
         if (env.current() !== id || seq !== s) return; // (another stream now)
@@ -430,10 +440,10 @@ export function createDeviceCache(env: DeviceCacheEnv) {
    */
   function again(id: string, s: number, why: "have" | "push"): void {
     (why === "have" ? noCursor : noHave).add(id);
-    setTimeout(() => {
+    dc.reopening = new Promise((r) => setTimeout(r, 0)).then(() => {
       if (env.current() !== id || seq !== s || !(noHave.has(id) || noCursor.has(id))) return;
       env.reopen(id);
-    }, 0);
+    });
   }
   return dc;
 }

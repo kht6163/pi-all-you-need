@@ -13,7 +13,6 @@
 // Run: bun test tests/ui-device-cache.test.ts
 import { describe, expect, test } from "bun:test";
 import { createDeviceCache } from "../web/core/device-cache.ts";
-import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { names, pageFiles } from "./helpers/ast-names.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
@@ -201,19 +200,19 @@ function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
     fetch: (async () => ({ status: env.status })) as any,
     idle: (f) => setTimeout(f, 0),
   });
-  env.listeners.push(["pagehide", () => dc.flushAll(true)], ["document:visibilitychange", () => { if (env.hidden) dc.flushAll(true); }]);
+  env.listeners.push(["pagehide", () => dc.flushAll(true)], ["document:visibilitychange", () => (env.hidden ? dc.flushAll(true) : undefined)]);
   const api = {
     dcShow: (id: string) => dc.show(id), dcSaw: (st: any) => dc.saw(st), dcSignedOut: () => dc.signedOut(), dcForget: (id: string) => dc.forget(id),
+    dcBooting: () => dc.booting, dcReopening: () => dc.reopening, dcWaited: () => dc.waited,
     dcFlushAll: (leaving?: boolean) => dc.flushAll(leaving), dcCtx: () => dc.ctx(), dcMem: dc.mem, dcStream: (id: string) => dc.stream(id)!,
     dcNoHave: dc.noHave, dcNoCursor: dc.noCursor, dcDiagram: (k: string) => dc.diagram(k), dcDiagramKeep: (k: string, svg: unknown, sid: string) => dc.diagramKeep(k, svg, sid),
     resumed: () => dc.resumed, pushed: () => dc.pushed, grown: () => dc.grown,
   };
   return { env, api, nodes };
 }
+/** A fixed wait: only before "nothing happened" (and for a later Date.now()). What did happen is waited for by the promise
+ * that answers once it is done (show, flushAll, forget, signedOut, booting, reopening, waited: Stage 9.2g, 9.3a). */
 const tick = (ms = 20) => Bun.sleep(ms);
-/** (Stage 4.8c) Polls `ok` until it holds (a fixed tick was too short under load: the stand-in device's answer and the
- * reopen's setTimeout came after 20 ms once in a full run); then the step's own expects say what is wrong. */
-const until = (ok: () => boolean, ms = 3000) => poll("the condition", ok, { ms, every: 5 });
 
 describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
   test("a state is kept in memory and on the device for its owner and build, shown into an empty log at the next open", async () => {
@@ -246,8 +245,7 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     await first.api.dcFlushAll();
     const { env, api } = runFragment(idb);
     env.current = "1";
-    api.dcShow("1");
-    await tick();
+    await api.dcShow("1"); // (the device's answer: a new fragment opens the database, then reads)
     expect(env.painted.map((p: any) => p[1].items[0].text)).toEqual(["kept"]);
     // the server's state came first: nothing drawn
     env.painted = [];
@@ -265,8 +263,8 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     const other = runFragment(idb);
     other.env.lastMe = me({ owner: O2 });
     other.env.current = "1";
-    other.api.dcShow("1");
-    await tick(60); // (its boot drops the records of another owner)
+    await other.api.dcShow("1");
+    await other.api.dcBooting(); // (its boot drops the records of another owner)
     expect(other.env.painted).toEqual([]);
     expect([...idb.dbs.get("piayn-sessions")!.stores.get("info")!.keys()]).toEqual([]);
   });
@@ -279,7 +277,7 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     const b = runFragment(idb);
     b.env.lastMe = me({ build: "f".repeat(16) });
     b.api.dcCtx();
-    await tick(60);
+    await b.api.dcBooting();
     expect(idb.dbs.get("piayn-sessions")!.stores.get("info")!.size).toBe(0);
     a.api.dcSaw({ items: [{ type: "user", text: "y" }] }); // (a stored again, then the server says off)
     await a.api.dcFlushAll();
@@ -287,7 +285,7 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     c.env.lastMe = me({ device: false });
     c.env.current = "1";
     c.api.dcCtx();
-    await tick(60);
+    await c.api.dcBooting();
     expect(idb.dbs.has("piayn-sessions")).toBe(false);
     c.api.dcSaw({ items: [{ type: "user", text: "z" }] });
     await c.api.dcFlushAll();
@@ -311,8 +309,7 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     expect(api.dcCtx()).toBe(null); // the answer from before the sign-out counts no more
     expect(idb.dbs.has("piayn-sessions")).toBe(true);
     env.status = 401;
-    api.dcSignedOut();
-    await tick();
+    await api.dcSignedOut();
     expect(idb.dbs.has("piayn-sessions")).toBe(false);
     env.lastMe = me(); // signed in again: a new answer
     expect(api.dcCtx()).toEqual({ build: B, owner: O, device: true });
@@ -320,17 +317,17 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
   test("(Stage 5.5n) the tab goes away or hides: what waits is written and committed in that task, nothing of it waiting for an answer; with the database not open yet, no open", async () => {
     const idb = fakeIdb(), storage = fakeStorage();
     const { env, api } = runFragment(idb, {}, storage);
-    const on = (t: string) => () => { for (const [n, fn] of env.listeners) if (n === t) fn({ persisted: true }); };
-    const pagehide = on("pagehide"), hide = () => { env.hidden = true; on("document:visibilitychange")(); env.hidden = false; };
+    // (each answers once what its listener began ended: Stage 9.3a)
+    const on = (t: string) => () => Promise.all(env.listeners.filter(([n]: any) => n === t).map(([, fn]: any) => fn({ persisted: true }))).then(() => {});
+    const pagehide = on("pagehide"), hide = () => { env.hidden = true; const p = on("document:visibilitychange")(); env.hidden = false; return p; };
     env.current = "1";
     api.dcSaw({ items: [{ type: "user", text: "one" }], cursor: CUR });
     // not open yet (its boot waits for an idle moment): a frozen page would never see the open's answer, and its upgrade
     // held every later page of the origin out of the database
-    pagehide();
-    hide();
+    void pagehide();
+    void hide();
     expect(idb.asked).toEqual([]);
-    await until(() => idb.asked.includes("getAll")); // (its boot opened it and read what is kept)
-    await tick();
+    await api.dcBooting(); // (its boot opened it and read what is kept)
     idb.asked.length = 0;
     // open: one transaction, its puts and its commit before the handler returns; the eviction's read comes after
     for (const leave of [pagehide, hide]) {
@@ -338,16 +335,16 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
       env.current = "2";
       api.dcSaw({ items: [{ type: "user", text: "three" }] });
       env.current = "1";
-      leave();
+      const left = leave();
       expect(idb.asked).toEqual(["tx", "put", "put", "put", "put", "commit"]);
       expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR2 }); // ("2" has no cursor)
-      await until(() => idb.asked.includes("getAll"));
-      await tick();
+      await left; // (the eviction after it read what is kept)
+      expect(idb.asked).toContain("getAll");
       expect(JSON.parse(idb.dbs.get("piayn-sessions")!.stores.get("views")!.get("1")).items[0].text).toBe("two");
       idb.asked.length = 0;
     }
     // nothing waits: nothing asked
-    pagehide();
+    await pagehide();
     expect(idb.asked).toEqual([]);
   });
   test("(Stage 5.5n) a load's boot that waits for an idle moment does nothing after a sign-out came: the database is not made again", async () => {
@@ -395,8 +392,7 @@ describe("web/core/device-cache.ts: drawn diagrams (Stage 5.7t4, D310)", () => {
     for (const db of [...d.open]) db.close();
     const { env, api } = runFragment(idb);
     env.current = "1";
-    api.dcShow("1");
-    await until(() => env.painted.length > 0);
+    await api.dcShow("1");
     expect(env.painted[0][1].items[0].text).toBe("kept");
     expect([d.version, [...d.stores.keys()].sort()]).toEqual([2, ["dinfo", "dviews", "info", "views"]]);
   });
@@ -440,11 +436,12 @@ describe("web/core/device-cache.ts: drawn diagrams (Stage 5.7t4, D310)", () => {
     const b = runFragment(idb);
     b.env.lastMe = me({ build: "f".repeat(16) });
     b.api.dcCtx(); // (its boot)
-    await until(() => store(idb, "dinfo").size === 0);
+    await b.api.dcBooting();
+    expect(store(idb, "dinfo").size).toBe(0);
     expect(store(idb, "dviews").size).toBe(0);
     await b.api.dcDiagramKeep(K1, SVG, "1");
-    b.api.dcSignedOut(); // (a 401)
-    await until(() => !idb.dbs.has("piayn-sessions"));
+    await b.api.dcSignedOut(); // (a 401)
+    expect(idb.dbs.has("piayn-sessions")).toBe(false);
     expect(await b.api.dcDiagram(K1)).toBeUndefined();
   });
 });
@@ -493,7 +490,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     expect([api.pushed(), api.grown(), env.opened]).toEqual([2, 2, []]);
     // a growth whose length is not the tab's: nothing drawn, the stream again (as any push that does not fit)
     expect(via.take({ busy: true, items: [], rev: "g.4", delta: { base: "g.3", from: 0, to: 1, grow: { key: "text", at: 99, text: "x" } } })).toBe(null);
-    await tick();
+    await api.dcReopening();
     expect([env.closed, env.opened, api.grown()]).toEqual([1, ["3"], 2]);
   });
   test("every push (Stage 4.6a): merged into the stream's last state; one that does not fit: the stream again without a cursor or deltas, unless a whole state comes first", async () => {
@@ -513,7 +510,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     // a push of another base (one this tab never merged): nothing drawn, the stream again without a cursor or deltas
     expect(via.take({ ...p3, rev: "r.5", delta: { base: "r.4", from: 0, to: 1 } })).toBe(null);
     expect(api.dcNoHave.has("3")).toBe(true);
-    await tick();
+    await api.dcReopening();
     expect([env.closed, env.opened]).toEqual([1, ["3"]]);
     expect(api.dcStream("3")).toBeUndefined(); // (the stream as before 4.6a, until the session's next state)
     api.dcSaw({ items: [], busy: false });
@@ -530,7 +527,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     // a have delta on a stream opened without a cursor: it cannot be merged
     const v3 = api.dcStream("3");
     expect(v3.take({ items: [], delta: { from: 0, to: 1 } })).toBe(null);
-    await tick();
+    await api.dcReopening();
     expect(env.opened).toEqual(["3", "3"]);
   });
   test("from the device after a reload: the index names the cursor, a delta before the device's state waits for it", async () => {
@@ -548,7 +545,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     expect(via.take({ ...delta, rev: "r.1" })).toBe(null);
     const later = { items: [], busy: true, cursor: CUR2, rev: "r.2", delta: { base: "r.1", from: 0, to: 3 } }; // (Stage 4.6a: a push after it)
     expect(via.take(later)).toBe(null); // (after it, in order)
-    await tick();
+    await api.dcWaited();
     expect(env.painted.map((p: any) => p[2] ? "cached" : p[1])).toEqual(["cached", { ...want, rev: "r.1" }, { ...want, busy: true, rev: "r.2" }]);
     expect([api.resumed(), api.pushed()]).toEqual([1, 1]);
     expect(via.take(delta)).toEqual(want); // (a reconnect with the same cursor: the same kept state)
@@ -576,7 +573,8 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     const via = api.dcStream("1");
     expect(via.query).toBe(`have=${encodeURIComponent(CUR2)}&delta=2&win=60`);
     expect(via.take({ ...delta, cursor: CUR })).toBe(null);
-    await until(() => env.opened.length > 0);
+    await api.dcWaited();
+    await api.dcReopening();
     expect([env.closed, env.opened]).toEqual([1, ["1"]]);
     // (Stage 5.7t7, D311) only the cursor was wrong: the stream again without it, the deltas still asked for (before:
     // none, and every push of that stream came whole: 17.9 MB for one 38 KB answer)
@@ -589,7 +587,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     m.env.current = "1";
     m.api.dcSaw(kept);
     expect(m.api.dcStream("1").take({ ...delta, delta: { from: 0, to: 9 } })).toBe(null);
-    await until(() => m.env.opened.length > 0);
+    await m.api.dcReopening();
     expect(m.env.opened).toEqual(["1"]);
     // a full state that came before the reopen: no reopen
     const n = runFragment(fakeIdb());
@@ -621,6 +619,41 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR2 });
     expect(idb.asked).toEqual(["tx", "put", "put", "commit", "tx", "getAll"]);
   });
+  test("(Stage 9.3a) show, a load's boot, a kept state's wait, a reopen and a sign-out answer once what they did is done", async () => {
+    const idb = fakeIdb(), storage = fakeStorage();
+    const first = runFragment(idb, {}, storage);
+    first.env.current = "1";
+    first.api.dcSaw(kept);
+    await first.api.dcFlushAll();
+    // show: from the device (a new fragment: the open, then the read's transaction)
+    const b = runFragment(idb, {}, storage);
+    b.env.current = "1";
+    const shown = b.api.dcShow("1");
+    expect(b.env.painted).toEqual([]);
+    await shown;
+    expect(b.env.painted.map((p: any) => p[1].items.map((i: any) => i.text))).toEqual([["a", "b"]]);
+    // a delta that waited for the device's state: drawn once the stream's wait answers
+    const c = runFragment(idb, {}, storage);
+    c.env.current = "1";
+    void c.api.dcShow("1");
+    const via = c.api.dcStream("1");
+    expect(via.take({ ...delta, rev: "r.1" })).toBe(null);
+    await c.api.dcWaited();
+    expect(c.env.painted.map((p: any) => (p[2] ? "cached" : p[1]))).toEqual(["cached", { ...want, rev: "r.1" }]);
+    // a push that does not fit: the stream again, once the reopen answers
+    expect(via.take({ items: [], rev: "r.3", delta: { base: "r.0", from: 0, to: 1 } })).toBe(null);
+    await c.api.dcReopening();
+    expect(c.env.opened).toEqual(["1"]);
+    // a load's boot under another owner: what is kept goes, once its promise answers
+    const d = runFragment(idb, {}, storage);
+    d.env.lastMe = me({ owner: O2 });
+    d.api.dcCtx();
+    await d.api.dcBooting();
+    expect([...idb.dbs.get("piayn-sessions")!.stores.get("info")!.keys()]).toEqual([]);
+    // a sign-out's 401: the database goes once its answer came
+    await c.api.dcSignedOut();
+    expect(idb.dbs.has("piayn-sessions")).toBe(false);
+  });
   test("the index follows the device: a deleted session's cursor goes, a sign-out's 401 clears it", async () => {
     const idb = fakeIdb(), storage = fakeStorage();
     const { env, api } = runFragment(idb, {}, storage);
@@ -632,8 +665,7 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR, 2: CUR2 });
     await api.dcForget("2");
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
-    api.dcSignedOut();
-    await tick();
+    await api.dcSignedOut();
     expect(storage.m.has("piayn.dcHave")).toBe(false);
   });
 });
