@@ -15,6 +15,7 @@
 // two side by side and the Changes tab lists what changed: an HTML design's data-pid texts (the pages' sources parsed
 // with DOMParser: nothing runs), an Archify diagram's candidate labels (lib designLabelDiff).
 import { api } from "../../core/api.ts";
+import { chunk } from "../../core/chunk.ts";
 import { loggedOut } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { close, compareOff, cv, errorText, isMobile, look, memOf, portClose, render, sending, setSplit, takeSwitch, write } from "./store.ts";
@@ -48,7 +49,7 @@ async function read(): Promise<void> {
   const c = cv;
   if (!c) return;
   const sid = c.sid, seq = ++c.seq;
-  const { dssLoad } = await import("../design-system/actions.ts");
+  const { dssLoad } = await chunk(import("../design-system/actions.ts"));
   void dssLoad(sid);
   let r: any, error = "";
   try { r = await api(listUrl(sid)); } catch (err) { if (loggedOut(err)) return; if ((err as { code?: unknown }).code !== "bad_json") error = errorText(err); }

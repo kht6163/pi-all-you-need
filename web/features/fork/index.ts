@@ -4,6 +4,7 @@
 // resendOpen and editResend (bridgeCall). An answer's Fork button: app.js fillAnswer's (vanilla) until the answer is
 // React; then the assistant item's "answerActions" place draws ./ForkButton.tsx (contributed here, order 20). The
 // overlay "fork-menu" closes right after #session-menu wherever that closes (Stage 3.4a), and at login and hashchange.
+import { chunk } from "../../core/chunk.ts";
 import { overlay } from "../../core/layers.ts";
 import { part } from "../../core/places.tsx";
 import { fill } from "../../core/ports.ts";
@@ -16,7 +17,7 @@ import { page } from "../../core/page-ref.ts";
 
 // (Stage 8.8g, D432: the lineage line is a lazy part; Stage 9.1f, D442: the menu too, its frame #fork-menu in the page at load)
 const Lineage = lazyPart(() => import("./Lineage.tsx").then((m) => m.Lineage));
-const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
+const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void chunk(import("./actions.ts")).then(f); };
 
 fill({
   editResend: (sid: string | null, entryId: unknown, text: string) => run((a) => a.editAndResend(sid, entryId, text)),

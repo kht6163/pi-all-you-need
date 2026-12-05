@@ -7,6 +7,7 @@
 // followOpener, onViewportResize: D378). While open it is a back-stack layer ("fork-menu").
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { chunk } from "../../core/chunk.ts";
 import { useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { useStore } from "../../core/store.ts";
@@ -18,7 +19,7 @@ import { page } from "../../core/page-ref.ts";
 import { modelKey, modelRefLabel } from "../../lib/core-models.ts";
 
 type Model = { provider: string; id: string; name?: string };
-const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
+const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void chunk(import("./actions.ts")).then(f); };
 
 const items = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
 const place = (box: HTMLElement, btn: Element | null) => { if (btn) placeUnder(box, btn.getBoundingClientRect(), "left"); };

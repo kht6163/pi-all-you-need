@@ -26,7 +26,7 @@ export function PrwSheet() {
     <Sheet id="prw-dialog" box="prw-dialog" panel="prw-panel" title="prw-title" layer="pr-watch" tag="div" state={s}
       stops="button:not([disabled]), a[href], input:not([disabled])"
       onBack={() => closePrWatch(true)} onBackdrop={() => closePrWatch(true)}
-      onKey={(e) => { if (e.key === "Enter" && (e.target as HTMLElement).id === "prw-pr") { e.preventDefault(); void import("./actions.ts").then((m) => m.prwDo("start")); } }}>
+      onKey={(e) => { if (e.key === "Enter" && (e.target as HTMLElement).id === "prw-pr") { e.preventDefault(); void chunk(import("./actions.ts")).then((m) => m.prwDo("start")); } }}>
       <div className="bp-head prw-head">
         <h2 className="cf-title bp-title" id="prw-title"><I n="git-pull-request" /><span className="prw-title-text">{t("prw.title")}</span></h2>
         <button className="icon-btn bp-close" id="prw-close" type="button" aria-label={t("prw.close")} title={t("prw.close")} onClick={() => closePrWatch(true)}><I n="x" /></button>

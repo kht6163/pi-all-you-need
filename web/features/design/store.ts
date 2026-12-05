@@ -111,7 +111,7 @@ export function els(): { box: HTMLElement; grip: HTMLElement } {
 }
 
 /** The canvas's list read again (the lazy actions' load). */
-export const load = (): Promise<void> => import("./actions.ts").then((a) => a.load());
+export const load = (): Promise<void> => chunk(import("./actions.ts")).then((a) => a.load());
 
 /**
  * Opens session `sid`'s canvas (also for other features: App.design.open). `want`: {archify: name} (that Archify

@@ -12,6 +12,7 @@ import type { ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { type ApiError } from "../../core/globals.ts";
+import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -68,7 +69,7 @@ export const ctxDialogDrawn = createStore<{ C: ComponentType | null }>(() => ({ 
 let drawn: Promise<void> | null = null;
 /** #ctx-dialog's inside, loaded and drawn once (its chunk at the first opening). */
 export function drawDialog(): Promise<void> {
-  return (drawn ??= withCss("ctx", import("./Dialog.tsx")).then((m) => { now(() => ctxDialogDrawn.setState({ C: m.CtxDialog })); }));
+  return (drawn ??= chunk(withCss("ctx", import("./Dialog.tsx"))).then((m) => { now(() => ctxDialogDrawn.setState({ C: m.CtxDialog })); }));
 }
 
 /** Opens the dialog (one open closes first); the other overlays close ("open:ctx-dialog"); the field takes the focus. */

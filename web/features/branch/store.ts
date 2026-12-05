@@ -4,6 +4,7 @@
 import { createStore } from "zustand/vanilla";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { page } from "../../core/page-ref.ts";
+import { chunk } from "../../core/chunk.ts";
 
 export type Row = { kind: "branch" | "create"; name?: string; branch?: any; block?: { key: string; params?: Record<string, unknown> } };
 export type Bp = SheetState & {
@@ -17,7 +18,7 @@ export function openBranchPicker(): void {
   if (bp.getState().open || !sid || !pickable()) return;
   const last = page.lastState();
   if (!openSheet(bp, { sid, list: null, error: null, rows: [], i: -1, working: false, busy: !!page.sessionBusy(), branch: last ? last.branch : undefined, q: "" })) return;
-  void import("./actions.ts").then((m) => m.loadBranches());
+  void chunk(import("./actions.ts")).then((m) => m.loadBranches());
 }
 /** Closes it; refocus: the focus goes back to where it was opened from (the registry's close is the quiet one). */
 export function closeBranchPicker(refocus = false): void { closeSheet(bp, refocus, { list: null, rows: [] }); }
@@ -26,7 +27,7 @@ export function branchState(state: any, busy: boolean): void {
   const s = bp.getState();
   if (!s.open || s.sid !== (page.currentSession() || "")) return;
   const branch = state ? state.branch : undefined;
-  if (branch !== s.branch) { bp.setState({ branch }); if (!s.working) void import("./actions.ts").then((m) => m.loadBranches()); }
+  if (branch !== s.branch) { bp.setState({ branch }); if (!s.working) void chunk(import("./actions.ts")).then((m) => m.loadBranches()); }
   if (!s.working && busy !== s.busy) bp.setState({ busy }); // (not on every streamed state)
 }
 

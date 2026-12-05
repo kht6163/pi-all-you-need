@@ -7,6 +7,7 @@
 // is actions.ts, a lazy chunk with the panel: loaded by the first open (`actions()`), then held in `A`.
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
+import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
 import { extEventBody } from "../extensions/switches.ts";
 import { t } from "../../core/i18n.ts";
@@ -20,7 +21,7 @@ type Actions = typeof import("./actions.ts");
 /** The lazy actions once loaded (the panel shows only after: every handler of a shown panel may use it). */
 export let A: Actions | null = null;
 /** Loads the actions (once). */
-export const actions = (): Promise<Actions> => import("./actions.ts").then((m) => (A = m));
+export const actions = (): Promise<Actions> => chunk(import("./actions.ts")).then((m) => (A = m));
 
 export type PipNow = { enabled: boolean; id: string | null; busy: boolean; endedAt?: number };
 /** The line under PiP's log: an error (kind ""), or a compaction's outcome / a hint (kind "info": a status, not an alert). */

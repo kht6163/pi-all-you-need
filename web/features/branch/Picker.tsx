@@ -9,7 +9,7 @@ import { bp, closeBranchPicker } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 
-const steps = () => import("./actions.ts");
+const steps = () => chunk(import("./actions.ts"));
 
 const Body = lazy(() => chunk(withCss("branch", import("./Body.tsx"))));
 

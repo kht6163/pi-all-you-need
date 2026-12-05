@@ -9,6 +9,7 @@
 // 181, sessionForget 61, sessionMenu 81, launcher 81, deleteConfirm 32, submit 61, fileViewer 11, toolCard 48 (the
 // archify card, Open in Design in it: toolCard 49 went with it) and 51 (the design card), SSE extensions 161 / open 171,
 // overlays design (login 91) and design-compare (login 92). relocalize 281 went (useT).
+import { chunk } from "../../core/chunk.ts";
 import { hook } from "../../core/hub.ts";
 import { sse } from "../../core/sse.ts";
 import { overlay } from "../../core/layers.ts";
@@ -134,7 +135,7 @@ if (page.has("on")) {
     const p = sending.now;
     if (!p || cur() !== p.sid || typeof value !== "string" || !value.includes(p.body)) return false;
     sending.now = null;
-    void import("./actions.ts").then((a) => a.markSent(p));
+    void chunk(import("./actions.ts")).then((a) => a.markSent(p));
     return false;
   });
   hook("fileViewer", 11, viewerBtn);

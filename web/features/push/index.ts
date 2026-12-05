@@ -5,6 +5,7 @@
 // follow it (SSE `extensions` 108, a GET when a stream opens 118, Settings > Extensions' own list through
 // bridgeCall("pushFromExtList")). Hooks at push.js's orders: sessionMenu 68, launcher 68, sessionOpen 178,
 // sessionClose 168, the overlay's occasions. The upload icon is in the sprite (web/icons.svg).
+import { chunk } from "../../core/chunk.ts";
 import { sse } from "../../core/sse.ts";
 import { overlay } from "../../core/layers.ts";
 import { part } from "../../core/places.tsx";
@@ -31,7 +32,7 @@ export const pushMenuShown = (s: { id?: string } | null | undefined): boolean =>
 export function openPush(remote = ""): void {
   const sid = cur();
   if (!sid || push.getState().open) return;
-  void import("./dialog.ts").then((m) => m.openPush(sid, remote, takePushOn));
+  void chunk(import("./dialog.ts")).then((m) => m.openPush(sid, remote, takePushOn));
 }
 
 /**

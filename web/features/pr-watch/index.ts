@@ -6,6 +6,7 @@
 // sessionOpen 196 / sessionClose 166 (the incoming sheet imports openPrWatch). A watch's
 // message to the agent is a transcript card (item "pr-event": app.d/pr-event.js, vanilla with the transcript).
 // (Stage 8.9h, D438) The pill and the sheet are parts of the app's one root (topbar.beforeSched at 10, layers).
+import { chunk } from "../../core/chunk.ts";
 import { overlay } from "../../core/layers.ts";
 import { hostPart, part } from "../../core/places.tsx";
 import { entry } from "../../core/entries.ts";
@@ -26,5 +27,5 @@ if (page.has("on")) {
   // (Stage 5.6l, D295) not in the session ⋯ menu: its "Incoming automation…" sheet has the button
   entry("launcher", 66, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && !prwIsSub()) L.act(t("prw.menu"), "git-pull-request", () => openPrWatch(), { keywords: "github pull request pr watch ci review" }); });
   overlay("pr-watch", () => closePrWatch(), { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 });
-  page.command("watch", (arg, sid) => import("./actions.ts").then((m) => m.watchCommand(arg, sid)));
+  page.command("watch", (arg, sid) => chunk(import("./actions.ts")).then((m) => m.watchCommand(arg, sid)));
 }

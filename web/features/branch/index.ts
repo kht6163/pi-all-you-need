@@ -5,6 +5,7 @@
 // subagents, how many share it. Registers at branch.js's orders: launcher 65, sessionMenu 65, headMenu 15, sessionOpen
 // 45, sessionClose 65, the overlay "branch-picker"; the state goes through app.d/branch.js (state 185, the port
 // branchState).
+import { chunk } from "../../core/chunk.ts";
 import { overlay } from "../../core/layers.ts";
 import { part } from "../../core/places.tsx";
 import { fill } from "../../core/ports.ts";
@@ -28,5 +29,5 @@ if (page.has("on")) {
   onOpen(45, () => closeBranchPicker());
   onClose(65, () => closeBranchPicker());
   overlay("branch-picker", () => closeBranchPicker(), { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 });
-  page.command("branch", (arg, sid) => import("./actions.ts").then((m) => m.branchCommand(arg, sid)));
+  page.command("branch", (arg, sid) => chunk(import("./actions.ts")).then((m) => m.branchCommand(arg, sid)));
 }

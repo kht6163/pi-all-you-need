@@ -6,7 +6,8 @@
 //   void chunk(import("./actions.ts")).then((m) => m.run());     // code's
 // A failed chunk() never settles (its Suspense keeps its fallback; a `.then` does not run). Every other dynamic import
 // that fails unhandled is seen too (the page's unhandledrejection: the browsers' "dynamically imported module" /
-// "module script" messages). (Stage 8.8n) It waits for the rest of the page's dictionary as well (web/core/i18n.ts dictRest).
+// "module script" messages). (Stage 9.4f) Every import() under web/ goes through chunk() — directly, or as a lazyPart /
+// settingsPane loader (tests/lint-web-chunk.test.ts). (Stage 8.8n) It waits for the rest of the page's dictionary as well (web/core/i18n.ts dictRest).
 import { dictRest, t } from "./i18n.ts";
 import { page } from "./page-ref.ts";
 

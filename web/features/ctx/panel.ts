@@ -13,6 +13,7 @@ import { type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
 import { compactDialog, editInstructions, resetDialog } from "./flows.ts";
+import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -45,7 +46,7 @@ export const ctxPanelDrawn = createStore<{ C: ComponentType | null }>(() => ({ C
 let drawn: Promise<void> | null = null;
 /** #cxp's inside (./Panel.tsx: its own chunk, loaded at the first opening — the panel is not on the first screen). */
 export function drawPanel(): Promise<void> {
-  return (drawn ??= withCss("ctx", import("./Panel.tsx")).then((m) => { now(() => ctxPanelDrawn.setState({ C: m.Panel })); }));
+  return (drawn ??= chunk(withCss("ctx", import("./Panel.tsx"))).then((m) => { now(() => ctxPanelDrawn.setState({ C: m.Panel })); }));
 }
 
 /** Opens the panel for session `sid` (open for it: closes it, the focus back on the meter). */

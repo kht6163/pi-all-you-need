@@ -3,6 +3,7 @@
 // 60, the separators 70 and 140, delete 150; the head menu's project settings 20; the launcher's export 50. The overlay
 // "session-menu" (the head menu closes with it, as app.js's closeMenu closed both). app.js keeps one-line adapters
 // (openMenu, openHeadMenu, closeRowMenu, keepRowMenu: ports, Stage 8.9g) for its callers until they move.
+import { chunk } from "../../core/chunk.ts";
 import { overlay } from "../../core/layers.ts";
 import { part } from "../../core/places.tsx";
 import { fill } from "../../core/ports.ts";
@@ -15,7 +16,7 @@ import type { Row } from "./actions.ts";
 import { MenuHost } from "./MenuHost.tsx";
 
 /** The actions (a lazy chunk: asked for only when one runs). */
-const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void import("./actions.ts").then(f); };
+const run = (f: (a: typeof import("./actions.ts")) => unknown) => { void chunk(import("./actions.ts")).then(f); };
 const exportSession = (s: Row) => run((a) => a.exportSession(s));
 
 part("layers", MenuHost, { order: 80 }); // (Stage 8.9g, D438)

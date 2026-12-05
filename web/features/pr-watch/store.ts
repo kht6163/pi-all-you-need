@@ -3,6 +3,7 @@
 // In the first chunk: the pill's watches and the dialog's opening and closing; its requests (./actions.ts) and body
 // (./Body.tsx) are lazy chunks.
 import { createStore } from "zustand/vanilla";
+import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { prWatchViews } from "../../lib/pr-watch.ts";
@@ -34,7 +35,7 @@ export function openPrWatch(): void {
   if (!openSheet(prw)) return;
   const d: Dlg = { n: ++opened, sid, loading: true, failed: false, enabled: true, refused: "", maxSent: 10, maxPerSession: 5, busy: false, msg: null, asking: 0 };
   prw.setState({ dlg: d });
-  void import("./actions.ts").then((m) => m.prwLoad(d));
+  void chunk(import("./actions.ts")).then((m) => m.prwLoad(d));
 }
 /** Closes it; refocus: the focus goes back to where it was opened from (the registry's close is the quiet one). */
 export function closePrWatch(refocus = false): void {
